@@ -16,6 +16,7 @@
 import unittest
 
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
+from ethernity.render.types import ShardPosition
 
 
 class TestCopyCatalog(unittest.TestCase):
@@ -51,10 +52,10 @@ class TestCopyCatalog(unittest.TestCase):
         )
 
     def test_shard_instruction_copy_formats_context_for_both_shard_types(self) -> None:
-        context = {"shard_index": "2", "shard_total": 5.0, "shard_threshold": 3}
+        shard = ShardPosition(index=2, total=5, threshold=3)
         for doc_type, secret in (("shard", "secret"), ("signing_key_shard", "signing key")):
             with self.subTest(doc_type=doc_type):
-                instructions = build_instruction_copy(doc_type=doc_type, context=context)
+                instructions = build_instruction_copy(doc_type=doc_type, context={}, shard=shard)
                 self.assertEqual(
                     instructions.lines,
                     (
@@ -108,10 +109,19 @@ class TestCopyCatalog(unittest.TestCase):
         self.assertEqual(copy["origin_badge"], "Rebuilt Backup")
         self.assertIn("backup", copy["subtitle"].lower())
 
+    def test_shard_copy_refuses_to_guess_a_missing_position(self) -> None:
+        for doc_type in ("shard", "signing_key_shard"):
+            with self.subTest(doc_type=doc_type):
+                with self.assertRaisesRegex(ValueError, "shard position is required"):
+                    build_copy_bundle(doc_type=doc_type, context={"shard_index": 2})
+                with self.assertRaisesRegex(ValueError, "shard position is required"):
+                    build_instruction_copy(doc_type=doc_type, context={"shard_total": 5})
+
     def test_shard_bundle_formats_dynamic_warning(self) -> None:
         copy = build_copy_bundle(
             doc_type="shard",
-            context={"shard_index": 2, "shard_total": 5, "shard_threshold": 3},
+            context={},
+            shard=ShardPosition(index=2, total=5, threshold=3),
         )
         self.assertEqual(copy["title"], "Shard Document")
         self.assertEqual(copy["subtitle"], "Shard 2 of 5")
@@ -121,7 +131,8 @@ class TestCopyCatalog(unittest.TestCase):
     def test_signing_key_shard_bundle_formats_dynamic_subtitle(self) -> None:
         copy = build_copy_bundle(
             doc_type="signing_key_shard",
-            context={"shard_index": 4, "shard_total": 7},
+            context={},
+            shard=ShardPosition(index=4, total=7, threshold=7),
         )
         self.assertEqual(copy["title"], "Signing Key Shard")
         self.assertEqual(copy["subtitle"], "Signing key shard 4 of 7")
@@ -130,11 +141,8 @@ class TestCopyCatalog(unittest.TestCase):
     def test_rebuild_signing_key_shard_bundle_mentions_backup(self) -> None:
         copy = build_copy_bundle(
             doc_type="signing_key_shard",
-            context={
-                "shard_index": 4,
-                "shard_total": 7,
-                "origin": {"kind": "rebuilt_backup", "extension_index": None},
-            },
+            context={"origin": {"kind": "rebuilt_backup", "extension_index": None}},
+            shard=ShardPosition(index=4, total=7, threshold=7),
         )
         self.assertEqual(copy["title"], "Rebuilt Backup Signing Key Shard")
         self.assertEqual(
@@ -146,12 +154,8 @@ class TestCopyCatalog(unittest.TestCase):
     def test_rebuild_shard_bundle_mentions_backup(self) -> None:
         copy = build_copy_bundle(
             doc_type="shard",
-            context={
-                "shard_index": 1,
-                "shard_total": 3,
-                "shard_threshold": 2,
-                "origin": {"kind": "rebuilt_backup", "extension_index": None},
-            },
+            context={"origin": {"kind": "rebuilt_backup", "extension_index": None}},
+            shard=ShardPosition(index=1, total=3, threshold=2),
         )
         self.assertEqual(copy["title"], "Rebuilt Backup Shard Document")
         self.assertEqual(copy["origin_badge"], "Rebuilt Backup")

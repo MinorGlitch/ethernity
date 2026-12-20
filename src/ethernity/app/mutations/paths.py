@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ethernity.app.input_parsers import parse_paths
 from ethernity.app.mutations.state import TaskStateMutationActions
 from ethernity.app.path_selection import split_file_dir_paths
 from ethernity.tasks.task_types import TaskKey
@@ -15,14 +14,6 @@ class TaskPathMutationActions(TaskStateMutationActions):
             ui_state.touch("source")
         self.source_assessment_controller.request(task)
 
-    def _apply_backup_files(self, value: str | None) -> None:
-        if value is not None:
-            self.backup_estimate_controller.invalidate()
-            self.backup_state.input_paths, self.backup_state.input_dirs = split_file_dir_paths(
-                parse_paths(value)
-            )
-            self.refresh_task_view()
-
     def _apply_backup_files_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
             self.backup_estimate_controller.invalidate()
@@ -30,15 +21,6 @@ class TaskPathMutationActions(TaskStateMutationActions):
                 paths
             )
             self.refresh_task_view()
-
-    def _apply_restore_sources(self, value: str | None) -> None:
-        if value is not None:
-            self.restore_state.source_paths = parse_paths(value)
-            self.restore_state.recovery_text = None
-            self.restore_state.recovery_text_file = None
-            self.restore_state.payloads_file = None
-            self.restore_state.expected_head_doc_hash = None
-            self._source_changed("restore")
 
     def _apply_restore_sources_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
@@ -79,11 +61,6 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self.restore_state.auth_text_file = None
             self._source_changed("restore")
 
-    def _apply_backup_output(self, value: str | None) -> None:
-        if value is not None:
-            self.backup_state.output_dir = Path(value) if value else None
-            self.refresh_task_view()
-
     def _apply_backup_output_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
             self.backup_state.output_dir = paths[0] if paths else None
@@ -99,19 +76,10 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self.add_files_state.base_dir = paths[0] if paths else None
             self.refresh_task_view()
 
-    def _apply_restore_output(self, value: str | None) -> None:
-        if value is not None:
-            self.restore_state.output_path = Path(value) if value else None
-            self.refresh_task_view()
-
     def _apply_restore_output_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
             self.restore_state.output_path = paths[0] if paths else None
             self.refresh_task_view()
-
-    def _apply_add_files_sources(self, value: str | None) -> None:
-        if value is not None:
-            self._apply_add_files_sources_picked(tuple(parse_paths(value)))
 
     def _apply_add_files_sources_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
@@ -163,14 +131,6 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self.add_files_state.output_dir = paths[0] if paths else None
             self.refresh_task_view()
 
-    def _apply_rebuild_source(self, value: str | None) -> None:
-        if value is not None:
-            self.rebuild_state.backup_folder = Path(value) if value else None
-            self.rebuild_state.source_paths = []
-            self.rebuild_state.allow_stale_head = False
-            self.rebuild_state.expected_head_doc_hash = None
-            self._source_changed("rebuild")
-
     def _apply_rebuild_source_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is None:
             return
@@ -201,16 +161,6 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self.rebuild_state.allow_stale_head = False
             self.rebuild_state.expected_head_doc_hash = None
             self._source_changed("rebuild")
-
-    def _apply_replace_recovery_sources(self, value: str | None) -> None:
-        if value is not None:
-            self.replace_recovery_docs_state.source_paths = parse_paths(value)
-            self.replace_recovery_docs_state.recovery_text = None
-            self.replace_recovery_docs_state.recovery_text_file = None
-            self.replace_recovery_docs_state.payloads_file = None
-            self.replace_recovery_docs_state.allow_stale_head = False
-            self.replace_recovery_docs_state.expected_head_doc_hash = None
-            self._source_changed("replace_recovery_docs")
 
     def _apply_replace_recovery_sources_picked(
         self,
@@ -253,11 +203,6 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self.replace_recovery_docs_state.signing_key_recovery_payload_files = list(paths)
             self.refresh_task_view()
 
-    def _apply_rebuild_output(self, value: str | None) -> None:
-        if value is not None:
-            self.rebuild_state.output_dir = Path(value) if value else None
-            self.refresh_task_view()
-
     def _apply_rebuild_output_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
             self.rebuild_state.output_dir = paths[0] if paths else None
@@ -275,22 +220,12 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self.rebuild_state.auth_text_file = None
             self._source_changed("rebuild")
 
-    def _apply_replace_recovery_output(self, value: str | None) -> None:
-        if value is not None:
-            self.replace_recovery_docs_state.output_dir = Path(value) if value else None
-            self.refresh_task_view()
-
     def _apply_replace_recovery_output_picked(
         self,
         paths: tuple[Path, ...] | None,
     ) -> None:
         if paths is not None:
             self.replace_recovery_docs_state.output_dir = paths[0] if paths else None
-            self.refresh_task_view()
-
-    def _apply_kit_output(self, value: str | None) -> None:
-        if value is not None and value:
-            self.kit_state.output_path = Path(value)
             self.refresh_task_view()
 
     def _apply_kit_output_picked(self, paths: tuple[Path, ...] | None) -> None:

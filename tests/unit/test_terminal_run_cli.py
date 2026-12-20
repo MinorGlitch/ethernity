@@ -15,6 +15,13 @@ from ethernity.run.command_registry import RUN_COMMANDS
 from ethernity.tasks.models import TaskExecutionResult
 
 
+@pytest.fixture(autouse=True)
+def _without_user_config(monkeypatch, tmp_path) -> None:
+    """Commands read saved settings, so keep the developer's own config out of these tests."""
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+
+
 def test_root_help_points_to_new_terminal_app_and_runner(capsys) -> None:
     result = main(["--help"])
 

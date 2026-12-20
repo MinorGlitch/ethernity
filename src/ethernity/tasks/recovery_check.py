@@ -52,7 +52,7 @@ def check_generated_recovery(
         raise ValueError("Choose backup documents to check.")
     cancellation_point()
     session = session or RecoverySession()
-    base = request.base_request or RecoveryRequest(quiet=True)
+    base = request.base_request or RecoveryRequest()
     config_path = request.config_path if request.config_path is not None else base.config_path
     expected_head = (
         request.expected_head_doc_hash
@@ -85,7 +85,7 @@ def check_generated_recovery(
             inspection,
             replace(inspection_request, output_path=Path(temporary_directory) / "recovered"),
         )
-        recovered = execute_recover_plan(plan, quiet=True, session=session)
+        recovered = execute_recover_plan(plan, session=session)
         cancellation_point()
         if not recovered.written_paths:
             raise ValueError("No files were recovered from the supplied documents.")

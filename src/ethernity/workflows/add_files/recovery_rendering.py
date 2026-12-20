@@ -22,7 +22,6 @@ from collections.abc import Callable
 
 from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL, MAIN_FALLBACK_LABEL
-from ethernity.render.recovery_lines import append_signing_key_lines
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
@@ -43,7 +42,6 @@ def build_recovery_inputs(
     layout_debug_json_path: Callable[[str | None, str], str | None],
     origin: DocumentOrigin,
 ) -> RenderInputs:
-    key_lines = build_recovery_key_lines(output_settings=output_settings)
     recovery_meta = build_recovery_meta(
         passphrase=None,
         quorum_threshold=None,
@@ -68,7 +66,6 @@ def build_recovery_inputs(
     return render_service.recovery_inputs(
         frames,
         plan.paths.recovery_document_path,
-        key_lines=key_lines,
         recovery_meta=recovery_meta,
         fallback_sections=fallback_sections,
         layout_debug_json_path=layout_debug_json_path(
@@ -77,24 +74,3 @@ def build_recovery_inputs(
         ),
         origin=origin,
     )
-
-
-def build_recovery_key_lines(
-    *,
-    output_settings: ExtensionOutputSettings,
-) -> list[str]:
-    key_lines = [
-        "Passphrase recovery depends on the root backup recovery sheets.",
-        "This update does not create or replace passphrase recovery sheets.",
-    ]
-    append_signing_key_lines(
-        key_lines,
-        sign_pub=output_settings.sign_pub,
-        sealed=False,
-        stored_in_main=False,
-        stored_as_shards=False,
-        not_stored_message=(
-            "Signing private key is inherited from the root backup and is not stored here."
-        ),
-    )
-    return key_lines

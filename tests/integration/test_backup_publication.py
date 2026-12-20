@@ -46,7 +46,6 @@ def _create_backup(path: Path, *, sealed: bool = False, sharded: bool = False):
         passphrase="test passphrase",
         config=_CONFIG,
         render_origin=DocumentOrigin(kind="root_backup"),
-        quiet=True,
     )
 
 
@@ -104,7 +103,6 @@ def test_create_and_rebuild_publish_only_backup_documents(tmp_path: Path, sealed
             output_dir=str(tmp_path / "rebuilt"),
             passphrase="test passphrase",
             expected_head_doc_hash=first[0].hex(),
-            quiet=True,
         )
     )
     assert Path(rebuilt.qr_path).parent == tmp_path / "rebuilt" / f"backup-{rebuilt.doc_id.hex()}"

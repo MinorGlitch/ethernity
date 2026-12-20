@@ -28,6 +28,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SHARD,
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
+from ethernity.render.types import ShardPosition
 
 __all__ = ["InstructionCopy", "build_copy_bundle", "build_instruction_copy"]
 
@@ -40,7 +41,12 @@ class InstructionCopy:
     lines: tuple[str, ...]
 
 
-def build_copy_bundle(*, doc_type: str, context: Mapping[str, object]) -> dict[str, object]:
+def build_copy_bundle(
+    *,
+    doc_type: str,
+    context: Mapping[str, object],
+    shard: ShardPosition | None = None,
+) -> dict[str, object]:
     normalized_doc_type = doc_type.strip().lower()
     if normalized_doc_type == DOC_TYPE_MAIN:
         instructions = (
@@ -65,9 +71,11 @@ def build_copy_bundle(*, doc_type: str, context: Mapping[str, object]) -> dict[s
             ],
         }
     if normalized_doc_type == DOC_TYPE_SHARD:
-        return _shard_document_copy(context=context)
+        return _shard_document_copy(context=context, shard=_required_shard(shard, doc_type))
     if normalized_doc_type == DOC_TYPE_SIGNING_KEY_SHARD:
-        return _signing_key_shard_document_copy(context=context)
+        return _signing_key_shard_document_copy(
+            context=context, shard=_required_shard(shard, doc_type)
+        )
     if normalized_doc_type == DOC_TYPE_KIT_INDEX:
         return _kit_index_document_copy(context=context)
     raise ValueError(f"unsupported render doc_type for copy bundle: {doc_type!r}")
@@ -77,6 +85,7 @@ def build_instruction_copy(
     *,
     doc_type: str,
     context: Mapping[str, object],
+    shard: ShardPosition | None = None,
 ) -> InstructionCopy:
     """Build the instructions rendered for a document type."""
 
@@ -101,8 +110,8 @@ def build_instruction_copy(
             "Choose Save recovery kit, then open the downloaded HTML.",
         )
     elif normalized_doc_type in {DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD}:
-        shard_total = _int_value(context.get("shard_total"), default=1)
-        shard_threshold = _int_value(context.get("shard_threshold"), default=shard_total)
+        position = _required_shard(shard, doc_type)
+        shard_total, shard_threshold = position.total, position.threshold
         secret = "signing key" if normalized_doc_type == DOC_TYPE_SIGNING_KEY_SHARD else "secret"
         recovery_notice = _shard_recovery_notice(shard_threshold, secret=secret)
         if normalized_doc_type == DOC_TYPE_SIGNING_KEY_SHARD and shard_threshold == 1:
@@ -473,10 +482,16 @@ def _shard_recovery_notice(threshold: int, *, secret: str) -> str:
     return f"This shard alone cannot recover the {secret}."
 
 
-def _shard_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
-    shard_index = _int_value(context.get("shard_index"), default=1)
-    shard_total = _int_value(context.get("shard_total"), default=1)
-    threshold = _int_value(context.get("shard_threshold"), default=shard_total)
+def _required_shard(shard: ShardPosition | None, doc_type: str) -> ShardPosition:
+    if shard is None:
+        raise ValueError(f"shard position is required for {doc_type!r} copy")
+    return shard
+
+
+def _shard_document_copy(
+    *, context: Mapping[str, object], shard: ShardPosition
+) -> dict[str, object]:
+    shard_index, shard_total, threshold = shard.index, shard.total, shard.threshold
     origin = _origin_kind(context)
     prefix = {
         "rebuilt_backup": "Rebuilt Backup ",
@@ -513,10 +528,10 @@ def _shard_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
     return copy
 
 
-def _signing_key_shard_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
-    shard_index = _int_value(context.get("shard_index"), default=1)
-    shard_total = _int_value(context.get("shard_total"), default=1)
-    threshold = _int_value(context.get("shard_threshold"), default=shard_total)
+def _signing_key_shard_document_copy(
+    *, context: Mapping[str, object], shard: ShardPosition
+) -> dict[str, object]:
+    shard_index, shard_total, threshold = shard.index, shard.total, shard.threshold
     origin = _origin_kind(context)
     prefix = {
         "rebuilt_backup": "Rebuilt Backup ",

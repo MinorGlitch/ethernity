@@ -119,7 +119,6 @@ def execute_recovery(
     plan = prepare_recover_plan(request, session=session)
     result = execute_recover_plan(
         plan,
-        quiet=request.quiet,
         session=session,
     )
     return RecoveryExecutionResult(

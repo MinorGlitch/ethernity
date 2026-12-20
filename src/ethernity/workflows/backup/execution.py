@@ -55,7 +55,6 @@ from ethernity.render.recovery_kit_index import (
     build_recovery_kit_index_inventory_rows,
     resolve_recovery_kit_index_style,
 )
-from ethernity.render.recovery_lines import append_signing_key_lines
 from ethernity.render.recovery_meta import RecoveryMeta, build_recovery_meta
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, RenderResult
@@ -369,7 +368,6 @@ def run_backup(
     payload_codec_override: payload_codec_module.PayloadEncodingMode | None = None,
     render_origin: DocumentOrigin,
     publication_durability: PublicationDurability = "best-effort",
-    quiet: bool = False,
 ) -> BackupResult:
     """Run the backup process and generate PDF documents."""
     if not input_files:
@@ -379,9 +377,7 @@ def run_backup(
             "directly printed passphrase must contain only manually enterable printable text"
         )
 
-    sign_priv, sign_pub, store_signing_key, shard_signing_key = _backup_signing_material(
-        plan, signing_seed_override
-    )
+    sign_priv, sign_pub, shard_signing_key = _backup_signing_material(plan, signing_seed_override)
     producer_passphrase = (
         normalize_valid_bip39_whitespace(passphrase) if passphrase is not None else None
     )
@@ -400,7 +396,6 @@ def run_backup(
         backup_document, producer_passphrase, passphrase_words
     )
     (
-        key_lines,
         recovery_meta,
         doc_id,
         doc_hash,
@@ -414,12 +409,9 @@ def run_backup(
         sign_priv,
         sign_pub,
         shard_signing_key,
-        store_signing_key,
     )
     # Prepare render inputs
-    main_chunk_size = _backup_qr_chunk_size(
-        ciphertext, config, doc_id, qr_payload_codec_mode, quiet
-    )
+    main_chunk_size = _backup_qr_chunk_size(ciphertext, config, doc_id, qr_payload_codec_mode)
     frames = chunk_payload(
         ciphertext,
         doc_id=doc_id,
@@ -499,7 +491,6 @@ def run_backup(
         recovery_inputs = render_service.recovery_inputs(
             frames,
             recovery_path,
-            key_lines=key_lines,
             recovery_meta=recovery_meta,
             fallback_sections=fallback_sections,
             layout_debug_json_path=layout_debug_json_path(layout_debug_dir, "recovery_document"),
@@ -571,7 +562,6 @@ def _backup_qr_chunk_size(
     config: AppConfig,
     doc_id: bytes,
     qr_payload_codec_mode: QrPayloadCodec,
-    quiet: bool,
 ) -> int:
     main_chunk_size = choose_frame_chunk_size(
         len(ciphertext),
@@ -587,7 +577,6 @@ def _backup_qr_chunk_size(
                 f"Requested QR chunk size ({config.qr_chunk_size} bytes) was reduced to "
                 f"{main_chunk_size} bytes to fit current QR settings."
             ),
-            quiet=quiet,
             code=issue_codes.BACKUP_QR_CHUNK_SIZE_REDUCED,
             details={
                 "requested_chunk_size": config.qr_chunk_size,
@@ -604,17 +593,8 @@ def _backup_recovery_material(
     sign_priv: bytes,
     sign_pub: bytes,
     shard_signing_key: bool,
-    store_signing_key: bool,
-) -> tuple[list[str], RecoveryMeta, bytes, bytes, Frame, list[ShardPayload], list[ShardPayload]]:
-    # Build key lines for recovery document
+) -> tuple[RecoveryMeta, bytes, bytes, Frame, list[ShardPayload], list[ShardPayload]]:
     plan_sharding = plan.sharding
-    if plan_sharding is not None:
-        key_lines = [
-            "Passphrase is sharded.",
-            f"Recover with {plan_sharding.threshold} of {plan_sharding.shares} shard documents.",
-        ]
-    else:
-        key_lines = ["Passphrase:", passphrase_final]
     recovery_meta = build_recovery_meta(
         passphrase=None if plan_sharding is not None else passphrase_final,
         quorum_threshold=plan_sharding.threshold if plan_sharding is not None else None,
@@ -644,16 +624,7 @@ def _backup_recovery_material(
         },
     )
 
-    append_signing_key_lines(
-        key_lines,
-        sign_pub=sign_pub,
-        sealed=plan.sealed,
-        stored_in_main=store_signing_key,
-        stored_as_shards=shard_signing_key,
-    )
-
     return (
-        key_lines,
         recovery_meta,
         doc_id,
         doc_hash,
@@ -665,20 +636,19 @@ def _backup_recovery_material(
 
 def _backup_signing_material(
     plan: DocumentPlan, signing_seed_override: bytes | None
-) -> tuple[bytes, bytes, bool, bool]:
-    # Generate signing keypair and determine key storage modes
+) -> tuple[bytes, bytes, bool]:
+    # Generate signing keypair and decide whether its seed is sharded
     if signing_seed_override is None:
         sign_priv, sign_pub = signing_module.generate_signing_keypair()
     else:
         sign_priv = bytes(signing_seed_override)
         sign_pub = derive_public_key(sign_priv)
-    store_signing_key = not plan.sealed
     shard_signing_key = (
         plan.sharding is not None
         and not plan.sealed
         and plan.signing_seed_mode == SigningSeedMode.SHARDED
     )
-    return sign_priv, sign_pub, store_signing_key, shard_signing_key
+    return sign_priv, sign_pub, shard_signing_key
 
 
 def _encrypt_backup_inputs(

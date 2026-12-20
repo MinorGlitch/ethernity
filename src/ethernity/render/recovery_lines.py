@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
-"""Build recovery-document key lines."""
+"""Format encoded text as grouped display lines."""
 
 from __future__ import annotations
 
@@ -50,26 +50,3 @@ def format_hex_lines(
 ) -> list[str]:
     encoded = data.hex()
     return format_grouped_lines(encoded, group_size=group_size, line_length=line_length)
-
-
-def append_signing_key_lines(
-    key_lines: list[str],
-    *,
-    sign_pub: bytes,
-    sealed: bool,
-    stored_in_main: bool,
-    stored_as_shards: bool = False,
-    not_stored_message: str = "Signing private key not stored.",
-) -> None:
-    key_lines.append("Signing public key (hex):")
-    key_lines.extend(format_hex_lines(sign_pub))
-    if sealed:
-        key_lines.append("Signing private key not stored (sealed backup).")
-        return
-
-    if stored_in_main:
-        key_lines.append("Signing private key stored in main document.")
-    if stored_as_shards:
-        key_lines.append("Signing private key stored in separate shard documents.")
-    if not stored_in_main and not stored_as_shards:
-        key_lines.append(not_stored_message)

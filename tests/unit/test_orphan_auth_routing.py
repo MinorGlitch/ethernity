@@ -127,7 +127,6 @@ def test_single_document_fallback_preserves_strict_and_unsigned_authentication(
         auth_frames=(orphan_auth,),
         passphrase="secret",
         allow_unsigned=allow_unsigned,
-        quiet=True,
     )
     inspection = inspect_from_request(request)
 

@@ -188,13 +188,26 @@ check that public header before starting decryption. One stanza with factor `log
 
 | Reader | Maximum `log_n` | Maximum total work per operation |
 | --- | --- | --- |
-| Desktop | 21 | `8 * 2^21` |
-| Browser | 20 | `8 * 2^20` |
+| Desktop | 22 | `8 * 2^22` |
+| Browser | 22 | `8 * 2^22` |
 
 These are recovery safety limits, not changes to the released v1 grammar. Supported factors are
 handled automatically; excessive work is rejected without an override. Decryption runs in
 workers that can be terminated on cancellation or timeout. Desktop workers also enforce CPU and
 memory limits. Work must not continue in the application process after a worker is stopped.
+
+The age library picks the work factor by timing the computer that creates the backup: it aims
+for about one second of work and has no upper limit of its own. The writer does not set or
+cap the factor. Both readers accept up to 22 because that is the most a browser can run:
+factor 22 needs one 4 GiB buffer, which Chrome, Firefox and Safari allocate, and factor 23
+needs 8 GiB, which Safari refuses. A new backup is read back through the desktop reader
+before it is saved, so a factor above 22 stops backup creation.
+The browser reader allows 120 seconds for one stanza up to factor 20 and doubles that for each
+step above it.
+
+The age library inside the desktop reader has a rule of its own: it refuses a factor more than
+4 above the one it would pick on the recovering computer. A backup made on a fast computer may
+therefore need the browser reader, or a faster computer, when recovered on a much slower one.
 
 ### PDFs and images
 

@@ -15,6 +15,9 @@
 
 import tempfile
 import unittest
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -144,6 +147,120 @@ def _backup_result() -> BackupResult:
     )
 
 
+_SERVICE = "ethernity.workflows.rebuild.service"
+_SOURCE_FILE = ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1)
+
+
+def _chain(
+    *,
+    signing_seed: bytes | None = None,
+    input_origin: str = "file",
+    input_roots: tuple[str, ...] = (),
+    **selected_head: object,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        manifest=BackupManifest(
+            created_at=1,
+            signing_seed=signing_seed,
+            files=(_SOURCE_FILE,),
+            input_origin=input_origin,
+            input_roots=input_roots,
+        ),
+        extracted=((_SOURCE_FILE, b"data"),),
+        **selected_head,
+    )
+
+
+def _sheet_settings(
+    *,
+    passphrase: tuple[int, int] | None = None,
+    signing_key: tuple[int, int] | None = None,
+) -> SimpleNamespace:
+    """Inherited (threshold, count) per sheet kind; None means no sheets of that kind."""
+
+    passphrase_threshold, passphrase_count = passphrase or (None, 0)
+    signing_key_threshold, signing_key_count = signing_key or (None, 0)
+    return SimpleNamespace(
+        passphrase_shard_threshold=passphrase_threshold,
+        passphrase_shard_count=passphrase_count,
+        signing_key_shard_threshold=signing_key_threshold,
+        signing_key_shard_count=signing_key_count,
+    )
+
+
+def _plan_without_sheets(auth_payload: SimpleNamespace | None = None) -> SimpleNamespace:
+    return _recovery_plan(
+        passphrase="secret",
+        doc_id=b"\x22" * 16,
+        doc_hash=b"\x44" * 32,
+        auth_payload=auth_payload,
+        shard_frames=(),
+    )
+
+
+@dataclass(frozen=True)
+class _RebuildStubs:
+    plan_recovery_request: mock.MagicMock
+    recover_chain: mock.MagicMock
+    plan_backup_request: mock.MagicMock
+    run_backup: mock.MagicMock
+    validated_root_dir: mock.MagicMock | None
+    infer_recovery_sheet_settings: mock.MagicMock | None
+
+
+@contextmanager
+def _stubbed_rebuild(
+    recovery_plan: SimpleNamespace,
+    chain: SimpleNamespace | Exception,
+    *,
+    root_dir: Path | None = None,
+    sheet_settings: SimpleNamespace | None = None,
+    sealed: bool = True,
+) -> Iterator[_RebuildStubs]:
+    """Stand in for source recovery and backup generation around the rebuild service.
+
+    `chain` is the recovered chain, or the error that recovering it raises. The source folder
+    check and sheet-policy inference stay real unless `root_dir` or `sheet_settings` is given.
+    """
+
+    with ExitStack() as stack:
+
+        def stub(name: str, **behavior: object) -> mock.MagicMock:
+            return stack.enter_context(mock.patch(f"{_SERVICE}.{name}", **behavior))
+
+        chain_behavior = (
+            {"side_effect": chain} if isinstance(chain, Exception) else {"return_value": chain}
+        )
+        recover_chain = stack.enter_context(
+            mock.patch.object(RecoverySession, "recover_chain", **chain_behavior)
+        )
+        stub("load_app_config", return_value=SimpleNamespace())
+        stub("apply_render_style", side_effect=lambda config, _design: config)
+        stub("apply_qr_chunk_size_override", side_effect=lambda config, _size: config)
+        backup_plan = SimpleNamespace(
+            sealed=sealed,
+            sharding=None,
+            signing_seed_mode="embedded",
+            signing_seed_sharding=None,
+        )
+        yield _RebuildStubs(
+            plan_recovery_request=stub("plan_recovery_request", return_value=recovery_plan),
+            recover_chain=recover_chain,
+            plan_backup_request=stub("plan_backup_request", return_value=backup_plan),
+            run_backup=stub("run_backup", return_value=_backup_result()),
+            validated_root_dir=(
+                None
+                if root_dir is None
+                else stub("_validated_rebuild_root_dir", return_value=root_dir)
+            ),
+            infer_recovery_sheet_settings=(
+                None
+                if sheet_settings is None
+                else stub("_infer_recovery_sheet_settings", return_value=sheet_settings)
+            ),
+        )
+
+
 class TestRebuildService(unittest.TestCase):
     def test_run_rebuild_rejects_missing_root_dir_with_rebuild_specific_message(self) -> None:
         with self.assertRaisesRegex(
@@ -212,20 +329,7 @@ class TestRebuildService(unittest.TestCase):
             )
 
     def test_run_rebuild_accepts_scan_source_without_root_dir(self) -> None:
-        chain = SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=None,
-                files=(ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="file",
-                input_roots=(),
-            ),
-            extracted=(
-                (ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1), b"data"),
-            ),
-            selected_extension_index=1,
-            selected_extension_doc_hash="55" * 32,
-        )
+        chain = _chain(selected_extension_index=1, selected_extension_doc_hash="55" * 32)
         recover_plan = _recovery_plan(
             passphrase="secret passphrase",
             doc_id=b"\x22" * 8,
@@ -233,55 +337,10 @@ class TestRebuildService(unittest.TestCase):
             auth_payload=None,
             shard_frames=(),
         )
-        inherited = SimpleNamespace(
-            passphrase_shard_threshold=None,
-            passphrase_shard_count=0,
-            signing_key_shard_threshold=None,
-            signing_key_shard_count=0,
-        )
 
-        with (
-            mock.patch(
-                "ethernity.workflows.rebuild.service._validated_rebuild_root_dir"
-            ) as validated_rebuild_root_dir,
-            mock.patch(
-                "ethernity.workflows.rebuild.service.plan_recovery_request",
-                return_value=recover_plan,
-            ) as plan_recovery_request,
-            mock.patch(
-                "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-                return_value=chain,
-            ),
-            mock.patch(
-                "ethernity.workflows.rebuild.service._infer_recovery_sheet_settings",
-                return_value=inherited,
-            ) as infer_recovery_sheet_settings,
-            mock.patch(
-                "ethernity.workflows.rebuild.service.load_app_config",
-                return_value=SimpleNamespace(),
-            ),
-            mock.patch(
-                "ethernity.workflows.rebuild.service.apply_render_style",
-                side_effect=lambda config, _design: config,
-            ),
-            mock.patch(
-                "ethernity.workflows.rebuild.service.apply_qr_chunk_size_override",
-                side_effect=lambda config, _size: config,
-            ),
-            mock.patch(
-                "ethernity.workflows.rebuild.service.plan_backup_request",
-                return_value=SimpleNamespace(
-                    sealed=True,
-                    sharding=None,
-                    signing_seed_mode="embedded",
-                    signing_seed_sharding=None,
-                ),
-            ),
-            mock.patch(
-                "ethernity.workflows.rebuild.service.run_backup",
-                return_value=_backup_result(),
-            ) as run_backup_mock,
-        ):
+        with _stubbed_rebuild(
+            recover_plan, chain, root_dir=Path("/unused"), sheet_settings=_sheet_settings()
+        ) as stubs:
             result = execute_rebuild_operation(
                 RebuildRequest(
                     scan_paths=["root.pdf", "extension-01.pdf"],
@@ -292,12 +351,14 @@ class TestRebuildService(unittest.TestCase):
             )
 
         self.assertEqual(result.doc_id, b"\xaa" * 8)
-        validated_rebuild_root_dir.assert_not_called()
-        recover_args = plan_recovery_request.call_args.args[0]
+        stubs.validated_root_dir.assert_not_called()
+        recover_args = stubs.plan_recovery_request.call_args.args[0]
         self.assertEqual(recover_args.scan_paths, ["root.pdf", "extension-01.pdf"])
-        self.assertEqual(infer_recovery_sheet_settings.call_args.kwargs["source_key_frames"], ())
-        self.assertIsNone(run_backup_mock.call_args.kwargs.get("promote_lock_path"))
-        self.assertIsNone(run_backup_mock.call_args.kwargs.get("prepare_promotion"))
+        self.assertEqual(
+            stubs.infer_recovery_sheet_settings.call_args.kwargs["source_key_frames"], ()
+        )
+        self.assertIsNone(stubs.run_backup.call_args.kwargs.get("promote_lock_path"))
+        self.assertIsNone(stubs.run_backup.call_args.kwargs.get("prepare_promotion"))
 
     def test_run_rebuild_rejects_output_dir_equal_to_root_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -523,18 +584,7 @@ class TestRebuildService(unittest.TestCase):
             doc_hash=doc_hash,
             sign_priv=sign_priv,
         )[:2]
-        chain = SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=None,
-                files=(ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="file",
-                input_roots=(),
-            ),
-            extracted=(
-                (ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1), b"data"),
-            ),
-        )
+        chain = _chain()
         recover_plan = _recovery_plan(
             passphrase="secret passphrase",
             doc_id=doc_id,
@@ -546,41 +596,7 @@ class TestRebuildService(unittest.TestCase):
             root_dir = Path(tmpdir) / "root"
             root_dir.mkdir()
             output_dir = Path(tmpdir) / "rebuilt"
-            with (
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.plan_recovery_request",
-                    return_value=recover_plan,
-                ),
-                mock.patch(
-                    "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-                    return_value=chain,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.load_app_config",
-                    return_value=SimpleNamespace(),
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.apply_render_style",
-                    side_effect=lambda config, _design: config,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.apply_qr_chunk_size_override",
-                    side_effect=lambda config, _size: config,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.plan_backup_request",
-                    return_value=SimpleNamespace(
-                        sealed=True,
-                        sharding=None,
-                        signing_seed_mode="embedded",
-                        signing_seed_sharding=None,
-                    ),
-                ) as plan_backup_request,
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.run_backup",
-                    return_value=_backup_result(),
-                ),
-            ):
+            with _stubbed_rebuild(recover_plan, chain) as stubs:
                 result = execute_rebuild_operation(
                     RebuildRequest(
                         backup_folder=str(root_dir),
@@ -591,7 +607,7 @@ class TestRebuildService(unittest.TestCase):
                 )
 
         self.assertEqual(result.doc_id, b"\xaa" * 8)
-        backup_args = plan_backup_request.call_args.args[0]
+        backup_args = stubs.plan_backup_request.call_args.args[0]
         self.assertEqual(backup_args.shard_threshold, 2)
         self.assertEqual(backup_args.shard_count, 3)
         self.assertTrue(backup_args.sealed)
@@ -611,17 +627,7 @@ class TestRebuildService(unittest.TestCase):
             doc_hash=extension_doc_hash,
             sign_priv=sign_priv,
         )[:2]
-        chain = SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=None,
-                files=(ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="file",
-                input_roots=(),
-            ),
-            extracted=(
-                (ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1), b"data"),
-            ),
+        chain = _chain(
             selected_extension_index=1,
             selected_extension_doc_hash=extension_doc_hash.hex(),
         )
@@ -636,41 +642,7 @@ class TestRebuildService(unittest.TestCase):
             root_dir = Path(tmpdir) / "root"
             root_dir.mkdir()
             output_dir = Path(tmpdir) / "rebuilt"
-            with (
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.plan_recovery_request",
-                    return_value=recover_plan,
-                ),
-                mock.patch(
-                    "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-                    return_value=chain,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.load_app_config",
-                    return_value=SimpleNamespace(),
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.apply_render_style",
-                    side_effect=lambda config, _design: config,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.apply_qr_chunk_size_override",
-                    side_effect=lambda config, _size: config,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.plan_backup_request",
-                    return_value=SimpleNamespace(
-                        sealed=True,
-                        sharding=None,
-                        signing_seed_mode="embedded",
-                        signing_seed_sharding=None,
-                    ),
-                ) as plan_backup_request,
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.run_backup",
-                    return_value=_backup_result(),
-                ),
-            ):
+            with _stubbed_rebuild(recover_plan, chain) as stubs:
                 result = execute_rebuild_operation(
                     RebuildRequest(
                         backup_folder=str(root_dir),
@@ -681,7 +653,7 @@ class TestRebuildService(unittest.TestCase):
                 )
 
         self.assertEqual(result.doc_id, b"\xaa" * 8)
-        backup_args = plan_backup_request.call_args.args[0]
+        backup_args = stubs.plan_backup_request.call_args.args[0]
         self.assertEqual(backup_args.shard_threshold, 2)
         self.assertEqual(backup_args.shard_count, 3)
         self.assertTrue(backup_args.sealed)
@@ -702,17 +674,7 @@ class TestRebuildService(unittest.TestCase):
             doc_hash=extension_doc_hash,
             sign_priv=sign_priv,
         )[:2]
-        chain = SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=None,
-                files=(ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="file",
-                input_roots=(),
-            ),
-            extracted=(
-                (ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1), b"data"),
-            ),
+        chain = _chain(
             selected_extension_index=1,
             selected_extension_doc_hash=extension_doc_hash.hex(),
         )
@@ -727,16 +689,7 @@ class TestRebuildService(unittest.TestCase):
             root_dir = Path(tmpdir) / "root"
             root_dir.mkdir()
             output_dir = Path(tmpdir) / "rebuilt"
-            with (
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.plan_recovery_request",
-                    return_value=recover_plan,
-                ),
-                mock.patch(
-                    "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-                    return_value=chain,
-                ),
-            ):
+            with _stubbed_rebuild(recover_plan, chain):
                 with self.assertRaises(ApiCommandError) as ctx:
                     execute_rebuild_operation(
                         RebuildRequest(
@@ -773,17 +726,7 @@ class TestRebuildService(unittest.TestCase):
             doc_hash=extension_doc_hash,
             sign_priv=sign_priv,
         )[:2]
-        chain = SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=None,
-                files=(ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="file",
-                input_roots=(),
-            ),
-            extracted=(
-                (ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1), b"data"),
-            ),
+        chain = _chain(
             selected_extension_index=1,
             selected_extension_doc_hash=extension_doc_hash.hex(),
         )
@@ -798,41 +741,7 @@ class TestRebuildService(unittest.TestCase):
             root_dir = Path(tmpdir) / "root"
             root_dir.mkdir()
             output_dir = Path(tmpdir) / "rebuilt"
-            with (
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.plan_recovery_request",
-                    return_value=recover_plan,
-                ),
-                mock.patch(
-                    "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-                    return_value=chain,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.load_app_config",
-                    return_value=SimpleNamespace(),
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.apply_render_style",
-                    side_effect=lambda config, _design: config,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.apply_qr_chunk_size_override",
-                    side_effect=lambda config, _size: config,
-                ),
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.plan_backup_request",
-                    return_value=SimpleNamespace(
-                        sealed=True,
-                        sharding=None,
-                        signing_seed_mode="embedded",
-                        signing_seed_sharding=None,
-                    ),
-                ) as plan_backup_request,
-                mock.patch(
-                    "ethernity.workflows.rebuild.service.run_backup",
-                    return_value=_backup_result(),
-                ),
-            ):
+            with _stubbed_rebuild(recover_plan, chain) as stubs:
                 result = execute_rebuild_operation(
                     RebuildRequest(
                         backup_folder=str(root_dir),
@@ -843,15 +752,13 @@ class TestRebuildService(unittest.TestCase):
                 )
 
         self.assertEqual(result.doc_id, b"\xaa" * 8)
-        backup_args = plan_backup_request.call_args.args[0]
+        backup_args = stubs.plan_backup_request.call_args.args[0]
         self.assertEqual(backup_args.shard_threshold, 2)
         self.assertEqual(backup_args.shard_count, 3)
         self.assertTrue(backup_args.sealed)
 
-    @mock.patch("ethernity.workflows.rebuild.service.run_backup")
-    @mock.patch(
-        "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-        side_effect=ApiCommandError(
+    def test_run_rebuild_refuses_to_create_a_backup_from_an_untrusted_head(self) -> None:
+        untrusted_head = ApiCommandError(
             code=issue_codes.RECOVERY_HEAD_UNTRUSTED,
             message=(
                 "latest supplied recovery head could not be trusted: "
@@ -875,38 +782,20 @@ class TestRebuildService(unittest.TestCase):
                 "validated_head_root_signing_key_verified": None,
                 "explicit_selection": False,
             },
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_recovery_request",
-        return_value=_recovery_plan(
-            passphrase="secret",
-            doc_id=b"\x22" * 16,
-            doc_hash=b"\x44" * 32,
-            auth_payload=None,
-            shard_frames=(),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._validated_rebuild_root_dir",
-        return_value=Path("/tmp/root"),
-    )
-    def test_run_rebuild_refuses_to_create_a_backup_from_an_untrusted_head(
-        self,
-        _validated_rebuild_root_dir: mock.MagicMock,
-        _plan_recover_from_args: mock.MagicMock,
-        _recover_chain_entries: mock.MagicMock,
-        run_backup_mock: mock.MagicMock,
-    ) -> None:
-        with self.assertRaises(ApiCommandError) as ctx:
-            execute_rebuild_operation(
-                RebuildRequest(
-                    backup_folder="/tmp/root",
-                    output_dir="/tmp/out",
-                    passphrase="secret",
-                    allow_stale_head=True,
+        )
+
+        with _stubbed_rebuild(
+            _plan_without_sheets(), untrusted_head, root_dir=Path("/tmp/root")
+        ) as stubs:
+            with self.assertRaises(ApiCommandError) as ctx:
+                execute_rebuild_operation(
+                    RebuildRequest(
+                        backup_folder="/tmp/root",
+                        output_dir="/tmp/out",
+                        passphrase="secret",
+                        allow_stale_head=True,
+                    )
                 )
-            )
 
         exc = ctx.exception
         self.assertEqual(exc.code, issue_codes.RECOVERY_HEAD_UNTRUSTED)
@@ -926,47 +815,27 @@ class TestRebuildService(unittest.TestCase):
         self.assertFalse(exc.details["backup_created"])
         self.assertIsNone(exc.details["failure_head_doc_hash"])
         self.assertIsNone(exc.details["latest_head_doc_hash"])
-        run_backup_mock.assert_not_called()
+        stubs.run_backup.assert_not_called()
 
-    @mock.patch("ethernity.workflows.rebuild.service.run_backup")
-    @mock.patch(
-        "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-        side_effect=ApiCommandError(
+    def test_run_rebuild_preserves_non_trust_command_errors(self) -> None:
+        key_mismatch = ApiCommandError(
             code=issue_codes.ROOT_SIGNING_KEY_MISMATCH,
             message="embedded signing seed does not match the verified root AUTH signing key",
             details={"stage": "replay"},
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_recovery_request",
-        return_value=_recovery_plan(
-            passphrase="secret",
-            doc_id=b"\x22" * 16,
-            doc_hash=b"\x44" * 32,
-            auth_payload=None,
-            shard_frames=(),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._validated_rebuild_root_dir",
-        return_value=Path("/tmp/root"),
-    )
-    def test_run_rebuild_preserves_non_trust_command_errors(
-        self,
-        _validated_rebuild_root_dir: mock.MagicMock,
-        _plan_recover_from_args: mock.MagicMock,
-        _recover_chain_entries: mock.MagicMock,
-        run_backup_mock: mock.MagicMock,
-    ) -> None:
-        with self.assertRaises(ApiCommandError) as ctx:
-            execute_rebuild_operation(
-                RebuildRequest(
-                    backup_folder="/tmp/root",
-                    output_dir="/tmp/out",
-                    passphrase="secret",
-                    allow_stale_head=True,
+        )
+
+        with _stubbed_rebuild(
+            _plan_without_sheets(), key_mismatch, root_dir=Path("/tmp/root")
+        ) as stubs:
+            with self.assertRaises(ApiCommandError) as ctx:
+                execute_rebuild_operation(
+                    RebuildRequest(
+                        backup_folder="/tmp/root",
+                        output_dir="/tmp/out",
+                        passphrase="secret",
+                        allow_stale_head=True,
+                    )
                 )
-            )
 
         exc = ctx.exception
         self.assertEqual(exc.code, issue_codes.ROOT_SIGNING_KEY_MISMATCH)
@@ -975,98 +844,41 @@ class TestRebuildService(unittest.TestCase):
             "embedded signing seed does not match the verified root AUTH signing key",
         )
         self.assertEqual(exc.details, {"stage": "replay"})
-        run_backup_mock.assert_not_called()
+        stubs.run_backup.assert_not_called()
 
-    @mock.patch("ethernity.workflows.rebuild.service.run_backup", return_value=_backup_result())
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_backup_request",
-        return_value=SimpleNamespace(
-            sealed=False,
-            sharding=None,
-            signing_seed_mode="embedded",
-            signing_seed_sharding=None,
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.apply_qr_chunk_size_override",
-        side_effect=lambda config, _size: config,
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.apply_render_style",
-        side_effect=lambda config, _design: config,
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.load_app_config",
-        return_value=SimpleNamespace(),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._infer_recovery_sheet_settings",
-        return_value=SimpleNamespace(
-            passphrase_shard_threshold=2,
-            passphrase_shard_count=3,
-            signing_key_shard_threshold=2,
-            signing_key_shard_count=3,
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-        return_value=SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=b"\x33" * 32,
-                files=(ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="directory",
-                input_roots=("reconstructed-state",),
-            ),
-            extracted=(
-                (ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1), b"data"),
-            ),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_recovery_request",
-        return_value=_recovery_plan(
-            passphrase="secret",
-            doc_id=b"\x22" * 16,
-            doc_hash=b"\x44" * 32,
-            auth_payload=SimpleNamespace(sign_pub=b"\x55" * 32),
-            shard_frames=(),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._validated_rebuild_root_dir",
-        return_value=Path("/tmp/root"),
-    )
-    def test_run_rebuild_reuses_root_signing_seed_and_inherited_policy(
-        self,
-        _validated_rebuild_root_dir: mock.MagicMock,
-        plan_recovery_request: mock.MagicMock,
-        recover_chain_entries: mock.MagicMock,
-        _infer_recovery_sheet_settings: mock.MagicMock,
-        load_app_config: mock.MagicMock,
-        apply_render_style: mock.MagicMock,
-        apply_qr_chunk_size_override: mock.MagicMock,
-        plan_backup_request: mock.MagicMock,
-        run_backup_mock: mock.MagicMock,
-    ) -> None:
-        result = execute_rebuild_operation(
-            RebuildRequest(
-                backup_folder="/tmp/root",
-                output_dir="/tmp/out",
-                passphrase="secret",
-                shard_text_files=["shard-a.txt"],
-                shard_payload_files=["shard-a.payloads"],
-                shard_scan_paths=["shard-a.pdf"],
-                auth_text_file="auth.txt",
-                auth_payloads_file="auth.payloads",
-                expected_head_doc_hash="ab" * 32,
-            )
+    def test_run_rebuild_reuses_root_signing_seed_and_inherited_policy(self) -> None:
+        chain = _chain(
+            signing_seed=b"\x33" * 32,
+            input_origin="directory",
+            input_roots=("reconstructed-state",),
         )
+        recover_plan = _plan_without_sheets(SimpleNamespace(sign_pub=b"\x55" * 32))
+
+        with _stubbed_rebuild(
+            recover_plan,
+            chain,
+            root_dir=Path("/tmp/root"),
+            sheet_settings=_sheet_settings(passphrase=(2, 3), signing_key=(2, 3)),
+            sealed=False,
+        ) as stubs:
+            result = execute_rebuild_operation(
+                RebuildRequest(
+                    backup_folder="/tmp/root",
+                    output_dir="/tmp/out",
+                    passphrase="secret",
+                    shard_text_files=["shard-a.txt"],
+                    shard_payload_files=["shard-a.payloads"],
+                    shard_scan_paths=["shard-a.pdf"],
+                    auth_text_file="auth.txt",
+                    auth_payloads_file="auth.payloads",
+                    expected_head_doc_hash="ab" * 32,
+                )
+            )
 
         self.assertEqual(result.doc_id, b"\xaa" * 8)
         self.assertEqual(result.expected_head_doc_hash, "ab" * 32)
         self.assertEqual(result.doc_hash, b"\xaa" * 32)
-        recover_args = plan_recovery_request.call_args.args[0]
+        recover_args = stubs.plan_recovery_request.call_args.args[0]
         self.assertIsInstance(recover_args, RecoveryRequest)
         self.assertEqual(tuple(recover_args.scan_paths), (str(Path("/tmp/root")),))
         self.assertEqual(recover_args.shard_text_files, ["shard-a.txt"])
@@ -1076,247 +888,29 @@ class TestRebuildService(unittest.TestCase):
         self.assertEqual(recover_args.auth_payloads_file, "auth.payloads")
         self.assertEqual(recover_args.expected_head_doc_hash, "ab" * 32)
         self.assertFalse(recover_args.allow_unsigned)
-        backup_args = plan_backup_request.call_args.args[0]
+        backup_args = stubs.plan_backup_request.call_args.args[0]
         self.assertEqual(backup_args.output_dir, "/tmp/out")
         self.assertEqual(backup_args.shard_threshold, 2)
         self.assertEqual(backup_args.shard_count, 3)
         self.assertEqual(backup_args.signing_key_mode, "sharded")
-        self.assertEqual(run_backup_mock.call_args.kwargs["signing_seed_override"], b"\x33" * 32)
-        self.assertEqual(run_backup_mock.call_args.kwargs["input_origin"], "directory")
-        self.assertEqual(
-            run_backup_mock.call_args.kwargs["input_roots"],
-            ["reconstructed-state"],
-        )
-        self.assertEqual(
-            run_backup_mock.call_args.kwargs["render_origin"].kind,
-            "rebuilt_backup",
-        )
-        self.assertNotIn("promote_lock_path", run_backup_mock.call_args.kwargs)
-        self.assertNotIn("prepare_promotion", run_backup_mock.call_args.kwargs)
-        self.assertNotIn("validate_promotion", run_backup_mock.call_args.kwargs)
+        backup_options = stubs.run_backup.call_args.kwargs
+        self.assertEqual(backup_options["signing_seed_override"], b"\x33" * 32)
+        self.assertEqual(backup_options["input_origin"], "directory")
+        self.assertEqual(backup_options["input_roots"], ["reconstructed-state"])
+        self.assertEqual(backup_options["render_origin"].kind, "rebuilt_backup")
+        self.assertNotIn("promote_lock_path", backup_options)
+        self.assertNotIn("prepare_promotion", backup_options)
+        self.assertNotIn("validate_promotion", backup_options)
 
-    @mock.patch("ethernity.workflows.rebuild.service.run_backup", return_value=_backup_result())
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_backup_request",
-        return_value=SimpleNamespace(
+    def test_run_rebuild_derives_public_key_from_manifest_seed_when_auth_missing(self) -> None:
+        with _stubbed_rebuild(
+            _plan_without_sheets(),
+            _chain(signing_seed=b"\x33" * 32),
+            root_dir=Path("/tmp/root"),
+            sheet_settings=_sheet_settings(passphrase=(2, 3), signing_key=(2, 3)),
             sealed=False,
-            sharding=None,
-            signing_seed_mode="embedded",
-            signing_seed_sharding=None,
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.apply_qr_chunk_size_override",
-        side_effect=lambda config, _size: config,
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.apply_render_style",
-        side_effect=lambda config, _design: config,
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.load_app_config",
-        return_value=SimpleNamespace(),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._infer_recovery_sheet_settings",
-        return_value=SimpleNamespace(
-            passphrase_shard_threshold=2,
-            passphrase_shard_count=3,
-            signing_key_shard_threshold=2,
-            signing_key_shard_count=3,
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-        return_value=SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=b"\x33" * 32,
-                files=(ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="file",
-                input_roots=(),
-            ),
-            extracted=(
-                (ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1), b"data"),
-            ),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_recovery_request",
-        return_value=_recovery_plan(
-            passphrase="secret",
-            doc_id=b"\x22" * 16,
-            doc_hash=b"\x44" * 32,
-            auth_payload=None,
-            shard_frames=(),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._validated_rebuild_root_dir",
-        return_value=Path("/tmp/root"),
-    )
-    def test_run_rebuild_derives_public_key_from_manifest_seed_when_auth_missing(
-        self,
-        _validated_rebuild_root_dir: mock.MagicMock,
-        _plan_recover_from_args: mock.MagicMock,
-        _recover_chain_entries: mock.MagicMock,
-        infer_recovery_sheet_settings: mock.MagicMock,
-        _load_app_config: mock.MagicMock,
-        _apply_render_style: mock.MagicMock,
-        _apply_qr_chunk_size_override: mock.MagicMock,
-        _plan_backup_from_args: mock.MagicMock,
-        _run_backup_mock: mock.MagicMock,
-    ) -> None:
-        result = execute_rebuild_operation(
-            RebuildRequest(
-                backup_folder="/tmp/root",
-                output_dir="/tmp/out",
-                passphrase="secret",
-                allow_stale_head=True,
-            )
-        )
-
-        self.assertEqual(result.doc_id, b"\xaa" * 8)
-        self.assertEqual(
-            infer_recovery_sheet_settings.call_args.kwargs["sign_pub"],
-            derive_public_key(b"\x33" * 32),
-        )
-        self.assertNotIn("allow_unsigned", infer_recovery_sheet_settings.call_args.kwargs)
-
-    @mock.patch("ethernity.workflows.rebuild.service.run_backup", return_value=_backup_result())
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_backup_request",
-        return_value=SimpleNamespace(
-            sealed=True,
-            sharding=None,
-            signing_seed_mode="embedded",
-            signing_seed_sharding=None,
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.apply_qr_chunk_size_override",
-        side_effect=lambda config, _size: config,
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.apply_render_style",
-        side_effect=lambda config, _design: config,
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.load_app_config",
-        return_value=SimpleNamespace(),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._infer_recovery_sheet_settings",
-        return_value=SimpleNamespace(
-            passphrase_shard_threshold=None,
-            passphrase_shard_count=0,
-            signing_key_shard_threshold=None,
-            signing_key_shard_count=0,
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-        return_value=SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=None,
-                files=(ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="file",
-                input_roots=(),
-            ),
-            extracted=(
-                (ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1), b"data"),
-            ),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_recovery_request",
-        return_value=_recovery_plan(
-            passphrase="secret",
-            doc_id=b"\x22" * 16,
-            doc_hash=b"\x44" * 32,
-            auth_payload=None,
-            shard_frames=(),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._validated_rebuild_root_dir",
-        return_value=Path("/tmp/root"),
-    )
-    def test_run_rebuild_allows_sealed_rescue_flow_without_root_auth(
-        self,
-        _validated_rebuild_root_dir: mock.MagicMock,
-        _plan_recover_from_args: mock.MagicMock,
-        _recover_chain_entries: mock.MagicMock,
-        infer_recovery_sheet_settings: mock.MagicMock,
-        _load_app_config: mock.MagicMock,
-        _apply_render_style: mock.MagicMock,
-        _apply_qr_chunk_size_override: mock.MagicMock,
-        _plan_backup_from_args: mock.MagicMock,
-        run_backup_mock: mock.MagicMock,
-    ) -> None:
-        result = execute_rebuild_operation(
-            RebuildRequest(
-                backup_folder="/tmp/root",
-                output_dir="/tmp/out",
-                passphrase="secret",
-                allow_stale_head=True,
-            )
-        )
-
-        self.assertEqual(result.doc_id, b"\xaa" * 8)
-        self.assertIsNone(infer_recovery_sheet_settings.call_args.kwargs["sign_pub"])
-        self.assertNotIn("allow_unsigned", infer_recovery_sheet_settings.call_args.kwargs)
-        backup_args = _plan_backup_from_args.call_args.args[0]
-        self.assertIsNone(backup_args.shard_threshold)
-        self.assertIsNone(backup_args.shard_count)
-        self.assertIsNone(run_backup_mock.call_args.kwargs["signing_seed_override"])
-
-    @mock.patch(
-        "ethernity.workflows.recovery.session.RecoverySession.recover_chain",
-        return_value=SimpleNamespace(
-            manifest=BackupManifest(
-                created_at=1,
-                signing_seed=b"\x33" * 32,
-                files=(ManifestFile(path="a.txt", size=1, sha256=b"\x11" * 32, mtime=1),),
-                input_origin="file",
-                input_roots=(),
-            ),
-            extracted=((ManifestFile(path="a.txt", size=1, sha256=b"\x11" * 32, mtime=1), b"a"),),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service.plan_recovery_request",
-        return_value=_recovery_plan(
-            passphrase="secret",
-            doc_id=b"\x22" * 16,
-            doc_hash=b"\x44" * 32,
-            auth_payload=SimpleNamespace(sign_pub=b"\x55" * 32),
-            shard_frames=(),
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._infer_recovery_sheet_settings",
-        return_value=SimpleNamespace(
-            passphrase_shard_threshold=None,
-            passphrase_shard_count=0,
-            signing_key_shard_threshold=2,
-            signing_key_shard_count=3,
-        ),
-    )
-    @mock.patch(
-        "ethernity.workflows.rebuild.service._validated_rebuild_root_dir",
-        return_value=Path("/tmp/root"),
-    )
-    def test_run_rebuild_rejects_invalid_inherited_signing_key_shard_policy(
-        self,
-        _validated_rebuild_root_dir: mock.MagicMock,
-        _infer_recovery_sheet_settings: mock.MagicMock,
-        _plan_recover_from_args: mock.MagicMock,
-        _recover_chain_entries: mock.MagicMock,
-    ) -> None:
-        with self.assertRaisesRegex(ValueError, "signing-key shards require passphrase shards"):
-            execute_rebuild_operation(
+        ) as stubs:
+            result = execute_rebuild_operation(
                 RebuildRequest(
                     backup_folder="/tmp/root",
                     output_dir="/tmp/out",
@@ -1324,6 +918,55 @@ class TestRebuildService(unittest.TestCase):
                     allow_stale_head=True,
                 )
             )
+
+        self.assertEqual(result.doc_id, b"\xaa" * 8)
+        inference = stubs.infer_recovery_sheet_settings.call_args.kwargs
+        self.assertEqual(inference["sign_pub"], derive_public_key(b"\x33" * 32))
+        self.assertNotIn("allow_unsigned", inference)
+
+    def test_run_rebuild_allows_sealed_rescue_flow_without_root_auth(self) -> None:
+        with _stubbed_rebuild(
+            _plan_without_sheets(),
+            _chain(),
+            root_dir=Path("/tmp/root"),
+            sheet_settings=_sheet_settings(),
+        ) as stubs:
+            result = execute_rebuild_operation(
+                RebuildRequest(
+                    backup_folder="/tmp/root",
+                    output_dir="/tmp/out",
+                    passphrase="secret",
+                    allow_stale_head=True,
+                )
+            )
+
+        self.assertEqual(result.doc_id, b"\xaa" * 8)
+        inference = stubs.infer_recovery_sheet_settings.call_args.kwargs
+        self.assertIsNone(inference["sign_pub"])
+        self.assertNotIn("allow_unsigned", inference)
+        backup_args = stubs.plan_backup_request.call_args.args[0]
+        self.assertIsNone(backup_args.shard_threshold)
+        self.assertIsNone(backup_args.shard_count)
+        self.assertIsNone(stubs.run_backup.call_args.kwargs["signing_seed_override"])
+
+    def test_run_rebuild_rejects_invalid_inherited_signing_key_shard_policy(self) -> None:
+        with _stubbed_rebuild(
+            _plan_without_sheets(SimpleNamespace(sign_pub=b"\x55" * 32)),
+            _chain(signing_seed=b"\x33" * 32),
+            root_dir=Path("/tmp/root"),
+            sheet_settings=_sheet_settings(signing_key=(2, 3)),
+        ) as stubs:
+            with self.assertRaisesRegex(ValueError, "signing-key shards require passphrase shards"):
+                execute_rebuild_operation(
+                    RebuildRequest(
+                        backup_folder="/tmp/root",
+                        output_dir="/tmp/out",
+                        passphrase="secret",
+                        allow_stale_head=True,
+                    )
+                )
+
+        stubs.run_backup.assert_not_called()
 
 
 def test_rebuild_policy_decodes_unique_sheets_once_and_reuses_verified_quorum() -> None:

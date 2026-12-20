@@ -27,7 +27,6 @@ def generated_recovery_request(
             shard_payload_files=tuple(state.recovery_payload_files),
             auth_text_file=state.auth_text_file,
             auth_payloads_file=state.auth_payloads_file,
-            quiet=True,
         )
     return GeneratedRecoveryCheckRequest(
         documents=result.recovery_check_paths,

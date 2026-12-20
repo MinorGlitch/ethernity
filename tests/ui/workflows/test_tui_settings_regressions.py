@@ -371,6 +371,52 @@ def test_settings_reset_never_reports_success_when_persistence_fails(
     assert notices[-1][1] == "error"
 
 
+def test_disable_animations_setting_turns_app_animations_off_and_back_on(tmp_path: Path) -> None:
+    settings = _config_settings(tmp_path)
+    app = EthernityApp(settings_state=settings)
+    default_level = app.animation_level
+    assert default_level != "none"
+
+    settings.set_setting_value("ui_no_animations", True)
+    app._rehydrate_workflow_defaults()
+    assert app.animation_level == "none"
+    assert settings.execute().ok
+    assert EthernityApp(settings_state=settings).animation_level == "none"
+
+    settings.set_setting_value("ui_no_animations", False)
+    app._rehydrate_workflow_defaults()
+    assert app.animation_level == default_level
+
+
+def test_saving_over_an_unreadable_settings_file_says_where_the_old_one_went(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.toml"
+    config_path.write_text('[page\nsize = "A5"\n', encoding="utf-8")
+    settings = SettingsTaskState.from_current(config_path)
+    notices: list[tuple[str, str]] = []
+    app = SimpleNamespace(
+        settings_state=settings,
+        _last_execution_result=None,
+        running_task=None,
+        notify=lambda message, **kwargs: notices.append((message, kwargs.get("severity", ""))),
+        refresh_task_view=Mock(),
+        _rehydrate_workflow_defaults=Mock(),
+    )
+    controller = SettingsController(cast(SettingsControllerApp, cast(Any, app)))
+
+    assert controller.apply_text("qr_chunk_size", "2048")
+
+    kept_path = tmp_path / "config.toml.invalid"
+    assert settings.save_status == "Saved"
+    assert kept_path.read_text(encoding="utf-8") == '[page\nsize = "A5"\n'
+    assert [severity for _message, severity in notices] == ["warning"]
+    assert str(kept_path) in notices[0][0]
+
+    assert controller.apply_text("qr_chunk_size", "1024")
+    assert len(notices) == 1
+
+
 def test_failed_settings_save_retries_when_text_is_resubmitted_unchanged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

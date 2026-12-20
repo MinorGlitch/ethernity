@@ -4,8 +4,8 @@ from dataclasses import replace
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import QR_PAYLOAD_CODEC_BASE64, encode_qr_payload
 from ethernity.render.direct_pdf.shard_frame_consistency import validate_shard_frame_consistency
-from ethernity.render.doc_types import DOC_TYPE_SHARD
-from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
+from ethernity.render.doc_types import DOC_TYPE_MAIN, DOC_TYPE_SHARD
+from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, ShardPosition
 
 
 def _inputs(*, qr_payloads: tuple[bytes | str, ...] | None = None) -> RenderInputs:
@@ -21,6 +21,7 @@ def _inputs(*, qr_payloads: tuple[bytes | str, ...] | None = None) -> RenderInpu
         frames=(frame,),
         output_path="out.pdf",
         context={},
+        shard=ShardPosition(index=1, total=3, threshold=2),
         doc_type=DOC_TYPE_SHARD,
         design_name="forge",
         origin=DocumentOrigin(kind="root_backup"),
@@ -29,6 +30,22 @@ def _inputs(*, qr_payloads: tuple[bytes | str, ...] | None = None) -> RenderInpu
         render_fallback=True,
         fallback_sections=(FallbackSection(label="SHARD PAYLOAD", frame=frame),),
     )
+
+
+class TestShardPosition(unittest.TestCase):
+    def test_shard_documents_require_a_typed_position(self) -> None:
+        with self.assertRaisesRegex(ValueError, "shard position is required"):
+            replace(_inputs(), shard=None)
+
+    def test_other_documents_reject_a_shard_position(self) -> None:
+        with self.assertRaisesRegex(ValueError, "only valid for shard documents"):
+            replace(_inputs(), doc_type=DOC_TYPE_MAIN)
+
+    def test_impossible_positions_are_rejected(self) -> None:
+        for index, total, threshold in ((0, 3, 2), (1, 0, 1), (1, 3, 0), (1, 2, 3)):
+            with self.subTest(index=index, total=total, threshold=threshold):
+                with self.assertRaises(ValueError):
+                    ShardPosition(index=index, total=total, threshold=threshold)
 
 
 class TestDirectPdfShardFrameConsistency(unittest.TestCase):

@@ -30,6 +30,7 @@ from ethernity.page_sizes import (
     normalize_paper_size_name,
     resolve_paper_size,
 )
+from ethernity.render.doc_types import SHARD_DOC_TYPES
 
 if TYPE_CHECKING:
     from ethernity.encoding.framing import Frame
@@ -51,6 +52,21 @@ class DocumentOrigin:
     extension_index: int | None = None
     update_mode: UpdateMode = UpdateMode.INCREMENTAL
     root_doc_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ShardPosition:
+    """One shard's place in its set and the quorum that set needs."""
+
+    index: int
+    total: int
+    threshold: int
+
+    def __post_init__(self) -> None:
+        if min(self.index, self.total, self.threshold) < 1:
+            raise ValueError("shard index, total, and threshold must be at least 1")
+        if self.threshold > self.total:
+            raise ValueError("shard threshold cannot exceed shard total")
 
 
 @dataclass(frozen=True)
@@ -76,8 +92,8 @@ class RenderInputs:
     fallback_sections: Sequence[FallbackSection] | None = None
     render_qr: bool = True
     render_fallback: bool = True
-    key_lines: Sequence[str] | None = None
     recovery_meta: RecoveryMeta | None = None
+    shard: ShardPosition | None = None
     layout_debug_json_path: str | Path | None = None
     page_size: PaperSize | None = None
     on_page: Callable[[str, int, int], None] | None = None
@@ -85,6 +101,11 @@ class RenderInputs:
     def __post_init__(self) -> None:
         if self.origin is None:
             raise ValueError("render origin is required")
+        is_shard_document = self.doc_type.strip().lower() in SHARD_DOC_TYPES
+        if is_shard_document and self.shard is None:
+            raise ValueError("shard position is required for shard documents")
+        if self.shard is not None and not is_shard_document:
+            raise ValueError("shard position is only valid for shard documents")
         if self.render_fallback and not self.fallback_sections:
             raise ValueError("fallback_sections are required when render_fallback is enabled")
         if self.page_size is not None and not isinstance(self.page_size, PaperSize):

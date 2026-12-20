@@ -141,8 +141,9 @@ def test_command_reports_conflict_before_execution(tmp_path, monkeypatch, mode) 
         ],
     )
 
-    assert result.exit_code == (0 if mode == "--preview" else 1)
+    assert result.exit_code == 1
     message = " ".join(result.output.split())
+    assert "Error: Replace recovery documents is not ready." in message
     assert "choose a new folder" in message
     assert "may be replaced" not in message
     assert (output / "keep.txt").read_text() == "original"

@@ -207,7 +207,7 @@ def _load_replacement_input_state(
     )
     signing_key_frames = [
         *detected_signing_key_frames,
-        *_signing_key_shard_frames_from_args(args, quiet=args.quiet),
+        *_signing_key_shard_frames_from_args(args),
     ]
     return _ReplacementInputState(
         config=config,
@@ -288,7 +288,6 @@ def _recovery_request_for_replacement(args: ReplacementRecoveryRequest) -> Recov
         frames=args.frames,
         extension_index=args.extension_index,
         extension_doc_hash=args.extension_doc_hash,
-        quiet=args.quiet,
     )
     return normalize_recovery_request(recovery_request)
 
@@ -327,14 +326,14 @@ def _validate_replacement_counts(args: ReplacementRecoveryRequest) -> None:
     validate_quorum_pair(
         args.shard_threshold,
         args.shard_count,
-        pair_label="--shard-threshold and --shard-count",
+        pair_label="recovery threshold and recovery count",
         required=(args.create_passphrase_shards and args.passphrase_replacement_count is None),
     )
     validate_quorum_pair(
         args.signing_key_shard_threshold,
         args.signing_key_shard_count,
         label="signing-key shard",
-        pair_label=("--signing-key-shard-threshold and --signing-key-shard-count"),
+        pair_label="signing-key threshold and signing-key count",
         required=False,
     )
     if args.create_signing_key_shards:
@@ -625,9 +624,7 @@ def _create_passphrase_output(
     return passphrase_resolution, shard_payloads
 
 
-def _signing_key_shard_frames_from_args(
-    args: ReplacementRecoveryRequest, *, quiet: bool
-) -> list[Frame]:
+def _signing_key_shard_frames_from_args(args: ReplacementRecoveryRequest) -> list[Frame]:
     signing_key_frames = list(args.signing_key_shard_frames or [])
     fallback_files = list(args.signing_key_shard_text_files or [])
     payload_files = list(args.signing_key_shard_payload_files or [])
@@ -639,11 +636,9 @@ def _signing_key_shard_frames_from_args(
         shard_payload_files=payload_files,
         shard_frames=signing_key_frames,
         shard_scan_paths=scan_files,
-        quiet=quiet,
     )
     frames, _fallback_files, _payload_files, _scan_files = recover_inputs.load_shard_frames(
         temp_args,
-        quiet=quiet,
     )
     return frames
 

@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict
 class QrConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    # Keep these in step with [qr] in the shipped config.toml; a test compares the two.
     error: str = "M"
     scale: int = 4
     border: int = 4

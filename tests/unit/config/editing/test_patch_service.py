@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 
 import ethernity.config.install as installer
+from ethernity.config.editing import service
 from ethernity.config.editing.models import ConfigPatchError
 from ethernity.config.editing.service import apply_config_patch
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -98,6 +99,67 @@ def test_patch_repairs_invalid_toml() -> None:
 
     assert snapshot.status == "valid"
     assert parsed["page"]["size"] == "LETTER"
+
+
+INVALID_TOML = '[defaults.backup\r\noutput_dir = "my only copy of this path"\r\n'
+
+
+def test_repairing_invalid_toml_keeps_the_unreadable_file() -> None:
+    with temporary_config_path() as path:
+        path.write_bytes(INVALID_TOML.encode())
+        snapshot = apply_config_patch(path, {"values": {"page": {"size": "LETTER"}}})
+        kept_path = path.with_name("config.toml.invalid")
+
+        assert snapshot.status == "valid"
+        assert snapshot.kept_invalid_path == str(kept_path)
+        assert kept_path.read_bytes() == INVALID_TOML.encode()
+        assert tomllib.loads(path.read_text(encoding="utf-8"))["page"]["size"] == "LETTER"
+
+
+def test_repairing_invalid_toml_never_overwrites_an_earlier_kept_file() -> None:
+    with temporary_config_path() as path:
+        earlier = path.with_name("config.toml.invalid")
+        earlier.write_text("kept by an earlier repair", encoding="utf-8")
+        path.write_bytes(INVALID_TOML.encode())
+
+        snapshot = apply_config_patch(path, {"values": {"page": {"size": "LETTER"}}})
+
+        assert earlier.read_text(encoding="utf-8") == "kept by an earlier repair"
+        assert snapshot.kept_invalid_path == str(path.with_name("config.toml.invalid-2"))
+        assert Path(snapshot.kept_invalid_path).read_bytes() == INVALID_TOML.encode()
+
+
+def test_saving_a_readable_config_keeps_no_extra_file() -> None:
+    wrong_value = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8").replace(
+        'size = "A4"', 'size = "A0"', 1
+    )
+    for initial_text in (DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"), wrong_value):
+        with temporary_config_path(initial_text) as path:
+            snapshot = apply_config_patch(path, {"values": {"page": {"size": "LETTER"}}})
+
+            assert snapshot.status == "valid"
+            assert snapshot.kept_invalid_path is None
+            assert sorted(item.name for item in path.parent.iterdir()) == ["config.toml"]
+
+
+def test_failed_repair_restores_the_unreadable_file_and_drops_the_copy() -> None:
+    with temporary_config_path() as path:
+        path.write_bytes(INVALID_TOML.encode())
+        real_write = service.write_text_atomic
+        failed = []
+
+        def fail_once(target: Path, text: str) -> None:
+            if not failed:
+                failed.append(target)
+                raise OSError("disk is full")
+            real_write(target, text)
+
+        with mock.patch.object(service, "write_text_atomic", side_effect=fail_once):
+            with pytest.raises(OSError, match="disk is full"):
+                apply_config_patch(path, {"values": {"page": {"size": "LETTER"}}})
+
+        assert sorted(item.name for item in path.parent.iterdir()) == ["config.toml"]
+        assert "my only copy of this path" in path.read_text(encoding="utf-8")
 
 
 def test_patch_resets_onboarding_marker() -> None:

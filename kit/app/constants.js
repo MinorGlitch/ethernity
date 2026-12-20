@@ -65,4 +65,5 @@ export const MAX_RECOVERY_TEXT_BYTES = 10_485_760;
 export const MAX_DECOMPRESSED_PAYLOAD_BYTES = 67_108_864;
 export const MAX_RECOVERY_DECODED_CHUNK_BYTES = 4 * MAX_DECOMPRESSED_PAYLOAD_BYTES;
 export const textEncoder = new TextEncoder();
-export const textDecoder = new TextDecoder();
+// Recovered secrets are exact byte strings; a leading U+FEFF must survive decoding.
+export const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });

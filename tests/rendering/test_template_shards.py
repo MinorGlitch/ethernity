@@ -20,7 +20,7 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import engine
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
-from ethernity.render.types import DocumentOrigin, FallbackSection
+from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.template_samples import DESIGNS, SIZES, inputs_for
 
@@ -181,15 +181,7 @@ def test_signing_sheet_instructions_and_specs_use_actual_quorum(
     tmp_path, index, total, threshold, size
 ):
     inputs = inputs_for(tmp_path, "forge", "signing_key_shard", size=size)
-    inputs = replace(
-        inputs,
-        context={
-            **inputs.context,
-            "shard_index": index,
-            "shard_total": total,
-            "shard_threshold": threshold,
-        },
-    )
+    inputs = replace(inputs, shard=ShardPosition(index=index, total=total, threshold=threshold))
     render_frames_to_pdf(inputs)
     text = " ".join(extract_pdf_text(PdfReader(inputs.output_path)).lower().split())
     assert f"shard {index} of {total}" in text

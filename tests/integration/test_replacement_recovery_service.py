@@ -145,7 +145,6 @@ class TestReplacementRecoveryService(unittest.TestCase):
             shard_payload_files=("original-shards.txt",),
             passphrase_replacement_count=1,
             create_signing_key_shards=False,
-            quiet=True,
         )
         plan = SimpleNamespace(
             ciphertext=b"ciphertext",
@@ -210,7 +209,6 @@ class TestReplacementRecoveryService(unittest.TestCase):
             shard_payload_files=("original-shards.txt",),
             passphrase_replacement_count=1,
             create_signing_key_shards=False,
-            quiet=True,
         )
         plan = SimpleNamespace(
             ciphertext=b"ciphertext",
@@ -275,7 +273,6 @@ class TestReplacementRecoveryService(unittest.TestCase):
             shard_threshold=2,
             shard_count=2,
             create_signing_key_shards=False,
-            quiet=True,
         )
         plan = SimpleNamespace(
             ciphertext=b"ciphertext",

@@ -6,7 +6,7 @@ from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.page_sizes import PaperSize
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
+from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, ShardPosition
 
 DESIGNS = tuple(list_design_definitions())
 
@@ -47,10 +47,8 @@ def inputs_for(
         context={
             "created_timestamp_utc": "2026-07-06 12:00 UTC",
             "doc_id": "88" * 8,
-            "shard_index": 1,
-            "shard_total": 3,
-            "shard_threshold": 2,
         },
+        shard=ShardPosition(index=1, total=3, threshold=2) if shard else None,
         render_qr=kind in ("main", "kit", "shard", "signing_key_shard"),
         render_fallback=kind == "recovery" or shard,
         recovery_meta=build_recovery_meta(

@@ -24,7 +24,8 @@ from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES, MAX_MAIN_FRAME_TOTAL
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, decode_frame
 from ethernity.encoding.zbase32 import decode_fallback_lines as _decode_fallback_lines
 
-DEFAULT_CHUNK_SIZE = 1024
+# Matches qr.chunk_size in the shipped config.toml; a test compares the two.
+DEFAULT_CHUNK_SIZE = 512
 
 
 def chunk_payload(

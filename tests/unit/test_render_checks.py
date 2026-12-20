@@ -40,6 +40,7 @@ from ethernity.render.types import (
     RenderedDocumentSummary,
     RenderInputs,
     RenderRect,
+    ShardPosition,
 )
 
 
@@ -233,6 +234,7 @@ class TestRenderSummarys(unittest.TestCase):
             output_path="/tmp/out.pdf",
             context={},
             doc_type="shard",
+            shard=ShardPosition(index=1, total=3, threshold=2),
             origin=DocumentOrigin(kind="root_backup"),
             render_fallback=False,
         )

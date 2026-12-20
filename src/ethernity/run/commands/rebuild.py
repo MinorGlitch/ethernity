@@ -4,9 +4,10 @@ from pathlib import Path
 
 import click
 
-from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_names, resolve_paper_size
-from ethernity.run.context import current_config_path
+from ethernity.page_sizes import paper_size_names
 from ethernity.run.execution import run_task
+from ethernity.run.passphrase import passphrase_options, resolve_passphrase
+from ethernity.run.task_state import saved_task_state
 from ethernity.tasks.rebuild import RebuildTaskState
 
 
@@ -28,7 +29,7 @@ from ethernity.tasks.rebuild import RebuildTaskState
     type=click.Path(file_okay=False, path_type=Path),
     help="Parent folder for the rebuilt backup-<id> folder.",
 )
-@click.option("--passphrase", help="Passphrase to unlock the backup.")
+@passphrase_options("Passphrase to unlock the backup.")
 @click.option(
     "--recovery-document",
     "recovery_documents",
@@ -70,9 +71,9 @@ from ethernity.tasks.rebuild import RebuildTaskState
     "--paper",
     "paper_size",
     type=click.Choice(paper_size_names()),
-    default=DEFAULT_PAPER_SIZE_NAME,
+    help="Paper size. Defaults to the saved setting.",
 )
-@click.option("--design", default="sentinel", show_default=True, help="Built-in render style.")
+@click.option("--design", help="Built-in render style. Defaults to the saved setting.")
 @click.option("--preview", is_flag=True, help="Preview the task without writing files.")
 @click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
 @click.pass_context
@@ -82,6 +83,7 @@ def rebuild(
     source_paths: tuple[Path, ...],
     output_dir: Path | None,
     passphrase: str | None,
+    passphrase_file: Path | None,
     recovery_documents: tuple[Path, ...],
     recovery_payload_files: tuple[Path, ...],
     auth_text_file: Path | None,
@@ -89,19 +91,20 @@ def rebuild(
     qr_chunk_size: int | None,
     expected_head_doc_hash: str | None,
     allow_stale_head: bool,
-    paper_size: str,
-    design: str,
+    paper_size: str | None,
+    design: str | None,
     preview: bool,
     yes: bool,
 ) -> None:
     """Rebuild a backup from its latest recoverable state."""
 
-    state = RebuildTaskState(
+    state = saved_task_state(
+        ctx,
+        RebuildTaskState,
         backup_folder=backup_folder,
-        config_path=current_config_path(ctx),
         source_paths=list(source_paths),
         output_dir=output_dir,
-        passphrase=passphrase,
+        passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
         recovery_documents=list(recovery_documents),
         recovery_payload_files=list(recovery_payload_files),
         auth_text_file=auth_text_file,
@@ -109,7 +112,7 @@ def rebuild(
         qr_chunk_size=qr_chunk_size,
         expected_head_doc_hash=expected_head_doc_hash,
         allow_stale_head=allow_stale_head,
-        paper_size=resolve_paper_size(paper_size).name,
+        paper_size=paper_size,
         design=design,
     )
     run_task(

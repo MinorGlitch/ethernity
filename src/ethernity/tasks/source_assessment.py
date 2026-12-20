@@ -485,7 +485,6 @@ def _recovery_request(request: SourceAssessmentRequest) -> RecoveryRequest:
         auth_text_file=request.auth_text_file,
         auth_payloads_file=request.auth_payloads_file,
         allow_unsigned=request.allow_unsigned,
-        quiet=True,
     )
 
 

@@ -13,7 +13,10 @@ from ethernity.core.failures import FailureStage
 
 MAX_AGE_HEADER_BYTES = 64 * 1024
 MAX_AGE_HEADER_LINE_BYTES = 4096
-MAX_RECOVERY_SCRYPT_LOG_N = 21
+# age picks the factor by timing the computer that writes a backup and sets no upper limit.
+# 22 needs one 4 GiB scrypt buffer, the most a browser reader can allocate, so both readers
+# stop there. Keep this equal to MAX_BROWSER_AGE_SCRYPT_LOG_N in kit/lib/age_scrypt.js.
+MAX_RECOVERY_SCRYPT_LOG_N = 22
 MAX_RECOVERY_KDF_WORK = 8 * (2**MAX_RECOVERY_SCRYPT_LOG_N)
 
 

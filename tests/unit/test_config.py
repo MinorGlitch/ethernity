@@ -24,12 +24,38 @@ from ethernity.config import (
     load_app_config,
     load_cli_defaults,
 )
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.config.types import DEFAULT_EXTENSION_CHUNKING_PROFILE
 from ethernity.encoding.chunking import DEFAULT_CHUNK_SIZE
 from ethernity.page_sizes import paper_size_names
+from ethernity.qr.codec import QrConfig
+from ethernity.tasks.settings import SettingsTaskState
 
 
 class TestConfig(unittest.TestCase):
+    def test_qr_code_defaults_match_the_shipped_config(self) -> None:
+        """Documents rendered without a config must look like ones rendered with the shipped one.
+
+        The forge recovery kit cannot be scanned without a quiet zone, and it shipped broken
+        while the code default was 4 and the shipped border was 0.
+        """
+        shipped = load_app_config(path=DEFAULT_CONFIG_PATH).qr_config
+        code_default = QrConfig()
+
+        for field in ("error", "scale", "border", "kind", "version", "mask", "micro"):
+            with self.subTest(field=field):
+                self.assertEqual(getattr(shipped, field), getattr(code_default, field))
+        self.assertGreaterEqual(shipped.border, 1)
+
+    def test_chunk_size_code_default_matches_the_shipped_config(self) -> None:
+        """A config file without qr.chunk_size must behave like the shipped one."""
+        shipped = load_app_config(path=DEFAULT_CONFIG_PATH)
+        descriptor = SettingsTaskState().descriptor("qr_chunk_size")
+
+        self.assertEqual(shipped.qr_chunk_size, DEFAULT_CHUNK_SIZE)
+        assert descriptor is not None
+        self.assertEqual(descriptor.default, DEFAULT_CHUNK_SIZE)
+
     @staticmethod
     def _with_required_qr_payload_codec(toml: str) -> str:
         marker = "[defaults.backup]"

@@ -263,7 +263,6 @@ class RebuildTaskState(RecoveryTaskState):
             paper_size=self.paper_size,
             design=self.design,
             qr_chunk_size=self.qr_chunk_size,
-            quiet=True,
         )
 
     def _has_exactly_one_source(self) -> bool:

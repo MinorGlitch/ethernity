@@ -83,7 +83,6 @@ def test_backup_preparation_retains_paths_and_execution_options(
         output_dir=tmp_path / "output",
         layout_debug_dir=tmp_path / "layout",
         sealed=True,
-        quiet=True,
     )
     prepared = backup_service.prepare_backup_run(request)
     assert prepared.request is request
@@ -102,7 +101,6 @@ def test_backup_preparation_retains_paths_and_execution_options(
     assert backup_service.execute_prepared_backup(prepared) is result
     assert received["output_dir"] == request.output_dir
     assert received["layout_debug_dir"] == request.layout_debug_dir
-    assert received["quiet"] is True
 
 
 def test_recovery_normalizes_fingerprints_without_changing_the_callers_request() -> None:

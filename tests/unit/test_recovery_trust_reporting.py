@@ -83,7 +83,7 @@ def test_root_recovery_reports_only_the_trust_established_by_verification(
         ),
     )
 
-    result = execute_recover_plan(plan, quiet=True)
+    result = execute_recover_plan(plan)
 
     assert Path(result.written_paths[0]).read_bytes() == b"recover me"
     assert result.trust_basis == expected_basis

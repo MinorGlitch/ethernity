@@ -5,8 +5,9 @@ from pathlib import Path
 import click
 
 from ethernity.run.commands.recovery_inputs import recovery_source_fields
-from ethernity.run.context import current_config_path
 from ethernity.run.execution import run_task
+from ethernity.run.passphrase import passphrase_options, resolve_passphrase
+from ethernity.run.task_state import saved_task_state
 from ethernity.tasks.restore import RestoreTarget, RestoreTaskState
 
 
@@ -23,7 +24,7 @@ from ethernity.tasks.restore import RestoreTarget, RestoreTaskState
     type=click.Path(dir_okay=False, path_type=Path),
     help="Recovery text file.",
 )
-@click.option("--passphrase", help="Passphrase to unlock the backup.")
+@passphrase_options("Passphrase to unlock the backup.")
 @click.option(
     "--recovery-document",
     "recovery_documents",
@@ -67,7 +68,10 @@ from ethernity.tasks.restore import RestoreTarget, RestoreTaskState
     "--output",
     "output_path",
     type=click.Path(path_type=Path),
-    help="New or empty folder for recovered files, including single-file backups.",
+    help=(
+        "New or empty folder for recovered files, including single-file backups. "
+        "Defaults to the saved setting."
+    ),
 )
 @click.option("--preview", is_flag=True, help="Preview the task without writing files.")
 @click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
@@ -77,6 +81,7 @@ def restore(
     source_paths: tuple[Path, ...],
     recovery_text: Path | None,
     passphrase: str | None,
+    passphrase_file: Path | None,
     recovery_documents: tuple[Path, ...],
     payloads_file: Path | None,
     auth_text_file: Path | None,
@@ -92,12 +97,13 @@ def restore(
 ) -> None:
     """Restore files."""
 
-    state = RestoreTaskState(
+    state = saved_task_state(
+        ctx,
+        RestoreTaskState,
         **recovery_source_fields(
             source_paths, recovery_text, payloads_file, auth_text_file, auth_payloads_file
         ),
-        config_path=current_config_path(ctx),
-        passphrase=passphrase,
+        passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
         recovery_documents=list(recovery_documents),
         recovery_payload_files=list(recovery_payload_files),
         target=_restore_target(extension_index, extension_doc_hash),

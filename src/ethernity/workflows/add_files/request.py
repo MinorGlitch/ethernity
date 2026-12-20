@@ -51,7 +51,6 @@ class AddFilesRequest:
     create_recovery_sheets: bool = False
     recovery_threshold: int = 2
     recovery_sheet_count: int = 3
-    quiet: bool = False
 
     def __post_init__(self) -> None:
         if self.update_mode is not None:

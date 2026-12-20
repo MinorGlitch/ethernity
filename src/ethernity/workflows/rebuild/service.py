@@ -145,7 +145,6 @@ def _recovery_request_for_rebuild(args: RebuildRequest, root_dir: Path | None) -
         scan_paths=scan_paths,
         auth_frames=args.auth_frames,
         expected_head_doc_hash=args.expected_head_doc_hash,
-        quiet=args.quiet,
     )
 
 
@@ -370,7 +369,6 @@ def execute_rebuild_operation(
             inherited.signing_key_shard_threshold if not manifest.sealed else None
         ),
         signing_key_shard_count=inherited.signing_key_shard_count if not manifest.sealed else None,
-        quiet=args.quiet,
     )
     config = load_app_config(backup_args.config_path, paper_size=backup_args.paper_size)
     config = apply_render_style(config, backup_args.design)
@@ -399,7 +397,6 @@ def execute_rebuild_operation(
         payload_codec_override="auto",
         render_origin=DocumentOrigin(kind="rebuilt_backup"),
         publication_durability="required",
-        quiet=args.quiet,
     )
     return replace(
         result,

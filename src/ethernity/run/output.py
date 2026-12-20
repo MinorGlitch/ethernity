@@ -16,12 +16,50 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from rich.console import Console
 from rich.table import Table
 
 from ethernity.tasks.models import TaskExecutionResult, TaskPreview, TaskValidation
 
 console = Console()
+_NO_COLOR_FROM_ENVIRONMENT = console.no_color
+
+
+@dataclass
+class _OutputPreferences:
+    quiet: bool = False
+
+
+_preferences = _OutputPreferences()
+
+
+def configure_output(*, quiet: bool, no_color: bool) -> None:
+    """Apply the output preferences for the command about to run."""
+
+    _preferences.quiet = quiet
+    console.no_color = no_color or _NO_COLOR_FROM_ENVIRONMENT
+
+
+def print_task_review(
+    validation: TaskValidation,
+    preview: TaskPreview,
+    *,
+    requested: bool,
+) -> None:
+    """Print the review before a task runs.
+
+    Quiet output drops the review tables for a task that is ready to run, but never the warnings,
+    a review the caller asked for, or the reasons a task cannot run.
+    """
+
+    if requested or not validation.ready or not _preferences.quiet:
+        print_task_validation(validation)
+        print_task_preview(preview)
+        return
+    _print_issues(validation)
+    _print_preview_warnings(preview)
 
 
 def print_task_validation(validation: TaskValidation) -> None:
@@ -29,6 +67,10 @@ def print_task_validation(validation: TaskValidation) -> None:
     for section in validation.sections:
         table.add_row(section.title, section.status, section.summary)
     console.print(table)
+    _print_issues(validation)
+
+
+def _print_issues(validation: TaskValidation) -> None:
     for issue in validation.issues:
         style = "yellow" if issue.severity == "warning" else "red"
         console.print(f"[{style}]{issue.message}[/{style}]")
@@ -39,6 +81,10 @@ def print_task_preview(preview: TaskPreview) -> None:
     for item in preview.items:
         table.add_row(item.label, item.detail or "")
     console.print(table)
+    _print_preview_warnings(preview)
+
+
+def _print_preview_warnings(preview: TaskPreview) -> None:
     for warning in preview.warnings:
         console.print(f"[yellow]{warning.message}[/yellow]")
 

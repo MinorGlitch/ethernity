@@ -283,7 +283,6 @@ class RestoreTaskState(ContentRecoveryTaskState):
             output_path=self.output_path,
             output_is_directory=True,
             allow_unsigned=self.allow_unsigned,
-            quiet=True,
         )
 
     def _read_paths(self) -> tuple[Path, ...]:

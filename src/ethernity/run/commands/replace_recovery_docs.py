@@ -5,9 +5,10 @@ from pathlib import Path
 import click
 
 from ethernity.crypto.sharding import MAX_SHARES
-from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_names, resolve_paper_size
-from ethernity.run.context import current_config_path
+from ethernity.page_sizes import paper_size_names
 from ethernity.run.execution import run_task
+from ethernity.run.passphrase import passphrase_options, resolve_passphrase
+from ethernity.run.task_state import saved_task_state
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 
 
@@ -30,7 +31,7 @@ from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
     type=click.Path(dir_okay=False, path_type=Path),
     help="File containing existing backup QR payloads.",
 )
-@click.option("--passphrase", help="Passphrase to unlock the backup.")
+@passphrase_options("Passphrase to unlock the backup.")
 @click.option(
     "--recovery-document",
     "recovery_documents",
@@ -116,9 +117,9 @@ from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
     "--paper",
     "paper_size",
     type=click.Choice(paper_size_names()),
-    default=DEFAULT_PAPER_SIZE_NAME,
+    help="Paper size. Defaults to the saved setting.",
 )
-@click.option("--design", default="sentinel", show_default=True, help="Built-in render style.")
+@click.option("--design", help="Built-in render style. Defaults to the saved setting.")
 @click.option("--preview", is_flag=True, help="Preview the task without writing files.")
 @click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
 @click.pass_context
@@ -128,6 +129,7 @@ def replace_recovery_docs(
     recovery_text_file: Path | None,
     payloads_file: Path | None,
     passphrase: str | None,
+    passphrase_file: Path | None,
     recovery_documents: tuple[Path, ...],
     recovery_payload_files: tuple[Path, ...],
     signing_key_recovery_payload_files: tuple[Path, ...],
@@ -142,19 +144,20 @@ def replace_recovery_docs(
     signing_key_recovery_count: int | None,
     passphrase_replacement_count: int | None,
     signing_key_replacement_count: int | None,
-    paper_size: str,
-    design: str,
+    paper_size: str | None,
+    design: str | None,
     preview: bool,
     yes: bool,
 ) -> None:
     """Create replacement recovery documents for an existing backup."""
 
-    state = ReplaceRecoveryDocsTaskState(
+    state = saved_task_state(
+        ctx,
+        ReplaceRecoveryDocsTaskState,
         source_paths=list(source_paths),
         recovery_text_file=recovery_text_file,
         payloads_file=payloads_file,
-        config_path=current_config_path(ctx),
-        passphrase=passphrase,
+        passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
         recovery_documents=list(recovery_documents),
         recovery_payload_files=list(recovery_payload_files),
         signing_key_recovery_payload_files=list(signing_key_recovery_payload_files),
@@ -169,7 +172,7 @@ def replace_recovery_docs(
         signing_key_recovery_count=signing_key_recovery_count,
         passphrase_replacement_count=passphrase_replacement_count,
         signing_key_replacement_count=signing_key_replacement_count,
-        paper_size=resolve_paper_size(paper_size).name,
+        paper_size=paper_size,
         design=design,
     )
     run_task(

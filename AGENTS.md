@@ -120,9 +120,8 @@ reuse an existing service. Do not reach across layers with string parsing, dupli
   Python builders or registration tables. See `docs/render_templates.md`.
 - `RenderInputs` must carry explicit `doc_type`. Do not infer document type from design names and
   do not smuggle behavior through `context["doc_type"]`.
-- Recovery documents must use typed `RenderInputs.recovery_meta`; do not infer recovery
-  behavior by parsing display `key_lines`.
-- Treat `key_lines` as display/fallback text only.
+- Recovery documents must use typed `RenderInputs.recovery_meta`; do not pass recovery
+  facts to the renderer as free-form display text.
 - Put style behavior toggles in style `capabilities`, parsed by
   `src/ethernity/render/design_style.py`.
 - Use `RenderInputs.layout_debug_json_path` for layout diagnostics. Diagnostics must not change

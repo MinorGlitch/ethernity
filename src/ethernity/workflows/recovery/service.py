@@ -80,7 +80,6 @@ def prepare_recover_plan(
 def execute_recover_plan(
     plan: RecoveryPlan,
     *,
-    quiet: bool,
     debug: bool = False,
     emit_written_files: bool = True,
     session: RecoverySession | None = None,

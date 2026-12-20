@@ -149,12 +149,9 @@ class RecoverySession:
         frames, label, detail = inputs.load_recovery_frames(
             request,
             allow_unsigned=request.allow_unsigned,
-            quiet=request.quiet,
             include_recovery_sheets=True,
         )
-        auth = inputs.load_extra_auth_frames(
-            request, allow_unsigned=request.allow_unsigned, quiet=request.quiet
-        )
+        auth = inputs.load_extra_auth_frames(request, allow_unsigned=request.allow_unsigned)
         recovery_frames = [frame for frame in frames if frame.frame_type != FrameType.KEY_DOCUMENT]
         documents = root_selection.import_recovery_documents(
             recovery_frames, auth, source_label=detail or label or "content import"
@@ -175,9 +172,7 @@ class RecoverySession:
         previous = self._shards
         if previous is not None and previous[0] == selection and previous[1].source == source:
             return previous[1]
-        shards, fallback_files, payload_files, scans = inputs.load_shard_frames(
-            request, quiet=request.quiet
-        )
+        shards, fallback_files, payload_files, scans = inputs.load_shard_frames(request)
         cancellation_point()
         if _ShardSelection.capture(request) != selection:
             raise ValueError("Recovery sheets changed while they were being read. Load them again.")

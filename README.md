@@ -147,8 +147,9 @@ ethernity run backup --input ./documents --output-dir ./paper-backup --yes
 
 This creates `./paper-backup/backup-<id>/` with the backup documents and default recovery sheets.
 The destination is always a parent folder; Ethernity creates it if needed. Without `--output-dir`,
-the parent is the current folder. Replace `--yes` with `--preview` to check the operation without
-creating files.
+the parent is the backup folder saved in Settings, or the current folder if none is saved. Other
+options you leave out, such as paper size, style, and recovery-sheet counts, also use your saved
+settings. Replace `--yes` with `--preview` to check the operation without creating files.
 
 Run `ethernity run --help` to list commands, or `ethernity run restore --help` for restore options.
 

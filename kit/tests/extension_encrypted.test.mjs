@@ -103,7 +103,7 @@ test("browser latest recovery rejects a failed scrypt preflight before any KDF w
     throw new Error("decrypt must not run");
   };
   decrypt.preflightBatch = () => ({
-    errors: [null, "scrypt work factor must be between 1 and 20"],
+    errors: [null, "scrypt work factor must be between 1 and 22"],
   });
 
   await assert.rejects(
@@ -113,7 +113,7 @@ test("browser latest recovery rejects a failed scrypt preflight before any KDF w
         "pw",
         decrypt,
       ),
-    /scrypt work factor must be between 1 and 20/,
+    /scrypt work factor must be between 1 and 22/,
   );
   assert.equal(decryptCalls, 0);
 });

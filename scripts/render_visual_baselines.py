@@ -53,6 +53,7 @@ from ethernity.render.types import (
     RenderInputs,
     RenderRect,
     RenderResult,
+    ShardPosition,
 )
 from ethernity.render.validation import expected_physical_qr_payloads
 
@@ -924,7 +925,6 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             origin=DocumentOrigin(kind="root_backup"),
             render_qr=False,
             render_fallback=True,
-            key_lines=_sample_key_lines(),
             recovery_meta=build_recovery_meta(
                 passphrase=" ".join(f"word{index:02d}" for index in range(1, 25)),
                 quorum_threshold=None,
@@ -945,12 +945,11 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             total=1,
             data=b"s" * 900,
         )
-        shard_context = dict(context)
-        shard_context.update({"shard_index": 1, "shard_total": 3, "shard_threshold": 2})
         return RenderInputs(
             frames=(frame,),
             output_path=output_path,
-            context=shard_context,
+            context=context,
+            shard=ShardPosition(index=1, total=3, threshold=2),
             doc_type=case.doc_type,
             design_name=case.design,
             origin=DocumentOrigin(kind="root_backup"),
@@ -1267,14 +1266,6 @@ def _kit_context(base_context: dict[str, object]) -> dict[str, object]:
         }
     )
     return context
-
-
-def _sample_key_lines() -> tuple[str, ...]:
-    return (
-        "Passphrase: alpha bravo charlie delta echo foxtrot",
-        "Shard quorum: 2 of 3",
-        "Signing public key: 31313131313131313131313131313131",
-    )
 
 
 def _frame(frame_type: FrameType, *, index: int, total: int, data: bytes) -> Frame:

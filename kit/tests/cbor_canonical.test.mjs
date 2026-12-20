@@ -68,7 +68,9 @@ test("canonical maps enforce length-first order and reject repeated wire keys", 
 
 test("canonical text keeps UTF-8 validation and binary fields remain independent copies", () => {
   assert.equal(decode("65c3a9e6b0b4"), "\u00e9\u6c34");
-  for (const hex of ["61ff", "62c080", "63eda080", "61c2", "63efbbbf"]) {
+  // U+FEFF is valid UTF-8 text; the Python reader accepts it, so the kit must too.
+  assert.equal(decode("63efbbbf"), "﻿");
+  for (const hex of ["61ff", "62c080", "63eda080", "61c2"]) {
     assert.throws(() => decode(hex), /deterministic CBOR/, hex);
   }
   const input = bytes("43010203");

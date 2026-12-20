@@ -35,7 +35,7 @@ def validate_backup_request(args: BackupRequest) -> None:
             "directly printed passphrase must contain only manually enterable printable text"
         )
     if args.passphrase and args.passphrase_generate:
-        raise ValueError("use either --passphrase or --generate-passphrase, not both")
+        raise ValueError("use either a supplied passphrase or a generated one, not both")
     if args.qr_chunk_size is not None and args.qr_chunk_size <= 0:
         raise ValueError("qr chunk size must be a positive integer")
     _validate_backup_sharding(args)
@@ -48,9 +48,7 @@ def _validate_backup_sharding(args: BackupRequest) -> None:
         raise ValueError("signing key mode must be 'embedded' or 'sharded'")
     if args.signing_key_shard_threshold is not None or args.signing_key_shard_count is not None:
         if args.signing_key_shard_threshold is None or args.signing_key_shard_count is None:
-            raise ValueError(
-                "both --signing-key-shard-threshold and --signing-key-shard-count are required"
-            )
+            raise ValueError("both signing-key threshold and signing-key count are required")
         if args.signing_key_mode != "sharded":
             raise ValueError("signing key shard quorum requires --signing-key-mode sharded")
         validate_quorum(
@@ -64,7 +62,7 @@ def _validate_backup_sharding(args: BackupRequest) -> None:
     validate_quorum_pair(
         args.shard_threshold,
         args.shard_count,
-        pair_label="--shard-threshold and --shard-count",
+        pair_label="recovery threshold and recovery count",
     )
 
 

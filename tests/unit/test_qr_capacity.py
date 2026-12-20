@@ -92,16 +92,17 @@ class TestQrChunkSize(unittest.TestCase):
         ciphertext = b"\xff" * payload_len
         doc_id = b"\x33" * DOC_ID_LEN
         qr_config = QrConfig(error="H", version=None, micro=False, boost_error=False)
+        oversized_chunk = 2048  # more than one high-error QR code can hold
 
         chunk_size = choose_frame_chunk_size(
             payload_len,
-            preferred_chunk_size=DEFAULT_CHUNK_SIZE,
+            preferred_chunk_size=oversized_chunk,
             doc_id=doc_id,
             frame_type=FrameType.MAIN_DOCUMENT,
             qr_config=qr_config,
         )
         self.assertGreater(chunk_size, 0)
-        self.assertLess(chunk_size, DEFAULT_CHUNK_SIZE)
+        self.assertLess(chunk_size, oversized_chunk)
 
         frames = chunk_payload(
             ciphertext,

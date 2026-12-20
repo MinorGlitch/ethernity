@@ -294,7 +294,6 @@ class BackupTaskState(BaseModel):
             design=self.design,
             qr_chunk_size=self.qr_chunk_size,
             signing_key_mode="embedded",
-            quiet=True,
         )
 
     def store_estimate(
@@ -369,7 +368,6 @@ class BackupTaskState(BaseModel):
             paper_size=self.paper_size,
             design=self.design,
             qr_chunk_size=self.qr_chunk_size,
-            quiet=True,
         )
 
     def _shard_configuration(self) -> tuple[int | None, int | None]:

@@ -10,6 +10,7 @@ from ethernity.page_sizes import paper_size_names, resolve_paper_size
 from ethernity.run.commands.recovery_inputs import recovery_source_fields
 from ethernity.run.context import current_config_path
 from ethernity.run.execution import run_task
+from ethernity.run.passphrase import passphrase_options, resolve_passphrase
 from ethernity.tasks.add_files import AddFilesTaskState
 
 
@@ -70,7 +71,7 @@ from ethernity.tasks.add_files import AddFilesTaskState
     type=click.Path(file_okay=False, path_type=Path),
     help="Base folder used for relative paths in the update.",
 )
-@click.option("--passphrase", help="Passphrase to unlock the backup.")
+@passphrase_options("Passphrase to unlock the backup.")
 @click.option(
     "--update-mode",
     type=click.Choice([mode.value for mode in UpdateMode]),
@@ -143,6 +144,7 @@ def add_files(
     input_dirs: tuple[Path, ...],
     base_dir: Path | None,
     passphrase: str | None,
+    passphrase_file: Path | None,
     update_mode: str | None,
     recovery_documents: tuple[Path, ...],
     recovery_payload_files: tuple[Path, ...],
@@ -168,7 +170,7 @@ def add_files(
         input_paths=list(input_paths),
         input_dirs=list(input_dirs),
         base_dir=base_dir,
-        passphrase=passphrase,
+        passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
         update_mode=UpdateMode(update_mode) if update_mode is not None else None,
         recovery_documents=list(recovery_documents),
         recovery_payload_files=list(recovery_payload_files),

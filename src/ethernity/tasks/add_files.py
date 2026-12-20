@@ -201,9 +201,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             self._assessment_cache = None
             return
         key = self._assessment_key()
-        assessment = assess_add_files(
-            self.to_add_files_request(quiet=True), session=self.recovery_session
-        )
+        assessment = assess_add_files(self.to_add_files_request(), session=self.recovery_session)
         if assessment.issues:
             issue = assessment.issues[0]
             self._assessment_cache = _AssessmentCache(
@@ -565,7 +563,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
     def recoverable_errors(self) -> tuple[TaskIssue, ...]:
         return self.validate_task().issues
 
-    def to_add_files_request(self, *, quiet: bool = False) -> AddFilesRequest:
+    def to_add_files_request(self) -> AddFilesRequest:
         base_dir = self.base_dir
         if base_dir is None:
             defaults = load_cli_defaults(self.config_path).add_files
@@ -598,7 +596,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             paper_size=self.paper_size,
             design=self.design,
             qr_chunk_size=self.qr_chunk_size,
-            quiet=quiet,
         )
 
     def _assessment_key(self) -> bytes:

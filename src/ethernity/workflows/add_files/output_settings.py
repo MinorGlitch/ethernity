@@ -82,7 +82,7 @@ def resolve_add_files_layout_debug_dir(
         except ValueError as exc:
             raise AddFilesWorkflowError(
                 code=issue_codes.ADD_FILES_RENDER_OPTIONS_INVALID,
-                message=f"--layout-debug-dir is not usable: {exc}",
+                message=f"layout debug directory is not usable: {exc}",
                 details={"layout_debug_dir": str(debug_dir)},
             ) from exc
         return str(debug_dir)
@@ -106,7 +106,7 @@ def ensure_add_files_layout_debug_dir_allowed(
             raise AddFilesWorkflowError(
                 code=issue_codes.ADD_FILES_RENDER_OPTIONS_INVALID,
                 message=(
-                    "--layout-debug-dir must not be inside the extension output directory; "
+                    "layout debug directory must not be inside the extension output directory; "
                     "choose a separate diagnostics directory"
                 ),
                 details={

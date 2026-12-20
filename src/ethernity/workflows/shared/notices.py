@@ -49,16 +49,20 @@ def send_notice(
         sink(WorkflowNotice(code=code, message=message, details=dict(details or {})))
 
 
-__all__ = ["WorkflowNotice", "WorkflowNoticeSink", "send_notice", "warn"]
+__all__ = ["WorkflowNotice", "WorkflowNoticeSink", "send_notice", "warn", "warn_notice"]
 
 
 def warn(
     message: str,
     *,
-    quiet: bool,
     code: str = issue_codes.WARNING,
     details: dict[str, Any] | None = None,
 ) -> None:
     if active_event_sink() is not None:
         emit_warning(code=code, message=message, details=details)
-    _ = quiet
+
+
+def warn_notice(notice: WorkflowNotice) -> None:
+    """Report one typed notice as a workflow warning."""
+
+    warn(notice.message, code=notice.code, details=dict(notice.details))

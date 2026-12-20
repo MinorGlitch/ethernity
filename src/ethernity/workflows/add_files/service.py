@@ -203,7 +203,6 @@ def _create_recovery_sheets(
             shard_count=request.recovery_sheet_count,
             create_passphrase_shards=True,
             create_signing_key_shards=False,
-            quiet=True,
         )
         material = ReplacementRecoveryMaterial(
             trust=executed.prepared.plan.signing_key.trust,

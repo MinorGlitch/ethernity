@@ -15,6 +15,11 @@ from ethernity.workflows.add_files.errors import AddFilesWorkflowError
 from ethernity.workflows.execution import WorkflowExecutionError
 
 
+@pytest.fixture(autouse=True)
+def _without_user_config(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+
+
 @pytest.fixture
 def failing_backup(monkeypatch):
     def invoke(method, error, mode="--yes"):
@@ -108,3 +113,22 @@ def test_cooperative_cancellation_propagates_unchanged(failing_backup) -> None:
     with pytest.raises(OperationCancelled) as raised:
         failing_backup("execute", error)
     assert raised.value is error
+
+
+def test_preview_with_blocking_errors_fails_after_showing_them() -> None:
+    result = CliRunner().invoke(cli, ["backup", "--preview"])
+
+    assert result.exit_code == 1
+    assert "Error: Backup is not ready." in result.output
+    assert "Documents to create" in result.output
+
+
+def test_preview_of_a_ready_task_succeeds_without_executing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        BackupTaskState, "execute", lambda _state: pytest.fail("Preview reached execution")
+    )
+
+    result = CliRunner().invoke(cli, ["backup", "--input", "secret.txt", "--preview"])
+
+    assert result.exit_code == 0
+    assert "Error:" not in result.output

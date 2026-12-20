@@ -1,15 +1,9 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from ethernity.crypto.document_identity import DOC_HASH_LEN, normalize_doc_hash_hex
 from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.page_sizes import is_registered_paper_size, resolve_paper_size
 from ethernity.tasks.page_layout import require_workflow_page_size
-
-
-def parse_paths(value: str) -> list[Path]:
-    return [Path(item.strip()) for item in value.split(",") if item.strip()]
 
 
 def parse_setting_value(

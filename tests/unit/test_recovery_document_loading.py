@@ -48,7 +48,7 @@ def test_collection_detects_authenticated_sheets_and_unlocks_without_separate_in
     assert not state.recovery_documents
     assert "authentication found for 1" in assessment.document_summary
 
-    plan = plan_from_request(RecoveryRequest(scan_paths=["renamed-folder"], quiet=True))
+    plan = plan_from_request(RecoveryRequest(scan_paths=["renamed-folder"]))
     assert plan.shard_frames == tuple(sheets)
     assert plan.passphrase
     assert plan.auth_status == "verified"

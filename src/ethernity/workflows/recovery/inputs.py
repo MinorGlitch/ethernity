@@ -27,28 +27,15 @@ from ethernity.workflows.recovery.constants import (
     RECOVERY_SCAN_LABEL,
 )
 from ethernity.workflows.shared.events import emit_phase
-from ethernity.workflows.shared.notices import WorkflowNotice, WorkflowNoticeSink, warn
+from ethernity.workflows.shared.notices import warn_notice
 from ethernity.workflows.shared.paths import expanduser_cli_path, expanduser_cli_paths
 from ethernity.workflows.shared.requests import RecoveryRequest
-
-
-def _notice_sink(quiet: bool) -> WorkflowNoticeSink:
-    def emit(notice: WorkflowNotice) -> None:
-        warn(
-            notice.message,
-            quiet=quiet,
-            code=notice.code,
-            details=dict(notice.details),
-        )
-
-    return emit
 
 
 def load_recovery_frames(
     args: RecoveryRequest,
     *,
     allow_unsigned: bool,
-    quiet: bool,
     include_recovery_sheets: bool = False,
 ) -> tuple[list[Frame], str | None, str | None]:
     """Load primary recovery frames from fallback text, payload lists, scans, or mixed inputs."""
@@ -72,7 +59,7 @@ def load_recovery_frames(
             (
                 "Recovery text",
                 fallback_file,
-                _load_recovery_fallback(fallback_file, allow_unsigned=allow_unsigned, quiet=quiet),
+                _load_recovery_fallback(fallback_file, allow_unsigned=allow_unsigned),
             )
         )
     if payloads_file:
@@ -91,13 +78,11 @@ def load_recovery_frames(
             (
                 RECOVERY_SCAN_LABEL,
                 ", ".join(scan),
-                _load_recovery_scan(
-                    scan, include_recovery_sheets=include_recovery_sheets, quiet=quiet
-                ),
+                _load_recovery_scan(scan, include_recovery_sheets=include_recovery_sheets),
             )
         )
     if not sources:
-        raise ValueError("either --fallback-file, --payloads-file, or --scan is required")
+        raise ValueError("recovery text, a payloads file, or a scan is required")
     if len(sources) == 1:
         input_label, input_detail, frames = sources[0]
     else:
@@ -107,33 +92,29 @@ def load_recovery_frames(
     return frames, input_label, input_detail
 
 
-def _load_recovery_fallback(path: str, *, allow_unsigned: bool, quiet: bool) -> list[Frame]:
+def _load_recovery_fallback(path: str, *, allow_unsigned: bool) -> list[Frame]:
     try:
         return list(
             frame_inputs.frames_from_fallback(
                 path,
                 allow_invalid_auth=allow_unsigned,
-                notice_sink=_notice_sink(quiet),
+                notice_sink=warn_notice,
             ).frames
         )
     except ValueError as exc:
         if path == "-" and "no recovery lines found" in str(exc).lower():
             raise ValueError(
-                "No recovery input found on stdin. Use --fallback-file, --payloads-file, "
-                "--scan, or provide non-empty stdin."
+                "No recovery input found on stdin. Provide recovery text, a payloads file, "
+                "a scan, or non-empty stdin."
             ) from exc
         raise ValueError(format_fallback_error(exc, context="Recovery text")) from exc
 
 
-def _load_recovery_scan(
-    paths: list[str], *, include_recovery_sheets: bool, quiet: bool
-) -> list[Frame]:
+def _load_recovery_scan(paths: list[str], *, include_recovery_sheets: bool) -> list[Frame]:
     try:
         if include_recovery_sheets:
             return frame_inputs.frames_from_scan(paths)
-        return list(
-            frame_inputs.recovery_frames_from_scan(paths, notice_sink=_notice_sink(quiet)).frames
-        )
+        return list(frame_inputs.recovery_frames_from_scan(paths, notice_sink=warn_notice).frames)
     except ValueError as exc:
         raise ValueError(frame_inputs.format_recovery_input_error(exc)) from exc
 
@@ -173,7 +154,6 @@ def load_extra_auth_frames(
     args: RecoveryRequest,
     *,
     allow_unsigned: bool,
-    quiet: bool,
 ) -> list[Frame]:
     """Load extra AUTH frames from optional auth-specific inputs."""
 
@@ -189,7 +169,7 @@ def load_extra_auth_frames(
                 frame_inputs.auth_frames_from_fallback(
                     auth_fallback_file,
                     allow_invalid_auth=allow_unsigned,
-                    notice_sink=_notice_sink(quiet),
+                    notice_sink=warn_notice,
                 ).frames
             )
         except ValueError as exc:
@@ -201,8 +181,6 @@ def load_extra_auth_frames(
 
 def load_shard_frames(
     args: RecoveryRequest,
-    *,
-    quiet: bool,
 ) -> tuple[list[Frame], list[str], list[str], list[str]]:
     """Load shard frames from shard fallback, payload, and scan inputs."""
 
@@ -226,7 +204,7 @@ def load_shard_frames(
             shard_frames.extend(
                 frame_inputs.shard_frames_from_scan(
                     shard_scan,
-                    notice_sink=_notice_sink(quiet),
+                    notice_sink=warn_notice,
                 ).frames
             )
         except ValueError as exc:

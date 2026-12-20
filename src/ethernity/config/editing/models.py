@@ -27,6 +27,8 @@ class ConfigSnapshot:
     values: dict[str, object]
     options: dict[str, object]
     onboarding: dict[str, object]
+    # Where a save kept the previous file because it was not readable TOML.
+    kept_invalid_path: str | None = None
 
 
 __all__ = ["ConfigSnapshot", "ConfigPatchError", "ConfigTargetSource"]

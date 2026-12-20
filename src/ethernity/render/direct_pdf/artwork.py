@@ -43,8 +43,10 @@ def document_values(context: document_inputs.DocumentRenderContext) -> dict[str,
         "created_date": context.created_timestamp_utc[:10],
         "generator": context.footer_left,
     }
-    for name in ("shard_index", "shard_total", "shard_threshold"):
-        values[name] = document_inputs.non_negative_int(context.values.get(name), default=0)
+    shard = context.shard
+    values["shard_index"] = shard.index if shard is not None else 0
+    values["shard_total"] = shard.total if shard is not None else 0
+    values["shard_threshold"] = shard.threshold if shard is not None else 0
     for name, value in context.copy.items():
         if isinstance(value, str):
             values["copy_" + name] = value

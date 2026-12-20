@@ -32,7 +32,6 @@ class BackupRequest(BackupRecoveryOptions):
     layout_debug_dir: str | Path | None = None
     passphrase_generate: bool = False
     sealed: bool = False
-    quiet: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -76,7 +75,6 @@ class RecoveryRequest(RecoveryUnlockInputs):
     output_path: str | Path | None = None
     output_is_directory: bool = False
     allow_unsigned: bool = False
-    quiet: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +90,6 @@ class RebuildRequest(RecoveryUnlockInputs):
     expected_head_doc_hash: str | None = None
     allow_stale_head: bool = False
     layout_debug_dir: str | Path | None = None
-    quiet: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,4 +114,3 @@ class ReplacementRecoveryRequest(ReplacementRecoveryOptions, RecoveryUnlockInput
     output_dir: str | Path | None = None
     output_dir_existing_parent: bool = False
     layout_debug_dir: str | Path | None = None
-    quiet: bool = False

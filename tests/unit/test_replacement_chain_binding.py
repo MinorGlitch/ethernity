@@ -45,7 +45,6 @@ class ReplacementChain:
                 shard_payload_files=("original-shards.txt",) if compatible_replacements else (),
                 create_signing_key_shards=not compatible_replacements,
                 allow_stale_head=True,
-                quiet=True,
             ),
             passphrase_shard_frames=passphrase_frames or [],
             signing_key_frames=signing_key_frames or [],

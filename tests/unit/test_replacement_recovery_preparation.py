@@ -215,7 +215,7 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
                 "ethernity.workflows.replacement_recovery.service.create_replacement_documents"
             ) as generate,
         ):
-            execute_replacement_recovery_operation(ReplacementRecoveryRequest(quiet=True))
+            execute_replacement_recovery_operation(ReplacementRecoveryRequest())
         self.assertEqual(build.call_args.args[0].shard_frames, (shard_frame,))
         self.assertEqual(generate.call_args.args[0].passphrase, "derived-passphrase")
         self.assertEqual(generate.call_args.kwargs["passphrase_shard_frames"], [shard_frame])
@@ -225,7 +225,6 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
             scan_paths=["/tmp/root"],
             extension_index=0,
             expected_head_doc_hash="ab" * 32,
-            quiet=True,
         )
         captured: dict[str, object] = {}
 
@@ -259,7 +258,7 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
         self.assertEqual(captured["expected_head_doc_hash"], "ab" * 32)
 
     def test_execute_missing_auth_raises_issue_code(self) -> None:
-        args = ReplacementRecoveryRequest(payloads_file="main.txt", quiet=True)
+        args = ReplacementRecoveryRequest(payloads_file="main.txt")
         with (
             mock.patch(
                 "ethernity.workflows.replacement_recovery.service._load_replacement_input_state",

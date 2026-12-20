@@ -230,7 +230,6 @@ def _run_backup(
                     design="sentinel",
                     shard_threshold=shard_threshold,
                     shard_count=shard_count,
-                    quiet=True,
                 )
             )
         )
@@ -269,7 +268,6 @@ def _run_add_files(
                     str(layout_debug_dir) if layout_debug_dir is not None else None
                 ),
                 design="sentinel",
-                quiet=True,
             )
         )
         assert assessment.ready, assessment.issues
@@ -294,9 +292,8 @@ def _run_recover(
             passphrase=passphrase,
             shard_scan_paths=[str(path) for path in shard_scan or ()],
             output_path=str(output),
-            quiet=True,
         )
-        execute_recover_plan(prepare_recover_plan(args), quiet=True)
+        execute_recover_plan(prepare_recover_plan(args))
 
 
 def _assert_layout_debug(debug: Path) -> None:

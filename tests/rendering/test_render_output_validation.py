@@ -24,7 +24,7 @@ from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import TextStyle
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
+from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
 
 _DESIGNS = ("archive", "forge", "ledger", "maritime", "sentinel")
@@ -459,7 +459,7 @@ def test_threshold_one_security_copy_matches_actual_recovery(
     inputs = replace(
         _inputs(tmp_path, design, role),
         frames=(frame,),
-        context={"shard_index": 1, "shard_total": 2, "shard_threshold": 1},
+        shard=ShardPosition(index=1, total=2, threshold=1),
         fallback_sections=(FallbackSection("SHARD PAYLOAD", frame),),
     )
     for origin in ("root_backup", "rebuilt_backup", "replacement_recovery"):

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 import click
 
-from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_names, resolve_paper_size
+from ethernity.page_sizes import paper_size_names
 from ethernity.run.execution import run_task
-from ethernity.tasks.kit import KitVariant, PrintKitTaskState
+from ethernity.run.task_state import saved_task_state
+from ethernity.tasks.kit import PrintKitTaskState
 
 
 @click.command("print-kit")
@@ -28,9 +28,9 @@ from ethernity.tasks.kit import KitVariant, PrintKitTaskState
     "--paper",
     "paper_size",
     type=click.Choice(paper_size_names()),
-    default=DEFAULT_PAPER_SIZE_NAME,
+    help="Paper size. Defaults to the saved setting.",
 )
-@click.option("--design", default="sentinel", show_default=True, help="Built-in render style.")
+@click.option("--design", help="Built-in render style. Defaults to the saved setting.")
 @click.option(
     "--qr-chunk-size",
     "chunk_size",
@@ -39,21 +39,25 @@ from ethernity.tasks.kit import KitVariant, PrintKitTaskState
 )
 @click.option("--preview", is_flag=True, help="Preview the task without writing files.")
 @click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@click.pass_context
 def print_kit(
+    ctx: click.Context,
     output_path: Path | None,
     variant: str,
-    paper_size: str,
-    design: str,
+    paper_size: str | None,
+    design: str | None,
     chunk_size: int | None,
     preview: bool,
     yes: bool,
 ) -> None:
     """Create a printable offline recovery kit PDF."""
 
-    state = PrintKitTaskState(
-        output_path=output_path or PrintKitTaskState().output_path,
-        variant=cast(KitVariant, variant),
-        paper_size=resolve_paper_size(paper_size).name,
+    state = saved_task_state(
+        ctx,
+        PrintKitTaskState,
+        output_path=output_path,
+        variant=variant,
+        paper_size=paper_size,
         design=design,
         chunk_size=chunk_size,
     )

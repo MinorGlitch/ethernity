@@ -222,7 +222,7 @@ def test_existing_replacement_destination_blocks_review_and_focuses_output(tmp_p
             assert issue.code == "REPLACE_RECOVERY_OUTPUT_EXISTS"
             assert output.is_dir()
 
-            app._apply_replace_recovery_output(str(output / "new-sheets"))
+            app._apply_replace_recovery_output_picked((output / "new-sheets",))
             await pilot.pause()
             await pilot.click(app.query_one(WorkbenchSteps).button_for("review"))
             await pilot.pause()

@@ -4,6 +4,8 @@ from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
 
+import rich
+from rich.traceback import Traceback
 from textual.app import ComposeResult, SystemCommand
 from textual.screen import Screen
 from textual.theme import Theme
@@ -171,6 +173,8 @@ class EthernityApp(
                 settings_state=settings_state,
             )
         )
+        self._default_animation_level = self.animation_level
+        self._apply_interface_settings()
         self._initial_task_payloads = self._task_payloads()
         self.execution_controller = ExecutionController(self)
         self.settings_controller = SettingsController(self)
@@ -199,6 +203,14 @@ class EthernityApp(
 
     def compose(self) -> ComposeResult:
         yield from compose_app_shell()
+
+    def _fatal_error(self) -> None:
+        """Report an unhandled error without printing local variables.
+
+        Textual's default crash report shows each frame's locals, which can hold a passphrase.
+        """
+        self.bell()
+        self.panic(Traceback(show_locals=False, width=None, suppress=[rich]))
 
     def on_unmount(self) -> None:
         self.source_assessment_controller.close()
@@ -481,7 +493,14 @@ class EthernityApp(
         for workflow in WORKFLOWS:
             setattr(self, workflow.state_attribute, getattr(states, workflow.key))
 
+    def _apply_interface_settings(self) -> None:
+        """Apply saved settings that change how the app itself behaves."""
+
+        animations_off = self.settings_state.setting_value("ui_no_animations") is True
+        self.animation_level = "none" if animations_off else self._default_animation_level
+
     def _rehydrate_workflow_defaults(self) -> None:
+        self._apply_interface_settings()
         self._install_task_states(
             apply_settings_defaults(
                 InitialTaskStates(

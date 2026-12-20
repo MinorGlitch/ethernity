@@ -16,10 +16,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_KIT_INDEX,
     DOC_TYPE_RECOVERY,
 )
-from ethernity.render.types import (
-    DocumentOrigin,
-    RenderInputs,
-)
+from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
 from ethernity.version import get_ethernity_version
 
 
@@ -36,7 +33,7 @@ class DocumentRenderContext:
     footer_left: str
     footer_right: str
     origin: DocumentOrigin
-    values: dict[str, object]
+    shard: ShardPosition | None
     capabilities: DesignCapabilities
 
     def document_id_label(self, default: str = "Document ID") -> str:
@@ -68,8 +65,10 @@ def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> Doc
     base_context["origin"] = origin_payload(inputs.origin)
     page = resolve_page_geometry(inputs)
     base_context["paper_size"] = page.paper_size
-    copy = build_copy_bundle(doc_type=doc_type, context=base_context)
-    instructions = build_instruction_copy(doc_type=doc_type, context=base_context)
+    copy = build_copy_bundle(doc_type=doc_type, context=base_context, shard=inputs.shard)
+    instructions = build_instruction_copy(
+        doc_type=doc_type, context=base_context, shard=inputs.shard
+    )
     return DocumentRenderContext(
         doc_type=doc_type,
         doc_id=doc_id,
@@ -80,7 +79,7 @@ def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> Doc
         footer_left=generator_label(get_ethernity_version()),
         footer_right=str(copy.get("footer_guidance") or ""),
         origin=inputs.origin,
-        values=base_context,
+        shard=inputs.shard,
         capabilities=load_design_style(inputs.design_name).capabilities,
     )
 

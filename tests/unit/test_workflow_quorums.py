@@ -89,10 +89,10 @@ def test_workflow_quorum_rejects_invalid_bounds(
 def test_workflow_quorum_requires_both_values_when_either_is_supplied(
     operation: Operation, signing: bool, threshold: int | None, count: int | None
 ) -> None:
-    flag = "signing-key-shard" if signing else "shard"
+    subject = "signing-key" if signing else "recovery"
     with pytest.raises(ValueError) as failure:
         _validate_quorum(operation, signing, threshold, count)
-    assert str(failure.value) == f"both --{flag}-threshold and --{flag}-count are required"
+    assert str(failure.value) == f"both {subject} threshold and {subject} count are required"
 
 
 @pytest.mark.parametrize("operation", ["backup", "replacement"])
@@ -101,7 +101,7 @@ def test_workflow_quorum_absence_depends_on_operation(operation: Operation, sign
     if operation == "replacement" and not signing:
         with pytest.raises(ValueError) as failure:
             _validate_quorum(operation, signing, None, None)
-        assert str(failure.value) == "--shard-threshold and --shard-count are required"
+        assert str(failure.value) == "recovery threshold and recovery count are required"
     else:
         _validate_quorum(operation, signing, None, None)
 
@@ -109,7 +109,7 @@ def test_workflow_quorum_absence_depends_on_operation(operation: Operation, sign
 @pytest.mark.parametrize(
     "threshold,count,message",
     [
-        (None, 3, "both --signing-key-shard-threshold and --signing-key-shard-count are required"),
+        (None, 3, "both signing-key threshold and signing-key count are required"),
         (0, 3, "signing key shard quorum requires --signing-key-mode sharded"),
     ],
 )

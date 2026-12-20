@@ -29,7 +29,6 @@ def _create_backup(parent: Path, config: AppConfig, debug_dir: Path | None = Non
         passphrase="test passphrase",
         config=config,
         render_origin=DocumentOrigin(kind="root_backup"),
-        quiet=True,
     )
 
 

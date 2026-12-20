@@ -47,7 +47,7 @@ from ethernity.workflows.recovery.source_state import (
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import emit_phase
 from ethernity.workflows.shared.inspection import BlockingIssue, blocking_issue
-from ethernity.workflows.shared.notices import WorkflowNotice, warn
+from ethernity.workflows.shared.notices import warn_notice
 from ethernity.workflows.shared.paths import expanduser_cli_path
 from ethernity.workflows.shared.requests import RecoveryRequest
 
@@ -137,7 +137,7 @@ def inspect_loaded_recovery(
     previous = session.prepared(loaded, args, strict=strict)
     if previous is not None:
         return previous
-    allow_unsigned, quiet = args.allow_unsigned, args.quiet
+    allow_unsigned = args.allow_unsigned
     source = loaded.source
     input_label, input_detail = source.input_label, source.input_detail
     shard_fallback_files = list(loaded.shard_fallback_files)
@@ -155,7 +155,7 @@ def inspect_loaded_recovery(
             shard_frames=shard_frames,
             passphrase=args.passphrase,
             allow_unsigned=allow_unsigned,
-            notice_sink=lambda notice: _warn_notice(notice, quiet=quiet),
+            notice_sink=warn_notice,
         )
     except RecoveryResourceLimitError:
         raise
@@ -198,7 +198,7 @@ def inspect_loaded_recovery(
         shard_fallback_files=shard_fallback_files,
         shard_payloads_file=shard_payloads_file,
         shard_scan=shard_scan,
-        _notice_sink=lambda notice: _warn_notice(notice, quiet=quiet),
+        _notice_sink=warn_notice,
         strict=strict,
         authenticated=session.authenticated_document(
             source, root.doc_hash, allow_unsigned=allow_unsigned
@@ -228,10 +228,6 @@ def plan_from_request(
     session = session or RecoverySession()
     loaded = session.load(args)
     return build_recovery_plan(loaded, args, session=session)
-
-
-def _warn_notice(notice: WorkflowNotice, *, quiet: bool) -> None:
-    warn(notice.message, quiet=quiet, code=notice.code, details=notice.details)
 
 
 def build_recovery_plan(

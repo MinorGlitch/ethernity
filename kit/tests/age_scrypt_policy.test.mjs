@@ -20,9 +20,9 @@ function buildAgeScryptHeader(logN) {
 }
 
 test("age scrypt preflight accepts writer profiles through the fixed browser limit", () => {
-  assert.equal(MAX_SCRYPT_LOG_N, 20);
-  assert.equal(MAX_BROWSER_AGE_SCRYPT_LOG_N, 20);
-  for (const logN of [1, 10, 18, 19, 20]) {
+  assert.equal(MAX_SCRYPT_LOG_N, 22);
+  assert.equal(MAX_BROWSER_AGE_SCRYPT_LOG_N, 22);
+  for (const logN of [1, 10, 18, 19, 20, 21, 22]) {
     const profile = inspectAgeScryptWork(buildAgeScryptHeader(logN));
     assert.equal(profile.logN, logN);
     assert.equal(profile.work, 2 ** logN);
@@ -32,23 +32,23 @@ test("age scrypt preflight accepts writer profiles through the fixed browser lim
 });
 
 test("age scrypt preflight rejects profiles above the browser work limit", () => {
-  for (const logN of [21, 30, 63]) {
+  for (const logN of [23, 30, 63]) {
     assert.throws(
       () => inspectAgeScryptWork(buildAgeScryptHeader(logN)),
-      /scrypt work factor must be between 1 and 20/,
+      /scrypt work factor must be between 1 and 22/,
     );
   }
 });
 
 test("age scrypt batch preflight reports sequential peak memory and cumulative work", () => {
-  const result = preflightAgeScryptBatch([buildAgeScryptHeader(19), buildAgeScryptHeader(20)]);
-  assert.equal(result.totalWork, 2 ** 19 + 2 ** 20);
-  assert.equal(result.peakMemoryBytes, 128 * 8 * (2 ** 20 + 2));
+  const result = preflightAgeScryptBatch([buildAgeScryptHeader(19), buildAgeScryptHeader(22)]);
+  assert.equal(result.totalWork, 2 ** 19 + 2 ** 22);
+  assert.equal(result.peakMemoryBytes, 128 * 8 * (2 ** 22 + 2));
   assert.deepEqual(result.errors, [null, null]);
 });
 
 test("age scrypt preflight enforces cumulative work independently of document count", () => {
-  for (const logN of [18, 19, 20]) {
+  for (const logN of [18, 20, 22]) {
     const count = MAX_RECOVERY_SCRYPT_WORK / 2 ** logN;
     const documents = Array.from({ length: count }, () => buildAgeScryptHeader(logN));
     assert.equal(preflightAgeScryptBatch(documents).totalWork, MAX_RECOVERY_SCRYPT_WORK);
@@ -60,10 +60,10 @@ test("age scrypt preflight enforces cumulative work independently of document co
 });
 
 test("age scrypt batch preflight records unsupported documents without scheduling their work", () => {
-  const result = preflightAgeScryptBatch([buildAgeScryptHeader(21), buildAgeScryptHeader(18)]);
+  const result = preflightAgeScryptBatch([buildAgeScryptHeader(23), buildAgeScryptHeader(18)]);
   assert.equal(result.profiles[0], null);
   assert.equal(result.errors[0].code, "RECOVERY_RESOURCE_LIMIT");
-  assert.match(result.errors[0].message, /scrypt work factor must be between 1 and 20/);
+  assert.match(result.errors[0].message, /scrypt work factor must be between 1 and 22/);
   assert.equal(result.profiles[1].logN, 18);
   assert.equal(result.totalWork, 2 ** 18);
 });
@@ -92,11 +92,14 @@ test("scrypt reports its work interval even when key authentication fails", asyn
   const events = [];
   await assert.rejects(
     decryptAgePassphrase(buildAgeScryptHeader(1), "pw", {
-      onScrypt: (active) => events.push(active),
+      onScrypt: (active, work) => events.push([active, work]),
     }),
     (error) => error.code === "PASSPHRASE_AUTH_FAILED",
   );
-  assert.deepEqual(events, [true, false]);
+  assert.deepEqual(events, [
+    [true, 2],
+    [false, undefined],
+  ]);
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(

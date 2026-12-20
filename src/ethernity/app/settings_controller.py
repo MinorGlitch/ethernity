@@ -284,6 +284,8 @@ class SettingsController:
         self._app._rehydrate_workflow_defaults()
         self._app.settings_state.save_status = "Saved"
         self._app.settings_state.save_pending = False
+        for note in result.next_steps:
+            self._app.notify(note, severity="warning", timeout=20)
         self._app.refresh_task_view()
         return True
 

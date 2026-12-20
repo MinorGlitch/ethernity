@@ -221,7 +221,6 @@ def _recovery_request(request: AddFilesRequest) -> RecoveryRequest:
         auth_text_file=request.auth_text_file,
         auth_payloads_file=request.auth_payloads_file,
         auth_frames=request.auth_frames,
-        quiet=request.quiet,
     )
 
 

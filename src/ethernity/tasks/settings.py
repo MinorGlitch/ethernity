@@ -23,10 +23,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ethernity.config import apply_config_patch, get_config_snapshot
+from ethernity.config import ConfigSnapshot, apply_config_patch, get_config_snapshot
 from ethernity.config.types import DEFAULT_EXTENSION_CHUNKING_PROFILE
 from ethernity.config.validation import ConfigIssue, assess_config_values
 from ethernity.core.app_paths import DEFAULT_CONFIG_FILENAME, user_config_file_path
+from ethernity.encoding.chunking import DEFAULT_CHUNK_SIZE
 from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, PaperSizeName, resolve_paper_size
 from ethernity.tasks.models import (
     PreviewItem,
@@ -101,8 +102,8 @@ SETTING_DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         "int",
         "Change",
         "More bytes can reduce page count but make QR codes harder to scan.",
-        512,
-        placeholder="512",
+        DEFAULT_CHUNK_SIZE,
+        placeholder=str(DEFAULT_CHUNK_SIZE),
     ),
     SettingDescriptor(
         "extension_chunk_target",
@@ -352,7 +353,15 @@ class SettingsTaskState(BaseModel):
 
     @classmethod
     def from_current(cls, config_path: Path | None = None) -> SettingsTaskState:
-        snapshot = get_config_snapshot(config_path)
+        return cls.from_snapshot(get_config_snapshot(config_path), config_path=config_path)
+
+    @classmethod
+    def from_snapshot(
+        cls,
+        snapshot: ConfigSnapshot,
+        *,
+        config_path: Path | None = None,
+    ) -> SettingsTaskState:
         return cls(
             config_path=config_path,
             values=copy.deepcopy(snapshot.values),
@@ -510,6 +519,7 @@ class SettingsTaskState(BaseModel):
             status="succeeded",
             message="Settings saved.",
             output_paths=(Path(snapshot.path),),
+            next_steps=_kept_invalid_file_notes(snapshot),
         )
 
     def recoverable_errors(self) -> tuple[TaskIssue, ...]:
@@ -539,6 +549,15 @@ class SettingsTaskState(BaseModel):
                 )
             )
         return tuple(issues)
+
+
+def _kept_invalid_file_notes(snapshot: ConfigSnapshot) -> tuple[str, ...]:
+    if snapshot.kept_invalid_path is None:
+        return ()
+    return (
+        "The previous settings file could not be read, so settings were saved over the defaults. "
+        f"Your old file was kept as {snapshot.kept_invalid_path}.",
+    )
 
 
 def _snapshot_options(options: dict[str, object]) -> dict[str, tuple[str, ...]]:

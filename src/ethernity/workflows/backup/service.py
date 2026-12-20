@@ -72,7 +72,6 @@ def prepare_backup_run(
         if plan.sealed and plan.signing_seed_mode == SigningSeedMode.SHARDED:
             warn(
                 "Signing-key sharding is disabled for sealed backups.",
-                quiet=request.quiet,
                 code=issue_codes.BACKUP_SIGNING_KEY_SHARDING_DISABLED,
             )
 
@@ -121,7 +120,6 @@ def execute_prepared_backup(
             passphrase_words=prepared.request.passphrase_words,
             config=prepared.config,
             render_origin=DocumentOrigin(kind="root_backup"),
-            quiet=prepared.request.quiet,
         )
 
 

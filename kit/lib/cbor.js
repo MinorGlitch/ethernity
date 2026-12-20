@@ -17,7 +17,8 @@
 
 import { bytesEqual, concatByteParts } from "./bytes.js";
 
-const textDecoder = new TextDecoder();
+// Keep a leading U+FEFF: it is data here, and stripping it breaks the deterministic re-encode check.
+const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const textEncoder = new TextEncoder();
 const CBOR_FLOAT_BOX = Symbol("cborFloatBox");
 

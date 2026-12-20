@@ -50,7 +50,7 @@ def _auth_frame(*, doc_id: bytes, doc_hash: bytes, sign_priv: bytes, sign_pub: b
 
 def _run_recover(args: RecoveryRequest) -> None:
     plan = prepare_recover_plan(args)
-    execute_recover_plan(plan, quiet=args.quiet)
+    execute_recover_plan(plan)
 
 
 class TestEndToEndSharding(unittest.TestCase):
@@ -127,7 +127,6 @@ class TestEndToEndSharding(unittest.TestCase):
                 shard_payload_files=[str(shard_frames_path)],
                 output_path=str(output_path),
                 allow_unsigned=False,
-                quiet=True,
             )
             with suppress_output():
                 _run_recover(args)
@@ -209,7 +208,6 @@ class TestEndToEndSharding(unittest.TestCase):
                 shard_payload_files=[],
                 output_path=str(output_path),
                 allow_unsigned=False,
-                quiet=True,
             )
             with suppress_output():
                 _run_recover(args)

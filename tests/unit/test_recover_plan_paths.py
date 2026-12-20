@@ -41,7 +41,6 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
                     frames, label, detail = recover_inputs.load_recovery_frames(
                         args,
                         allow_unsigned=False,
-                        quiet=True,
                     )
         self.assertEqual(frames, ["frame"])
         self.assertEqual(label, "Recovery text")
@@ -66,7 +65,6 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
                     frames, label, detail = recover_inputs.load_recovery_frames(
                         args,
                         allow_unsigned=False,
-                        quiet=True,
                     )
         self.assertEqual(frames, ["main", "auth"])
         self.assertEqual(label, "Backup PDF or images")
@@ -90,7 +88,6 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
                     frames, label, detail = recover_inputs.load_recovery_frames(
                         args,
                         allow_unsigned=False,
-                        quiet=True,
                     )
 
         self.assertEqual(frames, ["root-main", "root-auth"])
@@ -120,7 +117,6 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
                         frames, label, detail = recover_inputs.load_recovery_frames(
                             args,
                             allow_unsigned=False,
-                            quiet=True,
                         )
         self.assertEqual(frames, ["extension-main", "extension-auth", "root-main", "root-auth"])
         self.assertEqual(label, "Recovery inputs")
@@ -154,7 +150,6 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
                     auth_frames = recover_inputs.load_extra_auth_frames(
                         args,
                         allow_unsigned=False,
-                        quiet=True,
                     )
                 with mock.patch.object(
                     recover_inputs.frame_inputs,
@@ -174,7 +169,6 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
                             shard_frames, shard_fallback, shard_payloads, shard_scan = (
                                 recover_inputs.load_shard_frames(
                                     args,
-                                    quiet=True,
                                 )
                             )
         self.assertEqual(auth_frames, ["auth"])
@@ -220,11 +214,9 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
         auth_frames = recover_inputs.load_extra_auth_frames(
             args,
             allow_unsigned=False,
-            quiet=True,
         )
         shard_frames, shard_fallback, shard_payloads, shard_scan = recover_inputs.load_shard_frames(
             args,
-            quiet=True,
         )
 
         self.assertEqual(auth_frames, [auth_frame])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,8 @@ from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.workflows.execution import execute_recovery
 from ethernity.workflows.shared.requests import RecoveryRequest
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _synthetic_age_document(log_n: int) -> bytes:
@@ -45,11 +48,11 @@ def test_public_stanza_preflight_reports_scrypt_cost() -> None:
 
 
 def test_excessive_scrypt_parameters_are_hard_rejected() -> None:
-    with pytest.raises(ValueError, match="hard limit 21"):
-        inspect_age_scrypt_stanza(_synthetic_age_document(22))
+    with pytest.raises(ValueError, match="hard limit 22"):
+        inspect_age_scrypt_stanza(_synthetic_age_document(23))
 
 
-@pytest.mark.parametrize("log_n", (18, 19, 20, MAX_RECOVERY_SCRYPT_LOG_N))
+@pytest.mark.parametrize("log_n", (18, 19, 20, 21, MAX_RECOVERY_SCRYPT_LOG_N))
 def test_supported_profiles_use_one_automatic_policy(log_n: int) -> None:
     document = _synthetic_age_document(log_n)
     with recovery_kdf_budget() as budget:
@@ -104,6 +107,38 @@ def test_rejected_profile_does_not_consume_budget() -> None:
         with pytest.raises(RecoveryResourceLimitError, match="hard limit"):
             preflight_age_scrypt(_synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N + 1))
         assert budget.consumed_work == 0
+
+
+def test_browser_and_desktop_readers_accept_the_same_work_factors() -> None:
+    kit_source = (_PROJECT_ROOT / "kit" / "lib" / "age_scrypt.js").read_text(encoding="utf-8")
+    kit_limit = re.search(r"MAX_BROWSER_AGE_SCRYPT_LOG_N = (\d+);", kit_source)
+
+    assert kit_limit is not None
+    assert int(kit_limit.group(1)) == MAX_RECOVERY_SCRYPT_LOG_N
+
+
+def test_decryption_worker_has_room_for_the_highest_accepted_work_factor() -> None:
+    profile = inspect_age_scrypt_stanza(_synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N))
+
+    assert (
+        profile.memory_bytes + age_runtime.AGE_WORKER_BASE_MEMORY_BYTES
+        <= age_runtime.AGE_WORKER_MAX_MEMORY_BYTES
+    )
+
+
+def test_encryption_keeps_whatever_work_factor_the_age_library_selects(monkeypatch) -> None:
+    calls = []
+
+    def encrypt(data: bytes, passphrase: str) -> bytes:
+        calls.append(data)
+        return _synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N + 3)
+
+    monkeypatch.setattr(age_runtime.pyrage_passphrase, "encrypt", encrypt)
+
+    ciphertext, _ = age_runtime.encrypt_bytes_with_passphrase(b"data", passphrase="secret")
+
+    assert ciphertext == _synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N + 3)
+    assert calls == [b"data"]
 
 
 def test_decryption_enforces_limits_before_starting_a_worker(monkeypatch) -> None:

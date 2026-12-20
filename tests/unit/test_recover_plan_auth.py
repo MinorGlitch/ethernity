@@ -168,7 +168,6 @@ class TestInspectAuthPayload(unittest.TestCase):
             RecoveryRequest(
                 frames=[_main_frame(document), _auth_frame(document)],
                 passphrase=exact,
-                quiet=True,
             )
         )
         self.assertEqual(plan.passphrase, exact)
@@ -182,7 +181,6 @@ class TestInspectAuthPayload(unittest.TestCase):
             frames, label, detail = load_recovery_frames(
                 RecoveryRequest(scan_paths=["backup-root"], extension_index=1),
                 allow_unsigned=False,
-                quiet=True,
             )
 
         self.assertEqual(frames, [main])
@@ -270,7 +268,7 @@ class TestInspectAuthPayload(unittest.TestCase):
         extension_ciphertext = _extension_document(root_doc_hash)
         frames = [_main_frame(root_ciphertext), _main_frame(extension_ciphertext)]
         extra_auth_frames = [_auth_frame(root_ciphertext), _auth_frame(extension_ciphertext)]
-        args = RecoveryRequest(passphrase="secret", quiet=True)
+        args = RecoveryRequest(passphrase="secret")
 
         with (
             mock.patch(
@@ -324,7 +322,6 @@ class TestInspectAuthPayload(unittest.TestCase):
                 RecoveryRequest(
                     frames=frames,
                     shard_frames=shard_frames,
-                    quiet=True,
                 )
             )
             result = recover_chain_entries(plan)
@@ -351,7 +348,7 @@ class TestInspectAuthPayload(unittest.TestCase):
             _main_frame(extension_ciphertext),
             _auth_frame(extension_ciphertext),
         ]
-        args = RecoveryRequest(passphrase="secret", quiet=True)
+        args = RecoveryRequest(passphrase="secret")
 
         with mock.patch(
             "ethernity.extensions.recovery.decrypt_bytes",
@@ -379,7 +376,7 @@ class TestInspectAuthPayload(unittest.TestCase):
             doc_id=extension_doc_id,
             doc_hash=extension_doc_hash,
         )
-        args = RecoveryRequest(quiet=True)
+        args = RecoveryRequest()
 
         with (
             mock.patch(
@@ -419,8 +416,7 @@ class TestInspectAuthPayload(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "QR payload"):
                 load_shard_frames(
-                    RecoveryRequest(shard_payload_files=[str(payload_path)], quiet=True),
-                    quiet=True,
+                    RecoveryRequest(shard_payload_files=[str(payload_path)]),
                 )
 
     def test_signing_key_shard_payload_file_errors_use_qr_wording(self) -> None:
@@ -430,10 +426,7 @@ class TestInspectAuthPayload(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "QR payload"):
                 replacement_service._signing_key_shard_frames_from_args(
-                    ReplacementRecoveryRequest(
-                        signing_key_shard_payload_files=[str(payload_path)], quiet=True
-                    ),
-                    quiet=True,
+                    ReplacementRecoveryRequest(signing_key_shard_payload_files=[str(payload_path)]),
                 )
 
     def test_build_recovery_plan_requires_auth_even_with_shards_in_strict_mode(self) -> None:
@@ -460,7 +453,6 @@ class TestInspectAuthPayload(unittest.TestCase):
                 RecoveryRequest(
                     frames=[main_frame],
                     shard_frames=[shard_frame],
-                    quiet=True,
                 )
             )
 
@@ -527,7 +519,7 @@ def test_root_selection_preserves_sources_and_decoded_session(
 ) -> None:
     if use_shards:
         _add_extension_shards(imported_chain)
-    request = RecoveryRequest(passphrase=None if use_shards else "secret", quiet=True)
+    request = RecoveryRequest(passphrase=None if use_shards else "secret")
     result = inspect_from_request(request) if inspect_only else plan_from_request(request)
     root = imported_chain.frames[1]
     assert result.doc_id == root.doc_id
@@ -581,7 +573,7 @@ def test_selection_failures_are_inspection_blockers_and_execution_errors(
         second_root = _root_document(b"other backup")
         imported_chain.frames[0] = _main_frame(second_root)
         imported_chain.auth_frames[0] = _auth_frame(second_root)
-    request = RecoveryRequest(passphrase=passphrase, quiet=True)
+    request = RecoveryRequest(passphrase=passphrase)
     inspection = inspect_from_request(request)
     assert not inspection.unlock.satisfied
     assert inspection.unlock.resolved_passphrase is None
@@ -605,7 +597,7 @@ def test_root_selection_never_swallows_resource_limits(
         _add_extension_shards(imported_chain)
     error = RecoveryResourceLimitError("recovery budget exceeded")
     imported_chain.decrypt.side_effect = error
-    request = RecoveryRequest(passphrase=None if use_shards else "secret", quiet=True)
+    request = RecoveryRequest(passphrase=None if use_shards else "secret")
     recover = inspect_from_request if inspect_only else plan_from_request
     with pytest.raises(RecoveryResourceLimitError) as raised:
         recover(request)
@@ -631,7 +623,7 @@ def test_shared_session_reuses_import_authentication_and_replay(
     monkeypatch.setattr(chain_module, "_decode_root_plaintext", parse_root)
     monkeypatch.setattr(chain_module, "recover_chain_entries", replay)
     session = RecoverySession()
-    request = RecoveryRequest(passphrase="secret", quiet=True)
+    request = RecoveryRequest(passphrase="secret")
     inspected = inspect_from_request(request, session=session)
     plan = plan_from_request(replace(request, output_path="first"), session=session)
     assert plan.unlock is inspected.unlock
@@ -657,7 +649,7 @@ def test_source_authentication_survives_adding_passphrase_but_not_policy_change(
     authenticate = mock.Mock(wraps=inspection.resolve_auth_payload)
     monkeypatch.setattr(inspection, "resolve_auth_payload", authenticate)
     session = RecoverySession()
-    request = RecoveryRequest(quiet=True)
+    request = RecoveryRequest()
     initial = inspect_from_request(request, session=session)
     assert initial.auth_status == "verified"
     assert not initial.unlock.satisfied
@@ -671,7 +663,7 @@ def test_source_authentication_survives_adding_passphrase_but_not_policy_change(
 def test_shared_session_does_not_reuse_decryption_for_changed_passphrase(imported_chain) -> None:
 
     session = RecoverySession()
-    request = RecoveryRequest(passphrase="secret", quiet=True)
+    request = RecoveryRequest(passphrase="secret")
     plan = plan_from_request(request, session=session)
     session.recover_chain(plan)
     imported_chain.decrypt.side_effect = ValueError("wrong passphrase")
@@ -687,7 +679,7 @@ def test_shared_session_rescans_changed_carrier_and_rejects_changed_during_read(
     path = tmp_path / "backup.pdf"
     path.write_bytes(b"original")
     session = RecoverySession()
-    request = RecoveryRequest(scan_paths=[path], passphrase="secret", quiet=True)
+    request = RecoveryRequest(scan_paths=[path], passphrase="secret")
     load = mock.Mock(wraps=inputs.load_recovery_frames)
     monkeypatch.setattr(inputs, "load_recovery_frames", load)
     plan_from_request(request, session=session)
@@ -712,7 +704,7 @@ def test_restore_add_files_and_replacement_share_matching_preparation(
 ) -> None:
     session = RecoverySession()
     source = ("complete-backup.pdf",)
-    request = RecoveryRequest(scan_paths=source, passphrase="secret", quiet=True)
+    request = RecoveryRequest(scan_paths=source, passphrase="secret")
     scan = mock.Mock(wraps=inputs.load_recovery_frames)
     replay = mock.Mock(wraps=chain_module.recover_chain_entries)
     monkeypatch.setattr(inputs, "load_recovery_frames", scan)
@@ -720,16 +712,14 @@ def test_restore_add_files_and_replacement_share_matching_preparation(
     plan = plan_from_request(request, session=session)
     restored = session.recover_chain(plan)
     added = resolve_add_files_state(
-        AddFilesRequest(scan_paths=source, passphrase="secret", allow_stale_head=True, quiet=True),
+        AddFilesRequest(scan_paths=source, passphrase="secret", allow_stale_head=True),
         session=session,
     )
     assert added.validated_chain is restored.validated_chain
     generate = mock.Mock()
     monkeypatch.setattr(replacement_service, "create_replacement_documents", generate)
     replaced = replacement_service.execute_replacement_recovery_operation(
-        ReplacementRecoveryRequest(
-            scan_paths=source, passphrase="secret", allow_stale_head=True, quiet=True
-        ),
+        ReplacementRecoveryRequest(scan_paths=source, passphrase="secret", allow_stale_head=True),
         session=session,
     )
     assert replaced is generate.return_value

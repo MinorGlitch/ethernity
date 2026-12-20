@@ -6,7 +6,6 @@ from typing import cast
 from ethernity.app.app_types import UnlockTaskState
 from ethernity.app.input_parsers import (
     parse_layout,
-    parse_paths,
     parse_threshold_count,
     parse_update_index,
 )
@@ -41,13 +40,6 @@ class TaskMutationActions(TaskPathMutationActions):
             self.restore_state.recovery_documents = []
             self.restore_state.recovery_payload_files = []
         self.refresh_task_view()
-
-    def _apply_add_files_inputs(self, value: str | None) -> None:
-        if value is not None:
-            self.add_files_state.input_paths, self.add_files_state.input_dirs = (
-                split_file_dir_paths(parse_paths(value))
-            )
-            self.refresh_task_view()
 
     def _apply_add_files_inputs_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:

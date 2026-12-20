@@ -41,7 +41,17 @@ sheets, replace `--passphrase` with one `--recovery-document` option per sheet, 
 `--recovery-payloads-file` per saved sheet payload file.
 
 Each example starts with `--preview`, which writes no files. Check the preview, then rerun the
-command with `--yes` in place of `--preview` to execute it.
+command with `--yes` in place of `--preview` to execute it. A preview that finds a blocking problem
+exits with a non-zero status, so a script can stop there.
+
+A passphrase given with `--passphrase` is stored in shell history and visible in the process list.
+To keep it out of both, put it on a single line in a file and pass `--passphrase-file <path>`, or
+pipe it in with `--passphrase-file -`.
+
+Options you leave out, such as `--paper`, `--design`, and the backup recovery-sheet counts, use the
+values saved in the app's Settings. The Settings switches for quiet and colorless command
+output apply here too; `ethernity run --quiet <command>` and `ethernity run --no-color <command>`
+turn them on for one run.
 
 ## Add or replace files
 

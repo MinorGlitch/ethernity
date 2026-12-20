@@ -19,6 +19,7 @@ import {
   SHARD_KEY_PASSPHRASE,
   SHARD_KEY_SIGNING_SEED,
   MAX_QR_PAYLOAD_CHARS,
+  textDecoder,
 } from "../app/constants.js";
 import { dispatchPatch } from "../app/state_actions.js";
 import assert from "node:assert/strict";
@@ -119,6 +120,25 @@ test("CBOR codec roundtrips deterministically encoded values and rejects malform
   assert.throws(() => decodeCbor(Uint8Array.of(0x5f)), /indefinite CBOR lengths not supported/);
   assert.throws(() => decodeCbor(Uint8Array.of(0xf8, 0x00)), /unsupported CBOR simple value/);
   assert.throws(() => encodeCbor(undefined), /unsupported CBOR value/);
+});
+
+test("text decoding keeps a leading U+FEFF as data", () => {
+  const path = "﻿notes.txt";
+  const encoded = encodeCbor({ path });
+
+  assert.equal(decodeDeterministicCbor(encoded, "probe").path, path);
+  assert.equal(decodeCbor(encoded).path, path);
+  assert.equal(validateManifestPath(path), path);
+
+  // Shard-recovered passphrases use the shared decoder and must stay byte-exact.
+  const secret = Uint8Array.of(0xef, 0xbb, 0xbf, 0x61);
+  assert.equal(textDecoder.decode(secret), "﻿a");
+
+  // Invalid UTF-8 is still rejected by the deterministic re-encode check.
+  assert.throws(
+    () => decodeDeterministicCbor(Uint8Array.of(0x62, 0xc3, 0x28), "probe"),
+    /deterministic CBOR/,
+  );
 });
 
 test("path validation and zip creation enforce safe relative paths", async () => {

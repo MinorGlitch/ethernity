@@ -12,7 +12,15 @@ import { RecoveryError, asRecoveryError } from "../lib/errors.js";
 import { recoverLatestFromEncryptedDocuments } from "./extensions/recovery.js";
 
 export const SCRYPT_WORKER_WALL_TIME_MS = 120_000;
+const SCRYPT_WALL_TIME_BASE_WORK = 2 ** 20;
 let workerSource = "";
+
+// Each step of the work factor doubles the work, so it doubles the time allowed as well.
+// Factors up to 20 keep the base limit.
+export function scryptWallTimeMs(work) {
+  const scale = Number.isFinite(work) ? work / SCRYPT_WALL_TIME_BASE_WORK : 1;
+  return SCRYPT_WORKER_WALL_TIME_MS * Math.max(1, scale);
+}
 
 // The page and worker run the same compiled script. Crypto dependencies are included once
 // in the offline HTML, rather than embedded again inside a separately compiled worker.
@@ -46,7 +54,7 @@ export function recoverInWorker(documents, passphrase, { signal, ...options } = 
     const unavailable = () =>
       finish(new RecoveryError("SCRYPT_UNAVAILABLE", SCRYPT_WORKER_UNAVAILABLE));
     const abort = () => finish(new RecoveryError("CANCELLED", "recovery was cancelled"));
-    const watchScrypt = (active) => {
+    const watchScrypt = (active, work) => {
       clearTimeout(timer);
       if (active) {
         timer = setTimeout(
@@ -57,7 +65,7 @@ export function recoverInWorker(documents, passphrase, { signal, ...options } = 
                 "scrypt worker exceeded its wall-time limit",
               ),
             ),
-          SCRYPT_WORKER_WALL_TIME_MS,
+          scryptWallTimeMs(work),
         );
       }
     };
@@ -82,7 +90,7 @@ export function recoverInWorker(documents, passphrase, { signal, ...options } = 
             clearTimeout(timer);
             break;
           case "scrypt":
-            watchScrypt(data.active);
+            watchScrypt(data.active, data.work);
             break;
           case "result":
             finish(null, data.result);
@@ -114,7 +122,7 @@ export function recoverInWorker(documents, passphrase, { signal, ...options } = 
 export function serveRecoveryWorker() {
   const decrypt = (ciphertext, passphrase) =>
     decryptAgePassphrase(ciphertext, passphrase, {
-      onScrypt: (active) => globalThis.postMessage({ type: "scrypt", active }),
+      onScrypt: (active, work) => globalThis.postMessage({ type: "scrypt", active, work }),
     });
   decrypt.preflightBatch = decryptAgePassphrase.preflightBatch;
   globalThis.onmessage = async ({ data }) => {

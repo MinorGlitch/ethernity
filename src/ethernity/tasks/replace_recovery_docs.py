@@ -420,7 +420,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             signing_key_replacement_count=self.signing_key_replacement_count,
             create_passphrase_shards=self.create_passphrase_recovery,
             create_signing_key_shards=self._creates_signing_key_recovery(),
-            quiet=True,
         )
 
     def _read_paths(self) -> tuple[Path, ...]:

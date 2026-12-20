@@ -54,7 +54,7 @@ def plan_from_request(args: BackupRequest) -> DocumentPlan:
 def _sharding_from_args(args: BackupRequest) -> ShardingConfig | None:
     if args.shard_threshold or args.shard_count:
         if not args.shard_threshold or not args.shard_count:
-            raise ValueError("both --shard-threshold and --shard-count are required")
+            raise ValueError("both recovery threshold and recovery count are required")
         return ShardingConfig(threshold=args.shard_threshold, shares=args.shard_count)
     return None
 
