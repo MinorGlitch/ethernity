@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ethernity.page_sizes import PaperSize
 from ethernity.render.designs import load_design_definition
 from ethernity.render.direct_pdf import document
 from ethernity.render.direct_pdf.engine import plan_document
@@ -16,16 +15,7 @@ def _require_supported(inputs: RenderInputs) -> str:
     definition = load_design_definition(inputs.design_name)
     if not definition.supports_doc_type(inputs.doc_type):
         raise ValueError(f"design {definition.name!r} does not support {inputs.doc_type!r}")
-    geometry = resolve_page_geometry(inputs)
-    definition.require_page_size(
-        inputs.doc_type,
-        PaperSize(
-            name=geometry.paper_size,
-            display_name=geometry.paper_size,
-            width_mm=geometry.width_mm,
-            height_mm=geometry.height_mm,
-        ),
-    )
+    definition.require_page_size(inputs.doc_type, resolve_page_geometry(inputs).paper)
     return definition.name
 
 

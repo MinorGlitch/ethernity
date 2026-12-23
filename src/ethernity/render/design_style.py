@@ -83,9 +83,7 @@ def _load_compact_template(directory: Path) -> Template:
     style = _load_style_for_dir(directory)
     layout = style.compact_layout
     assert layout is not None
-    path = directory / layout.source
-    if not path.is_file():
-        path = DESIGNS_RESOURCE_ROOT / "_shared" / layout.source
+    path = _design_or_shared_file(directory, layout.source)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -144,6 +142,11 @@ def _load_style_for_dir(design_dir: Path) -> DesignStyle:
         raise ValueError(f"{path}: invalid component_sources: {exc}") from exc
 
 
+def _design_or_shared_file(directory: Path, name: str) -> Path:
+    path = directory / name
+    return path if path.is_file() else DESIGNS_RESOURCE_ROOT / "_shared" / name
+
+
 class ComponentLibrary(TemplateModel):
     """Reusable artwork; the importing design supplies its styles and decorations."""
 
@@ -157,9 +160,7 @@ def _library_components(design_dir: Path, sources: object) -> dict[str, list[dic
     for source in sources:
         if not isinstance(source, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+\.json", source):
             raise ValueError("component_sources must contain JSON filenames")
-        path = design_dir / source
-        if not path.is_file():
-            path = DESIGNS_RESOURCE_ROOT / "_shared" / source
+        path = _design_or_shared_file(design_dir, source)
         library = ComponentLibrary.model_validate_json(path.read_text(encoding="utf-8"))
         imported.update(
             {

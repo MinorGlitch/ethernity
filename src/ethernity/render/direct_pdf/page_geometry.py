@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
 
-from ethernity.page_sizes import PAPER_SIZES, resolve_paper_size
+from ethernity.page_sizes import PAPER_SIZES, PaperSize, resolve_paper_size
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.types import RenderInputs
 
@@ -37,6 +37,10 @@ class PageGeometry:
     @property
     def rect(self) -> PdfRect:
         return PdfRect(0.0, 0.0, self.width_mm, self.height_mm)
+
+    @property
+    def paper(self) -> PaperSize:
+        return PaperSize(self.paper_size, self.paper_size, self.width_mm, self.height_mm)
 
 
 def registered_paper_sizes() -> frozenset[str]:

@@ -245,7 +245,7 @@ def recovery_document(
     values["page_count"] = len(fallback.pages) + len(pagination.continuation_pages)
     pages = []
     for page in fallback.pages:
-        art = document.first if page.page_number == 1 else document.continuation or document.first
+        art = document.page(page.page_number)
         row_spec = spec.first if page.page_number == 1 else spec.continuation
         show_metadata = metadata_spec is not None and (
             page.page_number == 1

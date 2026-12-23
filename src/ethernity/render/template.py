@@ -114,6 +114,10 @@ class DocumentArtwork(TemplateModel):
     recovery: RecoveryArtwork | None = None
     sheet: SheetFallback | None = None
 
+    def page(self, number: int) -> PageArtwork:
+        """Return the artwork of a content page; pages are counted from one."""
+        return self.first if number == 1 else self.continuation or self.first
+
 
 class DocumentReference(TemplateModel):
     use: str

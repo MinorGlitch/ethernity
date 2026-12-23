@@ -63,7 +63,7 @@ def inventory_document(
     batches: list[tuple[PageArtwork, list[_PlacedRow]]] = []
     cursor = 0
     while cursor < len(rows):
-        page = document.first if not batches else document.continuation or document.first
+        page = document.page(len(batches) + 1)
         spec = page.inventory
         if spec is None:
             raise ValueError("Inventory page requires a row layout")

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ethernity.page_sizes import PaperSize
 from ethernity.qr.codec import QrConfig
 from ethernity.render.checks import build_rendered_document_summary
 from ethernity.render.design_style import load_page_template
@@ -48,10 +47,8 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
 
     context = document_inputs.build_document_render_context(inputs, doc_type=kind)
     geometry = resolve_page_geometry(inputs)
-    page = PaperSize(
-        geometry.paper_size, geometry.paper_size, geometry.width_mm, geometry.height_mm
-    )
-    painter = Artwork(surface, load_page_template(inputs.design_name, page), geometry.rect)
+    template = load_page_template(inputs.design_name, geometry.paper)
+    painter = Artwork(surface, template, geometry.rect)
     fallback: FallbackSummary | None = None
     payloads: tuple[bytes | str, ...] = ()
     physical_indexes: tuple[int, ...] = ()
@@ -96,14 +93,13 @@ def _qr_document(
 ) -> list[list[PaintPlan]]:
     definition = painter.definition
     document = definition.document(inputs.doc_type)
-    continuation = document.continuation or document.first
-    if min(document.first.qr_capacity, continuation.qr_capacity) < 1:
+    if min(document.first.qr_capacity, document.page(2).qr_capacity) < 1:
         raise ValueError("QR artwork must contain at least one slot on every page")
     items = document_inputs.qr_payload_items(payloads, config=inputs.qr_config or QrConfig())
     batches = []
     cursor = 0
     while cursor < len(items):
-        page = document.first if cursor == 0 else continuation
+        page = document.page(len(batches) + 1)
         batches.append((page, items[cursor : cursor + page.qr_capacity]))
         cursor += page.qr_capacity
     values = document_values(context)
