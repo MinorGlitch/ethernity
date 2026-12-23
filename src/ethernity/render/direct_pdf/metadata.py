@@ -33,23 +33,17 @@ class RecoveryFields:
 def recovery_fields(
     meta: RecoveryMeta,
     *,
-    signing_key_label: str = "Master Signing Public Key",
     single_line_passphrase: bool = False,
-    raw_passphrase: bool = False,
 ) -> RecoveryFields:
     """Choose field content once; designs own order, labels, and placement."""
 
     lines = meta.passphrase_lines
-    guidance = meta.passphrase_instructions
     if (
         single_line_passphrase
         and lines
         and meta.passphrase_print_mode != PASSPHRASE_PRINT_MODE_JSON_PARTS
     ):
         lines = (" ".join(lines),)
-    if not lines and raw_passphrase and meta.passphrase:
-        lines = (meta.passphrase,)
-        guidance = ""
     return RecoveryFields(
         quorum=RecoveryField(
             meta.quorum_label,
@@ -60,11 +54,11 @@ def recovery_fields(
         passphrase=RecoveryField(
             meta.passphrase_label,
             lines,
-            guidance,
+            meta.passphrase_instructions,
             RenderTextMetadata("recovery_passphrase", meta.passphrase_print_mode),
         ),
         signing_key=RecoveryField(
-            signing_key_label,
+            "Master Signing Public Key",
             meta.signing_pub_lines,
             "",
             RenderTextMetadata("recovery_signing_public_key"),

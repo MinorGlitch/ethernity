@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
 
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import (
@@ -28,15 +27,6 @@ class TextAlign(StrEnum):
 
     def __str__(self) -> str:
         return f"{type(self).__name__}.{self.name}"
-
-
-class PdfComponent(Protocol):
-    """A direct-PDF component that can plan and paint itself."""
-
-    component_id: str
-
-    def plan(self, surface: PdfSurface, rect: PdfRect) -> object:
-        """Measure the component inside a rectangle and return a plan."""
 
 
 @dataclass(frozen=True)
@@ -590,7 +580,6 @@ __all__ = [
     "MINIMUM_TEXT_SIZE_PT",
     "Panel",
     "PanelPlan",
-    "PdfComponent",
     "Rule",
     "RulePlan",
     "TextAlign",

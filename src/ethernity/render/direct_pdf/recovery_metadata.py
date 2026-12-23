@@ -41,13 +41,6 @@ class RecoveryPassphrasePart:
         digits = max(2, len(str(self.total_parts)))
         return f"{self.part_number:0{digits}d}/{self.total_parts:0{digits}d} {self.encoded_json}"
 
-    @property
-    def decoded_value(self) -> str:
-        decoded = json.loads(self.encoded_json)
-        if not isinstance(decoded, str):
-            raise ValueError("recovery passphrase JSON part must decode to a string")
-        return decoded
-
 
 @dataclass(frozen=True)
 class RecoveryPassphraseContinuationPage:

@@ -77,14 +77,6 @@ class ResolvedGrid:
     def capacity(self) -> int:
         return self.columns * self.rows
 
-    @property
-    def used_width_mm(self) -> float:
-        return self.columns * self.item_width_mm + (self.columns - 1) * self.column_gap_mm
-
-    @property
-    def used_height_mm(self) -> float:
-        return self.rows * self.item_height_mm + (self.rows - 1) * self.row_gap_mm
-
     def item_rects(self, item_count: int, *, reserve_all_rows: bool = False) -> tuple[PdfRect, ...]:
         """Place up to ``capacity`` items in row-major order."""
 

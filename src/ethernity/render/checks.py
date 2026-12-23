@@ -22,7 +22,6 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 from pypdf import PdfReader
 
@@ -903,31 +902,6 @@ def extract_pdf_text(reader: PdfReader) -> str:
     """Extract text from all pages in a PDF reader."""
 
     return "\n".join((page.extract_text() or "") for page in reader.pages)
-
-
-def normalize_pdf_text(value: Any) -> str:
-    """Normalize text for PDF summary comparisons."""
-
-    return " ".join(str(value).lower().split())
-
-
-def compact_fallback_text(value: Any) -> str:
-    """Normalize fallback payload text for PDF extraction comparisons."""
-
-    return "".join(ch for ch in str(value).lower() if not ch.isspace() and ch != "-")
-
-
-def fallback_line_present(
-    line: str,
-    *,
-    extracted_text: str,
-    compact_extracted_text: str,
-) -> bool:
-    normalized = normalize_pdf_text(line)
-    if normalized in extracted_text:
-        return True
-    compact = compact_fallback_text(line)
-    return bool(compact and compact in compact_extracted_text)
 
 
 def _numbered_line_payloads(line: str) -> tuple[str, ...]:

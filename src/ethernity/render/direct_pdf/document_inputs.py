@@ -31,7 +31,6 @@ class DocumentRenderContext:
     instructions_label: str
     instruction_lines: tuple[str, ...]
     footer_left: str
-    footer_right: str
     origin: DocumentOrigin
     shard: ShardPosition | None
     capabilities: DesignCapabilities
@@ -77,19 +76,13 @@ def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> Doc
         instructions_label=instructions.label,
         instruction_lines=instructions.lines,
         footer_left=generator_label(get_ethernity_version()),
-        footer_right=str(copy.get("footer_guidance") or ""),
         origin=inputs.origin,
         shard=inputs.shard,
         capabilities=load_design_style(inputs.design_name).capabilities,
     )
 
 
-def validate_qr_inputs(
-    inputs: RenderInputs,
-    *,
-    expected_doc_type: str,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> None:
+def validate_qr_inputs(inputs: RenderInputs, *, expected_doc_type: str) -> None:
     """Validate QR-only document inputs."""
 
     if inputs.doc_type.strip().lower() != expected_doc_type:
@@ -100,14 +93,10 @@ def validate_qr_inputs(
         raise ValueError("direct PDF QR renderer does not render fallback text")
     if not inputs.frames:
         raise ValueError("frames cannot be empty for direct PDF QR rendering")
-    _validate_paper_and_png(inputs, supported_paper_sizes=supported_paper_sizes)
+    _validate_paper_and_png(inputs)
 
 
-def validate_recovery_inputs(
-    inputs: RenderInputs,
-    *,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> None:
+def validate_recovery_inputs(inputs: RenderInputs) -> None:
     """Validate recovery-document inputs."""
 
     if inputs.doc_type.strip().lower() != DOC_TYPE_RECOVERY:
@@ -118,15 +107,10 @@ def validate_recovery_inputs(
         raise ValueError("recovery_meta is required for direct PDF recovery rendering")
     if not inputs.fallback_sections:
         raise ValueError("fallback_sections are required for direct PDF recovery rendering")
-    resolve_page_geometry(inputs, supported_paper_sizes=supported_paper_sizes)
+    resolve_page_geometry(inputs)
 
 
-def validate_single_qr_fallback_inputs(
-    inputs: RenderInputs,
-    *,
-    expected_doc_type: str,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> None:
+def validate_single_qr_fallback_inputs(inputs: RenderInputs, *, expected_doc_type: str) -> None:
     """Validate single-QR plus fallback document inputs."""
 
     if inputs.doc_type.strip().lower() != expected_doc_type:
@@ -137,7 +121,7 @@ def validate_single_qr_fallback_inputs(
         inputs,
         renderer_label="direct PDF shard renderer",
     )
-    _validate_paper_and_png(inputs, supported_paper_sizes=supported_paper_sizes)
+    _validate_paper_and_png(inputs)
 
 
 def validate_kit_index_inputs(inputs: RenderInputs) -> None:
@@ -152,14 +136,10 @@ def validate_kit_index_inputs(inputs: RenderInputs) -> None:
     resolve_page_geometry(inputs)
 
 
-def _validate_paper_and_png(
-    inputs: RenderInputs,
-    *,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> None:
+def _validate_paper_and_png(inputs: RenderInputs) -> None:
     """Validate shared renderer page and QR image constraints."""
 
-    resolve_page_geometry(inputs, supported_paper_sizes=supported_paper_sizes)
+    resolve_page_geometry(inputs)
     qr_config = inputs.qr_config or QrConfig()
     qr_kind = str(qr_config.kind or "png").strip().lower()
     if qr_kind != "png":

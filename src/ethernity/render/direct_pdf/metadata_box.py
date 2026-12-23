@@ -11,6 +11,8 @@ from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy, fit_text_to_width
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 
+_VALUE_TOP_INSET_MM = 2.0
+
 
 @dataclass(frozen=True)
 class MetadataBoxStyle:
@@ -28,7 +30,6 @@ class MetadataBoxStyle:
     label_right_inset_mm: float = 0.0
     line_width_mm: float = 0.2
     value_line_height: float = 1.2
-    value_top_inset_mm: float = 2.0
     row_gap_mm: float = 3.0
 
 
@@ -93,7 +94,7 @@ def metadata_box_plans(
     box_y = y_mm + style.box_offset_mm
     value_x = x_mm + style.horizontal_padding_mm
     value_width = width_mm - 2 * style.horizontal_padding_mm
-    value_y = box_y + style.value_top_inset_mm
+    value_y = box_y + _VALUE_TOP_INSET_MM
     plans: list[PaintPlan] = [
         TextBox(
             component_id=f"{prefix}-metadata-label-{index}",
