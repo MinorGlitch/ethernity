@@ -34,34 +34,21 @@ from ethernity.render.types import FallbackSummary, RenderInputs
 def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumentPlan:
     """Validate once, compose measured blocks, and account for every payload."""
     kind = inputs.doc_type.strip().lower()
-    if kind in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
-        document_inputs.validate_qr_inputs(inputs, expected_doc_type=kind)
-    elif kind == DOC_TYPE_RECOVERY:
-        document_inputs.validate_recovery_inputs(inputs)
-    elif kind in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
-        document_inputs.validate_single_qr_fallback_inputs(inputs, expected_doc_type=kind)
-    elif kind == DOC_TYPE_KIT_INDEX:
-        document_inputs.validate_kit_index_inputs(inputs)
-    else:
-        raise ValueError(f"unsupported document type: {kind}")
-
+    _validate_inputs(kind, inputs)
     context = document_inputs.build_document_render_context(inputs, doc_type=kind)
     geometry = resolve_page_geometry(inputs)
     template = load_page_template(inputs.design_name, geometry.paper)
     painter = Artwork(surface, template, geometry.rect)
     fallback: FallbackSummary | None = None
     payloads: tuple[bytes | str, ...] = ()
-    physical_indexes: tuple[int, ...] = ()
     if kind in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
         payloads = document_inputs.resolved_qr_payloads(inputs)
         pages = _qr_document(painter, inputs, context, payloads)
-        physical_indexes = tuple(range(len(payloads)))
     elif kind == DOC_TYPE_RECOVERY:
         pages, fallback = recovery_document(painter, inputs, context)
     elif kind in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
         payloads = (document_inputs.resolved_single_qr_payload(inputs),)
         pages, fallback = sheet_document(painter, inputs, context, payloads[0])
-        physical_indexes = (0,)
     else:
         pages = inventory_document(painter, inputs, context)
     page_plans = tuple(
@@ -77,12 +64,25 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
         inputs,
         qr_payloads=payloads,
         encoded_payload_count=len(inputs.frames),
-        physical_qr_count=len(physical_indexes),
-        physical_qr_payload_indexes=physical_indexes,
+        physical_qr_count=len(payloads),
+        physical_qr_payload_indexes=tuple(range(len(payloads))),
         page_count=len(pages),
         fallback_summary=fallback,
     )
     return DirectPdfDocumentPlan(page_plans, summary, fallback)
+
+
+def _validate_inputs(kind: str, inputs: RenderInputs) -> None:
+    if kind in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
+        document_inputs.validate_qr_inputs(inputs, expected_doc_type=kind)
+    elif kind == DOC_TYPE_RECOVERY:
+        document_inputs.validate_recovery_inputs(inputs)
+    elif kind in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
+        document_inputs.validate_single_qr_fallback_inputs(inputs, expected_doc_type=kind)
+    elif kind == DOC_TYPE_KIT_INDEX:
+        document_inputs.validate_kit_index_inputs(inputs)
+    else:
+        raise ValueError(f"unsupported document type: {kind}")
 
 
 def _qr_document(
