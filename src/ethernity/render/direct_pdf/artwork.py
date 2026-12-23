@@ -74,6 +74,17 @@ def qr_values(item: document_inputs.QrPayloadItem, *, is_kit: bool) -> dict[str,
 
 
 @dataclass(frozen=True)
+class _PlacedElement:
+    """One element on the page, with the values and QR image it may show."""
+
+    key: str
+    element: LayoutElement
+    rect: PdfRect
+    values: Mapping[str, str | int]
+    item: document_inputs.QrPayloadItem | None
+
+
+@dataclass(frozen=True)
 class Artwork:
     surface: PdfSurface
     definition: Template
@@ -93,59 +104,53 @@ class Artwork:
         items: Sequence[document_inputs.QrPayloadItem] = (),
     ) -> list[PaintPlan]:
         plans: list[PaintPlan] = []
-        scale_x, scale_y = self.scale
         grid_plans: list[PaintPlan] = []
-        original_slots: tuple[PdfRect, ...] = ()
-        slots: tuple[PdfRect, ...] = ()
+        slot_offsets: tuple[tuple[float, float], ...] = ()
         if artwork.grid is not None:
-            grid = artwork.grid
-            layout = ResolvedGrid(
-                PdfRect(*grid.box),
-                grid.columns,
-                grid.rows,
-                *grid.card_size,
-                *grid.gap,
-                grid.horizontal,
-                grid.vertical,
+            drawn, used = _grid_slots(artwork.grid, artwork.qr_capacity, len(items))
+            slot_offsets = tuple(
+                (new.x_mm - old.x_mm, new.y_mm - old.y_mm)
+                for old, new in zip(drawn, used, strict=False)
             )
-            original_slots = layout.item_rects(artwork.qr_capacity)
-            slots = layout.item_rects(len(items), reserve_all_rows=grid.reserve_rows)
-            grid_plans = self._grid_background(grid, slots, prefix)
+            grid_plans = self._grid_background(artwork.grid, used, prefix)
         preceding: dict[str, PdfRect] = {}
         for element in expanded_elements(self.definition, artwork.elements):
             if element.visible and not values.get(element.visible):
                 continue
             item = None
+            content = values
+            offset = (0.0, 0.0)
             if element.qr_slot is not None:
                 if element.qr_slot >= len(items):
                     continue
                 item = items[element.qr_slot]
-                if grid_plans:
-                    plans.extend(grid_plans)
-                    grid_plans.clear()
-            content = dict(values)
-            if item is not None:
-                content.update(qr_values(item, is_kit=bool(values.get("is_kit"))))
-            key = f"{prefix}-{element.key}"
-            x, y, width, height = element.box
-            if item is not None and artwork.grid is not None:
-                assert element.qr_slot is not None
-                old_slot, new_slot = original_slots[element.qr_slot], slots[element.qr_slot]
-                x += new_slot.x_mm - old_slot.x_mm
-                y += new_slot.y_mm - old_slot.y_mm
-            rect = PdfRect(x * scale_x, y * scale_y, width * scale_x, height * scale_y)
-            if element.after:
-                previous = preceding[element.after]
-                rect = PdfRect(
-                    rect.x_mm,
-                    max(rect.y_mm, previous.bottom_mm + element.gap_after),
-                    rect.width_mm,
-                    rect.height_mm,
-                )
-            plan = self._paint_element(element, rect, content, key, item)
+                content = {**values, **qr_values(item, is_kit=bool(values.get("is_kit")))}
+                if slot_offsets:
+                    offset = slot_offsets[element.qr_slot]
+                # The grid lies under the first QR card and above the page background.
+                plans.extend(grid_plans)
+                grid_plans = []
+            rect = self._placed_rect(element, offset, preceding)
+            plan = self._plan_element(
+                _PlacedElement(f"{prefix}-{element.key}", element, rect, content, item)
+            )
             preceding[element.key] = getattr(plan.layout, "used_rect", rect)
             plans.append(plan)
         return plans
+
+    def _placed_rect(
+        self,
+        element: LayoutElement,
+        offset: tuple[float, float],
+        preceding: Mapping[str, PdfRect],
+    ) -> PdfRect:
+        """Convert template coordinates to the page and keep clear of the element above."""
+        scale_x, scale_y = self.scale
+        x, y, width, height = element.box
+        top_mm = (y + offset[1]) * scale_y
+        if element.after:
+            top_mm = max(top_mm, preceding[element.after].bottom_mm + element.gap_after)
+        return PdfRect((x + offset[0]) * scale_x, top_mm, width * scale_x, height * scale_y)
 
     def _grid_background(
         self, grid: GridArtwork, slots: Sequence[PdfRect], prefix: str
@@ -200,88 +205,113 @@ class Artwork:
                 position += grid.grid_step
         return result
 
-    def _paint_element(
-        self,
-        element: LayoutElement,
-        rect: PdfRect,
-        content: Mapping[str, str | int],
-        key: str,
-        item: document_inputs.QrPayloadItem | None,
-    ) -> PaintPlan:
+    def _plan_element(self, placed: _PlacedElement) -> PaintPlan:
+        """Measure one element with the method for its kind; groups are expanded before this."""
+        planners = {
+            "text": self._plan_text,
+            "image": self._plan_image,
+            "line": self._plan_line,
+            "rule": self._plan_rule,
+            "ellipse": self._plan_ellipse,
+            "panel": self._plan_panel,
+        }
+        return planners[placed.element.kind](placed)
+
+    def _plan_text(self, placed: _PlacedElement) -> PaintPlan:
+        element, rect = placed.element, placed.rect
+        style = text_style(self.definition, element.style or "")
+        if element.font_size:
+            style = replace(style, size_pt=element.font_size)
+        height = rect.height_mm if element.scale_height else max(element.box[3], rect.height_mm)
+        return components.TextBox(
+            placed.key,
+            element.text.format_map(placed.values),
+            style,
+            policy=TextFitPolicy(element.fit),
+            max_lines=element.max_lines,
+            min_size_pt=min(element.min_size, element.font_size or element.min_size),
+            align=components.TextAlign(element.align),
+            line_height_multiplier=element.line_height,
+            text_metadata=_text_metadata(element, placed.values),
+        ).plan(self.surface, replace(rect, height_mm=height))
+
+    def _plan_image(self, placed: _PlacedElement) -> PaintPlan:
+        if placed.item is None:
+            raise ValueError("QR image must declare a slot")
+        rect = placed.rect
+        size = min(rect.width_mm, rect.height_mm)
+        square = PdfRect(
+            rect.x_mm + (rect.width_mm - size) / 2,
+            rect.y_mm + (rect.height_mm - size) / 2,
+            size,
+            size,
+        )
+        return components.ImageBox(placed.key, placed.item.image).plan(self.surface, square)
+
+    def _plan_line(self, placed: _PlacedElement) -> PaintPlan:
+        element = placed.element
+        assert element.line is not None
         scale_x, scale_y = self.scale
-        height = element.box[3]
-        if element.kind == "text":
-            rect = PdfRect(
-                rect.x_mm,
-                rect.y_mm,
-                rect.width_mm,
-                rect.height_mm if element.scale_height else max(height, rect.height_mm),
-            )
-            style = text_style(self.definition, element.style or "")
-            if element.font_size:
-                style = replace(style, size_pt=element.font_size)
-            plan = components.TextBox(
-                key,
-                element.text.format_map(content),
-                style,
-                policy=TextFitPolicy(element.fit),
-                max_lines=element.max_lines,
-                min_size_pt=min(element.min_size, element.font_size or element.min_size),
-                align=components.TextAlign(element.align),
-                line_height_multiplier=element.line_height,
-                text_metadata=RenderTextMetadata(
-                    element.metadata,
-                    str(content.get("print_mode"))
-                    if element.metadata == "recovery_passphrase"
-                    else None,
-                    continuation_index=int(content["continuation_index"])
-                    if "continuation_index" in content
-                    else 0,
-                    value_prefix=element.value_prefix,
-                )
-                if element.metadata
-                else None,
-            ).plan(self.surface, rect)
-        elif element.kind == "image":
-            if item is None:
-                raise ValueError("QR image must declare a slot")
-            size = min(rect.width_mm, rect.height_mm)
-            rect = PdfRect(
-                rect.x_mm + (rect.width_mm - size) / 2,
-                rect.y_mm + (rect.height_mm - size) / 2,
-                size,
-                size,
-            )
-            plan = components.ImageBox(key, item.image).plan(self.surface, rect)
-        elif element.kind == "line":
-            assert element.line is not None
-            sx, sy, ex, ey = element.line
-            plan = components.Line(
-                key, color(element.fill) or PdfColor(0, 0, 0), element.line_width
-            ).plan(
-                self.surface,
-                start_x_mm=sx * scale_x,
-                start_y_mm=sy * scale_y,
-                end_x_mm=ex * scale_x,
-                end_y_mm=ey * scale_y,
-            )
-        elif element.kind == "rule":
-            plan = components.Rule(key, color(element.fill) or PdfColor(0, 0, 0)).plan(
-                self.surface, rect
-            )
-        elif element.kind == "ellipse":
-            plan = components.Ellipse(
-                key, color(element.stroke), color(element.fill), element.line_width
-            ).plan(self.surface, rect)
-        else:
-            plan = components.Panel(
-                key,
-                color(element.stroke),
-                color(element.fill),
-                element.line_width,
-                element.radius,
-            ).plan(self.surface, rect)
-        return plan
+        start_x, start_y, end_x, end_y = element.line
+        return components.Line(
+            placed.key, color(element.fill) or PdfColor(0, 0, 0), element.line_width
+        ).plan(
+            self.surface,
+            start_x_mm=start_x * scale_x,
+            start_y_mm=start_y * scale_y,
+            end_x_mm=end_x * scale_x,
+            end_y_mm=end_y * scale_y,
+        )
+
+    def _plan_rule(self, placed: _PlacedElement) -> PaintPlan:
+        fill = color(placed.element.fill) or PdfColor(0, 0, 0)
+        return components.Rule(placed.key, fill).plan(self.surface, placed.rect)
+
+    def _plan_ellipse(self, placed: _PlacedElement) -> PaintPlan:
+        element = placed.element
+        return components.Ellipse(
+            placed.key, color(element.stroke), color(element.fill), element.line_width
+        ).plan(self.surface, placed.rect)
+
+    def _plan_panel(self, placed: _PlacedElement) -> PaintPlan:
+        element = placed.element
+        return components.Panel(
+            placed.key,
+            color(element.stroke),
+            color(element.fill),
+            element.line_width,
+            element.radius,
+        ).plan(self.surface, placed.rect)
+
+
+def _grid_slots(
+    grid: GridArtwork, capacity: int, count: int
+) -> tuple[tuple[PdfRect, ...], tuple[PdfRect, ...]]:
+    """Return the slots as the template draws them and as a page with ``count`` cards uses them."""
+    layout = ResolvedGrid(
+        PdfRect(*grid.box),
+        grid.columns,
+        grid.rows,
+        *grid.card_size,
+        *grid.gap,
+        grid.horizontal,
+        grid.vertical,
+    )
+    return layout.item_rects(capacity), layout.item_rects(count, reserve_all_rows=grid.reserve_rows)
+
+
+def _text_metadata(
+    element: LayoutElement, values: Mapping[str, str | int]
+) -> RenderTextMetadata | None:
+    if not element.metadata:
+        return None
+    is_passphrase = element.metadata == "recovery_passphrase"
+    return RenderTextMetadata(
+        element.metadata,
+        str(values.get("print_mode")) if is_passphrase else None,
+        continuation_index=int(values.get("continuation_index", 0)),
+        value_prefix=element.value_prefix,
+    )
 
 
 def text_style(definition: Template, name: str) -> TextStyle:
