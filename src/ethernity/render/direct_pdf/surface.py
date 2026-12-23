@@ -195,16 +195,7 @@ class FpdfSurface:
         fill: PdfColor | None = None,
         line_width_mm: float = 0.2,
     ) -> None:
-        if stroke is None and fill is None:
-            raise ValueError("stroke or fill is required")
-        if line_width_mm <= 0:
-            raise ValueError("line_width_mm must be positive")
-        style = _rect_style(stroke=stroke, fill=fill)
-        self._pdf.set_line_width(line_width_mm)
-        if stroke is not None:
-            self._set_draw_color(stroke)
-        if fill is not None:
-            self._set_fill_color(fill)
+        style = self._begin_shape(stroke, fill, line_width_mm)
         self._pdf.rect(
             x=rect.x_mm,
             y=rect.y_mm,
@@ -222,18 +213,9 @@ class FpdfSurface:
         fill: PdfColor | None = None,
         line_width_mm: float = 0.2,
     ) -> None:
-        if stroke is None and fill is None:
-            raise ValueError("stroke or fill is required")
-        if line_width_mm <= 0:
-            raise ValueError("line_width_mm must be positive")
         if corner_radius_mm <= 0:
             raise ValueError("corner_radius_mm must be positive")
-        style = _rect_style(stroke=stroke, fill=fill)
-        self._pdf.set_line_width(line_width_mm)
-        if stroke is not None:
-            self._set_draw_color(stroke)
-        if fill is not None:
-            self._set_fill_color(fill)
+        style = self._begin_shape(stroke, fill, line_width_mm)
         self._pdf.rect(
             x=rect.x_mm,
             y=rect.y_mm,
@@ -252,16 +234,7 @@ class FpdfSurface:
         fill: PdfColor | None = None,
         line_width_mm: float = 0.2,
     ) -> None:
-        if stroke is None and fill is None:
-            raise ValueError("stroke or fill is required")
-        if line_width_mm <= 0:
-            raise ValueError("line_width_mm must be positive")
-        style = _rect_style(stroke=stroke, fill=fill)
-        self._pdf.set_line_width(line_width_mm)
-        if stroke is not None:
-            self._set_draw_color(stroke)
-        if fill is not None:
-            self._set_fill_color(fill)
+        style = self._begin_shape(stroke, fill, line_width_mm)
         self._pdf.ellipse(
             x=rect.x_mm,
             y=rect.y_mm,
@@ -321,6 +294,24 @@ class FpdfSurface:
         self._pdf.set_font(family, style=style.style, size=cast(int, style.size_pt))
         self._pdf.set_char_spacing(style.char_spacing_pt)
 
+    def _begin_shape(
+        self, stroke: PdfColor | None, fill: PdfColor | None, line_width_mm: float
+    ) -> str:
+        """Set the shape's colors and line width; return the matching fpdf2 paint style."""
+
+        if stroke is None and fill is None:
+            raise ValueError("stroke or fill is required")
+        if line_width_mm <= 0:
+            raise ValueError("line_width_mm must be positive")
+        self._pdf.set_line_width(line_width_mm)
+        if stroke is not None:
+            self._set_draw_color(stroke)
+        if fill is not None:
+            self._set_fill_color(fill)
+        if stroke is None:
+            return "F"
+        return "D" if fill is None else "DF"
+
     def _set_text_color(self, color: PdfColor) -> None:
         self._pdf.set_text_color(color.red, color.green, color.blue)
 
@@ -329,14 +320,6 @@ class FpdfSurface:
 
     def _set_fill_color(self, color: PdfColor) -> None:
         self._pdf.set_fill_color(color.red, color.green, color.blue)
-
-
-def _rect_style(*, stroke: PdfColor | None, fill: PdfColor | None) -> str:
-    if stroke is not None and fill is not None:
-        return "DF"
-    if fill is not None:
-        return "F"
-    return "D"
 
 
 def _core_font_extents(family: str) -> tuple[int, int]:
