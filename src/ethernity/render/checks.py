@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from pathlib import Path
 
 from pypdf import PdfReader
@@ -575,18 +575,7 @@ def _fallback_section_regions(
             raise RenderValidationError(
                 f"{document_label} has multiple unlabeled fallback sections",
             )
-        unexpected_titles = sorted(
-            {
-                line
-                for line in normalized_lines
-                if line in _KNOWN_FALLBACK_TITLES and line != "shard payload"
-            }
-        )
-        if unexpected_titles:
-            raise RenderValidationError(
-                f"{document_label} contains unexpected fallback section labels",
-                details={"unexpected_section_titles": tuple(unexpected_titles)},
-            )
+        _reject_unexpected_titles(normalized_lines, {"shard payload"}, document_label)
         return (tuple(lines),)
     if any(label is None for label in labels):
         raise RenderValidationError(
@@ -594,18 +583,7 @@ def _fallback_section_regions(
         )
 
     expected_normalized_labels = {_normalize_section_title(label) for label in labels if label}
-    unexpected_titles = sorted(
-        {
-            line
-            for line in normalized_lines
-            if line in _KNOWN_FALLBACK_TITLES and line not in expected_normalized_labels
-        }
-    )
-    if unexpected_titles:
-        raise RenderValidationError(
-            f"{document_label} contains unexpected fallback section labels",
-            details={"unexpected_section_titles": tuple(unexpected_titles)},
-        )
+    _reject_unexpected_titles(normalized_lines, expected_normalized_labels, document_label)
     positions: list[int] = []
     final_positions: list[int] = []
     section_label_groups: list[tuple[tuple[int, ...], ...]] = []
@@ -639,6 +617,17 @@ def _fallback_section_regions(
         tuple(lines[start + 1 : positions[index + 1] if index + 1 < len(positions) else None])
         for index, start in enumerate(positions)
     )
+
+
+def _reject_unexpected_titles(
+    normalized_lines: Sequence[str], expected: Set[str], document_label: str
+) -> None:
+    unexpected = sorted((_KNOWN_FALLBACK_TITLES - expected).intersection(normalized_lines))
+    if unexpected:
+        raise RenderValidationError(
+            f"{document_label} contains unexpected fallback section labels",
+            details={"unexpected_section_titles": tuple(unexpected)},
+        )
 
 
 def _validate_fallback_continuations(
@@ -783,12 +772,20 @@ def _extract_unnumbered_fallback_payload(
     return candidate_stream
 
 
+def _strip_trailing_marks(value: str) -> str:
+    """Drop spaces and the invisible or private-use characters that follow extracted text."""
+
+    stripped = value.strip()
+    while stripped and unicodedata.category(stripped[-1]) in {"Cf", "Co"}:
+        stripped = stripped[:-1].rstrip()
+    return stripped
+
+
 def _normalize_visual_heading(value: str) -> str:
     stripped = value.strip()
     while stripped and unicodedata.category(stripped[0]) in {"Cf", "Co"}:
         stripped = stripped[1:].lstrip()
-    while stripped and unicodedata.category(stripped[-1]) in {"Cf", "Co"}:
-        stripped = stripped[:-1].rstrip()
+    stripped = _strip_trailing_marks(stripped)
     if not stripped.isascii():
         return ""
     return " ".join(stripped.casefold().split())
@@ -824,9 +821,7 @@ def _first_payload_run(lines: Sequence[str]) -> tuple[str, ...]:
 
 
 def _normalize_extracted_unnumbered_payload(value: str) -> str | None:
-    stripped = value.strip()
-    while stripped and unicodedata.category(stripped[-1]) in {"Cf", "Co"}:
-        stripped = stripped[:-1].rstrip()
+    stripped = _strip_trailing_marks(value)
     if not stripped:
         return None
     tokens = stripped.replace("-", " ").split()
@@ -844,9 +839,7 @@ def _normalize_extracted_unnumbered_payload(value: str) -> str | None:
 
 
 def _normalize_extracted_payload(value: str) -> str | None:
-    stripped = value.strip()
-    while stripped and unicodedata.category(stripped[-1]) in {"Cf", "Co"}:
-        stripped = stripped[:-1].rstrip()
+    stripped = _strip_trailing_marks(value)
     if not stripped:
         return None
     normalized: list[str] = []
