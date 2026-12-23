@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import overload
 
 from ethernity.render.direct_pdf import components, document_inputs
@@ -217,14 +217,9 @@ class Artwork:
                 rect.width_mm,
                 rect.height_mm if element.scale_height else max(height, rect.height_mm),
             )
-            style_data = self.definition.styles[element.style or ""]
-            style = TextStyle(
-                family=style_data.family,
-                size_pt=element.font_size or style_data.size_pt,
-                style=style_data.style,
-                color=color(style_data.color) or PdfColor(0, 0, 0),
-                char_spacing_pt=style_data.char_spacing_pt,
-            )
+            style = text_style(self.definition, element.style or "")
+            if element.font_size:
+                style = replace(style, size_pt=element.font_size)
             plan = components.TextBox(
                 key,
                 element.text.format_map(content),
