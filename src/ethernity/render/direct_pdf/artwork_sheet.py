@@ -22,6 +22,8 @@ from ethernity.render.direct_pdf.text_measure import measured_grouped_line_lengt
 from ethernity.render.template import LayoutElement, PageArtwork, SheetDensity, SheetFallback
 from ethernity.render.types import FallbackSummary, RenderInputs
 
+_MINIMUM_NUMBER_SIZE_PT = 6.5
+
 
 @dataclass(frozen=True)
 class _MeasuredSheet:
@@ -34,6 +36,18 @@ class _MeasuredSheet:
     capacity: int
 
 
+@dataclass(frozen=True)
+class _SheetCard:
+    """The fallback card and its rows, in template coordinates."""
+
+    top: float
+    height: float
+    column_width: float
+    rows: int
+    stride: float
+    title_extra: float
+
+
 def sheet_document(
     painter: Artwork,
     inputs: RenderInputs,
@@ -44,22 +58,12 @@ def sheet_document(
     spec = document.sheet
     if spec is None:
         raise ValueError("Recovery sheet requires a fallback layout")
-    _, sy = painter.scale
-    area = spec.box
     measured = _sheet_content(painter, inputs, spec)
-    density, sections, entries = measured.density, measured.sections, measured.entries
-    column_width = measured.column_width
-    stride = (density.row_height + density.row_gap) / sy
-    title_extra = density.title_extra_height / sy
-    unlabeled = not sections[0].title
-    display_entries = (
-        (fallback_layout.FallbackTitleEntry(0, "SHARD PAYLOAD"), *entries) if unlabeled else entries
-    )
-    rows = min(measured.capacity, len(display_entries))
-    if spec.balanced_columns:
-        rows = math.ceil(len(display_entries) / density.columns)
-    height = spec.top + rows * stride + title_extra + spec.bottom if spec.bottom_anchor else area[3]
-    top = area[1] + area[3] - height if spec.bottom_anchor else area[1]
+    sections = measured.sections
+    entries = measured.entries
+    if not sections[0].title:
+        entries = (fallback_layout.FallbackTitleEntry(0, "SHARD PAYLOAD"), *entries)
+    card = _measure_card(painter, spec, measured, len(entries))
     values = document_values(context)
     values.update(
         page_number=1,
@@ -68,87 +72,116 @@ def sheet_document(
         fallback_title=sections[0].title or "",
     )
     items = document_inputs.qr_payload_items((payload,), config=inputs.qr_config or QrConfig())
-    art = _fit_qr(painter, document.first, spec.qr_bottom_gap, top)
-    art = _center_qr(painter, art, spec.qr_area_top, top)
+    art = _fit_qr(painter, document.first, spec.qr_bottom_gap, card.top)
+    art = _center_qr(painter, art, spec.qr_area_top, card.top)
     plans = painter.paint_plans(art, values, prefix="p1", items=items)
-
-    def draw(
-        elements: tuple[LayoutElement, ...],
-        x: float,
-        y: float,
-        vals: Mapping[str, str | int],
-        prefix: str,
-        size: float | None = None,
-        column: bool = False,
-        row_height: float | None = None,
-    ) -> list[PaintPlan]:
-        placed = []
-        for e in expanded_elements(painter.definition, elements):
-            ex, ey, w, h = e.box
-            if e.stretch_x:
-                w = w + column_width - (area[2] - 2 * spec.padding) if column else area[2]
-            if e.stretch_y:
-                h = height
-            if size is not None and e.kind == "text":
-                h = min(h, row_height or density.row_height) / sy
-            placed.append(
-                e.with_box((ex + x, ey + y, w, h)).model_copy(
-                    update={
-                        "font_size": (
-                            max(
-                                6.5,
-                                min(text_style(painter.definition, e.style or "").size_pt, size),
-                            )
-                            if e.is_number
-                            else size
-                        )
-                        if e.kind == "text" and size
-                        else None,
-                    }
-                )
+    plans.extend(_card_plans(painter, spec, card, values))
+    for index, entry in enumerate(entries):
+        plans.extend(_entry_plans(painter, spec, measured.density, card, entry, index))
+    page = fallback_layout.FallbackPage(
+        1,
+        tuple(
+            fallback_layout.FallbackPageEntry(
+                entry,
+                index,
+                None
+                if isinstance(entry, fallback_layout.FallbackTitleEntry)
+                else entry.line_number,
             )
-        return painter.paint_plans(PageArtwork(elements=tuple(placed)), vals, prefix=prefix)
+            for index, entry in enumerate(measured.entries)
+        ),
+    )
+    return [plans], fallback_layout.build_fallback_summary(inputs, sections, (page,))
 
-    decoration = draw(spec.decoration, area[0], top, values, "p1-sheet")
+
+def _measure_card(
+    painter: Artwork, spec: SheetFallback, measured: _MeasuredSheet, entry_count: int
+) -> _SheetCard:
+    _, sy = painter.scale
+    _, y, _, height = spec.box
+    density = measured.density
+    stride = (density.row_height + density.row_gap) / sy
+    title_extra = density.title_extra_height / sy
+    rows = (
+        math.ceil(entry_count / density.columns)
+        if spec.balanced_columns
+        else min(measured.capacity, entry_count)
+    )
+    top = y
+    if spec.bottom_anchor:
+        anchored_height = spec.top + rows * stride + title_extra + spec.bottom
+        top = y + height - anchored_height
+        height = anchored_height
+    return _SheetCard(top, height, measured.column_width, rows, stride, title_extra)
+
+
+def _card_plans(
+    painter: Artwork, spec: SheetFallback, card: _SheetCard, values: Mapping[str, str | int]
+) -> list[PaintPlan]:
+    """Stretch the card artwork over the measured height, with any hatch above its first panel."""
+
+    left, _, card_width, _ = spec.box
+    placed = []
+    for element in expanded_elements(painter.definition, spec.decoration):
+        x, y, width, height = element.box
+        if element.stretch_x:
+            width = card_width
+        if element.stretch_y:
+            height = card.height
+        placed.append(_sized(element, (x + left, y + card.top, width, height), None))
+    plans = painter.paint_plans(PageArtwork(elements=tuple(placed)), values, prefix="p1-sheet")
     if spec.hatch:
         # Hatch underneath the border, headings and fallback text.
-        plans.extend(decoration[:1])
-        plans.extend(_hatch_plans(painter, spec, top, height))
-        plans.extend(decoration[1:])
+        plans[1:1] = _hatch_plans(painter, spec, card.top, card.height)
+    return plans
+
+
+def _entry_plans(
+    painter: Artwork,
+    spec: SheetFallback,
+    density: SheetDensity,
+    card: _SheetCard,
+    entry: fallback_layout.FallbackEntry,
+    index: int,
+) -> list[PaintPlan]:
+    """Place one title or payload line in its column at the chosen density."""
+
+    values: dict[str, str | int]
+    if isinstance(entry, fallback_layout.FallbackTitleEntry):
+        values = {"title": entry.title}
+        elements, size = spec.title, density.title_size
+        text_height = density.title_height or density.row_height
     else:
-        plans.extend(decoration)
-    for index, entry in enumerate(display_entries):
-        column, row = divmod(index, rows)
-        is_title = isinstance(entry, fallback_layout.FallbackTitleEntry)
-        vals: dict[str, str | int] = (
-            {"title": entry.title}
-            if isinstance(entry, fallback_layout.FallbackTitleEntry)
-            else {"payload": entry.text, "number": entry.line_number}
-        )
-        plans.extend(
-            draw(
-                spec.title if is_title else spec.row,
-                area[0] + column * (column_width + spec.column_gap),
-                top + spec.top + row * stride + (title_extra if column or row else 0),
-                vals,
-                f"p1-fallback-{index}",
-                density.title_size if is_title else density.font_size,
-                True,
-                density.title_height if is_title else None,
-            )
-        )
-    placed = tuple(
-        fallback_layout.FallbackPageEntry(
-            entry,
-            index,
-            None if isinstance(entry, fallback_layout.FallbackTitleEntry) else entry.line_number,
-        )
-        for index, entry in enumerate(entries)
+        values = {"payload": entry.text, "number": entry.line_number}
+        elements, size = spec.row, density.font_size
+        text_height = density.row_height
+    column, row = divmod(index, card.rows)
+    left = spec.box[0] + column * (card.column_width + spec.column_gap)
+    top = card.top + spec.top + row * card.stride + (card.title_extra if column or row else 0)
+    placed = []
+    for element in expanded_elements(painter.definition, elements):
+        x, y, width, height = element.box
+        if element.stretch_x:
+            width = width + card.column_width - (spec.box[2] - 2 * spec.padding)
+        if element.stretch_y:
+            height = card.height
+        font_size = None
+        if element.kind == "text":
+            height = min(height, text_height) / painter.scale[1]
+            font_size = size
+            if element.is_number:
+                style = text_style(painter.definition, element.style or "")
+                font_size = max(_MINIMUM_NUMBER_SIZE_PT, min(style.size_pt, size))
+        placed.append(_sized(element, (x + left, y + top, width, height), font_size))
+    return painter.paint_plans(
+        PageArtwork(elements=tuple(placed)), values, prefix=f"p1-fallback-{index}"
     )
-    summary = fallback_layout.build_fallback_summary(
-        inputs, sections, (fallback_layout.FallbackPage(1, tuple(placed)),)
-    )
-    return [plans], summary
+
+
+def _sized(
+    element: LayoutElement, box: tuple[float, float, float, float], font_size: float | None
+) -> LayoutElement:
+    return element.with_box(box).model_copy(update={"font_size": font_size})
 
 
 def _fit_qr(painter: Artwork, art: PageArtwork, gap: float | None, bottom: float) -> PageArtwork:
