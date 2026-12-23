@@ -37,6 +37,10 @@ if TYPE_CHECKING:
     from ethernity.qr.codec import QrConfig
     from ethernity.render.recovery_meta import RecoveryMeta
 
+POINT_TO_MM = 25.4 / 72.0
+# How far painted content may sit from its measured place before validation rejects it.
+PAINT_TOLERANCE_MM = 0.02
+
 
 @dataclass(frozen=True)
 class DocumentOrigin:
@@ -235,6 +239,12 @@ class ComponentLayout:
     text_lines: tuple[RenderTextLine, ...] = ()
     text_metadata: RenderTextMetadata | None = None
 
+    @property
+    def value_label(self) -> str:
+        """Name the printed value in validation errors."""
+
+        return self.text_metadata.role.replace("_", " ") if self.text_metadata else "planned text"
+
 
 @dataclass(frozen=True)
 class SeparationCheck:
@@ -264,6 +274,16 @@ class PageLayout:
     @property
     def overflow(self) -> bool:
         return bool(self.overflow_component_ids or self.out_of_bounds_component_ids)
+
+    def painted_text_lines(self) -> tuple[tuple[ComponentLayout, RenderTextLine], ...]:
+        """Return every line that puts glyphs on the page, in paint order."""
+
+        return tuple(
+            (component, line)
+            for component in self.components
+            for line in component.text_lines
+            if line.text
+        )
 
 
 @dataclass(frozen=True)

@@ -19,9 +19,7 @@ from ethernity.render.direct_pdf.types import (
     TextInkMetrics,
     TextStyle,
 )
-from ethernity.render.types import RenderTextMetadata
-
-_POINT_TO_MM = 25.4 / 72.0
+from ethernity.render.types import POINT_TO_MM, RenderTextMetadata
 
 
 class _PdfContentStream(Protocol):
@@ -140,7 +138,7 @@ class FpdfSurface:
     def line_height(self, style: TextStyle, *, multiplier: float = 1.2) -> float:
         if multiplier <= 0:
             raise ValueError("multiplier must be positive")
-        return style.size_pt * _POINT_TO_MM * multiplier
+        return style.size_pt * POINT_TO_MM * multiplier
 
     def text_ink_metrics(self, text: str, style: TextStyle) -> TextInkMetrics:
         self._set_text_style(style)
@@ -166,13 +164,13 @@ class FpdfSurface:
                 glyph_bottom, glyph_top = self._glyph_bounds[key]
                 bottom = min(bottom, glyph_bottom)
                 top = max(top, glyph_top)
-            scale = style.size_pt * _POINT_TO_MM / font.ttfont["head"].unitsPerEm
+            scale = style.size_pt * POINT_TO_MM / font.ttfont["head"].unitsPerEm
             return TextInkMetrics(top * scale, -bottom * scale)
 
         # Preserve the template's standard-family line boxes when embedding their
         # replacements. These extents include accented capitals and descenders.
         ascent, descent = _core_font_extents(style.family)
-        scale = style.size_pt * _POINT_TO_MM / 1000.0
+        scale = style.size_pt * POINT_TO_MM / 1000.0
         return TextInkMetrics(ascent * scale, descent * scale)
 
     def draw_text(self, x_mm: float, baseline_y_mm: float, text: str, style: TextStyle) -> None:
