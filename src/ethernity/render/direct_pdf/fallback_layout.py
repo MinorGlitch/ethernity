@@ -467,16 +467,19 @@ def _payload_width(
     maximum_display_number: int,
     spec: ResponsiveFallbackSpec,
 ) -> float:
-    number_label = f"{maximum_display_number:02d}."
     if spec.inline_number:
-        number_width_mm = surface.measure_text_width(f"{number_label} ", spec.number_style)
-    else:
-        number_width_mm = max(
-            spec.number_minimum_width_mm,
-            surface.measure_text_width(number_label, spec.number_style) + spec.number_padding_mm,
+        number_width_mm = surface.measure_text_width(
+            f"{maximum_display_number:02d}. ", spec.number_style
         )
-        if spec.number_maximum_width_mm is not None:
-            number_width_mm = min(number_width_mm, spec.number_maximum_width_mm)
+    else:
+        number_width_mm = _number_gutter_width(
+            surface,
+            maximum_display_number,
+            style=spec.number_style,
+            minimum_width_mm=spec.number_minimum_width_mm,
+            padding_mm=spec.number_padding_mm,
+            maximum_width_mm=spec.number_maximum_width_mm,
+        )
     payload_width_mm = (
         (area.width_mm - (spec.columns - 1) * spec.column_gap_mm) / spec.columns
         - spec.content_left_inset_mm
@@ -504,15 +507,28 @@ def measured_fallback_number_width(
         raise ValueError("minimum fallback number width must be finite and positive")
     if not math.isfinite(padding_mm) or padding_mm < 0:
         raise ValueError("fallback number padding must be finite and non-negative")
-    maximum_display_number = max(
-        (entry.display_line_number or 0 for entry in fallback_page.entries),
-        default=0,
+    return _number_gutter_width(
+        surface,
+        _maximum_display_number((fallback_page,)),
+        style=style,
+        minimum_width_mm=minimum_width_mm,
+        padding_mm=padding_mm,
+        maximum_width_mm=maximum_width_mm,
     )
-    label = f"{maximum_display_number:02d}."
-    width = max(
-        minimum_width_mm,
-        surface.measure_text_width(label, style) + padding_mm,
-    )
+
+
+def _number_gutter_width(
+    surface: PdfSurface,
+    number: int,
+    *,
+    style: TextStyle,
+    minimum_width_mm: float,
+    padding_mm: float,
+    maximum_width_mm: float | None,
+) -> float:
+    """Pagination and painting must agree on this width, or payload text overflows its card."""
+
+    width = max(minimum_width_mm, surface.measure_text_width(f"{number:02d}.", style) + padding_mm)
     return min(width, maximum_width_mm) if maximum_width_mm is not None else width
 
 
