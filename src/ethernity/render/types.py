@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from ethernity.encoding.framing import Frame, encode_frame
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.page_sizes import (
     DEFAULT_PAPER_SIZE_NAME,
@@ -33,7 +34,6 @@ from ethernity.page_sizes import (
 from ethernity.render.doc_types import SHARD_DOC_TYPES
 
 if TYPE_CHECKING:
-    from ethernity.encoding.framing import Frame
     from ethernity.qr.codec import QrConfig
     from ethernity.render.recovery_meta import RecoveryMeta
 
@@ -132,6 +132,13 @@ class RenderInputs:
         normalized_context = dict(self.context)
         normalized_context["paper_size"] = resolved_page_size.name
         object.__setattr__(self, "context", normalized_context)
+
+    def encoded_payloads(self) -> tuple[bytes | str, ...]:
+        """Return the given QR payloads, or the encoded frames when none were given."""
+
+        if self.qr_payloads is not None:
+            return tuple(self.qr_payloads)
+        return tuple(encode_frame(frame) for frame in self.frames)
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
-from ethernity.encoding.framing import encode_frame
 from ethernity.qr.codec import QrConfig, qr_bytes
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
 from ethernity.render.design_style import DesignCapabilities, load_design_style
@@ -149,10 +148,7 @@ def _validate_paper_and_png(inputs: RenderInputs) -> None:
 def resolved_qr_payloads(inputs: RenderInputs) -> tuple[bytes | str, ...]:
     """Resolve QR payloads from explicit payload inputs or encoded frames."""
 
-    if inputs.qr_payloads is not None:
-        payloads = tuple(inputs.qr_payloads)
-    else:
-        payloads = tuple(encode_frame(frame) for frame in inputs.frames)
+    payloads = inputs.encoded_payloads()
     if len(payloads) != len(inputs.frames):
         raise ValueError("qr_payloads length must match frames")
     return payloads
@@ -161,10 +157,7 @@ def resolved_qr_payloads(inputs: RenderInputs) -> tuple[bytes | str, ...]:
 def resolved_single_qr_payload(inputs: RenderInputs) -> bytes | str:
     """Resolve the only QR payload for single-payload documents."""
 
-    if inputs.qr_payloads is not None:
-        payloads = tuple(inputs.qr_payloads)
-    else:
-        payloads = (encode_frame(inputs.frames[0]),)
+    payloads = inputs.encoded_payloads()
     if len(payloads) != 1:
         raise ValueError("direct PDF shard renderer requires exactly one QR payload")
     return payloads[0]

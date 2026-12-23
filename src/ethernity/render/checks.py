@@ -91,12 +91,7 @@ def build_rendered_document_summary(
 ) -> RenderedDocumentSummary:
     """Build the app-wide summary record for one rendered PDF document."""
 
-    if qr_payloads is not None:
-        planned_payloads = tuple(qr_payloads)
-    elif inputs.qr_payloads is not None:
-        planned_payloads = tuple(inputs.qr_payloads)
-    else:
-        planned_payloads = tuple(encode_frame(frame) for frame in inputs.frames)
+    planned_payloads = inputs.encoded_payloads() if qr_payloads is None else qr_payloads
     qr_payload_digests = tuple(qr_payload_digest(payload) for payload in planned_payloads)
     physical_indexes = tuple(physical_qr_payload_indexes or ())
     if physical_indexes:
@@ -220,7 +215,9 @@ def validate_rendered_document_summary(
                 "recorded_encoded_payload_count": document_summary.encoded_payload_count,
             },
         )
-    expected_qr_payload_digests = _expected_qr_payload_digests(inputs)
+    expected_qr_payload_digests = tuple(
+        qr_payload_digest(payload) for payload in inputs.encoded_payloads()
+    )
     recorded_qr_payload_digests = (
         document_summary.qr_payload_digests
         if document_summary.qr_payload_digests
@@ -370,15 +367,6 @@ def validate_layout_report(
             f"{document_label} layout report reports clipped or out-of-bounds content",
             details={"overflow_component_ids": overflow_components[:10]},
         )
-
-
-def _expected_qr_payload_digests(inputs: RenderInputs) -> tuple[str, ...]:
-    payloads: Sequence[bytes | str]
-    if inputs.qr_payloads is not None:
-        payloads = inputs.qr_payloads
-    else:
-        payloads = tuple(encode_frame(frame) for frame in inputs.frames)
-    return tuple(qr_payload_digest(payload) for payload in payloads)
 
 
 def _validate_physical_qr_indexes(
