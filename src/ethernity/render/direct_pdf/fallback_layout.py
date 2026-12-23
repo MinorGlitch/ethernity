@@ -194,70 +194,57 @@ def resolve_responsive_fallback_pagination(
         )
         for section in sections
     )
-    first_maximum_display_number = 0
-    continuation_maximum_display_number = 0
-
+    profiles = (first_profile, continuation_profile)
+    largest_numbers = (0, 0)
+    first, continuation = _measure_profiles(surface, profiles, largest_numbers)
     while True:
-        first_metrics = _profile_metrics(
-            surface,
-            first_profile,
-            maximum_display_number=first_maximum_display_number,
-        )
-        continuation_metrics = _profile_metrics(
-            surface,
-            continuation_profile,
-            maximum_display_number=continuation_maximum_display_number,
-        )
         resolved_sections, pages = _paginate_profiled_sections(
             encoded_sections,
+            first,
+            continuation,
             group_size=first_profile.spec.group_size,
-            first_capacity=first_metrics.capacity,
-            continuation_capacity=continuation_metrics.capacity,
-            first_line_length=first_metrics.line_length,
-            continuation_line_length=continuation_metrics.line_length,
             first_page_single_section=first_page_single_section,
             columns=first_profile.spec.columns,
             section_gap_rows=section_gap_rows,
         )
-        next_first_maximum = max(
-            first_maximum_display_number,
-            _maximum_display_number(pages[:1]),
+        # Larger numbers can widen the gutter and shorten the lines, which adds more lines.
+        largest_numbers = (
+            max(largest_numbers[0], _maximum_display_number(pages[:1])),
+            max(largest_numbers[1], _maximum_display_number(pages[1:])),
         )
-        next_continuation_maximum = max(
-            continuation_maximum_display_number,
-            _maximum_display_number(pages[1:]),
-        )
-        next_first_metrics = _profile_metrics(
-            surface,
-            first_profile,
-            maximum_display_number=next_first_maximum,
-        )
-        next_continuation_metrics = _profile_metrics(
-            surface,
-            continuation_profile,
-            maximum_display_number=next_continuation_maximum,
-        )
+        next_first, next_continuation = _measure_profiles(surface, profiles, largest_numbers)
         if (
-            next_first_metrics.line_length == first_metrics.line_length
-            and next_continuation_metrics.line_length == continuation_metrics.line_length
+            next_first.line_length == first.line_length
+            and next_continuation.line_length == continuation.line_length
         ):
             return ResponsiveFallbackPagination(
                 sections=resolved_sections,
                 pages=pages,
-                first_line_length=next_first_metrics.line_length,
-                continuation_line_length=next_continuation_metrics.line_length,
-                first_payload_width_mm=next_first_metrics.payload_width_mm,
-                continuation_payload_width_mm=next_continuation_metrics.payload_width_mm,
-                first_capacity=next_first_metrics.capacity,
-                continuation_capacity=next_continuation_metrics.capacity,
+                first_line_length=next_first.line_length,
+                continuation_line_length=next_continuation.line_length,
+                first_payload_width_mm=next_first.payload_width_mm,
+                continuation_payload_width_mm=next_continuation.payload_width_mm,
+                first_capacity=next_first.capacity,
+                continuation_capacity=next_continuation.capacity,
             )
         if (
-            next_first_metrics.line_length > first_metrics.line_length
-            or next_continuation_metrics.line_length > continuation_metrics.line_length
+            next_first.line_length > first.line_length
+            or next_continuation.line_length > continuation.line_length
         ):
             raise RuntimeError("fallback profile reflow must converge monotonically")
-        first_maximum_display_number = next_first_maximum
-        continuation_maximum_display_number = next_continuation_maximum
+        first, continuation = next_first, next_continuation
+
+
+def _measure_profiles(
+    surface: PdfSurface,
+    profiles: tuple[ResponsiveFallbackPageProfile, ResponsiveFallbackPageProfile],
+    largest_numbers: tuple[int, int],
+) -> tuple[_ResponsiveFallbackProfileMetrics, _ResponsiveFallbackProfileMetrics]:
+    first, continuation = profiles
+    return (
+        _profile_metrics(surface, first, maximum_display_number=largest_numbers[0]),
+        _profile_metrics(surface, continuation, maximum_display_number=largest_numbers[1]),
+    )
 
 
 def _profile_metrics(
@@ -298,15 +285,13 @@ def _profile_metrics(
 
 def _paginate_profiled_sections(
     sections: Sequence[_EncodedFallbackSection],
+    first: _ResponsiveFallbackProfileMetrics,
+    continuation: _ResponsiveFallbackProfileMetrics,
     *,
     group_size: int,
-    first_capacity: int,
-    continuation_capacity: int,
-    first_line_length: int,
-    continuation_line_length: int,
-    first_page_single_section: bool = False,
-    columns: int = 1,
-    section_gap_rows: int = 0,
+    first_page_single_section: bool,
+    columns: int,
+    section_gap_rows: int,
 ) -> tuple[tuple[FallbackSectionLines, ...], tuple[FallbackPage, ...]]:
     emitted_lines: list[list[str]] = [[] for _ in sections]
     section_index = 0
@@ -317,25 +302,21 @@ def _paginate_profiled_sections(
 
     while section_index < len(sections):
         page_number = len(pages) + 1
-        if page_number == 1:
-            capacity = first_capacity
-            line_length = first_line_length
-        else:
-            capacity = continuation_capacity
-            line_length = continuation_line_length
+        metrics = first if page_number == 1 else continuation
+        slot_count = metrics.capacity * columns
         encoded_chars_per_line = _encoded_chars_per_grouped_line(
             group_size=group_size,
-            line_length=line_length,
+            line_length=metrics.line_length,
         )
         page_entries: list[FallbackPageEntry] = []
         slot = 0
 
-        while slot < capacity * columns and section_index < len(sections):
+        while slot < slot_count and section_index < len(sections):
             if not section_started:
                 title = sections[section_index].title
                 if title:
                     slot = math.ceil(slot / columns) * columns
-                    if capacity * columns - slot < columns + 1:
+                    if slot_count - slot < columns + 1:
                         break
                     page_entries.append(
                         FallbackPageEntry(
