@@ -7,17 +7,17 @@ from dataclasses import dataclass, replace
 
 from ethernity.render.direct_pdf.artwork import Artwork, color, text_style
 from ethernity.render.direct_pdf.components import Panel, TextAlign, TextBox
-from ethernity.render.direct_pdf.metadata import RecoveryFields
-from ethernity.render.direct_pdf.metadata_box import (
-    MetadataBoxStyle,
-    measure_metadata_box,
-    metadata_box_plans,
-)
+from ethernity.render.direct_pdf.metadata import RecoveryField, RecoveryFields
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy, fit_text_to_width
 from ethernity.render.direct_pdf.types import PdfRect, TextStyle
 from ethernity.render.template import HeaderField, MetadataArtwork
 from ethernity.render.types import RenderTextMetadata
+
+_GUIDANCE_GAP_MM = 1.0
+_FIELD_GUIDANCE_LINE_HEIGHT = 1.1
+_BOX_GUIDANCE_LINE_HEIGHT = 1.15
+_BOX_TOP_INSET_MM = 2.0
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,16 @@ class _MeasuredField:
     label_style: TextStyle
     guidance_style: TextStyle
     value_style: TextStyle
+
+
+@dataclass(frozen=True)
+class _MeasuredBox:
+    """A labeled field whose bordered box grows with its guidance and value."""
+
+    field: RecoveryField
+    height_mm: float
+    guidance_height_mm: float
+    advance_mm: float
 
 
 def metadata_plans(
@@ -87,45 +97,129 @@ def _boxed_fields(
     sx, sy = painter.scale
     x, y, width, _ = spec.box
     result: list[PaintPlan] = []
-    style = MetadataBoxStyle(
-        text_style(painter.definition, spec.label_style),
-        text_style(painter.definition, spec.value_style),
-        text_style(painter.definition, spec.guidance_style),
-        color(spec.border),
-        color(spec.fill),
-        spec.label_height,
-        spec.box_offset,
-        spec.minimum_height,
-        spec.padding,
-        spec.measurement_padding,
-        value_bottom_inset_mm=spec.bottom_inset,
-        label_right_inset_mm=spec.label_right_inset,
-        line_width_mm=spec.line_width,
-        value_line_height=spec.line_height,
-        row_gap_mm=spec.gap,
-    )
-    rows = [
-        measure_metadata_box(painter.surface, field, width_mm=width * sx, style=style)
+    boxes = [
+        _measure_box(painter, spec, field, width * sx)
         for field in fields.visible_rows()
         if not (spec.quorum_in_header and field is fields.quorum)
     ]
-    height = sum(row.advance_mm(style) for row in rows)
+    height = sum(box.advance_mm for box in boxes)
     start = spec.reference_bottom * sy - height if spec.bottom_anchor else y * sy
     cursor = start
-    for i, row in enumerate(rows):
-        plans, cursor = metadata_box_plans(
-            painter.surface,
-            row,
-            prefix=prefix,
-            index=i,
-            x_mm=x * sx,
-            y_mm=cursor,
-            width_mm=width * sx,
-            style=style,
+    for index, box in enumerate(boxes):
+        result.extend(
+            _box_plans(painter, spec, box, f"{prefix}-metadata", index, x * sx, cursor, width * sx)
         )
-        result.extend(plans)
+        cursor += box.advance_mm
     delta = (start - y * sy) / sy if spec.bottom_anchor else 0
     return MetadataLayout(tuple(result), delta)
+
+
+def _measure_box(
+    painter: Artwork, spec: MetadataArtwork, field: RecoveryField, width_mm: float
+) -> _MeasuredBox:
+    value_width_mm = width_mm - 2 * spec.padding
+    if value_width_mm <= 0:
+        raise ValueError("Recovery metadata width must be positive")
+    fit = fit_text_to_width(
+        painter.surface,
+        "\n".join(field.value_lines),
+        text_style(painter.definition, spec.value_style),
+        max_width_mm=value_width_mm,
+        policy=TextFitPolicy.WRAP,
+        line_height_multiplier=spec.line_height,
+    )
+    guidance_height_mm = _guidance_height(
+        painter, spec, field.guidance, value_width_mm, _BOX_GUIDANCE_LINE_HEIGHT
+    )
+    height_mm = max(
+        spec.minimum_height, spec.measurement_padding + guidance_height_mm + fit.height_mm
+    )
+    return _MeasuredBox(
+        field, height_mm, guidance_height_mm, spec.box_offset + height_mm + spec.gap
+    )
+
+
+def _box_plans(
+    painter: Artwork,
+    spec: MetadataArtwork,
+    box: _MeasuredBox,
+    prefix: str,
+    index: int,
+    x_mm: float,
+    y_mm: float,
+    width_mm: float,
+) -> list[PaintPlan]:
+    field = box.field
+    box_y = y_mm + spec.box_offset
+    value_x = x_mm + spec.padding
+    value_width = width_mm - 2 * spec.padding
+    value_y = box_y + _BOX_TOP_INSET_MM
+    plans: list[PaintPlan] = [
+        TextBox(
+            f"{prefix}-label-{index}",
+            field.label.upper(),
+            text_style(painter.definition, spec.label_style),
+            policy=TextFitPolicy.SHRINK,
+            min_size_pt=6.0,
+        ).plan(
+            painter.surface,
+            PdfRect(x_mm, y_mm, width_mm - spec.label_right_inset, spec.label_height),
+        ),
+        Panel(f"{prefix}-box-{index}", color(spec.border), color(spec.fill), spec.line_width).plan(
+            painter.surface, PdfRect(x_mm, box_y, width_mm, box.height_mm)
+        ),
+    ]
+    if field.guidance:
+        plans.append(
+            TextBox(
+                f"{prefix}-guidance-{index}",
+                field.guidance,
+                text_style(painter.definition, spec.guidance_style),
+                policy=TextFitPolicy.WRAP,
+                line_height_multiplier=_BOX_GUIDANCE_LINE_HEIGHT,
+            ).plan(
+                painter.surface,
+                PdfRect(value_x, value_y, value_width, box.guidance_height_mm - _GUIDANCE_GAP_MM),
+            )
+        )
+        value_y += box.guidance_height_mm
+    plans.append(
+        TextBox(
+            f"{prefix}-value-{index}",
+            "\n".join(field.value_lines),
+            text_style(painter.definition, spec.value_style),
+            policy=TextFitPolicy.WRAP,
+            line_height_multiplier=spec.line_height,
+            text_metadata=field.text_metadata,
+        ).plan(
+            painter.surface,
+            PdfRect(
+                value_x,
+                value_y,
+                value_width,
+                box_y + box.height_mm - value_y - spec.bottom_inset,
+            ),
+        )
+    )
+    return plans
+
+
+def _guidance_height(
+    painter: Artwork, spec: MetadataArtwork, guidance: str, width_mm: float, line_height: float
+) -> float:
+    """Measure wrapped guidance with the gap that keeps it clear of the value."""
+
+    if not guidance:
+        return 0.0
+    fit = fit_text_to_width(
+        painter.surface,
+        guidance,
+        text_style(painter.definition, spec.guidance_style),
+        max_width_mm=width_mm,
+        policy=TextFitPolicy.WRAP,
+        line_height_multiplier=line_height,
+    )
+    return fit.height_mm + _GUIDANCE_GAP_MM
 
 
 def _measure_field(
@@ -138,7 +232,6 @@ def _measure_field(
     sx, _ = painter.scale
     value_style = text_style(painter.definition, field.value_style)
     label_style = text_style(painter.definition, field.label_style)
-    guidance_style = text_style(painter.definition, spec.guidance_style)
     width_mm = field.width * sx
     value_width_mm = width_mm - 2 * field.padding
     if field.placement == "beside":
@@ -157,19 +250,9 @@ def _measure_field(
             painter.surface.line_height(label_style, multiplier=1),
             painter.surface.text_ink_metrics(content.label, label_style).height_mm,
         )
-    guidance_height_mm = 0
-    if content.guidance:
-        guidance_height_mm = (
-            fit_text_to_width(
-                painter.surface,
-                content.guidance,
-                guidance_style,
-                max_width_mm=value_width_mm,
-                policy=TextFitPolicy.WRAP,
-                line_height_multiplier=1.1,
-            ).height_mm
-            + 1
-        )
+    guidance_height_mm = _guidance_height(
+        painter, spec, content.guidance, value_width_mm, _FIELD_GUIDANCE_LINE_HEIGHT
+    )
     value_offset_mm = field.top_padding + (
         label_height_mm + field.label_gap if field.placement == "above" else 0
     )
@@ -194,7 +277,9 @@ def _measure_field(
     value_y_mm = top_mm + value_offset_mm
     guidance_rect = None
     if content.guidance:
-        guidance_rect = PdfRect(value_x_mm, value_y_mm, value_width_mm, guidance_height_mm - 1)
+        guidance_rect = PdfRect(
+            value_x_mm, value_y_mm, value_width_mm, guidance_height_mm - _GUIDANCE_GAP_MM
+        )
         value_y_mm += guidance_height_mm
     return _MeasuredField(
         field=field,
@@ -206,7 +291,7 @@ def _measure_field(
             value_x_mm, value_y_mm, value_width_mm, height_mm - (value_y_mm - top_mm)
         ),
         label_style=label_style,
-        guidance_style=guidance_style,
+        guidance_style=text_style(painter.definition, spec.guidance_style),
         value_style=value_style,
     )
 
@@ -245,7 +330,7 @@ def _field_plans(
                 measured.guidance_style,
                 policy=TextFitPolicy.WRAP,
                 align=TextAlign(field.align),
-                line_height_multiplier=1.1,
+                line_height_multiplier=_FIELD_GUIDANCE_LINE_HEIGHT,
             ).plan(painter.surface, measured.guidance_rect)
         )
     result.append(
