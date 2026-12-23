@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from itertools import groupby
 
@@ -17,9 +18,21 @@ from ethernity.render.direct_pdf.artwork_metadata import metadata_plans
 from ethernity.render.direct_pdf.document_inputs import DocumentRenderContext
 from ethernity.render.direct_pdf.metadata import RecoveryFields, recovery_fields
 from ethernity.render.direct_pdf.page import PaintPlan
-from ethernity.render.direct_pdf.recovery_metadata import paginate_recovery_passphrase
+from ethernity.render.direct_pdf.recovery_metadata import (
+    RecoveryPassphraseContinuationPage,
+    RecoveryPassphrasePagination,
+    paginate_recovery_passphrase,
+)
 from ethernity.render.direct_pdf.types import PdfRect
-from ethernity.render.template import FallbackProfile, LayoutElement, MetadataArtwork, PageArtwork
+from ethernity.render.recovery_meta import PASSPHRASE_PRINT_MODE_LITERAL, RecoveryMeta
+from ethernity.render.template import (
+    FallbackProfile,
+    LayoutElement,
+    MetadataArtwork,
+    PageArtwork,
+    PassphraseLayout,
+    RecoveryArtwork,
+)
 from ethernity.render.types import FallbackSummary, RenderInputs
 
 
@@ -159,25 +172,10 @@ def recovery_document(
     meta = inputs.recovery_meta
     if spec is None or meta is None:
         raise ValueError("Recovery artwork requires recovery metadata and layout")
-    pp = spec.passphrase
-    if pp.single_line and meta.passphrase_lines and meta.passphrase_print_mode == "literal":
-        meta = replace(meta, passphrase_lines=(" ".join(meta.passphrase_lines),))
-    sx, sy = painter.scale
-    continuation = PdfRect(
-        *(value * (sx if i % 2 == 0 else sy) for i, value in enumerate(pp.continuation_box))
+    pagination = _paginate_passphrase(painter, spec.passphrase, meta)
+    fields = recovery_fields(
+        pagination.inline_meta, single_line_passphrase=spec.passphrase.single_line
     )
-    pagination = paginate_recovery_passphrase(
-        painter.surface,
-        meta,
-        style=text_style(painter.definition, pp.style),
-        guidance_style=text_style(painter.definition, pp.guidance_style),
-        max_width_mm=pp.width * sx,
-        inline_height_mm=pp.height,
-        continuation_width_mm=continuation.width_mm,
-        continuation_height_mm=continuation.height_mm,
-        line_height_multiplier=pp.line_height,
-    )
-    fields = recovery_fields(pagination.inline_meta, single_line_passphrase=pp.single_line)
     values = document_values(context)
     values.update(
         passphrase="\n".join(fields.passphrase.value_lines),
@@ -185,32 +183,12 @@ def recovery_document(
         signing_public_key="\n".join(fields.signing_key.value_lines),
         signing_public_key_inline=" ".join(fields.signing_key.value_lines),
         print_mode=pagination.inline_meta.passphrase_print_mode,
+        page="Page 1 / 1",
     )
-    values.update(page="Page 1 / 1")
-    metadata_spec = spec.metadata
-    delta = 0.0
-    if metadata_spec:
-        delta = metadata_plans(painter, metadata_spec, fields, values, "measure").shift_y
-
-        def moved_profile(data: FallbackProfile) -> FallbackProfile:
-            x, y, w, h = data.box
-            return data.model_copy(
-                update={
-                    "box": (x, y, w, h + delta)
-                    if metadata_spec.bottom_anchor
-                    else (x, y + delta, w, h - delta)
-                }
-            )
-
-        if metadata_spec.flow != "boxes" or metadata_spec.bottom_anchor:
-            spec = spec.model_copy(
-                update={
-                    "first": moved_profile(spec.first),
-                    "continuation": spec.continuation
-                    if metadata_spec.bottom_anchor or not metadata_spec.repeat_on_continuation
-                    else moved_profile(spec.continuation),
-                }
-            )
+    shift_y = 0.0
+    if spec.metadata:
+        shift_y = metadata_plans(painter, spec.metadata, fields, values, "measure").shift_y
+        spec = _shift_profiles(spec, spec.metadata, shift_y)
     fallback = fallback_layout.resolve_responsive_fallback_pagination(
         painter.surface,
         inputs.fallback_sections or (),
@@ -222,45 +200,107 @@ def recovery_document(
     values["page_count"] = len(fallback.pages) + len(pagination.continuation_pages)
     pages = []
     for page in fallback.pages:
-        art = document.page(page.page_number)
-        row_spec = spec.first if page.page_number == 1 else spec.continuation
-        show_metadata = metadata_spec is not None and (
-            page.page_number == 1
-            or (metadata_spec.repeat_on_continuation and metadata_spec.flow != "boxes")
-        )
-        if show_metadata and metadata_spec and delta:
-            art = _shift_artwork(painter, art, metadata_spec, delta)
         values["page"] = f"Page {page.page_number} / {values['page_count']}"
-        plans = painter.paint_plans(
-            art, {**values, "page_number": page.page_number}, prefix=f"p{page.page_number}"
-        )
-        if show_metadata and metadata_spec:
-            page_fields = _page_fields(
-                fields, page.page_number, bool(pagination.continuation_pages)
-            )
-            metadata = metadata_plans(
-                painter, metadata_spec, page_fields, values, f"p{page.page_number}"
-            )
-            plans.extend(metadata.plans)
-        plans.extend(fallback_plans(painter, row_spec, page))
-        pages.append(plans)
+        page_fields = _page_fields(fields, page.page_number, bool(pagination.continuation_pages))
+        art = document.page(page.page_number)
+        pages.append(_fallback_page(painter, spec, art, page, page_fields, values, shift_y))
     for part in pagination.continuation_pages:
         number = len(pages) + 1
-        plans = painter.paint_plans(
-            pp.page,
-            {
-                **values,
-                "page_number": number,
-                "continuation_index": part.page_index,
-                "continuation_count": part.total_pages,
-                "continuation_text": part.text,
-                "continuation_instructions": part.instructions,
-                "print_mode": part.print_mode,
-            },
-            prefix=f"p{number}",
-        )
-        pages.append(plans)
+        pages.append(_passphrase_page(painter, spec.passphrase.page, part, number, values))
     return pages, fallback_layout.build_fallback_summary(inputs, fallback.sections, fallback.pages)
+
+
+def _paginate_passphrase(
+    painter: Artwork, spec: PassphraseLayout, meta: RecoveryMeta
+) -> RecoveryPassphrasePagination:
+    if (
+        spec.single_line
+        and meta.passphrase_lines
+        and meta.passphrase_print_mode == PASSPHRASE_PRINT_MODE_LITERAL
+    ):
+        meta = replace(meta, passphrase_lines=(" ".join(meta.passphrase_lines),))
+    sx, sy = painter.scale
+    _, _, continuation_width, continuation_height = spec.continuation_box
+    return paginate_recovery_passphrase(
+        painter.surface,
+        meta,
+        style=text_style(painter.definition, spec.style),
+        guidance_style=text_style(painter.definition, spec.guidance_style),
+        max_width_mm=spec.width * sx,
+        inline_height_mm=spec.height,
+        continuation_width_mm=continuation_width * sx,
+        continuation_height_mm=continuation_height * sy,
+        line_height_multiplier=spec.line_height,
+    )
+
+
+def _shift_profiles(
+    spec: RecoveryArtwork, metadata: MetadataArtwork, shift_y: float
+) -> RecoveryArtwork:
+    """Give the fallback text the space that the measured metadata leaves."""
+
+    if metadata.flow == "boxes" and not metadata.bottom_anchor:
+        return spec
+
+    def shifted(data: FallbackProfile) -> FallbackProfile:
+        x, y, width, height = data.box
+        box = (
+            (x, y, width, height + shift_y)
+            if metadata.bottom_anchor
+            else (x, y + shift_y, width, height - shift_y)
+        )
+        return data.model_copy(update={"box": box})
+
+    update = {"first": shifted(spec.first)}
+    if metadata.repeat_on_continuation and not metadata.bottom_anchor:
+        update["continuation"] = shifted(spec.continuation)
+    return spec.model_copy(update=update)
+
+
+def _fallback_page(
+    painter: Artwork,
+    spec: RecoveryArtwork,
+    art: PageArtwork,
+    page: fallback_layout.FallbackPage,
+    fields: RecoveryFields,
+    values: Mapping[str, str | int],
+    shift_y: float,
+) -> list[PaintPlan]:
+    prefix = f"p{page.page_number}"
+    is_first = page.page_number == 1
+    metadata = spec.metadata
+    if metadata and not is_first:
+        repeated = metadata.repeat_on_continuation and metadata.flow != "boxes"
+        metadata = metadata if repeated else None
+    if metadata and shift_y:
+        art = _shift_artwork(painter, art, metadata, shift_y)
+    plans = painter.paint_plans(art, {**values, "page_number": page.page_number}, prefix=prefix)
+    if metadata:
+        plans.extend(metadata_plans(painter, metadata, fields, values, prefix).plans)
+    plans.extend(fallback_plans(painter, spec.first if is_first else spec.continuation, page))
+    return plans
+
+
+def _passphrase_page(
+    painter: Artwork,
+    art: PageArtwork,
+    part: RecoveryPassphraseContinuationPage,
+    number: int,
+    values: Mapping[str, str | int],
+) -> list[PaintPlan]:
+    return painter.paint_plans(
+        art,
+        {
+            **values,
+            "page_number": number,
+            "continuation_index": part.page_index,
+            "continuation_count": part.total_pages,
+            "continuation_text": part.text,
+            "continuation_instructions": part.instructions,
+            "print_mode": part.print_mode,
+        },
+        prefix=f"p{number}",
+    )
 
 
 def _shift_artwork(
@@ -275,8 +315,7 @@ def _shift_artwork(
             y += delta
             h -= delta
         elements.append(element.with_box((x, y, w, h)))
-    art = art.model_copy(update={"elements": tuple(elements)})
-    return art
+    return art.model_copy(update={"elements": tuple(elements)})
 
 
 def _page_fields(
