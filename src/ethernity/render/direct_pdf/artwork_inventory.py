@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from ethernity.render.direct_pdf.artwork import Artwork, document_values, text_style
-from ethernity.render.direct_pdf.artwork_recovery import place_elements
-from ethernity.render.direct_pdf.content import InventoryRow, inventory_rows
+from ethernity.render.direct_pdf.artwork import (
+    Artwork,
+    document_values,
+    place_elements,
+    text_style,
+)
 from ethernity.render.direct_pdf.document_inputs import DocumentRenderContext, non_negative_int
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.text_fit import fit_text_to_width
 from ethernity.render.template import InventoryArtwork, LayoutElement, PageArtwork
 from ethernity.render.types import RenderInputs
+
+
+@dataclass(frozen=True)
+class _InventoryRow:
+    identifier: str
+    detail: str
+    status: str = "Generated"
 
 
 @dataclass(frozen=True)
@@ -24,12 +36,48 @@ class _MeasuredRow:
 
 @dataclass(frozen=True)
 class _PlacedRow:
-    source: InventoryRow
+    source: _InventoryRow
     layout: _MeasuredRow
     offset_y: float
 
 
-def _measure_row(painter: Artwork, spec: InventoryArtwork, row: InventoryRow) -> _MeasuredRow:
+def _inventory_rows(inputs: RenderInputs) -> tuple[_InventoryRow, ...]:
+    raw = inputs.context.get("inventory_rows")
+    rows: list[_InventoryRow] = []
+    if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
+        for item in raw:
+            if not isinstance(item, Mapping):
+                raise ValueError("inventory rows must be objects")
+            identifier = str(item.get("component_id") or "").strip()
+            if not identifier:
+                raise ValueError("inventory row requires a component_id")
+            rows.append(
+                _InventoryRow(
+                    identifier,
+                    str(item.get("detail") or ""),
+                    str(item.get("status") or "Generated"),
+                )
+            )
+        if rows:
+            return tuple(rows)
+    page_count = non_negative_int(inputs.context.get("kit_qr_page_count"), default=0)
+    chunk_count = non_negative_int(inputs.context.get("kit_qr_chunk_count"), default=0)
+    if not page_count:
+        return (_InventoryRow("KIT-PAGE-01", "No QR chunks"),)
+    chunks_per_page = max(1, math.ceil(chunk_count / page_count))
+    return tuple(
+        _InventoryRow(
+            f"KIT-PAGE-{index + 1:02d}",
+            f"KIT {index * chunks_per_page + 1:02d} to "
+            f"KIT {min(chunk_count, (index + 1) * chunks_per_page):02d}"
+            if chunk_count
+            else f"KIT PAGE {index + 1:02d}",
+        )
+        for index in range(page_count)
+    )
+
+
+def _measure_row(painter: Artwork, spec: InventoryArtwork, row: _InventoryRow) -> _MeasuredRow:
     values = {"identifier": row.identifier, "detail": row.detail, "status": row.status}
     sx, sy = painter.scale
     height = spec.row_height
@@ -59,7 +107,7 @@ def inventory_document(
     painter: Artwork, inputs: RenderInputs, context: DocumentRenderContext
 ) -> list[list[PaintPlan]]:
     document = painter.definition.document(inputs.doc_type)
-    rows = inventory_rows(inputs)
+    rows = _inventory_rows(inputs)
     batches: list[tuple[PageArtwork, list[_PlacedRow]]] = []
     cursor = 0
     while cursor < len(rows):

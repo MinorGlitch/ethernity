@@ -358,3 +358,28 @@ def expanded_elements(
                 placed = child.with_box((x, y, width, height)).moved(dx, dy)
                 result.append(placed.model_copy(update=update))
     return tuple(result)
+
+
+def place_elements(
+    painter: Artwork,
+    elements: tuple[LayoutElement, ...],
+    values: Mapping[str, str | int],
+    x: float,
+    y: float,
+    prefix: str,
+    height: float | None = None,
+    width: float | None = None,
+) -> list[PaintPlan]:
+    """Paint repeated elements, such as one table row, at a measured position."""
+
+    placed = []
+    for element in expanded_elements(painter.definition, elements):
+        ex, ey, ew, eh = element.box
+        box = (
+            ex,
+            ey,
+            width if width is not None and element.stretch_x else ew,
+            height if height is not None else eh,
+        )
+        placed.append(element.with_box(box).moved(x, y))
+    return painter.paint_plans(PageArtwork(elements=tuple(placed)), values, prefix=prefix)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import replace
 from itertools import groupby
 
@@ -11,6 +10,7 @@ from ethernity.render.direct_pdf.artwork import (
     Artwork,
     document_values,
     expanded_elements,
+    place_elements,
     text_style,
 )
 from ethernity.render.direct_pdf.artwork_metadata import metadata_plans
@@ -48,29 +48,6 @@ def profile(
             data.number_maximum_width * sx if data.number_maximum_width is not None else None,
         ),
     )
-
-
-def place_elements(
-    painter: Artwork,
-    elements: tuple[LayoutElement, ...],
-    values: Mapping[str, str | int],
-    x: float,
-    y: float,
-    prefix: str,
-    height: float | None = None,
-    width: float | None = None,
-) -> list[PaintPlan]:
-    placed = []
-    for element in expanded_elements(painter.definition, elements):
-        ex, ey, ew, eh = element.box
-        box = (
-            ex,
-            ey,
-            width if width is not None and element.stretch_x else ew,
-            height if height is not None else eh,
-        )
-        placed.append(element.with_box(box).moved(x, y))
-    return painter.paint_plans(PageArtwork(elements=tuple(placed)), values, prefix=prefix)
 
 
 def fallback_plans(
