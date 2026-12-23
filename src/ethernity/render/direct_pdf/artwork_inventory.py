@@ -46,12 +46,10 @@ def _measure_row(painter: Artwork, spec: InventoryArtwork, row: InventoryRow) ->
             )
             measured = max(box_height, fit.height_mm / sy)
             height = max(height, spec.row_height + measured - box_height)
-            element = element.model_copy(update={"box": (x, y, width, measured)})
+            element = element.with_box((x, y, width, measured))
         elements.append(element)
     measured_elements = tuple(
-        e.model_copy(update={"box": (*e.box[:3], height)})
-        if e.kind == "panel" and e.box[3] == spec.row_height
-        else e
+        e.with_box((*e.box[:3], height)) if e.kind == "panel" and e.box[3] == spec.row_height else e
         for e in elements
     )
     return _MeasuredRow(measured_elements, height)

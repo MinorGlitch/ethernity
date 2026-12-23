@@ -64,16 +64,12 @@ def place_elements(
     for element in expanded_elements(painter.definition, elements):
         ex, ey, ew, eh = element.box
         box = (
-            ex + x,
-            ey + y,
+            ex,
+            ey,
             width if width is not None and element.stretch_x else ew,
             height if height is not None else eh,
         )
-        update = {"box": box}
-        if element.line:
-            x1, y1, x2, y2 = element.line
-            update["line"] = (x1 + x, y1 + y, x2 + x, y2 + y)
-        placed.append(element.model_copy(update=update))
+        placed.append(element.with_box(box).moved(x, y))
     return painter.paint_plans(PageArtwork(elements=tuple(placed)), values, prefix=prefix)
 
 
@@ -174,7 +170,7 @@ def _numbered_row(
         ):
             x += extra
             w -= extra
-        adjusted.append(element.model_copy(update={"box": (x, y, w, h)}))
+        adjusted.append(element.with_box((x, y, w, h)))
     return tuple(adjusted)
 
 
@@ -301,7 +297,7 @@ def _shift_artwork(
         if element.key.endswith("fallback-panel"):
             y += delta
             h -= delta
-        elements.append(element.model_copy(update={"box": (x, y, w, h)}))
+        elements.append(element.with_box((x, y, w, h)))
     art = art.model_copy(update={"elements": tuple(elements)})
     return art
 

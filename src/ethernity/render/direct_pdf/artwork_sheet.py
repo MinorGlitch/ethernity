@@ -92,9 +92,8 @@ def sheet_document(
             if size is not None and e.kind == "text":
                 h = min(h, row_height or density.row_height) / sy
             placed.append(
-                e.model_copy(
+                e.with_box((ex + x, ey + y, w, h)).model_copy(
                     update={
-                        "box": (ex + x, ey + y, w, h),
                         "font_size": (
                             max(
                                 6.5,
@@ -165,7 +164,7 @@ def _fit_qr(painter: Artwork, art: PageArtwork, gap: float | None, bottom: float
             size = min(width, height, bottom - gap - y)
             if size <= 0:
                 raise ValueError("Sheet QR image does not fit above the fallback card")
-            element = element.model_copy(update={"box": (x + width - size, y, size, size)})
+            element = element.with_box((x + width - size, y, size, size))
         fitted.append(element)
     return art.model_copy(update={"elements": tuple(fitted)})
 
@@ -183,16 +182,10 @@ def _center_qr(painter: Artwork, art: PageArtwork, top: float | None, bottom: fl
     if end - start > bottom - top:
         raise ValueError("Sheet QR group does not fit above the fallback card")
     offset = (top + bottom - start - end) / 2
-    centered = []
-    for element in elements:
-        if element.qr_slot is not None:
-            x, y, width, height = element.box
-            element = element.model_copy(update={"box": (x, y + offset, width, height)})
-            if element.line:
-                x1, y1, x2, y2 = element.line
-                element = element.model_copy(update={"line": (x1, y1 + offset, x2, y2 + offset)})
-        centered.append(element)
-    return art.model_copy(update={"elements": tuple(centered)})
+    centered = tuple(
+        element.moved(0, offset) if element.qr_slot is not None else element for element in elements
+    )
+    return art.model_copy(update={"elements": centered})
 
 
 def _sheet_content(painter: Artwork, inputs: RenderInputs, spec: SheetFallback) -> _MeasuredSheet:

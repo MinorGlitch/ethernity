@@ -315,8 +315,7 @@ def expanded_elements(
                     width = element.box[2] - x
                 if element.kind == "group" and element.box[3] and child.stretch_y:
                     height = element.box[3] - y
-                update = {
-                    "box": (x + dx, y + dy, width, height),
+                update: dict[str, str | int] = {
                     "key": f"{element.key}-{index}-{child.key}"
                     if element.kind == "group" or element.repeat > 1
                     else child.key,
@@ -326,8 +325,6 @@ def expanded_elements(
                     update["after"] = f"{element.key}-{index}-{child.after}"
                 if element.qr_slot is not None:
                     update["qr_slot"] = element.qr_slot
-                if child.line:
-                    x1, y1, x2, y2 = child.line
-                    update["line"] = (x1 + dx, y1 + dy, x2 + dx, y2 + dy)
-                result.append(child.model_copy(update=update))
+                placed = child.with_box((x, y, width, height)).moved(dx, dy)
+                result.append(placed.model_copy(update=update))
     return tuple(result)

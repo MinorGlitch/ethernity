@@ -69,6 +69,19 @@ class LayoutElement(TemplateModel):
             raise ValueError("group requires a component reference")
         return self
 
+    def with_box(self, box: tuple[float, float, float, float]) -> Self:
+        """Return a copy in another box; the endpoints of a line stay where they are."""
+        return self.model_copy(update={"box": box})
+
+    def moved(self, dx: float, dy: float) -> Self:
+        """Return a copy shifted together with the endpoints of its line."""
+        x, y, width, height = self.box
+        shifted = self.with_box((x + dx, y + dy, width, height))
+        if not self.line:
+            return shifted
+        x1, y1, x2, y2 = self.line
+        return shifted.model_copy(update={"line": (x1 + dx, y1 + dy, x2 + dx, y2 + dy)})
+
 
 class GridArtwork(TemplateModel):
     box: Rectangle
