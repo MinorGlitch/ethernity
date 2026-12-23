@@ -69,6 +69,21 @@ class LayoutElement(TemplateModel):
             raise ValueError("group requires a component reference")
         return self
 
+    @property
+    def is_number(self) -> bool:
+        """Whether this text prints only the number of a fallback line."""
+        return self.text == "{number:02d}."
+
+    @property
+    def is_payload(self) -> bool:
+        """Whether this text prints only the characters of a fallback line."""
+        return self.text == "{payload}"
+
+    @property
+    def has_payload(self) -> bool:
+        """Whether this text prints fallback characters, alone or after their number."""
+        return "{payload}" in self.text
+
     def with_box(self, box: tuple[float, float, float, float]) -> Self:
         """Return a copy in another box; the endpoints of a line stay where they are."""
         return self.model_copy(update={"box": box})

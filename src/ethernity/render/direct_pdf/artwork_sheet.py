@@ -99,7 +99,7 @@ def sheet_document(
                                 6.5,
                                 min(text_style(painter.definition, e.style or "").size_pt, size),
                             )
-                            if e.text == "{number:02d}."
+                            if e.is_number
                             else size
                         )
                         if e.kind == "text" and size
@@ -206,7 +206,7 @@ def _sheet_content(painter: Artwork, inputs: RenderInputs, spec: SheetFallback) 
             )
             * sx
             for element in expanded_elements(painter.definition, spec.row)
-            if "{payload}" in element.text
+            if element.has_payload
         )
         width = min(width, payload_width)
         length = measured_grouped_line_length(

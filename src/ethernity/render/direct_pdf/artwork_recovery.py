@@ -158,14 +158,14 @@ def _numbered_row(
     )
     extra = width - data.number_width
     elements = expanded_elements(painter.definition, data.row)
-    payload = next(element for element in elements if element.text == "{payload}")
+    payload = next(element for element in elements if element.is_payload)
     payload_left, _, payload_width, _ = payload.box
     adjusted = []
     for element in elements:
         x, y, w, h = element.box
-        if element.text == "{number:02d}.":
+        if element.is_number:
             w += extra
-        elif (element.kind == "panel" or element.text == "{payload}") and (
+        elif (element.kind == "panel" or element.is_payload) and (
             x <= payload_left and x + w >= payload_left + payload_width
         ):
             x += extra
