@@ -25,7 +25,7 @@ def validate_painted_content(
         text_count = collector.text_count
         painted_lines = collector.painted_lines
         image_rects = collector.image_rects
-        expected_text_count = sum(component.line_count or 0 for component in plan.components)
+        expected_text_count = sum(len(component.text_lines) for component in plan.components)
         expected_lines = plan.painted_text_lines()
         for (component, line), (text, x_mm, baseline_y_mm) in zip(
             expected_lines, painted_lines, strict=False

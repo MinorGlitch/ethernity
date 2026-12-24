@@ -67,16 +67,13 @@ def _component_layout(plan: PaintPlan) -> ComponentLayout:
         text_lines=(
             tuple(
                 RenderTextLine(
-                    line.text,
-                    line.x_mm,
-                    line.baseline_y_mm,
-                    (
-                        plan.fit.style.color.red,
-                        plan.fit.style.color.green,
-                        plan.fit.style.color.blue,
-                    ),
+                    piece.text,
+                    piece.x_mm,
+                    piece.baseline_y_mm,
+                    (piece.style.color.red, piece.style.color.green, piece.style.color.blue),
+                    piece.style.size_pt,
                 )
-                for line in plan.lines
+                for piece in plan.placed_text
             )
             if isinstance(plan, TextBoxPlan)
             else ()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -339,6 +340,17 @@ class TextLinePlacement:
 
 
 @dataclass(frozen=True)
+class PlacedText:
+    """One printed piece of text: where its baseline starts, and the style it has there."""
+
+    text: str
+    x_mm: float
+    baseline_y_mm: float
+    width_mm: float
+    style: TextStyle
+
+
+@dataclass(frozen=True)
 class TextPlacement:
     """Geometry and fit layout for a planned text box."""
 
@@ -364,19 +376,20 @@ class TextBoxPlan:
     layout: TextPlacement
     text_metadata: RenderTextMetadata | None = None
 
+    @property
+    def placed_text(self) -> tuple[PlacedText, ...]:
+        """Return one piece for each line, in paint order."""
+
+        return _placed_lines(self.lines, self.fit.style)
+
     def paint(self, surface: PdfSurface) -> None:
         """Paint planned lines to a PDF surface."""
 
         if self.text_metadata is not None:
             surface.begin_text_metadata(self.text_metadata)
         try:
-            for line in self.lines:
-                surface.draw_text(
-                    line.x_mm,
-                    line.baseline_y_mm,
-                    line.text,
-                    self.fit.style,
-                )
+            for piece in self.placed_text:
+                surface.draw_text(piece.x_mm, piece.baseline_y_mm, piece.text, piece.style)
         finally:
             if self.text_metadata is not None:
                 surface.end_text_metadata()
@@ -455,36 +468,10 @@ class TextBox:
             )
 
         lines = _place_lines(surface, rect, fit, align=self.align)
-        used_x_mm = min((line.x_mm for line in lines), default=rect.x_mm)
-        used_right_mm = max(
-            (line.x_mm + line.width_mm for line in lines),
-            default=used_x_mm,
-        )
-        ink_metrics = [surface.text_ink_metrics(line.text, fit.style) for line in lines]
-        used_top_mm = min(
-            (
-                line.baseline_y_mm - metrics.ascent_mm
-                for line, metrics in zip(lines, ink_metrics, strict=True)
-            ),
-            default=rect.y_mm,
-        )
-        used_bottom_mm = max(
-            (
-                line.baseline_y_mm + metrics.descent_mm
-                for line, metrics in zip(lines, ink_metrics, strict=True)
-            ),
-            default=used_top_mm,
-        )
-        used_rect = PdfRect(
-            used_x_mm,
-            used_top_mm,
-            used_right_mm - used_x_mm,
-            used_bottom_mm - used_top_mm,
-        )
         layout = TextPlacement(
             component_id=self.component_id,
             rect=rect,
-            used_rect=used_rect,
+            used_rect=used_text_rect(surface, rect, _placed_lines(lines, fit.style)),
             policy=fit.policy,
             line_count=len(fit.lines),
             overflow_line_count=len(fit.overflow_lines),
@@ -499,6 +486,35 @@ class TextBox:
             layout=layout,
             text_metadata=self.text_metadata,
         )
+
+
+def used_text_rect(surface: PdfSurface, rect: PdfRect, pieces: Sequence[PlacedText]) -> PdfRect:
+    """Return the bounds of printed pieces; without any, an empty one at the start of the box."""
+
+    left_mm = min((piece.x_mm for piece in pieces), default=rect.x_mm)
+    right_mm = max((piece.x_mm + piece.width_mm for piece in pieces), default=left_mm)
+    ink_metrics = [surface.text_ink_metrics(piece.text, piece.style) for piece in pieces]
+    top_mm = min(
+        (
+            piece.baseline_y_mm - metrics.ascent_mm
+            for piece, metrics in zip(pieces, ink_metrics, strict=True)
+        ),
+        default=rect.y_mm,
+    )
+    bottom_mm = max(
+        (
+            piece.baseline_y_mm + metrics.descent_mm
+            for piece, metrics in zip(pieces, ink_metrics, strict=True)
+        ),
+        default=top_mm,
+    )
+    return PdfRect(left_mm, top_mm, right_mm - left_mm, bottom_mm - top_mm)
+
+
+def _placed_lines(lines: Sequence[TextLinePlacement], style: TextStyle) -> tuple[PlacedText, ...]:
+    return tuple(
+        PlacedText(line.text, line.x_mm, line.baseline_y_mm, line.width_mm, style) for line in lines
+    )
 
 
 def _component_text_fit_error(component_id: str, exc: TextFitError) -> TextFitError:
@@ -580,6 +596,7 @@ __all__ = [
     "MINIMUM_TEXT_SIZE_PT",
     "Panel",
     "PanelPlan",
+    "PlacedText",
     "Rule",
     "RulePlan",
     "TextAlign",
@@ -587,4 +604,5 @@ __all__ = [
     "TextBoxPlan",
     "TextLinePlacement",
     "TextPlacement",
+    "used_text_rect",
 ]

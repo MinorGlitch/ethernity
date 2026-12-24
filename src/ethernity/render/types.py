@@ -221,6 +221,7 @@ class RenderTextLine:
     x_mm: float
     baseline_y_mm: float
     color: tuple[int, int, int]
+    font_size_pt: float
 
 
 @dataclass(frozen=True)

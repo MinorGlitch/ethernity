@@ -115,8 +115,7 @@ def _validate_text_objects(
                 abs(value - target) > 1e-5
                 for value, target in zip(matrix[:4], (1, 0, 0, 1), strict=True)
             )
-            or component.font_size_pt is None
-            or abs(obj.get_font_size() - component.font_size_pt) > 0.01
+            or abs(obj.get_font_size() - line.font_size_pt) > 0.01
         ):
             raise RenderValidationError(
                 f"{label} has missing or incorrect {component.value_label} "
