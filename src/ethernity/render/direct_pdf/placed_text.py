@@ -134,7 +134,8 @@ class ArcText:
 
         spacing = style.char_spacing_pt * POINT_TO_MM
         capital = surface.glyph_ink("H", style)
-        assert capital is not None
+        if capital is None:
+            raise TextFitError("font has no capital letters for an arc", {"family": style.family})
         capital_height = -capital[1]
         # Letters rise from their baseline: away from the center when read clockwise.
         clockwise = self.arc.direction == "clockwise"
