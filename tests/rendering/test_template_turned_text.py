@@ -11,13 +11,10 @@ import pytest
 from pypdf import PdfReader
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.design_style import load_design_style
-from ethernity.render.direct_pdf.artwork import Artwork, place_elements
 from ethernity.render.direct_pdf.assets import packaged_direct_pdf_assets
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.errors import RenderValidationError
-from ethernity.render.template import LayoutElement
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.rendering.external_design import (
     A4,
@@ -28,7 +25,6 @@ from tests.rendering.external_design import (
     load_elements,
     plan_elements,
     render_elements,
-    write_design,
 )
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -191,16 +187,15 @@ def test_turned_runs_stay_on_one_baseline(tmp_path):
     )
 
 
-def test_turned_text_works_in_groups_stretches_and_repeats(tmp_path):
-    tent = label(180, box=(5, 5, 20, 8), pivot=[10, 4], stretch_x=True)
-    card = {"key": "card", "kind": "group", "ref": "card", "box": [30, 40, 85, 45]}
+def test_turned_text_works_in_groups_and_repeats(tmp_path):
+    tent = label(180, box=(5, 5, 40, 8), pivot=[20, 4])
+    card = {"key": "card", "kind": "group", "ref": "card", "box": [30, 40, 0, 0]}
     dots = label(90, box=(20, 100, 25, 6), repeat=3, step=[25, 2])
     plans = plan_elements(tmp_path, card, dots, QR, components={"card": [tent]})
 
-    # The middle of the box stays its middle when the box is stretched to the edge of the group.
-    assert edges(plans["card-0-spine"].layout.rect) == pytest.approx((35, 45, 115, 53))
+    assert edges(plans["card-0-spine"].layout.rect) == pytest.approx((35, 45, 75, 53))
     (line,) = plans["card-0-spine"].placed_text
-    assert line.x_mm == pytest.approx(115)
+    assert line.x_mm == pytest.approx(75)
     assert [plans[f"spine-{n}-spine"].placed_text[0].baseline_y_mm for n in range(3)] == [
         100,
         102,
@@ -208,15 +203,6 @@ def test_turned_text_works_in_groups_stretches_and_repeats(tmp_path):
     ]
     first, second = (plans[f"spine-{n}-spine"].placed_text[0].x_mm for n in range(2))
     assert second - first == pytest.approx(25)
-
-
-def test_turned_text_in_a_measured_section_keeps_its_box(tmp_path):
-    surface = FpdfSurface(page_width_mm=210, page_height_mm=297)
-    template = load_design_style(write_design(tmp_path, [QR])).template
-    painter = Artwork(surface, template, PdfRect(0, 0, 210, 297))
-    spine = LayoutElement.model_validate_json(json.dumps(label(90, box=(8, 2, 30, 6))))
-    (plan,) = place_elements(painter, (spine,), {}, 10, 20, "section", height=60, width=100)
-    assert edges(plan.layout.rect) == pytest.approx((12, 22, 18, 52))
 
 
 def test_turned_text_off_the_page_is_refused(tmp_path):
@@ -277,13 +263,3 @@ def test_layout_debug_output_lists_the_ink_of_turned_text_only(tmp_path):
     spine, upright, code = json.loads(debug.read_text())["pages"][0]["components"]
     assert len(spine["ink_regions"]) == len("TurnedQuay")
     assert "ink_regions" not in upright.keys() | code.keys()
-
-
-def test_vertical_extent_is_that_of_the_turned_box():
-    def extent(angle):
-        element = label(angle, box=(80, 60, 30, 8), pivot=[30, 0])
-        return LayoutElement.model_validate_json(json.dumps(element)).vertical_extent
-
-    assert extent(90) == pytest.approx((30, 60))
-    assert extent(-90) == pytest.approx((60, 90))
-    assert LayoutElement(key="a", kind="panel", box=(0, 3, 5, 9)).vertical_extent == (3, 12)

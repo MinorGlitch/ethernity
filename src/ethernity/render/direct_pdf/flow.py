@@ -40,7 +40,6 @@ class Sizing:
     share: float = 1
     min_height_mm: float = 0
     margin: Edges = _NO_EDGES
-    keep_with_next: bool = False
     # In layers: the margin is the place of the node, and the stack does not align it.
     pinned: bool = False
 
@@ -323,131 +322,32 @@ def content_height(child: Node, width_mm: float) -> float:
     return max(child.sizing.min_height_mm, child.measure(width_mm).height_mm)
 
 
-class RowSource(Protocol):
-    """Rows for a stack that breaks; a row may be made anew for the width of each page."""
-
-    def peek(self, page: int, width_mm: float) -> Node | None:
-        """Return the next row as it would be on this page, or nothing after the last."""
-
-    def advance(self) -> None:
-        """Take the row that was last returned."""
-
-    def mark(self) -> object:
-        """Return the place before the next row."""
-
-    def rewind(self, mark: object) -> None:
-        """Go back to a place, so that its rows are made again."""
-
-
-@dataclass
-class ListRows:
-    """Rows that are known before the pages are: one maker for each, called with its page."""
-
-    makers: Sequence[Callable[[int], Node]]
-    position: int = 0
-
-    def peek(self, page: int, width_mm: float) -> Node | None:
-        _ = width_mm
-        return self.makers[self.position](page) if self.position < len(self.makers) else None
-
-    def advance(self) -> None:
-        self.position += 1
-
-    def mark(self) -> object:
-        return self.position
-
-    def rewind(self, mark: object) -> None:
-        assert isinstance(mark, int)
-        self.position = mark
-
-
-@dataclass(frozen=True)
-class BreakRules:
-    """The rules a template states for a stack that continues on later pages."""
-
-    key: str
-    gap_mm: float = 0
-    min_rows: int = 1
-
-
 def break_rows(
-    source: RowSource,
-    room: Callable[[int], Size],
-    rules: BreakRules,
-    header: Callable[[int], Sequence[Node]] = lambda page: (),
+    makers: Sequence[Callable[[int], Node]], room: Callable[[int], Size], key: str
 ) -> list[list[Node]]:
-    """Cut rows into pages, counted from zero; ``room`` is the space for rows and header.
+    """Cut rows into pages, counted from zero; a row is made for the page it is tried on.
 
-    A row is never split. A row that keeps with the next one never ends a page, and no page
-    is left with fewer than ``min_rows`` rows while the page before can spare them. A row that
-    does not fit an empty page is an error: no page is empty and nothing is dropped.
+    A row is never split. A row that does not fit an empty page is an error: no page is
+    empty and nothing is dropped.
     """
     pages: list[list[Node]] = []
-    while source.peek(len(pages), room(len(pages)).width_mm) is not None:
-        page = len(pages)
-        space, following = room(page), room(page + 1).width_mm
-        taken = _rows_that_fit(source, page, space, rules.gap_mm, header(page))
+    position = 0
+    while position < len(makers):
+        page, used = len(pages), 0.0
+        space = room(page)
+        taken: list[Node] = []
+        while position < len(makers):
+            row = makers[position](page)
+            needed = row_height(row, space.width_mm)
+            if used + needed > space.height_mm + _SLACK_MM:
+                break
+            taken.append(row)
+            used += needed
+            position += 1
         if not taken:
-            row = source.peek(page, space.width_mm)
-            assert row is not None
-            raise ValueError(f"{rules.key}: page {page + 1} has no room for {row.key}")
-        if len(taken) < rules.min_rows and source.peek(page + 1, following) is not None:
-            raise ValueError(
-                f"{rules.key}: page {page + 1} has room for {len(taken)}"
-                f" of the {rules.min_rows} rows it must have"
-            )
-        spare = _rows_for_next_page(source, page + 1, following, len(taken), rules)
-        if spare:
-            source.rewind(taken[-spare][0])
-            del taken[-spare:]
-        while taken[-1][1].sizing.keep_with_next and source.peek(page + 1, following):
-            kept = taken.pop()
-            if not taken:
-                raise ValueError(
-                    f"{rules.key}: page {page + 1} cannot keep {kept[1].key} with the next row"
-                )
-            source.rewind(kept[0])
-        pages.append([row for _, row in taken])
+            raise ValueError(f"{key}: page {page + 1} has no room for {makers[position](page).key}")
+        pages.append(taken)
     return pages
-
-
-def _rows_that_fit(
-    source: RowSource, page: int, space: Size, gap_mm: float, header: Sequence[Node]
-) -> list[tuple[object, Node]]:
-    """Take rows until the next one does not fit, with the place each one started at."""
-    used = 0.0
-    for index, row in enumerate(header):
-        used = used + (gap_mm if index else 0) + row_height(row, space.width_mm)
-    taken: list[tuple[object, Node]] = []
-    while (row := source.peek(page, space.width_mm)) is not None:
-        needed = (gap_mm if header or taken else 0) + row_height(row, space.width_mm)
-        if used + needed > space.height_mm + _SLACK_MM:
-            break
-        taken.append((source.mark(), row))
-        source.advance()
-        used += needed
-    return taken
-
-
-def _rows_for_next_page(
-    source: RowSource, next_page: int, width_mm: float, taken: int, rules: BreakRules
-) -> int:
-    """Return how many rows a page gives up so that the page after it has enough."""
-    start = source.mark()
-    left = 0
-    while left < rules.min_rows and source.peek(next_page, width_mm) is not None:
-        source.advance()
-        left += 1
-    source.rewind(start)
-    if left in (0, rules.min_rows):
-        return 0
-    spare = rules.min_rows - left
-    if taken - spare < rules.min_rows:
-        raise ValueError(
-            f"{rules.key}: pages {next_page} and {next_page + 1} cannot both have"
-            f" {rules.min_rows} rows"
-        )
-    return spare
 
 
 def row_height(row: Node, width_mm: float) -> float:
@@ -480,13 +380,10 @@ def in_columns(rows: Sequence[Node], count: int, room: Size, balanced: bool) -> 
 
 
 __all__ = [
-    "BreakRules",
     "Edges",
     "Extent",
     "Leaf",
-    "ListRows",
     "Node",
-    "RowSource",
     "Size",
     "Sizing",
     "Stack",

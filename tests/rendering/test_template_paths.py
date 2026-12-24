@@ -9,12 +9,9 @@ import pytest
 from pypdf import PdfReader
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.design_style import load_design_style
-from ethernity.render.direct_pdf.artwork import Artwork, place_elements
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.errors import RenderValidationError
-from ethernity.render.template import LayoutElement
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.rendering.external_design import (
     A4,
@@ -25,7 +22,6 @@ from tests.rendering.external_design import (
     load_elements,
     plan_elements,
     render_elements,
-    write_design,
 )
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -162,45 +158,15 @@ def test_path_adapts_to_the_paper_and_can_keep_its_proportions(tmp_path):
     assert ((left + right) / 2, (top + bottom) / 2) == pytest.approx((30 * across, 35 * down))
 
 
-def test_path_works_in_groups_stretches_and_repeats(tmp_path):
-    divider = path([[[0, 2], [5, 0, 15, 0, 20, 2]]], box=(5, 1, 20, 2), closed=False, stroke=INK)
-    components = {
-        "card": [
-            {**divider, "key": "divider", "stretch_x": True},
-            {**path([TRIANGLE], box=(5, 5, 20, 10)), "stretch_x": True, "stretch_y": True},
-            {**path([TRIANGLE], box=(5, 5, 20, 10), proportional=True), "key": "kept"}
-            | {"stretch_x": True, "stretch_y": True},
-        ]
-    }
-    card = {"key": "card", "kind": "group", "ref": "card", "box": [30, 40, 85, 45]}
+def test_path_works_in_groups_and_repeats(tmp_path):
+    components = {"card": [path([TRIANGLE], box=(5, 5, 20, 10))]}
+    card = {"key": "card", "kind": "group", "ref": "card", "box": [30, 40, 0, 0]}
     dots = path([TRIANGLE], box=(10, 100, 20, 10), repeat=3, step=[25, 2])
     plans = plan_elements(tmp_path, card, dots, QR, components=components)
 
-    left, _, right, _ = edges(plans["card-0-divider"].layout.rect)
-    assert (left, right) == pytest.approx((34.9, 115.1))
-    assert edges(plans["card-0-leaf"].layout.rect) == pytest.approx((35, 45, 115, 85))
-    assert edges(plans["card-0-kept"].layout.rect) == pytest.approx((35, 45, 115, 85))
+    assert edges(plans["card-0-leaf"].layout.rect) == pytest.approx((35, 45, 55, 55))
     assert [plans[f"leaf-{n}-leaf"].layout.rect.x_mm for n in range(3)] == [10, 35, 60]
     assert [plans[f"leaf-{n}-leaf"].layout.rect.y_mm for n in range(3)] == [100, 102, 104]
-
-
-def test_path_in_a_measured_section_keeps_its_height_unless_it_stretches(tmp_path):
-    surface = FpdfSurface(page_width_mm=210, page_height_mm=297)
-    template = load_design_style(write_design(tmp_path, [QR])).template
-    painter = Artwork(surface, template, PdfRect(0, 0, 210, 297))
-    leaf = LayoutElement.model_validate_json(json.dumps(path([TRIANGLE], box=(0, 0, 20, 10))))
-    tall = leaf.model_copy(update={"key": "tall", "stretch_y": True})
-
-    plans = place_elements(painter, (leaf, tall), {}, 10, 10, "section", height=40, width=100)
-
-    assert [edges(plan.layout.rect) for plan in plans] == [(10, 10, 30, 20), (10, 10, 30, 50)]
-
-
-def test_path_without_room_in_its_group_is_refused_by_name(tmp_path):
-    components = {"card": [{**path([TRIANGLE], box=(5, 5, 20, 10)), "stretch_x": True}]}
-    card = {"key": "card", "kind": "group", "ref": "card", "box": [30, 40, 4, 0]}
-    with pytest.raises(ValueError, match="leaf has no room for its path"):
-        plan_elements(tmp_path, card, QR, components=components)
 
 
 @pytest.mark.parametrize("box", ((-1, 30, 20, 10), (195, 30, 20, 10), (20, 290, 20, 10)))

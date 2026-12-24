@@ -207,9 +207,9 @@ def test_runs_of_spaces_only_leave_an_empty_place(tmp_path, fit, angle):
     assert "below" in PdfReader(inputs.output_path).pages[0].extract_text()
 
 
-def test_runs_adapt_to_the_paper_groups_stretches_and_repeats(tmp_path):
-    note = text(QUORUM, box=(5, 5, 40, 20), align="right", stretch_x=True)
-    card = {"key": "card", "kind": "group", "ref": "card", "box": [30, 40, 85, 0]}
+def test_runs_adapt_to_the_paper_groups_and_repeats(tmp_path):
+    note = text(QUORUM, box=(5, 5, 40, 20), align="right")
+    card = {"key": "card", "kind": "group", "ref": "card", "box": [30, 40, 0, 0]}
     card |= {"repeat": 2, "step": [0, 40]}
     plans = {
         size: plan_elements(tmp_path, card, QR, size=size, components={"card": [note]})
@@ -218,7 +218,7 @@ def test_runs_adapt_to_the_paper_groups_stretches_and_repeats(tmp_path):
     for size, page in plans.items():
         for index in range(2):
             last = page[f"card-{index}-note"].placed_text[-1]
-            assert last.x_mm + last.width_mm == pytest.approx(115 * size.width_mm / 210)
+            assert last.x_mm + last.width_mm == pytest.approx(75 * size.width_mm / 210)
             assert last.style.size_pt == 34
     first, second = (plans[LETTER][f"card-{n}-note"].placed_text[0] for n in range(2))
     assert second.baseline_y_mm - first.baseline_y_mm == pytest.approx(40 * 279.4 / 297)

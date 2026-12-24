@@ -124,12 +124,23 @@ def test_child_of_a_stack_follows_no_other_and_repeats_only_in_a_box(tmp_path, c
         plan_elements(tmp_path, stack(PANEL, mark, direction="layers"), QR)
 
 
+def test_component_without_boxes_fills_its_stack_and_is_refused_on_a_page(tmp_path):
+    fills = {"fills": [PANEL]}
+    group = {"key": "fills", "kind": "group", "ref": "fills"}
+
+    plans = plan_elements(tmp_path, stack(group, direction="layers"), QR, components=fills)
+
+    assert rects(plans, "fills-0-panel") == pytest.approx([(20, 30, 100, 70)])
+    with pytest.raises(ValueError, match="component 'fills': element 'panel': .* needs a box"):
+        plan_elements(tmp_path, group | {"box": [20, 30, 0, 0]}, QR, components=fills)
+
+
 def test_component_in_a_stack_takes_no_after(tmp_path):
     mark = {"key": "mark", "kind": "rule", "fill": "#000000", "box": [0, 0, 5, 1]}
     marks = {"marks": [mark, mark | {"key": "next", "after": "mark"}]}
     element = stack({"key": "marks", "kind": "group", "ref": "marks"}, direction="layers")
 
-    with pytest.raises(ValueError, match="marks: a component in a stack takes no after"):
+    with pytest.raises(ValueError, match="component 'marks': child 'next': .* takes no after"):
         plan_elements(tmp_path, element, QR, components=marks)
 
 

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from ethernity.render.geometry import Bounds, BoxFit, Point, outline_bounds, turned_bounds
+from ethernity.render.geometry import Bounds, BoxFit, Point, outline_bounds
 
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Positive = Annotated[float, Field(gt=0)]
@@ -28,7 +28,7 @@ _BOX_TOLERANCE = 0.01
 # The engine measures and numbers fallback lines by these bindings, in plain text only.
 _FALLBACK_BINDING = re.compile(r"\{(payload|number)\b")
 # Settings that only mean something to the stack an element is a child of.
-_CHILD_SETTINGS = ("width", "height", "share", "margin", "keep_with_next")
+_CHILD_SETTINGS = ("width", "height", "share", "margin")
 _STACK_CHILD_KINDS = ("text", "panel", "rule", "ellipse", "stack", "group", "image", "hatch")
 # In layers a child may also be a drawing in its box or a line between two points.
 _LAYER_KINDS = (*_STACK_CHILD_KINDS, "path", "line")
@@ -113,14 +113,6 @@ class TextRun(TemplateModel):
     style: str | None = None
 
 
-class StackBreaks(TemplateModel):
-    """How the rows of a stack continue on later pages."""
-
-    continuation_box: Rectangle
-    header: int = Field(default=0, ge=0)
-    min_rows: int = Field(default=1, ge=1)
-
-
 class StackLayout(TemplateModel):
     """Children placed after each is measured: one after another, or over each other in layers.
 
@@ -141,7 +133,6 @@ class StackLayout(TemplateModel):
     children: tuple[LayoutElement, ...] = ()
     rows: dict[str, LayoutElement] = Field(default_factory=dict)
     column_gap: NonNegative = 0
-    breaks: StackBreaks | None = None
 
     @model_validator(mode="after")
     def validate_children(self) -> Self:
@@ -161,20 +152,6 @@ class StackLayout(TemplateModel):
         return bool(self.rows) or any(
             child.stack is not None and child.stack.holds_rows for child in self.children
         )
-
-    @model_validator(mode="after")
-    def validate_breaks(self) -> Self:
-        if self.breaks is None:
-            return self
-        if self.direction != "down":
-            raise ValueError("only a stack that runs down the page breaks across pages")
-        if self.anchor != "top":
-            raise ValueError("a stack that breaks across pages is anchored at its top")
-        if any(child.height == "fill" for child in self.children):
-            raise ValueError("a row of a stack that breaks across pages cannot fill its height")
-        if self.breaks.header >= len(self.children):
-            raise ValueError("a stack that breaks needs a row after its header")
-        return self
 
 
 class LayoutElement(TemplateModel):
@@ -205,8 +182,6 @@ class LayoutElement(TemplateModel):
     max_lines: int | None = Field(default=None, ge=1)
     line_height: float = Field(default=1.2, gt=0)
     font_size: Annotated[float, Field(ge=6)] | None = None
-    stretch_x: bool = False
-    stretch_y: bool = False
     scale_height: bool = False
     metadata: (
         Literal["recovery_passphrase", "recovery_quorum", "recovery_signing_public_key"] | None
@@ -226,7 +201,6 @@ class LayoutElement(TemplateModel):
     share: Positive = 1
     min_height: NonNegative = 0
     margin: Edges = (0, 0, 0, 0)
-    keep_with_next: bool = False
 
     @model_validator(mode="after")
     def validate_stack(self) -> Self:
@@ -236,8 +210,6 @@ class LayoutElement(TemplateModel):
             return self
         if self.kind != "stack":
             raise ValueError("only a stack element has children")
-        if self.stack.breaks and not self.box[3]:
-            raise ValueError("a stack that breaks across pages needs a box with a height")
         return self
 
     @model_validator(mode="after")
@@ -348,16 +320,6 @@ class LayoutElement(TemplateModel):
         """Whether the height of the box is part of the drawing, not room for content."""
         return self.path is not None or self.arc is not None or self.angle != 0
 
-    @property
-    def vertical_extent(self) -> tuple[float, float]:
-        """Return the top and bottom of the box as it lies on the page."""
-        x, y, width, height = self.box
-        if not self.angle:
-            return y, y + height
-        pivot = (x + self.pivot[0], y + self.pivot[1])
-        _, top, _, bottom = turned_bounds((x, y, x + width, y + height), self.angle, pivot)
-        return top, bottom
-
     def with_box(self, box: tuple[float, float, float, float]) -> Self:
         """Return a copy in another box; the endpoints of a line stay where they are."""
         if not self.keeps_shape or box[2:] == self.box[2:]:
@@ -410,8 +372,8 @@ def _stack_child_problem(child: LayoutElement, direction: str) -> str | None:
         return "only a child with a box repeats"
     if child.qr_slot is not None and child.kind not in ("group", "image"):
         return "only a group or an image shows a QR code"
-    if child.stack and (child.stack.breaks or child.stack.anchor != "top"):
-        return "only a stack with a box of its own breaks across pages or is anchored"
+    if child.stack and child.stack.anchor != "top":
+        return "only a stack with a box of its own is anchored"
     if child.kind in ("text", "stack", "group"):
         return "runs need a width in a stack" if child.runs and child.width == "content" else None
     if "content" in (child.width, child.height):
@@ -421,17 +383,17 @@ def _stack_child_problem(child: LayoutElement, direction: str) -> str | None:
     return None
 
 
+def _has_no_place(element: LayoutElement) -> bool:
+    """Whether a box of zeros says nothing of the element: a group or a line has other places."""
+    return element.kind not in ("group", "line") and element.box == (0, 0, 0, 0)
+
+
 def _placed_by_box(elements: tuple[LayoutElement, ...]) -> tuple[LayoutElement, ...]:
     """Refuse an element outside a stack that has no box or is sized like a child of one."""
     defaults = LayoutElement.model_fields
     for element in elements:
-        if "box" not in element.model_fields_set:
+        if "box" not in element.model_fields_set or _has_no_place(element):
             raise ValueError(f"element {element.key!r}: an element outside a stack needs a box")
-        if element.stack and element.stack.breaks:
-            raise ValueError(
-                f"element {element.key!r}: nothing continues this place on later pages,"
-                " so a stack here cannot have breaks"
-            )
         if element.stack and element.stack.holds_rows and (element.after or element.repeat > 1):
             raise ValueError(f"element {element.key!r}: a stack with rows takes no after or repeat")
         for name in _CHILD_SETTINGS:
@@ -488,7 +450,7 @@ class Template(TemplateModel):
     reference_size: tuple[Positive, Positive] = (210, 297)
     styles: dict[str, LayoutTextStyle]
     documents: dict[str, DocumentArtwork | DocumentReference]
-    components: dict[str, Elements] = Field(default_factory=dict)
+    components: dict[str, tuple[LayoutElement, ...]] = Field(default_factory=dict)
 
     def document(self, name: str) -> DocumentArtwork:
         """Documents may share composition while keeping their own typed content and copy."""
@@ -520,12 +482,45 @@ class Template(TemplateModel):
             self.document(name)
         return self
 
+    @model_validator(mode="after")
+    def validate_component_uses(self) -> Self:
+        """Check each component where it is used: on a page by its boxes, in a stack as layers."""
+        for document in self.documents.values():
+            if isinstance(document, DocumentArtwork):
+                for page in (document.first, document.continuation, *document.trailing):
+                    self._check_uses(page.elements if page else (), in_stack=False)
+        return self
+
+    def _check_uses(self, elements: Iterable[LayoutElement], *, in_stack: bool) -> None:
+        for element in elements:
+            if element.kind == "group":
+                component = self.components[element.ref or ""]
+                _check_component(element.ref or "", component, in_stack=in_stack)
+                self._check_uses(component, in_stack=in_stack)
+            if element.stack is not None:
+                held = (*element.stack.children, *element.stack.rows.values())
+                self._check_uses(held, in_stack=True)
+
     def _check_component_cycle(self, name: str, ancestors: tuple[str, ...]) -> None:
         if name in ancestors:
             raise ValueError(f"cyclic component reference: {name}")
         for element in self.components[name]:
             if element.ref:
                 self._check_component_cycle(element.ref, (*ancestors, name))
+
+
+def _check_component(name: str, component: tuple[LayoutElement, ...], *, in_stack: bool) -> None:
+    """Refuse a component whose elements cannot lie where it is used."""
+    try:
+        if not in_stack:
+            _placed_by_box(component)
+            return
+        for child in component:
+            problem = _stack_child_problem(child, "layers")
+            if problem:
+                raise ValueError(f"child {child.key!r}: {problem}")
+    except ValueError as exc:
+        raise ValueError(f"component {name!r}: {exc}") from exc
 
 
 def _nodes(value: object, owner: str = "") -> Iterator[tuple[str, dict]]:

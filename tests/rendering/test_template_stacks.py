@@ -2,22 +2,15 @@
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
+from functools import partial
 
 import pytest
 
 from ethernity.render.direct_pdf import flow
-from ethernity.render.direct_pdf.artwork import Artwork
-from ethernity.render.direct_pdf.surface import FpdfSurface
-from ethernity.render.direct_pdf.types import PdfRect
-from ethernity.render.template import LayoutElement, Template
 from tests.rendering.external_design import (
     A4,
     LETTER,
     QR,
-    STYLES,
-    edges,
     load_elements,
     plan_elements,
 )
@@ -25,7 +18,7 @@ from tests.rendering.external_design import (
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 LONG = "A value that needs more than one line in a column this narrow, and then one more."
-LAYOUT = ("direction", "gap", "padding", "align", "justify", "anchor", "breaks")
+LAYOUT = ("direction", "gap", "padding", "align", "justify", "anchor")
 
 
 def words(key, text="Short", **settings):
@@ -84,13 +77,6 @@ def rects(plans, *keys):
         (stack(words("title"), gap=-1), "gap", "facts"),
         (stack(words("title"), direction="up"), "direction", "facts"),
         (stack(child(stack(words("title"), key="inner", anchor="bottom"))), "anchored", "facts"),
-        (
-            stack(
-                words("title"), breaks={"continuation_box": [20, 30, 80, 200]}, box=(20, 30, 80, 9)
-            ),
-            "cannot have breaks",
-            "facts",
-        ),
         (words("note", box=[20, 30, 80, 9], width=40), "only a child of a stack has width", "note"),
         (words("note", box=[20, 30, 80, 9], margin=[1, 0, 0, 0]), "has margin", "note"),
         (words("note"), "outside a stack needs a box", "note"),
@@ -282,114 +268,27 @@ def test_repeated_and_grouped_stacks_name_their_children_apart(tmp_path):
     assert (grouped.x_mm, grouped.y_mm) == pytest.approx((80, 30))
 
 
-@pytest.fixture
-def painter():
-    template = Template.model_validate_json(
-        json.dumps({"styles": STYLES, "documents": {"main": {"first": {"elements": []}}}})
-    )
-    return Artwork(
-        FpdfSurface(page_width_mm=210, page_height_mm=297), template, PdfRect(0, 0, 210, 297)
-    )
+def numbered(count, height=10):
+    """Return makers of rows of one height, each named after the page it is made for."""
+
+    def make(number, page):
+        key = f"p{page + 1}-row-{number}"
+        sizing = flow.Sizing(height=height)
+        return flow.Leaf(key, sizing, lambda width: flow.Size(0, 0), lambda rect: None)
+
+    return [partial(make, number) for number in range(count)]
 
 
-def rows(count, *, height=10, later=65, **settings):
-    """Return a breaking stack of a header and numbered rows of one height."""
-    made = [words(f"row-{number}", f"Row {number}", height=height) for number in range(count)]
-    return LayoutElement.model_validate_json(
-        json.dumps(
-            stack(
-                words("header", "Header", height=10),
-                *made,
-                box=(20, 30, 80, 45),
-                breaks={"continuation_box": [20, 20, 80, later], "header": 1, **settings},
-            )
-        )
-    )
+def test_rows_are_cut_into_pages_and_each_is_made_for_its_page():
+    pages = flow.break_rows(numbered(10), lambda page: flow.Size(80, 55 if page else 35), "facts")
 
-
-def page_ids(pages):
-    return [[plan.component_id for plan in page] for page in pages]
-
-
-def test_rows_break_across_pages_and_each_page_starts_with_the_header(painter):
-    pages = painter.stack_pages(rows(10), {}, lambda page: f"p{page + 1}")
-
-    assert page_ids(pages) == [
-        ["p1-header", "p1-row-0", "p1-row-1", "p1-row-2"],
-        ["p2-header", *(f"p2-row-{number}" for number in range(3, 8))],
-        ["p3-header", "p3-row-8", "p3-row-9"],
-    ]
-    assert [edges(plan.layout.rect)[1] for plan in pages[0]] == [30, 40, 50, 60]
-    assert [edges(plan.layout.rect)[1] for plan in pages[1]][:2] == [20, 30]
-
-
-def test_last_page_gets_the_rows_it_must_have_from_the_page_before(painter):
-    pages = painter.stack_pages(rows(9, min_rows=2), {}, lambda page: f"p{page + 1}")
-
-    assert [len(page) - 1 for page in pages] == [3, 4, 2]
-
-
-def test_row_that_keeps_with_the_next_one_does_not_end_a_page(painter):
-    element = rows(6)
-    assert element.stack is not None
-    children = list(element.stack.children)
-    children[3] = children[3].model_copy(update={"keep_with_next": True})
-    element = element.model_copy(
-        update={"stack": element.stack.model_copy(update={"children": tuple(children)})}
-    )
-
-    pages = painter.stack_pages(element, {}, lambda page: f"p{page + 1}")
-
-    assert page_ids(pages) == [
-        ["p1-header", "p1-row-0", "p1-row-1"],
-        ["p2-header", "p2-row-2", "p2-row-3", "p2-row-4", "p2-row-5"],
+    assert [[row.key for row in page] for page in pages] == [
+        [f"p1-row-{number}" for number in range(3)],
+        [f"p2-row-{number}" for number in range(3, 8)],
+        ["p3-row-8", "p3-row-9"],
     ]
 
 
-@pytest.mark.parametrize(
-    ("element", "message"),
-    (
-        (rows(4, height=40), "p1-facts: page 1 has no room for p1-row-0"),
-        (rows(4, height=30, later=35), "p1-facts: page 2 has no room for p2-row-1"),
-        (rows(4, height=30, min_rows=2), "page 1 has room for 1 of the 2 rows it must have"),
-        (rows(3, height=15, min_rows=2), "pages 1 and 2 cannot both have 2 rows"),
-    ),
-)
-def test_rows_that_no_page_can_hold_are_an_error(painter, element, message):
-    with pytest.raises(ValueError, match=message):
-        painter.stack_pages(element, {}, lambda page: f"p{page + 1}")
-
-
-@dataclass
-class _Letters:
-    """Rows cut from one text, as many letters to a row as the width of its page holds."""
-
-    text: str
-    position: int = 0
-    taken: int = 0
-
-    def peek(self, page, width_mm):
-        self.taken = int(width_mm)
-        letters = self.text[self.position : self.position + self.taken]
-        if not letters:
-            return None
-        sizing = flow.Sizing(height=10)
-        return flow.Leaf(letters, sizing, lambda width: flow.Size(0, 0), lambda rect: None)
-
-    def advance(self):
-        self.position += self.taken
-
-    def mark(self):
-        return self.position
-
-    def rewind(self, mark):
-        self.position = mark
-
-
-def test_rows_are_made_again_for_the_width_of_the_page_they_move_to():
-    def room(page):
-        return flow.Size(3, 30) if page == 0 else flow.Size(5, 30)
-
-    pages = flow.break_rows(_Letters("abcdefghijklmn"), room, flow.BreakRules("text", min_rows=2))
-
-    assert [[row.key for row in page] for page in pages] == [["abc", "def"], ["ghijk", "lmn"]]
+def test_row_that_no_page_can_hold_is_an_error():
+    with pytest.raises(ValueError, match="facts: page 2 has no room for p2-row-1"):
+        flow.break_rows(numbered(4, 30), lambda page: flow.Size(80, 25 if page else 35), "facts")

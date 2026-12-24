@@ -83,10 +83,10 @@ Group coordinates offset every child, including nested groups. Keep reusable ins
 decorations relative to their group so they can appear at different positions. A repeated row
 inside a repeated group can describe a dot grid without listing every dot. Keep unique artwork
 in its page component; share sections with the same appearance and purpose.
-When a group declares a nonzero width, children with `stretch_x` extend to its right edge.
-Archive uses this for one footer component across paper sizes; only its placement and width change.
-Likewise, `stretch_y` extends a decoration to its group's declared height. Give the outer
-placement group zero width and height when its nested groups already define their own sizes.
+A group on a page only moves its component: every element of the component needs a box of its
+own. A component that must fit boxes of different sizes is held by a stack instead; see
+[Stacks](#stacks). Archive uses this for one footer and one card across documents and paper
+sizes; only the box of the stack changes.
 
 Omit settings that equal the defaults in `template.py`, such as left alignment, normal font
 weight, and zero character spacing. Omit `continuation` when it is identical to `first`.
@@ -177,9 +177,8 @@ inner outline in the opposite direction.
 
 The outlines must stay inside the box; the control points of a curve may lie outside it. No
 number of an outline may be further than 10,000 mm from zero. Like a panel, a path is stretched
-with the page and with `stretch_x` and `stretch_y`. `proportional` keeps its shape and centers it
-in the box instead. In a fallback section, whose elements get the measured height, a path keeps
-its own height unless it sets `stretch_y`.
+with the page, and with the stack that gives it its size. `proportional` keeps its shape and
+centers it in the box instead.
 
 Half of the line width counts toward the edge of the page. The renderer rejects a path that is
 drawn after a QR code if their bounds overlap. A ring around a code is therefore placed before
@@ -243,9 +242,9 @@ top left corner, or about `pivot`, a point measured in millimeters from that cor
 takes the space from 50 to 250 mm down the page and from 8 to 14 mm across.
 
 The angle stays the same on every paper size. The pivot moves with the page, and the box is
-scaled in the direction that it is read. `stretch_x` and `stretch_y` change the box before it is
-turned, and the pivot keeps its place within it. In a fallback section, turned text keeps its own
-box. It cannot follow another element with `after`, or print `{payload}` or `{number}`.
+scaled in the direction that it is read. A stack that gives the text another size changes the
+box before it is turned, and the pivot keeps its place within it. It cannot follow another
+element with `after`, or print `{payload}` or `{number}`.
 
 The renderer compares each letter of turned text with the other text and the QR codes on the page
 and rejects a page where they overlap. Free space beside a tilted line can be used.
@@ -278,7 +277,7 @@ on the outside of the circle; `side: "inside"` puts them within it. With the sam
 side, two texts in opposite directions fill the same band.
 
 All letters must stay inside the box. `fit` is `fail` or `shrink`: a line cannot wrap, contain a
-line break, or have `runs`. On another paper size, in a stretched box, and in a fallback section,
+line break, or have `runs`. On another paper size and in a stack that gives it another size,
 an arc behaves like a `proportional` path. The rules for turned text about `after`, fallback
 lines, and overlaps also apply here. A QR code or other text can stand inside a ring of text.
 
@@ -383,12 +382,26 @@ moves with it.
 An element with `after` can follow a stack: it then follows the measured bottom of the stack.
 Children are named by their own `key`, so keys are unique within a component, stacks included.
 
-A stack can continue on later pages for a document part that is printed that way. `breaks`
-gives the `continuation_box` of later pages, how many leading children are the `header` that
-each page starts with, and `min_rows`, the least number of rows on a page. A child with
-`keep_with_next` never ends a page. A row is never cut, and a row that no page can hold is an
-error. No part of the built-in documents is printed this way yet, so `breaks` is refused on
-page elements.
+A component is checked where it is used. On a page, a group needs a box on each element of its
+component, apart from nested groups and lines. In a stack, a `group` child lays its component
+out as layers: an element without a box fills the stack inside its margin, an element with a
+box keeps it, and an element with only a `width` or a `height` is placed by `align` and
+`justify`. A footer holds a rule and a page number this way, and a card holds a panel that
+fills it:
+
+```json
+"components": {
+  "card": [
+    {"key": "panel", "kind": "panel", "panel": "card"},
+    {"key": "rail", "kind": "panel", "width": 1, "panel": "rail"}
+  ]
+},
+"elements": [
+  {"key": "note", "kind": "stack", "box": [10, 40, 128, 30], "stack": {"scale": "page", "children": [
+    {"key": "card", "kind": "group", "ref": "card"}
+  ]}}
+]
+```
 
 ## Compact paper layouts
 
@@ -419,8 +432,6 @@ Each style entry inherits a font and color from the base template and clears cha
 the design's compact overrides. Optional `documents` replace named entries in the compact
 source. Components retain the usual group references. This needs no new Python builder.
 
-Fallback section components receive their measured height. Set `stretch_x` on a section panel
-to fill the profile's width; the same card can then serve full-size and compact pages.
 The card of a sheet is a stack of layers: its panel fills the stack, and the stack is as high
 as the rows it holds.
 

@@ -453,52 +453,6 @@ class Artwork:
         )
         return flow.Stack(f"{prefix}-columns", flow.Sizing(), stacks, "across", place.column_gap_mm)
 
-    def stack_pages(
-        self,
-        element: LayoutElement,
-        values: Mapping[str, str | int],
-        prefix: Callable[[int], str],
-    ) -> list[list[PaintPlan]]:
-        """Cut the rows of a stack that breaks into pages, and plan each page.
-
-        Pages are counted from zero. The first has the box of the stack, later ones its
-        continuation box, and each starts with the header rows.
-        """
-        layout = element.stack
-        if layout is None or layout.breaks is None:
-            raise ValueError(f"{element.key}: only a stack with breaks continues on later pages")
-        breaks = layout.breaks
-        frames = (
-            self._placed_rect(element, (0, 0), {}),
-            self._placed_rect(element.with_box(breaks.continuation_box), (0, 0), {}),
-        )
-        top, right, bottom, left = layout.padding
-        shown = [child for child in layout.children if self._shows(child, values)]
-        head = [child for child in layout.children[: breaks.header] if self._shows(child, values)]
-
-        def room(page: int) -> flow.Size:
-            frame = frames[min(page, 1)]
-            return flow.Size(frame.width_mm - (left + right), frame.height_mm - (top + bottom))
-
-        def header(page: int) -> list[flow.Node]:
-            return [self.flow_node(child, _Filling(values, prefix(page))) for child in head]
-
-        def row(child: LayoutElement, page: int) -> flow.Node:
-            return self.flow_node(child, _Filling(values, prefix(page)))
-
-        pages = flow.break_rows(
-            flow.ListRows([partial(row, child) for child in shown[len(head) :]]),
-            room,
-            flow.BreakRules(f"{prefix(0)}-{element.key}", layout.gap, breaks.min_rows),
-            header,
-        )
-        return [
-            self._stack_node(element, _Filling(values, prefix(page)), (*header(page), *rows)).place(
-                frames[min(page, 1)]
-            )
-            for page, rows in enumerate(pages)
-        ]
-
     @staticmethod
     def _shows(element: LayoutElement, values: Mapping[str, str | int]) -> bool:
         return not element.visible or bool(values.get(element.visible))
@@ -560,31 +514,21 @@ class Artwork:
                 inner, item=item, values={**filling.values, **qr_values(item, is_kit=is_kit)}
             )
         component = self.definition.components[element.ref or ""]
-        if any(child.after or (child.repeat > 1 and child.kind == "group") for child in component):
-            raise ValueError(f"{key}: a component in a stack takes no after or repeated group")
         shown = self._shown(_repeated(self.definition, component), inner)
         children = tuple(self.flow_node(child, inner) for child in shown)
         return flow.Stack(key, _sizing(element, filling.factors), children, "layers")
 
-    def _stack_node(
-        self,
-        element: LayoutElement,
-        filling: _Filling,
-        children: Sequence[flow.Node] | None = None,
-    ) -> flow.Stack:
+    def _stack_node(self, element: LayoutElement, filling: _Filling) -> flow.Stack:
         """Return a stack of the children that are shown, or of the rows it is given."""
         layout = element.stack
         assert layout is not None
         key = f"{filling.prefix}-{element.key}"
         factors = self._factors(layout.scale, filling.factors)
         inner = replace(filling, factors=factors)
-        if children is None:
-            shown = _repeated(self.definition, layout.children)
-            children = (
-                filling.rows
-                if layout.rows
-                else [self.flow_node(child, inner) for child in self._shown(shown, inner)]
-            )
+        shown = self._shown(_repeated(self.definition, layout.children), inner)
+        children = (
+            filling.rows if layout.rows else [self.flow_node(child, inner) for child in shown]
+        )
 
         def panel(rect: PdfRect) -> PaintPlan:
             return self._plan_panel(_PlacedElement(key, element, rect, filling.values, None))
@@ -853,7 +797,6 @@ def _sizing(element: LayoutElement, factors: tuple[float, float]) -> flow.Sizing
         element.share,
         element.min_height * down,
         ((top + y) * down, right * across, bottom * down, (left + x) * across),
-        element.keep_with_next,
         element.box != (0, 0, 0, 0),
     )
 
@@ -964,11 +907,6 @@ def expanded_elements(
             else:
                 children = (element,)
             for child in children:
-                x, y, width, height = child.box
-                if element.kind == "group" and element.box[2] and child.stretch_x:
-                    width = element.box[2] - x
-                if element.kind == "group" and element.box[3] and child.stretch_y:
-                    height = element.box[3] - y
                 update: dict[str, str | int] = {
                     "key": f"{element.key}-{index}-{child.key}"
                     if element.kind == "group" or element.repeat > 1
@@ -979,7 +917,7 @@ def expanded_elements(
                     update["after"] = f"{element.key}-{index}-{child.after}"
                 if element.qr_slot is not None:
                     update["qr_slot"] = element.qr_slot
-                placed = child.with_box((x, y, width, height)).moved(dx, dy)
+                placed = child.moved(dx, dy)
                 if element.kind == "group" or element.repeat > 1:
                     placed = placed.with_children_named(f"{element.key}-{index}-")
                 result.append(placed.model_copy(update=update))
@@ -995,29 +933,3 @@ def _repeated(
         for child in children
         for copy in (expanded_elements(definition, (child,)) if child.repeat > 1 else (child,))
     )
-
-
-def place_elements(
-    painter: Artwork,
-    elements: tuple[LayoutElement, ...],
-    values: Mapping[str, str | int],
-    x: float,
-    y: float,
-    prefix: str,
-    height: float | None = None,
-    width: float | None = None,
-) -> list[PaintPlan]:
-    """Paint repeated elements, such as one table row, at a measured position."""
-
-    placed = []
-    for element in expanded_elements(painter.definition, elements):
-        ex, ey, ew, eh = element.box
-        takes_height = element.stretch_y or not element.keeps_shape
-        box = (
-            ex,
-            ey,
-            width if width is not None and element.stretch_x else ew,
-            height if height is not None and takes_height else eh,
-        )
-        placed.append(element.with_box(box).moved(x, y))
-    return painter.paint_plans(PageArtwork(elements=tuple(placed)), values, prefix=prefix)

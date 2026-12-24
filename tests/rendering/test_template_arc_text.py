@@ -11,12 +11,8 @@ import pytest
 from pypdf import PdfReader
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.design_style import load_design_style
-from ethernity.render.direct_pdf.artwork import Artwork, place_elements
-from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.errors import RenderValidationError
-from ethernity.render.template import LayoutElement
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.rendering.external_design import (
     A4,
@@ -27,7 +23,6 @@ from tests.rendering.external_design import (
     load_elements,
     plan_elements,
     render_elements,
-    write_design,
 )
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -199,31 +194,20 @@ def test_arc_stays_a_circle_on_every_paper_size(tmp_path):
     assert plans[LETTER].layout.font_size_pt == plans[A4].layout.font_size_pt == 8
 
 
-def test_arc_works_in_groups_stretches_and_repeats(tmp_path):
-    child = seal(box=(5, 5, 40, 40), arc={"radius": 14}) | {"stretch_x": True, "stretch_y": True}
-    card = {"key": "card", "kind": "group", "ref": "card", "box": [20, 20, 85, 75]}
+def test_arc_works_in_groups_and_repeats(tmp_path):
+    child = seal(box=(5, 5, 40, 40), arc={"radius": 14})
+    card = {"key": "card", "kind": "group", "ref": "card", "box": [20, 20, 0, 0]}
     small = seal("ABC", box=(20, 120, 40, 40), arc={"radius": 14}, repeat=3, step=[45, 5])
     plans = plan_elements(tmp_path, card, small, QR, components={"card": [child]})
 
-    # The box grows from 40 by 40 to 80 by 70, so the circle grows to 70/40 of its size.
-    stretched = plans["card-0-seal"]
-    assert edges(stretched.layout.rect) == pytest.approx((25, 25, 105, 95))
-    for piece in stretched.placed_text:
-        assert polar(foot(piece), (65, 60))[0] == pytest.approx(24.5)
+    moved = plans["card-0-seal"]
+    assert edges(moved.layout.rect) == pytest.approx((25, 25, 65, 65))
+    for piece in moved.placed_text:
+        assert polar(foot(piece), (45, 45))[0] == pytest.approx(14)
     for index in range(3):
         for piece in plans[f"seal-{index}-seal"].placed_text:
             center = (40 + 45 * index, 140 + 5 * index)
             assert polar(foot(piece), center)[0] == pytest.approx(14)
-
-
-def test_arc_in_a_measured_section_keeps_its_size(tmp_path):
-    surface = FpdfSurface(page_width_mm=210, page_height_mm=297)
-    template = load_design_style(write_design(tmp_path, [QR])).template
-    painter = Artwork(surface, template, PdfRect(0, 0, 210, 297))
-    data = seal("ABC", box=(0, 0, 40, 40), arc={"radius": 14}, style="body")
-    element = LayoutElement.model_validate_json(json.dumps(data))
-    (plan,) = place_elements(painter, (element,), {}, 10, 10, "section", height=90, width=100)
-    assert edges(plan.layout.rect) == (10, 10, 50, 50)
 
 
 def test_arc_off_the_page_or_over_a_code_or_text_is_refused(tmp_path):

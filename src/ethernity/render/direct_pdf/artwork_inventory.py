@@ -5,12 +5,16 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 
 from ethernity.render.direct_pdf import flow
 from ethernity.render.direct_pdf.artwork import Artwork, RowsPlace, document_values
 from ethernity.render.direct_pdf.document_inputs import DocumentRenderContext, non_negative_int
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.types import RenderInputs
+
+# Sums of the same lengths in another order differ in their last bits.
+_SLACK_MM = 1e-9
 
 
 @dataclass(frozen=True)
@@ -82,9 +86,9 @@ def inventory_document(
     counts = [
         len(taken)
         for taken in flow.break_rows(
-            flow.ListRows([lambda page, source=source: row(source, page) for source in sources]),
+            [partial(row, source) for source in sources],
             lambda page: place(page).room,
-            flow.BreakRules("inventory"),
+            "inventory",
         )
     ]
     values["page_count"] = len(counts)
@@ -116,10 +120,11 @@ def _empty_rows(
         return []
     width = place.room.width_mm
     left = place.room.height_mm - sum(flow.row_height(row, width) for row in rows)
-    result: list[flow.Node] = []
-    while True:
-        empty = painter.row_node(place, "empty", {}, f"{prefix}-empty-{len(rows) + len(result)}")
-        left -= flow.row_height(empty, width)
-        if left < -1e-6 or len(result) > 200:
-            return result
-        result.append(empty)
+    height = flow.row_height(painter.row_node(place, "empty", {}, f"{prefix}-empty"), width)
+    if height <= 0:
+        raise ValueError(f"{prefix}-empty: an empty row needs a height")
+    count = math.floor((left + _SLACK_MM) / height)
+    return [
+        painter.row_node(place, "empty", {}, f"{prefix}-empty-{len(rows) + index}")
+        for index in range(count)
+    ]
