@@ -15,6 +15,8 @@ Positive = Annotated[float, Field(gt=0)]
 NonNegative = Annotated[float, Field(ge=0)]
 Angle = Annotated[float, Field(ge=-360, le=360)]
 Rectangle = tuple[float, float, NonNegative, NonNegative]
+# Far beyond any paper, and small enough for exact bounds and valid PDF numbers.
+Coordinate = Annotated[float, Field(ge=-10_000, le=10_000)]
 
 _MAXIMUM_PATH_SEGMENTS = 2000
 # Coordinates in a template are rounded, so a drawing may end this far outside its box.
@@ -38,7 +40,7 @@ class LayoutTextStyle(TemplateModel):
 class PathShape(TemplateModel):
     """Outlines of straight lines and curves, drawn from the top left corner of a box."""
 
-    outlines: tuple[tuple[tuple[float, ...], ...], ...] = Field(min_length=1)
+    outlines: tuple[tuple[tuple[Coordinate, ...], ...], ...] = Field(min_length=1)
     closed: bool = True
     proportional: bool = False
 

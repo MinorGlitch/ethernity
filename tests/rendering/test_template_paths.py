@@ -53,6 +53,8 @@ def path(outlines, *, box=(20, 30, 20, 10), closed=True, proportional=False, **s
         (path([[[3, 3], [3, 3]]], closed=False, stroke=INK), "has no length"),
         (path([[[0, 0], [float("nan"), 5], [5, 5]]]), "outlines"),
         (path([[[0, 0], ["{doc_id}", 5], [5, 5]]]), "outlines"),
+        (path([[[0, 0], [10_001, 0], [5, 5]]]), "less than or equal to 10000"),
+        (path([[[0, 0], [0, -1e308, 1e308, 0, 5, 5]]]), "greater than or equal to -10000"),
         (path([[[0, 0], *[[1, 1], [2, 0]] * 1001]]), "at most 2000 segments"),
         (path([TRIANGLE], box=(0, 0, 19, 10)), "leaves its box"),
         (path([[[0, 5], [0, -2, 20, -2, 20, 5]]], box=(0, 0, 20, 4)), "leaves its box"),

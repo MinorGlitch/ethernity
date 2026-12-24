@@ -158,10 +158,11 @@ Outlines are closed and need `fill`, `stroke`, or both. Set `closed` to `false` 
 which takes a stroke and no fill. Outlines that overlap are all filled. To cut a hole, draw the
 inner outline in the opposite direction.
 
-The outlines must stay inside the box; the control points of a curve may lie outside it. Like a
-panel, a path is stretched with the page and with `stretch_x` and `stretch_y`. `proportional`
-keeps its shape and centers it in the box instead. In a fallback section, whose elements get the
-measured height, a path keeps its own height unless it sets `stretch_y`.
+The outlines must stay inside the box; the control points of a curve may lie outside it. No
+number of an outline may be further than 10,000 mm from zero. Like a panel, a path is stretched
+with the page and with `stretch_x` and `stretch_y`. `proportional` keeps its shape and centers it
+in the box instead. In a fallback section, whose elements get the measured height, a path keeps
+its own height unless it sets `stretch_y`.
 
 Half of the line width counts toward the edge of the page. The renderer rejects a path that is
 drawn after a QR code if their bounds overlap. A ring around a code is therefore placed before
