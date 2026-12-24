@@ -51,6 +51,31 @@ def test_outline_bounds_match_sampled_curves():
         assert outline_bounds(outline) == pytest.approx(_sampled(outline), abs=1e-3)
 
 
+@pytest.mark.parametrize("size", (40, 300, 10_000, 1e6, 1e20))
+def test_outline_bounds_find_the_extreme_of_a_quadratic_curve_at_any_size(size):
+    # As a cubic, such a curve has a derivative whose square term is zero but for rounding.
+    source = random.Random(11)
+    for _ in range(2000):
+        start, end = source.uniform(0, 40), source.uniform(0, 40)
+        control = source.uniform(-size, size)
+        controls = (start + 2 / 3 * (control - start), end + 2 / 3 * (control - end))
+        reached = [start, end]
+        if not min(start, end) <= control <= max(start, end):
+            t = (start - control) / (start - 2 * control + end)
+            reached.append((1 - t) ** 2 * start + 2 * t * (1 - t) * control + t * t * end)
+
+        left, _, right, _ = outline_bounds(((start, 0), (controls[0], 0, controls[1], 0, end, 0)))
+
+        assert (left, right) == pytest.approx((min(reached), max(reached)), rel=1e-9, abs=1e-9)
+
+
+def test_outline_bounds_find_both_turns_of_a_curve_that_starts_at_an_even_slope():
+    # The middle term of the derivative is zero: x = 30 t - 30 t^3.
+    turn = 1 / math.sqrt(3)
+    left, _, right, _ = outline_bounds(((0, 0), (10, 0, 20, 0, 0, 0)))
+    assert (left, right) == pytest.approx((0, 30 * turn - 30 * turn**3))
+
+
 def test_positive_angles_turn_clockwise_on_the_page():
     assert turn_point((11, 5), 90, (10, 5)) == pytest.approx((10, 6))
     assert turn_point((12, 5), -30, (10, 5)) == pytest.approx((10 + math.sqrt(3), 4))

@@ -72,6 +72,12 @@ def test_impossible_path_is_rejected_when_the_design_loads(tmp_path, element, me
     assert "element 'leaf'" in str(caught.value)
 
 
+def test_curve_that_leaves_its_box_through_far_control_points_is_refused(tmp_path):
+    curve = [6592.133333333333, 28.3, 6586.1, 37.86666666666667, 2.3, 38.4]
+    with pytest.raises(ValueError, match=r"element 'leaf'.*leaves its box"):
+        load_elements(tmp_path, path([[[20.4, 9.7], curve, [20, 39]]], box=(60, 100, 40, 40)))
+
+
 def test_curve_may_have_control_points_outside_the_box(tmp_path):
     load_elements(tmp_path, path([ARCH], box=(20, 30, 20, 6)))
 

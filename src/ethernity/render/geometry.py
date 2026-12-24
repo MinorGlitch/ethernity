@@ -112,12 +112,13 @@ def _curve_turning_values(
     a = end - start + 3 * (control_1 - control_2)
     b = start - 2 * control_1 + control_2
     c = control_1 - start
-    if abs(a) < 1e-12:
-        roots = (-c / (2 * b),) if b else ()
-    else:
-        square = b * b - a * c
-        reach = math.sqrt(square) if square > 0 else 0
-        roots = ((-b - reach) / a, (-b + reach) / a) if square > 0 else ()
+    square = b * b - a * c
+    if square <= 0:
+        return
+    # Adding numbers of the same sign keeps both roots exact when a is tiny next to b, as in a
+    # quadratic curve written as a cubic one.
+    q = -(b + math.copysign(math.sqrt(square), b))
+    roots = (c / q, q / a) if a else (c / q,)
     for t in roots:
         if 0 < t < 1:
             u = 1 - t
