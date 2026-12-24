@@ -1,4 +1,4 @@
-"""Small gh adapter shared by binary and Homebrew publication."""
+"""Small gh adapter for release publication."""
 
 from __future__ import annotations
 
@@ -26,11 +26,8 @@ class GitHub:
     def __init__(self, repo: str) -> None:
         self.repo = repo
 
-    def api(self, path: str, *, fields: dict[str, str] | None = None) -> Any:
-        args = ["gh", "api", f"repos/{self.repo}/{path}"]
-        for name, value in (fields or {}).items():
-            args.extend(["-f", f"{name}={value}"])
-        return json.loads(run(*args) or "null")
+    def api(self, path: str) -> Any:
+        return json.loads(run("gh", "api", f"repos/{self.repo}/{path}") or "null")
 
     def release(self, tag: str) -> dict[str, Any] | None:
         # Only a confirmed 404 means absent. Auth, rate-limit and network errors must fail.
@@ -43,8 +40,24 @@ class GitHub:
         if result.returncode == 0:
             return json.loads(result.stdout)
         if "(HTTP 404)" in result.stderr:
-            return None
+            return self.draft_release(tag)
         raise RuntimeError(result.stderr)
+
+    def draft_release(self, tag: str) -> dict[str, Any] | None:
+        # Looking up a release by tag never returns drafts, even with write access.
+        pages = json.loads(
+            run("gh", "api", "--paginate", "--slurp", f"repos/{self.repo}/releases?per_page=100")
+        )
+        drafts = [
+            release["id"]
+            for page in pages
+            for release in page
+            if release["draft"] and release["tag_name"] == tag
+        ]
+        if len(drafts) > 1:
+            raise ValueError(f"several draft releases exist for {tag}; delete the extra ones")
+        # The list can lag behind uploads, so read the release itself.
+        return self.api(f"releases/{drafts[0]}") if drafts else None
 
     def tag_sha(self, tag: str) -> str | None:
         lines = run(
@@ -57,11 +70,8 @@ class GitHub:
         refs = dict(line.split()[::-1] for line in lines.splitlines())
         return refs.get(f"refs/tags/{tag}^{{}}", refs.get(f"refs/tags/{tag}"))
 
-    def ensure_tag(self, tag: str, sha: str, *, create: bool = False) -> None:
+    def ensure_tag(self, tag: str, sha: str) -> None:
         current = self.tag_sha(tag)
-        if current is None and create:
-            self.api("git/refs", fields={"ref": f"refs/tags/{tag}", "sha": sha})
-            current = self.tag_sha(tag)
         if current != sha:
             raise ValueError(f"tag {tag} changed or is missing: expected {sha}, found {current}")
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -207,12 +208,73 @@ def test_only_confirmed_not_found_can_create_a_release(monkeypatch, stderr, abse
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1, "", stderr)
     )
+    monkeypatch.setattr(github, "run", lambda *args: "[[]]")
     remote = github.GitHub("example/repo")
     if absent:
         assert remote.release(TAG) is None
     else:
         with pytest.raises(RuntimeError):
             remote.release(TAG)
+
+
+def github_with_releases(monkeypatch, releases):
+    """Answer like GitHub: a lookup by tag never returns a draft."""
+
+    def gh(args, **_options):
+        assert args[:2] == ["gh", "api"]
+        path = args[-1].removeprefix("repos/example/repo/releases")
+        if path == "?per_page=100":
+            return subprocess.CompletedProcess(args, 0, json.dumps([releases[:1], releases[1:]]))
+        for release in releases:
+            published = f"/tags/{release['tag_name']}" == path and not release["draft"]
+            if published or path == f"/{release['id']}":
+                return subprocess.CompletedProcess(args, 0, json.dumps(release), "")
+        return subprocess.CompletedProcess(args, 1, "", "gh: Not Found (HTTP 404)")
+
+    monkeypatch.setattr(subprocess, "run", gh)
+    monkeypatch.setattr(github, "run", lambda *args: gh(list(args)).stdout)
+    return github.GitHub("example/repo")
+
+
+def test_drafts_are_found_although_the_tag_lookup_hides_them(monkeypatch):
+    draft = {"id": 2, "tag_name": TAG, "draft": True, "assets": []}
+    other = {"id": 1, "tag_name": "v1.1.0", "draft": True, "assets": []}
+    assert github_with_releases(monkeypatch, [other, draft]).release(TAG) == draft
+    assert github_with_releases(monkeypatch, [other]).release(TAG) is None
+
+
+def test_published_release_wins_over_a_leftover_draft(monkeypatch):
+    draft = {"id": 1, "tag_name": TAG, "draft": True, "assets": []}
+    published = {"id": 2, "tag_name": TAG, "draft": False, "assets": []}
+    assert github_with_releases(monkeypatch, [draft, published]).release(TAG) == published
+
+
+def test_several_drafts_for_one_tag_are_rejected(monkeypatch):
+    drafts = [{"id": index, "tag_name": TAG, "draft": True, "assets": []} for index in (1, 2)]
+    with pytest.raises(ValueError, match="several draft"):
+        github_with_releases(monkeypatch, drafts).release(TAG)
+
+
+@pytest.mark.parametrize("lookups", [2, None])
+def test_new_draft_may_appear_late_but_must_appear(monkeypatch, files, lookups):
+    remote = FakeGitHub(exists=False)
+    calls = []
+
+    def late_release(tag):
+        calls.append(tag)
+        if lookups is None or len(calls) <= lookups:
+            return None
+        return FakeGitHub.release(remote, tag)
+
+    monkeypatch.setattr(remote, "release", late_release)
+    monkeypatch.setattr("time.sleep", lambda delay: None)
+    if lookups is None:
+        with pytest.raises(RuntimeError, match="did not appear"):
+            publish(remote, TAG, files, sha=SHA)
+        assert [command[0] for command in remote.commands] == ["create"]
+    else:
+        publish(remote, TAG, files, sha=SHA)
+        assert not remote.draft
 
 
 def test_linux_baseline_rejects_newer_native_library(monkeypatch, tmp_path):
