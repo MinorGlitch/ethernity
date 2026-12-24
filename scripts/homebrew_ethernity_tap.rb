@@ -21,10 +21,9 @@ class Ethernity < Formula
 
     wheels, sources = resources.partition { |resource| resource.url&.end_with?(".whl") }
     wheel_paths = wheels.map do |resource|
-      resource.fetch
-      wheel_path = buildpath/File.basename(resource.url)
-      cp resource.cached_download, wheel_path
-      wheel_path.to_s
+      # `fetch` takes a download lock, which Homebrew's macOS sandbox blocks during a build.
+      resource.stage(buildpath)
+      (buildpath/resource.downloader.basename).to_s
     end
     # A multiline requirements string installs all local wheels in one pip process.
     venv.pip_install wheel_paths.join("\n") unless wheel_paths.empty?
