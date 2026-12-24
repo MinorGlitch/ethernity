@@ -84,7 +84,8 @@ def ink_outside(path: Path, regions) -> tuple[int, int, int, int] | None:
         # Edge smoothing may color the next pixel.
         left, top, right, bottom = (round(value * 10) for value in edges(region))
         draw.rectangle((left - 1, top - 1, right + 1, bottom + 1), fill=0)
-    return ink.getbbox()
+    # Smoothing also leaves a trace of gray, invisible in print, one pixel further away.
+    return ink.point(lambda value: 255 if value >= 16 else 0).getbbox()
 
 
 def edges(rect) -> tuple[float, float, float, float]:
