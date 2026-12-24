@@ -465,9 +465,12 @@ jobs:
             --no-emit-project \
             --format requirements-txt \
             --output-file "${RUNNER_TEMP}/audit-requirements.txt"
+      # CVE-2026-137940 crashes Pillow's ImageMath, which is not used here. Remove the exception
+      # when Pillow 13.1.0 is released with the fix.
       - name: Audit locked dependencies
         run: |
           uv run pip-audit \
+            --ignore-vuln CVE-2026-137940 \
             --require-hashes \
             --disable-pip \
             --requirement "${RUNNER_TEMP}/audit-requirements.txt"
