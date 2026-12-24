@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 from pypdf import PdfReader
 
+from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.direct_pdf.artwork import Artwork
 from ethernity.render.direct_pdf.artwork_inventory import inventory_document
 from ethernity.render.direct_pdf.assets import packaged_direct_pdf_assets
@@ -17,6 +18,7 @@ from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy
 from ethernity.render.direct_pdf.text_runs import RunsBox, StyledRun
 from ethernity.render.direct_pdf.types import PdfRect, TextStyle
+from ethernity.render.errors import RenderValidationError
 from ethernity.render.template import LayoutElement, Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.rendering.external_design import (
@@ -218,6 +220,54 @@ def test_text_after_runs_starts_below_their_last_line(tmp_path):
     assert plans["below"].layout.rect.y_mm == pytest.approx(
         plans["note"].layout.used_rect.bottom_mm + 2
     )
+
+
+def test_empty_value_takes_no_part_in_shrinking(surface):
+    small, tiny, huge = (TextStyle("Helvetica", size) for size in (12, 6, 60))
+    rect = PdfRect(5, 6, 30, 10)
+
+    def plan(*runs):
+        settings = {"policy": TextFitPolicy.SHRINK, "max_lines": 1}
+        return RunsBox("a", runs, **settings).plan(surface, rect)
+
+    words = StyledRun("Somewhat too long", small)
+    alone = plan(words)
+    assert 6 < alone.layout.font_size_pt < 12
+    beside_empty = plan(StyledRun("", tiny), words, StyledRun("", huge))
+    assert beside_empty.placed_text == alone.placed_text
+
+
+def test_runs_off_the_page_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="component outside page bounds: p1-note"):
+        plan_elements(tmp_path, text(QUORUM, box=(180, 30, 40, 20)), QR)
+
+
+def test_layout_debug_output_lists_the_bounds_of_runs(tmp_path):
+    inputs, result = render_elements(tmp_path, text(QUORUM), QR)
+    debug = tmp_path / "layout.json"
+    render_frames_to_pdf(replace(inputs, layout_debug_json_path=debug))
+    component = json.loads(debug.read_text())["pages"][0]["components"][0]
+    used = result.layout_report.pages[0].components[0].used_rect
+    assert component["used_rect"]["right_mm"] == pytest.approx(used.right_mm)
+    assert component["rect"]["right_mm"] == pytest.approx(100)
+    assert (component["line_count"], component["font_size_pt"]) == (1, 10)
+
+
+@pytest.mark.parametrize(
+    "change", ({"font_size_pt": 33}, {"color": (0, 0, 0)}, {"text": "3"}, {"x_mm": 21})
+)
+def test_run_printed_differently_than_planned_is_refused(tmp_path, change):
+    inputs, result = render_elements(tmp_path, text(QUORUM), QR)
+    page = result.layout_report.pages[0]
+    component = page.components[0]
+    first, *others = component.text_lines
+    wrong = replace(component, text_lines=(replace(first, **change), *others))
+    pages = (replace(page, components=(wrong, *page.components[1:])),)
+    report = replace(result.layout_report, pages=pages)
+    with pytest.raises(RenderValidationError):
+        validate_rendered_pdf_document(
+            inputs=inputs, result=replace(result, layout_report=report), document_label="external"
+        )
 
 
 def test_runs_over_a_code_are_refused(tmp_path):
