@@ -214,12 +214,12 @@ def test_turned_text_off_the_page_is_refused(tmp_path):
 
 def test_turned_text_over_a_code_or_other_text_is_refused(tmp_path):
     note = {"key": "note", "kind": "text", "box": [82, 64, 40, 8], "text": "note", "style": "body"}
-    for others in ((QR, label(30, box=(70, 200, 60, 12))), (label(30), note), (note, label(30))):
+    for others in ((label(30, box=(70, 200, 60, 12)),), (label(30), note), (note, label(30))):
         with pytest.raises(ValueError, match=r"beside.*rectangles overlap"):
-            plan_elements(tmp_path, *others)
+            plan_elements(tmp_path, QR, *others)
     other = label(-37, box=(80, 66, 60, 12)) | {"key": "other"}
     with pytest.raises(ValueError, match="p1-spine beside p1-other"):
-        plan_elements(tmp_path, label(30), other)
+        plan_elements(tmp_path, label(30), other, QR)
 
 
 def test_free_corner_beside_tilted_text_can_be_used(tmp_path):

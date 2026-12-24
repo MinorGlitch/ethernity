@@ -3,6 +3,7 @@ import json
 import pytest
 
 from ethernity.page_sizes import PaperSize, resolve_paper_size
+from ethernity.render.backend_dispatch import plan_qr_pages
 from ethernity.render.design_style import load_design_style, load_page_template
 from ethernity.render.template import Template
 
@@ -30,7 +31,7 @@ def _template():
 
 def test_builtin_styles_expose_template_settings_and_live_capabilities():
     archive = load_design_style("archive")
-    assert archive.template.document("main").first.qr_capacity == 12
+    assert plan_qr_pages("archive", resolve_paper_size("A4"), "main").first.capacity == 12
     assert not archive.capabilities.recovery_first_page_single_section
     assert not archive.capabilities.recovery_kit_index_document
     forge = load_design_style("forge")
@@ -190,10 +191,11 @@ def test_compact_layout_uses_geometry_and_reuses_design_styles(name):
     compact = load_page_template(name, resolve_paper_size("A5"))
     assert compact is load_page_template(name, PaperSize("CUSTOM", "Custom", 148, 210))
     assert compact.reference_size == (148, 210)
-    assert (
-        compact.document("main").first.qr_capacity
-        < style.template.document("main").first.qr_capacity
-    )
+    codes = [
+        plan_qr_pages(name, resolve_paper_size(paper), "main").first.capacity
+        for paper in ("A5", "A4")
+    ]
+    assert codes[0] < codes[1]
     assert compact.styles["compact-title"].family == style.template.styles["document-title"].family
     assert compact.styles["compact-title"].color == style.template.styles["document-title"].color
     assert compact.document("shard") is compact.document("signing_key_shard")

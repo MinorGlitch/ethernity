@@ -48,32 +48,26 @@
         "first": {
           "elements": [
             {"key": "header", "kind": "group", "box": [0, 0, 0, 0], "ref": "main-introduction"},
-            {"key": "codes", "kind": "group", "box": [0, 43, 0, 0], "ref": "qr-grid"},
+            {"key": "body", "kind": "stack", "box": [14, 43, 182, 234], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "qr", "kind": "group", "ref": "qr-card"},
+                "largest": [58.4, 57], "smallest": [58, 53.5], "gap": [3.4, 2]
+              }}}
+            ]}},
             {"key": "footer", "kind": "group", "box": [0, 0, 0, 0], "ref": "footer"}
-          ],
-          "qr_capacity": 12,
-          "grid": {
-            "box": [14, 43, 182, 234],
-            "columns": 3,
-            "rows": 4,
-            "card_size": [58.4, 57],
-            "gap": [3.4, 2]
-          }
+          ]
         },
         "continuation": {
           "elements": [
             {"key": "header", "kind": "group", "box": [0, 0, 0, 0], "ref": "continuation-header"},
-            {"key": "codes", "kind": "group", "box": [0, 38, 0, 0], "ref": "qr-grid"},
+            {"key": "body", "kind": "stack", "box": [14, 38, 182, 234], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "qr", "kind": "group", "ref": "qr-card"},
+                "largest": [58.4, 57], "smallest": [58, 53.5], "gap": [3.4, 2]
+              }}}
+            ]}},
             {"key": "footer", "kind": "group", "box": [0, 0, 0, 0], "ref": "footer"}
-          ],
-          "qr_capacity": 12,
-          "grid": {
-            "box": [14, 38, 182, 234],
-            "columns": 3,
-            "rows": 4,
-            "card_size": [58.4, 57],
-            "gap": [3.4, 2]
-          }
+          ]
         }
       },
       "kit": {
@@ -81,16 +75,13 @@
           "elements": [
             {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "kit-shell"},
             {"key": "divider", "kind": "rule", "box": [14, 24.5, 182, 0.35], "fill": "#0f172a"},
-            {"key": "codes", "kind": "group", "box": [0, 28.5, 0, 0], "ref": "qr-grid"}
-          ],
-          "qr_capacity": 12,
-          "grid": {
-            "box": [14, 28.5, 182, 234],
-            "columns": 3,
-            "rows": 4,
-            "card_size": [58.4, 57],
-            "gap": [3.4, 2]
-          }
+            {"key": "body", "kind": "stack", "box": [14, 28.5, 182, 234], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "qr", "kind": "group", "ref": "qr-card"},
+                "largest": [58.4, 57], "smallest": [58, 53.5], "gap": [3.4, 2]
+              }}}
+            ]}}
+          ]
         },
         "trailing": [
           {
@@ -188,8 +179,7 @@
               ]}}
             ]}},
             {"key": "footer", "kind": "group", "box": [0, 0, 0, 0], "ref": "footer"}
-          ],
-          "qr_capacity": 1
+          ]
         },
         "sheet": {
           "profiles": [
@@ -208,20 +198,6 @@
       ],
       "kit-heading": [
         {"key": "title", "kind": "text", "height": 7.5, "text": "{copy_title_upper}", "style": "document-title", "font_size": 13, "fit": "shrink", "min_size": 10}
-      ],
-      "qr-grid": [
-        {"key": "qr-0", "kind": "group", "box": [14.0, 0, 0, 0], "ref": "qr-card", "qr_slot": 0},
-        {"key": "qr-1", "kind": "group", "box": [75.8, 0, 0, 0], "ref": "qr-card", "qr_slot": 1},
-        {"key": "qr-2", "kind": "group", "box": [137.6, 0, 0, 0], "ref": "qr-card", "qr_slot": 2},
-        {"key": "qr-3", "kind": "group", "box": [14.0, 59, 0, 0], "ref": "qr-card", "qr_slot": 3},
-        {"key": "qr-4", "kind": "group", "box": [75.8, 59, 0, 0], "ref": "qr-card", "qr_slot": 4},
-        {"key": "qr-5", "kind": "group", "box": [137.6, 59, 0, 0], "ref": "qr-card", "qr_slot": 5},
-        {"key": "qr-6", "kind": "group", "box": [14.0, 118, 0, 0], "ref": "qr-card", "qr_slot": 6},
-        {"key": "qr-7", "kind": "group", "box": [75.8, 118, 0, 0], "ref": "qr-card", "qr_slot": 7},
-        {"key": "qr-8", "kind": "group", "box": [137.6, 118, 0, 0], "ref": "qr-card", "qr_slot": 8},
-        {"key": "qr-9", "kind": "group", "box": [14.0, 177, 0, 0], "ref": "qr-card", "qr_slot": 9},
-        {"key": "qr-10", "kind": "group", "box": [75.8, 177, 0, 0], "ref": "qr-card", "qr_slot": 10},
-        {"key": "qr-11", "kind": "group", "box": [137.6, 177, 0, 0], "ref": "qr-card", "qr_slot": 11}
       ],
       "qr-card": [
         {"key": "qr-card", "kind": "panel", "box": [0, 0, 58.4, 57], "stroke": "#d1d5db", "fill": "#ffffff", "line_width": 0.25},
@@ -490,12 +466,6 @@
         {"key": "card", "kind": "group", "box": [10, 28, 0, 0], "ref": "compact-instruction-card"},
         {"key": "divider", "kind": "rule", "box": [10, 42, 128, 0.35], "fill": "#0f172a"}
       ],
-      "compact-qr-grid": [
-        {"key": "card-0", "kind": "group", "box": [10, 0, 0, 0], "ref": "compact-card", "qr_slot": 0},
-        {"key": "card-1", "kind": "group", "box": [76, 0, 0, 0], "ref": "compact-card", "qr_slot": 1},
-        {"key": "card-2", "kind": "group", "box": [10, 69, 0, 0], "ref": "compact-card", "qr_slot": 2},
-        {"key": "card-3", "kind": "group", "box": [76, 69, 0, 0], "ref": "compact-card", "qr_slot": 3}
-      ],
       "compact-sheet-heading": [
         {"key": "instructions", "kind": "text", "box": [10, 38, 70, 30], "text": "{instructions_text}", "style": "compact-small", "fit": "wrap", "scale_height": true}
       ],
@@ -539,31 +509,25 @@
           "elements": [
             {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-shell"},
             {"key": "instructions", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-main-instructions"},
-            {"key": "codes", "kind": "group", "box": [0, 43, 0, 0], "ref": "compact-qr-grid"}
-          ],
-          "qr_capacity": 4,
-          "grid": {
-            "box": [10, 43, 128, 134],
-            "columns": 2,
-            "rows": 2,
-            "card_size": [62, 65],
-            "gap": [4, 4]
-          }
+            {"key": "body", "kind": "stack", "box": [10, 43, 128, 134], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "card", "kind": "group", "ref": "compact-card"},
+                "largest": [62, 65], "smallest": [61.5, 64.5], "gap": [4, 4]
+              }}}
+            ]}}
+          ]
         },
         "continuation": {
           "elements": [
             {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-shell"},
             {"key": "divider", "kind": "rule", "box": [10, 28, 128, 0.35], "fill": "#0f172a"},
-            {"key": "codes", "kind": "group", "box": [0, 32, 0, 0], "ref": "compact-qr-grid"}
-          ],
-          "qr_capacity": 4,
-          "grid": {
-            "box": [10, 32, 128, 134],
-            "columns": 2,
-            "rows": 2,
-            "card_size": [62, 65],
-            "gap": [4, 4]
-          }
+            {"key": "body", "kind": "stack", "box": [10, 32, 128, 134], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "card", "kind": "group", "ref": "compact-card"},
+                "largest": [62, 65], "smallest": [61.5, 64.5], "gap": [4, 4]
+              }}}
+            ]}}
+          ]
         }
       },
       "kit": {
@@ -571,16 +535,13 @@
           "elements": [
             {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "kit-shell"},
             {"key": "divider", "kind": "rule", "box": [10, 20.5, 128, 0.35], "fill": "#0f172a"},
-            {"key": "codes", "kind": "group", "box": [0, 24.5, 0, 0], "ref": "compact-qr-grid"}
-          ],
-          "qr_capacity": 4,
-          "grid": {
-            "box": [10, 24.5, 128, 134],
-            "columns": 2,
-            "rows": 2,
-            "card_size": [62, 65],
-            "gap": [4, 4]
-          }
+            {"key": "body", "kind": "stack", "box": [10, 24.5, 128, 134], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "card", "kind": "group", "ref": "compact-card"},
+                "largest": [62, 65], "smallest": [61.5, 64.5], "gap": [4, 4]
+              }}}
+            ]}}
+          ]
         },
         "trailing": [
           {
@@ -606,8 +567,7 @@
                 }}}
               ]}}
             ]}}
-          ],
-          "qr_capacity": 1
+          ]
         },
         "sheet": {
           "safety": 0.3,

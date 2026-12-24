@@ -90,53 +90,40 @@
           "elements": [
             {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "main-introduction"},
             {"key": "qr-0", "kind": "group", "box": [92.5, 69.5, 0, 0], "ref": "qr-card", "qr_slot": 0},
-            {"key": "qr-1", "kind": "group", "box": [15, 207, 0, 0], "ref": "secondary-qr-card", "qr_slot": 1},
-            {"key": "qr-2", "kind": "group", "box": [76.1, 207, 0, 0], "ref": "secondary-qr-card", "qr_slot": 2},
-            {"key": "qr-3", "kind": "group", "box": [137.2, 207, 0, 0], "ref": "secondary-qr-card", "qr_slot": 3},
+            {"key": "body", "kind": "stack", "box": [15, 207, 180, 65], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "qr", "kind": "group", "ref": "secondary-qr-card"},
+                "largest": [57.7, 65], "smallest": [57.5, 61], "gap": [3.4, 3.4]
+              }}}
+            ]}},
             {"key": "artwork-5", "kind": "group", "box": [0, 0, 0, 0], "ref": "footer"}
-          ],
-          "qr_capacity": 4
+          ]
         },
         "continuation": {
           "elements": [
             {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "continuation-header"},
-            {"key": "qr-0", "kind": "group", "box": [15, 56, 0, 0], "ref": "continuation-qr-card", "qr_slot": 0},
-            {"key": "qr-1", "kind": "group", "box": [76.1, 56, 0, 0], "ref": "continuation-qr-card", "qr_slot": 1},
-            {"key": "qr-2", "kind": "group", "box": [137.2, 56, 0, 0], "ref": "continuation-qr-card", "qr_slot": 2},
-            {"key": "qr-3", "kind": "group", "box": [15, 124.4, 0, 0], "ref": "continuation-qr-card", "qr_slot": 3},
-            {"key": "qr-4", "kind": "group", "box": [76.1, 124.4, 0, 0], "ref": "continuation-qr-card", "qr_slot": 4},
-            {"key": "qr-5", "kind": "group", "box": [137.2, 124.4, 0, 0], "ref": "continuation-qr-card", "qr_slot": 5},
-            {"key": "qr-6", "kind": "group", "box": [15, 192.8, 0, 0], "ref": "continuation-qr-card", "qr_slot": 6},
-            {"key": "qr-7", "kind": "group", "box": [76.1, 192.8, 0, 0], "ref": "continuation-qr-card", "qr_slot": 7},
-            {"key": "qr-8", "kind": "group", "box": [137.2, 192.8, 0, 0], "ref": "continuation-qr-card", "qr_slot": 8},
+            {"key": "body", "kind": "stack", "box": [15, 56, 180, 201.8], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "qr", "kind": "group", "ref": "continuation-qr-card"},
+                "largest": [57.7, 65], "smallest": [57.5, 61], "gap": [3.4, 3.4]
+              }}}
+            ]}},
             {"key": "artwork-10", "kind": "group", "box": [0, 0, 0, 0], "ref": "footer"}
-          ],
-          "qr_capacity": 9
+          ]
         }
       },
       "kit": {
         "first": {
           "elements": [
             {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "kit-introduction"},
-            {"key": "qr-0", "kind": "group", "box": [15, 52.6, 0, 0], "ref": "kit-qr-card", "qr_slot": 0},
-            {"key": "qr-1", "kind": "group", "box": [75.7333333333, 52.6, 0, 0], "ref": "kit-qr-card", "qr_slot": 1},
-            {"key": "qr-2", "kind": "group", "box": [136.4666666667, 52.6, 0, 0], "ref": "kit-qr-card", "qr_slot": 2},
-            {"key": "qr-3", "kind": "group", "box": [15, 118.4, 0, 0], "ref": "kit-qr-card", "qr_slot": 3},
-            {"key": "qr-4", "kind": "group", "box": [75.7333333333, 118.4, 0, 0], "ref": "kit-qr-card", "qr_slot": 4},
-            {"key": "qr-5", "kind": "group", "box": [136.4666666667, 118.4, 0, 0], "ref": "kit-qr-card", "qr_slot": 5},
-            {"key": "qr-6", "kind": "group", "box": [15, 184.2, 0, 0], "ref": "kit-qr-card", "qr_slot": 6},
-            {"key": "qr-7", "kind": "group", "box": [75.7333333333, 184.2, 0, 0], "ref": "kit-qr-card", "qr_slot": 7},
-            {"key": "qr-8", "kind": "group", "box": [136.4666666667, 184.2, 0, 0], "ref": "kit-qr-card", "qr_slot": 8},
+            {"key": "body", "kind": "stack", "box": [15, 52.6, 180, 195.2], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "qr", "kind": "group", "ref": "kit-qr-card"},
+                "largest": [58.5333333333, 63.6], "smallest": [58.5, 59.5], "gap": [2.2, 2.2]
+              }}}
+            ]}},
             {"key": "artwork-10", "kind": "group", "box": [0, 0, 0, 0], "ref": "footer"}
-          ],
-          "qr_capacity": 9,
-          "grid": {
-            "box": [15, 52.6, 180, 195.2],
-            "columns": 3,
-            "rows": 3,
-            "card_size": [58.5333333333, 63.6],
-            "gap": [2.2, 2.2]
-          }
+          ]
         },
         "trailing": [
           {
@@ -228,8 +215,7 @@
                 "row": {"key": "fallback-line-1", "kind": "text", "height": 2.5, "text": "{payload}", "style": "sheet-fallback-body", "max_lines": 1, "line_height": 1}
               }}}
             ]}}
-          ],
-          "qr_capacity": 1
+          ]
         },
         "sheet": {
           "balanced_columns": true,
@@ -253,8 +239,7 @@
                 "row": {"key": "fallback-line-1", "kind": "text", "height": 2.5, "text": "{payload}", "style": "sheet-fallback-body", "max_lines": 1, "line_height": 1}
               }}}
             ]}}
-          ],
-          "qr_capacity": 1
+          ]
         },
         "sheet": {
           "balanced_columns": true,
@@ -713,29 +698,26 @@
             {"key": "note", "kind": "text", "box": [10, 55, 49, 26], "text": "{instruction_0}", "style": "compact-body", "fit": "wrap", "scale_height": true},
             {"key": "scan", "kind": "text", "box": [10, 86, 49, 33], "text": "Scan every segment. Use the matching recovery documents.", "style": "compact-body", "fit": "wrap", "scale_height": true},
             {"key": "hero", "kind": "group", "box": [70, 45, 0, 0], "ref": "compact-primary-card", "qr_slot": 0},
-            {"key": "second", "kind": "group", "box": [10, 130, 0, 0], "ref": "compact-card", "qr_slot": 1},
-            {"key": "third", "kind": "group", "box": [78, 130, 0, 0], "ref": "compact-card", "qr_slot": 2}
-          ],
-          "qr_capacity": 3
+            {"key": "body", "kind": "stack", "box": [10, 130, 128, 65], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "card", "kind": "group", "ref": "compact-card"},
+                "largest": [60, 65], "smallest": [59.5, 64.5], "gap": [8, 4]
+              }}}
+            ]}}
+          ]
         },
         "continuation": {
           "elements": [
             {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-shell"},
             {"key": "note", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-main-note"},
-            {"key": "card-0", "kind": "group", "box": [10, 61, 0, 0], "ref": "compact-card", "qr_slot": 0},
-            {"key": "card-1", "kind": "group", "box": [78, 61, 0, 0], "ref": "compact-card", "qr_slot": 1},
-            {"key": "card-2", "kind": "group", "box": [10, 130, 0, 0], "ref": "compact-card", "qr_slot": 2},
-            {"key": "card-3", "kind": "group", "box": [78, 130, 0, 0], "ref": "compact-card", "qr_slot": 3}
-          ],
-          "qr_capacity": 4,
-          "grid": {
-            "box": [10, 61, 128, 134],
-            "columns": 2,
-            "rows": 2,
-            "card_size": [60, 65],
-            "gap": [8, 4],
-            "horizontal": "center"
-          }
+            {"key": "body", "kind": "stack", "box": [10, 61, 128, 134], "stack": {"scale": "page", "children": [
+              {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+                "card": {"key": "card", "kind": "group", "ref": "compact-card"},
+                "largest": [60, 65], "smallest": [59.5, 64.5], "gap": [8, 4],
+                "horizontal": "center"
+              }}}
+            ]}}
+          ]
         }
       }
     }

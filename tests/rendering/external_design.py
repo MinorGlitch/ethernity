@@ -44,7 +44,7 @@ def write_design(root: Path, elements: list[dict], components: dict | None = Non
     template = {
         "styles": STYLES,
         "components": components or {},
-        "documents": {"main": {"first": {"qr_capacity": 1, "elements": elements}}},
+        "documents": {"main": {"first": {"elements": elements}}},
     }
     (directory / "design.json").write_text(json.dumps(definition))
     (directory / "style.json").write_text(json.dumps({"name": "external", "template": template}))

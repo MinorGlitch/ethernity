@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from itertools import combinations
 
-from ethernity.qr.codec import QrConfig
 from ethernity.render.checks import build_rendered_document_summary
 from ethernity.render.design_style import load_page_template
+from ethernity.render.designs import load_design_definition
 from ethernity.render.direct_pdf import document_inputs
-from ethernity.render.direct_pdf.artwork import Artwork, document_values
+from ethernity.render.direct_pdf.artwork import Artwork
+from ethernity.render.direct_pdf.artwork_codes import page_name, qr_document
 from ethernity.render.direct_pdf.artwork_inventory import inventory_document
 from ethernity.render.direct_pdf.artwork_recovery import recovery_document
 from ethernity.render.direct_pdf.artwork_sheet import sheet_document
@@ -51,7 +52,9 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
     payloads: tuple[bytes | str, ...] = ()
     if kind in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
         payloads = document_inputs.resolved_qr_payloads(inputs)
-        pages = _qr_document(painter, inputs, context, payloads)
+        design = load_design_definition(inputs.design_name).name
+        where = page_name(design, kind, geometry.paper)
+        pages = qr_document(painter, inputs, context, payloads, where=where)
     elif kind == DOC_TYPE_RECOVERY:
         pages, fallback = recovery_document(painter, inputs, context)
     elif kind in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
@@ -95,34 +98,6 @@ def _validate_inputs(kind: str, inputs: RenderInputs) -> None:
         document_inputs.validate_kit_index_inputs(inputs)
     else:
         raise ValueError(f"unsupported document type: {kind}")
-
-
-def _qr_document(
-    painter: Artwork,
-    inputs: RenderInputs,
-    context: document_inputs.DocumentRenderContext,
-    payloads: tuple[bytes | str, ...],
-) -> list[list[PaintPlan]]:
-    definition = painter.definition
-    document = definition.document(inputs.doc_type)
-    if min(document.first.qr_capacity, document.page(2).qr_capacity) < 1:
-        raise ValueError("QR artwork must contain at least one slot on every page")
-    items = document_inputs.qr_payload_items(payloads, config=inputs.qr_config or QrConfig())
-    batches = []
-    cursor = 0
-    while cursor < len(items):
-        page = document.page(len(batches) + 1)
-        batches.append((page, items[cursor : cursor + page.qr_capacity]))
-        cursor += page.qr_capacity
-    values = document_values(context)
-    batches.extend((page, ()) for page in document.trailing)
-    values.update(page_count=len(batches), segment_count=len(items))
-    return [
-        painter.paint_plans(
-            page, {**values, "page_number": number}, prefix=f"p{number}", items=batch
-        )
-        for number, (page, batch) in enumerate(batches, 1)
-    ]
 
 
 def _content_constraints(plans: list[PaintPlan]) -> tuple[SeparationConstraint, ...]:

@@ -152,7 +152,6 @@
     "documents": {
       "main": {
         "first": {
-          "qr_capacity": 1,
           "elements": [
             {"key": "margin", "kind": "group", "ref": "margin", "box": [0, 0, 0, 0]},
             {"key": "introduction", "kind": "group", "ref": "introduction", "box": [0, 0, 0, 0]},
@@ -183,7 +182,6 @@
       },
       "shard": {
         "first": {
-          "qr_capacity": 1,
           "elements": [
             {"key": "margin", "kind": "group", "ref": "margin", "box": [0, 0, 0, 0]},
             {"key": "introduction", "kind": "group", "ref": "introduction", "box": [0, 0, 0, 0]},

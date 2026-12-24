@@ -8,7 +8,7 @@ Children in layers lie over each other instead, each in its own place in the sta
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Generic, Literal, Protocol, TypeVar
 
@@ -272,6 +272,16 @@ class Stack:
             if isinstance(child, Stack) and child.holds(key):
                 return child.room(key, self._room_of(index, size))
         return None
+
+    def leaves(self, rect: PdfRect) -> Iterator[tuple[Node, PdfRect]]:
+        """Yield each node inside the stack that is not a stack, with the rectangle it gets."""
+        _, boxes = self._arranged(rect.width_mm, rect.height_mm)
+        for child, (x, y, width, height) in zip(self.children, boxes, strict=True):
+            place = PdfRect(rect.x_mm + x, rect.y_mm + y, width, height)
+            if isinstance(child, Stack):
+                yield from child.leaves(place)
+            else:
+                yield child, place
 
     def holds(self, key: str) -> bool:
         return any(

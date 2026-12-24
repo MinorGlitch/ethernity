@@ -113,6 +113,46 @@ class TextRun(TemplateModel):
     style: str | None = None
 
 
+class GridLayout(TemplateModel):
+    """Cards for the QR codes of a page: as many as the room of their stack holds.
+
+    ``card`` is the element made for each code. ``largest`` is the size the card is drawn for:
+    it is one of the lengths of its stack, as ``gap``, ``padding`` and ``grid_step`` are.
+    ``smallest`` is the least size a card is printed at, in printed millimetres whatever the
+    scale of the stack. A card between the two has its drawing made smaller with it.
+    """
+
+    card: LayoutElement
+    largest: tuple[Positive, Positive]
+    smallest: tuple[Positive, Positive]
+    gap: tuple[NonNegative, NonNegative] = (0, 0)
+    horizontal: Literal["start", "center", "space_between"] = "start"
+    vertical: Literal["start", "center", "space_between"] = "start"
+    reserve_rows: bool = False
+    background: Color | None = None
+    border: Color | None = None
+    rule: Color | None = None
+    border_width: float = 0.45
+    grid_step: Positive = 22
+    padding: float = 2
+
+    @model_validator(mode="after")
+    def validate_card(self) -> Self:
+        card = self.card
+        if card.kind not in ("group", "stack"):
+            raise ValueError("the card of a grid is a group or a stack")
+        problem = _stack_child_problem(card, "layers")
+        if problem:
+            raise ValueError(f"card {card.key!r}: {problem}")
+        if card.qr_slot is not None:
+            raise ValueError("the card of a grid shows the code the grid gives it: no qr_slot")
+        if card.box != (0, 0, 0, 0) or card.width is not None or card.height is not None:
+            raise ValueError("the card of a grid is as large as the grid makes it")
+        if any(least > most for least, most in zip(self.smallest, self.largest, strict=True)):
+            raise ValueError("the smallest card of a grid is larger than its largest")
+        return self
+
+
 class StackLayout(TemplateModel):
     """Children placed after each is measured: one after another, or over each other in layers.
 
@@ -121,6 +161,7 @@ class StackLayout(TemplateModel):
 
     A stack has either children or ``rows``: templates by role for rows that the document
     supplies, such as the lines of a fallback text. ``column_gap`` lies between their columns.
+    Or it has a ``grid``: cards for the QR codes of the page, as many as its room holds.
     """
 
     direction: Literal["down", "across", "layers"] = "down"
@@ -133,24 +174,41 @@ class StackLayout(TemplateModel):
     children: tuple[LayoutElement, ...] = ()
     rows: dict[str, LayoutElement] = Field(default_factory=dict)
     column_gap: NonNegative = 0
+    grid: GridLayout | None = None
 
     @model_validator(mode="after")
     def validate_children(self) -> Self:
-        if bool(self.children) == bool(self.rows):
-            raise ValueError("a stack has either children or rows")
+        if sum((bool(self.children), bool(self.rows), self.grid is not None)) != 1:
+            raise ValueError("a stack has either children, rows or a grid")
         if self.rows and self.direction != "down":
             raise ValueError("rows run down the page")
+        if self.grid is not None:
+            self._validate_grid_settings()
         for child in (*self.children, *self.rows.values()):
             problem = _stack_child_problem(child, self.direction)
             if problem:
                 raise ValueError(f"child {child.key!r}: {problem}")
         return self
 
+    def _validate_grid_settings(self) -> None:
+        """Refuse settings that place children: a grid places its cards by its own."""
+        defaults = type(self).model_fields
+        for name in ("direction", "gap", "align", "justify", "column_gap"):
+            if getattr(self, name) != defaults[name].default:
+                raise ValueError(f"a stack with a grid has no {name}: the grid places its cards")
+
     @property
     def holds_rows(self) -> bool:
         """Whether the document supplies rows to this stack or to a stack inside it."""
         return bool(self.rows) or any(
             child.stack is not None and child.stack.holds_rows for child in self.children
+        )
+
+    @property
+    def holds_grid(self) -> bool:
+        """Whether this stack, or a stack inside it, has the grid of the page."""
+        return self.grid is not None or any(
+            child.stack is not None and child.stack.holds_grid for child in self.children
         )
 
 
@@ -372,15 +430,31 @@ def _stack_child_problem(child: LayoutElement, direction: str) -> str | None:
         return "only a child with a box repeats"
     if child.qr_slot is not None and child.kind not in ("group", "image"):
         return "only a group or an image shows a QR code"
-    if child.stack and child.stack.anchor != "top":
-        return "only a stack with a box of its own is anchored"
-    if child.kind in ("text", "stack", "group"):
+    if child.stack:
+        return _stack_in_stack_problem(child, direction)
+    if child.kind in ("text", "group"):
         return "runs need a width in a stack" if child.runs and child.width == "content" else None
     if "content" in (child.width, child.height):
         return f"a {child.kind} has no content to measure: give it a length or let it fill"
     if direction != "layers" and (child.height if direction == "down" else child.width) is None:
         return f"a {child.kind} needs a length along its stack"
     return None
+
+
+def _stack_in_stack_problem(child: LayoutElement, direction: str) -> str | None:
+    """Say why a stack cannot be a child of a stack that runs in a direction."""
+    assert child.stack is not None
+    if child.stack.anchor != "top":
+        return "only a stack with a box of its own is anchored"
+    if child.stack.grid and not _has_room_along(child, direction):
+        return "a grid has no content to measure: give it a length or let it fill"
+    return None
+
+
+def _has_room_along(child: LayoutElement, direction: str) -> bool:
+    """Whether a child without content is given a length along its stack, or fills it."""
+    along = {"down": child.height, "across": child.width}.get(direction, "fill")
+    return along is not None and along != "content"
 
 
 def _has_no_place(element: LayoutElement) -> bool:
@@ -396,6 +470,12 @@ def _placed_by_box(elements: tuple[LayoutElement, ...]) -> tuple[LayoutElement, 
             raise ValueError(f"element {element.key!r}: an element outside a stack needs a box")
         if element.stack and element.stack.holds_rows and (element.after or element.repeat > 1):
             raise ValueError(f"element {element.key!r}: a stack with rows takes no after or repeat")
+        if element.stack and element.stack.holds_grid:
+            if element.after or element.repeat > 1 or not element.box[3]:
+                raise ValueError(
+                    f"element {element.key!r}: a stack with a grid has a box with a height,"
+                    " and takes no after or repeat"
+                )
         for name in _CHILD_SETTINGS:
             if getattr(element, name) != defaults[name].default:
                 raise ValueError(f"element {element.key!r}: only a child of a stack has {name}")
@@ -405,27 +485,8 @@ def _placed_by_box(elements: tuple[LayoutElement, ...]) -> tuple[LayoutElement, 
 Elements = Annotated[tuple[LayoutElement, ...], AfterValidator(_placed_by_box)]
 
 
-class GridArtwork(TemplateModel):
-    box: Rectangle
-    columns: int = Field(ge=1)
-    rows: int = Field(ge=1)
-    card_size: tuple[Positive, Positive]
-    gap: tuple[NonNegative, NonNegative]
-    horizontal: Literal["start", "center", "space_between"] = "start"
-    vertical: Literal["start", "center", "space_between"] = "start"
-    reserve_rows: bool = False
-    background: Color | None = None
-    border: Color | None = None
-    rule: Color | None = None
-    border_width: float = 0.45
-    grid_step: Positive = 22
-    padding: float = 2
-
-
 class PageArtwork(TemplateModel):
     elements: Elements
-    qr_capacity: int = Field(default=0, ge=0)
-    grid: GridArtwork | None = None
 
 
 class DocumentArtwork(TemplateModel):
@@ -499,6 +560,8 @@ class Template(TemplateModel):
                 self._check_uses(component, in_stack=in_stack)
             if element.stack is not None:
                 held = (*element.stack.children, *element.stack.rows.values())
+                if element.stack.grid is not None:
+                    held = (*held, element.stack.grid.card)
                 self._check_uses(held, in_stack=True)
 
     def _check_component_cycle(self, name: str, ancestors: tuple[str, ...]) -> None:

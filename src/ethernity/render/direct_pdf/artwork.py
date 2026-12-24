@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import overload
@@ -12,14 +12,14 @@ from typing import overload
 from ethernity.render.direct_pdf import components, document_inputs, flow
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.placed_text import ArcText, turned_text
-from ethernity.render.direct_pdf.responsive_layout import ResolvedGrid
+from ethernity.render.direct_pdf.responsive_layout import GridPolicy, ResolvedGrid, resolve_grid
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitError, TextFitPolicy, fit_text_to_width
 from ethernity.render.direct_pdf.text_runs import RunsBox, StyledRun
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.doc_types import DOC_TYPE_KIT
 from ethernity.render.geometry import BoxFit
-from ethernity.render.template import GridArtwork, LayoutElement, PageArtwork, Template
+from ethernity.render.template import GridLayout, LayoutElement, PageArtwork, Template
 from ethernity.render.types import RenderTextMetadata
 
 
@@ -110,6 +110,10 @@ class _Filling:
     rows: Sequence[flow.Node] = ()
     text_size: float | None = None
     placed: list[_PlacedElement] | None = None
+    # The codes of the page that its grid shows: those no element shows by its slot.
+    cards: Sequence[document_inputs.QrPayloadItem] = ()
+    # When the room of the grid is asked for, it is put here and no card is made.
+    rooms: list[_GridRoom] | None = None
 
 
 @dataclass(frozen=True)
@@ -138,19 +142,98 @@ class TextRoom:
 
 
 @dataclass(frozen=True)
-class _Hatch:
-    """Slanted lines over the rectangle the stack gives them."""
+class _Drawn:
+    """Something without content that is drawn over the rectangle the stack gives it."""
 
     key: str
     sizing: flow.Sizing
-    lines: Callable[[PdfRect], list[PaintPlan]]
+    plans: Callable[[PdfRect], list[PaintPlan]]
 
     def measure(self, width_mm: float | None) -> flow.Size:
         _ = width_mm
         return flow.Size(0, 0)
 
     def place(self, rect: PdfRect) -> list[PaintPlan]:
-        return self.lines(rect)
+        return self.plans(rect)
+
+
+@dataclass(frozen=True)
+class _Code(flow.Leaf):
+    """The image of a QR code; ``square`` is where the code is printed in its rectangle."""
+
+    square: Callable[[PdfRect], PdfRect]
+
+
+@dataclass(frozen=True)
+class _GridRoom:
+    """The room a page gives its grid, and the scale of the lengths of the grid."""
+
+    layout: GridLayout
+    factors: tuple[float, float]
+    rect: PdfRect
+
+    def resolved(self) -> ResolvedGrid:
+        """Return the grid with the most cards that the room holds.
+
+        A page that makes the largest card smaller than the smallest prints the smallest.
+        """
+        across, down = self.factors
+        grid = self.layout
+        return resolve_grid(
+            self.rect,
+            GridPolicy(
+                max(grid.largest[0] * across, grid.smallest[0]),
+                max(grid.largest[1] * down, grid.smallest[1]),
+                *grid.smallest,
+                grid.gap[0] * across,
+                grid.gap[1] * down,
+                grid.horizontal,
+                grid.vertical,
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class CodesPlace:
+    """Where the QR codes of a page stand: in the slots of its elements, then in its grid.
+
+    ``slots`` has the square of the code of each slot, or nothing for a code that is placed
+    only when its page is printed. ``code`` is the square of a code in its card, from the
+    corner of the card.
+    """
+
+    slots: tuple[PdfRect | None, ...] = ()
+    grid: ResolvedGrid | None = None
+    reserve_rows: bool = False
+    code: PdfRect | None = None
+
+    @property
+    def capacity(self) -> int:
+        """How many codes the page shows at most."""
+        return len(self.slots) + (self.grid.capacity if self.grid else 0)
+
+    def cards(self, count: int) -> tuple[PdfRect, ...]:
+        """Return the cards of the grid on a page that shows ``count`` codes."""
+        if self.grid is None:
+            return ()
+        in_grid = max(0, count - len(self.slots))
+        return self.grid.item_rects(in_grid, reserve_all_rows=self.reserve_rows)
+
+    def codes(self, count: int) -> tuple[PdfRect, ...]:
+        """Return the square of each code on a page that shows ``count`` codes.
+
+        A code whose square is known only when its page is printed is left out.
+        """
+        if count > self.capacity:
+            raise ValueError(f"a page for {self.capacity} QR codes cannot show {count}")
+        squares = [slot for slot in self.slots[:count] if slot is not None]
+        if self.code is not None:
+            code = self.code
+            squares.extend(
+                PdfRect(card.x_mm + code.x_mm, card.y_mm + code.y_mm, code.width_mm, code.height_mm)
+                for card in self.cards(count)
+            )
+        return tuple(squares)
 
 
 @dataclass(frozen=True)
@@ -190,36 +273,24 @@ class Artwork:
         ``rows`` are the rows of the document for the stack of the page that takes rows.
         """
         plans: list[PaintPlan] = []
-        grid_plans: list[PaintPlan] = []
-        slot_offsets: tuple[tuple[float, float], ...] = ()
-        if artwork.grid is not None:
-            drawn, used = _grid_slots(artwork.grid, artwork.qr_capacity, len(items))
-            slot_offsets = tuple(
-                (new.x_mm - old.x_mm, new.y_mm - old.y_mm)
-                for old, new in zip(drawn, used, strict=False)
-            )
-            grid_plans = self._grid_background(artwork.grid, used, prefix)
+        elements = expanded_elements(self.definition, artwork.elements)
+        # The grid of the page shows the codes that no element shows by its slot.
+        cards = items[len(self._slots(elements)) :]
         preceding: dict[str, PdfRect] = {}
-        for element in expanded_elements(self.definition, artwork.elements):
+        for element in elements:
             if not self._shows(element, values):
                 continue
             item = None
             content = values
-            offset = (0.0, 0.0)
             if element.qr_slot is not None:
                 if element.qr_slot >= len(items):
                     continue
                 item = items[element.qr_slot]
                 content = {**values, **qr_values(item, is_kit=bool(values.get("is_kit")))}
-                if slot_offsets:
-                    offset = slot_offsets[element.qr_slot]
-                # The grid lies under the first QR card and above the page background.
-                plans.extend(grid_plans)
-                grid_plans = []
-            rect = self._placed_rect(element, offset, preceding)
+            rect = self._placed_rect(element, preceding)
             placed = _PlacedElement(f"{prefix}-{element.key}", element, rect, content, item)
             if element.stack is not None:
-                filling = _Filling(content, prefix, items, item, rows=rows)
+                filling = _Filling(content, prefix, items, item, rows=rows, cards=cards)
                 preceding[element.key], stack_plans = self._plan_stack(placed, filling)
                 plans.extend(stack_plans)
                 continue
@@ -228,74 +299,157 @@ class Artwork:
             plans.append(plan)
         return plans, preceding
 
-    def _placed_rect(
-        self,
-        element: LayoutElement,
-        offset: tuple[float, float],
-        preceding: Mapping[str, PdfRect],
-    ) -> PdfRect:
+    def _placed_rect(self, element: LayoutElement, preceding: Mapping[str, PdfRect]) -> PdfRect:
         """Convert template coordinates to the page and keep clear of the element above."""
         scale_x, scale_y = self.scale
         x, y, width, height = element.box
         if element.angle:
-            return PdfRect(*_turned_box(element, x + offset[0], y + offset[1], self.scale))
-        top_mm = (y + offset[1]) * scale_y
+            return PdfRect(*_turned_box(element, x, y, self.scale))
+        top_mm = y * scale_y
         if element.after in preceding:
             # An element that is not shown holds nothing back.
             top_mm = max(top_mm, preceding[element.after].bottom_mm + element.gap_after)
-        return PdfRect((x + offset[0]) * scale_x, top_mm, width * scale_x, height * scale_y)
+        return PdfRect(x * scale_x, top_mm, width * scale_x, height * scale_y)
+
+    def codes_place(
+        self, artwork: PageArtwork, values: Mapping[str, str | int], *, prefix: str
+    ) -> CodesPlace:
+        """Return where the QR codes of a page stand, and so how many it holds.
+
+        The grid of a page is in the room its stack leaves it. The page is laid out for this
+        as it is printed, with a code in every slot and none in the grid.
+        """
+        elements = expanded_elements(self.definition, artwork.elements)
+        slots = self._slots(elements)
+        if slots != set(range(len(slots))):
+            raise ValueError(
+                f"{prefix}: its QR slots are {sorted(slots)}, not 0 to {len(slots) - 1}"
+            )
+        squares: dict[int, PdfRect] = {}
+        rooms: list[_GridRoom] = []
+        stand_ins = tuple(_stand_in(index) for index in slots)
+        for element in elements:
+            if not self._shows(element, values):
+                continue
+            rect = self._placed_rect(element, {})
+            if element.qr_slot is not None and element.kind == "image":
+                squares[element.qr_slot] = _code_square(rect)
+            if element.stack is not None and element.stack.holds_grid:
+                placed = _PlacedElement(f"{prefix}-{element.key}", element, rect, values, None)
+                self._plan_stack(placed, _Filling(values, prefix, stand_ins, rooms=rooms))
+        if len(rooms) > 1:
+            raise ValueError(f"{prefix}: a page has one grid, and this one has {len(rooms)}")
+        known = tuple(squares.get(index) for index in range(len(slots)))
+        if not rooms:
+            return CodesPlace(known)
+        resolved = rooms[0].resolved()
+        size = flow.Size(resolved.item_width_mm, resolved.item_height_mm)
+        code = self._code_in_card(rooms[0], _Filling(values, prefix), size)
+        return CodesPlace(known, resolved, rooms[0].layout.reserve_rows, code)
+
+    def _slots(self, elements: Iterable[LayoutElement]) -> set[int]:
+        """Return the slots of the QR codes that the elements show, stacks and groups included."""
+        slots: set[int] = set()
+        for element in elements:
+            if element.qr_slot is not None:
+                slots.add(element.qr_slot)
+            elif element.kind == "group":
+                slots |= self._slots(self.definition.components[element.ref or ""])
+            if element.stack is not None:
+                slots |= self._slots(element.stack.children)
+        return slots
+
+    def _plan_cards(
+        self, element: LayoutElement, filling: _Filling, rect: PdfRect
+    ) -> list[PaintPlan]:
+        """Return a card for each code of the grid, in the room of its stack."""
+        layout = element.stack
+        assert layout is not None and layout.grid is not None
+        top, right, bottom, left = _edges(layout.padding, filling.factors)
+        room = _GridRoom(
+            layout.grid,
+            filling.factors,
+            PdfRect(
+                rect.x_mm + left,
+                rect.y_mm + top,
+                rect.width_mm - (left + right),
+                rect.height_mm - (top + bottom),
+            ),
+        )
+        if filling.rooms is not None:
+            filling.rooms.append(room)
+            return []
+        if not filling.cards:
+            return []
+        grid = room.resolved()
+        slots = grid.item_rects(len(filling.cards), reserve_all_rows=layout.grid.reserve_rows)
+        plans = self._grid_background(room, slots, filling.prefix)
+        size = flow.Size(grid.item_width_mm, grid.item_height_mm)
+        for index, (slot, item) in enumerate(zip(slots, filling.cards, strict=True)):
+            plans.extend(self._card_node(room, filling, size, index, item).place(slot))
+        return plans
+
+    def _card_node(
+        self,
+        room: _GridRoom,
+        filling: _Filling,
+        size: flow.Size,
+        index: int,
+        item: document_inputs.QrPayloadItem,
+    ) -> flow.Leaf | flow.Stack | _Drawn:
+        """Return the card of one code; its lengths are smaller as the card is than drawn."""
+        grid = room.layout
+        card = grid.card.model_copy(update={"key": f"{grid.card.key}-{index}"})
+        is_kit = bool(filling.values.get("is_kit"))
+        values = {**filling.values, **qr_values(item, is_kit=is_kit)}
+        factors = (size.width_mm / grid.largest[0], size.height_mm / grid.largest[1])
+        return self.flow_node(
+            card, replace(filling, values=values, item=item, factors=factors, cards=(), rooms=None)
+        )
+
+    def _code_in_card(self, room: _GridRoom, filling: _Filling, size: flow.Size) -> PdfRect | None:
+        """Return the square of the code in a card of this size, from the corner of the card."""
+        card = self._card_node(room, filling, size, 0, _stand_in(0))
+        if not isinstance(card, flow.Stack):
+            return None
+        whole = PdfRect(0, 0, size.width_mm, size.height_mm)
+        codes = (leaf.square(rect) for leaf, rect in card.leaves(whole) if isinstance(leaf, _Code))
+        return next(codes, None)
 
     def _grid_background(
-        self, grid: GridArtwork, slots: Sequence[PdfRect], prefix: str
+        self, room: _GridRoom, slots: Sequence[PdfRect], prefix: str
     ) -> list[PaintPlan]:
+        """Return the panel behind the cards of a grid, ruled every ``grid_step``."""
+        grid = room.layout
         if grid.background is None or not slots:
             return []
-        scale_x, scale_y = self.scale
-        result: list[PaintPlan] = []
-
-        left = min(slot.x_mm for slot in slots) - grid.padding
-        top = min(slot.y_mm for slot in slots) - grid.padding
-        right = max(slot.right_mm for slot in slots) + grid.padding
-        bottom = max(slot.bottom_mm for slot in slots) + grid.padding
-        rect = PdfRect(
-            left * scale_x,
-            top * scale_y,
-            (right - left) * scale_x,
-            (bottom - top) * scale_y,
-        )
-        result.append(
+        scale_x, scale_y = room.factors
+        left = min(slot.x_mm for slot in slots) - grid.padding * scale_x
+        top = min(slot.y_mm for slot in slots) - grid.padding * scale_y
+        right = max(slot.right_mm for slot in slots) + grid.padding * scale_x
+        bottom = max(slot.bottom_mm for slot in slots) + grid.padding * scale_y
+        rect = PdfRect(left, top, right - left, bottom - top)
+        result: list[PaintPlan] = [
             components.Panel(
                 prefix + "-grid-background",
                 color(grid.border),
                 color(grid.background),
                 grid.border_width,
             ).plan(self.surface, rect)
-        )
-        for axis, length in (("x", right - left), ("y", bottom - top)):
-            position = grid.grid_step
-            while position < length:
+        ]
+        ink = color(grid.rule) or PdfColor(0, 0, 0)
+        for axis, length, scale in (("x", rect.width_mm, scale_x), ("y", rect.height_mm, scale_y)):
+            for position in _steps(grid.grid_step, length / scale):
                 rule_rect = (
-                    PdfRect(
-                        (left + position) * scale_x,
-                        top * scale_y,
-                        0.18 * scale_x,
-                        (bottom - top) * scale_y,
-                    )
+                    PdfRect(left + position * scale_x, top, 0.18 * scale_x, rect.height_mm)
                     if axis == "x"
-                    else PdfRect(
-                        left * scale_x,
-                        (top + position) * scale_y,
-                        (right - left) * scale_x,
-                        0.18 * scale_y,
-                    )
+                    else PdfRect(left, top + position * scale_y, rect.width_mm, 0.18 * scale_y)
                 )
                 result.append(
-                    components.Rule(
-                        f"{prefix}-grid-{axis}-{position}",
-                        color(grid.rule) or PdfColor(0, 0, 0),
-                    ).plan(self.surface, rule_rect)
+                    components.Rule(f"{prefix}-grid-{axis}-{position}", ink).plan(
+                        self.surface, rule_rect
+                    )
                 )
-                position += grid.grid_step
         return result
 
     def _plan_stack(
@@ -310,6 +464,8 @@ class Artwork:
         assert element.stack is not None
         node = self._stack_node(element, filling)
         height = rect.height_mm
+        if isinstance(node, _Drawn):
+            return rect, node.place(rect)
         if not node.children:
             # A stack with nothing to show is not there: it has no panel and takes no room.
             return replace(rect, height_mm=0), []
@@ -337,11 +493,12 @@ class Artwork:
             layout = element.stack
             if layout is None or not layout.holds_rows or not self._shows(element, values):
                 continue
-            rect = self._placed_rect(element, (0, 0), {})
+            rect = self._placed_rect(element, {})
             if not rect.height_mm:
                 raise ValueError(f"{prefix}-{element.key}: a stack with rows needs a height")
             holder, factors = self._rows_holder(element, (1.0, 1.0))
             node = self._stack_node(element, _Filling(values, prefix, items))
+            assert isinstance(node, flow.Stack)
             size = flow.Size(rect.width_mm, rect.height_mm)
             key = f"{prefix}-{holder.key}"
             room = size if holder is element else node.room(key, size)
@@ -395,7 +552,7 @@ class Artwork:
 
     def _row_node(
         self, place: RowsPlace, role: str, filling: _Filling
-    ) -> flow.Leaf | flow.Stack | _Hatch:
+    ) -> flow.Leaf | flow.Stack | _Drawn:
         assert place.element.stack is not None
         template = place.element.stack.rows.get(role)
         if template is None:
@@ -459,7 +616,7 @@ class Artwork:
 
     def flow_node(
         self, element: LayoutElement, filling: _Filling
-    ) -> flow.Leaf | flow.Stack | _Hatch:
+    ) -> flow.Leaf | flow.Stack | _Drawn:
         """Return an element as the stack sees it: something to measure, then to place."""
         if element.kind == "group":
             return self._group_node(element, filling)
@@ -468,7 +625,7 @@ class Artwork:
         key = f"{filling.prefix}-{element.key}"
         sizing = _sizing(element, filling.factors)
         if element.kind == "hatch":
-            return _Hatch(key, sizing, partial(self._hatch_plans, key, element))
+            return _Drawn(key, sizing, partial(self._hatch_plans, key, element))
         if element.kind == "line":
             # A line fills its layer: its endpoints count from the corner of the stack.
             return flow.Leaf(
@@ -477,22 +634,33 @@ class Artwork:
                 lambda _width: flow.Size(0, 0),
                 partial(self._line_plan, key, element, filling.factors),
             )
+        return self._leaf_node(key, element, filling)
+
+    def _leaf_node(self, key: str, element: LayoutElement, filling: _Filling) -> flow.Leaf:
+        """Return an element that plans itself in the rectangle it is given."""
+        sizing = _sizing(element, filling.factors)
         element = _with_text_size(element, filling.text_size, self.definition)
         item = filling.item
         if element.qr_slot is not None:
             item = filling.items[element.qr_slot]
 
+        def image_rect(rect: PdfRect) -> PdfRect:
+            if element.box[2] and element.box[3]:
+                return rect
+            return _image_rect(rect, filling.factors, element.align)
+
         def plan(rect: PdfRect) -> PaintPlan:
-            if element.kind == "image" and not (element.box[2] and element.box[3]):
-                rect = _image_rect(rect, filling.factors, element.align)
+            if element.kind == "image":
+                rect = image_rect(rect)
             placed = _PlacedElement(key, element, rect, filling.values, item)
             if filling.placed is not None:
                 filling.placed.append(placed)
             return self._plan_element(placed)
 
-        return flow.Leaf(
-            key, sizing, partial(self._content_size, key, element, filling.values), plan
-        )
+        content = partial(self._content_size, key, element, filling.values)
+        if element.kind == "image":
+            return _Code(key, sizing, content, plan, lambda rect: _code_square(image_rect(rect)))
+        return flow.Leaf(key, sizing, content, plan)
 
     def _shown(self, elements: Sequence[LayoutElement], filling: _Filling) -> list[LayoutElement]:
         """Return the elements that have something to show with these values and QR codes."""
@@ -518,13 +686,19 @@ class Artwork:
         children = tuple(self.flow_node(child, inner) for child in shown)
         return flow.Stack(key, _sizing(element, filling.factors), children, "layers")
 
-    def _stack_node(self, element: LayoutElement, filling: _Filling) -> flow.Stack:
-        """Return a stack of the children that are shown, or of the rows it is given."""
+    def _stack_node(self, element: LayoutElement, filling: _Filling) -> flow.Stack | _Drawn:
+        """Return a stack of the children that are shown, or of the rows it is given.
+
+        A stack with a grid is the cards of the codes of its page, in the room it is given.
+        """
         layout = element.stack
         assert layout is not None
         key = f"{filling.prefix}-{element.key}"
         factors = self._factors(layout.scale, filling.factors)
         inner = replace(filling, factors=factors)
+        if layout.grid is not None:
+            sizing = _sizing(element, filling.factors)
+            return _Drawn(key, sizing, partial(self._plan_cards, element, inner))
         shown = self._shown(_repeated(self.definition, layout.children), inner)
         children = (
             filling.rows if layout.rows else [self.flow_node(child, inner) for child in shown]
@@ -690,14 +864,7 @@ class Artwork:
     def _plan_image(self, placed: _PlacedElement) -> PaintPlan:
         if placed.item is None:
             raise ValueError("QR image must declare a slot")
-        rect = placed.rect
-        size = min(rect.width_mm, rect.height_mm)
-        square = PdfRect(
-            rect.x_mm + (rect.width_mm - size) / 2,
-            rect.y_mm + (rect.height_mm - size) / 2,
-            size,
-            size,
-        )
+        square = _code_square(placed.rect)
         return components.ImageBox(placed.key, placed.item.image).plan(self.surface, square)
 
     def _plan_line(self, placed: _PlacedElement) -> PaintPlan:
@@ -764,20 +931,28 @@ class Artwork:
         )
 
 
-def _grid_slots(
-    grid: GridArtwork, capacity: int, count: int
-) -> tuple[tuple[PdfRect, ...], tuple[PdfRect, ...]]:
-    """Return the slots as the template draws them and as a page with ``count`` cards uses them."""
-    layout = ResolvedGrid(
-        PdfRect(*grid.box),
-        grid.columns,
-        grid.rows,
-        *grid.card_size,
-        *grid.gap,
-        grid.horizontal,
-        grid.vertical,
+def _code_square(rect: PdfRect) -> PdfRect:
+    """Return the largest square in the middle of the rectangle: a QR code is never stretched."""
+    size = min(rect.width_mm, rect.height_mm)
+    return PdfRect(
+        rect.x_mm + (rect.width_mm - size) / 2,
+        rect.y_mm + (rect.height_mm - size) / 2,
+        size,
+        size,
     )
-    return layout.item_rects(capacity), layout.item_rects(count, reserve_all_rows=grid.reserve_rows)
+
+
+def _stand_in(index: int) -> document_inputs.QrPayloadItem:
+    """Return a code that takes the place of a real one while a page is only measured."""
+    return document_inputs.QrPayloadItem(index, "", b"-")
+
+
+def _steps(step: float, length: float) -> Iterator[float]:
+    """Yield each multiple of a step that lies inside a length."""
+    position = step
+    while position < length:
+        yield position
+        position += step
 
 
 def _sizing(element: LayoutElement, factors: tuple[float, float]) -> flow.Sizing:
