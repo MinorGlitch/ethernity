@@ -417,10 +417,10 @@ def _rows_that_fit(
     """Take rows until the next one does not fit, with the place each one started at."""
     used = 0.0
     for index, row in enumerate(header):
-        used = used + (gap_mm if index else 0) + _row_height(row, space.width_mm)
+        used = used + (gap_mm if index else 0) + row_height(row, space.width_mm)
     taken: list[tuple[object, Node]] = []
     while (row := source.peek(page, space.width_mm)) is not None:
-        needed = (gap_mm if header or taken else 0) + _row_height(row, space.width_mm)
+        needed = (gap_mm if header or taken else 0) + row_height(row, space.width_mm)
         if used + needed > space.height_mm + _SLACK_MM:
             break
         taken.append((source.mark(), row))
@@ -450,7 +450,8 @@ def _rows_for_next_page(
     return spare
 
 
-def _row_height(row: Node, width_mm: float) -> float:
+def row_height(row: Node, width_mm: float) -> float:
+    """Return the room a row takes down its stack at a width, with its margin."""
     top, right, bottom, left = row.sizing.margin
     return (top + content_height(row, width_mm - (left + right))) + bottom
 
@@ -465,7 +466,7 @@ def in_columns(rows: Sequence[Node], count: int, room: Size, balanced: bool) -> 
     columns: list[list[Node]] = [[]]
     used = 0.0
     for row in rows:
-        needed = _row_height(row, room.width_mm)
+        needed = row_height(row, room.width_mm)
         if columns[-1] and (
             len(columns[-1]) == limit or used + needed > room.height_mm + _SLACK_MM
         ):
@@ -492,4 +493,5 @@ __all__ = [
     "break_rows",
     "content_height",
     "in_columns",
+    "row_height",
 ]

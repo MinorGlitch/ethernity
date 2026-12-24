@@ -288,41 +288,35 @@
       "kit_index": {
         "first": {
           "elements": [
-            {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "inventory-introduction"}
-          ],
-          "inventory": {
-            "top": 138.5,
-            "row_height": 18.5,
-            "capacity": 3,
-            "row": [
-              {"key": "inventory-row-0", "kind": "panel", "box": [15, 0, 180, 18.5], "stroke": "#e2e8f0", "fill": "#ffffff", "line_width": 0.12},
-              {"key": "inventory-component-0", "kind": "text", "box": [18, 4, 46, 5], "text": "{identifier}", "style": "sheet-stat-value", "fit": "shrink", "min_size": 6.5},
-              {"key": "inventory-detail-0", "kind": "text", "box": [18, 9.7, 46, 7.3], "text": "{detail}", "style": "inventory-detail", "fit": "wrap", "line_height": 1},
-              {"key": "inventory-custodian-line-0", "kind": "rule", "box": [70, 12.3, 39, 0.25], "fill": "#cbd5e1"},
-              {"key": "inventory-location-line-0", "kind": "rule", "box": [115, 12.3, 42, 0.25], "fill": "#cbd5e1"},
-              {"key": "inventory-status-pill-0", "kind": "panel", "box": [163.5, 6.2, 28, 6], "stroke": "#e2e8f0", "fill": "#eff6ff", "line_width": 0.12},
-              {"key": "inventory-status-0", "kind": "text", "box": [164.5, 7.3, 26, 3.8], "text": "{status}", "style": "inventory-status", "align": "center", "fit": "shrink"}
-            ]
-          }
+            {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "inventory-introduction"},
+            {"key": "inventory", "kind": "stack", "box": [0, 138.5, 210, 55.5], "stack": {"scale": "page", "rows": {
+              "row": {"key": "row", "kind": "stack", "min_height": 18.5, "stack": {"direction": "layers", "children": [
+                {"key": "inventory-row-0", "kind": "panel", "stroke": "#e2e8f0", "fill": "#ffffff", "line_width": 0.12, "margin": [0, 15, 0, 15]},
+                {"key": "inventory-component-0", "kind": "text", "box": [18, 4, 46, 5], "text": "{identifier}", "style": "sheet-stat-value", "fit": "shrink", "min_size": 6.5},
+                {"key": "inventory-detail-0", "kind": "text", "text": "{detail}", "style": "inventory-detail", "fit": "wrap", "line_height": 1, "margin": [9.7, 0, 1.5, 18], "width": 46, "height": "content", "min_height": 7.3},
+                {"key": "inventory-custodian-line-0", "kind": "rule", "box": [70, 12.3, 39, 0.25], "fill": "#cbd5e1"},
+                {"key": "inventory-location-line-0", "kind": "rule", "box": [115, 12.3, 42, 0.25], "fill": "#cbd5e1"},
+                {"key": "inventory-status-pill-0", "kind": "panel", "box": [163.5, 6.2, 28, 6], "stroke": "#e2e8f0", "fill": "#eff6ff", "line_width": 0.12},
+                {"key": "inventory-status-0", "kind": "text", "box": [164.5, 7.3, 26, 3.8], "text": "{status}", "style": "inventory-status", "align": "center", "fit": "shrink"}
+              ]}}
+            }}}
+          ]
         },
         "continuation": {
           "elements": [
-            {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "inventory-continuation"}
-          ],
-          "inventory": {
-            "top": 89.5097041667,
-            "row_height": 18.5,
-            "capacity": 9,
-            "row": [
-              {"key": "inventory-row-0", "kind": "panel", "box": [15, 0, 180, 18.5], "stroke": "#e2e8f0", "fill": "#ffffff", "line_width": 0.12},
-              {"key": "inventory-component-0", "kind": "text", "box": [18, 4, 46, 5], "text": "{identifier}", "style": "sheet-stat-value", "fit": "shrink", "min_size": 6.5},
-              {"key": "inventory-detail-0", "kind": "text", "box": [18, 9.7, 46, 7.3], "text": "{detail}", "style": "inventory-detail", "fit": "wrap", "line_height": 1},
-              {"key": "inventory-custodian-line-0", "kind": "rule", "box": [70, 12.3, 39, 0.25], "fill": "#cbd5e1"},
-              {"key": "inventory-location-line-0", "kind": "rule", "box": [115, 12.3, 42, 0.25], "fill": "#cbd5e1"},
-              {"key": "inventory-status-pill-0", "kind": "panel", "box": [163.5, 6.2, 28, 6], "stroke": "#e2e8f0", "fill": "#eff6ff", "line_width": 0.12},
-              {"key": "inventory-status-0", "kind": "text", "box": [164.5, 7.3, 26, 3.8], "text": "{status}", "style": "inventory-status", "align": "center", "fit": "shrink"}
-            ]
-          }
+            {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "inventory-continuation"},
+            {"key": "inventory", "kind": "stack", "box": [0, 89.5097041667, 210, 166.5], "stack": {"scale": "page", "rows": {
+              "row": {"key": "row", "kind": "stack", "min_height": 18.5, "stack": {"direction": "layers", "children": [
+                {"key": "inventory-row-0", "kind": "panel", "stroke": "#e2e8f0", "fill": "#ffffff", "line_width": 0.12, "margin": [0, 15, 0, 15]},
+                {"key": "inventory-component-0", "kind": "text", "box": [18, 4, 46, 5], "text": "{identifier}", "style": "sheet-stat-value", "fit": "shrink", "min_size": 6.5},
+                {"key": "inventory-detail-0", "kind": "text", "text": "{detail}", "style": "inventory-detail", "fit": "wrap", "line_height": 1, "margin": [9.7, 0, 1.5, 18], "width": 46, "height": "content", "min_height": 7.3},
+                {"key": "inventory-custodian-line-0", "kind": "rule", "box": [70, 12.3, 39, 0.25], "fill": "#cbd5e1"},
+                {"key": "inventory-location-line-0", "kind": "rule", "box": [115, 12.3, 42, 0.25], "fill": "#cbd5e1"},
+                {"key": "inventory-status-pill-0", "kind": "panel", "box": [163.5, 6.2, 28, 6], "stroke": "#e2e8f0", "fill": "#eff6ff", "line_width": 0.12},
+                {"key": "inventory-status-0", "kind": "text", "box": [164.5, 7.3, 26, 3.8], "text": "{status}", "style": "inventory-status", "align": "center", "fit": "shrink"}
+              ]}}
+            }}}
+          ]
         }
       }
     },

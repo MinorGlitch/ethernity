@@ -404,8 +404,10 @@ def _stack_child_problem(child: LayoutElement, direction: str) -> str | None:
         return "only a child in layers keeps a box: others are sized by width and height"
     if child.kind not in (_LAYER_KINDS if direction == "layers" else _STACK_CHILD_KINDS):
         return f"a stack that runs {direction} holds no {child.kind}"
-    if child.after or child.repeat > 1:
-        return "a child of a stack takes no after or repeat"
+    if child.after:
+        return "a child of a stack follows the one before it: it takes no after"
+    if child.repeat > 1 and (child.box == (0, 0, 0, 0) or child.kind == "group"):
+        return "only a child with a box repeats"
     if child.qr_slot is not None and child.kind not in ("group", "image"):
         return "only a group or an image shows a QR code"
     if child.stack and (child.stack.breaks or child.stack.anchor != "top"):
@@ -462,7 +464,6 @@ class PageArtwork(TemplateModel):
     elements: Elements
     qr_capacity: int = Field(default=0, ge=0)
     grid: GridArtwork | None = None
-    inventory: InventoryArtwork | None = None
 
 
 class DocumentArtwork(TemplateModel):
@@ -621,10 +622,3 @@ class SheetFallback(TemplateModel):
     balanced_columns: bool = False
     safety: float = 0.2
     profiles: tuple[SheetDensity, ...] = Field(min_length=1)
-
-
-class InventoryArtwork(TemplateModel):
-    top: float
-    row_height: Positive
-    capacity: int = Field(ge=1)
-    row: Elements

@@ -97,12 +97,39 @@ def test_least_height_of_a_stack_follows_the_page_when_its_lengths_do(tmp_path):
     assert heights == pytest.approx([20, 20 * SCALE_Y])
 
 
-def test_component_in_a_stack_takes_no_repeat(tmp_path):
-    mark = {"key": "mark", "kind": "rule", "fill": "#000000", "box": [0, 0, 5, 1]}
+def test_layer_with_a_box_repeats_a_step_further_each_time(tmp_path):
+    mark = {"key": "mark", "kind": "rule", "fill": "#000000", "box": [1, 2, 5, 1]}
     marks = {"marks": [mark | {"repeat": 2, "step": [0, 3]}]}
+    group = {"key": "marks", "kind": "group", "ref": "marks"}
+    element = stack(mark | {"repeat": 3, "step": [10, 0]}, group, direction="layers")
+
+    plans = plan_elements(tmp_path, element, QR, components=marks)
+
+    assert rects(plans, "mark-0-mark", "mark-2-mark", "marks-0-mark-1-mark") == pytest.approx(
+        [(21, 32, 26, 33), (41, 32, 46, 33), (21, 35, 26, 36)]
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    (
+        ({"after": "panel"}, "takes no after"),
+        ({"box": [0, 0, 0, 0], "height": 1, "repeat": 2}, "only a child with a box repeats"),
+    ),
+)
+def test_child_of_a_stack_follows_no_other_and_repeats_only_in_a_box(tmp_path, change, problem):
+    mark = {"key": "mark", "kind": "rule", "fill": "#000000", "box": [1, 2, 5, 1]} | change
+
+    with pytest.raises(ValueError, match=problem):
+        plan_elements(tmp_path, stack(PANEL, mark, direction="layers"), QR)
+
+
+def test_component_in_a_stack_takes_no_after(tmp_path):
+    mark = {"key": "mark", "kind": "rule", "fill": "#000000", "box": [0, 0, 5, 1]}
+    marks = {"marks": [mark, mark | {"key": "next", "after": "mark"}]}
     element = stack({"key": "marks", "kind": "group", "ref": "marks"}, direction="layers")
 
-    with pytest.raises(ValueError, match="marks: a component in a stack takes no after or repeat"):
+    with pytest.raises(ValueError, match="marks: a component in a stack takes no after"):
         plan_elements(tmp_path, element, QR, components=marks)
 
 

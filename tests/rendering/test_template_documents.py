@@ -111,7 +111,7 @@ def test_impossible_inventory_row_fails_instead_of_looping(tmp_path):
             ],
         },
     )
-    with pytest.raises(ValueError, match="inventory row cannot fit"):
+    with pytest.raises(ValueError, match="inventory: page 1 has no room for p1-inventory-0-row"):
         plan_document(build_document_surface(inputs), inputs)
 
 

@@ -232,19 +232,17 @@
         "elements": [
           {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-shell"},
           {"key": "count", "kind": "text", "box": [10, 44, 128, 6], "text": "{kit_qr_page_count} QR pages / {kit_qr_chunk_count} segments", "style": "compact-body", "fit": "wrap", "scale_height": true},
-          {"key": "heading", "kind": "text", "box": [10, 56, 128, 5], "text": "DOCUMENT INVENTORY", "style": "compact-heading", "fit": "wrap", "scale_height": true}
-        ],
-        "inventory": {
-          "top": 66,
-          "row_height": 15,
-          "capacity": 8,
-          "row": [
-            {"key": "row", "kind": "panel", "box": [10, 0, 128, 15], "fill": "#f8fafc"},
-            {"key": "identifier", "kind": "text", "box": [13, 1, 91, 4], "text": "{identifier}", "style": "compact-label", "fit": "wrap", "scale_height": true},
-            {"key": "detail", "kind": "text", "box": [13, 6, 122, 8], "text": "{detail}", "style": "compact-body", "fit": "wrap", "scale_height": true},
-            {"key": "status", "kind": "text", "box": [108, 1, 27, 4], "text": "{status}", "style": "compact-small", "fit": "wrap", "scale_height": true, "align": "right"}
-          ]
-        }
+          {"key": "heading", "kind": "text", "box": [10, 56, 128, 5], "text": "DOCUMENT INVENTORY", "style": "compact-heading", "fit": "wrap", "scale_height": true},
+          {"key": "inventory", "kind": "stack", "box": [10, 66, 128, 120], "stack": {"scale": "page", "rows": {
+            "row": {"key": "row", "kind": "stack", "fill": "#f8fafc", "min_height": 15, "stack": {"gap": 1, "padding": [1, 3, 1, 3], "children": [
+              {"key": "head", "kind": "stack", "min_height": 4, "stack": {"direction": "across", "gap": 4, "children": [
+                {"key": "identifier", "kind": "text", "text": "{identifier}", "style": "compact-label", "fit": "wrap", "width": "fill"},
+                {"key": "status", "kind": "text", "text": "{status}", "style": "compact-small", "fit": "wrap", "align": "right", "width": 27}
+              ]}},
+              {"key": "detail", "kind": "text", "text": "{detail}", "style": "compact-body", "fit": "wrap", "min_height": 8}
+            ]}}
+          }}}
+        ]
       }
     }
   }

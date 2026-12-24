@@ -312,33 +312,45 @@ def test_rendered_runs_are_real_text_in_their_own_styles(tmp_path):
     assert "".join(printed[1:-2]) == inputs.context["doc_id"]
 
 
-def test_inventory_row_grows_with_wrapped_runs(tmp_path):
-    row = [
-        text(
-            [{"text": "{identifier}: ", "style": "strong"}, {"text": "{detail}"}],
-            box=(20, 0, 50, 6),
-            fit="wrap",
-        )
-    ]
-    inventory = {"top": 40, "row_height": 6, "capacity": 20, "row": row}
-    page = {"elements": [], "inventory": inventory}
+def inventory_plans(tmp_path, rows, **roles):
+    """Plan an inventory whose page has one stack of these row templates."""
+    table = {"key": "table", "kind": "stack", "box": [20, 40, 50, 60], "stack": {"rows": roles}}
     template = Template.model_validate_json(
-        json.dumps({"styles": STYLES, "documents": {"kit_index": {"first": page}}})
+        json.dumps({"styles": STYLES, "documents": {"kit_index": {"first": {"elements": [table]}}}})
     )
     inputs = inputs_for(tmp_path, "ledger", "kit_index", size=A4)
-    detail = "a detail that needs more than one line in this narrow column"
-    rows = [{"component_id": name, "detail": detail} for name in ("ONE", "TWO")]
     inputs = replace(inputs, context={**inputs.context, "inventory_rows": rows})
     painter = Artwork(
         FpdfSurface(page_width_mm=210, page_height_mm=297), template, PdfRect(0, 0, 210, 297)
     )
-
-    ((first, second),) = inventory_document(
+    return inventory_document(
         painter, inputs, build_document_render_context(inputs, doc_type="kit_index")
     )
 
+
+def test_inventory_row_grows_with_wrapped_runs(tmp_path):
+    runs = [{"text": "{identifier}: ", "style": "strong"}, {"text": "{detail}"}]
+    row = text(runs, fit="wrap", min_height=6)
+    del row["box"]
+    detail = "a detail that needs more than one line in this narrow column"
+    rows = [{"component_id": name, "detail": detail} for name in ("ONE", "TWO")]
+
+    ((first, second),) = inventory_plans(tmp_path, rows, row=row)
+
     assert len(lines(first)) == 3
     assert second.layout.used_rect.y_mm >= first.layout.used_rect.bottom_mm
+
+
+def test_inventory_draws_an_empty_row_in_each_place_that_is_left(tmp_path):
+    row = {"key": "row", "kind": "rule", "fill": "#000000", "height": 25}
+    empty = {"key": "blank", "kind": "rule", "fill": "#000000", "height": 10}
+    rows = [{"component_id": name, "detail": ""} for name in ("ONE", "TWO", "THREE")]
+
+    first, second = inventory_plans(tmp_path, rows, row=row, empty=empty)
+
+    tops = [[plan.layout.rect.y_mm for plan in page] for page in (first, second)]
+    assert tops == [pytest.approx([40, 65, 90]), pytest.approx([40, 65, 75, 85])]
+    assert second[2].layout.component_id == "p2-inventory-empty-2-blank"
 
 
 def test_copy_of_a_template_keeps_its_runs():

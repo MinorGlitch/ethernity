@@ -268,20 +268,21 @@
       "kit_index": {
         "first": {
           "elements": [
-            {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "inventory-introduction"}
-          ],
-          "inventory": {
-            "top": 99.5,
-            "row_height": 17.1,
-            "capacity": 3,
-            "row": [
-              {"key": "inventory-component-0", "kind": "text", "box": [18.5, 4.1, 58, 4.5], "text": "{identifier}", "style": "inventory-label", "fit": "shrink", "min_size": 6.5},
-              {"key": "inventory-detail-0", "kind": "text", "box": [18.5, 8.6, 58, 7.8], "text": "{detail}", "style": "inventory-detail", "fit": "wrap", "line_height": 1.05},
-              {"key": "inventory-custodian-0", "kind": "line", "box": [85, 11.7, 1.8, 0.18], "repeat": 18, "step": [3, 0], "fill": "#d6c9b0", "line_width": 0.18, "line": [85, 11.7, 86.8, 11.7]},
-              {"key": "inventory-custodian-0-dash-18", "kind": "line", "box": [139, 11.7, 1, 0.18], "fill": "#d6c9b0", "line_width": 0.18, "line": [139, 11.7, 140, 11.7]},
-              {"key": "inventory-location-0", "kind": "line", "box": [146, 11.7, 1.8, 0.18], "repeat": 15, "step": [3, 0], "fill": "#d6c9b0", "line_width": 0.18, "line": [146, 11.7, 147.8, 11.7]}
-            ]
-          }
+            {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "inventory-introduction"},
+            {"key": "inventory", "kind": "stack", "box": [0, 99.5, 210, 51.3], "stack": {"scale": "page", "rows": {
+              "row": {"key": "row", "kind": "stack", "min_height": 17.1, "stack": {"direction": "layers", "children": [
+                {"key": "inventory-row-rule", "kind": "rule", "box": [15.5, 0, 179, 0.18], "fill": "#e8dfce"},
+                {"key": "inventory-component-0", "kind": "text", "box": [18.5, 4.1, 58, 4.5], "text": "{identifier}", "style": "inventory-label", "fit": "shrink", "min_size": 6.5},
+                {"key": "inventory-detail-0", "kind": "text", "text": "{detail}", "style": "inventory-detail", "fit": "wrap", "line_height": 1.05, "margin": [8.6, 0, 0.7, 18.5], "width": 58, "height": "content", "min_height": 7.8},
+                {"key": "inventory-custodian-0", "kind": "line", "box": [85, 11.7, 1.8, 0.18], "repeat": 18, "step": [3, 0], "fill": "#d6c9b0", "line_width": 0.18, "line": [85, 11.7, 86.8, 11.7]},
+                {"key": "inventory-custodian-0-dash-18", "kind": "line", "box": [139, 11.7, 1, 0.18], "fill": "#d6c9b0", "line_width": 0.18, "line": [139, 11.7, 140, 11.7]},
+                {"key": "inventory-location-0", "kind": "line", "box": [146, 11.7, 1.8, 0.18], "repeat": 15, "step": [3, 0], "fill": "#d6c9b0", "line_width": 0.18, "line": [146, 11.7, 147.8, 11.7]}
+              ]}},
+              "empty": {"key": "row", "kind": "stack", "min_height": 17.1, "stack": {"direction": "layers", "children": [
+                {"key": "inventory-row-rule", "kind": "rule", "box": [15.5, 0, 179, 0.18], "fill": "#e8dfce"}
+              ]}}
+            }}}
+          ]
         }
       }
     },
@@ -618,9 +619,7 @@
         {"key": "handling-log-col-0", "kind": "line", "box": [52.5, 179, 0.18, 1.8], "repeat": 30, "step": [0, 3], "fill": "#d6c9b0", "line_width": 0.18, "line": [52.5, 179, 52.5, 180.8]},
         {"key": "handling-log-col-1", "kind": "line", "box": [97.5, 179, 0.18, 1.8], "repeat": 30, "step": [0, 3], "fill": "#d6c9b0", "line_width": 0.18, "line": [97.5, 179, 97.5, 180.8]},
         {"key": "handling-log-col-2", "kind": "line", "box": [149.5, 179, 0.18, 1.8], "repeat": 30, "step": [0, 3], "fill": "#d6c9b0", "line_width": 0.18, "line": [149.5, 179, 149.5, 180.8]},
-        {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]},
-        {"key": "inventory-row-rule-1", "kind": "rule", "box": [15.5, 116.6, 179, 0.18], "fill": "#e8dfce"},
-        {"key": "inventory-row-rule-2", "kind": "rule", "box": [15.5, 133.7, 179, 0.18], "fill": "#e8dfce"}
+        {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]}
       ],
       "kit-dot-row": [
         {"key": "dot", "kind": "ellipse", "box": [0, 0, 0.34, 0.34], "fill": "#f6f4f0", "line_width": 0.1, "repeat": 21, "step": [9.5, 0]}

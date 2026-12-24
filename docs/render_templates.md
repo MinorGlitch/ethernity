@@ -306,10 +306,11 @@ value that needs more lines pushes what follows it. Its settings are under `stac
   `share`. `min_height` is the least height of a child or of a stack.
 - Children are text, panels, rules, ellipses, hatching, images, groups and other stacks. A
   shape has no content, so it needs a length, or `"fill"`, along its stack.
-- A `group` child is its component laid out as layers; the elements of that component take
-  no `after` or `repeat`. With `qr_slot`, a group or an image
+- A `group` child is its component laid out as layers. With `qr_slot`, a group or an image
   shows that QR code. An image without a size is the largest square that its room holds, at
   the top, on the side of its `align`.
+- A child takes no `after`: it follows the child before it. Only a child with a `box`, in
+  layers or in the component of a group, takes `repeat` and `step`.
 - `hatch` draws slanted lines in the color of its `fill`, `line_width` wide and `spacing`
   apart, over the room it is given.
 - A child with `visible` that is not shown takes no room and no gap. A stack with nothing to
@@ -361,6 +362,14 @@ of the page leaves it.
 A recovery page may name two more kinds of row. `section` lies behind the rows of one frame,
 from its title to its last line on the page, and makes them a card. `empty` is printed in
 every row of the page that holds no line, so that a ruled page is ruled to its end.
+
+An inventory page has the same kind of stack, with a `box` that is the room of its table. The
+engine makes a `row` for each component, with the bindings `{identifier}`, `{detail}` and
+`{status}`. A row is as high as its content, so give it the `min_height` of a row of the
+table; text that wraps makes its row higher and moves the rows after it. When the next row
+has no room, it starts the next page. `empty`, when the stack names it, is printed in each
+place for a row that the page has left. A rule between rows belongs to the row, so that it
+moves with it.
 
 ```json
 {"key": "lines", "kind": "stack", "stack": {"padding": [1, 0, 1, 0], "column_gap": 4, "rows": {
@@ -432,7 +441,8 @@ content and instructions. Missing and cyclic references fail validation.
 - `artwork.py` resolves bindings and paints declared components.
 - `flow.py` measures and places the children of stacks and cuts rows into pages.
 - `artwork_recovery.py` and `artwork_sheet.py` make the rows of fallback lines for the stack
-  of a page that takes them; `artwork_inventory.py` measures the inventory table.
+  of a page that takes them; `artwork_inventory.py` makes a row for each component of an
+  inventory and cuts the rows into pages.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.
 - `fallback_layout.py` cuts fallback data into numbered lines and pages using measured font
   widths.

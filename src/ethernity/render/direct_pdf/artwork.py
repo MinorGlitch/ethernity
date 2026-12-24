@@ -560,9 +560,10 @@ class Artwork:
                 inner, item=item, values={**filling.values, **qr_values(item, is_kit=is_kit)}
             )
         component = self.definition.components[element.ref or ""]
-        if any(child.after or child.repeat > 1 for child in component):
-            raise ValueError(f"{key}: a component in a stack takes no after or repeat")
-        children = tuple(self.flow_node(child, inner) for child in self._shown(component, inner))
+        if any(child.after or (child.repeat > 1 and child.kind == "group") for child in component):
+            raise ValueError(f"{key}: a component in a stack takes no after or repeated group")
+        shown = self._shown(_repeated(self.definition, component), inner)
+        children = tuple(self.flow_node(child, inner) for child in shown)
         return flow.Stack(key, _sizing(element, filling.factors), children, "layers")
 
     def _stack_node(
@@ -578,10 +579,11 @@ class Artwork:
         factors = self._factors(layout.scale, filling.factors)
         inner = replace(filling, factors=factors)
         if children is None:
+            shown = _repeated(self.definition, layout.children)
             children = (
                 filling.rows
                 if layout.rows
-                else [self.flow_node(child, inner) for child in self._shown(layout.children, inner)]
+                else [self.flow_node(child, inner) for child in self._shown(shown, inner)]
             )
 
         def panel(rect: PdfRect) -> PaintPlan:
@@ -982,6 +984,17 @@ def expanded_elements(
                     placed = placed.with_children_named(f"{element.key}-{index}-")
                 result.append(placed.model_copy(update=update))
     return tuple(result)
+
+
+def _repeated(
+    definition: Template, children: tuple[LayoutElement, ...]
+) -> tuple[LayoutElement, ...]:
+    """Return the children of a stack; one that repeats is there each time, a step further."""
+    return tuple(
+        copy
+        for child in children
+        for copy in (expanded_elements(definition, (child,)) if child.repeat > 1 else (child,))
+    )
 
 
 def place_elements(
