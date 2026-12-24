@@ -1,0 +1,63 @@
+"""A mistake in a template is reported with its file, its setting and the key of the element."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ethernity.page_sizes import PaperSize
+from ethernity.render.design_style import load_design_style, load_page_template
+
+TITLE = {"key": "title", "kind": "text", "box": [10, 10, 50, 8], "text": "x", "style": "body"}
+
+
+def _write(directory, elements, **style):
+    template = {
+        "styles": {"body": {"family": "Helvetica", "size_pt": 10, "color": "#123456"}},
+        "documents": {"main": {"first": {"elements": elements}}},
+    }
+    (directory / "style.json").write_text(
+        json.dumps({"name": "custom", "template": template, **style})
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "setting"),
+    (
+        ({"dashes": 3}, "dashes"),
+        ({"box": [10, 10, float("inf"), 8]}, "box.2"),
+        ({"fill": "red"}, "fill"),
+        ({"style": "missing"}, "unknown text style: missing"),
+    ),
+)
+def test_template_error_names_the_element(tmp_path, change, setting):
+    _write(tmp_path, [TITLE, {**TITLE, "key": "notes", **change}])
+
+    with pytest.raises(ValueError) as caught:
+        load_design_style(tmp_path)
+
+    message = str(caught.value)
+    assert str(tmp_path / "style.json") in message
+    assert setting in message
+    assert "element 'notes'" in message
+    assert "title" not in message
+
+
+def test_component_library_error_names_the_file_and_the_element(tmp_path):
+    _write(tmp_path, [TITLE], component_sources=["cards.json"])
+    card = {**TITLE, "key": "card-title", "radius": -1}
+    (tmp_path / "cards.json").write_text(json.dumps({"components": {"card": [card]}}))
+
+    with pytest.raises(ValueError, match=r"cards\.json.*radius \(element 'card-title'\)"):
+        load_design_style(tmp_path)
+
+
+def test_compact_layout_error_names_the_file_and_the_element(tmp_path):
+    compact = {"source": "small.json", "below_width_mm": 200, "below_height_mm": 279}
+    _write(tmp_path, [TITLE], compact_layout={**compact, "styles": {}})
+    page = {"elements": [{**TITLE, "key": "small-title", "min_size": 2}]}
+    (tmp_path / "small.json").write_text(json.dumps({"documents": {"main": {"first": page}}}))
+
+    with pytest.raises(ValueError, match=r"small\.json.*min_size \(element 'small-title'\)"):
+        load_page_template(tmp_path, PaperSize("A5", "A5", 148, 210))

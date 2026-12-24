@@ -167,7 +167,8 @@ class Template(TemplateModel):
             for key, value in node.items():
                 if (key == "style" or key.endswith("_style")) and value and "family" not in node:
                     if value not in self.styles:
-                        raise ValueError(f"unknown text style: {value}")
+                        owner = f"element {node['key']!r}: " if "kind" in node else ""
+                        raise ValueError(f"{owner}unknown text style: {value}")
             if node.get("kind") == "group" and node["ref"] not in self.components:
                 raise ValueError(f"unknown component: {node['ref']}")
         for name in self.components:
