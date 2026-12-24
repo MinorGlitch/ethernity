@@ -67,6 +67,16 @@ class PdfRect:
     def bottom_mm(self) -> float:
         return self.y_mm + self.height_mm
 
+    def contains(self, other: PdfRect, *, tolerance_mm: float = 0) -> bool:
+        """Whether the other rectangle lies in this one, up to a tolerance on every side."""
+
+        return (
+            other.x_mm >= self.x_mm - tolerance_mm
+            and other.y_mm >= self.y_mm - tolerance_mm
+            and other.right_mm <= self.right_mm + tolerance_mm
+            and other.bottom_mm <= self.bottom_mm + tolerance_mm
+        )
+
     def overlaps(self, other: PdfRect) -> bool:
         """Whether both rectangles share an area."""
 

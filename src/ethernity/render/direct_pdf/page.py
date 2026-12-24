@@ -210,7 +210,9 @@ def _out_of_bounds_component_ids(
     plans: Sequence[PaintPlan],
 ) -> tuple[str, ...]:
     return tuple(
-        plan.component_id for plan in plans if not _contains_rect(page_rect, plan.layout.rect)
+        plan.component_id
+        for plan in plans
+        if not page_rect.contains(plan.layout.rect, tolerance_mm=_GEOMETRY_EPSILON_MM)
     )
 
 
@@ -218,18 +220,11 @@ def _used_rect_out_of_bounds_component_ids(plans: Sequence[PaintPlan]) -> tuple[
     component_ids: list[str] = []
     for plan in plans:
         used_rect = getattr(plan.layout, "used_rect", None)
-        if isinstance(used_rect, PdfRect) and not _contains_rect(plan.layout.rect, used_rect):
+        if isinstance(used_rect, PdfRect) and not plan.layout.rect.contains(
+            used_rect, tolerance_mm=_GEOMETRY_EPSILON_MM
+        ):
             component_ids.append(plan.component_id)
     return tuple(component_ids)
-
-
-def _contains_rect(outer: PdfRect, inner: PdfRect) -> bool:
-    return (
-        inner.x_mm >= outer.x_mm - _GEOMETRY_EPSILON_MM
-        and inner.y_mm >= outer.y_mm - _GEOMETRY_EPSILON_MM
-        and inner.right_mm <= outer.right_mm + _GEOMETRY_EPSILON_MM
-        and inner.bottom_mm <= outer.bottom_mm + _GEOMETRY_EPSILON_MM
-    )
 
 
 @dataclass(frozen=True)
