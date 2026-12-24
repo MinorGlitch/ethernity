@@ -265,6 +265,51 @@ line break, or have `runs`. On another paper size, in a stretched box, and in a 
 an arc behaves like a `proportional` path. The rules for turned text about `after`, fallback
 lines, and overlaps also apply here. A QR code or other text can stand inside a ring of text.
 
+## Stacks
+
+A `stack` places its children one after another, each after the one before is measured, so a
+value that needs more lines pushes what follows it. Its settings are under `stack`:
+
+```json
+{"key": "facts", "kind": "stack", "box": [20, 30, 80, 0], "stroke": "#bbae9c", "min_height": 12,
+ "stack": {"gap": 2, "padding": [1, 3, 1, 3], "children": [
+  {"key": "label", "kind": "text", "text": "{document_id_label_upper}", "style": "label",
+   "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
+  {"key": "value", "kind": "text", "text": "{doc_id}", "style": "body", "fit": "wrap"}
+]}}
+```
+
+- `direction` is `down` (the default) or `across`. `gap` lies between children, `padding`
+  inside the stack; `padding` and `margin` are four lengths: top, right, bottom, left.
+- `align` places children across the stack and `justify` along it, when there is room to
+  spare: `start`, `center` or `end`.
+- A child has no `box`. It has `width` and `height` instead: a length, `"content"` for the
+  size of its text, or `"fill"` for the room that is left. Without them a child fills the
+  stack across and is as long as its content along it. Children that fill share the room by
+  `share`. `min_height` is the least height of a child or of a stack.
+- Children are text, panels, rules, ellipses and other stacks. A shape has no content, so it
+  needs a length, or `"fill"`, along its stack.
+- A child with `visible` that is not shown takes no room and no gap. A stack with nothing to
+  show prints nothing.
+- A stack with `stroke` or `fill` draws a panel behind its children, with `line_width` and
+  `radius`.
+
+The `box` of a stack is in template coordinates and scales with the page like any other. Every
+length inside a stack is in printed millimeters and does not scale, like the size of text. A
+box with zero height is as high as the content, and at least `min_height`. With
+`"anchor": "bottom"` the box gives the bottom edge and the stack grows up the page. A box with a
+height is an error when the content needs more.
+
+An element with `after` can follow a stack: it then follows the measured bottom of the stack.
+Children are named by their own `key`, so keys are unique within a component, stacks included.
+
+A stack can continue on later pages for a document part that is printed that way. `breaks`
+gives the `continuation_box` of later pages, how many leading children are the `header` that
+each page starts with, and `min_rows`, the least number of rows on a page. A child with
+`keep_with_next` never ends a page. A row is never cut, and a row that no page can hold is an
+error. No part of the built-in documents is printed this way yet, so `breaks` is refused on
+page elements.
+
 ## Compact paper layouts
 
 A5 is available throughout the app and commands through the paper-size registry. All five
@@ -319,6 +364,7 @@ content and instructions. Missing and cyclic references fail validation.
 
 - `engine.py` validates inputs and dispatches the shared document compositions.
 - `artwork.py` resolves bindings and paints declared components.
+- `flow.py` measures and places the children of stacks and cuts rows into pages.
 - `artwork_metadata.py`, `artwork_recovery.py`, `artwork_sheet.py`, and
   `artwork_inventory.py` measure their respective content regions.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.

@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from ethernity.render.geometry import Bounds, BoxFit, Point, outline_bounds, turned_bounds
 
@@ -17,12 +17,19 @@ Angle = Annotated[float, Field(ge=-360, le=360)]
 Rectangle = tuple[float, float, NonNegative, NonNegative]
 # Far beyond any paper, and small enough for exact bounds and valid PDF numbers.
 Coordinate = Annotated[float, Field(ge=-10_000, le=10_000)]
+# Top, right, bottom and left, in the order of the same settings in CSS.
+Edges = tuple[NonNegative, NonNegative, NonNegative, NonNegative]
+# How a child of a stack gets a side: a length, the size of its content, or the room left over.
+Extent = NonNegative | Literal["content", "fill"]
 
 _MAXIMUM_PATH_SEGMENTS = 2000
 # Coordinates in a template are rounded, so a drawing may end this far outside its box.
 _BOX_TOLERANCE = 0.01
 # The engine measures and numbers fallback lines by these bindings, in plain text only.
 _FALLBACK_BINDING = re.compile(r"\{(payload|number)\b")
+# Settings that only mean something to the stack an element is a child of.
+_CHILD_SETTINGS = ("width", "height", "share", "margin", "keep_with_next")
+_STACK_CHILD_KINDS = ("text", "panel", "rule", "ellipse", "stack")
 
 
 class TemplateModel(BaseModel):
@@ -104,12 +111,59 @@ class TextRun(TemplateModel):
     style: str | None = None
 
 
+class StackBreaks(TemplateModel):
+    """How the rows of a stack continue on later pages."""
+
+    continuation_box: Rectangle
+    header: int = Field(default=0, ge=0)
+    min_rows: int = Field(default=1, ge=1)
+
+
+class StackLayout(TemplateModel):
+    """Children placed one after another, each after the one before is measured.
+
+    Lengths in a stack are printed millimetres: like text, they do not scale with the page.
+    """
+
+    direction: Literal["down", "across"] = "down"
+    gap: NonNegative = 0
+    padding: Edges = (0, 0, 0, 0)
+    align: Literal["start", "center", "end"] = "start"
+    justify: Literal["start", "center", "end"] = "start"
+    anchor: Literal["top", "bottom"] = "top"
+    children: tuple[LayoutElement, ...] = Field(min_length=1)
+    breaks: StackBreaks | None = None
+
+    @model_validator(mode="after")
+    def validate_children(self) -> Self:
+        for child in self.children:
+            problem = _stack_child_problem(child, self.direction)
+            if problem:
+                raise ValueError(f"child {child.key!r}: {problem}")
+        return self
+
+    @model_validator(mode="after")
+    def validate_breaks(self) -> Self:
+        if self.breaks is None:
+            return self
+        if self.direction != "down":
+            raise ValueError("only a stack that runs down the page breaks across pages")
+        if self.anchor != "top":
+            raise ValueError("a stack that breaks across pages is anchored at its top")
+        if any(child.height == "fill" for child in self.children):
+            raise ValueError("a row of a stack that breaks across pages cannot fill its height")
+        if self.breaks.header >= len(self.children):
+            raise ValueError("a stack that breaks needs a row after its header")
+        return self
+
+
 class LayoutElement(TemplateModel):
     """One measured component, with optional bindings to document content."""
 
     key: str
-    kind: Literal["text", "panel", "rule", "ellipse", "image", "line", "group", "path"]
-    box: Rectangle
+    kind: Literal["text", "panel", "rule", "ellipse", "image", "line", "group", "path", "stack"]
+    # A child of a stack has no box: the stack gives it one.
+    box: Rectangle = (0, 0, 0, 0)
     ref: str | None = None
     after: str | None = None
     gap_after: NonNegative = 0
@@ -142,6 +196,27 @@ class LayoutElement(TemplateModel):
     angle: Angle = 0
     pivot: Point = (0, 0)
     arc: TextArc | None = None
+    stack: StackLayout | None = None
+    width: Extent | None = None
+    height: Extent | None = None
+    share: Positive = 1
+    min_height: NonNegative = 0
+    margin: Edges = (0, 0, 0, 0)
+    keep_with_next: bool = False
+
+    @model_validator(mode="after")
+    def validate_stack(self) -> Self:
+        if self.stack is None:
+            if self.kind == "stack":
+                raise ValueError("stack requires children")
+            return self
+        if self.kind != "stack":
+            raise ValueError("only a stack element has children")
+        if self.stack.anchor == "bottom" and self.box[3]:
+            raise ValueError("a stack anchored at its bottom has a box without a height")
+        if self.stack.breaks and not self.box[3]:
+            raise ValueError("a stack that breaks across pages needs a box with a height")
+        return self
 
     @model_validator(mode="after")
     def validate_component(self) -> Self:
@@ -277,6 +352,18 @@ class LayoutElement(TemplateModel):
             update["pivot"] = fit.point(self.pivot)
         return self.model_copy(update=update)
 
+    def with_children_named(self, prefix: str) -> Self:
+        """Return a copy in which every element a stack holds has a prefix before its key."""
+        if self.stack is None:
+            return self
+        children = tuple(
+            child.with_children_named(prefix).model_copy(update={"key": prefix + child.key})
+            for child in self.stack.children
+        )
+        return self.model_copy(
+            update={"stack": self.stack.model_copy(update={"children": children})}
+        )
+
     def moved(self, dx: float, dy: float) -> Self:
         """Return a copy shifted together with the endpoints of its line."""
         x, y, width, height = self.box
@@ -285,6 +372,45 @@ class LayoutElement(TemplateModel):
             return shifted
         x1, y1, x2, y2 = self.line
         return shifted.model_copy(update={"line": (x1 + dx, y1 + dy, x2 + dx, y2 + dy)})
+
+
+def _stack_child_problem(child: LayoutElement, direction: str) -> str | None:
+    """Say why an element cannot be a child of a stack, or nothing when it can."""
+    if child.box != (0, 0, 0, 0):
+        return "a child of a stack is sized by width and height, not by a box"
+    if child.kind not in _STACK_CHILD_KINDS:
+        return f"a stack holds text, panels, rules, ellipses and stacks, not a {child.kind}"
+    if child.after or child.repeat > 1 or child.qr_slot is not None:
+        return "a child of a stack takes no after, repeat or qr_slot"
+    if child.stack and (child.stack.breaks or child.stack.anchor != "top"):
+        return "only a stack with a box of its own breaks across pages or is anchored"
+    if child.kind in ("text", "stack"):
+        return "runs need a width in a stack" if child.runs and child.width == "content" else None
+    if "content" in (child.width, child.height):
+        return f"a {child.kind} has no content to measure: give it a length or let it fill"
+    if (child.height if direction == "down" else child.width) is None:
+        return f"a {child.kind} needs a length along its stack"
+    return None
+
+
+def _placed_by_box(elements: tuple[LayoutElement, ...]) -> tuple[LayoutElement, ...]:
+    """Refuse an element outside a stack that has no box or is sized like a child of one."""
+    defaults = LayoutElement.model_fields
+    for element in elements:
+        if "box" not in element.model_fields_set:
+            raise ValueError(f"element {element.key!r}: an element outside a stack needs a box")
+        if element.stack and element.stack.breaks:
+            raise ValueError(
+                f"element {element.key!r}: nothing continues this place on later pages,"
+                " so a stack here cannot have breaks"
+            )
+        for name in _CHILD_SETTINGS:
+            if getattr(element, name) != defaults[name].default:
+                raise ValueError(f"element {element.key!r}: only a child of a stack has {name}")
+    return elements
+
+
+Elements = Annotated[tuple[LayoutElement, ...], AfterValidator(_placed_by_box)]
 
 
 class GridArtwork(TemplateModel):
@@ -305,7 +431,7 @@ class GridArtwork(TemplateModel):
 
 
 class PageArtwork(TemplateModel):
-    elements: tuple[LayoutElement, ...]
+    elements: Elements
     qr_capacity: int = Field(default=0, ge=0)
     grid: GridArtwork | None = None
     inventory: InventoryArtwork | None = None
@@ -333,7 +459,7 @@ class Template(TemplateModel):
     reference_size: tuple[Positive, Positive] = (210, 297)
     styles: dict[str, LayoutTextStyle]
     documents: dict[str, DocumentArtwork | DocumentReference]
-    components: dict[str, tuple[LayoutElement, ...]] = Field(default_factory=dict)
+    components: dict[str, Elements] = Field(default_factory=dict)
 
     def document(self, name: str) -> DocumentArtwork:
         """Documents may share composition while keeping their own typed content and copy."""
@@ -418,10 +544,10 @@ class FallbackProfile(TemplateModel):
     columns: int = Field(default=1, ge=1, le=2)
     column_gap: float = 0
     fill_rows: bool = False
-    title: tuple[LayoutElement, ...] = ()
-    row: tuple[LayoutElement, ...]
-    section: tuple[LayoutElement, ...] = ()
-    empty: tuple[LayoutElement, ...] = ()
+    title: Elements = ()
+    row: Elements
+    section: Elements = ()
+    empty: Elements = ()
 
 
 class PassphraseLayout(TemplateModel):
@@ -525,9 +651,9 @@ class SheetFallback(TemplateModel):
     numbering: Literal["none", "inline", "separate"] = "separate"
     body_style: str
     profiles: tuple[SheetDensity, ...]
-    decoration: tuple[LayoutElement, ...] = ()
-    title: tuple[LayoutElement, ...]
-    row: tuple[LayoutElement, ...]
+    decoration: Elements = ()
+    title: Elements
+    row: Elements
     hatch: Color | None = None
     hatch_step: Positive = 2.75
     hatch_inset: float = 0.6
@@ -537,4 +663,4 @@ class InventoryArtwork(TemplateModel):
     top: float
     row_height: Positive
     capacity: int = Field(ge=1)
-    row: tuple[LayoutElement, ...]
+    row: Elements

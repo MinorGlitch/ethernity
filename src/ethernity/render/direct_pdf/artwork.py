@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import overload
 
-from ethernity.render.direct_pdf import components, document_inputs
+from ethernity.render.direct_pdf import components, document_inputs, flow
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.placed_text import ArcText, turned_text
 from ethernity.render.direct_pdf.responsive_layout import ResolvedGrid
 from ethernity.render.direct_pdf.surface import PdfSurface
-from ethernity.render.direct_pdf.text_fit import TextFitPolicy
+from ethernity.render.direct_pdf.text_fit import TextFitError, TextFitPolicy, fit_text_to_width
 from ethernity.render.direct_pdf.text_runs import RunsBox, StyledRun
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.doc_types import DOC_TYPE_KIT
@@ -77,6 +78,10 @@ def qr_values(item: document_inputs.QrPayloadItem, *, is_kit: bool) -> dict[str,
     return values
 
 
+# Wider than any page: text measured against it keeps the lines it was given.
+_UNBOUNDED_MM = 1e6
+
+
 @dataclass(frozen=True)
 class _PlacedElement:
     """One element on the page, with the values and QR image it may show."""
@@ -107,6 +112,18 @@ class Artwork:
         prefix: str,
         items: Sequence[document_inputs.QrPayloadItem] = (),
     ) -> list[PaintPlan]:
+        plans, _ = self.place(artwork, values, prefix=prefix, items=items)
+        return plans
+
+    def place(
+        self,
+        artwork: PageArtwork,
+        values: Mapping[str, str | int],
+        *,
+        prefix: str,
+        items: Sequence[document_inputs.QrPayloadItem] = (),
+    ) -> tuple[list[PaintPlan], dict[str, PdfRect]]:
+        """Return the plans of a page and, by element key, the place each element took."""
         plans: list[PaintPlan] = []
         grid_plans: list[PaintPlan] = []
         slot_offsets: tuple[tuple[float, float], ...] = ()
@@ -119,7 +136,7 @@ class Artwork:
             grid_plans = self._grid_background(artwork.grid, used, prefix)
         preceding: dict[str, PdfRect] = {}
         for element in expanded_elements(self.definition, artwork.elements):
-            if element.visible and not values.get(element.visible):
+            if not self._shows(element, values):
                 continue
             item = None
             content = values
@@ -135,12 +152,15 @@ class Artwork:
                 plans.extend(grid_plans)
                 grid_plans = []
             rect = self._placed_rect(element, offset, preceding)
-            plan = self._plan_element(
-                _PlacedElement(f"{prefix}-{element.key}", element, rect, content, item)
-            )
+            placed = _PlacedElement(f"{prefix}-{element.key}", element, rect, content, item)
+            if element.stack is not None:
+                preceding[element.key], stack_plans = self._plan_stack(placed, prefix)
+                plans.extend(stack_plans)
+                continue
+            plan = self._plan_element(placed)
             preceding[element.key] = getattr(plan.layout, "used_rect", rect)
             plans.append(plan)
-        return plans
+        return plans, preceding
 
     def _placed_rect(
         self,
@@ -166,7 +186,8 @@ class Artwork:
                 height * across,
             )
         top_mm = (y + offset[1]) * scale_y
-        if element.after:
+        if element.after in preceding:
+            # An element that is not shown holds nothing back.
             top_mm = max(top_mm, preceding[element.after].bottom_mm + element.gap_after)
         return PdfRect((x + offset[0]) * scale_x, top_mm, width * scale_x, height * scale_y)
 
@@ -223,6 +244,150 @@ class Artwork:
                 position += grid.grid_step
         return result
 
+    def _plan_stack(self, placed: _PlacedElement, prefix: str) -> tuple[PdfRect, list[PaintPlan]]:
+        """Measure a stack, then place its children in the box that its content needs."""
+        element, rect = placed.element, placed.rect
+        assert element.stack is not None
+        node = self._stack_node(element, placed.values, prefix)
+        height = rect.height_mm
+        if not node.children:
+            # A stack with nothing to show is not there: it has no panel and takes no room.
+            return replace(rect, height_mm=0), []
+        if not element.box[3]:
+            height = max(element.min_height, node.measure(rect.width_mm).height_mm)
+        top = rect.y_mm - height if element.stack.anchor == "bottom" else rect.y_mm
+        rect = PdfRect(rect.x_mm, top, rect.width_mm, height)
+        return rect, node.place(rect)
+
+    def stack_pages(
+        self,
+        element: LayoutElement,
+        values: Mapping[str, str | int],
+        prefix: Callable[[int], str],
+    ) -> list[list[PaintPlan]]:
+        """Cut the rows of a stack that breaks into pages, and plan each page.
+
+        Pages are counted from zero. The first has the box of the stack, later ones its
+        continuation box, and each starts with the header rows.
+        """
+        layout = element.stack
+        if layout is None or layout.breaks is None:
+            raise ValueError(f"{element.key}: only a stack with breaks continues on later pages")
+        breaks = layout.breaks
+        frames = (
+            self._placed_rect(element, (0, 0), {}),
+            self._placed_rect(element.with_box(breaks.continuation_box), (0, 0), {}),
+        )
+        top, right, bottom, left = layout.padding
+        shown = [child for child in layout.children if self._shows(child, values)]
+        head = [child for child in layout.children[: breaks.header] if self._shows(child, values)]
+
+        def room(page: int) -> flow.Size:
+            frame = frames[min(page, 1)]
+            return flow.Size(frame.width_mm - (left + right), frame.height_mm - (top + bottom))
+
+        def header(page: int) -> list[flow.Node]:
+            return [self.flow_node(child, values, prefix(page)) for child in head]
+
+        def row(child: LayoutElement, page: int) -> flow.Node:
+            return self.flow_node(child, values, prefix(page))
+
+        pages = flow.break_rows(
+            flow.ListRows([partial(row, child) for child in shown[len(head) :]]),
+            room,
+            flow.BreakRules(f"{prefix(0)}-{element.key}", layout.gap, breaks.min_rows),
+            header,
+        )
+        return [
+            self._stack_node(element, values, prefix(page), (*header(page), *rows)).place(
+                frames[min(page, 1)]
+            )
+            for page, rows in enumerate(pages)
+        ]
+
+    @staticmethod
+    def _shows(element: LayoutElement, values: Mapping[str, str | int]) -> bool:
+        return not element.visible or bool(values.get(element.visible))
+
+    def flow_node(
+        self, element: LayoutElement, values: Mapping[str, str | int], prefix: str
+    ) -> flow.Node:
+        """Return an element as the stack sees it: something to measure, then to place."""
+        if element.stack is not None:
+            return self._stack_node(element, values, prefix)
+        key = f"{prefix}-{element.key}"
+
+        def plan(rect: PdfRect) -> PaintPlan:
+            return self._plan_element(_PlacedElement(key, element, rect, values, None))
+
+        return flow.Leaf(
+            key, _sizing(element), partial(self._content_size, key, element, values), plan
+        )
+
+    def _stack_node(
+        self,
+        element: LayoutElement,
+        values: Mapping[str, str | int],
+        prefix: str,
+        children: Sequence[flow.Node] | None = None,
+    ) -> flow.Stack:
+        """Return a stack of the children that are shown, or of the rows of one page."""
+        layout = element.stack
+        assert layout is not None
+        key = f"{prefix}-{element.key}"
+        if children is None:
+            children = [
+                self.flow_node(child, values, prefix)
+                for child in layout.children
+                if self._shows(child, values)
+            ]
+
+        def panel(rect: PdfRect) -> PaintPlan:
+            return self._plan_panel(_PlacedElement(key, element, rect, values, None))
+
+        return flow.Stack(
+            key,
+            _sizing(element),
+            tuple(children),
+            layout.direction == "across",
+            layout.gap,
+            layout.padding,
+            layout.align,
+            layout.justify,
+            panel if element.stroke or element.fill else None,
+        )
+
+    def _content_size(
+        self,
+        key: str,
+        element: LayoutElement,
+        values: Mapping[str, str | int],
+        width_mm: float | None,
+    ) -> flow.Size:
+        """Measure text as it will be printed; without a width, as one line for each of its own."""
+        if element.kind != "text":
+            # A shape has no content: it is as large as its settings or its stack make it.
+            return flow.Size(0, 0)
+        if element.runs:
+            if width_mm is None:
+                raise ValueError(f"{key}: runs need a width in a stack")
+            runs = self._runs_box(key, element, values)
+            return flow.Size(width_mm, runs.height_mm(self.surface, width_mm))
+        try:
+            fit = fit_text_to_width(
+                self.surface,
+                bound_text(key, element.text, values),
+                self._element_style(element),
+                max_width_mm=_UNBOUNDED_MM if width_mm is None else width_mm,
+                max_lines=element.max_lines,
+                policy=TextFitPolicy.FAIL if width_mm is None else TextFitPolicy(element.fit),
+                min_size_pt=_least_size(element),
+                line_height_multiplier=element.line_height,
+            )
+        except TextFitError as exc:
+            raise components.component_text_fit_error(key, exc) from exc
+        return flow.Size(fit.width_mm, fit.height_mm)
+
     def _plan_element(self, placed: _PlacedElement) -> PaintPlan:
         """Measure one element with the method for its kind; groups are expanded before this."""
         planners = {
@@ -265,28 +430,32 @@ class Artwork:
         element, rect = placed.element, placed.rect
         height = rect.height_mm if element.scale_height else max(element.box[3], rect.height_mm)
         rect = replace(rect, height_mm=height)
-        min_size = min(element.min_size, element.font_size or element.min_size)
         if element.runs:
-            return RunsBox(
-                placed.key,
-                self.styled_runs(placed.key, element, placed.values),
-                policy=TextFitPolicy(element.fit),
-                max_lines=element.max_lines,
-                min_size_pt=min_size,
-                align=components.TextAlign(element.align),
-                line_height_multiplier=element.line_height,
-            ).plan(self.surface, rect)
+            return self._runs_box(placed.key, element, placed.values).plan(self.surface, rect)
         return components.TextBox(
             placed.key,
             bound_text(placed.key, element.text, placed.values),
             self._element_style(element),
             policy=TextFitPolicy(element.fit),
             max_lines=element.max_lines,
-            min_size_pt=min_size,
+            min_size_pt=_least_size(element),
             align=components.TextAlign(element.align),
             line_height_multiplier=element.line_height,
-            text_metadata=_text_metadata(element, placed.values),
+            text_metadata=_text_metadata(placed.key, element, placed.values),
         ).plan(self.surface, rect)
+
+    def _runs_box(
+        self, key: str, element: LayoutElement, values: Mapping[str, str | int]
+    ) -> RunsBox:
+        return RunsBox(
+            key,
+            self.styled_runs(key, element, values),
+            policy=TextFitPolicy(element.fit),
+            max_lines=element.max_lines,
+            min_size_pt=_least_size(element),
+            align=components.TextAlign(element.align),
+            line_height_multiplier=element.line_height,
+        )
 
     def styled_runs(
         self, component_id: str, element: LayoutElement, values: Mapping[str, str | int]
@@ -393,8 +562,24 @@ def _grid_slots(
     return layout.item_rects(capacity), layout.item_rects(count, reserve_all_rows=grid.reserve_rows)
 
 
+def _sizing(element: LayoutElement) -> flow.Sizing:
+    return flow.Sizing(
+        element.width,
+        element.height,
+        element.share,
+        element.min_height,
+        element.margin,
+        element.keep_with_next,
+    )
+
+
+def _least_size(element: LayoutElement) -> float:
+    """Return the smallest size text may shrink to; a set size may be below the usual least."""
+    return min(element.min_size, element.font_size or element.min_size)
+
+
 def _text_metadata(
-    element: LayoutElement, values: Mapping[str, str | int]
+    key: str, element: LayoutElement, values: Mapping[str, str | int]
 ) -> RenderTextMetadata | None:
     if not element.metadata:
         return None
@@ -403,7 +588,7 @@ def _text_metadata(
         element.metadata,
         str(values.get("print_mode")) if is_passphrase else None,
         continuation_index=int(values.get("continuation_index", 0)),
-        value_prefix=element.value_prefix,
+        value_prefix=bound_text(key, element.value_prefix, values),
     )
 
 
@@ -459,6 +644,8 @@ def expanded_elements(
                 if element.qr_slot is not None:
                     update["qr_slot"] = element.qr_slot
                 placed = child.with_box((x, y, width, height)).moved(dx, dy)
+                if element.kind == "group" or element.repeat > 1:
+                    placed = placed.with_children_named(f"{element.key}-{index}-")
                 result.append(placed.model_copy(update=update))
     return tuple(result)
 
