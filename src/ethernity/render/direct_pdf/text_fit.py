@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from math import floor
@@ -10,7 +10,7 @@ from math import floor
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.types import TextStyle
 
-SHRINK_STEP_PT = 0.25
+_SHRINK_STEP_PT = 0.25
 _DEFAULT_MIN_SIZE_RATIO = 0.75
 _DEFAULT_MIN_SIZE_PT = 4.0
 
@@ -166,8 +166,7 @@ def _fit_with_shrink(
     line_height_multiplier: float,
 ) -> TextFitResult:
     resolved_min_size = _resolve_min_size(style, min_size_pt)
-    current_size = style.size_pt
-    while True:
+    for current_size in shrink_sizes(style.size_pt, resolved_min_size):
         candidate_style = replace(style, size_pt=current_size)
         try:
             lines = _wrap_text(surface, text, candidate_style, max_width_mm=max_width_mm)
@@ -184,12 +183,6 @@ def _fit_with_shrink(
         except TextFitError:
             # Width and height failures can both disappear at a smaller size.
             pass
-        if current_size == resolved_min_size:
-            break
-        current_size = max(
-            resolved_min_size,
-            round(current_size - SHRINK_STEP_PT, 2),
-        )
     raise TextFitError(
         "text cannot shrink enough to fit",
         {
@@ -199,6 +192,15 @@ def _fit_with_shrink(
             "max_height_mm": max_height_mm,
         },
     )
+
+
+def shrink_sizes(size_pt: float, min_size_pt: float) -> Iterator[float]:
+    """Yield the sizes to try, from the given one down to the minimum."""
+
+    yield size_pt
+    while size_pt > min_size_pt:
+        size_pt = max(min_size_pt, round(size_pt - _SHRINK_STEP_PT, 2))
+        yield size_pt
 
 
 def _line_limit(
@@ -348,10 +350,10 @@ def _build_result(
 
 
 __all__ = [
-    "SHRINK_STEP_PT",
     "TextFitError",
     "TextFitPolicy",
     "TextFitResult",
     "fit_text_to_width",
+    "shrink_sizes",
     "wrapped_spans",
 ]

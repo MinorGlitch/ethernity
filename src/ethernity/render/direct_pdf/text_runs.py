@@ -16,9 +16,9 @@ from ethernity.render.direct_pdf.components import (
 )
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import (
-    SHRINK_STEP_PT,
     TextFitError,
     TextFitPolicy,
+    shrink_sizes,
     wrapped_spans,
 )
 from ethernity.render.direct_pdf.types import PdfRect, TextStyle
@@ -85,26 +85,26 @@ class RunsBox:
     def _fitted_lines(self, surface: PdfSurface, rect: PdfRect) -> tuple[_RunLine, ...]:
         if self.policy != TextFitPolicy.SHRINK:
             return self._checked_lines(surface, self.runs, rect)
-        sizes = [run.style.size_pt for run in self.runs]
-        largest = size = max(sizes)
-        if self.min_size_pt > min(sizes):
+        # A run without text, such as an empty value, takes no part in the sizes.
+        sizes = [run.style.size_pt for run in self.runs if run.text] or [self.min_size_pt]
+        largest, smallest = max(sizes), min(sizes)
+        if self.min_size_pt > smallest:
             raise ValueError(
                 f"{self.component_id}: min_size_pt cannot exceed the starting text size"
             )
-        # The smallest run reaches the minimum when the largest has this size.
-        smallest_allowed = largest * self.min_size_pt / min(sizes)
         runs = self.runs
-        while True:
+        # The smallest run reaches the minimum when the largest has the last of these sizes.
+        for size in shrink_sizes(largest, largest * self.min_size_pt / smallest):
+            if size < largest:
+                runs = self._scaled(size / largest)
             try:
                 return self._checked_lines(surface, runs, rect)
-            except TextFitError as exc:
-                if size <= smallest_allowed:
-                    raise TextFitError(
-                        "text cannot shrink enough to fit",
-                        {"size_pt": largest, "min_size_pt": self.min_size_pt},
-                    ) from exc
-            size = max(smallest_allowed, round(size - SHRINK_STEP_PT, 2))
-            runs = self._scaled(size / largest)
+            except TextFitError:
+                continue
+        raise TextFitError(
+            "text cannot shrink enough to fit",
+            {"size_pt": largest, "min_size_pt": self.min_size_pt},
+        )
 
     def _scaled(self, factor: float) -> tuple[StyledRun, ...]:
         return tuple(
