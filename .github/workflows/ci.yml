@@ -373,7 +373,7 @@ jobs:
 
   native-packages:
     if: needs.plan.outputs.native == 'true'
-    # Let Homebrew request its runners after source staging, before native builds
+    # Let Homebrew request its runners after the source archive, before native builds
     # compete with the test matrix for the total and macOS runner limits.
     needs: [plan, kit-bundles, package]
     uses: ./.github/workflows/native-packages.yml
@@ -390,15 +390,13 @@ jobs:
       commit_sha: ${{ github.sha }}
       tag: ${{ needs.plan.outputs.tag }}
       kit_artifact: recovery-kit-bundles
-      stage_homebrew: ${{ needs.plan.outputs.homebrew == 'true' }}
 
   homebrew-rehearsal:
     if: needs.plan.outputs.homebrew == 'true'
     needs: [plan, package, kit-bundles]
-    uses: ./.github/workflows/homebrew-build.yml
+    uses: ./.github/workflows/homebrew-rehearsal.yml
     with:
-      formula_artifact: homebrew-rehearsal-formula
-      tap_name: MinorGlitch/rehearsal
+      tag: ${{ needs.plan.outputs.tag }}
       source_artifact: release-source
 
   kit-verify:

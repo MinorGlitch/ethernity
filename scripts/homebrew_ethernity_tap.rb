@@ -7,6 +7,11 @@ class Ethernity < Formula
   sha256 "9efc1b94b7c8736505359143dee5ffa0e4b641fadcbdc2d8f5a96c13d97457c5"
   license "GPL-3.0-or-later"
 
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
   depends_on "python@3.13"
 
   # @locked-python-resources@
@@ -26,6 +31,14 @@ class Ethernity < Formula
     sources.each do |resource|
       resource.stage do
         venv.pip_install Pathname.pwd
+      end
+    end
+
+    if OS.linux?
+      # Homebrew adds its library path only to files that have an RPATH. Pillow's libpng has none
+      # and would use the system zlib.
+      libexec.glob("lib/python*/site-packages/pillow.libs/libpng*.so*").each do |library|
+        system "patchelf", "--set-rpath", "$ORIGIN", library
       end
     end
 

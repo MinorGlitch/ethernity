@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
 import pytest
-from tooling.release import cli, github, homebrew, inventory, precheck, smoke
+from tooling.release import cli, github, inventory, precheck, smoke
 from tooling.release.publish import publish
 
 TAG = "v1.2.0"
@@ -214,109 +213,6 @@ def test_only_confirmed_not_found_can_create_a_release(monkeypatch, stderr, abse
     else:
         with pytest.raises(RuntimeError):
             remote.release(TAG)
-
-
-@pytest.fixture
-def bottle_payload(tmp_path):
-    bottles = tmp_path / "bottles"
-    bottles.mkdir()
-    for platform in ("arm64_sonoma", "x86_64_linux"):
-        (bottles / f"ethernity--1.2.0.{platform}.bottle.tar.gz").write_bytes(platform.encode())
-    formula = tmp_path / "formula.rb"
-    formula.write_text(
-        'url "https://github.com/example/repo/releases/download/v1.2.0/source.tar.gz"\n'
-    )
-    directory = tmp_path / "publication"
-    homebrew.assemble(directory, formula, bottles, tag=TAG, source_sha=SHA, tap_base=SHA)
-    return directory
-
-
-@pytest.mark.parametrize("invalid", ["missing", "extra", "duplicate"])
-def test_homebrew_assembly_requires_two_distinct_bottles(tmp_path, invalid):
-    names = ["arm64_sonoma", "x86_64_linux"]
-    if invalid == "missing":
-        names.pop()
-    elif invalid == "extra":
-        names.append("sequoia")
-    else:
-        names[1] = names[0]
-    bottles = tmp_path / "bottles"
-    for index, platform in enumerate(names):
-        directory = bottles / str(index)
-        directory.mkdir(parents=True)
-        (directory / f"ethernity--1.2.0.{platform}.bottle.tar.gz").write_bytes(b"bottle")
-    formula = tmp_path / "formula.rb"
-    formula.write_text("formula")
-    with pytest.raises(ValueError, match="two distinct bottle tarballs"):
-        homebrew.assemble(
-            tmp_path / "publication", formula, bottles, tag=TAG, source_sha=SHA, tap_base=SHA
-        )
-
-
-def test_fresh_homebrew_retry_keeps_bottle_origin_and_updates_current_tap_base(
-    monkeypatch, bottle_payload, tmp_path
-):
-    remote = FakeGitHub(
-        draft=False, assets={p.name: p.read_bytes() for p in bottle_payload.iterdir()}
-    )
-    new_base = "b" * 40
-    monkeypatch.setattr(homebrew, "run", lambda *a, **kw: f"{new_base}\trefs/heads/master")
-    directory = tmp_path / "download"
-    base, reuse = homebrew.prepare(remote, TAG, SHA, directory)
-    assert (base, reuse) == (new_base, True)
-    assert homebrew.validate_payload(directory, tag=TAG, source_sha=SHA)["tap_base"] == SHA
-    assert remote.commands == []
-
-
-@pytest.mark.parametrize("corruption", ["bytes", "source", "extra", "traversal", "extra_bottle"])
-def test_homebrew_reuse_rejects_corrupt_payload(bottle_payload, corruption):
-    manifest_path = bottle_payload / homebrew.MANIFEST
-    manifest = json.loads(manifest_path.read_text())
-    if corruption == "bytes":
-        (bottle_payload / homebrew.FORMULA).write_text("tampered")
-    elif corruption == "source":
-        manifest["source_sha"] = "b" * 40
-    elif corruption == "traversal":
-        manifest["files"]["../escape"] = "bad"
-    elif corruption == "extra_bottle":
-        bottle = bottle_payload / "ethernity--1.2.0.sequoia.bottle.tar.gz"
-        bottle.write_bytes(b"intel")
-        manifest["files"][bottle.name] = homebrew.digest(bottle)
-    else:
-        (bottle_payload / "extra").write_text("bad")
-    manifest_path.write_text(json.dumps(manifest))
-    with pytest.raises(ValueError):
-        homebrew.validate_payload(bottle_payload, tag=TAG, source_sha=SHA)
-
-
-def test_formula_update_and_fresh_retry_use_fast_forward_guard(tmp_path, bottle_payload):
-    remote = tmp_path / "tap.git"
-    github.run("git", "init", "--bare", "--initial-branch=master", str(remote))
-    checkout = tmp_path / "tap"
-    github.run("git", "clone", str(remote), str(checkout))
-    (checkout / "Formula").mkdir()
-    (checkout / "Formula/ethernity.rb").write_text("old formula")
-    github.run("git", "add", ".", cwd=checkout)
-    github.run(
-        "git",
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-m",
-        "initial",
-        cwd=checkout,
-    )
-    github.run("git", "push", "origin", "master", cwd=checkout)
-    base = github.run("git", "rev-parse", "HEAD", cwd=checkout)
-    homebrew.publish_formula(checkout, bottle_payload, base, TAG)
-    updated = github.run("git", "rev-parse", "HEAD", cwd=checkout)
-    assert updated != base
-    homebrew.publish_formula(checkout, bottle_payload, updated, TAG)
-    assert github.run("git", "rev-parse", "HEAD", cwd=checkout) == updated
-    with pytest.raises(ValueError, match="changed"):
-        homebrew.publish_formula(checkout, bottle_payload, base, TAG)
 
 
 def test_linux_baseline_rejects_newer_native_library(monkeypatch, tmp_path):

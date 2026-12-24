@@ -25,7 +25,8 @@ format compatibility, recovery behavior, rendering output, and packaging as high
 - Scriptable task commands: `src/ethernity/run/command_registry.py` and
   `src/ethernity/run/cli.py`.
 - CI gates and release checks: `.github/workflows/ci.yml`,
-  `.github/workflows/pyinstaller.yml`, and `.github/workflows/homebrew-tap.yml`.
+  `.github/workflows/pyinstaller.yml`, `.github/workflows/homebrew-rehearsal.yml`, and
+  `.github/workflows/homebrew-tap.yml`.
 - Shared local/CI Python test selections and coverage gates: `tooling/check_tests.py`.
 - Normative format specification: `docs/format.md`.
 - Normative v1.2 extension publication rules: `docs/extension_publication_rules.md`.
