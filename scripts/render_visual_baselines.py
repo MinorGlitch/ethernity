@@ -45,6 +45,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
 from ethernity.render.recovery_meta import build_recovery_meta
+from ethernity.render.template import LayoutElement, Template
 from ethernity.render.types import (
     ComponentLayout,
     DocumentOrigin,
@@ -717,9 +718,7 @@ def requires_manual_fallback_line_numbers(case: VisualBaselineCase) -> bool:
 
     page = case.page_spec or resolve_paper_size(case.paper_size)
     document = load_page_template(case.design, page).document(case.doc_type)
-    return document.recovery is not None or (
-        document.sheet is not None and document.sheet.numbering != "none"
-    )
+    return document.recovery is not None or bool(_fallback_component_keys(case, "number"))
 
 
 def is_manual_fallback_line_number_component(
@@ -738,7 +737,10 @@ def is_fallback_component(
 ) -> bool:
     """Match measured fallback components to their expanded template definitions."""
 
-    return any(component_id.endswith(f"-{key}") for key in _fallback_component_keys(case, role))
+    keys = _fallback_component_keys(case, role)
+    if role != "panel" and "-fallback-" not in component_id:
+        return False
+    return any(component_id.endswith(f"-{key}") for key in keys)
 
 
 @cache
@@ -749,12 +751,15 @@ def _fallback_component_keys(
     template = load_page_template(case.design, page)
     document = template.document(case.doc_type)
     if document.sheet:
-        elements = document.sheet.decoration if role == "panel" else document.sheet.row
-        if role == "panel" and not elements and not document.sheet.bottom_anchor:
-            elements = tuple(
+        holder, beside = _rows_holder(document.first.elements)
+        assert holder.stack is not None
+        if role != "panel":
+            elements = (holder.stack.rows["row"],)
+        else:
+            elements = beside or tuple(
                 element
                 for element in expanded_elements(template, document.first.elements)
-                if element.box == document.sheet.box
+                if element.box == holder.box and element.stack is None
             )
     elif document.recovery:
         profiles = (document.recovery.first, document.recovery.continuation)
@@ -767,7 +772,7 @@ def _fallback_component_keys(
         return ()
     return tuple(
         element.key
-        for element in expanded_elements(template, elements)
+        for element in _drawn_elements(template, elements)
         if (
             element.kind == "panel" and element.fill is not None
             if role == "panel"
@@ -775,6 +780,38 @@ def _fallback_component_keys(
             and (f"{{{role}}}" in element.text or f"{{{role}:" in element.text)
         )
     )
+
+
+def _rows_holder(
+    elements: Sequence[LayoutElement],
+) -> tuple[LayoutElement, tuple[LayoutElement, ...]]:
+    """Return the stack that holds a sheet's fallback rows and what is stacked with it."""
+    for element in elements:
+        if element.stack is None:
+            continue
+        if element.stack.rows:
+            return element, ()
+        for child in element.stack.children:
+            if child.stack is not None and child.stack.rows:
+                return child, element.stack.children
+        try:
+            return _rows_holder(element.stack.children)
+        except LookupError:
+            continue
+    raise LookupError("no stack holds fallback rows")
+
+
+def _drawn_elements(
+    template: Template, elements: Sequence[LayoutElement]
+) -> tuple[LayoutElement, ...]:
+    """Return what the elements draw, with stacks and components opened up."""
+    drawn: list[LayoutElement] = []
+    for element in elements:
+        if element.stack is not None:
+            drawn.extend(_drawn_elements(template, element.stack.children))
+        else:
+            drawn.extend(expanded_elements(template, (element,)))
+    return tuple(drawn)
 
 
 def pdf_poppler_warnings(pdf_path: Path) -> tuple[tuple[str, ...] | None, str | None]:
