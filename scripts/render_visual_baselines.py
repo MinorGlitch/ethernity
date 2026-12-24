@@ -910,6 +910,8 @@ def _scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
     positioned = sorted(
         (result.position.top_left.y, result.position.top_left.x, bytes(result.bytes))
         for result in results
+        # The reader also reports Micro QR codes, and can find one in the corner of a QR code.
+        if result.format == zxingcpp.BarcodeFormat.QRCode
     )
     rows: list[list[tuple[int, int, bytes]]] = []
     tolerance_px = dpi / 25.4
