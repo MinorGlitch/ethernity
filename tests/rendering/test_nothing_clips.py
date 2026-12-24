@@ -11,6 +11,7 @@ import json
 import re
 from dataclasses import replace
 from functools import cache
+from itertools import combinations
 
 import pytest
 from scripts import render_visual_baselines as baselines
@@ -19,7 +20,7 @@ from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
 from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_public_key
 from ethernity.page_sizes import PaperSize
-from ethernity.render.backend_dispatch import render_frames_to_pdf
+from ethernity.render.backend_dispatch import plan_qr_pages, render_frames_to_pdf
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
@@ -35,6 +36,8 @@ SIZES = (
 )
 KINDS = ("main", "recovery", "shard", "signing_key_shard", "kit", "kit_index")
 SHARDS = ("shard", "signing_key_shard")
+# How many QR codes a backup or a kit is printed with; a page is the first page of the document.
+CODES = ("one", "a-page", "a-page-and-one", "120")
 # Patterns that a design draws behind its text on purpose.
 BACKGROUNDS = ("-grid-x-", "-grid-y-", "-sheet-hatch-")
 SLACK_MM = 0.05
@@ -95,12 +98,18 @@ def _sample(tmp_path, design, kind, size):
     return baselines.build_sample_inputs(case, tmp_path / "document.pdf")
 
 
+def _with_codes(made, count):
+    """Return the inputs of a backup or a kit with this many QR codes."""
+    frames, payloads = made.frames, made.qr_payloads
+    codes = tuple(replace(frames[i % len(frames)], index=i, total=count) for i in range(count))
+    if payloads is not None:
+        payloads = tuple(payloads[i % len(payloads)] for i in range(count))
+    return replace(made, frames=codes, qr_payloads=payloads)
+
+
 def _long_values(tmp_path, design, kind, size):
     """Return the inputs of one document with the longest values that it accepts."""
     made = _sample(tmp_path, design, kind, size)
-    if kind == "main":
-        frames = tuple(replace(made.frames[i % 20], index=i, total=120) for i in range(120))
-        return replace(made, frames=frames)
     if kind == "recovery":
         frame = replace(made.frames[1], data=b"q" * 12_000)
         meta = build_recovery_meta(
@@ -196,6 +205,25 @@ def _faults(layout):
 @pytest.mark.parametrize("design,kind,size", tuple(_cases()))
 def test_long_values_are_printed_whole(tmp_path, design, kind, size):
     layout = _layout(tmp_path, _long_values(tmp_path, design, kind, size))
+    assert _faults(layout) == []
+
+
+@pytest.mark.parametrize("codes", CODES)
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(("main", "kit"))))
+def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
+    page = plan_qr_pages(design, size, kind).first.capacity
+    count = {"one": 1, "a-page": page, "a-page-and-one": page + 1, "120": 120}[codes]
+
+    layout = _layout(tmp_path, _with_codes(_sample(tmp_path, design, kind, size), count))
+
+    codes_of = [
+        [part["rect"] for part in sheet["components"] if part["component_type"] == "image"]
+        for sheet in layout["pages"]
+    ]
+    assert sum(len(printed) for printed in codes_of) == count
+    for sheet, printed in zip(layout["pages"], codes_of, strict=True):
+        assert all(_inside(rect, sheet["rect"], 0) for rect in printed)
+        assert not any(_overlap(first, second) for first, second in combinations(printed, 2))
     assert _faults(layout) == []
 
 
