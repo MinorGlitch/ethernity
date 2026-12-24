@@ -51,12 +51,13 @@ For example, this component prints a title using values supplied by the engine:
 
 Text, panels, rules, lines, ellipses, paths, and QR images are shared primitives. A `group` references
 a named component and supplies its position. `repeat` and `step` describe regular decoration,
-such as dashed lines. QR slots associate card artwork with payloads; the shared grid handles
-partial rows and reading order.
+such as dashed lines. A `qr_slot` gives an element one QR code of its page by number; the
+other codes of a backup or kit page are the cards of its grid, which a stack lays out in the
+room it has (see Stacks).
 
-Archive, Ledger, and Maritime each share QR cards and grids between backup and kit pages.
-A4 and Letter use three columns and four rows, including the first page. Partial pages fill
-from the top left without moving the remaining codes. Backup and recovery instructions appear
+Archive, Ledger, and Maritime each share a QR card between backup and kit pages. On A4 and
+Letter their room holds three columns and four rows, including the first page. Partial pages
+fill from the top left without moving the remaining codes. Backup and recovery instructions appear
 only on the first QR or fallback page. Kit QR pages share one layout without an instruction
 card; full kit instructions appear on the final page.
 
@@ -379,6 +380,57 @@ moves with it.
 }}}
 ```
 
+A stack with a `grid` in place of `children` shows the QR codes of a backup or kit page as
+cards, in the room the rest of its stack leaves it. The design says what a card is and how
+small it may be printed. The engine counts the columns, the rows and the codes of a page from
+the room, so no template names them.
+
+```json
+{"key": "body", "kind": "stack", "box": [14, 43, 182, 234], "stack": {"scale": "page", "children": [
+  {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
+    "card": {"key": "qr", "kind": "group", "ref": "qr-card"},
+    "largest": [58.4, 57], "smallest": [58, 53.5], "gap": [3.4, 2]
+  }}}
+]}}
+```
+
+- `card` is the element made for each code: a group or a stack, without a `box`, a size or a
+  `qr_slot`. Its image shows the code, and its texts have the bindings of that code, such as
+  `{segment_number}`.
+- `largest` is the width and height the card is drawn for. It is a length of the stack: with
+  `"scale": "page"` it follows the page, as `gap`, `padding` and `grid_step` do.
+- `smallest` is the least width and height a card is printed at, in printed millimeters on
+  every paper.
+- `gap` lies between the columns and between the rows.
+- `horizontal` and `vertical` place the cards when there is room to spare: `start`, `center`
+  or `space_between`. With `reserve_rows` the rows of a page that is not full stand where
+  those of a full page do.
+- `background`, `border`, `rule`, `border_width`, `grid_step` and `padding` draw a ruled panel
+  behind the cards that a page prints.
+
+The room holds as many columns and rows as fit at the `smallest` size with the gaps between
+them. A card is then its share of the room, and no larger than `largest`. A card smaller than
+`largest` has its drawing made smaller with it; its code stays square. On a page larger than
+the design is drawn for, `largest` grows with the page and `smallest` does not: once another
+column or row fits, the page holds more codes instead of larger ones. A design that wants
+fewer, larger codes there gives a larger `smallest`.
+
+A stack with a grid takes no `direction`, `gap`, `align`, `justify` or `column_gap`. Cards
+have no content to measure, so as a child it has `"height": "fill"` or a length, and at the
+top level of a page a `box` with a height. A page has one grid.
+
+A page shows the codes of its `qr_slot` elements first, numbered from zero without a gap,
+then the cards of its grid. A first page with one large code and a row of cards below it
+holds one code more than the row. A document is cut into pages by what its first page and
+its later pages hold. A page that does not hold one card at the `smallest` size is refused
+with the names of the design, the document and the paper; a card is never printed smaller.
+A backup or kit page without a slot and without a grid is refused in the same way.
+
+`plan_qr_pages(design, paper, doc_type)` in `backend_dispatch.py` gives this measure without
+rendering: the codes each page holds, the pages of a document with a given number of codes,
+and the square of each code on a page. The renderer cuts the pages with the same function,
+so a count taken from it is the count that is printed.
+
 An element with `after` can follow a stack: it then follows the measured bottom of the stack.
 Children are named by their own `key`, so keys are unique within a component, stacks included.
 
@@ -452,6 +504,8 @@ content and instructions. Missing and cyclic references fail validation.
 - `artwork.py` resolves bindings and paints declared components.
 - `flow.py` measures and places the children of stacks and cuts rows into pages: a page takes
   the rows its stack has room for, and a row that keeps with the next one never ends a page.
+- `artwork_codes.py` measures how many QR codes the pages of a backup or kit hold and cuts
+  the codes into pages; `responsive_layout.py` sizes the grid of a page in its room.
 - `artwork_recovery.py` and `artwork_sheet.py` make the rows of fallback lines for the stack
   of a page that takes them; `artwork_inventory.py` makes a row for each component of an
   inventory.
