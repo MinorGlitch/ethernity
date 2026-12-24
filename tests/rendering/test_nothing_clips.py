@@ -1,0 +1,252 @@
+"""No built-in document cuts text off or prints it over something else.
+
+A printed PDF shows no backup name and no folder path. The inventory of a kit is the only
+place that prints rows of text, and a backup fills it with names of its own, so the long
+names and paths of this matrix are inventory rows that another caller could pass.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import replace
+from functools import cache
+
+import pytest
+from scripts import render_visual_baselines as baselines
+
+from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
+from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
+from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_public_key
+from ethernity.page_sizes import PaperSize
+from ethernity.render.backend_dispatch import render_frames_to_pdf
+from ethernity.render.designs import list_design_definitions
+from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
+from ethernity.render.recovery_meta import build_recovery_meta
+from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
+
+pytestmark = pytest.mark.usefixtures("reuse_qr_images")
+
+SIZES = (
+    PaperSize("A4", "A4", 210, 297),
+    PaperSize("A5", "A5", 148, 210),
+    PaperSize("LETTER", "Letter", 215.9, 279.4),
+    PaperSize("CUSTOM", "Custom", 190, 285),
+)
+KINDS = ("main", "recovery", "shard", "signing_key_shard", "kit", "kit_index")
+SHARDS = ("shard", "signing_key_shard")
+# Patterns that a design draws behind its text on purpose.
+BACKGROUNDS = ("-grid-x-", "-grid-y-", "-sheet-hatch-")
+SLACK_MM = 0.05
+
+LONG_NAME = "Family archive of the household accounts and letters, second copy for the safe"
+LONG_PATH = "/Users/archivist/Documents/Household Records/2026/Scanned Letters And Receipts/"
+FREE_TEXT = {
+    "long-names-and-paths": tuple(
+        {
+            "component_id": f"{LONG_NAME} {index:02d}",
+            "detail": f"{LONG_PATH * 3}volume {index:02d}",
+            "status": "Generated and checked",
+        }
+        for index in range(6)
+    ),
+    "long-paths": tuple(
+        {
+            "component_id": f"SHARD-{index:02d}",
+            "detail": f"{LONG_NAME}, kept in {LONG_PATH * 3}volume {index:02d}",
+            "status": "Generated and checked",
+        }
+        for index in range(1, 7)
+    ),
+    "no-break": ({"component_id": "K" * 60, "detail": "x" * 400, "status": "S" * 40},),
+}
+
+
+def _cases(kinds=KINDS):
+    for design in list_design_definitions().values():
+        for kind in kinds:
+            if kind in design.page_support:
+                for size in SIZES:
+                    yield pytest.param(
+                        design.name, kind, size, id=f"{size.name}-{kind}-{design.name}"
+                    )
+
+
+@cache
+def _largest_inventory():
+    """Return the rows of a backup with the most shards of both kinds."""
+    seed = b"\x07" * ED25519_SEED_LEN
+    shards = split_passphrase(
+        "alpha bravo charlie",
+        threshold=200,
+        shares=MAX_SHARES,
+        doc_hash=b"\x11" * DOC_HASH_LEN,
+        sign_priv=seed,
+        sign_pub=derive_public_key(seed),
+    )
+    rows = build_recovery_kit_index_inventory_rows(
+        shard_payloads=shards, signing_key_shard_payloads=shards
+    )
+    return tuple(rows)
+
+
+def _sample(tmp_path, design, kind, size):
+    case = baselines.VisualBaselineCase(design, kind, size.name, size)
+    return baselines.build_sample_inputs(case, tmp_path / "document.pdf")
+
+
+def _long_values(tmp_path, design, kind, size):
+    """Return the inputs of one document with the longest values that it accepts."""
+    made = _sample(tmp_path, design, kind, size)
+    if kind == "main":
+        frames = tuple(replace(made.frames[i % 20], index=i, total=120) for i in range(120))
+        return replace(made, frames=frames)
+    if kind == "recovery":
+        frame = replace(made.frames[1], data=b"q" * 12_000)
+        meta = build_recovery_meta(
+            passphrase=" ".join(f"word{index}" for index in range(700)),
+            quorum_threshold=200,
+            quorum_shares=MAX_SHARES,
+            signing_pub=b"\x31" * 32,
+        )
+        return replace(
+            made,
+            frames=(made.frames[0], frame),
+            fallback_sections=(made.fallback_sections[0], FallbackSection("MAIN FRAME", frame)),
+            recovery_meta=meta,
+            origin=DocumentOrigin("extension", extension_index=127, root_doc_id="ab" * 8),
+        )
+    if kind in SHARDS:
+        frame = replace(made.frames[0], data=b"s" * MAX_SHARD_CBOR_BYTES)
+        return replace(
+            made,
+            frames=(frame,),
+            fallback_sections=(FallbackSection(made.fallback_sections[0].label, frame),),
+            shard=ShardPosition(index=MAX_SHARES, total=MAX_SHARES, threshold=200),
+        )
+    if kind == "kit_index":
+        return replace(made, context={**made.context, "inventory_rows": _largest_inventory()})
+    return made
+
+
+def _layout(tmp_path, inputs):
+    report = tmp_path / "layout.json"
+    render_frames_to_pdf(replace(inputs, layout_debug_json_path=report))
+    return json.loads(report.read_text())
+
+
+def _inside(inner, outer, slack=SLACK_MM):
+    return (
+        inner["x_mm"] >= outer["x_mm"] - slack
+        and inner["y_mm"] >= outer["y_mm"] - slack
+        and inner["right_mm"] <= outer["right_mm"] + slack
+        and inner["bottom_mm"] <= outer["bottom_mm"] + slack
+    )
+
+
+def _overlap(first, second):
+    width = min(first["right_mm"], second["right_mm"]) - max(first["x_mm"], second["x_mm"])
+    height = min(first["bottom_mm"], second["bottom_mm"]) - max(first["y_mm"], second["y_mm"])
+    return width > SLACK_MM and height > SLACK_MM
+
+
+def _page_faults(page):
+    """Yield what one page cuts off or prints over something else."""
+    yield from (f"{name} overflows its box" for name in page["overflow_component_ids"])
+    yield from (f"{name} leaves the page" for name in page["out_of_bounds_component_ids"])
+    for check in page["separation_constraints"]:
+        if not check["satisfied"]:
+            yield f"{check['first_region_id']} is not apart from {check['second_region_id']}"
+
+    texts = [part for part in page["components"] if part.get("used_rect")]
+    for part in texts:
+        if not _inside(part["used_rect"], part["rect"]):
+            yield f"{part['component_id']} prints outside its box"
+        if not _inside(part["used_rect"], page["rect"], 0):
+            yield f"{part['component_id']} prints outside the page"
+    yield from _printed_over(page["components"])
+
+
+def _printed_over(parts):
+    """Yield each text that lies over another text, an image or a rule."""
+    printed, rules = [], []
+    for part in parts:
+        name, kind = part["component_id"], part["component_type"]
+        if kind == "image" or part.get("used_rect"):
+            printed.append((name, kind == "image", part.get("used_rect", part["rect"])))
+        elif kind in ("rule", "line") and not any(mark in name for mark in BACKGROUNDS):
+            rules.append((name, part["rect"]))
+
+    for index, (name, is_image, rect) in enumerate(printed):
+        for other, other_is_image, other_rect in printed[index + 1 :]:
+            if not (is_image and other_is_image) and _overlap(rect, other_rect):
+                yield f"{name} lies over {other}"
+        if not is_image:
+            yield from (f"{name} crosses {rule}" for rule, place in rules if _overlap(rect, place))
+
+
+def _faults(layout):
+    return [
+        f"page {page['page_num']}: {fault}"
+        for page in layout["pages"]
+        for fault in _page_faults(page)
+    ]
+
+
+@pytest.mark.parametrize("design,kind,size", tuple(_cases()))
+def test_long_values_are_printed_whole(tmp_path, design, kind, size):
+    layout = _layout(tmp_path, _long_values(tmp_path, design, kind, size))
+    assert _faults(layout) == []
+
+
+@pytest.mark.parametrize("rows", tuple(FREE_TEXT))
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(("kit_index",))))
+def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, size, rows):
+    made = _sample(tmp_path, design, kind, size)
+    inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
+    try:
+        layout = _layout(tmp_path, inputs)
+    except ValueError as error:
+        assert re.search(r"p\d+-inventory-\d+", str(error))
+    else:
+        assert _faults(layout) == []
+
+
+def test_faults_are_found_in_a_layout_report():
+    def part(name, kind, box, used=None):
+        made = {"component_id": name, "component_type": kind, "rect": _rect(*box)}
+        return made | ({"used_rect": _rect(*used)} if used else {})
+
+    page = {
+        "page_num": 1,
+        "rect": _rect(0, 0, 100, 100),
+        "overflow_component_ids": ["p1-title"],
+        "out_of_bounds_component_ids": ["p1-stamp"],
+        "separation_constraints": [
+            {"first_region_id": "p1-a", "second_region_id": "p1-b", "satisfied": False}
+        ],
+        "components": [
+            part("p1-name", "text", (10, 10, 30, 5), (10, 10, 45, 5)),
+            part("p1-note", "text", (10, 12, 30, 5), (10, 12, 20, 5)),
+            part("p1-code", "image", (10, 15.5, 20, 20)),
+            part("p1-row-rule", "rule", (0, 13, 100, 0.2)),
+            part("p1-grid-x-0", "line", (0, 11, 100, 0.2)),
+            part("p1-edge", "text", (90, 90, 20, 5), (90, 90, 20, 5)),
+        ],
+    }
+
+    assert _faults({"pages": [page]}) == [
+        "page 1: p1-title overflows its box",
+        "page 1: p1-stamp leaves the page",
+        "page 1: p1-a is not apart from p1-b",
+        "page 1: p1-name prints outside its box",
+        "page 1: p1-edge prints outside the page",
+        "page 1: p1-name lies over p1-note",
+        "page 1: p1-name crosses p1-row-rule",
+        "page 1: p1-note lies over p1-code",
+        "page 1: p1-note crosses p1-row-rule",
+    ]
+
+
+def _rect(x, y, width, height):
+    return {"x_mm": x, "y_mm": y, "right_mm": x + width, "bottom_mm": y + height}
