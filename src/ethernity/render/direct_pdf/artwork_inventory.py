@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from ethernity.render.direct_pdf.artwork import (
     Artwork,
+    bound_text,
     document_values,
     place_elements,
     text_style,
@@ -106,12 +107,12 @@ def _wrapped_height(
     painter: Artwork, element: LayoutElement, values: Mapping[str, str | int], width_mm: float
 ) -> float:
     if element.runs:
-        runs = painter.styled_runs(element, values)
+        runs = painter.styled_runs(element.key, element, values)
         box = RunsBox(element.key, runs, line_height_multiplier=element.line_height)
         return box.height_mm(painter.surface, width_mm)
     return fit_text_to_width(
         painter.surface,
-        element.text.format_map(values),
+        bound_text(element.key, element.text, values),
         text_style(painter.definition, element.style or ""),
         max_width_mm=width_mm,
         line_height_multiplier=element.line_height,

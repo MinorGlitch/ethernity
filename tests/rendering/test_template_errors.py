@@ -8,6 +8,7 @@ import pytest
 
 from ethernity.page_sizes import PaperSize
 from ethernity.render.design_style import load_design_style, load_page_template
+from tests.rendering.external_design import plan_elements
 
 TITLE = {"key": "title", "kind": "text", "box": [10, 10, 50, 8], "text": "x", "style": "body"}
 
@@ -61,3 +62,18 @@ def test_compact_layout_error_names_the_file_and_the_element(tmp_path):
 
     with pytest.raises(ValueError, match=r"small\.json.*min_size \(element 'small-title'\)"):
         load_page_template(tmp_path, PaperSize("A5", "A5", 148, 210))
+
+
+@pytest.mark.parametrize(
+    "content",
+    (
+        {"text": "Sheet {sheet_number}"},
+        {"text": "Sheet {sheet_number}", "angle": 90},
+        {"text": "{sheet_number}", "arc": {"center": [25, 4], "radius": 20}},
+        {"text": "", "runs": [{"text": "Sheet "}, {"text": "{sheet_number:02d}"}]},
+    ),
+    ids=("plain", "turned", "arc", "runs"),
+)
+def test_text_without_a_value_in_the_document_names_the_element_and_the_binding(tmp_path, content):
+    with pytest.raises(ValueError, match=r"p1-title: this document has no \{sheet_number\}"):
+        plan_elements(tmp_path, {**TITLE, **content})

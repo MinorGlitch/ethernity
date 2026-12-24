@@ -253,7 +253,7 @@ class Artwork:
         assert element.arc is not None
         return ArcText(
             placed.key,
-            element.text.format_map(placed.values),
+            bound_text(placed.key, element.text, placed.values),
             self._element_style(element),
             element.arc,
             shrink=element.fit == "shrink",
@@ -269,7 +269,7 @@ class Artwork:
         if element.runs:
             return RunsBox(
                 placed.key,
-                self.styled_runs(element, placed.values),
+                self.styled_runs(placed.key, element, placed.values),
                 policy=TextFitPolicy(element.fit),
                 max_lines=element.max_lines,
                 min_size_pt=min_size,
@@ -278,7 +278,7 @@ class Artwork:
             ).plan(self.surface, rect)
         return components.TextBox(
             placed.key,
-            element.text.format_map(placed.values),
+            bound_text(placed.key, element.text, placed.values),
             self._element_style(element),
             policy=TextFitPolicy(element.fit),
             max_lines=element.max_lines,
@@ -289,13 +289,13 @@ class Artwork:
         ).plan(self.surface, rect)
 
     def styled_runs(
-        self, element: LayoutElement, values: Mapping[str, str | int]
+        self, component_id: str, element: LayoutElement, values: Mapping[str, str | int]
     ) -> tuple[StyledRun, ...]:
         """Return the current text of each run; ``font_size`` changes the element's own style."""
         own_style = self._element_style(element)
         return tuple(
             StyledRun(
-                run.text.format_map(values),
+                bound_text(component_id, run.text, values),
                 text_style(self.definition, run.style) if run.style else own_style,
             )
             for run in element.runs
@@ -405,6 +405,14 @@ def _text_metadata(
         continuation_index=int(values.get("continuation_index", 0)),
         value_prefix=element.value_prefix,
     )
+
+
+def bound_text(component_id: str, text: str, values: Mapping[str, str | int]) -> str:
+    """Fill the bindings of a text with the values of the document."""
+    try:
+        return text.format_map(values)
+    except KeyError as exc:
+        raise ValueError(f"{component_id}: this document has no {{{exc.args[0]}}}") from exc
 
 
 def text_style(definition: Template, name: str) -> TextStyle:
