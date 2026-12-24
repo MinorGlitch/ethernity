@@ -65,6 +65,8 @@ class RunsBox:
         except TextFitError as exc:
             raise component_text_fit_error(self.component_id, exc) from exc
         pieces = self._place(surface, rect, lines)
+        # Wrapped spaces leave no line.
+        printed = [run for line in lines for run in line.runs] or self.runs
         layout = TextPlacement(
             component_id=self.component_id,
             rect=rect,
@@ -72,7 +74,7 @@ class RunsBox:
             policy=self.policy,
             line_count=len(lines),
             overflow_line_count=0,
-            font_size_pt=min(run.style.size_pt for line in lines for run in line.runs),
+            font_size_pt=min(run.style.size_pt for run in printed),
             overflow=False,
         )
         return PlacedTextPlan(self.component_id, pieces, layout)

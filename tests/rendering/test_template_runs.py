@@ -89,7 +89,9 @@ def test_impossible_runs_are_rejected_when_the_design_loads(tmp_path, element, m
 @pytest.mark.parametrize("policy", (TextFitPolicy.FAIL, TextFitPolicy.WRAP, TextFitPolicy.SHRINK))
 @pytest.mark.parametrize("align", TextAlign)
 @pytest.mark.parametrize("family", ("Helvetica", "Public Sans"))
-@pytest.mark.parametrize("words", ("One line", "Two\nlines", "gap\n\nbelow gap", "  spaces  in "))
+@pytest.mark.parametrize(
+    "words", ("One line", "Two\nlines", "gap\n\nbelow gap", "  spaces  in ", "  ", " \n ")
+)
 def test_one_run_is_printed_like_plain_text(surface, policy, align, family, words):
     style = TextStyle(family, 13, char_spacing_pt=0.4)
     rect = PdfRect(10, 20, 30, 30)
@@ -193,6 +195,16 @@ def test_run_with_an_empty_value_prints_nothing(surface):
     empty = RunsBox("a", (StyledRun("", style),)).plan(surface, PdfRect(5, 6, 50, 20))
     assert empty.placed_text == ()
     assert edges(empty.layout.used_rect) == (5, 6, 5, 6)
+
+
+@pytest.mark.parametrize("fit", ("fail", "wrap", "shrink"))
+@pytest.mark.parametrize("angle", (0, 30))
+def test_runs_of_spaces_only_leave_an_empty_place(tmp_path, fit, angle):
+    blank = text([{"text": " "}, {"text": "  ", "style": "strong"}], fit=fit, angle=angle)
+    below = text([{"text": "below"}], box=(20, 90, 80, 8)) | {"key": "below"}
+    inputs, result = render_elements(tmp_path, blank, below, QR)
+    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="external")
+    assert "below" in PdfReader(inputs.output_path).pages[0].extract_text()
 
 
 def test_runs_adapt_to_the_paper_groups_stretches_and_repeats(tmp_path):
