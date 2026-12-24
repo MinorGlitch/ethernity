@@ -98,16 +98,21 @@ component and `gap_after` sets the minimum gap in millimeters. The original posi
 when the heading fits. `max_lines` keeps encoded payload rows on one line; `scale_height` lets
 instruction boxes fit within their allotted space on smaller paper.
 
-Document layouts declare the content areas they need. Recovery documents have measured metadata
-and fallback profiles, including a separate passphrase continuation page. Recovery `metadata`
-has `content`, a list of elements laid out by [stacks](#stacks). They bind `{passphrase}`,
-`{quorum}`, `{signing_public_key}` and `{signing_public_key_inline}`, the labels
-`{passphrase_label}` and `{quorum_label}`, and `{passphrase_guidance}`; a value that is not
-printed is empty, so `visible` hides its field. Content that grows down the page states
-`reference_bottom`, where its bottom lies in the drawing. Content anchored at its bottom
-states `reference_top` instead. The fallback text, and the page elements whose top lies from
-`shift_start` to `shift_end`, move by the difference between that edge and the measured one.
-Recovery facts that move nothing else can be a stack among the page elements. Recovery sheets
+Document layouts declare the content areas they need. A recovery page is laid out by
+[stacks](#stacks) among its elements. The recovery facts, what stands between them and the
+fallback text, and the stack that takes the fallback lines are children of one stack, so facts
+that need more lines push the text down and leave it fewer rows, and short facts give the room
+back. A page whose facts stand below the text is the same stack in the other order. The facts
+bind `{passphrase}`, `{quorum}`, `{signing_public_key}` and `{signing_public_key_inline}`, the
+labels `{passphrase_label}` and `{quorum_label}`, and `{passphrase_guidance}`; a value that is
+not printed is empty, so `visible` hides its field. A continuation page that shows the facts
+again has them among its own elements; a passphrase that has pages of its own is left out
+there. `recovery` says how the lines are counted. `first` and `continuation` give, for the
+first page and for those after it, the `row_height`, the `body_style` a line is measured in,
+the `safety` width kept free at the end of a line, the number of `columns`, and `fill_rows`
+when the rows share out the whole height of their stack. `passphrase` gives the `width` and
+`height` a passphrase has among the facts, and the `page` that one too long for them
+continues on: its room there is the text that prints `{continuation_text}`. Recovery sheets
 have readable density profiles for fitting their payload on one page. Inventory tables measure
 each row and paginate without truncating descriptions. Templates choose appearance; the engine
 owns encoding, content measurement, pagination, and payload accounting.
@@ -120,9 +125,10 @@ engine takes the first at which all lines fit the room of the rows, and refuses 
 text fits at none of them. `safety` is the width kept free at the end of a line, and
 `balanced_columns` fills the columns of a density evenly.
 Fallback line numbers continue within each frame across page breaks and restart for a new
-frame. Number gutters account for three or more digits without losing encoded data.
-`number_maximum_width` caps a recovery profile's number gutter when its number element uses
-`fit: "shrink"`. Keep its minimum font size readable and verify the maximum line count fits.
+frame. A number printed in the text of its line takes its width from the line, however many
+digits it has. A number in a text of its own keeps the box its row gives it: give that text
+`fit: "shrink"` so that a number with more digits than the box was drawn for still prints,
+and keep its minimum font size readable.
 Recovery `section_gap_rows` reserves blank rows between frame cards on the same page.
 The gap is included in pagination and is omitted at the start of a page.
 A sheet density can set `title_height` when its heading font needs more height than the
@@ -300,7 +306,8 @@ value that needs more lines pushes what follows it. Its settings are under `stac
   `share`. `min_height` is the least height of a child or of a stack.
 - Children are text, panels, rules, ellipses, hatching, images, groups and other stacks. A
   shape has no content, so it needs a length, or `"fill"`, along its stack.
-- A `group` child is its component laid out as layers. With `qr_slot`, a group or an image
+- A `group` child is its component laid out as layers; the elements of that component take
+  no `after` or `repeat`. With `qr_slot`, a group or an image
   shows that QR code. An image without a size is the largest square that its room holds, at
   the top, on the side of its `align`.
 - `hatch` draws slanted lines in the color of its `fill`, `line_width` wide and `spacing`
@@ -333,7 +340,9 @@ The `box` of a stack is in template coordinates and scales with the page like an
 length inside a stack is in printed millimeters and does not scale, like the size of text.
 `"scale": "page"` changes that for a stack and the stacks inside it: their lengths then follow
 the page, across by its width and down by its height, like a box. Use it for a part that was
-drawn to fill the page, such as a sheet. The size of text never scales.
+drawn to fill the page, such as a sheet. A stack inside it returns to printed millimeters with
+`"scale": "none"`. The `min_height` of a stack is one of its own lengths and scales as they
+do. The size of text never scales.
 
 A box with zero height is as high as the content, and at least `min_height`. With
 `"anchor": "bottom"` the stack ends where its box ends and grows up the page; a box with a
@@ -341,11 +350,17 @@ height is then the most it may grow. A box with a height is an error when the co
 more.
 
 A stack with `rows` in place of `children` is filled by the document: `rows` names an element
-for each kind of row, `title` and `row` on a sheet, and the engine makes one from it for each
-line it prints, at the size and row height of the density. `{title}`, `{payload}` and
-`{number}` are the bindings of a row. A line is as long as the text with `{payload}` has room
-for, after what that text prints before it. `column_gap` lies between columns when a density
-has more than one. A page has one stack with rows.
+for each kind of row, `title` and `row`, and the engine makes one from it for each line it
+prints: on a sheet at the size and row height of the density, on a recovery page at the
+`row_height` of its class of page. `{title}`, `{payload}` and `{number}` are the bindings of a
+row. A line is as long as the text with `{payload}` has room for, after what that text prints
+before it and beside a number in a text of its own. `column_gap` lies between columns when
+there is more than one. A page has one stack with rows, and its height is the room the rest
+of the page leaves it.
+
+A recovery page may name two more kinds of row. `section` lies behind the rows of one frame,
+from its title to its last line on the page, and makes them a card. `empty` is printed in
+every row of the page that holds no line, so that a ruled page is ruled to its end.
 
 ```json
 {"key": "lines", "kind": "stack", "stack": {"padding": [1, 0, 1, 0], "column_gap": 4, "rows": {
@@ -399,16 +414,13 @@ Fallback section components receive their measured height. Set `stretch_x` on a 
 to fill the profile's width; the same card can then serve full-size and compact pages.
 The card of a sheet is a stack of layers: its panel fills the stack, and the stack is as high
 as the rows it holds.
-Separate number columns grow to fit the displayed line number. The payload text and its
-enclosing panel give up the same width, matching the paginator's measurement.
 
 The compact layout uses fewer QR codes per page, a single fallback column, and measured metadata
 stacks. Ordinary recovery sheets start at 8pt fallback text; unusually large sheet payloads can
 use the existing 6pt floor to keep one QR and its complete fallback on one sheet. Separate number
 labels remain at least 6.5pt; inline numbers use the payload font. Passphrases and recovery-document
-fallback continue onto extra pages without dropping content. Set metadata `repeat_on_continuation`
-to `false` when later fallback
-pages should use the full content area. Keep passphrase pagination and text-box line heights equal.
+fallback continue onto extra pages without dropping content. Keep passphrase pagination and
+text-box line heights equal.
 
 Document types that share composition can use a reference such as
 `"signing_key_shard": {"use": "shard"}`. The engine still supplies each document's own typed
@@ -419,11 +431,11 @@ content and instructions. Missing and cyclic references fail validation.
 - `engine.py` validates inputs and dispatches the shared document compositions.
 - `artwork.py` resolves bindings and paints declared components.
 - `flow.py` measures and places the children of stacks and cuts rows into pages.
-- `artwork_recovery.py`, `artwork_sheet.py`, and `artwork_inventory.py` measure their
-  respective content regions; `artwork_metadata.py` reports how far the measured recovery
-  metadata moves what lies below it.
+- `artwork_recovery.py` and `artwork_sheet.py` make the rows of fallback lines for the stack
+  of a page that takes them; `artwork_inventory.py` measures the inventory table.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.
-- `fallback_layout.py` paginates fallback data using measured font widths and gutters.
+- `fallback_layout.py` cuts fallback data into numbered lines and pages using measured font
+  widths.
 - `recovery_metadata.py` splits long passphrases losslessly.
 - `text_runs.py` and `placed_text.py` place runs, turned text, and text on a circle.
 - `components.py`, `page.py`, and `surface.py` measure and paint PDF primitives.

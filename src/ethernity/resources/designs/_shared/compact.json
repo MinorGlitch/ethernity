@@ -34,11 +34,11 @@
       {"key": "qr-image", "kind": "image", "box": [5, 10, 50, 50]}
     ],
     "compact-recovery-heading": [
-      {"key": "fallback-label", "kind": "text", "box": [10, 107, 128, 5], "text": "MANUAL FALLBACK", "style": "compact-heading", "fit": "wrap", "scale_height": true},
-      {"key": "fallback-guidance", "kind": "text", "box": [10, 113, 128, 4], "text": "Copy every group exactly, in numbered order.", "style": "compact-small", "fit": "wrap", "scale_height": true}
+      {"key": "fallback-label", "kind": "text", "box": [0, 1, 128, 5], "text": "MANUAL FALLBACK", "style": "compact-heading", "fit": "wrap", "scale_height": true},
+      {"key": "fallback-guidance", "kind": "text", "box": [0, 7, 128, 4], "text": "Copy every group exactly, in numbered order.", "style": "compact-small", "fit": "wrap", "scale_height": true}
     ],
     "compact-fallback-row": [
-      {"key": "fallback-line-number", "kind": "text", "box": [0, 0.2, 8, 3.8], "text": "{number:02d}.", "style": "compact-number", "fit": "wrap", "scale_height": true, "align": "right", "max_lines": 1},
+      {"key": "fallback-line-number", "kind": "text", "box": [0, 0.2, 8, 3.8], "text": "{number:02d}.", "style": "compact-number", "fit": "shrink", "scale_height": true, "align": "right", "max_lines": 1},
       {"key": "fallback-line", "kind": "text", "box": [11, 0.2, 115, 3.8], "text": "{payload}", "style": "compact-fallback", "fit": "wrap", "scale_height": true, "max_lines": 1}
     ],
     "compact-fallback-title": [
@@ -114,66 +114,8 @@
         "elements": [
           {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-shell"},
           {"key": "note", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-main-note"},
-          {"key": "heading", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-recovery-heading"}
-        ]
-      },
-      "continuation": {
-        "elements": [
-          {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-shell"},
-          {"key": "hint", "kind": "text", "box": [10, 44, 128, 7], "text": "Continue in numbered order from the preceding page.", "style": "compact-body", "fit": "wrap", "scale_height": true}
-        ]
-      },
-      "recovery": {
-        "first": {
-          "box": [10, 121, 128, 74],
-          "row_height": 4.2,
-          "body_style": "compact-fallback",
-          "number_style": "compact-number",
-          "left": 0,
-          "right": 2,
-          "number_gap": 3,
-          "number_width": 8,
-          "safety": 0.5,
-          "title": [
-            {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-fallback-title"}
-          ],
-          "row": [
-            {"key": "row", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-fallback-row"}
-          ]
-        },
-        "continuation": {
-          "box": [10, 56, 128, 139],
-          "row_height": 4.2,
-          "body_style": "compact-fallback",
-          "number_style": "compact-number",
-          "left": 0,
-          "right": 2,
-          "number_gap": 3,
-          "number_width": 8,
-          "safety": 0.5,
-          "title": [
-            {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-fallback-title"}
-          ],
-          "row": [
-            {"key": "row", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-fallback-row"}
-          ]
-        },
-        "passphrase": {
-          "page": {
-            "elements": [
-              {"key": "phrase", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-phrase-continuation"}
-            ]
-          },
-          "style": "compact-phrase",
-          "guidance_style": "compact-small",
-          "width": 128,
-          "height": 15,
-          "continuation_box": [10, 76, 128, 117],
-          "line_height": 1.12
-        },
-        "metadata": {
-          "content": [
-            {"key": "meta", "kind": "stack", "box": [10, 63, 128, 0], "stack": {"gap": 3, "children": [
+          {"key": "body", "kind": "stack", "box": [10, 63, 128, 132], "stack": {"scale": "page", "children": [
+            {"key": "meta", "kind": "stack", "stack": {"scale": "none", "gap": 3, "children": [
               {"key": "meta-box-0", "kind": "stack", "visible": "passphrase", "min_height": 4, "stack": {"padding": [0, 0, 1, 0], "children": [
                 {"key": "meta-label-0", "kind": "text", "text": "{passphrase_label}", "style": "compact-label", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1.5, 0]},
                 {"key": "meta-guidance-0", "kind": "text", "text": "{passphrase_guidance}", "style": "compact-small", "fit": "wrap", "line_height": 1.1, "margin": [0, 0, 1, 0], "visible": "passphrase_guidance"},
@@ -187,13 +129,40 @@
                 {"key": "meta-label-2", "kind": "text", "text": "SIGNING PUBLIC KEY", "style": "compact-label", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1.5, 0]},
                 {"key": "meta-value-2", "kind": "text", "text": "{signing_public_key}", "style": "compact-mono", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_signing_public_key"}
               ]}}
-            ]}}
-          ],
-          "reference_bottom": 104,
-          "shift_start": 106,
-          "shift_end": 196,
-          "repeat_on_continuation": false
+            ]}},
+            {"key": "heading", "kind": "group", "ref": "compact-recovery-heading", "margin": [2, 0, 0, 0], "height": 15},
+            {"key": "fallback", "kind": "stack", "height": "fill", "stack": {"rows": {
+              "title": {"key": "title", "kind": "group", "ref": "compact-fallback-title"},
+              "row": {"key": "row", "kind": "group", "ref": "compact-fallback-row"}
+            }}}
+          ]}}
+        ]
+      },
+      "recovery": {
+        "first": {"row_height": 4.2, "body_style": "compact-fallback", "safety": 0.5},
+        "continuation": {"row_height": 4.2, "body_style": "compact-fallback", "safety": 0.5},
+        "passphrase": {
+          "page": {
+            "elements": [
+              {"key": "phrase", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-phrase-continuation"}
+            ]
+          },
+          "style": "compact-phrase",
+          "guidance_style": "compact-small",
+          "width": 128,
+          "height": 15,
+          "line_height": 1.12
         }
+      },
+      "continuation": {
+        "elements": [
+          {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-shell"},
+          {"key": "hint", "kind": "text", "box": [10, 44, 128, 7], "text": "Continue in numbered order from the preceding page.", "style": "compact-body", "fit": "wrap", "scale_height": true},
+          {"key": "fallback", "kind": "stack", "box": [10, 56, 128, 139], "stack": {"scale": "page", "rows": {
+            "title": {"key": "title", "kind": "group", "ref": "compact-fallback-title"},
+            "row": {"key": "row", "kind": "group", "ref": "compact-fallback-row"}
+          }}}
+        ]
       }
     },
     "shard": {

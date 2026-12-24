@@ -41,8 +41,19 @@ def _components(result, page_number):
     return result.layout_report.pages[page_number - 1].components
 
 
+def _body(document):
+    """Return the children of the stack that lays out the first recovery page."""
+    body = next(e for e in document["first"]["elements"] if e["key"] == "body")
+    return body["stack"]["children"]
+
+
 def test_recovery_page_without_a_metadata_block_prints_its_fallback(tmp_path, use_ledger):
-    use_ledger("recovery", lambda document: document["recovery"].update(metadata=None))
+    def leave_out_metadata(document):
+        body = next(e for e in document["first"]["elements"] if e["key"] == "body")
+        room = {"key": "room", "kind": "panel", "height": 17.1, "fill": "#ffffff"}
+        body["stack"]["children"] = (room, *_body(document)[1:])
+
+    use_ledger("recovery", leave_out_metadata)
     inputs = inputs_for(tmp_path, "ledger", "recovery")
 
     result = render_frames_to_pdf(inputs)
@@ -57,7 +68,6 @@ def test_repeated_metadata_leaves_out_a_passphrase_that_has_its_own_pages(tmp_pa
         document["continuation"] = None
         recovery = document["recovery"]
         recovery["continuation"] = recovery["first"]
-        recovery["metadata"]["repeat_on_continuation"] = True
 
     use_ledger("recovery", repeat_first_page)
 
@@ -105,7 +115,7 @@ def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, 
 
 def test_metadata_field_prints_another_value_of_the_document_in_capitals(tmp_path, use_ledger):
     def change(document):
-        (fields,) = document["recovery"]["metadata"]["content"]
+        (fields,) = _body(document)[0]["stack"]["children"]
         (value,) = fields["stack"]["children"][-1]["stack"]["children"]
         value["text"] = "{generator_upper}"
 

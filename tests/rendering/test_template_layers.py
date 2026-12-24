@@ -85,6 +85,27 @@ def test_lengths_in_a_stack_follow_the_page_when_it_says_so(tmp_path):
     )
 
 
+def test_least_height_of_a_stack_follows_the_page_when_its_lengths_do(tmp_path):
+    fixed = stack(words("first"), key="fixed", stroke="#000000") | {"min_height": 20}
+    scaled = stack(words("second"), key="scaled", stroke="#000000", scale="page")
+    scaled["min_height"] = 20
+    del fixed["box"], scaled["box"]
+
+    plans = plan_elements(tmp_path, stack(fixed, scaled, box=(20, 30, 80, 0)), QR, size=LETTER)
+
+    heights = [plans[key].layout.rect.height_mm for key in ("fixed", "scaled")]
+    assert heights == pytest.approx([20, 20 * SCALE_Y])
+
+
+def test_component_in_a_stack_takes_no_repeat(tmp_path):
+    mark = {"key": "mark", "kind": "rule", "fill": "#000000", "box": [0, 0, 5, 1]}
+    marks = {"marks": [mark | {"repeat": 2, "step": [0, 3]}]}
+    element = stack({"key": "marks", "kind": "group", "ref": "marks"}, direction="layers")
+
+    with pytest.raises(ValueError, match="marks: a component in a stack takes no after or repeat"):
+        plan_elements(tmp_path, element, QR, components=marks)
+
+
 @pytest.mark.parametrize(("align", "left"), (("left", 25), ("center", 47.5), ("right", 70)))
 def test_qr_code_in_a_stack_is_the_largest_square_that_its_room_holds(tmp_path, align, left):
     code = {"key": "code", "kind": "image", "qr_slot": 0, "height": "fill", "align": align}

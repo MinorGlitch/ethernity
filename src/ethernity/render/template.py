@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from ethernity.render.geometry import Bounds, BoxFit, Point, outline_bounds, turned_bounds
 
@@ -556,91 +556,45 @@ def _validate_flow_references(node: dict) -> None:
 
 
 class FallbackProfile(TemplateModel):
-    box: Rectangle
-    row_height: float = Field(gt=0)
+    """How the fallback lines of a recovery page are measured and counted.
+
+    The lines are the rows of the stack with rows on the page. A row is ``row_height`` high,
+    less on a page shorter than the drawing, and a taller page holds more rows instead of
+    higher ones; with ``fill_rows`` the rows share out all the room of their stack. A line is
+    as long as the text of the row template that prints ``{payload}`` is wide, less
+    ``safety``, counted in ``body_style``.
+    """
+
+    row_height: Positive
     body_style: str
-    number_style: str
-    left: float = 0
-    right: float = 0
-    reserved: float = 0
-    number_gap: float = 0
-    number_width: float = 0
-    number_maximum_width: Positive | None = None
-    number_padding: float = 0
-    inline_number: bool = False
-    safety: float = 0.2
+    safety: NonNegative = 0.2
     columns: int = Field(default=1, ge=1, le=2)
-    column_gap: float = 0
     fill_rows: bool = False
-    title: Elements = ()
-    row: Elements
-    section: Elements = ()
-    empty: Elements = ()
 
 
 class PassphraseLayout(TemplateModel):
+    """A passphrase too long for the first page continues on pages of its own.
+
+    ``width`` and ``height`` are the room its lines have on the first page. A later page prints
+    what its text with ``{continuation_text}`` has room for.
+    """
+
     page: PageArtwork
     style: str
     guidance_style: str
-    width: float
-    height: float
-    continuation_box: Rectangle
+    width: Positive
+    height: Positive
     line_height: float = 1.15
     single_line: bool = False
 
 
 class RecoveryArtwork(TemplateModel):
+    """How a recovery document fills its pages with fallback lines and a long passphrase."""
+
     first: FallbackProfile
     continuation: FallbackProfile
     passphrase: PassphraseLayout
-    metadata: MetadataArtwork | None = None
     section_gap_rows: int = Field(default=0, ge=0)
-
-
-def _refuse_retired(value: object) -> None:
-    if value is not None:
-        raise ValueError(
-            "no longer read: recovery metadata is a list of elements under 'content',"
-            " laid out by stacks"
-        )
-
-
-_Retired = Annotated[None, BeforeValidator(_refuse_retired)]
-
-
-class MetadataArtwork(TemplateModel):
-    """Recovery facts that are measured before the fallback text gets what room is left.
-
-    The content is placed like the elements of a page. Content that grows down the page says
-    where its bottom lies in the drawing with ``reference_bottom``; content that is anchored
-    at its bottom and grows up the page says where its top lies with ``reference_top``. The
-    measured edge moves the fallback text, and the page elements whose top lies from
-    ``shift_start`` to ``shift_end``, by the difference.
-    """
-
-    content: Elements
-    reference_bottom: float | None = None
-    reference_top: float | None = None
-    repeat_on_continuation: bool = True
-    shift_start: float = 0
-    shift_end: float = 0
-    minimum_bottom: float = 0
-    # The settings of the fixed field layouts, named so that an older design is told what changed.
-    flow: _Retired = Field(default=None, exclude=True)
-    fields: _Retired = Field(default=None, exclude=True)
-
-    @model_validator(mode="after")
-    def validate_reference(self) -> Self:
-        if not self.content:
-            raise ValueError("recovery metadata needs content")
-        if (self.reference_bottom is None) == (self.reference_top is None):
-            raise ValueError("recovery metadata needs reference_bottom or reference_top, not both")
-        return self
-
-    @property
-    def bottom_anchor(self) -> bool:
-        """Whether the content grows up the page from a fixed bottom."""
-        return self.reference_top is not None
 
 
 class SheetDensity(TemplateModel):

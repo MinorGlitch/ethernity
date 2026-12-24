@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -128,8 +129,9 @@ class RowsPlace:
 
 @dataclass(frozen=True)
 class TextRoom:
-    """The width a row gives one of its texts, what it prints before a binding, and its style."""
+    """The width a row gives the text that prints a binding, and what it prints before it."""
 
+    element: LayoutElement
     width_mm: float
     lead_mm: float
     style: TextStyle
@@ -312,7 +314,7 @@ class Artwork:
             # A stack with nothing to show is not there: it has no panel and takes no room.
             return replace(rect, height_mm=0), []
         if not element.box[3] or element.stack.anchor == "bottom":
-            height = max(element.min_height, node.measure(rect.width_mm).height_mm)
+            height = max(node.sizing.min_height_mm, node.measure(rect.width_mm).height_mm)
             if element.box[3] and height > rect.height_mm + 1e-9:
                 raise ValueError(
                     f"{node.key}: its content is {height:.2f} mm high"
@@ -417,14 +419,25 @@ class Artwork:
         )
         row = flow.Stack(key, flow.Sizing(), (node,), "layers")
         row.place(PdfRect(0, 0, size.width_mm, size.height_mm))
-        marker = "{" + binding + "}"
+        marker = re.compile(r"\{" + binding + r"\b")
         for text in placed:
-            before, found, _ = text.element.text.partition(marker)
+            found = marker.search(text.element.text)
             if found:
                 style = self._element_style(text.element)
-                lead = self.surface.measure_text_width(bound_text(text.key, before, values), style)
-                return TextRoom(text.rect.width_mm, lead, style)
-        raise ValueError(f"{key}: no text of the row prints {marker}")
+                before = bound_text(text.key, text.element.text[: found.start()], values)
+                lead = self.surface.measure_text_width(before, style)
+                return TextRoom(text.element, text.rect.width_mm, lead, style)
+        raise ValueError(f"{key}: no text of the row prints {{{binding}}}")
+
+    def cells_node(
+        self, place: RowsPlace, key: str, cells: Sequence[flow.Node | None], height_mm: float
+    ) -> flow.Node:
+        """Return one row of cells side by side, each as wide as the others; a cell may be empty."""
+        even = tuple(
+            flow.Stack(f"{key}-{index}", flow.Sizing(width="fill"), () if cell is None else (cell,))
+            for index, cell in enumerate(cells)
+        )
+        return flow.Stack(key, flow.Sizing(height=height_mm), even, "across", place.column_gap_mm)
 
     def columns_node(
         self, place: RowsPlace, prefix: str, columns: Sequence[Sequence[flow.Node]], count: int
@@ -546,10 +559,10 @@ class Artwork:
             inner = replace(
                 inner, item=item, values={**filling.values, **qr_values(item, is_kit=is_kit)}
             )
-        children = tuple(
-            self.flow_node(child, inner)
-            for child in self._shown(self.definition.components[element.ref or ""], inner)
-        )
+        component = self.definition.components[element.ref or ""]
+        if any(child.after or child.repeat > 1 for child in component):
+            raise ValueError(f"{key}: a component in a stack takes no after or repeat")
+        children = tuple(self.flow_node(child, inner) for child in self._shown(component, inner))
         return flow.Stack(key, _sizing(element, filling.factors), children, "layers")
 
     def _stack_node(
@@ -574,9 +587,13 @@ class Artwork:
         def panel(rect: PdfRect) -> PaintPlan:
             return self._plan_panel(_PlacedElement(key, element, rect, filling.values, None))
 
+        # The least height of a stack is one of its own lengths, like its gap and padding.
+        sizing = replace(
+            _sizing(element, filling.factors), min_height_mm=element.min_height * factors[1]
+        )
         return flow.Stack(
             key,
-            _sizing(element, filling.factors),
+            sizing,
             tuple(children),
             layout.direction,
             layout.gap * factors[layout.direction != "across"],

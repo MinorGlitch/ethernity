@@ -108,46 +108,46 @@
         "first": {
           "elements": [
             {"key": "heading", "kind": "group", "box": [0, 0, 0, 0], "ref": "recovery-heading"},
-            {"key": "instructions", "kind": "group", "box": [0, 0, 0, 0], "ref": "recovery-instructions"}
+            {"key": "body", "kind": "stack", "box": [14, 32, 182, 245], "stack": {"scale": "page", "children": [
+              {"key": "meta-room", "kind": "stack", "min_height": 28.364, "stack": {"children": [
+                {"key": "meta", "kind": "stack", "stack": {"scale": "none", "gap": 1.2, "children": [
+                  {"key": "meta-box-0", "kind": "stack", "min_height": 4, "stack": {"direction": "across", "children": [
+                    {"key": "meta-label-0", "kind": "text", "text": "{document_id_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                    {"key": "meta-column-0", "kind": "stack", "width": "fill", "stack": {"children": [{"key": "meta-value-0", "kind": "text", "text": "{doc_id}", "style": "metadata-value", "fit": "wrap", "line_height": 1.1}]}}
+                  ]}},
+                  {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "min_height": 4, "stack": {"direction": "across", "children": [
+                    {"key": "meta-label-1", "kind": "text", "text": "{quorum_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                    {"key": "meta-column-1", "kind": "stack", "width": "fill", "stack": {"children": [
+                      {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "metadata-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_quorum"}
+                    ]}}
+                  ]}},
+                  {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "min_height": 4, "stack": {"direction": "across", "children": [
+                    {"key": "meta-label-2", "kind": "text", "text": "SIGNING PUB KEY", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                    {"key": "meta-column-2", "kind": "stack", "width": "fill", "stack": {"children": [
+                      {"key": "meta-value-2", "kind": "text", "text": "{signing_public_key_inline}", "style": "key-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_signing_public_key"}
+                    ]}}
+                  ]}},
+                  {"key": "meta-box-3", "kind": "stack", "visible": "passphrase", "min_height": 4, "stack": {"direction": "across", "children": [
+                    {"key": "meta-label-3", "kind": "text", "text": "{passphrase_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                    {"key": "meta-column-3", "kind": "stack", "width": "fill", "stack": {"children": [
+                      {"key": "meta-guidance-3", "kind": "text", "text": "{passphrase_guidance}", "style": "recovery-guidance", "fit": "wrap", "line_height": 1.1, "margin": [0, 0, 1, 0], "visible": "passphrase_guidance"},
+                      {"key": "meta-value-3", "kind": "text", "text": "{passphrase}", "style": "key-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_passphrase"}
+                    ]}}
+                  ]}}
+                ]}}
+              ]}},
+              {"key": "instructions", "kind": "group", "ref": "recovery-instructions", "margin": [3, 0, 0, 0], "height": 18},
+              {"key": "fallback", "kind": "stack", "height": "fill", "stack": {"rows": {
+                "section": {"key": "card", "kind": "stack", "stack": {"direction": "layers", "children": [{"key": "panel", "kind": "panel", "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.3}]}},
+                "title": {"key": "title", "kind": "group", "ref": "fallback-title"},
+                "row": {"key": "row", "kind": "group", "ref": "fallback-row"}
+              }}}
+            ]}}
           ]
         },
         "recovery": {
-          "first": {
-            "box": [14, 81.364, 182, 195.636],
-            "row_height": 4.5,
-            "body_style": "fallback-body",
-            "number_style": "fallback-body",
-            "left": 3,
-            "right": 3,
-            "inline_number": true,
-            "section": [
-              {"key": "card", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-card"}
-            ],
-            "title": [
-              {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-title"}
-            ],
-            "row": [
-              {"key": "row", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-row"}
-            ]
-          },
-          "continuation": {
-            "box": [14, 38, 182, 239],
-            "row_height": 4.5,
-            "body_style": "fallback-body",
-            "number_style": "fallback-body",
-            "left": 3,
-            "right": 3,
-            "inline_number": true,
-            "section": [
-              {"key": "card", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-card"}
-            ],
-            "title": [
-              {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-title"}
-            ],
-            "row": [
-              {"key": "row", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-row"}
-            ]
-          },
+          "first": {"row_height": 4.5, "body_style": "fallback-body"},
+          "continuation": {"row_height": 4.5, "body_style": "fallback-body"},
           "passphrase": {
             "page": {
               "elements": [
@@ -158,51 +158,19 @@
             "guidance_style": "recovery-guidance",
             "width": 153,
             "height": 24,
-            "continuation_box": [63, 70, 84, 193],
             "line_height": 1.1,
             "single_line": true
-          },
-          "metadata": {
-            "content": [
-              {"key": "meta", "kind": "stack", "box": [14, 32, 182, 0], "stack": {"gap": 1.2, "children": [
-                {"key": "meta-box-0", "kind": "stack", "min_height": 4, "stack": {"direction": "across", "children": [
-                  {"key": "meta-label-0", "kind": "text", "text": "{document_id_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
-                  {"key": "meta-column-0", "kind": "stack", "width": "fill", "stack": {"children": [
-                    {"key": "meta-value-0", "kind": "text", "text": "{doc_id}", "style": "metadata-value", "fit": "wrap", "line_height": 1.1}
-                  ]}}
-                ]}},
-                {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "min_height": 4, "stack": {"direction": "across", "children": [
-                  {"key": "meta-label-1", "kind": "text", "text": "{quorum_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
-                  {"key": "meta-column-1", "kind": "stack", "width": "fill", "stack": {"children": [
-                    {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "metadata-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_quorum"}
-                  ]}}
-                ]}},
-                {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "min_height": 4, "stack": {"direction": "across", "children": [
-                  {"key": "meta-label-2", "kind": "text", "text": "SIGNING PUB KEY", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
-                  {"key": "meta-column-2", "kind": "stack", "width": "fill", "stack": {"children": [
-                    {"key": "meta-value-2", "kind": "text", "text": "{signing_public_key_inline}", "style": "key-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_signing_public_key"}
-                  ]}}
-                ]}},
-                {"key": "meta-box-3", "kind": "stack", "visible": "passphrase", "min_height": 4, "stack": {"direction": "across", "children": [
-                  {"key": "meta-label-3", "kind": "text", "text": "{passphrase_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
-                  {"key": "meta-column-3", "kind": "stack", "width": "fill", "stack": {"children": [
-                    {"key": "meta-guidance-3", "kind": "text", "text": "{passphrase_guidance}", "style": "recovery-guidance", "fit": "wrap", "line_height": 1.1, "margin": [0, 0, 1, 0], "visible": "passphrase_guidance"},
-                    {"key": "meta-value-3", "kind": "text", "text": "{passphrase}", "style": "key-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_passphrase"}
-                  ]}}
-                ]}}
-              ]}}
-            ],
-            "reference_bottom": 60.364,
-            "shift_start": 63.364,
-            "shift_end": 81.364,
-            "minimum_bottom": 60.364,
-            "repeat_on_continuation": false
           },
           "section_gap_rows": 1
         },
         "continuation": {
           "elements": [
-            {"key": "header", "kind": "group", "box": [0, 0, 0, 0], "ref": "recovery-continuation"}
+            {"key": "header", "kind": "group", "box": [0, 0, 0, 0], "ref": "recovery-continuation"},
+            {"key": "fallback", "kind": "stack", "box": [14, 38, 182, 239], "stack": {"scale": "page", "rows": {
+              "section": {"key": "card", "kind": "stack", "stack": {"direction": "layers", "children": [{"key": "panel", "kind": "panel", "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.3}]}},
+              "title": {"key": "title", "kind": "group", "ref": "fallback-title"},
+              "row": {"key": "row", "kind": "group", "ref": "fallback-row"}
+            }}}
           ]
         }
       },
@@ -329,9 +297,6 @@
         {"key": "heading", "kind": "group", "box": [14, 14, 182, 0], "ref": "kit-heading"},
         {"key": "footer", "kind": "group", "box": [0, 0, 0, 0], "ref": "footer"}
       ],
-      "fallback-card": [
-        {"key": "panel", "kind": "panel", "box": [0, 0, 0, 0], "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.3, "stretch_x": true, "stretch_y": true}
-      ],
       "fallback-title": [
         {"key": "title", "kind": "text", "box": [3, 0.5, 176, 4], "text": "{title}", "style": "fallback-title", "line_height": 1, "scale_height": true, "stretch_x": true}
       ],
@@ -346,8 +311,8 @@
         {"key": "footer", "kind": "group", "box": [0, 0, 0, 0], "ref": "footer"}
       ],
       "recovery-instructions": [
-        {"key": "card", "kind": "group", "box": [14, 63.364, 0, 0], "ref": "handling-card"},
-        {"key": "divider", "kind": "rule", "box": [14, 80.364, 182, 0.35], "fill": "#1f5e73"}
+        {"key": "card", "kind": "group", "box": [0, 0, 0, 0], "ref": "handling-card"},
+        {"key": "divider", "kind": "rule", "box": [0, 17, 182, 0.35], "fill": "#1f5e73"}
       ],
       "recovery-continuation": [
         {"key": "paper", "kind": "group", "box": [0, 0, 0, 0], "ref": "paper"},
@@ -619,69 +584,9 @@
         "first": {
           "elements": [
             {"key": "header", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-recovery-shell"},
-            {"key": "instructions", "kind": "group", "box": [0, 0, 0, 0], "ref": "recovery-instructions"}
-          ]
-        },
-        "continuation": {
-          "elements": [
-            {"key": "header", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-recovery-shell"},
-            {"key": "divider", "kind": "rule", "box": [10, 28, 128, 0.35], "fill": "#1f5e73"}
-          ]
-        },
-        "recovery": {
-          "section_gap_rows": 1,
-          "first": {
-            "box": [10, 94, 128, 101],
-            "row_height": 4.5,
-            "body_style": "compact-fallback",
-            "number_style": "compact-fallback",
-            "left": 3,
-            "right": 3,
-            "inline_number": true,
-            "section": [
-              {"key": "card", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-card"}
-            ],
-            "title": [
-              {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-title"}
-            ],
-            "row": [
-              {"key": "row", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-row"}
-            ]
-          },
-          "continuation": {
-            "box": [10, 32, 128, 163],
-            "row_height": 4.5,
-            "body_style": "compact-fallback",
-            "number_style": "compact-fallback",
-            "left": 3,
-            "right": 3,
-            "inline_number": true,
-            "section": [
-              {"key": "card", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-card"}
-            ],
-            "title": [
-              {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-title"}
-            ],
-            "row": [
-              {"key": "row", "kind": "group", "box": [0, 0, 0, 0], "ref": "fallback-row"}
-            ]
-          },
-          "passphrase": {
-            "page": {
-              "elements": [
-                {"key": "phrase", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-phrase-continuation"}
-              ]
-            },
-            "style": "compact-phrase",
-            "guidance_style": "compact-small",
-            "width": 122,
-            "height": 20,
-            "continuation_box": [10, 76, 128, 117],
-            "line_height": 1.12
-          },
-          "metadata": {
-            "content": [
-              {"key": "meta", "kind": "stack", "box": [10, 48, 128, 0], "stack": {"gap": 2, "children": [
+            {"key": "instructions", "kind": "group", "box": [0, 0, 0, 0], "ref": "recovery-instructions"},
+            {"key": "body", "kind": "stack", "box": [10, 48, 128, 147], "stack": {"scale": "page", "children": [
+              {"key": "meta", "kind": "stack", "stack": {"scale": "none", "gap": 2, "children": [
                 {"key": "meta-box-0", "kind": "stack", "visible": "passphrase", "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
                   {"key": "meta-label-0", "kind": "text", "text": "{passphrase_label_upper}", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
                   {"key": "meta-guidance-0", "kind": "text", "text": "{passphrase_guidance}", "style": "compact-small", "fit": "wrap", "line_height": 1.1, "margin": [0, 0, 1, 0], "visible": "passphrase_guidance"},
@@ -695,13 +600,42 @@
                   {"key": "meta-label-2", "kind": "text", "text": "SIGNING PUBLIC KEY", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
                   {"key": "meta-value-2", "kind": "text", "text": "{signing_public_key}", "style": "compact-mono", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_signing_public_key"}
                 ]}}
-              ]}}
-            ],
-            "reference_bottom": 90,
-            "shift_start": 94,
-            "shift_end": 195,
-            "repeat_on_continuation": false
-          }
+              ]}},
+              {"key": "fallback", "kind": "stack", "height": "fill", "margin": [4, 0, 0, 0], "stack": {"rows": {
+                "section": {"key": "card", "kind": "stack", "stack": {"direction": "layers", "children": [{"key": "panel", "kind": "panel", "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.3}]}},
+                "title": {"key": "title", "kind": "group", "ref": "fallback-title"},
+                "row": {"key": "row", "kind": "group", "ref": "fallback-row"}
+              }}}
+            ]}}
+          ]
+        },
+        "recovery": {
+          "first": {"row_height": 4.5, "body_style": "compact-fallback"},
+          "continuation": {"row_height": 4.5, "body_style": "compact-fallback"},
+          "passphrase": {
+            "page": {
+              "elements": [
+                {"key": "phrase", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-phrase-continuation"}
+              ]
+            },
+            "style": "compact-phrase",
+            "guidance_style": "compact-small",
+            "width": 122,
+            "height": 20,
+            "line_height": 1.12
+          },
+          "section_gap_rows": 1
+        },
+        "continuation": {
+          "elements": [
+            {"key": "header", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-recovery-shell"},
+            {"key": "divider", "kind": "rule", "box": [10, 28, 128, 0.35], "fill": "#1f5e73"},
+            {"key": "fallback", "kind": "stack", "box": [10, 32, 128, 163], "stack": {"scale": "page", "rows": {
+              "section": {"key": "card", "kind": "stack", "stack": {"direction": "layers", "children": [{"key": "panel", "kind": "panel", "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.3}]}},
+              "title": {"key": "title", "kind": "group", "ref": "fallback-title"},
+              "row": {"key": "row", "kind": "group", "ref": "fallback-row"}
+            }}}
+          ]
         }
       }
     }

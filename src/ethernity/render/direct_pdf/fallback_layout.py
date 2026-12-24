@@ -473,31 +473,6 @@ def _payload_width(
     return payload_width_mm
 
 
-def measured_fallback_number_width(
-    surface: PdfSurface,
-    fallback_page: FallbackPage,
-    *,
-    style: TextStyle,
-    minimum_width_mm: float,
-    padding_mm: float,
-    maximum_width_mm: float | None = None,
-) -> float:
-    """Measure a page-local number gutter from its widest displayed fallback label."""
-
-    if not math.isfinite(minimum_width_mm) or minimum_width_mm <= 0:
-        raise ValueError("minimum fallback number width must be finite and positive")
-    if not math.isfinite(padding_mm) or padding_mm < 0:
-        raise ValueError("fallback number padding must be finite and non-negative")
-    return _number_gutter_width(
-        surface,
-        _maximum_display_number((fallback_page,)),
-        style=style,
-        minimum_width_mm=minimum_width_mm,
-        padding_mm=padding_mm,
-        maximum_width_mm=maximum_width_mm,
-    )
-
-
 def _number_gutter_width(
     surface: PdfSurface,
     number: int,
@@ -636,7 +611,6 @@ __all__ = [
     "build_fallback_summary",
     "fallback_capacity",
     "fallback_entries",
-    "measured_fallback_number_width",
     "resolve_responsive_fallback_pagination",
 ]
 
