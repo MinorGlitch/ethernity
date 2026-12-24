@@ -49,7 +49,7 @@ For example, this component prints a title using values supplied by the engine:
 }
 ```
 
-Text, panels, rules, lines, ellipses, and QR images are shared primitives. A `group` references
+Text, panels, rules, lines, ellipses, paths, and QR images are shared primitives. A `group` references
 a named component and supplies its position. `repeat` and `step` describe regular decoration,
 such as dashed lines. QR slots associate card artwork with payloads; the shared grid handles
 partial rows and reading order.
@@ -126,6 +126,46 @@ Impossible page layouts raise an error.
 Use named bindings for variable content. Never paste sample IDs, recovery phrases, payloads,
 quorum values, or page counts into artwork. Document behavior comes from typed
 `RenderInputs.doc_type`, `origin`, and `recovery_meta`, not displayed text.
+
+## Shapes
+
+A `path` draws filled or stroked outlines:
+
+```json
+{
+  "key": "leaves",
+  "kind": "path",
+  "box": [15, 40, 20, 20],
+  "fill": "#1e823c",
+  "stroke": "#0b3d1a",
+  "line_width": 0.15,
+  "path": {
+    "proportional": true,
+    "outlines": [
+      [[10, 20], [2, 16, 2, 8, 8, 4], [12, 8, 14, 14, 10, 20]],
+      [[10, 10], [14, 8, 18, 5, 20, 0], [15, 1, 11, 4, 10, 10]]
+    ]
+  }
+}
+```
+
+Each outline starts with a point, measured in millimeters from the top left corner of the box.
+Two more numbers draw a straight line to that point. Six numbers draw a cubic curve: two control
+points and the end. A polygon is an outline of points only. One element holds up to 2,000
+segments, so a drawing with many leaves is one path, not hundreds of lines.
+
+Outlines are closed and need `fill`, `stroke`, or both. Set `closed` to `false` for an open line,
+which takes a stroke and no fill. Outlines that overlap are all filled. To cut a hole, draw the
+inner outline in the opposite direction.
+
+The outlines must stay inside the box; the control points of a curve may lie outside it. Like a
+panel, a path is stretched with the page and with `stretch_x` and `stretch_y`. `proportional`
+keeps its shape and centers it in the box instead. In a fallback section, whose elements get the
+measured height, a path keeps its own height unless it sets `stretch_y`.
+
+Half of the line width counts toward the edge of the page. The renderer rejects a path that is
+drawn after a QR code if their bounds overlap. A ring around a code is therefore placed before
+the code.
 
 ## Compact paper layouts
 

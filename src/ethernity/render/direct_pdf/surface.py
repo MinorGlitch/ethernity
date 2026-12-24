@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Set
+from collections.abc import Sequence, Set
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -19,6 +19,7 @@ from ethernity.render.direct_pdf.types import (
     TextInkMetrics,
     TextStyle,
 )
+from ethernity.render.geometry import Outline
 from ethernity.render.types import POINT_TO_MM, RenderTextMetadata
 
 
@@ -98,6 +99,17 @@ class PdfSurface(Protocol):
         line_width_mm: float = 0.2,
     ) -> None:
         """Draw a straight line segment."""
+
+    def draw_path(
+        self,
+        outlines: Sequence[Outline],
+        *,
+        closed: bool = True,
+        stroke: PdfColor | None = None,
+        fill: PdfColor | None = None,
+        line_width_mm: float = 0.2,
+    ) -> None:
+        """Draw outlines of straight lines and cubic curves as one stroked and/or filled shape."""
 
     def draw_image_bytes(self, image: bytes, rect: PdfRect, *, image_type: str = "") -> None:
         """Draw an encoded image byte payload into a rectangle."""
@@ -257,6 +269,37 @@ class FpdfSurface:
         self._set_draw_color(color)
         self._pdf.line(start_x_mm, start_y_mm, end_x_mm, end_y_mm)
 
+    def draw_path(
+        self,
+        outlines: Sequence[Outline],
+        *,
+        closed: bool = True,
+        stroke: PdfColor | None = None,
+        fill: PdfColor | None = None,
+        line_width_mm: float = 0.2,
+    ) -> None:
+        _require_paint(stroke, fill, line_width_mm)
+        if fill is not None and not closed:
+            raise ValueError("an open path has no fill")
+        # fpdf2 keeps its own record of colors and widths, so these stay inside "q" and "Q".
+        # Round joins keep the line within half its width of the outline.
+        operators = ["q 1 j 0 J"]
+        if fill is not None:
+            operators.append(f"{_color_operands(fill)} rg")
+        if stroke is not None:
+            operators.append(f"{_color_operands(stroke)} RG {line_width_mm * self._pdf.k:.4f} w")
+        for outline in outlines:
+            start, *segments = outline
+            operators.append(f"{self._point_operands(start)} m")
+            for segment in segments:
+                operator = "l" if len(segment) == 2 else "c"
+                operators.append(f"{self._point_operands(segment)} {operator}")
+            if closed:
+                operators.append("h")
+        paint = "f" if stroke is None else "S" if fill is None else "B"
+        operators.append(f"{paint} Q")
+        cast(_PdfContentStream, self._pdf)._out("\n".join(operators))
+
     def draw_image_bytes(self, image: bytes, rect: PdfRect, *, image_type: str = "") -> None:
         if not image:
             raise ValueError("image must be non-empty")
@@ -297,10 +340,7 @@ class FpdfSurface:
     ) -> str:
         """Set the shape's colors and line width; return the matching fpdf2 paint style."""
 
-        if stroke is None and fill is None:
-            raise ValueError("stroke or fill is required")
-        if line_width_mm <= 0:
-            raise ValueError("line_width_mm must be positive")
+        _require_paint(stroke, fill, line_width_mm)
         self._pdf.set_line_width(line_width_mm)
         if stroke is not None:
             self._set_draw_color(stroke)
@@ -310,6 +350,15 @@ class FpdfSurface:
             return "F"
         return "D" if fill is None else "DF"
 
+    def _point_operands(self, values: Sequence[float]) -> str:
+        """Write x and y values on the page as PDF points, which count from the bottom."""
+
+        scale, height = self._pdf.k, self._pdf.h
+        return " ".join(
+            f"{((height - value) if index % 2 else value) * scale:.4f}"
+            for index, value in enumerate(values)
+        )
+
     def _set_text_color(self, color: PdfColor) -> None:
         self._pdf.set_text_color(color.red, color.green, color.blue)
 
@@ -318,6 +367,17 @@ class FpdfSurface:
 
     def _set_fill_color(self, color: PdfColor) -> None:
         self._pdf.set_fill_color(color.red, color.green, color.blue)
+
+
+def _require_paint(stroke: PdfColor | None, fill: PdfColor | None, line_width_mm: float) -> None:
+    if stroke is None and fill is None:
+        raise ValueError("stroke or fill is required")
+    if line_width_mm <= 0:
+        raise ValueError("line_width_mm must be positive")
+
+
+def _color_operands(color: PdfColor) -> str:
+    return " ".join(f"{value / 255:.4f}" for value in (color.red, color.green, color.blue))
 
 
 def _core_font_extents(family: str) -> tuple[int, int]:

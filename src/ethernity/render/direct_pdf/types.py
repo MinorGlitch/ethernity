@@ -67,6 +67,16 @@ class PdfRect:
     def bottom_mm(self) -> float:
         return self.y_mm + self.height_mm
 
+    def overlaps(self, other: PdfRect) -> bool:
+        """Whether both rectangles share an area."""
+
+        return (
+            self.x_mm < other.right_mm
+            and other.x_mm < self.right_mm
+            and self.y_mm < other.bottom_mm
+            and other.y_mm < self.bottom_mm
+        )
+
 
 @dataclass(frozen=True)
 class TextStyle:

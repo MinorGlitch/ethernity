@@ -7,10 +7,16 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ethernity.render.geometry import Bounds, BoxFit, outline_bounds
+
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Positive = Annotated[float, Field(gt=0)]
 NonNegative = Annotated[float, Field(ge=0)]
 Rectangle = tuple[float, float, NonNegative, NonNegative]
+
+_MAXIMUM_PATH_SEGMENTS = 2000
+# Coordinates in a template are rounded, so a drawing may end this far outside its box.
+_BOX_TOLERANCE = 0.01
 
 
 class TemplateModel(BaseModel):
@@ -25,11 +31,55 @@ class LayoutTextStyle(TemplateModel):
     char_spacing_pt: float = Field(default=0, ge=0)
 
 
+class PathShape(TemplateModel):
+    """Outlines of straight lines and curves, drawn from the top left corner of a box."""
+
+    outlines: tuple[tuple[tuple[float, ...], ...], ...] = Field(min_length=1)
+    closed: bool = True
+    proportional: bool = False
+
+    @model_validator(mode="after")
+    def validate_outlines(self) -> Self:
+        if sum(len(outline) - 1 for outline in self.outlines) > _MAXIMUM_PATH_SEGMENTS:
+            raise ValueError(f"a path has at most {_MAXIMUM_PATH_SEGMENTS} segments")
+        for number, outline in enumerate(self.outlines, 1):
+            _validate_outline(outline, closed=self.closed, name=f"outline {number}")
+        return self
+
+    @property
+    def bounds(self) -> Bounds:
+        """Return the exact bounds of all outlines, without the width of their line."""
+        lefts, tops, rights, bottoms = zip(*map(outline_bounds, self.outlines), strict=True)
+        return min(lefts), min(tops), max(rights), max(bottoms)
+
+    def placed(self, fit: BoxFit) -> Self:
+        """Return the same drawing carried to another box or place."""
+        outlines = tuple(
+            tuple(fit.points(segment) for segment in outline) for outline in self.outlines
+        )
+        return self.model_copy(update={"outlines": outlines})
+
+
+def _validate_outline(outline: tuple[tuple[float, ...], ...], *, closed: bool, name: str) -> None:
+    if len(outline) < 2:
+        raise ValueError(f"{name} needs a start and at least one segment")
+    if len(outline[0]) != 2:
+        raise ValueError(f"{name} must start with a point of two numbers")
+    if any(len(segment) not in (2, 6) for segment in outline):
+        raise ValueError(f"{name} takes two numbers for a line and six for a curve")
+    left, top, right, bottom = outline_bounds(outline)
+    if left == right and top == bottom:
+        raise ValueError(f"{name} has no length")
+    straight = all(len(segment) == 2 for segment in outline)
+    if closed and (left == right or top == bottom or (straight and len(outline) < 3)):
+        raise ValueError(f"{name} is closed but has no area")
+
+
 class LayoutElement(TemplateModel):
     """One measured component, with optional bindings to document content."""
 
     key: str
-    kind: Literal["text", "panel", "rule", "ellipse", "image", "line", "group"]
+    kind: Literal["text", "panel", "rule", "ellipse", "image", "line", "group", "path"]
     box: Rectangle
     ref: str | None = None
     after: str | None = None
@@ -58,6 +108,7 @@ class LayoutElement(TemplateModel):
     visible: str | None = None
     line: tuple[float, float, float, float] | None = None
     qr_slot: int | None = Field(default=None, ge=0)
+    path: PathShape | None = None
 
     @model_validator(mode="after")
     def validate_component(self) -> Self:
@@ -67,6 +118,32 @@ class LayoutElement(TemplateModel):
             raise ValueError("line requires endpoints")
         if self.kind == "group" and not self.ref:
             raise ValueError("group requires a component reference")
+        return self
+
+    @model_validator(mode="after")
+    def validate_path(self) -> Self:
+        if self.path is None:
+            if self.kind == "path":
+                raise ValueError("path requires outlines")
+            return self
+        if self.kind != "path":
+            raise ValueError("only a path element has outlines")
+        if self.stroke is None and self.fill is None:
+            raise ValueError("path requires a stroke or a fill")
+        if self.fill is not None and not self.path.closed:
+            raise ValueError("an open path has no fill")
+        _, _, width, height = self.box
+        left, top, right, bottom = self.path.bounds
+        if (
+            min(left, top) < -_BOX_TOLERANCE
+            or right > width + _BOX_TOLERANCE
+            or bottom > height + _BOX_TOLERANCE
+        ):
+            raise ValueError(
+                f"path leaves its box: it reaches from {left:g}, {top:g} to {right:g}, {bottom:g}"
+            )
+        if not width or not height:
+            raise ValueError("path requires a box with a width and a height")
         return self
 
     @property
@@ -84,9 +161,19 @@ class LayoutElement(TemplateModel):
         """Whether this text prints fallback characters, alone or after their number."""
         return "{payload}" in self.text
 
+    @property
+    def keeps_shape(self) -> bool:
+        """Whether the height of the box is part of the drawing, not room for content."""
+        return self.path is not None
+
     def with_box(self, box: tuple[float, float, float, float]) -> Self:
         """Return a copy in another box; the endpoints of a line stay where they are."""
-        return self.model_copy(update={"box": box})
+        if self.path is None or box[2:] == self.box[2:]:
+            return self.model_copy(update={"box": box})
+        if min(box[2:]) <= 0:
+            raise ValueError(f"{self.key} has no room for its path")
+        fit = BoxFit.between(self.box[2:], box[2:], proportional=self.path.proportional)
+        return self.model_copy(update={"box": box, "path": self.path.placed(fit)})
 
     def moved(self, dx: float, dy: float) -> Self:
         """Return a copy shifted together with the endpoints of its line."""

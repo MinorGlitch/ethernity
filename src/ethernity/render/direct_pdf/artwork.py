@@ -13,6 +13,7 @@ from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.doc_types import DOC_TYPE_KIT
+from ethernity.render.geometry import BoxFit
 from ethernity.render.template import GridArtwork, LayoutElement, PageArtwork, Template
 from ethernity.render.types import RenderTextMetadata
 
@@ -214,6 +215,7 @@ class Artwork:
             "rule": self._plan_rule,
             "ellipse": self._plan_ellipse,
             "panel": self._plan_panel,
+            "path": self._plan_path,
         }
         return planners[placed.element.kind](placed)
 
@@ -282,6 +284,19 @@ class Artwork:
             element.line_width,
             element.radius,
         ).plan(self.surface, placed.rect)
+
+    def _plan_path(self, placed: _PlacedElement) -> PaintPlan:
+        rect = placed.rect
+        element = placed.element.with_box((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm))
+        assert element.path is not None
+        path = element.path.placed(BoxFit(1, 1, rect.x_mm, rect.y_mm))
+        return components.VectorPath(
+            placed.key,
+            path.closed,
+            color(element.stroke),
+            color(element.fill),
+            element.line_width,
+        ).plan(self.surface, path.outlines)
 
 
 def _grid_slots(
@@ -375,11 +390,12 @@ def place_elements(
     placed = []
     for element in expanded_elements(painter.definition, elements):
         ex, ey, ew, eh = element.box
+        takes_height = element.stretch_y or not element.keeps_shape
         box = (
             ex,
             ey,
             width if width is not None and element.stretch_x else ew,
-            height if height is not None else eh,
+            height if height is not None and takes_height else eh,
         )
         placed.append(element.with_box(box).moved(x, y))
     return painter.paint_plans(PageArtwork(elements=tuple(placed)), values, prefix=prefix)

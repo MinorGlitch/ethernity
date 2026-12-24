@@ -14,6 +14,7 @@ from ethernity.render.direct_pdf.text_fit import (
     fit_text_to_width,
 )
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
+from ethernity.render.geometry import Outline, outline_bounds
 from ethernity.render.types import RenderTextMetadata
 
 MINIMUM_TEXT_SIZE_PT = 6.0
@@ -165,6 +166,70 @@ class Ellipse:
             layout=BoxPlacement(
                 component_id=self.component_id,
                 component_type="ellipse",
+                rect=rect,
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class VectorPathPlan:
+    """Measured plan for a drawing made of outlines."""
+
+    component_id: str
+    outlines: tuple[Outline, ...]
+    closed: bool
+    stroke: PdfColor | None
+    fill: PdfColor | None
+    line_width_mm: float
+    layout: BoxPlacement
+
+    def paint(self, surface: PdfSurface) -> None:
+        """Paint all outlines as one shape."""
+
+        surface.draw_path(
+            self.outlines,
+            closed=self.closed,
+            stroke=self.stroke,
+            fill=self.fill,
+            line_width_mm=self.line_width_mm,
+        )
+
+
+@dataclass(frozen=True)
+class VectorPath:
+    """A stroked and/or filled drawing of straight lines and curves."""
+
+    component_id: str
+    closed: bool = True
+    stroke: PdfColor | None = None
+    fill: PdfColor | None = None
+    line_width_mm: float = 0.2
+
+    def __post_init__(self) -> None:
+        _validate_component_id(self.component_id)
+        if self.stroke is None and self.fill is None:
+            raise ValueError("stroke or fill is required")
+        if self.line_width_mm <= 0:
+            raise ValueError("line_width_mm must be positive")
+
+    def plan(self, surface: PdfSurface, outlines: Sequence[Outline]) -> VectorPathPlan:
+        """Measure outlines given in page coordinates, with the ink of their line."""
+
+        _ = surface
+        lefts, tops, rights, bottoms = zip(*map(outline_bounds, outlines), strict=True)
+        reach = self.line_width_mm / 2 if self.stroke is not None else 0
+        left, top = min(lefts) - reach, min(tops) - reach
+        rect = PdfRect(left, top, max(rights) + reach - left, max(bottoms) + reach - top)
+        return VectorPathPlan(
+            component_id=self.component_id,
+            outlines=tuple(outlines),
+            closed=self.closed,
+            stroke=self.stroke,
+            fill=self.fill,
+            line_width_mm=self.line_width_mm,
+            layout=BoxPlacement(
+                component_id=self.component_id,
+                component_type="path",
                 rect=rect,
             ),
         )
@@ -604,5 +669,7 @@ __all__ = [
     "TextBoxPlan",
     "TextLinePlacement",
     "TextPlacement",
+    "VectorPath",
+    "VectorPathPlan",
     "used_text_rect",
 ]

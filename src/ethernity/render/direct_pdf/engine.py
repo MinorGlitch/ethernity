@@ -10,7 +10,11 @@ from ethernity.render.direct_pdf.artwork import Artwork, document_values
 from ethernity.render.direct_pdf.artwork_inventory import inventory_document
 from ethernity.render.direct_pdf.artwork_recovery import recovery_document
 from ethernity.render.direct_pdf.artwork_sheet import sheet_document
-from ethernity.render.direct_pdf.components import ImageBoxPlan, TextBoxPlan
+from ethernity.render.direct_pdf.components import (
+    ImageBoxPlan,
+    TextBoxPlan,
+    VectorPathPlan,
+)
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan
 from ethernity.render.direct_pdf.page import (
     LayoutRegion,
@@ -56,7 +60,10 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
             page_number=number,
             rect=painter.page,
             plans=content,
-            separation_constraints=_content_constraints(content),
+            separation_constraints=(
+                *_content_constraints(content),
+                *_covered_qr_constraints(content),
+            ),
         )
         for number, content in enumerate(pages, 1)
     )
@@ -136,4 +143,21 @@ def _content_constraints(plans: list[PaintPlan]) -> tuple[SeparationConstraint, 
             ):
                 constraints.append(SeparationConstraint(f"content-{index}", first, second))
                 break
+    return tuple(constraints)
+
+
+def _covered_qr_constraints(plans: list[PaintPlan]) -> tuple[SeparationConstraint, ...]:
+    """Keep a path off every QR code that is already painted; the code may still cover a path."""
+    constraints = []
+    codes: list[LayoutRegion] = []
+    for plan in plans:
+        region = LayoutRegion(plan.component_id, plan.layout.rect)
+        if isinstance(plan, ImageBoxPlan):
+            codes.append(region)
+        elif isinstance(plan, VectorPathPlan):
+            constraints.extend(
+                SeparationConstraint(f"{plan.component_id} over {code.region_id}", region, code)
+                for code in codes
+                if region.rect.overlaps(code.rect)
+            )
     return tuple(constraints)
