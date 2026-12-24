@@ -79,6 +79,22 @@ def _validate_outline(outline: tuple[tuple[float, ...], ...], *, closed: bool, n
         raise ValueError(f"{name} is closed but has no area")
 
 
+class TextArc(TemplateModel):
+    """A part of a circle that text follows, with its center measured from the box."""
+
+    center: Point
+    radius: Positive
+    at: Angle = -90
+    sweep: float = Field(default=360, gt=0, le=360)
+    direction: Literal["clockwise", "counterclockwise"] = "clockwise"
+    side: Literal["outside", "inside"] = "outside"
+
+    def placed(self, fit: BoxFit) -> Self:
+        """Return the same arc carried to another box or place; it stays circular."""
+        radius = self.radius * min(fit.scale_x, fit.scale_y)
+        return self.model_copy(update={"center": fit.point(self.center), "radius": radius})
+
+
 class TextRun(TemplateModel):
     """A part of a text; without a style of its own it has the style of its element."""
 
@@ -123,6 +139,7 @@ class LayoutElement(TemplateModel):
     runs: tuple[TextRun, ...] = ()
     angle: Angle = 0
     pivot: Point = (0, 0)
+    arc: TextArc | None = None
 
     @model_validator(mode="after")
     def validate_component(self) -> Self:
@@ -190,6 +207,26 @@ class LayoutElement(TemplateModel):
             raise ValueError("turned text requires a box with a width and a height")
         return self
 
+    @model_validator(mode="after")
+    def validate_arc(self) -> Self:
+        if self.arc is None:
+            return self
+        if self.kind != "text":
+            raise ValueError("only a text element has an arc")
+        if self.angle:
+            raise ValueError("text on an arc is placed by the arc, not by an angle")
+        if self.runs:
+            raise ValueError("text on an arc has one style, not runs")
+        if self.fit == "wrap" or self.max_lines is not None:
+            raise ValueError("text on an arc is one line: it cannot wrap or have max_lines")
+        if self.after:
+            raise ValueError("text on an arc cannot follow another element")
+        if self.metadata or _FALLBACK_BINDING.search(self.text):
+            raise ValueError("a recovery value cannot be printed on an arc")
+        if not self.box[2] or not self.box[3]:
+            raise ValueError("text on an arc requires a box with a width and a height")
+        return self
+
     @property
     def is_number(self) -> bool:
         """Whether this text prints only the number of a fallback line."""
@@ -208,7 +245,7 @@ class LayoutElement(TemplateModel):
     @property
     def keeps_shape(self) -> bool:
         """Whether the height of the box is part of the drawing, not room for content."""
-        return self.path is not None or self.angle != 0
+        return self.path is not None or self.arc is not None or self.angle != 0
 
     @property
     def vertical_extent(self) -> tuple[float, float]:
@@ -230,6 +267,9 @@ class LayoutElement(TemplateModel):
         if self.path:
             fit = BoxFit.between(self.box[2:], box[2:], proportional=self.path.proportional)
             update["path"] = self.path.placed(fit)
+        elif self.arc:
+            fit = BoxFit.between(self.box[2:], box[2:], proportional=True)
+            update["arc"] = self.arc.placed(fit)
         else:
             fit = BoxFit.between(self.box[2:], box[2:], proportional=False)
             update["pivot"] = fit.point(self.pivot)

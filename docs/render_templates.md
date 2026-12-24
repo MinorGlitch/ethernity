@@ -228,6 +228,38 @@ box. It cannot follow another element with `after`, or print `{payload}` or `{nu
 The renderer compares each letter of turned text with the other text and the QR codes on the page
 and rejects a page where they overlap. Free space beside a tilted line can be used.
 
+## Text on a circle
+
+`arc` prints one line of text along a circle:
+
+```json
+{
+  "key": "seal-text",
+  "kind": "text",
+  "box": [130, 20, 60, 60],
+  "text": "{doc_id}",
+  "style": "label",
+  "align": "center",
+  "fit": "shrink",
+  "arc": {"center": [30, 30], "radius": 24, "at": -90, "sweep": 200}
+}
+```
+
+`center` and `radius` are in millimeters, with the center measured from the top left corner of
+the box. `at` is the place on the circle where `align` starts, centers, or ends the text: 0 is
+the right, 90 the bottom, and -90 the top. `sweep` is the largest part of the circle, in degrees,
+that the text may take.
+
+Text reads clockwise with its feet toward the center. For text at the bottom of a circle that is
+read from left to right, set `direction` to `counterclockwise` and `at` to 90. The letters stand
+on the outside of the circle; `side: "inside"` puts them within it. With the same radius and
+side, two texts in opposite directions fill the same band.
+
+All letters must stay inside the box. `fit` is `fail` or `shrink`: a line cannot wrap, contain a
+line break, or have `runs`. On another paper size, in a stretched box, and in a fallback section,
+an arc behaves like a `proportional` path. The rules for turned text about `after`, fallback
+lines, and overlaps also apply here. A QR code or other text can stand inside a ring of text.
+
 ## Compact paper layouts
 
 A5 is available throughout the app and commands through the paper-size registry. All five
@@ -287,6 +319,7 @@ content and instructions. Missing and cyclic references fail validation.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.
 - `fallback_layout.py` paginates fallback data using measured font widths and gutters.
 - `recovery_metadata.py` splits long passphrases losslessly.
+- `text_runs.py` and `placed_text.py` place runs, turned text, and text on a circle.
 - `components.py`, `page.py`, and `surface.py` measure and paint PDF primitives.
 
 Add new layout behavior to these shared components with a typed setting and tests. Do not add

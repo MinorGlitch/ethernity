@@ -9,7 +9,7 @@ from typing import overload
 
 from ethernity.render.direct_pdf import components, document_inputs
 from ethernity.render.direct_pdf.page import PaintPlan
-from ethernity.render.direct_pdf.placed_text import turned_text
+from ethernity.render.direct_pdf.placed_text import ArcText, turned_text
 from ethernity.render.direct_pdf.responsive_layout import ResolvedGrid
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy
@@ -237,14 +237,29 @@ class Artwork:
         return planners[placed.element.kind](placed)
 
     def _plan_text(self, placed: _PlacedElement) -> PaintPlan:
-        plan = self._plan_upright_text(placed)
         element, rect = placed.element, placed.rect
+        if element.arc is not None:
+            return self._plan_arc_text(placed)
+        plan = self._plan_upright_text(placed)
         if not element.angle:
             return plan
         pivot = BoxFit(
             rect.width_mm / element.box[2], rect.height_mm / element.box[3], rect.x_mm, rect.y_mm
         ).point(element.pivot)
         return turned_text(self.surface, plan, angle_deg=element.angle, pivot=pivot)
+
+    def _plan_arc_text(self, placed: _PlacedElement) -> PaintPlan:
+        element = self._on_page(placed)
+        assert element.arc is not None
+        return ArcText(
+            placed.key,
+            element.text.format_map(placed.values),
+            self._element_style(element),
+            element.arc,
+            shrink=element.fit == "shrink",
+            min_size_pt=min(element.min_size, element.font_size or element.min_size),
+            align=components.TextAlign(element.align),
+        ).plan(self.surface, placed.rect)
 
     def _plan_upright_text(self, placed: _PlacedElement) -> components.TextPlan:
         element, rect = placed.element, placed.rect
@@ -339,17 +354,27 @@ class Artwork:
         ).plan(self.surface, placed.rect)
 
     def _plan_path(self, placed: _PlacedElement) -> PaintPlan:
-        rect = placed.rect
-        element = placed.element.with_box((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm))
+        element = self._on_page(placed)
         assert element.path is not None
-        path = element.path.placed(BoxFit(1, 1, rect.x_mm, rect.y_mm))
         return components.VectorPath(
             placed.key,
-            path.closed,
+            element.path.closed,
             color(element.stroke),
             color(element.fill),
             element.line_width,
-        ).plan(self.surface, path.outlines)
+        ).plan(self.surface, element.path.outlines)
+
+    def _on_page(self, placed: _PlacedElement) -> LayoutElement:
+        """Return the element with its path or arc in page coordinates."""
+        rect = placed.rect
+        element = placed.element.with_box((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm))
+        corner = BoxFit(1, 1, rect.x_mm, rect.y_mm)
+        return element.model_copy(
+            update={
+                "path": element.path and element.path.placed(corner),
+                "arc": element.arc and element.arc.placed(corner),
+            }
+        )
 
 
 def _grid_slots(
