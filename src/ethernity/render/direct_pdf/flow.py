@@ -1,0 +1,393 @@
+"""Layout that measures first and places after: stacks of children, and rows cut into pages.
+
+All lengths are printed millimetres. A node says what size it wants at a width, and paints
+inside the rectangle its parent then gives it, so a child that grows pushes the ones after it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+from ethernity.render.direct_pdf.page import PaintPlan
+from ethernity.render.direct_pdf.types import PdfRect
+
+# A length, the size of the content, or the room that is left; nothing means the default
+# of the stack: content along it and fill across it.
+Extent = float | Literal["content", "fill"] | None
+Edges = tuple[float, float, float, float]
+
+# Sums of the same lengths in another order differ in their last bits.
+_SLACK_MM = 1e-9
+_NO_EDGES: Edges = (0, 0, 0, 0)
+
+
+@dataclass(frozen=True)
+class Size:
+    width_mm: float
+    height_mm: float
+
+
+@dataclass(frozen=True)
+class Sizing:
+    """What a node asks of the stack that holds it; margins are top, right, bottom, left."""
+
+    width: Extent = None
+    height: Extent = None
+    share: float = 1
+    min_height_mm: float = 0
+    margin: Edges = _NO_EDGES
+    keep_with_next: bool = False
+
+
+class Node(Protocol):
+    """Something a stack can measure and place."""
+
+    @property
+    def key(self) -> str:
+        """The component id, for errors."""
+
+    @property
+    def sizing(self) -> Sizing:
+        """What the node asks of its parent."""
+
+    def measure(self, width_mm: float | None) -> Size:
+        """Return the size of the content at a width; without one, at its natural width."""
+
+    def place(self, rect: PdfRect) -> list[PaintPlan]:
+        """Return the paint plans of the node inside its rectangle."""
+
+
+@dataclass(frozen=True)
+class Leaf:
+    """One element that measures and plans itself."""
+
+    key: str
+    sizing: Sizing
+    content: Callable[[float | None], Size]
+    plan: Callable[[PdfRect], PaintPlan]
+
+    def measure(self, width_mm: float | None) -> Size:
+        return self.content(width_mm)
+
+    def place(self, rect: PdfRect) -> list[PaintPlan]:
+        return [self.plan(rect)]
+
+
+@dataclass(frozen=True)
+class Stack:
+    """Children one after another, down the page or across it, over an optional panel."""
+
+    key: str
+    sizing: Sizing
+    children: tuple[Node, ...]
+    across: bool = False
+    gap_mm: float = 0
+    padding: Edges = _NO_EDGES
+    align: Literal["start", "center", "end"] = "start"
+    justify: Literal["start", "center", "end"] = "start"
+    background: Callable[[PdfRect], PaintPlan] | None = None
+
+    def measure(self, width_mm: float | None) -> Size:
+        size, _ = self._arranged(width_mm, None)
+        return size
+
+    def place(self, rect: PdfRect) -> list[PaintPlan]:
+        _, boxes = self._arranged(rect.width_mm, rect.height_mm)
+        plans = [self.background(rect)] if self.background else []
+        for child, (x, y, width, height) in zip(self.children, boxes, strict=True):
+            if width <= 0 or height <= 0:
+                raise ValueError(f"{child.key} has no room in {self.key}")
+            # Offsets are summed inside the stack; its own place is added last.
+            plans.extend(child.place(PdfRect(rect.x_mm + x, rect.y_mm + y, width, height)))
+        return plans
+
+    def _arranged(
+        self, width_mm: float | None, height_mm: float | None
+    ) -> tuple[Size, list[tuple[float, float, float, float]]]:
+        """Return the size of the content and a box for each child, from the top left corner."""
+        top, right, bottom, left = self.padding
+        inner_width = None if width_mm is None else width_mm - (left + right)
+        sizes = self._sizes_across(inner_width) if self.across else self._sizes_down(inner_width)
+        outer = [_outer(child, size) for child, size in zip(self.children, sizes, strict=True)]
+        if self.across:
+            content = Size(
+                self._length([size.width_mm for size in outer], left) + right,
+                (top + max((size.height_mm for size in outer), default=0)) + bottom,
+            )
+        else:
+            content = Size(
+                (left + max((size.width_mm for size in outer), default=0)) + right,
+                self._length([size.height_mm for size in outer], top) + bottom,
+            )
+        given = Size(
+            content.width_mm if width_mm is None else width_mm,
+            content.height_mm if height_mm is None else height_mm,
+        )
+        if given.width_mm < content.width_mm - _SLACK_MM:
+            raise ValueError(
+                f"{self.key}: its content is {content.width_mm:.2f} mm wide"
+                f" and its box {given.width_mm:.2f} mm"
+            )
+        if given.height_mm < content.height_mm - _SLACK_MM:
+            raise ValueError(
+                f"{self.key}: its content is {content.height_mm:.2f} mm high"
+                f" and its box {given.height_mm:.2f} mm"
+            )
+        return content, self._boxes(sizes, given, content)
+
+    def _length(self, outer: Sequence[float], start: float) -> float:
+        """Return where the last child ends along the stack, counted from the padding."""
+        offset = start
+        for index, size in enumerate(outer):
+            offset = offset + (self.gap_mm if index else 0) + size
+        return offset
+
+    def _sizes_down(self, inner_width: float | None) -> list[Size]:
+        sizes = []
+        for child in self.children:
+            _, right, _, left = child.sizing.margin
+            room = None if inner_width is None else inner_width - (left + right)
+            width = child.sizing.width
+            if isinstance(width, (int, float)):
+                if room is not None and width > room + _SLACK_MM:
+                    raise ValueError(f"{child.key} is wider than the room in {self.key}")
+            elif room is None or width == "content":
+                natural = child.measure(None).width_mm
+                width = natural if room is None else min(natural, room)
+            else:
+                width = room
+            sizes.append(Size(width, content_height(child, width)))
+        return sizes
+
+    def _sizes_across(self, inner_width: float | None) -> list[Size]:
+        """Give fixed and measured children their width, then share out what is left."""
+        widths: list[float | None] = []
+        taken = shares = 0.0
+        for index, child in enumerate(self.children):
+            _, right, _, left = child.sizing.margin
+            width = child.sizing.width
+            taken = taken + (self.gap_mm if index else 0)
+            if width == "fill" and inner_width is not None:
+                widths.append(None)
+                shares += child.sizing.share
+                taken = taken + (left + right)
+                continue
+            if not isinstance(width, (int, float)):
+                width = child.measure(None).width_mm
+            widths.append(width)
+            taken = taken + ((left + width) + right)
+        sizes = []
+        for child, width in zip(self.children, widths, strict=True):
+            if width is None:
+                assert inner_width is not None
+                width = (inner_width - taken) * child.sizing.share / shares
+                if width <= 0:
+                    raise ValueError(f"{child.key} has no room left in {self.key}")
+            sizes.append(Size(width, content_height(child, width)))
+        return sizes
+
+    def _boxes(
+        self, sizes: Sequence[Size], given: Size, content: Size
+    ) -> list[tuple[float, float, float, float]]:
+        """Place the children inside the padding of a stack of the given size."""
+        top, right, bottom, left = self.padding
+        room = Size(given.width_mm - (left + right), given.height_mm - (top + bottom))
+        if self.across:
+            spare, shares = max(given.width_mm - content.width_mm, 0), 0.0
+        else:
+            spare = max(given.height_mm - content.height_mm, 0)
+            shares = sum(child.sizing.share for child in self.children if _fills_height(child))
+        offset = left if self.across else top
+        if not shares and spare:
+            offset += {"start": 0.0, "center": spare / 2, "end": spare}[self.justify]
+        boxes = []
+        for index, (child, size) in enumerate(zip(self.children, sizes, strict=True)):
+            margin_top, margin_right, margin_bottom, margin_left = child.sizing.margin
+            width, height = size.width_mm, size.height_mm
+            offset = offset + (self.gap_mm if index else 0)
+            if self.across:
+                beside = room.height_mm - (margin_top + margin_bottom)
+                if child.sizing.height in (None, "fill"):
+                    height = beside
+                x, y = offset + margin_left, (top + margin_top) + self._aligned(beside - height)
+                offset = offset + ((margin_left + width) + margin_right)
+            else:
+                if shares and _fills_height(child):
+                    height += spare * child.sizing.share / shares
+                beside = room.width_mm - (margin_left + margin_right)
+                x, y = (left + margin_left) + self._aligned(beside - width), offset + margin_top
+                offset = offset + ((margin_top + height) + margin_bottom)
+            boxes.append((x, y, width, height))
+        return boxes
+
+    def _aligned(self, spare: float) -> float:
+        if spare <= 0 or self.align == "start":
+            return 0.0
+        return spare / 2 if self.align == "center" else spare
+
+
+def _outer(child: Node, size: Size) -> Size:
+    top, right, bottom, left = child.sizing.margin
+    return Size((left + size.width_mm) + right, (top + size.height_mm) + bottom)
+
+
+def _fills_height(child: Node) -> bool:
+    return child.sizing.height == "fill"
+
+
+def content_height(child: Node, width_mm: float) -> float:
+    """Return the height a stack gives a child of this width before any room is shared out."""
+    height = child.sizing.height
+    if isinstance(height, (int, float)):
+        return height
+    return max(child.sizing.min_height_mm, child.measure(width_mm).height_mm)
+
+
+class RowSource(Protocol):
+    """Rows for a stack that breaks; a row may be made anew for the width of each page."""
+
+    def peek(self, page: int, width_mm: float) -> Node | None:
+        """Return the next row as it would be on this page, or nothing after the last."""
+
+    def advance(self) -> None:
+        """Take the row that was last returned."""
+
+    def mark(self) -> object:
+        """Return the place before the next row."""
+
+    def rewind(self, mark: object) -> None:
+        """Go back to a place, so that its rows are made again."""
+
+
+@dataclass
+class ListRows:
+    """Rows that are known before the pages are: one maker for each, called with its page."""
+
+    makers: Sequence[Callable[[int], Node]]
+    position: int = 0
+
+    def peek(self, page: int, width_mm: float) -> Node | None:
+        _ = width_mm
+        return self.makers[self.position](page) if self.position < len(self.makers) else None
+
+    def advance(self) -> None:
+        self.position += 1
+
+    def mark(self) -> object:
+        return self.position
+
+    def rewind(self, mark: object) -> None:
+        assert isinstance(mark, int)
+        self.position = mark
+
+
+@dataclass(frozen=True)
+class BreakRules:
+    """The rules a template states for a stack that continues on later pages."""
+
+    key: str
+    gap_mm: float = 0
+    min_rows: int = 1
+
+
+def break_rows(
+    source: RowSource,
+    room: Callable[[int], Size],
+    rules: BreakRules,
+    header: Callable[[int], Sequence[Node]] = lambda page: (),
+) -> list[list[Node]]:
+    """Cut rows into pages, counted from zero; ``room`` is the space for rows and header.
+
+    A row is never split. A row that keeps with the next one never ends a page, and no page
+    is left with fewer than ``min_rows`` rows while the page before can spare them. A row that
+    does not fit an empty page is an error: no page is empty and nothing is dropped.
+    """
+    pages: list[list[Node]] = []
+    while source.peek(len(pages), room(len(pages)).width_mm) is not None:
+        page = len(pages)
+        space, following = room(page), room(page + 1).width_mm
+        taken = _rows_that_fit(source, page, space, rules.gap_mm, header(page))
+        if not taken:
+            row = source.peek(page, space.width_mm)
+            assert row is not None
+            raise ValueError(f"{rules.key}: page {page + 1} has no room for {row.key}")
+        if len(taken) < rules.min_rows and source.peek(page + 1, following) is not None:
+            raise ValueError(
+                f"{rules.key}: page {page + 1} has room for {len(taken)}"
+                f" of the {rules.min_rows} rows it must have"
+            )
+        spare = _rows_for_next_page(source, page + 1, following, len(taken), rules)
+        if spare:
+            source.rewind(taken[-spare][0])
+            del taken[-spare:]
+        while taken[-1][1].sizing.keep_with_next and source.peek(page + 1, following):
+            kept = taken.pop()
+            if not taken:
+                raise ValueError(
+                    f"{rules.key}: page {page + 1} cannot keep {kept[1].key} with the next row"
+                )
+            source.rewind(kept[0])
+        pages.append([row for _, row in taken])
+    return pages
+
+
+def _rows_that_fit(
+    source: RowSource, page: int, space: Size, gap_mm: float, header: Sequence[Node]
+) -> list[tuple[object, Node]]:
+    """Take rows until the next one does not fit, with the place each one started at."""
+    used = 0.0
+    for index, row in enumerate(header):
+        used = used + (gap_mm if index else 0) + _row_height(row, space.width_mm)
+    taken: list[tuple[object, Node]] = []
+    while (row := source.peek(page, space.width_mm)) is not None:
+        needed = (gap_mm if header or taken else 0) + _row_height(row, space.width_mm)
+        if used + needed > space.height_mm + _SLACK_MM:
+            break
+        taken.append((source.mark(), row))
+        source.advance()
+        used += needed
+    return taken
+
+
+def _rows_for_next_page(
+    source: RowSource, next_page: int, width_mm: float, taken: int, rules: BreakRules
+) -> int:
+    """Return how many rows a page gives up so that the page after it has enough."""
+    start = source.mark()
+    left = 0
+    while left < rules.min_rows and source.peek(next_page, width_mm) is not None:
+        source.advance()
+        left += 1
+    source.rewind(start)
+    if left in (0, rules.min_rows):
+        return 0
+    spare = rules.min_rows - left
+    if taken - spare < rules.min_rows:
+        raise ValueError(
+            f"{rules.key}: pages {next_page} and {next_page + 1} cannot both have"
+            f" {rules.min_rows} rows"
+        )
+    return spare
+
+
+def _row_height(row: Node, width_mm: float) -> float:
+    top, right, bottom, left = row.sizing.margin
+    return (top + content_height(row, width_mm - (left + right))) + bottom
+
+
+__all__ = [
+    "BreakRules",
+    "Edges",
+    "Extent",
+    "Leaf",
+    "ListRows",
+    "Node",
+    "RowSource",
+    "Size",
+    "Sizing",
+    "Stack",
+    "break_rows",
+    "content_height",
+]
