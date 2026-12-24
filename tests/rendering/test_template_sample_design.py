@@ -85,10 +85,12 @@ def test_changed_turned_text_is_refused(tmp_path, printed, changed):
 def test_turned_text_in_a_fallback_row_keeps_its_size_and_box(tmp_path):
     design = shutil.copytree(SEAL, tmp_path / "seal")
     data = json.loads((design / "style.json").read_text())
-    tick = {"key": "tick", "kind": "text", "box": [170, 0.3, 3, 3], "angle": 90}
-    tick |= {"pivot": [1.5, 1.5], "text": "I", "style": "tick", "stretch_x": False}
+    tick = {"key": "tick", "kind": "text", "box": [160, 0.3, 3, 3], "angle": 90}
+    tick |= {"pivot": [1.5, 1.5], "text": "I", "style": "tick"}
     data["template"]["styles"]["tick"] = {"family": "Helvetica", "size_pt": 6.5, "color": "#222222"}
-    data["template"]["documents"]["shard"]["sheet"]["row"].append(tick)
+    sheet = data["template"]["documents"]["shard"]["first"]["elements"][-1]
+    lines = sheet["stack"]["children"][-1]
+    lines["stack"]["rows"]["row"]["stack"]["children"].append(tick)
     (design / "style.json").write_text(json.dumps(data))
     inputs = inputs_for(tmp_path, str(design), "shard", payload_size=120)
 

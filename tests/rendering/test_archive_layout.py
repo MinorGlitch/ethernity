@@ -168,7 +168,7 @@ def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, ki
     assert "SHARD PAYLOAD" in text
     assert "This shard alone cannot recover" in text
     components = result.layout_report.pages[0].components
-    fallback = next(c.rect for c in components if c.component_id.endswith("fallback-0-panel"))
+    fallback = next(c.rect for c in components if c.component_id.endswith("-sheet-panel"))
     contents = [
         c for c in components if "-fallback-" in c.component_id and c.component_type == "text"
     ]

@@ -79,9 +79,7 @@ def test_shards_share_layout_identity_cards_and_centered_qrs(documents):
         assert "MANUAL FALLBACK" not in texts[0]
         assert "RAW TEXT FALLBACK" not in texts[0]
         page = result.layout_report.pages[0]
-        fallback = next(
-            c.rect for c in page.components if c.component_id.endswith("fallback-0-panel")
-        )
+        fallback = next(c.rect for c in page.components if c.component_id.endswith("-sheet-panel"))
         assert "SHARD PAYLOAD" in texts[0]
         if paper != "A5":
             instruction_card = next(
@@ -223,7 +221,7 @@ def test_dense_serif_sheet_heading_has_its_own_height(tmp_path, design):
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Dense serif shard")
     assert result.document_summary.page_count == 1
     page = result.layout_report.pages[0]
-    title = next(c for c in page.components if c.component_id.endswith("fallback-0-title-0-title"))
-    row = next(c for c in page.components if c.component_id.endswith("fallback-1-row-0-line"))
+    title = next(c for c in page.components if c.component_id.endswith("-fallback-0-title"))
+    row = next(c for c in page.components if c.component_id.endswith("-fallback-1-line"))
     assert title.rect.height_mm == pytest.approx(2.5)
     assert title.rect.bottom_mm <= row.rect.y_mm + 1e-6

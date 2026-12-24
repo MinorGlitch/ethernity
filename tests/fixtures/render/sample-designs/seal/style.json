@@ -147,18 +147,6 @@
           }
         },
         {"key": "image", "kind": "image", "box": [26, 26, 88, 88]}
-      ],
-      "fallback-card": [
-        {"key": "panel", "kind": "panel", "box": [0, 0, 178, 100], "fill": "#eef4f0", "stretch_y": true},
-        {
-          "key": "side",
-          "kind": "text",
-          "box": [1.5, 20, 17, 5],
-          "style": "heading",
-          "text": "{shard_index} / {shard_total}",
-          "angle": -90,
-          "align": "right"
-        }
       ]
     },
     "documents": {
@@ -223,49 +211,76 @@
                 {"text": "{instruction_0} {instruction_1} {instruction_2}"}
               ]
             },
-            {"key": "code", "kind": "image", "box": [122, 80, 72, 72], "qr_slot": 0}
+            {"key": "code", "kind": "image", "box": [122, 80, 72, 72], "qr_slot": 0},
+            {
+              "key": "sheet",
+              "kind": "stack",
+              "box": [20, 160, 178, 120],
+              "stack": {
+                "direction": "layers",
+                "scale": "page",
+                "children": [
+                  {"key": "card-panel", "kind": "panel", "fill": "#eef4f0"},
+                  {
+                    "key": "card-side",
+                    "kind": "text",
+                    "box": [1.5, 20, 17, 5],
+                    "style": "heading",
+                    "text": "{shard_index} / {shard_total}",
+                    "angle": -90,
+                    "align": "right"
+                  },
+                  {
+                    "key": "lines",
+                    "kind": "stack",
+                    "stack": {
+                      "padding": [3, 10, 3, 10],
+                      "rows": {
+                        "title": {
+                          "key": "title",
+                          "kind": "text",
+                          "height": 4,
+                          "style": "heading",
+                          "text": "{title}",
+                          "fit": "shrink"
+                        },
+                        "row": {
+                          "key": "row",
+                          "kind": "stack",
+                          "stack": {
+                            "direction": "layers",
+                            "children": [
+                              {
+                                "key": "number",
+                                "kind": "text",
+                                "box": [0, 0, 8, 4],
+                                "style": "payload",
+                                "text": "{number:02d}.",
+                                "fit": "shrink"
+                              },
+                              {
+                                "key": "payload",
+                                "kind": "text",
+                                "box": [10, 0, 148, 4],
+                                "style": "payload",
+                                "text": "{payload}",
+                                "max_lines": 1
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
           ]
         },
         "sheet": {
-          "box": [20, 160, 178, 120],
-          "padding": 10,
-          "top": 3,
-          "bottom": 3,
-          "numbering": "separate",
-          "payload_inset": 0,
-          "body_style": "payload",
           "profiles": [
             {"row_height": 4, "font_size": 8, "title_size": 8},
             {"row_height": 2.9, "font_size": 6.5, "title_size": 6.5}
-          ],
-          "decoration": [{"key": "card", "kind": "group", "ref": "fallback-card", "box": [0, 0, 0, 0]}],
-          "title": [
-            {
-              "key": "title",
-              "kind": "text",
-              "box": [10, 0, 158, 4],
-              "style": "heading",
-              "text": "{title}",
-              "fit": "shrink"
-            }
-          ],
-          "row": [
-            {
-              "key": "number",
-              "kind": "text",
-              "box": [10, 0, 8, 4],
-              "style": "payload",
-              "text": "{number:02d}.",
-              "fit": "shrink"
-            },
-            {
-              "key": "payload",
-              "kind": "text",
-              "box": [20, 0, 148, 4],
-              "style": "payload",
-              "text": "{payload}",
-              "max_lines": 1
-            }
           ]
         }
       }

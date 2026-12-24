@@ -81,16 +81,16 @@ def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, 
     for area_top in (53, 70):
 
         def add_line(document, area_top=area_top):
-            document["sheet"]["qr_area_top"] = area_top
-            line = {
-                "key": "qr-mark",
-                "kind": "line",
-                "box": (20, 60, 10, 0),
-                "line": (20, 60, 30, 60),
-                "qr_slot": 0,
-            }
-            elements = document["first"]["elements"]
-            document["first"]["elements"] = (*elements, line)
+            sheet = next(e for e in document["first"]["elements"] if e["key"] == "sheet")
+            x, _, width, height = sheet["box"]
+            sheet["box"] = (x, area_top, width, height - (area_top - 53))
+            area = sheet["stack"]["children"][0]
+            image = {"key": "image", "kind": "image", "box": (2, 2, 60, 60), "qr_slot": 0}
+            line = {"key": "qr-mark", "kind": "line", "line": (20, 7, 30, 7)}
+            mark = {"direction": "layers", "children": (image, line)}
+            area["stack"]["children"] = (
+                {"key": "qr", "kind": "stack", "width": 64, "height": 64, "stack": mark},
+            )
 
         use_ledger("shard", add_line)
         inputs = inputs_for(tmp_path, "ledger", "shard")

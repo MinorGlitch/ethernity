@@ -615,7 +615,7 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertTrue(
             _MODULE.is_manual_fallback_line_number_component(
                 archive_shard,
-                "p1-fallback-1-row-0-line",
+                "p1-fallback-1-line",
             )
         )
         self.assertTrue(
@@ -631,7 +631,7 @@ class TestRenderVisualBaselines(unittest.TestCase):
             )
         )
         self.assertTrue(
-            _MODULE.is_fallback_component(archive_shard, "p1-fallback-1-row-0-line", "payload")
+            _MODULE.is_fallback_component(archive_shard, "p1-fallback-1-line", "payload")
         )
         self.assertFalse(
             _MODULE.is_fallback_component(
@@ -639,9 +639,7 @@ class TestRenderVisualBaselines(unittest.TestCase):
             )
         )
         self.assertFalse(
-            _MODULE.is_manual_fallback_line_number_component(
-                archive_shard, "p1-fallback-0-title-0-title"
-            )
+            _MODULE.is_manual_fallback_line_number_component(archive_shard, "p1-fallback-0-title")
         )
 
     def test_typography_gate_rejects_text_below_six_points(self) -> None:

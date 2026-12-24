@@ -65,10 +65,15 @@ def rects(plans, *keys):
             "only",
             "note",
         ),
-        (stack(words("title", box=[0, 0, 40, 5])), "child 'title'.*not by a box", "facts"),
+        (
+            stack(words("title", box=[0, 0, 40, 5])),
+            "child 'title'.*only a child in layers",
+            "facts",
+        ),
         (stack(words("title", after="other")), "child 'title'.*no after", "facts"),
         (stack(words("title", angle=90)), "turned text requires a box", "title"),
-        (stack({"key": "code", "kind": "image", "qr_slot": 0}), "not a image", "facts"),
+        (stack({"key": "mark", "kind": "line", "line": [0, 0, 4, 0]}), "holds no line", "facts"),
+        (stack(words("title", qr_slot=0)), "only a group or an image shows a QR", "facts"),
         (stack({"key": "bar", "kind": "rule", "fill": "#000000"}), "needs a length", "facts"),
         (
             stack({"key": "bar", "kind": "rule", "height": "content"}),
@@ -81,7 +86,6 @@ def rects(plans, *keys):
         (stack(words("title"), gap=-1), "gap", "facts"),
         (stack(words("title"), direction="up"), "direction", "facts"),
         (stack(child(stack(words("title"), key="inner", anchor="bottom"))), "anchored", "facts"),
-        (stack(words("title"), anchor="bottom", box=(20, 30, 80, 40)), "without a height", "facts"),
         (
             stack(
                 words("title"), breaks={"continuation_box": [20, 30, 80, 200]}, box=(20, 30, 80, 9)

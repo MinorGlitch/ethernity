@@ -111,11 +111,14 @@ Recovery facts that move nothing else can be a stack among the page elements. Re
 have readable density profiles for fitting their payload on one page. Inventory tables measure
 each row and paginate without truncating descriptions. Templates choose appearance; the engine
 owns encoding, content measurement, pagination, and payload accounting.
-For sheets, `qr_area_top` centers the complete QR group between that template coordinate and
-the measured fallback card. QR frames and corner marks belong in the same `qr_slot` group.
-The renderer rejects a group that cannot fit in the available space.
-For an unframed QR beside sheet instructions, `qr_bottom_gap` lets the image shrink only when
-the measured fallback card needs more room. Ordinary payloads retain the template's full QR size.
+A sheet is one [stack](#stacks) among the elements of its page that holds the QR code and the
+fallback text. The stack that takes the text has `rows` in place of children. The QR code
+fills what the text leaves, down to its `min_height`, so the text of a large payload takes
+room from the code and not the other way round. QR frames and corner marks belong in the same
+`qr_slot` group. `sheet` lists the `profiles`, the densities the text may be printed at: the
+engine takes the first at which all lines fit the room of the rows, and refuses a sheet whose
+text fits at none of them. `safety` is the width kept free at the end of a line, and
+`balanced_columns` fills the columns of a density evenly.
 Fallback line numbers continue within each frame across page breaks and restart for a new
 frame. Number gutters account for three or more digits without losing encoded data.
 `number_maximum_width` caps a recovery profile's number gutter when its number element uses
@@ -287,26 +290,71 @@ value that needs more lines pushes what follows it. Its settings are under `stac
 ]}}
 ```
 
-- `direction` is `down` (the default) or `across`. `gap` lies between children, `padding`
-  inside the stack; `padding` and `margin` are four lengths: top, right, bottom, left.
+- `direction` is `down` (the default), `across` or `layers`. `gap` lies between children,
+  `padding` inside the stack; `padding` and `margin` are four lengths: top, right, bottom, left.
 - `align` places children across the stack and `justify` along it, when there is room to
   spare: `start`, `center` or `end`.
 - A child has no `box`. It has `width` and `height` instead: a length, `"content"` for the
   size of its text, or `"fill"` for the room that is left. Without them a child fills the
   stack across and is as long as its content along it. Children that fill share the room by
   `share`. `min_height` is the least height of a child or of a stack.
-- Children are text, panels, rules, ellipses and other stacks. A shape has no content, so it
-  needs a length, or `"fill"`, along its stack.
+- Children are text, panels, rules, ellipses, hatching, images, groups and other stacks. A
+  shape has no content, so it needs a length, or `"fill"`, along its stack.
+- A `group` child is its component laid out as layers. With `qr_slot`, a group or an image
+  shows that QR code. An image without a size is the largest square that its room holds, at
+  the top, on the side of its `align`.
+- `hatch` draws slanted lines in the color of its `fill`, `line_width` wide and `spacing`
+  apart, over the room it is given.
 - A child with `visible` that is not shown takes no room and no gap. A stack with nothing to
   show prints nothing.
 - A stack with `stroke` or `fill` draws a panel behind its children, with `line_width` and
   `radius`.
 
+In `layers` the children lie over each other, each in the stack by itself. A child fills the
+stack inside its margin. With a `width` or `height` it is that large, placed by `align` and
+`justify`, and never larger than the stack. With a `box` it keeps that place and size, counted
+from the corner of the stack; a negative offset reaches out of the stack. Layers may also hold
+a `path` and a `line`, whose points count from the same corner. A stack of layers without a
+height is as high as the highest of them. This is how a card is made: a panel that fills, and
+the content over it.
+
+```json
+{"key": "card", "kind": "stack", "box": [14, 200, 182, 0],
+ "stack": {"direction": "layers", "children": [
+  {"key": "panel", "kind": "panel", "fill": "#ffffff", "stroke": "#bbae9c"},
+  {"key": "rail", "kind": "rule", "width": 1.2, "fill": "#2b3f46"},
+  {"key": "text", "kind": "stack", "stack": {"padding": [2, 3, 2, 4], "children": [
+   {"key": "value", "kind": "text", "text": "{doc_id}", "style": "body", "fit": "wrap"}
+  ]}}
+]}}
+```
+
 The `box` of a stack is in template coordinates and scales with the page like any other. Every
-length inside a stack is in printed millimeters and does not scale, like the size of text. A
-box with zero height is as high as the content, and at least `min_height`. With
-`"anchor": "bottom"` the box gives the bottom edge and the stack grows up the page. A box with a
-height is an error when the content needs more.
+length inside a stack is in printed millimeters and does not scale, like the size of text.
+`"scale": "page"` changes that for a stack and the stacks inside it: their lengths then follow
+the page, across by its width and down by its height, like a box. Use it for a part that was
+drawn to fill the page, such as a sheet. The size of text never scales.
+
+A box with zero height is as high as the content, and at least `min_height`. With
+`"anchor": "bottom"` the stack ends where its box ends and grows up the page; a box with a
+height is then the most it may grow. A box with a height is an error when the content needs
+more.
+
+A stack with `rows` in place of `children` is filled by the document: `rows` names an element
+for each kind of row, `title` and `row` on a sheet, and the engine makes one from it for each
+line it prints, at the size and row height of the density. `{title}`, `{payload}` and
+`{number}` are the bindings of a row. A line is as long as the text with `{payload}` has room
+for, after what that text prints before it. `column_gap` lies between columns when a density
+has more than one. A page has one stack with rows.
+
+```json
+{"key": "lines", "kind": "stack", "stack": {"padding": [1, 0, 1, 0], "column_gap": 4, "rows": {
+  "title": {"key": "title", "kind": "text", "height": 4, "margin": [0, 3, 0, 3],
+            "text": "{title}", "style": "fallback-title"},
+  "row": {"key": "line", "kind": "text", "height": 3.8, "margin": [0, 3, 0, 3],
+          "text": "{number:02d}. {payload}", "style": "fallback-body", "max_lines": 1}
+}}}
+```
 
 An element with `after` can follow a stack: it then follows the measured bottom of the stack.
 Children are named by their own `key`, so keys are unique within a component, stacks included.
@@ -349,10 +397,8 @@ source. Components retain the usual group references. This needs no new Python b
 
 Fallback section components receive their measured height. Set `stretch_x` on a section panel
 to fill the profile's width; the same card can then serve full-size and compact pages.
-Sheet decorations, titles, and rows also accept component references. They expand before
-measurement, including column fitting. A sheet decoration with `stretch_x` and `stretch_y`
-fills the measured fallback area. Archive shares its card, title, and numbered row between
-recovery documents and both kinds of shard on every paper size.
+The card of a sheet is a stack of layers: its panel fills the stack, and the stack is as high
+as the rows it holds.
 Separate number columns grow to fit the displayed line number. The payload text and its
 enclosing panel give up the same width, matching the paginator's measurement.
 

@@ -82,6 +82,10 @@ def qr_values(item: document_inputs.QrPayloadItem, *, is_kit: bool) -> dict[str,
 _UNBOUNDED_MM = 1e6
 
 
+# A fallback line number is not printed smaller than this, however dense its lines are.
+_MINIMUM_NUMBER_SIZE_PT = 6.5
+
+
 @dataclass(frozen=True)
 class _PlacedElement:
     """One element on the page, with the values and QR image it may show."""
@@ -91,6 +95,60 @@ class _PlacedElement:
     rect: PdfRect
     values: Mapping[str, str | int]
     item: document_inputs.QrPayloadItem | None
+
+
+@dataclass(frozen=True)
+class _Filling:
+    """What the elements of a stack show, and how its lengths become printed millimetres."""
+
+    values: Mapping[str, str | int]
+    prefix: str
+    items: Sequence[document_inputs.QrPayloadItem] = ()
+    item: document_inputs.QrPayloadItem | None = None
+    factors: tuple[float, float] = (1.0, 1.0)
+    rows: Sequence[flow.Node] = ()
+    text_size: float | None = None
+    placed: list[_PlacedElement] | None = None
+
+
+@dataclass(frozen=True)
+class RowsPlace:
+    """The stack of a page that its document fills with rows, and the room it has for them."""
+
+    key: str
+    element: LayoutElement
+    factors: tuple[float, float]
+    room: flow.Size
+
+    @property
+    def column_gap_mm(self) -> float:
+        assert self.element.stack is not None
+        return self.element.stack.column_gap * self.factors[0]
+
+
+@dataclass(frozen=True)
+class TextRoom:
+    """The width a row gives one of its texts, what it prints before a binding, and its style."""
+
+    width_mm: float
+    lead_mm: float
+    style: TextStyle
+
+
+@dataclass(frozen=True)
+class _Hatch:
+    """Slanted lines over the rectangle the stack gives them."""
+
+    key: str
+    sizing: flow.Sizing
+    lines: Callable[[PdfRect], list[PaintPlan]]
+
+    def measure(self, width_mm: float | None) -> flow.Size:
+        _ = width_mm
+        return flow.Size(0, 0)
+
+    def place(self, rect: PdfRect) -> list[PaintPlan]:
+        return self.lines(rect)
 
 
 @dataclass(frozen=True)
@@ -111,8 +169,9 @@ class Artwork:
         *,
         prefix: str,
         items: Sequence[document_inputs.QrPayloadItem] = (),
+        rows: Sequence[flow.Node] = (),
     ) -> list[PaintPlan]:
-        plans, _ = self.place(artwork, values, prefix=prefix, items=items)
+        plans, _ = self.place(artwork, values, prefix=prefix, items=items, rows=rows)
         return plans
 
     def place(
@@ -122,8 +181,12 @@ class Artwork:
         *,
         prefix: str,
         items: Sequence[document_inputs.QrPayloadItem] = (),
+        rows: Sequence[flow.Node] = (),
     ) -> tuple[list[PaintPlan], dict[str, PdfRect]]:
-        """Return the plans of a page and, by element key, the place each element took."""
+        """Return the plans of a page and, by element key, the place each element took.
+
+        ``rows`` are the rows of the document for the stack of the page that takes rows.
+        """
         plans: list[PaintPlan] = []
         grid_plans: list[PaintPlan] = []
         slot_offsets: tuple[tuple[float, float], ...] = ()
@@ -154,7 +217,8 @@ class Artwork:
             rect = self._placed_rect(element, offset, preceding)
             placed = _PlacedElement(f"{prefix}-{element.key}", element, rect, content, item)
             if element.stack is not None:
-                preceding[element.key], stack_plans = self._plan_stack(placed, prefix)
+                filling = _Filling(content, prefix, items, item, rows=rows)
+                preceding[element.key], stack_plans = self._plan_stack(placed, filling)
                 plans.extend(stack_plans)
                 continue
             plan = self._plan_element(placed)
@@ -172,19 +236,7 @@ class Artwork:
         scale_x, scale_y = self.scale
         x, y, width, height = element.box
         if element.angle:
-            # The page may scale differently across and down, so each side of a turned box
-            # scales by its own direction. Its pivot is carried like any other point.
-            angle = math.radians(element.angle)
-            cosine, sine = math.cos(angle), math.sin(angle)
-            along = math.hypot(cosine * scale_x, sine * scale_y)
-            across = math.hypot(sine * scale_x, cosine * scale_y)
-            pivot_x, pivot_y = element.pivot
-            return PdfRect(
-                (x + offset[0] + pivot_x) * scale_x - pivot_x * along,
-                (y + offset[1] + pivot_y) * scale_y - pivot_y * across,
-                width * along,
-                height * across,
-            )
+            return PdfRect(*_turned_box(element, x + offset[0], y + offset[1], self.scale))
         top_mm = (y + offset[1]) * scale_y
         if element.after in preceding:
             # An element that is not shown holds nothing back.
@@ -244,20 +296,149 @@ class Artwork:
                 position += grid.grid_step
         return result
 
-    def _plan_stack(self, placed: _PlacedElement, prefix: str) -> tuple[PdfRect, list[PaintPlan]]:
-        """Measure a stack, then place its children in the box that its content needs."""
+    def _plan_stack(
+        self, placed: _PlacedElement, filling: _Filling
+    ) -> tuple[PdfRect, list[PaintPlan]]:
+        """Measure a stack, then place its children in the box that its content needs.
+
+        A stack anchored at its bottom is as high as its content and ends where its box ends;
+        a box with a height is then the most room it may take.
+        """
         element, rect = placed.element, placed.rect
         assert element.stack is not None
-        node = self._stack_node(element, placed.values, prefix)
+        node = self._stack_node(element, filling)
         height = rect.height_mm
         if not node.children:
             # A stack with nothing to show is not there: it has no panel and takes no room.
             return replace(rect, height_mm=0), []
-        if not element.box[3]:
+        if not element.box[3] or element.stack.anchor == "bottom":
             height = max(element.min_height, node.measure(rect.width_mm).height_mm)
-        top = rect.y_mm - height if element.stack.anchor == "bottom" else rect.y_mm
+            if element.box[3] and height > rect.height_mm + 1e-9:
+                raise ValueError(
+                    f"{node.key}: its content is {height:.2f} mm high"
+                    f" and its box {rect.height_mm:.2f} mm"
+                )
+        top = rect.bottom_mm - height if element.stack.anchor == "bottom" else rect.y_mm
         rect = PdfRect(rect.x_mm, top, rect.width_mm, height)
         return rect, node.place(rect)
+
+    def rows_place(
+        self,
+        artwork: PageArtwork,
+        values: Mapping[str, str | int],
+        *,
+        prefix: str,
+        items: Sequence[document_inputs.QrPayloadItem] = (),
+    ) -> RowsPlace:
+        """Return the stack that takes the rows of a page, and the room it has when empty."""
+        for element in expanded_elements(self.definition, artwork.elements):
+            layout = element.stack
+            if layout is None or not layout.holds_rows or not self._shows(element, values):
+                continue
+            rect = self._placed_rect(element, (0, 0), {})
+            if not rect.height_mm:
+                raise ValueError(f"{prefix}-{element.key}: a stack with rows needs a height")
+            holder, factors = self._rows_holder(element, (1.0, 1.0))
+            node = self._stack_node(element, _Filling(values, prefix, items))
+            size = flow.Size(rect.width_mm, rect.height_mm)
+            key = f"{prefix}-{holder.key}"
+            room = size if holder is element else node.room(key, size)
+            if room is None:
+                raise ValueError(f"{key}: its rows are not shown on this page")
+            assert holder.stack is not None
+            top, right, bottom, left = _edges(holder.stack.padding, factors)
+            room = flow.Size(room.width_mm - (left + right), room.height_mm - (top + bottom))
+            return RowsPlace(key, holder, factors, room)
+        raise ValueError(f"{prefix}: this page has no stack that takes rows")
+
+    def _rows_holder(
+        self, element: LayoutElement, factors: tuple[float, float]
+    ) -> tuple[LayoutElement, tuple[float, float]]:
+        """Return the stack that has the row templates, and the scale of its lengths."""
+        layout = element.stack
+        assert layout is not None
+        factors = self._factors(layout.scale, factors)
+        if layout.rows:
+            return element, factors
+        inner = next(child for child in layout.children if child.stack and child.stack.holds_rows)
+        return self._rows_holder(inner, factors)
+
+    def _factors(self, scale: str | None, inherited: tuple[float, float]) -> tuple[float, float]:
+        if scale is None:
+            return inherited
+        return self.scale if scale == "page" else (1.0, 1.0)
+
+    def row_node(
+        self,
+        place: RowsPlace,
+        role: str,
+        values: Mapping[str, str | int],
+        prefix: str,
+        *,
+        text_size: float | None = None,
+        height_mm: float | None = None,
+        space_after_mm: float = 0,
+    ) -> flow.Node:
+        """Return one row of a document, made from the template of its role.
+
+        The document may give the row its height and the space after it, in printed
+        millimetres, and the size of its text.
+        """
+        node = self._row_node(place, role, _Filling(values, prefix, text_size=text_size))
+        top, right, bottom, left = node.sizing.margin
+        sizing = replace(node.sizing, margin=(top, right, bottom + space_after_mm, left))
+        if height_mm is not None:
+            sizing = replace(sizing, height=height_mm)
+        return replace(node, sizing=sizing)
+
+    def _row_node(
+        self, place: RowsPlace, role: str, filling: _Filling
+    ) -> flow.Leaf | flow.Stack | _Hatch:
+        assert place.element.stack is not None
+        template = place.element.stack.rows.get(role)
+        if template is None:
+            raise ValueError(f"{filling.prefix}: the stack {place.element.key} has no {role} row")
+        return self.flow_node(template, replace(filling, factors=place.factors))
+
+    def text_room(
+        self,
+        place: RowsPlace,
+        role: str,
+        binding: str,
+        values: Mapping[str, str | int],
+        size: flow.Size,
+        text_size: float | None = None,
+    ) -> TextRoom:
+        """Return how wide the text that prints a binding is in a row of this size."""
+        placed: list[_PlacedElement] = []
+        key = f"{place.element.key}-{role}"
+        node = self._row_node(
+            place, role, _Filling(values, key, text_size=text_size, placed=placed)
+        )
+        row = flow.Stack(key, flow.Sizing(), (node,), "layers")
+        row.place(PdfRect(0, 0, size.width_mm, size.height_mm))
+        marker = "{" + binding + "}"
+        for text in placed:
+            before, found, _ = text.element.text.partition(marker)
+            if found:
+                style = self._element_style(text.element)
+                lead = self.surface.measure_text_width(bound_text(text.key, before, values), style)
+                return TextRoom(text.rect.width_mm, lead, style)
+        raise ValueError(f"{key}: no text of the row prints {marker}")
+
+    def columns_node(
+        self, place: RowsPlace, prefix: str, columns: Sequence[Sequence[flow.Node]], count: int
+    ) -> flow.Node:
+        """Return rows that are already cut into columns as one node for their stack."""
+        stacks = tuple(
+            flow.Stack(
+                f"{prefix}-column-{index}",
+                flow.Sizing(width="fill"),
+                tuple(columns[index]) if index < len(columns) else (),
+            )
+            for index in range(count)
+        )
+        return flow.Stack(f"{prefix}-columns", flow.Sizing(), stacks, "across", place.column_gap_mm)
 
     def stack_pages(
         self,
@@ -287,10 +468,10 @@ class Artwork:
             return flow.Size(frame.width_mm - (left + right), frame.height_mm - (top + bottom))
 
         def header(page: int) -> list[flow.Node]:
-            return [self.flow_node(child, values, prefix(page)) for child in head]
+            return [self.flow_node(child, _Filling(values, prefix(page))) for child in head]
 
         def row(child: LayoutElement, page: int) -> flow.Node:
-            return self.flow_node(child, values, prefix(page))
+            return self.flow_node(child, _Filling(values, prefix(page)))
 
         pages = flow.break_rows(
             flow.ListRows([partial(row, child) for child in shown[len(head) :]]),
@@ -299,7 +480,7 @@ class Artwork:
             header,
         )
         return [
-            self._stack_node(element, values, prefix(page), (*header(page), *rows)).place(
+            self._stack_node(element, _Filling(values, prefix(page)), (*header(page), *rows)).place(
                 frames[min(page, 1)]
             )
             for page, rows in enumerate(pages)
@@ -310,52 +491,121 @@ class Artwork:
         return not element.visible or bool(values.get(element.visible))
 
     def flow_node(
-        self, element: LayoutElement, values: Mapping[str, str | int], prefix: str
-    ) -> flow.Node:
+        self, element: LayoutElement, filling: _Filling
+    ) -> flow.Leaf | flow.Stack | _Hatch:
         """Return an element as the stack sees it: something to measure, then to place."""
+        if element.kind == "group":
+            return self._group_node(element, filling)
         if element.stack is not None:
-            return self._stack_node(element, values, prefix)
-        key = f"{prefix}-{element.key}"
+            return self._stack_node(element, filling)
+        key = f"{filling.prefix}-{element.key}"
+        sizing = _sizing(element, filling.factors)
+        if element.kind == "hatch":
+            return _Hatch(key, sizing, partial(self._hatch_plans, key, element))
+        if element.kind == "line":
+            # A line fills its layer: its endpoints count from the corner of the stack.
+            return flow.Leaf(
+                key,
+                flow.Sizing(),
+                lambda _width: flow.Size(0, 0),
+                partial(self._line_plan, key, element, filling.factors),
+            )
+        element = _with_text_size(element, filling.text_size, self.definition)
+        item = filling.item
+        if element.qr_slot is not None:
+            item = filling.items[element.qr_slot]
 
         def plan(rect: PdfRect) -> PaintPlan:
-            return self._plan_element(_PlacedElement(key, element, rect, values, None))
+            if element.kind == "image" and not (element.box[2] and element.box[3]):
+                rect = _image_rect(rect, filling.factors, element.align)
+            placed = _PlacedElement(key, element, rect, filling.values, item)
+            if filling.placed is not None:
+                filling.placed.append(placed)
+            return self._plan_element(placed)
 
         return flow.Leaf(
-            key, _sizing(element), partial(self._content_size, key, element, values), plan
+            key, sizing, partial(self._content_size, key, element, filling.values), plan
         )
+
+    def _shown(self, elements: Sequence[LayoutElement], filling: _Filling) -> list[LayoutElement]:
+        """Return the elements that have something to show with these values and QR codes."""
+        return [
+            element
+            for element in elements
+            if self._shows(element, filling.values)
+            and (element.qr_slot is None or element.qr_slot < len(filling.items))
+        ]
+
+    def _group_node(self, element: LayoutElement, filling: _Filling) -> flow.Stack:
+        """Return the elements of a component as layers, each where its box puts it."""
+        key = f"{filling.prefix}-{element.key}"
+        inner = replace(filling, prefix=f"{key}-0")
+        if element.qr_slot is not None:
+            item = filling.items[element.qr_slot]
+            is_kit = bool(filling.values.get("is_kit"))
+            inner = replace(
+                inner, item=item, values={**filling.values, **qr_values(item, is_kit=is_kit)}
+            )
+        children = tuple(
+            self.flow_node(child, inner)
+            for child in self._shown(self.definition.components[element.ref or ""], inner)
+        )
+        return flow.Stack(key, _sizing(element, filling.factors), children, "layers")
 
     def _stack_node(
         self,
         element: LayoutElement,
-        values: Mapping[str, str | int],
-        prefix: str,
+        filling: _Filling,
         children: Sequence[flow.Node] | None = None,
     ) -> flow.Stack:
-        """Return a stack of the children that are shown, or of the rows of one page."""
+        """Return a stack of the children that are shown, or of the rows it is given."""
         layout = element.stack
         assert layout is not None
-        key = f"{prefix}-{element.key}"
+        key = f"{filling.prefix}-{element.key}"
+        factors = self._factors(layout.scale, filling.factors)
+        inner = replace(filling, factors=factors)
         if children is None:
-            children = [
-                self.flow_node(child, values, prefix)
-                for child in layout.children
-                if self._shows(child, values)
-            ]
+            children = (
+                filling.rows
+                if layout.rows
+                else [self.flow_node(child, inner) for child in self._shown(layout.children, inner)]
+            )
 
         def panel(rect: PdfRect) -> PaintPlan:
-            return self._plan_panel(_PlacedElement(key, element, rect, values, None))
+            return self._plan_panel(_PlacedElement(key, element, rect, filling.values, None))
 
         return flow.Stack(
             key,
-            _sizing(element),
+            _sizing(element, filling.factors),
             tuple(children),
-            layout.direction == "across",
-            layout.gap,
-            layout.padding,
+            layout.direction,
+            layout.gap * factors[layout.direction != "across"],
+            _edges(layout.padding, factors),
             layout.align,
             layout.justify,
             panel if element.stroke or element.fill else None,
         )
+
+    def _hatch_plans(self, key: str, element: LayoutElement, rect: PdfRect) -> list[PaintPlan]:
+        """Return lines at half a right angle, down to the right, cut off at the rectangle."""
+        plans: list[PaintPlan] = []
+        ink = color(element.fill) or PdfColor(0, 0, 0)
+        left, right, top, height = rect.x_mm, rect.right_mm, rect.y_mm, rect.height_mm
+        offset = left - height
+        index = 0
+        while offset <= right:
+            x1 = max(left, offset)
+            y1 = top + max(0, left - offset)
+            x2 = min(right, offset + height)
+            y2 = top + height - max(0, offset + height - right)
+            if y1 <= top + height and y2 >= top and (x1 != x2 or y1 != y2):
+                line = components.Line(f"{key}-{index}", ink, element.line_width)
+                plans.append(
+                    line.plan(self.surface, start_x_mm=x1, start_y_mm=y1, end_x_mm=x2, end_y_mm=y2)
+                )
+            offset += element.spacing
+            index += 1
+        return plans
 
     def _content_size(
         self,
@@ -488,18 +738,23 @@ class Artwork:
         return components.ImageBox(placed.key, placed.item.image).plan(self.surface, square)
 
     def _plan_line(self, placed: _PlacedElement) -> PaintPlan:
-        element = placed.element
+        return self._line_plan(placed.key, placed.element, self.scale, PdfRect(0, 0, 0, 0))
+
+    def _line_plan(
+        self, key: str, element: LayoutElement, factors: tuple[float, float], rect: PdfRect
+    ) -> PaintPlan:
+        """Return a line whose endpoints count from the corner of the rectangle."""
         assert element.line is not None
-        scale_x, scale_y = self.scale
+        across, down = factors
         start_x, start_y, end_x, end_y = element.line
         return components.Line(
-            placed.key, color(element.fill) or PdfColor(0, 0, 0), element.line_width
+            key, color(element.fill) or PdfColor(0, 0, 0), element.line_width
         ).plan(
             self.surface,
-            start_x_mm=start_x * scale_x,
-            start_y_mm=start_y * scale_y,
-            end_x_mm=end_x * scale_x,
-            end_y_mm=end_y * scale_y,
+            start_x_mm=rect.x_mm + start_x * across,
+            start_y_mm=rect.y_mm + start_y * down,
+            end_x_mm=rect.x_mm + end_x * across,
+            end_y_mm=rect.y_mm + end_y * down,
         )
 
     def _plan_rule(self, placed: _PlacedElement) -> PaintPlan:
@@ -562,15 +817,77 @@ def _grid_slots(
     return layout.item_rects(capacity), layout.item_rects(count, reserve_all_rows=grid.reserve_rows)
 
 
-def _sizing(element: LayoutElement) -> flow.Sizing:
+def _sizing(element: LayoutElement, factors: tuple[float, float]) -> flow.Sizing:
+    """Return what an element asks of its stack; a box counts from the corner of the stack."""
+    across, down = factors
+    x, y, box_width, box_height = element.box
+    top, right, bottom, left = element.margin
+    if element.angle:
+        x_mm, y_mm, width_mm, height_mm = _turned_box(element, left + x, top + y, factors)
+        margin = (y_mm, right * across, bottom * down, x_mm)
+        return flow.Sizing(width_mm, height_mm, margin=margin, pinned=True)
+    width = element.width if element.width is not None else box_width or None
+    height = element.height if element.height is not None else box_height or None
     return flow.Sizing(
-        element.width,
-        element.height,
+        width * across if isinstance(width, (int, float)) else width,
+        height * down if isinstance(height, (int, float)) else height,
         element.share,
-        element.min_height,
-        element.margin,
+        element.min_height * down,
+        ((top + y) * down, right * across, bottom * down, (left + x) * across),
         element.keep_with_next,
+        element.box != (0, 0, 0, 0),
     )
+
+
+def _turned_box(
+    element: LayoutElement, x: float, y: float, factors: tuple[float, float]
+) -> tuple[float, float, float, float]:
+    """Return the box of turned text at a place, with lengths that follow the factors.
+
+    The factors may differ across and down, so each side of a turned box scales by its own
+    direction. Its pivot is carried like any other point.
+    """
+    scale_x, scale_y = factors
+    _, _, width, height = element.box
+    angle = math.radians(element.angle)
+    cosine, sine = math.cos(angle), math.sin(angle)
+    along = math.hypot(cosine * scale_x, sine * scale_y)
+    across = math.hypot(sine * scale_x, cosine * scale_y)
+    pivot_x, pivot_y = element.pivot
+    return (
+        (x + pivot_x) * scale_x - pivot_x * along,
+        (y + pivot_y) * scale_y - pivot_y * across,
+        width * along,
+        height * across,
+    )
+
+
+def _edges(edges: flow.Edges, factors: tuple[float, float]) -> flow.Edges:
+    across, down = factors
+    top, right, bottom, left = edges
+    return top * down, right * across, bottom * down, left * across
+
+
+def _image_rect(rect: PdfRect, factors: tuple[float, float], align: str) -> PdfRect:
+    """Return the largest square of the drawing that fits, at the top on the side it is aligned."""
+    across, down = factors
+    size = min(rect.width_mm / across, rect.height_mm / down)
+    width, height = size * across, size * down
+    spare = rect.width_mm - width
+    x = rect.x_mm + {"left": 0.0, "center": spare / 2, "right": spare}[align]
+    return PdfRect(x, rect.y_mm, width, height)
+
+
+def _with_text_size(
+    element: LayoutElement, size: float | None, definition: Template
+) -> LayoutElement:
+    """Return text at the size of its rows; a line number keeps its own size when it is smaller."""
+    if size is None or element.kind != "text" or element.keeps_shape:
+        return element
+    if element.is_number:
+        own = definition.styles[element.style or ""].size_pt
+        size = max(_MINIMUM_NUMBER_SIZE_PT, min(own, size))
+    return element.model_copy(update={"font_size": size})
 
 
 def _least_size(element: LayoutElement) -> float:

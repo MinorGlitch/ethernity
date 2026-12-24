@@ -29,7 +29,9 @@ _BOX_TOLERANCE = 0.01
 _FALLBACK_BINDING = re.compile(r"\{(payload|number)\b")
 # Settings that only mean something to the stack an element is a child of.
 _CHILD_SETTINGS = ("width", "height", "share", "margin", "keep_with_next")
-_STACK_CHILD_KINDS = ("text", "panel", "rule", "ellipse", "stack")
+_STACK_CHILD_KINDS = ("text", "panel", "rule", "ellipse", "stack", "group", "image", "hatch")
+# In layers a child may also be a drawing in its box or a line between two points.
+_LAYER_KINDS = (*_STACK_CHILD_KINDS, "path", "line")
 
 
 class TemplateModel(BaseModel):
@@ -120,27 +122,45 @@ class StackBreaks(TemplateModel):
 
 
 class StackLayout(TemplateModel):
-    """Children placed one after another, each after the one before is measured.
+    """Children placed after each is measured: one after another, or over each other in layers.
 
-    Lengths in a stack are printed millimetres: like text, they do not scale with the page.
+    Lengths in a stack are printed millimetres unless ``scale`` is ``page``: then they follow
+    the page like a box. A stack without the setting has that of the stack it lies in.
+
+    A stack has either children or ``rows``: templates by role for rows that the document
+    supplies, such as the lines of a fallback text. ``column_gap`` lies between their columns.
     """
 
-    direction: Literal["down", "across"] = "down"
+    direction: Literal["down", "across", "layers"] = "down"
+    scale: Literal["none", "page"] | None = None
     gap: NonNegative = 0
     padding: Edges = (0, 0, 0, 0)
     align: Literal["start", "center", "end"] = "start"
     justify: Literal["start", "center", "end"] = "start"
     anchor: Literal["top", "bottom"] = "top"
-    children: tuple[LayoutElement, ...] = Field(min_length=1)
+    children: tuple[LayoutElement, ...] = ()
+    rows: dict[str, LayoutElement] = Field(default_factory=dict)
+    column_gap: NonNegative = 0
     breaks: StackBreaks | None = None
 
     @model_validator(mode="after")
     def validate_children(self) -> Self:
-        for child in self.children:
+        if bool(self.children) == bool(self.rows):
+            raise ValueError("a stack has either children or rows")
+        if self.rows and self.direction != "down":
+            raise ValueError("rows run down the page")
+        for child in (*self.children, *self.rows.values()):
             problem = _stack_child_problem(child, self.direction)
             if problem:
                 raise ValueError(f"child {child.key!r}: {problem}")
         return self
+
+    @property
+    def holds_rows(self) -> bool:
+        """Whether the document supplies rows to this stack or to a stack inside it."""
+        return bool(self.rows) or any(
+            child.stack is not None and child.stack.holds_rows for child in self.children
+        )
 
     @model_validator(mode="after")
     def validate_breaks(self) -> Self:
@@ -161,7 +181,9 @@ class LayoutElement(TemplateModel):
     """One measured component, with optional bindings to document content."""
 
     key: str
-    kind: Literal["text", "panel", "rule", "ellipse", "image", "line", "group", "path", "stack"]
+    kind: Literal[
+        "text", "panel", "rule", "ellipse", "image", "line", "group", "path", "stack", "hatch"
+    ]
     # A child of a stack has no box: the stack gives it one.
     box: Rectangle = (0, 0, 0, 0)
     ref: str | None = None
@@ -175,6 +197,8 @@ class LayoutElement(TemplateModel):
     fill: Color | None = None
     line_width: float = Field(default=0.2, gt=0)
     radius: float = Field(default=0, ge=0)
+    # The distance between the slanted lines of a hatch, in printed millimetres.
+    spacing: Positive = 2.75
     align: Literal["left", "center", "right"] = "left"
     fit: Literal["fail", "wrap", "shrink"] = "fail"
     min_size: float = Field(default=6, ge=6)
@@ -212,8 +236,6 @@ class LayoutElement(TemplateModel):
             return self
         if self.kind != "stack":
             raise ValueError("only a stack element has children")
-        if self.stack.anchor == "bottom" and self.box[3]:
-            raise ValueError("a stack anchored at its bottom has a box without a height")
         if self.stack.breaks and not self.box[3]:
             raise ValueError("a stack that breaks across pages needs a box with a height")
         return self
@@ -226,6 +248,8 @@ class LayoutElement(TemplateModel):
             raise ValueError("line requires endpoints")
         if self.kind == "group" and not self.ref:
             raise ValueError("group requires a component reference")
+        if self.kind == "hatch" and not self.fill:
+            raise ValueError("hatch requires a fill for its lines")
         return self
 
     @model_validator(mode="after")
@@ -376,19 +400,21 @@ class LayoutElement(TemplateModel):
 
 def _stack_child_problem(child: LayoutElement, direction: str) -> str | None:
     """Say why an element cannot be a child of a stack, or nothing when it can."""
-    if child.box != (0, 0, 0, 0):
-        return "a child of a stack is sized by width and height, not by a box"
-    if child.kind not in _STACK_CHILD_KINDS:
-        return f"a stack holds text, panels, rules, ellipses and stacks, not a {child.kind}"
-    if child.after or child.repeat > 1 or child.qr_slot is not None:
-        return "a child of a stack takes no after, repeat or qr_slot"
+    if direction != "layers" and child.box != (0, 0, 0, 0):
+        return "only a child in layers keeps a box: others are sized by width and height"
+    if child.kind not in (_LAYER_KINDS if direction == "layers" else _STACK_CHILD_KINDS):
+        return f"a stack that runs {direction} holds no {child.kind}"
+    if child.after or child.repeat > 1:
+        return "a child of a stack takes no after or repeat"
+    if child.qr_slot is not None and child.kind not in ("group", "image"):
+        return "only a group or an image shows a QR code"
     if child.stack and (child.stack.breaks or child.stack.anchor != "top"):
         return "only a stack with a box of its own breaks across pages or is anchored"
-    if child.kind in ("text", "stack"):
+    if child.kind in ("text", "stack", "group"):
         return "runs need a width in a stack" if child.runs and child.width == "content" else None
     if "content" in (child.width, child.height):
         return f"a {child.kind} has no content to measure: give it a length or let it fill"
-    if (child.height if direction == "down" else child.width) is None:
+    if direction != "layers" and (child.height if direction == "down" else child.width) is None:
         return f"a {child.kind} needs a length along its stack"
     return None
 
@@ -404,6 +430,8 @@ def _placed_by_box(elements: tuple[LayoutElement, ...]) -> tuple[LayoutElement, 
                 f"element {element.key!r}: nothing continues this place on later pages,"
                 " so a stack here cannot have breaks"
             )
+        if element.stack and element.stack.holds_rows and (element.after or element.repeat > 1):
+            raise ValueError(f"element {element.key!r}: a stack with rows takes no after or repeat")
         for name in _CHILD_SETTINGS:
             if getattr(element, name) != defaults[name].default:
                 raise ValueError(f"element {element.key!r}: only a child of a stack has {name}")
@@ -629,26 +657,16 @@ class SheetDensity(TemplateModel):
 
 
 class SheetFallback(TemplateModel):
+    """How densely a one-page sheet may print its fallback text.
+
+    The first density whose lines fit the room of the stack with rows on the page is used.
+    That stack has a ``title`` and a ``row`` template; a line is as long as the text of the
+    row template that prints ``{payload}`` is wide, less ``safety``.
+    """
+
     balanced_columns: bool = False
-    box: Rectangle
-    bottom_anchor: bool = True
-    qr_area_top: NonNegative | None = None
-    qr_bottom_gap: NonNegative | None = None
-    padding: float = 0
-    payload_inset: float = 0
-    column_gap: float = 4
-    top: float = 0
-    bottom: float = 0
     safety: float = 0.2
-    numbering: Literal["none", "inline", "separate"] = "separate"
-    body_style: str
-    profiles: tuple[SheetDensity, ...]
-    decoration: Elements = ()
-    title: Elements
-    row: Elements
-    hatch: Color | None = None
-    hatch_step: Positive = 2.75
-    hatch_inset: float = 0.6
+    profiles: tuple[SheetDensity, ...] = Field(min_length=1)
 
 
 class InventoryArtwork(TemplateModel):

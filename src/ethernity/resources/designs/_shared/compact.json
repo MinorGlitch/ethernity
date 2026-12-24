@@ -200,32 +200,23 @@
       "first": {
         "elements": [
           {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-sheet-page"},
-          {"key": "sheet", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-sheet-heading"}
+          {"key": "sheet", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-sheet-heading"},
+          {"key": "fallback", "kind": "stack", "box": [10, 80.5, 128, 114.5], "stack": {"direction": "layers", "scale": "page", "anchor": "bottom", "children": [
+            {"key": "sheet-fallback-heading", "kind": "group", "ref": "compact-sheet-fallback-decoration"},
+            {"key": "lines", "kind": "stack", "stack": {"padding": [4, 0, 0, 0], "rows": {
+              "title": {"key": "title", "kind": "text", "margin": [0, 0, 0, 8], "height": 3.8, "text": "{title}", "style": "compact-fallback", "fit": "wrap", "scale_height": true, "line_height": 1},
+              "row": {"key": "row", "kind": "stack", "stack": {"direction": "layers", "children": [{"key": "fallback-line-number", "kind": "text", "box": [0, 0, 6, 3.8], "text": "{number:02d}.", "style": "compact-number", "fit": "wrap", "scale_height": true, "align": "right", "line_height": 1, "max_lines": 1}, {"key": "fallback-payload", "kind": "text", "box": [8, 0, 120, 3.8], "text": "{payload}", "style": "compact-fallback", "fit": "wrap", "scale_height": true, "line_height": 1, "max_lines": 1}]}}
+            }}}
+          ]}}
         ],
         "qr_capacity": 1
       },
       "sheet": {
-        "box": [10, 80.5, 128, 114.5],
-        "bottom_anchor": true,
-        "body_style": "compact-fallback",
-        "top": 4,
-        "bottom": 0,
-        "payload_inset": 8,
         "safety": 0.3,
         "profiles": [
           {"row_height": 3.8, "font_size": 8, "title_size": 7},
           {"row_height": 3.15, "font_size": 7, "title_size": 7},
           {"row_height": 2.45, "font_size": 6, "title_size": 6}
-        ],
-        "decoration": [
-          {"key": "fallback-heading", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-sheet-fallback-decoration"}
-        ],
-        "title": [
-          {"key": "title", "kind": "text", "box": [8, 0, 120, 3.8], "text": "{title}", "style": "compact-fallback", "fit": "wrap", "scale_height": true, "line_height": 1}
-        ],
-        "row": [
-          {"key": "fallback-line-number", "kind": "text", "box": [0, 0, 6, 3.8], "text": "{number:02d}.", "style": "compact-number", "fit": "wrap", "scale_height": true, "align": "right", "line_height": 1, "max_lines": 1},
-          {"key": "fallback-payload", "kind": "text", "box": [8, 0, 120, 3.8], "text": "{payload}", "style": "compact-fallback", "fit": "wrap", "scale_height": true, "line_height": 1, "max_lines": 1}
         ]
       }
     },
