@@ -1,8 +1,8 @@
-"""Dimension-driven layout helpers for direct PDF renderers.
+"""A grid of items sized from the room it is given.
 
-The helpers in this module operate only on physical page geometry.  They deliberately do not
-know about named paper sizes or design names, so a renderer can be measured against any portrait
-page that satisfies its minimum legibility constraints.
+The helpers in this module operate only on physical geometry. They know nothing of named paper
+sizes or designs, so a grid can be measured in any room that holds one item at its smallest
+size.
 """
 
 from __future__ import annotations
@@ -16,45 +16,39 @@ from ethernity.render.direct_pdf.types import PdfRect
 GridDistribution = Literal["start", "center", "space_between"]
 
 _GEOMETRY_EPSILON_MM = 0.01
+_SAME_SIZE_MM = 1e-6
+
+
+class NoRoomForGrid(ValueError):
+    """The room of a grid does not hold one item at its smallest size."""
 
 
 @dataclass(frozen=True)
 class GridPolicy:
-    """Constraints and preferences used to resolve a responsive rectangular grid."""
+    """What a grid asks of its room: items no larger than drawn and no smaller than legible."""
 
-    max_columns: int
-    max_rows: int
-    preferred_item_width_mm: float
-    preferred_item_height_mm: float
-    minimum_item_width_mm: float
-    minimum_item_height_mm: float
-    minimum_column_gap_mm: float = 0.0
-    minimum_row_gap_mm: float = 0.0
-    preserve_item_aspect_ratio: bool = False
+    largest_item_width_mm: float
+    largest_item_height_mm: float
+    smallest_item_width_mm: float
+    smallest_item_height_mm: float
+    column_gap_mm: float = 0.0
+    row_gap_mm: float = 0.0
     horizontal_distribution: GridDistribution = "start"
     vertical_distribution: GridDistribution = "start"
 
     def __post_init__(self) -> None:
-        if self.max_columns <= 0:
-            raise ValueError("max_columns must be positive")
-        if self.max_rows <= 0:
-            raise ValueError("max_rows must be positive")
         for field_name, value in (
-            ("preferred_item_width_mm", self.preferred_item_width_mm),
-            ("preferred_item_height_mm", self.preferred_item_height_mm),
-            ("minimum_item_width_mm", self.minimum_item_width_mm),
-            ("minimum_item_height_mm", self.minimum_item_height_mm),
+            ("largest_item_width_mm", self.largest_item_width_mm),
+            ("largest_item_height_mm", self.largest_item_height_mm),
+            ("smallest_item_width_mm", self.smallest_item_width_mm),
+            ("smallest_item_height_mm", self.smallest_item_height_mm),
         ):
             _require_finite_positive(value, field_name=field_name)
         for field_name, value in (
-            ("minimum_column_gap_mm", self.minimum_column_gap_mm),
-            ("minimum_row_gap_mm", self.minimum_row_gap_mm),
+            ("column_gap_mm", self.column_gap_mm),
+            ("row_gap_mm", self.row_gap_mm),
         ):
             _require_finite_non_negative(value, field_name=field_name)
-        if self.preferred_item_width_mm < self.minimum_item_width_mm:
-            raise ValueError("preferred_item_width_mm must be at least minimum_item_width_mm")
-        if self.preferred_item_height_mm < self.minimum_item_height_mm:
-            raise ValueError("preferred_item_height_mm must be at least minimum_item_height_mm")
         _validate_distribution(self.horizontal_distribution, field_name="horizontal_distribution")
         _validate_distribution(self.vertical_distribution, field_name="vertical_distribution")
 
@@ -126,70 +120,58 @@ class ResolvedGrid:
 
 
 def resolve_grid(container: PdfRect, policy: GridPolicy) -> ResolvedGrid:
-    """Resolve the highest-capacity legible grid that fits ``container``.
+    """Return the grid with the most items that ``container`` holds.
 
-    Capacity is maximized first.  Within equal capacities, the candidate with the largest item area
-    wins.  This keeps pagination stable while allowing cards to shrink only as far as the declared
-    physical minimums.
+    There are as many columns and rows as fit at the smallest size of an item. An item is then
+    as large as its share of the room, and never larger than its largest size. A room that
+    does not hold one item at its smallest size is refused.
     """
 
-    if container.width_mm <= _GEOMETRY_EPSILON_MM or container.height_mm <= _GEOMETRY_EPSILON_MM:
-        raise ValueError("grid container must have positive area")
-
-    candidates: list[ResolvedGrid] = []
-    for columns in range(1, policy.max_columns + 1):
-        available_item_width_mm = (
-            container.width_mm - (columns - 1) * policy.minimum_column_gap_mm
-        ) / columns
-        for rows in range(1, policy.max_rows + 1):
-            available_item_height_mm = (
-                container.height_mm - (rows - 1) * policy.minimum_row_gap_mm
-            ) / rows
-            if policy.preserve_item_aspect_ratio:
-                scale = min(
-                    1.0,
-                    available_item_width_mm / policy.preferred_item_width_mm,
-                    available_item_height_mm / policy.preferred_item_height_mm,
-                )
-                item_width_mm = policy.preferred_item_width_mm * scale
-                item_height_mm = policy.preferred_item_height_mm * scale
-            else:
-                item_width_mm = min(policy.preferred_item_width_mm, available_item_width_mm)
-                item_height_mm = min(policy.preferred_item_height_mm, available_item_height_mm)
-            if item_width_mm + _GEOMETRY_EPSILON_MM < policy.minimum_item_width_mm:
-                continue
-            if item_height_mm + _GEOMETRY_EPSILON_MM < policy.minimum_item_height_mm:
-                continue
-            candidates.append(
-                ResolvedGrid(
-                    container=container,
-                    columns=columns,
-                    rows=rows,
-                    item_width_mm=item_width_mm,
-                    item_height_mm=item_height_mm,
-                    column_gap_mm=policy.minimum_column_gap_mm,
-                    row_gap_mm=policy.minimum_row_gap_mm,
-                    horizontal_distribution=policy.horizontal_distribution,
-                    vertical_distribution=policy.vertical_distribution,
-                )
-            )
-    if not candidates:
-        raise ValueError(
-            "page body cannot satisfy minimum grid geometry: "
-            f"container={container.width_mm:.3f}x{container.height_mm:.3f}mm, "
-            f"minimum_item={policy.minimum_item_width_mm:.3f}x"
-            f"{policy.minimum_item_height_mm:.3f}mm, "
-            f"minimum_gap={policy.minimum_column_gap_mm:.3f}x"
-            f"{policy.minimum_row_gap_mm:.3f}mm"
+    columns = _count(container.width_mm, policy.smallest_item_width_mm, policy.column_gap_mm)
+    rows = _count(container.height_mm, policy.smallest_item_height_mm, policy.row_gap_mm)
+    if columns < 1 or rows < 1:
+        raise NoRoomForGrid(
+            f"a room of {container.width_mm:.1f} x {container.height_mm:.1f} mm holds no item"
+            f" of {policy.smallest_item_width_mm:.1f} x {policy.smallest_item_height_mm:.1f} mm"
         )
-    return max(
-        candidates,
-        key=lambda candidate: (
-            candidate.capacity,
-            candidate.item_width_mm * candidate.item_height_mm,
-            candidate.columns,
+    return ResolvedGrid(
+        container=container,
+        columns=columns,
+        rows=rows,
+        item_width_mm=_item_size(
+            container.width_mm,
+            columns,
+            policy.column_gap_mm,
+            (policy.smallest_item_width_mm, policy.largest_item_width_mm),
         ),
+        item_height_mm=_item_size(
+            container.height_mm,
+            rows,
+            policy.row_gap_mm,
+            (policy.smallest_item_height_mm, policy.largest_item_height_mm),
+        ),
+        column_gap_mm=policy.column_gap_mm,
+        row_gap_mm=policy.row_gap_mm,
+        horizontal_distribution=policy.horizontal_distribution,
+        vertical_distribution=policy.vertical_distribution,
     )
+
+
+def _count(room_mm: float, smallest_mm: float, gap_mm: float) -> int:
+    """Return how many items of the smallest size, with gaps between them, a length holds."""
+    if not math.isfinite(room_mm) or room_mm <= 0:
+        return 0
+    return int((room_mm + gap_mm + _SAME_SIZE_MM) // (smallest_mm + gap_mm))
+
+
+def _item_size(room_mm: float, count: int, gap_mm: float, limits: tuple[float, float]) -> float:
+    """Return the share of the room one of ``count`` items has, within its two sizes."""
+    smallest_mm, largest_mm = limits
+    share = (room_mm - (count - 1) * gap_mm) / count
+    # A share that is one of the two sizes but for its last bits is that size.
+    if share > largest_mm - _SAME_SIZE_MM:
+        return largest_mm
+    return max(share, smallest_mm)
 
 
 def _distributed_origin_and_gap(
@@ -240,6 +222,7 @@ def _require_finite_non_negative(value: float, *, field_name: str) -> None:
 __all__ = [
     "GridDistribution",
     "GridPolicy",
+    "NoRoomForGrid",
     "ResolvedGrid",
     "resolve_grid",
 ]
