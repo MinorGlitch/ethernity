@@ -450,13 +450,14 @@ content and instructions. Missing and cyclic references fail validation.
 
 - `engine.py` validates inputs and dispatches the shared document compositions.
 - `artwork.py` resolves bindings and paints declared components.
-- `flow.py` measures and places the children of stacks and cuts rows into pages.
+- `flow.py` measures and places the children of stacks and cuts rows into pages: a page takes
+  the rows its stack has room for, and a row that keeps with the next one never ends a page.
 - `artwork_recovery.py` and `artwork_sheet.py` make the rows of fallback lines for the stack
   of a page that takes them; `artwork_inventory.py` makes a row for each component of an
-  inventory and cuts the rows into pages.
+  inventory.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.
-- `fallback_layout.py` cuts fallback data into numbered lines and pages using measured font
-  widths.
+- `fallback_layout.py` encodes fallback data and hands it out as numbered lines of the length
+  each page asks for, and checks the printed lines against the data.
 - `recovery_metadata.py` splits long passphrases losslessly.
 - `text_runs.py` and `placed_text.py` place runs, turned text, and text on a circle.
 - `components.py`, `page.py`, and `surface.py` measure and paint PDF primitives.
