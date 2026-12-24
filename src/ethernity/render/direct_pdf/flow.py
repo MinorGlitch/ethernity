@@ -2,12 +2,14 @@
 
 All lengths are printed millimetres. A node says what size it wants at a width, and paints
 inside the rectangle its parent then gives it, so a child that grows pushes the ones after it.
+Children in layers lie over each other instead, each in its own place in the stack.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 from ethernity.render.direct_pdf.page import PaintPlan
@@ -39,6 +41,8 @@ class Sizing:
     min_height_mm: float = 0
     margin: Edges = _NO_EDGES
     keep_with_next: bool = False
+    # In layers: the margin is the place of the node, and the stack does not align it.
+    pinned: bool = False
 
 
 class Node(Protocol):
@@ -77,12 +81,16 @@ class Leaf:
 
 @dataclass(frozen=True)
 class Stack:
-    """Children one after another, down the page or across it, over an optional panel."""
+    """Children one after another down the page or across it, or over each other in layers.
+
+    A child in layers fills the stack inside its margin unless it has a size of its own; such
+    a child keeps its place from the corner of the stack and is at most as large as the stack.
+    """
 
     key: str
     sizing: Sizing
     children: tuple[Node, ...]
-    across: bool = False
+    direction: Literal["down", "across", "layers"] = "down"
     gap_mm: float = 0
     padding: Edges = _NO_EDGES
     align: Literal["start", "center", "end"] = "start"
@@ -109,22 +117,25 @@ class Stack:
         """Return the size of the content and a box for each child, from the top left corner."""
         top, right, bottom, left = self.padding
         inner_width = None if width_mm is None else width_mm - (left + right)
-        sizes = self._sizes_across(inner_width) if self.across else self._sizes_down(inner_width)
+        across = self.direction == "across"
+        sizes = self._sizes_across(inner_width) if across else self._sizes_down(inner_width)
         outer = [_outer(child, size) for child, size in zip(self.children, sizes, strict=True)]
-        if self.across:
-            content = Size(
-                self._length([size.width_mm for size in outer], left) + right,
-                (top + max((size.height_mm for size in outer), default=0)) + bottom,
-            )
-        else:
-            content = Size(
-                (left + max((size.width_mm for size in outer), default=0)) + right,
-                self._length([size.height_mm for size in outer], top) + bottom,
-            )
+        widest = max((size.width_mm for size in outer), default=0)
+        highest = max((size.height_mm for size in outer), default=0)
+        content = Size(
+            self._length([size.width_mm for size in outer], left) + right
+            if across
+            else (left + widest) + right,
+            self._length([size.height_mm for size in outer], top) + bottom
+            if self.direction == "down"
+            else (top + highest) + bottom,
+        )
         given = Size(
             content.width_mm if width_mm is None else width_mm,
             content.height_mm if height_mm is None else height_mm,
         )
+        if self.direction == "layers":
+            return content, self._layers(sizes, given)
         if given.width_mm < content.width_mm - _SLACK_MM:
             raise ValueError(
                 f"{self.key}: its content is {content.width_mm:.2f} mm wide"
@@ -151,7 +162,7 @@ class Stack:
             room = None if inner_width is None else inner_width - (left + right)
             width = child.sizing.width
             if isinstance(width, (int, float)):
-                if room is not None and width > room + _SLACK_MM:
+                if self.direction == "down" and room is not None and width > room + _SLACK_MM:
                     raise ValueError(f"{child.key} is wider than the room in {self.key}")
             elif room is None or width == "content":
                 natural = child.measure(None).width_mm
@@ -194,12 +205,13 @@ class Stack:
         """Place the children inside the padding of a stack of the given size."""
         top, right, bottom, left = self.padding
         room = Size(given.width_mm - (left + right), given.height_mm - (top + bottom))
-        if self.across:
+        across = self.direction == "across"
+        if across:
             spare, shares = max(given.width_mm - content.width_mm, 0), 0.0
         else:
             spare = max(given.height_mm - content.height_mm, 0)
             shares = sum(child.sizing.share for child in self.children if _fills_height(child))
-        offset = left if self.across else top
+        offset = left if across else top
         if not shares and spare:
             offset += {"start": 0.0, "center": spare / 2, "end": spare}[self.justify]
         boxes = []
@@ -207,7 +219,7 @@ class Stack:
             margin_top, margin_right, margin_bottom, margin_left = child.sizing.margin
             width, height = size.width_mm, size.height_mm
             offset = offset + (self.gap_mm if index else 0)
-            if self.across:
+            if across:
                 beside = room.height_mm - (margin_top + margin_bottom)
                 if child.sizing.height in (None, "fill"):
                     height = beside
@@ -222,10 +234,76 @@ class Stack:
             boxes.append((x, y, width, height))
         return boxes
 
+    def _layers(
+        self, sizes: Sequence[Size], given: Size
+    ) -> list[tuple[float, float, float, float]]:
+        """Place each child by itself inside the padding of a stack of the given size."""
+        top, right, bottom, left = self.padding
+        room = Size(given.width_mm - (left + right), given.height_mm - (top + bottom))
+        boxes = []
+        for child, size in zip(self.children, sizes, strict=True):
+            margin_top, margin_right, margin_bottom, margin_left = child.sizing.margin
+            beside = room.width_mm - (margin_left + margin_right)
+            below = room.height_mm - (margin_top + margin_bottom)
+            width = beside if child.sizing.width in (None, "fill") else size.width_mm
+            height = below if child.sizing.height in (None, "fill") else size.height_mm
+            # A sized child is no larger than the stack; a negative margin lets it reach out.
+            width = min(width, room.width_mm - min(0.0, margin_left) - min(0.0, margin_right))
+            height = min(height, room.height_mm - min(0.0, margin_top) - min(0.0, margin_bottom))
+            pinned = child.sizing.pinned
+            x = (left + margin_left) + (0.0 if pinned else self._aligned(beside - width))
+            y = (top + margin_top) + (0.0 if pinned else _spare(below - height, self.justify))
+            boxes.append((x, y, width, height))
+        return boxes
+
     def _aligned(self, spare: float) -> float:
-        if spare <= 0 or self.align == "start":
-            return 0.0
-        return spare / 2 if self.align == "center" else spare
+        return _spare(spare, self.align)
+
+    def room(self, key: str, size: Size) -> Size | None:
+        """Return the most room a stack of this size can give the node with the key.
+
+        The node may lie inside a stack that is a child. The children beside it take what
+        their content needs and no more; nothing is returned for a key the stack does not hold.
+        """
+        for index, child in enumerate(self.children):
+            if child.key == key:
+                return self._room_of(index, size)
+            if isinstance(child, Stack) and child.holds(key):
+                return child.room(key, self._room_of(index, size))
+        return None
+
+    def holds(self, key: str) -> bool:
+        return any(
+            child.key == key or (isinstance(child, Stack) and child.holds(key))
+            for child in self.children
+        )
+
+    def _room_of(self, index: int, size: Size) -> Size:
+        """Return the room for one child when the others have what their content needs."""
+        top, right, bottom, left = self.padding
+        inner = Size(size.width_mm - (left + right), size.height_mm - (top + bottom))
+        child = self.children[index]
+        margin_top, margin_right, margin_bottom, margin_left = child.sizing.margin
+        if self.direction == "across":
+            width = self._sizes_across(inner.width_mm)[index].width_mm
+        else:
+            width = inner.width_mm - (margin_left + margin_right)
+            if isinstance(child.sizing.width, (int, float)):
+                width = min(width, child.sizing.width)
+        height = inner.height_mm - (margin_top + margin_bottom)
+        if self.direction == "down":
+            others = replace(self, children=self.children[:index] + self.children[index + 1 :])
+            beside = others.measure(size.width_mm).height_mm - (top + bottom)
+            height = height - beside - (self.gap_mm if len(self.children) > 1 else 0)
+        elif isinstance(child.sizing.height, (int, float)):
+            height = min(height, child.sizing.height)
+        return Size(width, height)
+
+
+def _spare(spare: float, place: str) -> float:
+    if spare <= 0 or place == "start":
+        return 0.0
+    return spare / 2 if place == "center" else spare
 
 
 def _outer(child: Node, size: Size) -> Size:
@@ -377,6 +455,29 @@ def _row_height(row: Node, width_mm: float) -> float:
     return (top + content_height(row, width_mm - (left + right))) + bottom
 
 
+def in_columns(rows: Sequence[Node], count: int, room: Size, balanced: bool) -> list[list[Node]]:
+    """Fill columns of this room from the first to the last; nothing comes back if they are full.
+
+    Each column is filled before the next one starts. Balanced columns have the same number
+    of rows instead, as few as take every row.
+    """
+    limit = math.ceil(len(rows) / count) if balanced else len(rows)
+    columns: list[list[Node]] = [[]]
+    used = 0.0
+    for row in rows:
+        needed = _row_height(row, room.width_mm)
+        if columns[-1] and (
+            len(columns[-1]) == limit or used + needed > room.height_mm + _SLACK_MM
+        ):
+            columns.append([])
+            used = 0.0
+        if used + needed > room.height_mm + _SLACK_MM or len(columns) > count:
+            return []
+        columns[-1].append(row)
+        used += needed
+    return columns
+
+
 __all__ = [
     "BreakRules",
     "Edges",
@@ -390,4 +491,5 @@ __all__ = [
     "Stack",
     "break_rows",
     "content_height",
+    "in_columns",
 ]
