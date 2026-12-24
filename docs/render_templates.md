@@ -458,7 +458,8 @@ content and instructions. Missing and cyclic references fail validation.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.
 - `fallback_layout.py` encodes fallback data and hands it out as numbered lines of the length
   each page asks for, and checks the printed lines against the data.
-- `recovery_metadata.py` splits long passphrases losslessly.
+- `recovery_metadata.py` writes a passphrase as lines for the page that prints them: as it
+  came, as wrapped words, or as numbered JSON parts that join again without loss.
 - `text_runs.py` and `placed_text.py` place runs, turned text, and text on a circle.
 - `components.py`, `page.py`, and `surface.py` measure and paint PDF primitives.
 

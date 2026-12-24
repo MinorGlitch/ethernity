@@ -1,16 +1,21 @@
-"""Lossless measured pagination for printable recovery passphrases."""
+"""A printable recovery passphrase as lines, each made for the page that prints it.
+
+The lines are cut into pages by ``flow.break_rows``; what stays here is how a passphrase is
+written down so that it can be read back without loss.
+"""
 
 from __future__ import annotations
 
 import json
-import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from typing import TypeVar
+from functools import partial
 
+from ethernity.render.direct_pdf import flow
+from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy, fit_text_to_width
-from ethernity.render.direct_pdf.types import TextStyle
+from ethernity.render.direct_pdf.types import PdfRect, TextStyle
 from ethernity.render.recovery_meta import (
     PASSPHRASE_JSON_PARTS_LABEL,
     PASSPHRASE_PRINT_MODE_JSON_PARTS,
@@ -28,8 +33,6 @@ PASSPHRASE_LITERAL_INSTRUCTIONS = (
 )
 _PART_NUMBER_RESERVE = "999999/999999 "
 _MAX_PART_COUNT = 999_999
-
-Item = TypeVar("Item")
 
 
 @dataclass(frozen=True)
@@ -125,237 +128,276 @@ class RecoveryPassphrasePagination:
         )
 
 
-def paginate_recovery_passphrase(
-    surface: PdfSurface,
-    meta: RecoveryMeta,
-    *,
-    style: TextStyle,
-    guidance_style: TextStyle | None = None,
-    max_width_mm: float,
-    continuation_width_mm: float | None = None,
-    inline_height_mm: float,
-    continuation_height_mm: float,
-    line_height_multiplier: float = 1.15,
-    guidance_line_height_multiplier: float = 1.15,
-    guidance_value_gap_mm: float = 1.0,
-) -> RecoveryPassphrasePagination:
-    """Keep fitting metadata inline and paginate overflow into lossless JSON parts.
+@dataclass(frozen=True)
+class PassphraseRoom:
+    """The room a passphrase has: among the facts of the first page, then on pages of its own.
 
-    The supplied heights are text-only capacities after the design has reserved labels,
-    padding, and page chrome. A passphrase with zero line capacity fails immediately instead of
-    entering a non-progressing pagination loop.
+    The first room holds the guidance and, under it, the lines.
     """
 
-    resolved_continuation_width_mm = _validate_passphrase_geometry(
-        max_width_mm,
-        continuation_width_mm,
-        inline_height_mm,
-        continuation_height_mm,
-        guidance_value_gap_mm,
-    )
-    if meta.passphrase is None and not meta.passphrase_lines:
-        return RecoveryPassphrasePagination(inline_meta=meta)
-
-    line_height_mm = surface.line_height(style, multiplier=line_height_multiplier)
-    continuation_capacity = math.floor((continuation_height_mm + 1e-9) / line_height_mm)
-    if math.floor((inline_height_mm + 1e-9) / line_height_mm) < 1:
-        raise ValueError("recovery passphrase inline area has zero printable line capacity")
-    if continuation_capacity < 1:
-        raise ValueError("recovery passphrase continuation area has zero printable line capacity")
-
-    geometry = _PassphraseGeometry(
-        surface=surface,
-        style=style,
-        guidance_style=style if guidance_style is None else guidance_style,
-        width_mm=max_width_mm,
-        continuation_width_mm=resolved_continuation_width_mm,
-        inline_height_mm=inline_height_mm,
-        line_height_mm=line_height_mm,
-        line_height_multiplier=line_height_multiplier,
-        guidance_line_height_multiplier=guidance_line_height_multiplier,
-        guidance_gap_mm=guidance_value_gap_mm,
-        continuation_capacity=continuation_capacity,
-    )
-    inline_capacity = geometry.inline_capacity(meta.passphrase_instructions)
-    if inline_capacity < 1:
-        raise ValueError("recovery passphrase inline guidance leaves zero value-line capacity")
-
-    raw_passphrase = _raw_passphrase(meta)
-    lines = meta.passphrase_lines or ((meta.passphrase or ""),)
-    if meta.passphrase_print_mode == PASSPHRASE_PRINT_MODE_LITERAL and geometry.fits(
-        raw_passphrase.split(" "), max_width_mm
-    ):
-        return _paginate_literal_passphrase(geometry, meta, raw_passphrase, lines, inline_capacity)
-    if len(lines) <= inline_capacity and geometry.fits(lines, max_width_mm):
-        return RecoveryPassphrasePagination(inline_meta=meta)
-    return _paginate_json_passphrase(geometry, meta, raw_passphrase)
+    first: flow.Size
+    later: flow.Size
+    style: TextStyle
+    guidance_style: TextStyle
+    line_height: float = 1.15
+    guidance_line_height: float = 1.15
+    guidance_gap_mm: float = 1.0
 
 
 @dataclass(frozen=True)
-class _PassphraseGeometry:
-    """Space and text styles for a passphrase beside other metadata and on its own pages."""
+class _Line:
+    """One line of a passphrase as a row: the text of its page prints it."""
+
+    key: str
+    text: str
+    sizing: flow.Sizing
+
+    def measure(self, width_mm: float | None) -> flow.Size:
+        return flow.Size(width_mm or 0.0, 0.0)
+
+    def place(self, rect: PdfRect) -> list[PaintPlan]:
+        return []
+
+
+def paginate_recovery_passphrase(
+    surface: PdfSurface, meta: RecoveryMeta, room: PassphraseRoom
+) -> RecoveryPassphrasePagination:
+    """Keep a passphrase that fits among the facts there, and cut a longer one into pages.
+
+    A passphrase that needs pages of its own is printed under guidance on how to join it
+    again: as literal lines when each of its words fits a line, as JSON parts otherwise.
+    """
+    if meta.passphrase is None and not meta.passphrase_lines:
+        return RecoveryPassphrasePagination(inline_meta=meta)
+    text = _Text(surface, room)
+    if flow.spare_rows((), room.later, text.line_height_mm) < 1:
+        raise ValueError("passphrase: a page of its own has no room for a line")
+
+    raw = _raw_passphrase(meta)
+    lines = meta.passphrase_lines or ((meta.passphrase or ""),)
+    width_mm = room.first.width_mm
+    if meta.passphrase_print_mode == PASSPHRASE_PRINT_MODE_LITERAL and text.fits(
+        raw.split(" "), width_mm
+    ):
+        pagination = _literal_lines(text, meta, raw.split(" "), "\n".join(lines))
+    elif _fit_as_given(text, meta, lines) and text.fits(lines, width_mm):
+        return RecoveryPassphrasePagination(inline_meta=meta)
+    else:
+        pagination = _json_parts(text, meta, raw)
+    if pagination.decoded_passphrase() != raw:
+        raise ValueError("recovery passphrase lines failed their lossless round trip")
+    return pagination
+
+
+@dataclass(frozen=True)
+class _Text:
+    """How a passphrase is measured, and the room its lines have on each page."""
 
     surface: PdfSurface
-    style: TextStyle
-    guidance_style: TextStyle
-    width_mm: float
-    continuation_width_mm: float
-    inline_height_mm: float
-    line_height_mm: float
-    line_height_multiplier: float
-    guidance_line_height_multiplier: float
-    guidance_gap_mm: float
-    continuation_capacity: int
+    room: PassphraseRoom
+
+    @property
+    def line_height_mm(self) -> float:
+        return self.surface.line_height(self.room.style, multiplier=self.room.line_height)
+
+    def width_mm(self, page: int) -> float:
+        return (self.room.later if page else self.room.first).width_mm
 
     def fits(self, lines: Iterable[str], width_mm: float) -> bool:
-        return all(self.surface.measure_text_width(line, self.style) <= width_mm for line in lines)
+        style = self.room.style
+        return all(self.surface.measure_text_width(line, style) <= width_mm for line in lines)
 
     def wrapped(self, text: str, width_mm: float) -> tuple[str, ...]:
         return fit_text_to_width(
             self.surface,
             text,
-            self.style,
+            self.room.style,
             max_width_mm=width_mm,
             policy=TextFitPolicy.WRAP,
-            line_height_multiplier=self.line_height_multiplier,
+            line_height_multiplier=self.room.line_height,
         ).lines
 
-    def inline_capacity(self, guidance: str) -> int:
-        """Count the value lines that fit under the guidance."""
+    def line(self, number: int, text: str) -> _Line:
+        return _Line(f"passphrase-line-{number}", text, flow.Sizing(height=self.line_height_mm))
 
-        guidance_height_mm = 0.0
-        if guidance:
-            guidance_height_mm = fit_text_to_width(
-                self.surface,
-                guidance,
-                self.guidance_style,
-                max_width_mm=self.width_mm,
-                policy=TextFitPolicy.WRAP,
-                line_height_multiplier=self.guidance_line_height_multiplier,
-            ).height_mm
-            guidance_height_mm += self.guidance_gap_mm
-        available_height_mm = self.inline_height_mm - guidance_height_mm
-        return math.floor((available_height_mm + 1e-9) / self.line_height_mm)
+    def cut(self, lines: flow.RowSource[_Line], guidance: str) -> list[tuple[str, ...]]:
+        """Cut lines into pages, the first one under the guidance; return the text of each."""
+        first = self.room.first
+        under = flow.Size(first.width_mm, first.height_mm - self._guidance_height_mm(guidance))
+        key = "passphrase under its guidance" if guidance else "passphrase"
+        pages = flow.break_rows(lines, lambda page: self.room.later if page else under, key)
+        return [tuple(line.text for line in page) for page in pages]
 
-
-def _paginate_json_passphrase(
-    geometry: _PassphraseGeometry, meta: RecoveryMeta, raw_passphrase: str
-) -> RecoveryPassphrasePagination:
-    inline_capacity = geometry.inline_capacity(PASSPHRASE_PARTS_INSTRUCTIONS)
-    if inline_capacity < 1:
-        raise ValueError("recovery passphrase inline area must fit guidance and one value line")
-
-    fragments = _split_json_fragments(geometry, raw_passphrase, inline_capacity)
-    parts = tuple(
-        RecoveryPassphrasePart(part_number=index, total_parts=len(fragments), encoded_json=encoded)
-        for index, encoded in enumerate(fragments, start=1)
-    )
-    inline_parts, overflow_parts = parts[:inline_capacity], parts[inline_capacity:]
-    if not geometry.fits((part.line_text for part in inline_parts), geometry.width_mm):
-        raise ValueError("numbered inline recovery passphrase part exceeds the printable width")
-    if not geometry.fits(
-        (part.line_text for part in overflow_parts), geometry.continuation_width_mm
-    ):
-        raise ValueError("numbered recovery passphrase continuation part exceeds printable width")
-    page_parts = _chunks(overflow_parts, geometry.continuation_capacity)
-    pagination = RecoveryPassphrasePagination(
-        inline_meta=replace(
-            meta,
-            passphrase_lines=tuple(part.line_text for part in inline_parts),
-            passphrase_label=PASSPHRASE_JSON_PARTS_LABEL,
-            passphrase_print_mode=PASSPHRASE_PRINT_MODE_JSON_PARTS,
-            passphrase_instructions=PASSPHRASE_PARTS_INSTRUCTIONS,
-        ),
-        inline_parts=inline_parts,
-        continuation_pages=tuple(
-            RecoveryPassphraseContinuationPage(
-                page_index=index,
-                total_pages=len(page_parts),
-                print_mode=PASSPHRASE_PRINT_MODE_JSON_PARTS,
-                parts=chunk,
-            )
-            for index, chunk in enumerate(page_parts, start=1)
-        ),
-    )
-    if pagination.decoded_passphrase() != raw_passphrase:
-        raise ValueError("recovery passphrase pagination failed its lossless round-trip layout")
-    return pagination
-
-
-def _paginate_literal_passphrase(
-    geometry: _PassphraseGeometry,
-    meta: RecoveryMeta,
-    raw_passphrase: str,
-    lines: tuple[str, ...],
-    inline_capacity: int,
-) -> RecoveryPassphrasePagination:
-    wrapped = geometry.wrapped("\n".join(lines), geometry.width_mm)
-    if " ".join(wrapped) != raw_passphrase:
-        raise ValueError("literal passphrase wrapping failed its lossless round-trip layout")
-    if len(wrapped) <= inline_capacity:
-        return RecoveryPassphrasePagination(
-            inline_meta=meta if wrapped == lines else replace(meta, passphrase_lines=wrapped)
+    def _guidance_height_mm(self, guidance: str) -> float:
+        if not guidance:
+            return 0.0
+        wrapped = fit_text_to_width(
+            self.surface,
+            guidance,
+            self.room.guidance_style,
+            max_width_mm=self.room.first.width_mm,
+            policy=TextFitPolicy.WRAP,
+            line_height_multiplier=self.room.guidance_line_height,
         )
+        return wrapped.height_mm + self.room.guidance_gap_mm
 
-    inline_line_count = geometry.inline_capacity(PASSPHRASE_LITERAL_INSTRUCTIONS)
-    if inline_line_count < 1:
-        raise ValueError("recovery passphrase inline area must fit guidance and one value line")
-    inline_lines = wrapped[:inline_line_count]
-    consumed_token_count = sum(len(line.split(" ")) for line in inline_lines)
-    remaining_text = " ".join(raw_passphrase.split(" ")[consumed_token_count:])
-    page_lines = _chunks(
-        geometry.wrapped(remaining_text, geometry.continuation_width_mm),
-        geometry.continuation_capacity,
-    )
-    pagination = RecoveryPassphrasePagination(
+
+def _fit_as_given(text: _Text, meta: RecoveryMeta, lines: Sequence[str]) -> bool:
+    """Return whether the lines fit among the facts as they came."""
+    rows = [text.line(number, line) for number, line in enumerate(lines, start=1)]
+    makers = [partial(_same, row) for row in rows]
+    return len(text.cut(flow.ListRows(makers), meta.passphrase_instructions)) == 1
+
+
+def _same(row: _Line, _page: int, _position: int) -> _Line:
+    return row
+
+
+def _literal_lines(
+    text: _Text, meta: RecoveryMeta, words: Sequence[str], given: str
+) -> RecoveryPassphrasePagination:
+    first, *later = text.cut(_WrappedWords(text, words, given), meta.passphrase_instructions)
+    if not later:
+        return RecoveryPassphrasePagination(inline_meta=replace(meta, passphrase_lines=first))
+
+    first, *later = text.cut(_WrappedWords(text, words, given), PASSPHRASE_LITERAL_INSTRUCTIONS)
+    return RecoveryPassphrasePagination(
         inline_meta=replace(
             meta,
-            passphrase_lines=inline_lines,
+            passphrase_lines=first,
             passphrase_instructions=PASSPHRASE_LITERAL_INSTRUCTIONS,
         ),
         continuation_pages=tuple(
             RecoveryPassphraseContinuationPage(
                 page_index=index,
-                total_pages=len(page_lines),
+                total_pages=len(later),
                 print_mode=PASSPHRASE_PRINT_MODE_LITERAL,
-                literal_lines=chunk,
+                literal_lines=lines,
             )
-            for index, chunk in enumerate(page_lines, start=1)
+            for index, lines in enumerate(later, start=1)
         ),
     )
-    if pagination.decoded_passphrase() != raw_passphrase:
-        raise ValueError(
-            "literal recovery passphrase pagination failed its lossless round-trip layout"
-        )
-    return pagination
 
 
-def _chunks(items: tuple[Item, ...], size: int) -> tuple[tuple[Item, ...], ...]:
-    return tuple(items[index : index + size] for index in range(0, len(items), size))
-
-
-def _validate_passphrase_geometry(
-    max_width_mm: float,
-    continuation_width_mm: float | None,
-    inline_height_mm: float,
-    continuation_height_mm: float,
-    guidance_value_gap_mm: float,
-) -> float:
-    if max_width_mm <= 0:
-        raise ValueError("recovery passphrase printable width must be positive")
-    resolved_continuation_width_mm = (
-        max_width_mm if continuation_width_mm is None else continuation_width_mm
+def _json_parts(text: _Text, meta: RecoveryMeta, raw: str) -> RecoveryPassphrasePagination:
+    pages = text.cut(_Fragments(text, raw), PASSPHRASE_PARTS_INSTRUCTIONS)
+    total = sum(len(page) for page in pages)
+    numbers = iter(range(1, total + 1))
+    parts = [
+        tuple(RecoveryPassphrasePart(next(numbers), total, encoded) for encoded in page)
+        for page in pages
+    ]
+    for page, printed in enumerate(parts):
+        if not text.fits((part.line_text for part in printed), text.width_mm(page)):
+            raise ValueError(
+                f"numbered recovery passphrase part exceeds the printable width of page {page + 1}"
+            )
+    first, *later = parts
+    return RecoveryPassphrasePagination(
+        inline_meta=replace(
+            meta,
+            passphrase_lines=tuple(part.line_text for part in first),
+            passphrase_label=PASSPHRASE_JSON_PARTS_LABEL,
+            passphrase_print_mode=PASSPHRASE_PRINT_MODE_JSON_PARTS,
+            passphrase_instructions=PASSPHRASE_PARTS_INSTRUCTIONS,
+        ),
+        inline_parts=first,
+        continuation_pages=tuple(
+            RecoveryPassphraseContinuationPage(
+                page_index=index,
+                total_pages=len(later),
+                print_mode=PASSPHRASE_PRINT_MODE_JSON_PARTS,
+                parts=printed,
+            )
+            for index, printed in enumerate(later, start=1)
+        ),
     )
-    if resolved_continuation_width_mm <= 0:
-        raise ValueError("recovery passphrase continuation width must be positive")
-    if inline_height_mm <= 0:
-        raise ValueError("recovery passphrase inline height must be positive")
-    if continuation_height_mm <= 0:
-        raise ValueError("recovery passphrase continuation height must be positive")
-    if guidance_value_gap_mm < 0:
-        raise ValueError("recovery passphrase guidance gap must be non-negative")
 
-    return resolved_continuation_width_mm
+
+@dataclass
+class _WrappedWords:
+    """A passphrase of words as lines, wrapped to the width of the page that prints them.
+
+    The first page keeps the line ends the passphrase came with where they fit. The pages
+    after it wrap the words that are left to their own width.
+    """
+
+    text: _Text
+    words: Sequence[str]
+    given: str
+    taken: int = 0
+    run: tuple[str, ...] = ()
+    run_is_later: bool | None = None
+    index: int = 0
+
+    @property
+    def done(self) -> bool:
+        return self.taken >= len(self.words)
+
+    def peek(self, page: int, position: int) -> _Line | None:
+        if self.done:
+            return None
+        if bool(page) != self.run_is_later:
+            left = " ".join(self.words[self.taken :]) if page else self.given
+            self.run = self.text.wrapped(left, self.text.width_mm(page))
+            self.run_is_later, self.index = bool(page), 0
+        return self.text.line(self.taken + 1, self.run[self.index])
+
+    def advance(self) -> None:
+        self.taken += len(self.run[self.index].split(" "))
+        self.index += 1
+
+    def mark(self) -> object:
+        return self.taken, self.run, self.run_is_later, self.index
+
+    def rewind(self, mark: object) -> None:
+        assert isinstance(mark, tuple)
+        self.taken, self.run, self.run_is_later, self.index = mark
+
+
+@dataclass
+class _Fragments:
+    """A passphrase as JSON strings, each as long as a numbered line of its page can be."""
+
+    text: _Text
+    passphrase: str
+    start: int = 0
+    count: int = 0
+    end: int = 0
+
+    @property
+    def done(self) -> bool:
+        return self.start >= len(self.passphrase) and self.count > 0
+
+    def peek(self, page: int, position: int) -> _Line | None:
+        if self.done:
+            return None
+        end = _maximum_fitting_end(
+            self.text, self.passphrase, start=self.start, width_mm=self.text.width_mm(page)
+        )
+        if end <= self.start and self.passphrase:
+            raise ValueError(
+                "recovery passphrase line cannot fit one encoded character: "
+                f"U+{ord(self.passphrase[self.start]):04X}"
+            )
+        self.end = end
+        encoded = json.dumps(self.passphrase[self.start : end], ensure_ascii=True)
+        return self.text.line(self.count + 1, encoded)
+
+    def advance(self) -> None:
+        self.start = self.end
+        self.count += 1
+        if self.count > _MAX_PART_COUNT:
+            raise ValueError(
+                f"recovery passphrase exceeds practical {_MAX_PART_COUNT}-part PDF limit"
+            )
+
+    def mark(self) -> object:
+        return self.start, self.count
+
+    def rewind(self, mark: object) -> None:
+        assert isinstance(mark, tuple)
+        self.start, self.count = mark
 
 
 def _raw_passphrase(meta: RecoveryMeta) -> str:
@@ -367,46 +409,14 @@ def _raw_passphrase(meta: RecoveryMeta) -> str:
     )
 
 
-def _split_json_fragments(
-    geometry: _PassphraseGeometry, passphrase: str, inline_capacity: int
-) -> tuple[str, ...]:
-    if not passphrase:
-        return (json.dumps("", ensure_ascii=True),)
-
-    fragments: list[str] = []
-    start = 0
-    while start < len(passphrase):
-        width_mm = (
-            geometry.width_mm
-            if len(fragments) < inline_capacity
-            else geometry.continuation_width_mm
-        )
-        end = _maximum_fitting_end(geometry, passphrase, start=start, width_mm=width_mm)
-        if end <= start:
-            character = passphrase[start]
-            raise ValueError(
-                "recovery passphrase continuation width cannot fit one encoded character: "
-                f"U+{ord(character):04X}"
-            )
-        fragments.append(json.dumps(passphrase[start:end], ensure_ascii=True))
-        if len(fragments) > _MAX_PART_COUNT:
-            raise ValueError(
-                f"recovery passphrase exceeds practical {_MAX_PART_COUNT}-part PDF limit"
-            )
-        start = end
-    return tuple(fragments)
-
-
-def _maximum_fitting_end(
-    geometry: _PassphraseGeometry, passphrase: str, *, start: int, width_mm: float
-) -> int:
+def _maximum_fitting_end(text: _Text, passphrase: str, *, start: int, width_mm: float) -> int:
     low = start + 1
     high = len(passphrase)
     best = start
     while low <= high:
         middle = (low + high) // 2
         encoded = json.dumps(passphrase[start:middle], ensure_ascii=True)
-        if geometry.fits((f"{_PART_NUMBER_RESERVE}{encoded}",), width_mm):
+        if text.fits((f"{_PART_NUMBER_RESERVE}{encoded}",), width_mm):
             best = middle
             low = middle + 1
         else:
@@ -417,6 +427,7 @@ def _maximum_fitting_end(
 __all__ = [
     "PASSPHRASE_LITERAL_INSTRUCTIONS",
     "PASSPHRASE_PARTS_INSTRUCTIONS",
+    "PassphraseRoom",
     "RecoveryPassphraseContinuationPage",
     "RecoveryPassphrasePagination",
     "RecoveryPassphrasePart",

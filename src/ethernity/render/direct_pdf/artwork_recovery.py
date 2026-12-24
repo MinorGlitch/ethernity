@@ -19,6 +19,7 @@ from ethernity.render.direct_pdf.document_inputs import DocumentRenderContext
 from ethernity.render.direct_pdf.metadata import RecoveryFields, recovery_fields
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.recovery_metadata import (
+    PassphraseRoom,
     RecoveryPassphraseContinuationPage,
     RecoveryPassphrasePagination,
     paginate_recovery_passphrase,
@@ -349,18 +350,14 @@ def _paginate_passphrase(
         and meta.passphrase_print_mode == PASSPHRASE_PRINT_MODE_LITERAL
     ):
         meta = replace(meta, passphrase_lines=(" ".join(meta.passphrase_lines),))
-    room = _continuation_room(painter, spec.page)
-    return paginate_recovery_passphrase(
-        painter.surface,
-        meta,
+    room = PassphraseRoom(
+        first=flow.Size(spec.width * painter.scale[0], spec.height),
+        later=_continuation_room(painter, spec.page),
         style=text_style(painter.definition, spec.style),
         guidance_style=text_style(painter.definition, spec.guidance_style),
-        max_width_mm=spec.width * painter.scale[0],
-        inline_height_mm=spec.height,
-        continuation_width_mm=room.width_mm,
-        continuation_height_mm=room.height_mm,
-        line_height_multiplier=spec.line_height,
+        line_height=spec.line_height,
     )
+    return paginate_recovery_passphrase(painter.surface, meta, room)
 
 
 def _continuation_room(painter: Artwork, page: PageArtwork) -> flow.Size:
