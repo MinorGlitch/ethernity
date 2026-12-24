@@ -103,11 +103,11 @@ def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, 
     assert first[1:] == pytest.approx(second[1:])
 
 
-def test_header_field_with_value_placement_prints_capitals(tmp_path, use_ledger):
+def test_metadata_field_prints_another_value_of_the_document_in_capitals(tmp_path, use_ledger):
     def change(document):
-        for field in document["recovery"]["metadata"]["fields"]:
-            if field["name"] == "created_timestamp":
-                field.update(name="generator", placement="value")
+        (fields,) = document["recovery"]["metadata"]["content"]
+        (value,) = fields["stack"]["children"][-1]["stack"]["children"]
+        value["text"] = "{generator_upper}"
 
     use_ledger("recovery", change)
     result = render_frames_to_pdf(inputs_for(tmp_path, "ledger", "recovery"))

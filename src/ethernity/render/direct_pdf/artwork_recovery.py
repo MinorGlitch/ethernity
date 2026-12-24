@@ -177,14 +177,8 @@ def recovery_document(
         pagination.inline_meta, single_line_passphrase=spec.passphrase.single_line
     )
     values = document_values(context)
-    values.update(
-        passphrase="\n".join(fields.passphrase.value_lines),
-        quorum="\n".join(fields.quorum.value_lines),
-        signing_public_key="\n".join(fields.signing_key.value_lines),
-        signing_public_key_inline=" ".join(fields.signing_key.value_lines),
-        print_mode=pagination.inline_meta.passphrase_print_mode,
-        page="Page 1 / 1",
-    )
+    values.update(fields.values())
+    values.update(print_mode=pagination.inline_meta.passphrase_print_mode, page="Page 1 / 1")
     shift_y = 0.0
     if spec.metadata:
         shift_y = metadata_plans(painter, spec.metadata, fields, values, "measure").shift_y
@@ -239,9 +233,6 @@ def _shift_profiles(
 ) -> RecoveryArtwork:
     """Give the fallback text the space that the measured metadata leaves."""
 
-    if metadata.flow == "boxes" and not metadata.bottom_anchor:
-        return spec
-
     def shifted(data: FallbackProfile) -> FallbackProfile:
         x, y, width, height = data.box
         box = (
@@ -269,9 +260,8 @@ def _fallback_page(
     prefix = f"p{page.page_number}"
     is_first = page.page_number == 1
     metadata = spec.metadata
-    if metadata and not is_first:
-        repeated = metadata.repeat_on_continuation and metadata.flow != "boxes"
-        metadata = metadata if repeated else None
+    if metadata and not is_first and not metadata.repeat_on_continuation:
+        metadata = None
     if metadata and shift_y:
         art = _shift_artwork(painter, art, metadata, shift_y)
     plans = painter.paint_plans(art, {**values, "page_number": page.page_number}, prefix=prefix)

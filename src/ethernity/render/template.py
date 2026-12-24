@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from ethernity.render.geometry import Bounds, BoxFit, Point, outline_bounds, turned_bounds
 
@@ -569,58 +569,50 @@ class RecoveryArtwork(TemplateModel):
     section_gap_rows: int = Field(default=0, ge=0)
 
 
-class HeaderField(TemplateModel):
-    name: str
-    label: str
-    x: float
-    width: float
-    y: float = 0
-    label_style: str
-    value_style: str
-    placement: Literal["above", "beside", "prefix", "value"] = "above"
-    minimum_height: float = 4
-    label_line_height: float = 1.2
-    label_height: float = 0
-    label_width: float = 0
-    label_gap: float = 0
-    padding: float = 0
-    top_padding: float = 0
-    bottom_padding: float = 0
-    line_height: float = 1.12
-    uppercase: bool = False
-    align: Literal["left", "right"] = "left"
-    stroke: Color | None = None
-    fill: Color | None = None
-    line_width: float = 0.35
+def _refuse_retired(value: object) -> None:
+    if value is not None:
+        raise ValueError(
+            "no longer read: recovery metadata is a list of elements under 'content',"
+            " laid out by stacks"
+        )
+
+
+_Retired = Annotated[None, BeforeValidator(_refuse_retired)]
 
 
 class MetadataArtwork(TemplateModel):
-    flow: Literal["columns", "stack", "boxes"]
-    box: Rectangle
-    reference_bottom: float
-    gap: float = 1.2
-    bottom_anchor: bool = False
+    """Recovery facts that are measured before the fallback text gets what room is left.
+
+    The content is placed like the elements of a page. Content that grows down the page says
+    where its bottom lies in the drawing with ``reference_bottom``; content that is anchored
+    at its bottom and grows up the page says where its top lies with ``reference_top``. The
+    measured edge moves the fallback text, and the page elements whose top lies from
+    ``shift_start`` to ``shift_end``, by the difference.
+    """
+
+    content: Elements
+    reference_bottom: float | None = None
+    reference_top: float | None = None
     repeat_on_continuation: bool = True
-    quorum_in_header: bool = False
-    heading_height: float = 0
-    fields: tuple[HeaderField, ...] = ()
-    label_style: str
-    value_style: str
-    guidance_style: str
-    border: Color = "#bbbbbb"
-    fill: Color = "#ffffff"
-    label_height: float = 4.8
-    box_offset: float = 5.2
-    minimum_height: float = 7.8
-    padding: float = 3
-    measurement_padding: float = 2.2
-    bottom_inset: float = 0
-    label_right_inset: float = 0
-    line_width: float = 0.2
-    line_height: float = 1.2
     shift_start: float = 0
     shift_end: float = 0
     minimum_bottom: float = 0
+    # The settings of the fixed field layouts, named so that an older design is told what changed.
+    flow: _Retired = Field(default=None, exclude=True)
+    fields: _Retired = Field(default=None, exclude=True)
+
+    @model_validator(mode="after")
+    def validate_reference(self) -> Self:
+        if not self.content:
+            raise ValueError("recovery metadata needs content")
+        if (self.reference_bottom is None) == (self.reference_top is None):
+            raise ValueError("recovery metadata needs reference_bottom or reference_top, not both")
+        return self
+
+    @property
+    def bottom_anchor(self) -> bool:
+        """Whether the content grows up the page from a fixed bottom."""
+        return self.reference_top is not None
 
 
 class SheetDensity(TemplateModel):

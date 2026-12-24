@@ -163,18 +163,36 @@
             "single_line": true
           },
           "metadata": {
-            "flow": "stack",
-            "box": [14, 32, 182, 0],
-            "reference_bottom": 60.364,
-            "fields": [
-              {"name": "doc_id", "label": "{document_id_label}", "x": 14, "width": 182, "label_style": "metadata-label", "value_style": "metadata-value", "placement": "beside", "label_height": 3.1, "label_width": 24, "label_gap": 5, "line_height": 1.1, "uppercase": true},
-              {"name": "quorum", "label": "Shard Quorum", "x": 14, "width": 182, "label_style": "metadata-label", "value_style": "metadata-value", "placement": "beside", "label_height": 3.1, "label_width": 24, "label_gap": 5, "line_height": 1.1, "uppercase": true},
-              {"name": "signing_public_key", "label": "Signing Pub Key", "x": 14, "width": 182, "label_style": "metadata-label", "value_style": "key-value", "placement": "beside", "label_height": 3.1, "label_width": 24, "label_gap": 5, "line_height": 1.1, "uppercase": true},
-              {"name": "passphrase", "label": "Passphrase", "x": 14, "width": 182, "label_style": "metadata-label", "value_style": "key-value", "placement": "beside", "label_height": 3.1, "label_width": 24, "label_gap": 5, "line_height": 1.1, "uppercase": true}
+            "content": [
+              {"key": "meta", "kind": "stack", "box": [14, 32, 182, 0], "stack": {"gap": 1.2, "children": [
+                {"key": "meta-box-0", "kind": "stack", "min_height": 4, "stack": {"direction": "across", "children": [
+                  {"key": "meta-label-0", "kind": "text", "text": "{document_id_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                  {"key": "meta-column-0", "kind": "stack", "width": "fill", "stack": {"children": [
+                    {"key": "meta-value-0", "kind": "text", "text": "{doc_id}", "style": "metadata-value", "fit": "wrap", "line_height": 1.1}
+                  ]}}
+                ]}},
+                {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "min_height": 4, "stack": {"direction": "across", "children": [
+                  {"key": "meta-label-1", "kind": "text", "text": "{quorum_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                  {"key": "meta-column-1", "kind": "stack", "width": "fill", "stack": {"children": [
+                    {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "metadata-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_quorum"}
+                  ]}}
+                ]}},
+                {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "min_height": 4, "stack": {"direction": "across", "children": [
+                  {"key": "meta-label-2", "kind": "text", "text": "SIGNING PUB KEY", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                  {"key": "meta-column-2", "kind": "stack", "width": "fill", "stack": {"children": [
+                    {"key": "meta-value-2", "kind": "text", "text": "{signing_public_key_inline}", "style": "key-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_signing_public_key"}
+                  ]}}
+                ]}},
+                {"key": "meta-box-3", "kind": "stack", "visible": "passphrase", "min_height": 4, "stack": {"direction": "across", "children": [
+                  {"key": "meta-label-3", "kind": "text", "text": "{passphrase_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                  {"key": "meta-column-3", "kind": "stack", "width": "fill", "stack": {"children": [
+                    {"key": "meta-guidance-3", "kind": "text", "text": "{passphrase_guidance}", "style": "recovery-guidance", "fit": "wrap", "line_height": 1.1, "margin": [0, 0, 1, 0], "visible": "passphrase_guidance"},
+                    {"key": "meta-value-3", "kind": "text", "text": "{passphrase}", "style": "key-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_passphrase"}
+                  ]}}
+                ]}}
+              ]}}
             ],
-            "label_style": "recovery-guidance",
-            "value_style": "metadata-value",
-            "guidance_style": "recovery-guidance",
+            "reference_bottom": 60.364,
             "shift_start": 63.364,
             "shift_end": 81.364,
             "minimum_bottom": 60.364,
@@ -674,18 +692,24 @@
             "line_height": 1.12
           },
           "metadata": {
-            "flow": "stack",
-            "box": [10, 48, 128, 0],
-            "reference_bottom": 90,
-            "gap": 2,
-            "fields": [
-              {"name": "passphrase", "label": "RECOVERY PHRASE", "x": 10, "width": 128, "label_style": "fallback-title", "value_style": "compact-phrase", "label_height": 3.5, "label_gap": 1, "bottom_padding": 2, "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "padding": 3, "top_padding": 2, "uppercase": true},
-              {"name": "quorum", "label": "RECOVERY SHEETS", "x": 10, "width": 128, "label_style": "fallback-title", "value_style": "compact-body", "label_height": 3.5, "label_gap": 1, "bottom_padding": 2, "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "padding": 3, "top_padding": 2, "uppercase": true},
-              {"name": "signing_public_key", "label": "SIGNING PUBLIC KEY", "x": 10, "width": 128, "label_style": "fallback-title", "value_style": "compact-mono", "label_height": 3.5, "label_gap": 1, "bottom_padding": 2, "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "padding": 3, "top_padding": 2, "uppercase": true}
+            "content": [
+              {"key": "meta", "kind": "stack", "box": [10, 48, 128, 0], "stack": {"gap": 2, "children": [
+                {"key": "meta-box-0", "kind": "stack", "visible": "passphrase", "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
+                  {"key": "meta-label-0", "kind": "text", "text": "{passphrase_label_upper}", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
+                  {"key": "meta-guidance-0", "kind": "text", "text": "{passphrase_guidance}", "style": "compact-small", "fit": "wrap", "line_height": 1.1, "margin": [0, 0, 1, 0], "visible": "passphrase_guidance"},
+                  {"key": "meta-value-0", "kind": "text", "text": "{passphrase}", "style": "compact-phrase", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_passphrase"}
+                ]}},
+                {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
+                  {"key": "meta-label-1", "kind": "text", "text": "{quorum_label_upper}", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
+                  {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "compact-body", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_quorum"}
+                ]}},
+                {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
+                  {"key": "meta-label-2", "kind": "text", "text": "SIGNING PUBLIC KEY", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
+                  {"key": "meta-value-2", "kind": "text", "text": "{signing_public_key}", "style": "compact-mono", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_signing_public_key"}
+                ]}}
+              ]}}
             ],
-            "label_style": "compact-label",
-            "value_style": "compact-phrase",
-            "guidance_style": "compact-small",
+            "reference_bottom": 90,
             "shift_start": 94,
             "shift_end": 195,
             "repeat_on_continuation": false

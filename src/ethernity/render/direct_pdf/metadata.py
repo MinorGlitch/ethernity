@@ -26,8 +26,23 @@ class RecoveryFields:
     passphrase: RecoveryField
     signing_key: RecoveryField
 
-    def visible_rows(self) -> tuple[RecoveryField, ...]:
-        return tuple(row for row in (self.quorum, self.passphrase, self.signing_key) if row.visible)
+    def values(self) -> dict[str, str | int]:
+        """Return what a template can bind: each value, its label and the passphrase guidance.
+
+        A field that is not printed has an empty value, which ``visible`` reads as hidden.
+        """
+        values: dict[str, str | int] = {
+            "passphrase": "\n".join(self.passphrase.value_lines),
+            "passphrase_label": self.passphrase.label,
+            "passphrase_guidance": self.passphrase.guidance,
+            "quorum": "\n".join(self.quorum.value_lines),
+            "quorum_label": self.quorum.label,
+            "signing_public_key": "\n".join(self.signing_key.value_lines),
+            "signing_public_key_inline": " ".join(self.signing_key.value_lines),
+        }
+        for name in ("passphrase_label", "quorum_label"):
+            values[name + "_upper"] = str(values[name]).upper()
+        return values
 
 
 def recovery_fields(

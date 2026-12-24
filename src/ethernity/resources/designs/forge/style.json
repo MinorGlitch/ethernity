@@ -238,18 +238,33 @@
             "line_height": 1.2
           },
           "metadata": {
-            "flow": "boxes",
-            "box": [15, 215.84, 180, 0],
-            "reference_bottom": 259.5,
-            "gap": 3,
-            "bottom_anchor": true,
-            "label_style": "recovery-label",
-            "value_style": "recovery-value",
-            "guidance_style": "recovery-guidance",
-            "border": "#cbd5e1",
-            "fill": "#f8fafc",
+            "content": [
+              {"key": "metadata", "kind": "stack", "box": [15, 259.5, 180, 0], "stack": {"gap": 3, "padding": [0, 0, 3, 0], "anchor": "bottom", "children": [
+                {"key": "metadata-field-0", "kind": "stack", "visible": "quorum", "stack": {"children": [
+                  {"key": "metadata-label-0", "kind": "text", "text": "{quorum_label_upper}", "style": "recovery-label", "fit": "shrink", "height": 4.8, "margin": [0, 0, 0.4, 0]},
+                  {"key": "metadata-box-0", "kind": "stack", "stroke": "#cbd5e1", "fill": "#f8fafc", "min_height": 7.8, "stack": {"padding": [2, 3, 0.2, 3], "children": [
+                    {"key": "metadata-value-0", "kind": "text", "text": "{quorum}", "style": "recovery-value", "fit": "wrap", "metadata": "recovery_quorum"}
+                  ]}}
+                ]}},
+                {"key": "metadata-field-1", "kind": "stack", "visible": "passphrase", "stack": {"children": [
+                  {"key": "metadata-label-1", "kind": "text", "text": "{passphrase_label_upper}", "style": "recovery-label", "fit": "shrink", "height": 4.8, "margin": [0, 0, 0.4, 0]},
+                  {"key": "metadata-box-1", "kind": "stack", "stroke": "#cbd5e1", "fill": "#f8fafc", "min_height": 7.8, "stack": {"padding": [2, 3, 0.2, 3], "children": [
+                    {"key": "metadata-guidance-1", "kind": "text", "text": "{passphrase_guidance}", "style": "recovery-guidance", "fit": "wrap", "line_height": 1.15, "margin": [0, 0, 1, 0], "visible": "passphrase_guidance"},
+                    {"key": "metadata-value-1", "kind": "text", "text": "{passphrase}", "style": "recovery-value", "fit": "wrap", "metadata": "recovery_passphrase"}
+                  ]}}
+                ]}},
+                {"key": "metadata-field-2", "kind": "stack", "visible": "signing_public_key", "stack": {"children": [
+                  {"key": "metadata-label-2", "kind": "text", "text": "MASTER SIGNING PUBLIC KEY", "style": "recovery-label", "fit": "shrink", "height": 4.8, "margin": [0, 0, 0.4, 0]},
+                  {"key": "metadata-box-2", "kind": "stack", "stroke": "#cbd5e1", "fill": "#f8fafc", "min_height": 7.8, "stack": {"padding": [2, 3, 0.2, 3], "children": [
+                    {"key": "metadata-value-2", "kind": "text", "text": "{signing_public_key}", "style": "recovery-value", "fit": "wrap", "metadata": "recovery_signing_public_key"}
+                  ]}}
+                ]}}
+              ]}}
+            ],
+            "reference_top": 215.84,
             "shift_start": 203.84,
-            "shift_end": 215.84
+            "shift_end": 215.84,
+            "repeat_on_continuation": false
           }
         }
       },

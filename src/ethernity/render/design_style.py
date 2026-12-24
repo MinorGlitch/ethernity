@@ -146,7 +146,12 @@ def _load_style_for_dir(design_dir: Path) -> DesignStyle:
 
 def _first_error(exc: ValidationError, data: object) -> str:
     """Name the wrong setting and, inside an element, the key of that element."""
-    error = exc.errors()[0]
+    errors = exc.errors()
+    error = errors[0]
+    if error["type"] in ("extra_forbidden", "missing"):
+        # A retired setting says what replaced it; the unknown and missing ones beside it do not.
+        beside = (other for other in errors if other["loc"][:-1] == error["loc"][:-1])
+        error = next((other for other in beside if other["type"] == "value_error"), error)
     field = ".".join(str(part) for part in error["loc"]) or "style"
     key = None
     node = data

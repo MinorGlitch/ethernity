@@ -99,7 +99,15 @@ when the heading fits. `max_lines` keeps encoded payload rows on one line; `scal
 instruction boxes fit within their allotted space on smaller paper.
 
 Document layouts declare the content areas they need. Recovery documents have measured metadata
-fields and fallback profiles, including a separate passphrase continuation page. Recovery sheets
+and fallback profiles, including a separate passphrase continuation page. Recovery `metadata`
+has `content`, a list of elements laid out by [stacks](#stacks). They bind `{passphrase}`,
+`{quorum}`, `{signing_public_key}` and `{signing_public_key_inline}`, the labels
+`{passphrase_label}` and `{quorum_label}`, and `{passphrase_guidance}`; a value that is not
+printed is empty, so `visible` hides its field. Content that grows down the page states
+`reference_bottom`, where its bottom lies in the drawing. Content anchored at its bottom
+states `reference_top` instead. The fallback text, and the page elements whose top lies from
+`shift_start` to `shift_end`, move by the difference between that edge and the measured one.
+Recovery facts that move nothing else can be a stack among the page elements. Recovery sheets
 have readable density profiles for fitting their payload on one page. Inventory tables measure
 each row and paginate without truncating descriptions. Templates choose appearance; the engine
 owns encoding, content measurement, pagination, and payload accounting.
@@ -365,8 +373,9 @@ content and instructions. Missing and cyclic references fail validation.
 - `engine.py` validates inputs and dispatches the shared document compositions.
 - `artwork.py` resolves bindings and paints declared components.
 - `flow.py` measures and places the children of stacks and cuts rows into pages.
-- `artwork_metadata.py`, `artwork_recovery.py`, `artwork_sheet.py`, and
-  `artwork_inventory.py` measure their respective content regions.
+- `artwork_recovery.py`, `artwork_sheet.py`, and `artwork_inventory.py` measure their
+  respective content regions; `artwork_metadata.py` reports how far the measured recovery
+  metadata moves what lies below it.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.
 - `fallback_layout.py` paginates fallback data using measured font widths and gutters.
 - `recovery_metadata.py` splits long passphrases losslessly.

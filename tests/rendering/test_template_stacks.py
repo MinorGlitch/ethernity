@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import pytest
 
+from ethernity.config.paths import DESIGNS_RESOURCE_ROOT
+from ethernity.render.design_style import load_design_style
 from ethernity.render.direct_pdf import flow
 from ethernity.render.direct_pdf.artwork import Artwork
 from ethernity.render.direct_pdf.surface import FpdfSurface
@@ -389,3 +391,20 @@ def test_rows_are_made_again_for_the_width_of_the_page_they_move_to():
     pages = flow.break_rows(_Letters("abcdefghijklmn"), room, flow.BreakRules("text", min_rows=2))
 
     assert [[row.key for row in page] for page in pages] == [["abc", "def"], ["ghijk", "lmn"]]
+
+
+def test_metadata_of_the_fixed_field_layouts_is_refused_with_what_replaced_it(tmp_path):
+    style = json.loads((DESIGNS_RESOURCE_ROOT / "ledger" / "style.json").read_text())
+    style["template"]["documents"]["recovery"]["recovery"]["metadata"] = {
+        "box": [20, 50, 170, 0],
+        "label_style": "meta_label",
+        "value_style": "meta_value",
+        "guidance_style": "meta_guidance",
+        "flow": "stack",
+        "reference_bottom": 78,
+        "fields": [{"value": "passphrase", "label": "Passphrase"}],
+    }
+    (tmp_path / "style.json").write_text(json.dumps(style))
+
+    with pytest.raises(ValueError, match=r"(?s)metadata\.flow: .*no longer read.*'content'"):
+        load_design_style(tmp_path)
