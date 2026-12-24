@@ -13,9 +13,6 @@ from ethernity.render.direct_pdf.document_inputs import DocumentRenderContext, n
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.types import RenderInputs
 
-# Sums of the same lengths in another order differ in their last bits.
-_SLACK_MM = 1e-9
-
 
 @dataclass(frozen=True)
 class _InventoryRow:
@@ -80,26 +77,19 @@ def inventory_document(
     def place(page: int) -> RowsPlace:
         return places[min(page, 1)]
 
-    def row(source: _InventoryRow, page: int, index: int = 0) -> flow.Node:
-        return painter.row_node(place(page), "row", source.values, f"p{page + 1}-inventory-{index}")
+    def row(source: _InventoryRow, page: int, position: int) -> flow.Node:
+        key = f"p{page + 1}-inventory-{position}"
+        return painter.row_node(place(page), "row", source.values, key)
 
-    counts = [
-        len(taken)
-        for taken in flow.break_rows(
-            [partial(row, source) for source in sources],
-            lambda page: place(page).room,
-            "inventory",
-        )
-    ]
-    values["page_count"] = len(counts)
+    cut = flow.break_rows(
+        flow.ListRows([partial(row, source) for source in sources]),
+        lambda page: place(page).room,
+        "inventory",
+    )
+    values["page_count"] = len(cut)
     pages = []
-    start = 0
-    for page, count in enumerate(counts):
-        shown = [
-            row(source, page, index) for index, source in enumerate(sources[start : start + count])
-        ]
+    for page, shown in enumerate(cut):
         shown.extend(_empty_rows(painter, place(page), shown, f"p{page + 1}-inventory"))
-        start += count
         pages.append(
             painter.paint_plans(
                 document.page(page + 1),
@@ -118,12 +108,11 @@ def _empty_rows(
     assert place.element.stack is not None
     if "empty" not in place.element.stack.rows:
         return []
-    width = place.room.width_mm
-    left = place.room.height_mm - sum(flow.row_height(row, width) for row in rows)
-    height = flow.row_height(painter.row_node(place, "empty", {}, f"{prefix}-empty"), width)
+    empty = painter.row_node(place, "empty", {}, f"{prefix}-empty")
+    height = flow.row_height(empty, place.room.width_mm)
     if height <= 0:
         raise ValueError(f"{prefix}-empty: an empty row needs a height")
-    count = math.floor((left + _SLACK_MM) / height)
+    count = flow.spare_rows(rows, place.room, height)
     return [
         painter.row_node(place, "empty", {}, f"{prefix}-empty-{len(rows) + index}")
         for index in range(count)

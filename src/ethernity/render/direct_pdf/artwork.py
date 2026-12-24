@@ -797,7 +797,7 @@ def _sizing(element: LayoutElement, factors: tuple[float, float]) -> flow.Sizing
         element.share,
         element.min_height * down,
         ((top + y) * down, right * across, bottom * down, (left + x) * across),
-        element.box != (0, 0, 0, 0),
+        pinned=element.box != (0, 0, 0, 0),
     )
 
 

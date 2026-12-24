@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal, Protocol
+from typing import Generic, Literal, Protocol, TypeVar
 
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.types import PdfRect
@@ -42,6 +42,8 @@ class Sizing:
     margin: Edges = _NO_EDGES
     # In layers: the margin is the place of the node, and the stack does not align it.
     pinned: bool = False
+    # Among rows that are cut into pages: the row never ends a page while rows follow.
+    keep_with_next: bool = False
 
 
 class Node(Protocol):
@@ -322,32 +324,108 @@ def content_height(child: Node, width_mm: float) -> float:
     return max(child.sizing.min_height_mm, child.measure(width_mm).height_mm)
 
 
-def break_rows(
-    makers: Sequence[Callable[[int], Node]], room: Callable[[int], Size], key: str
-) -> list[list[Node]]:
-    """Cut rows into pages, counted from zero; a row is made for the page it is tried on.
+Row = TypeVar("Row", bound=Node)
+Row_co = TypeVar("Row_co", bound=Node, covariant=True)
 
-    A row is never split. A row that does not fit an empty page is an error: no page is
-    empty and nothing is dropped.
+
+class RowSource(Protocol[Row_co]):
+    """Rows that are made one at a time, each for the page that takes it."""
+
+    @property
+    def done(self) -> bool:
+        """Whether every row is taken."""
+
+    def peek(self, page: int, position: int) -> Row_co | None:
+        """Return the next row as this page prints it below ``position`` rows.
+
+        Nothing comes back when the page takes no more rows, or after the last row.
+        """
+
+    def advance(self) -> None:
+        """Take the row that was last returned."""
+
+    def mark(self) -> object:
+        """Return the place before the next row."""
+
+    def rewind(self, mark: object) -> None:
+        """Go back to a place, so that the rows after it are made again."""
+
+
+@dataclass
+class ListRows(Generic[Row]):
+    """Rows that are known before the pages are: one maker for each.
+
+    A maker is called with the page that tries the row and the number of rows above it.
     """
-    pages: list[list[Node]] = []
-    position = 0
-    while position < len(makers):
-        page, used = len(pages), 0.0
-        space = room(page)
-        taken: list[Node] = []
-        while position < len(makers):
-            row = makers[position](page)
-            needed = row_height(row, space.width_mm)
-            if used + needed > space.height_mm + _SLACK_MM:
-                break
-            taken.append(row)
-            used += needed
-            position += 1
+
+    makers: Sequence[Callable[[int, int], Row]]
+    position: int = 0
+
+    @property
+    def done(self) -> bool:
+        return self.position >= len(self.makers)
+
+    def peek(self, page: int, position: int) -> Row | None:
+        return None if self.done else self.makers[self.position](page, position)
+
+    def advance(self) -> None:
+        self.position += 1
+
+    def mark(self) -> object:
+        return self.position
+
+    def rewind(self, mark: object) -> None:
+        assert isinstance(mark, int)
+        self.position = mark
+
+
+def break_rows(source: RowSource[Row], room: Callable[[int], Size], key: str) -> list[list[Row]]:
+    """Cut rows into pages, counted from zero.
+
+    A row is never split, and a row that keeps with the next one never ends a page while
+    rows follow. A page that takes no row is an error: no page is empty and nothing is
+    dropped.
+    """
+    pages: list[list[Row]] = []
+    while not source.done:
+        page = len(pages)
+        taken = _rows_that_fit(source, page, room(page))
+        kept = None
+        while taken and taken[-1][1].sizing.keep_with_next and not source.done:
+            mark, kept = taken.pop()
+            source.rewind(mark)
         if not taken:
-            raise ValueError(f"{key}: page {page + 1} has no room for {makers[position](page).key}")
-        pages.append(taken)
+            if kept is not None:
+                raise ValueError(
+                    f"{key}: page {page + 1} cannot keep {kept.key} with the row after it"
+                )
+            row = source.peek(page, 0)
+            name = "a row" if row is None else row.key
+            raise ValueError(f"{key}: page {page + 1} has no room for {name}")
+        pages.append([row for _, row in taken])
     return pages
+
+
+def _rows_that_fit(source: RowSource[Row], page: int, space: Size) -> list[tuple[object, Row]]:
+    """Take rows until the next one does not fit, with the place each one started at."""
+    used = 0.0
+    taken: list[tuple[object, Row]] = []
+    while (row := source.peek(page, len(taken))) is not None:
+        needed = row_height(row, space.width_mm)
+        if used + needed > space.height_mm + _SLACK_MM:
+            break
+        taken.append((source.mark(), row))
+        source.advance()
+        used += needed
+    return taken
+
+
+def spare_rows(rows: Sequence[Node], room: Size, height_mm: float) -> int:
+    """Return how many more rows of this height the room has under the rows it holds."""
+    used = 0.0
+    for row in rows:
+        used += row_height(row, room.width_mm)
+    return max(0, math.floor((room.height_mm - used + _SLACK_MM) / height_mm))
 
 
 def row_height(row: Node, width_mm: float) -> float:
@@ -383,7 +461,9 @@ __all__ = [
     "Edges",
     "Extent",
     "Leaf",
+    "ListRows",
     "Node",
+    "RowSource",
     "Size",
     "Sizing",
     "Stack",
@@ -391,4 +471,5 @@ __all__ = [
     "content_height",
     "in_columns",
     "row_height",
+    "spare_rows",
 ]
