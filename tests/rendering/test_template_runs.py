@@ -237,6 +237,21 @@ def test_empty_value_takes_no_part_in_shrinking(surface):
     assert beside_empty.placed_text == alone.placed_text
 
 
+def test_narrow_space_between_runs_does_not_stop_the_shrinking(surface):
+    label, space = TextStyle("Roboto Mono", 9), TextStyle("Roboto Mono", 6)
+    runs = (StyledRun("01", label), StyledRun(" ", space), StyledRun("/ 20", label))
+
+    def plan(width):
+        box = RunsBox("a", runs, policy=TextFitPolicy.SHRINK, max_lines=1)
+        return box.plan(surface, PdfRect(5, 6, width, 10))
+
+    assert [piece.style.size_pt for piece in plan(30).placed_text] == [9, 6, 9]
+    first, gap, last = (piece.style.size_pt for piece in plan(11).placed_text)
+    assert 6 <= first == last < 9
+    # The space stays at the smallest size that text may have, and never grows.
+    assert gap == 6
+
+
 def test_runs_off_the_page_are_refused(tmp_path):
     with pytest.raises(ValueError, match="component outside page bounds: p1-note"):
         plan_elements(tmp_path, text(QUORUM, box=(180, 30, 40, 20)), QR)

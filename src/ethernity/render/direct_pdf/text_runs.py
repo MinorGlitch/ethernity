@@ -85,8 +85,8 @@ class RunsBox:
     def _fitted_lines(self, surface: PdfSurface, rect: PdfRect) -> tuple[_RunLine, ...]:
         if self.policy != TextFitPolicy.SHRINK:
             return self._checked_lines(surface, self.runs, rect)
-        # A run without text, such as an empty value, takes no part in the sizes.
-        sizes = [run.style.size_pt for run in self.runs if run.text] or [self.min_size_pt]
+        # An empty value or a space between two runs has no size that must stay readable.
+        sizes = [run.style.size_pt for run in self.runs if run.text.strip()] or [self.min_size_pt]
         largest, smallest = max(sizes), min(sizes)
         if self.min_size_pt > smallest:
             raise ValueError(
@@ -112,7 +112,10 @@ class RunsBox:
                 run,
                 style=replace(
                     run.style,
-                    size_pt=max(self.min_size_pt, round(run.style.size_pt * factor, 2)),
+                    size_pt=min(
+                        run.style.size_pt,
+                        max(self.min_size_pt, round(run.style.size_pt * factor, 2)),
+                    ),
                 ),
             )
             for run in self.runs

@@ -194,7 +194,7 @@ empty value prints nothing.
 The runs of a line share a baseline, and the line is as high as its tallest run needs. `align`,
 `max_lines`, and `line_height` work as in plain text. With `fit: "wrap"`, lines break at spaces
 in any run, but not where two runs meet inside a word. With `fit: "shrink"`, all runs keep their
-relative sizes until the smallest reaches `min_size`.
+relative sizes until the smallest reaches `min_size`. A run of spaces only does not count.
 
 Recovery values with `metadata` and the `{payload}` and `{number}` of fallback lines take plain
 `text`, because the engine measures and checks them.
