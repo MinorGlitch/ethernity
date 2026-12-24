@@ -192,6 +192,9 @@ A run without a style takes the one of its element. Runs follow each other witho
 write the spaces between words in the text of a run. Each run can have bindings; one with an
 empty value prints nothing.
 
+Text sizes do not shrink with the page, so the box needs room for the largest style. This one
+holds a `numeral` style of about 30 pt on A4 and Letter, and of about 20 pt on A5.
+
 The runs of a line share a baseline, and the line is as high as its tallest run needs. `align`,
 `max_lines`, and `line_height` work as in plain text. With `fit: "wrap"`, lines break at spaces
 in any run, but not where two runs meet inside a word. With `fit: "shrink"`, all runs keep their
