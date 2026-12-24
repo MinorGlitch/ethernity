@@ -413,6 +413,8 @@ def bound_text(component_id: str, text: str, values: Mapping[str, str | int]) ->
         return text.format_map(values)
     except KeyError as exc:
         raise ValueError(f"{component_id}: this document has no {{{exc.args[0]}}}") from exc
+    except (ValueError, AttributeError, IndexError, TypeError) as exc:
+        raise ValueError(f"{component_id}: cannot print {text!r}: {exc}") from exc
 
 
 def text_style(definition: Template, name: str) -> TextStyle:

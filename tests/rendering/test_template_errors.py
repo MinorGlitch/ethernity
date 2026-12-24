@@ -77,3 +77,28 @@ def test_compact_layout_error_names_the_file_and_the_element(tmp_path):
 def test_text_without_a_value_in_the_document_names_the_element_and_the_binding(tmp_path, content):
     with pytest.raises(ValueError, match=r"p1-title: this document has no \{sheet_number\}"):
         plan_elements(tmp_path, {**TITLE, **content})
+
+
+@pytest.mark.parametrize("form", ("plain", "turned", "arc", "runs"))
+@pytest.mark.parametrize(
+    "binding",
+    (
+        "{doc_id",
+        "{}",
+        "{doc_id:02d}",
+        "{doc_id!z}",
+        "{doc_id.missing}",
+        "{doc_id[999]}",
+        "{shard_index[0]}",
+    ),
+)
+def test_malformed_binding_names_the_element_and_its_text(tmp_path, form, binding):
+    content = {
+        "plain": {"text": binding},
+        "turned": {"text": binding, "angle": 90},
+        "arc": {"text": binding, "arc": {"center": [25, 4], "radius": 20}},
+        "runs": {"text": "", "runs": [{"text": "No. "}, {"text": binding}]},
+    }[form]
+    with pytest.raises(ValueError) as caught:
+        plan_elements(tmp_path, {**TITLE, **content})
+    assert str(caught.value).startswith(f"p1-title: cannot print {binding!r}: ")
