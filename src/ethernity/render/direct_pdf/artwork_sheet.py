@@ -165,8 +165,8 @@ def _entry_plans(
             width = width + card.column_width - (spec.box[2] - 2 * spec.padding)
         if element.stretch_y:
             height = card.height
-        font_size = None
-        if element.kind == "text":
+        font_size = element.font_size if element.keeps_shape else None
+        if element.kind == "text" and not element.keeps_shape:
             height = min(height, text_height) / painter.scale[1]
             font_size = size
             if element.is_number:
@@ -210,8 +210,8 @@ def _center_qr(painter: Artwork, art: PageArtwork, top: float | None, bottom: fl
     qr = [element for element in elements if element.qr_slot is not None]
     if not qr:
         raise ValueError("Sheet QR centering requires a QR group")
-    start = min(element.box[1] for element in qr)
-    end = max(element.box[1] + element.box[3] for element in qr)
+    tops, bottoms = zip(*(element.vertical_extent for element in qr), strict=True)
+    start, end = min(tops), max(bottoms)
     if end - start > bottom - top:
         raise ValueError("Sheet QR group does not fit above the fallback card")
     offset = (top + bottom - start - end) / 2

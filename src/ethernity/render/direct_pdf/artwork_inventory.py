@@ -89,7 +89,7 @@ def _measure_row(painter: Artwork, spec: InventoryArtwork, row: _InventoryRow) -
     elements = []
     for element in spec.row:
         x, y, width, box_height = element.box
-        if element.kind == "text" and element.fit == "wrap":
+        if element.kind == "text" and element.fit == "wrap" and not element.keeps_shape:
             text_height = _wrapped_height(painter, element, values, width * sx)
             measured = max(box_height, text_height / sy)
             height = max(height, spec.row_height + measured - box_height)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import combinations
+
 from ethernity.qr.codec import QrConfig
 from ethernity.render.checks import build_rendered_document_summary
 from ethernity.render.design_style import load_page_template
@@ -17,6 +19,7 @@ from ethernity.render.direct_pdf.components import (
 )
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan
 from ethernity.render.direct_pdf.page import (
+    InkRegions,
     LayoutRegion,
     PaintPlan,
     SeparationConstraint,
@@ -24,6 +27,7 @@ from ethernity.render.direct_pdf.page import (
 )
 from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.surface import PdfSurface
+from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT,
     DOC_TYPE_KIT_INDEX,
@@ -62,6 +66,7 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
             plans=content,
             separation_constraints=(
                 *_content_constraints(content),
+                *_ink_constraints(content),
                 *_covered_qr_constraints(content),
             ),
         )
@@ -125,6 +130,8 @@ def _content_constraints(plans: list[PaintPlan]) -> tuple[SeparationConstraint, 
     regions = []
     for plan in plans:
         if isinstance(plan, TextPlan):
+            if plan.layout.ink_regions is not None:
+                continue
             rect = plan.layout.used_rect
         elif isinstance(plan, ImageBoxPlan):
             rect = plan.layout.rect
@@ -144,6 +151,26 @@ def _content_constraints(plans: list[PaintPlan]) -> tuple[SeparationConstraint, 
                 constraints.append(SeparationConstraint(f"content-{index}", first, second))
                 break
     return tuple(constraints)
+
+
+def _ink_constraints(plans: list[PaintPlan]) -> tuple[SeparationConstraint, ...]:
+    """Keep the glyphs of turned text off every other text and QR code near it."""
+    placed: list[tuple[PdfRect, InkRegions, bool]] = []
+    for plan in plans:
+        if isinstance(plan, TextPlan):
+            rect, glyphs = plan.layout.used_rect, plan.layout.ink_regions
+        elif isinstance(plan, ImageBoxPlan):
+            rect, glyphs = plan.layout.rect, None
+        else:
+            continue
+        rects = (rect,) if glyphs is None else glyphs
+        if rects and rect.width_mm > 0 and rect.height_mm > 0:
+            placed.append((rect, InkRegions(plan.component_id, rects), glyphs is not None))
+    return tuple(
+        SeparationConstraint(f"{first.region_id} beside {second.region_id}", first, second)
+        for (area, first, turned), (other, second, other_turned) in combinations(placed, 2)
+        if (turned or other_turned) and area.overlaps(other)
+    )
 
 
 def _covered_qr_constraints(plans: list[PaintPlan]) -> tuple[SeparationConstraint, ...]:

@@ -199,6 +199,35 @@ relative sizes until the smallest reaches `min_size`.
 Recovery values with `metadata` and the `{payload}` and `{number}` of fallback lines take plain
 `text`, because the engine measures and checks them.
 
+## Turned text
+
+`angle` turns a text element, with its lines or runs, by any number of degrees:
+
+```json
+{
+  "key": "spine",
+  "kind": "text",
+  "box": [8, 250, 200, 6],
+  "angle": -90,
+  "text": "{doc_id}",
+  "style": "label",
+  "fit": "shrink"
+}
+```
+
+Positive angles turn clockwise, so `-90` reads upwards. The box describes the text before it is
+turned: width, wrapping, shrinking, and alignment work inside it as usual. It turns about its
+top left corner, or about `pivot`, a point measured in millimeters from that corner. The example
+takes the space from 50 to 250 mm down the page and from 8 to 14 mm across.
+
+The angle stays the same on every paper size. The pivot moves with the page, and the box is
+scaled in the direction that it is read. `stretch_x` and `stretch_y` change the box before it is
+turned, and the pivot keeps its place within it. In a fallback section, turned text keeps its own
+box. It cannot follow another element with `after`, or print `{payload}` or `{number}`.
+
+The renderer compares each letter of turned text with the other text and the QR codes on the page
+and rejects a page where they overlap. Free space beside a tilted line can be used.
+
 ## Compact paper layouts
 
 A5 is available throughout the app and commands through the paper-size registry. All five

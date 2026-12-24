@@ -8,11 +8,12 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ethernity.render.geometry import Bounds, BoxFit, outline_bounds
+from ethernity.render.geometry import Bounds, BoxFit, Point, outline_bounds, turned_bounds
 
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Positive = Annotated[float, Field(gt=0)]
 NonNegative = Annotated[float, Field(ge=0)]
+Angle = Annotated[float, Field(ge=-360, le=360)]
 Rectangle = tuple[float, float, NonNegative, NonNegative]
 
 _MAXIMUM_PATH_SEGMENTS = 2000
@@ -120,6 +121,8 @@ class LayoutElement(TemplateModel):
     qr_slot: int | None = Field(default=None, ge=0)
     path: PathShape | None = None
     runs: tuple[TextRun, ...] = ()
+    angle: Angle = 0
+    pivot: Point = (0, 0)
 
     @model_validator(mode="after")
     def validate_component(self) -> Self:
@@ -171,6 +174,22 @@ class LayoutElement(TemplateModel):
             raise ValueError("a fallback line is printed as text, not as runs")
         return self
 
+    @model_validator(mode="after")
+    def validate_angle(self) -> Self:
+        if not self.angle:
+            if self.pivot != (0, 0):
+                raise ValueError("pivot needs an angle")
+            return self
+        if self.kind != "text":
+            raise ValueError("only a text element has an angle")
+        if self.after:
+            raise ValueError("turned text cannot follow another element")
+        if _FALLBACK_BINDING.search(self.text):
+            raise ValueError("a fallback line cannot be turned")
+        if not self.box[2] or not self.box[3]:
+            raise ValueError("turned text requires a box with a width and a height")
+        return self
+
     @property
     def is_number(self) -> bool:
         """Whether this text prints only the number of a fallback line."""
@@ -189,16 +208,32 @@ class LayoutElement(TemplateModel):
     @property
     def keeps_shape(self) -> bool:
         """Whether the height of the box is part of the drawing, not room for content."""
-        return self.path is not None
+        return self.path is not None or self.angle != 0
+
+    @property
+    def vertical_extent(self) -> tuple[float, float]:
+        """Return the top and bottom of the box as it lies on the page."""
+        x, y, width, height = self.box
+        if not self.angle:
+            return y, y + height
+        pivot = (x + self.pivot[0], y + self.pivot[1])
+        _, top, _, bottom = turned_bounds((x, y, x + width, y + height), self.angle, pivot)
+        return top, bottom
 
     def with_box(self, box: tuple[float, float, float, float]) -> Self:
         """Return a copy in another box; the endpoints of a line stay where they are."""
-        if self.path is None or box[2:] == self.box[2:]:
+        if not self.keeps_shape or box[2:] == self.box[2:]:
             return self.model_copy(update={"box": box})
         if min(box[2:]) <= 0:
-            raise ValueError(f"{self.key} has no room for its path")
-        fit = BoxFit.between(self.box[2:], box[2:], proportional=self.path.proportional)
-        return self.model_copy(update={"box": box, "path": self.path.placed(fit)})
+            raise ValueError(f"{self.key} has no room for its {self.kind}")
+        update: dict[str, object] = {"box": box}
+        if self.path:
+            fit = BoxFit.between(self.box[2:], box[2:], proportional=self.path.proportional)
+            update["path"] = self.path.placed(fit)
+        else:
+            fit = BoxFit.between(self.box[2:], box[2:], proportional=False)
+            update["pivot"] = fit.point(self.pivot)
+        return self.model_copy(update=update)
 
     def moved(self, dx: float, dy: float) -> Self:
         """Return a copy shifted together with the endpoints of its line."""

@@ -54,6 +54,7 @@ def _page_layout(page_plan: DirectPdfPagePlan) -> PageLayout:
 def _component_layout(plan: PaintPlan) -> ComponentLayout:
     layout = plan.layout
     used_rect = getattr(layout, "used_rect", None)
+    ink_regions = getattr(layout, "ink_regions", None)
     return ComponentLayout(
         component_id=layout.component_id,
         rect=_render_rect(layout.rect),
@@ -72,6 +73,7 @@ def _component_layout(plan: PaintPlan) -> ComponentLayout:
                     piece.baseline_y_mm,
                     (piece.style.color.red, piece.style.color.green, piece.style.color.blue),
                     piece.style.size_pt,
+                    piece.angle_deg,
                 )
                 for piece in plan.placed_text
             )
@@ -79,6 +81,7 @@ def _component_layout(plan: PaintPlan) -> ComponentLayout:
             else ()
         ),
         text_metadata=plan.text_metadata if isinstance(plan, TextPlan) else None,
+        ink_regions=None if ink_regions is None else tuple(map(_render_rect, ink_regions)),
     )
 
 

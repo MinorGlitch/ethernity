@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 from tempfile import mkdtemp
 
+import pypdfium2 as pdfium
+from PIL import ImageDraw, ImageOps
+
 from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_design_style
@@ -69,6 +72,19 @@ def render_elements(
     directory = write_design(root, list(elements), components)
     inputs = inputs_for(directory, str(directory), "main", size=size)
     return inputs, render_frames_to_pdf(inputs)
+
+
+def ink_outside(path: Path, regions) -> tuple[int, int, int, int] | None:
+    """Return the bounds, in tenths of a millimeter, of ink on page one outside the regions."""
+
+    with pdfium.PdfDocument(path) as document:
+        ink = ImageOps.invert(document[0].render(scale=254 / 72).to_pil().convert("L"))
+    draw = ImageDraw.Draw(ink)
+    for region in regions:
+        # Edge smoothing may color the next pixel.
+        left, top, right, bottom = (round(value * 10) for value in edges(region))
+        draw.rectangle((left - 1, top - 1, right + 1, bottom + 1), fill=0)
+    return ink.getbbox()
 
 
 def edges(rect) -> tuple[float, float, float, float]:

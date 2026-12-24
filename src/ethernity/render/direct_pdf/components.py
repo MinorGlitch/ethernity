@@ -413,11 +413,15 @@ class PlacedText:
     baseline_y_mm: float
     width_mm: float
     style: TextStyle
+    angle_deg: float = 0
 
 
 @dataclass(frozen=True)
 class TextPlacement:
-    """Geometry and fit layout for a planned text box."""
+    """Geometry and fit layout for a planned text box.
+
+    Text that is not upright has ``ink_regions``, the bounds of its single glyphs.
+    """
 
     component_id: str
     rect: PdfRect
@@ -428,6 +432,7 @@ class TextPlacement:
     font_size_pt: float
     overflow: bool
     component_type: str = "text"
+    ink_regions: tuple[PdfRect, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -478,7 +483,12 @@ def _paint_text(
         surface.begin_text_metadata(metadata)
     try:
         for piece in pieces:
-            surface.draw_text(piece.x_mm, piece.baseline_y_mm, piece.text, piece.style)
+            if piece.angle_deg:
+                surface.draw_turned_text(
+                    piece.x_mm, piece.baseline_y_mm, piece.text, piece.style, piece.angle_deg
+                )
+            else:
+                surface.draw_text(piece.x_mm, piece.baseline_y_mm, piece.text, piece.style)
     finally:
         if metadata is not None:
             surface.end_text_metadata()

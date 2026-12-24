@@ -78,7 +78,20 @@ class LayoutRegion:
         _validate_identifier(self.region_id, field_name="region_id")
 
 
-SeparationTarget = ComponentGroup | LayoutRegion
+@dataclass(frozen=True)
+class InkRegions:
+    """The separate rectangles that one component prints on, such as the glyphs of turned text."""
+
+    region_id: str
+    rects: tuple[PdfRect, ...]
+
+    def __post_init__(self) -> None:
+        _validate_identifier(self.region_id, field_name="region_id")
+        if not self.rects:
+            raise ValueError("rects must be non-empty")
+
+
+SeparationTarget = ComponentGroup | LayoutRegion | InkRegions
 
 
 @dataclass(frozen=True)
@@ -92,10 +105,10 @@ class SeparationConstraint:
 
     def __post_init__(self) -> None:
         _validate_identifier(self.constraint_id, field_name="constraint_id")
-        if not isinstance(self.first, (ComponentGroup, LayoutRegion)):
-            raise TypeError("first must be a ComponentGroup or LayoutRegion")
-        if not isinstance(self.second, (ComponentGroup, LayoutRegion)):
-            raise TypeError("second must be a ComponentGroup or LayoutRegion")
+        if not isinstance(self.first, SeparationTarget):
+            raise TypeError("first must be a ComponentGroup, LayoutRegion or InkRegions")
+        if not isinstance(self.second, SeparationTarget):
+            raise TypeError("second must be a ComponentGroup, LayoutRegion or InkRegions")
         if not math.isfinite(self.minimum_clearance_mm):
             raise ValueError("minimum_clearance_mm must be finite")
         if self.minimum_clearance_mm < 0:
@@ -299,6 +312,10 @@ def _resolve_constraint_target(
 ) -> tuple[_ResolvedConstraintRect, ...]:
     if isinstance(target, LayoutRegion):
         return (_ResolvedConstraintRect(item_id=f"region '{target.region_id}'", rect=target.rect),)
+    if isinstance(target, InkRegions):
+        return tuple(
+            _ResolvedConstraintRect(f"ink of '{target.region_id}'", rect) for rect in target.rects
+        )
 
     resolved: list[_ResolvedConstraintRect] = []
     for component_id in target.component_ids:
@@ -351,6 +368,7 @@ __all__ = [
     "ComponentGroup",
     "DirectPdfPagePlan",
     "DirectPdfPageLayout",
+    "InkRegions",
     "LayoutRegion",
     "PaintPlan",
     "Placement",

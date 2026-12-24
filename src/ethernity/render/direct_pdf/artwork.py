@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import overload
 
 from ethernity.render.direct_pdf import components, document_inputs
 from ethernity.render.direct_pdf.page import PaintPlan
+from ethernity.render.direct_pdf.placed_text import turned_text
 from ethernity.render.direct_pdf.responsive_layout import ResolvedGrid
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy
@@ -149,6 +151,20 @@ class Artwork:
         """Convert template coordinates to the page and keep clear of the element above."""
         scale_x, scale_y = self.scale
         x, y, width, height = element.box
+        if element.angle:
+            # The page may scale differently across and down, so each side of a turned box
+            # scales by its own direction. Its pivot is carried like any other point.
+            angle = math.radians(element.angle)
+            cosine, sine = math.cos(angle), math.sin(angle)
+            along = math.hypot(cosine * scale_x, sine * scale_y)
+            across = math.hypot(sine * scale_x, cosine * scale_y)
+            pivot_x, pivot_y = element.pivot
+            return PdfRect(
+                (x + offset[0] + pivot_x) * scale_x - pivot_x * along,
+                (y + offset[1] + pivot_y) * scale_y - pivot_y * across,
+                width * along,
+                height * across,
+            )
         top_mm = (y + offset[1]) * scale_y
         if element.after:
             top_mm = max(top_mm, preceding[element.after].bottom_mm + element.gap_after)
@@ -221,6 +237,16 @@ class Artwork:
         return planners[placed.element.kind](placed)
 
     def _plan_text(self, placed: _PlacedElement) -> PaintPlan:
+        plan = self._plan_upright_text(placed)
+        element, rect = placed.element, placed.rect
+        if not element.angle:
+            return plan
+        pivot = BoxFit(
+            rect.width_mm / element.box[2], rect.height_mm / element.box[3], rect.x_mm, rect.y_mm
+        ).point(element.pivot)
+        return turned_text(self.surface, plan, angle_deg=element.angle, pivot=pivot)
+
+    def _plan_upright_text(self, placed: _PlacedElement) -> components.TextPlan:
         element, rect = placed.element, placed.rect
         height = rect.height_mm if element.scale_height else max(element.box[3], rect.height_mm)
         rect = replace(rect, height_mm=height)

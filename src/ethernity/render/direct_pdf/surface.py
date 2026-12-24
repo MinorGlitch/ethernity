@@ -10,7 +10,7 @@ from typing import Protocol, cast
 
 from fontTools.pens.boundsPen import BoundsPen
 from fpdf import FPDF
-from fpdf.fonts import TTFFont
+from fpdf.fonts import CoreFont, TTFFont
 
 from ethernity.render.direct_pdf.types import (
     FontStyle,
@@ -19,12 +19,14 @@ from ethernity.render.direct_pdf.types import (
     TextInkMetrics,
     TextStyle,
 )
-from ethernity.render.geometry import Outline
+from ethernity.render.geometry import Bounds, Outline, text_matrix
 from ethernity.render.types import POINT_TO_MM, RenderTextMetadata
 
 
 class _PdfContentStream(Protocol):
     def _out(self, value: str) -> None: ...
+
+    def _set_font_for_page(self, font: CoreFont | TTFFont, font_size_pt: float) -> str: ...
 
 
 class PdfSurface(Protocol):
@@ -50,6 +52,14 @@ class PdfSurface(Protocol):
 
     def draw_text(self, x_mm: float, baseline_y_mm: float, text: str, style: TextStyle) -> None:
         """Draw text at a PDF baseline coordinate."""
+
+    def glyph_ink(self, character: str, style: TextStyle) -> Bounds | None:
+        """Return the bounds of a glyph from its place on the baseline; a blank one has none."""
+
+    def draw_turned_text(
+        self, x_mm: float, baseline_y_mm: float, text: str, style: TextStyle, angle_deg: float
+    ) -> None:
+        """Draw text whose baseline starts at a point and is turned clockwise about it."""
 
     def begin_text_metadata(self, metadata: RenderTextMetadata) -> None:
         """Mark a recovery value so extracted fallback text excludes secret data."""
@@ -127,6 +137,7 @@ class FpdfSurface:
         self._registered_fonts: set[tuple[str, FontStyle]] = set()
         self._pending_fonts: dict[tuple[str, FontStyle], Path] = {}
         self._glyph_bounds: dict[tuple[str, str], tuple[float, float]] = {}
+        self._glyph_ink: dict[tuple[str, str], Bounds | None] = {}
 
     def add_page(self) -> None:
         self._pdf.add_page()
@@ -189,6 +200,43 @@ class FpdfSurface:
         self._set_text_style(style)
         self._set_text_color(style.color)
         self._pdf.text(x=x_mm, y=baseline_y_mm, text=text)
+
+    def glyph_ink(self, character: str, style: TextStyle) -> Bounds | None:
+        self._set_text_style(style)
+        if not character.strip():
+            return None
+        font = self._pdf.current_font
+        if not isinstance(font, TTFFont):
+            ascent, descent = _core_font_extents(style.family)
+            scale = style.size_pt * POINT_TO_MM / 1000.0
+            width = float(self._pdf.get_string_width(character))
+            return 0.0, -ascent * scale, width, descent * scale
+        key = (font.fontkey, character)
+        if key not in self._glyph_ink:
+            pen = BoundsPen(font.ttfont.getGlyphSet())
+            pen.glyphSet[font.cmap.get(ord(character), ".notdef")].draw(pen)
+            self._glyph_ink[key] = pen.bounds
+        bounds = self._glyph_ink[key]
+        if bounds is None:
+            return None
+        scale = style.size_pt * POINT_TO_MM / font.ttfont["head"].unitsPerEm
+        left, bottom, right, top = bounds
+        return left * scale, -top * scale, right * scale, -bottom * scale
+
+    def draw_turned_text(
+        self, x_mm: float, baseline_y_mm: float, text: str, style: TextStyle, angle_deg: float
+    ) -> None:
+        # FPDF.rotation() rounds its matrix to four decimals, too few for the check of the
+        # printed page. The color stays inside "q" and "Q", as FPDF.text() writes it.
+        self._set_text_style(style)
+        font = cast(CoreFont | TTFFont, self._pdf.current_font)
+        stream = cast(_PdfContentStream, self._pdf)
+        if not self._pdf.current_font_is_set_on_page:
+            stream._out(stream._set_font_for_page(font, self._pdf.font_size_pt))
+        matrix = " ".join(f"{value:.6f}" for value in text_matrix(angle_deg))
+        place = self._point_operands((x_mm, baseline_y_mm))
+        encoded = font.encode_text(self._pdf.normalize_text(text))
+        stream._out(f"q {_color_operands(style.color)} rg BT {matrix} {place} Tm {encoded} ET Q")
 
     def begin_text_metadata(self, metadata: RenderTextMetadata) -> None:
         # Marked-content tags carry structure without changing page appearance.

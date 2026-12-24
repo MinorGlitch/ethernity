@@ -222,6 +222,7 @@ class RenderTextLine:
     baseline_y_mm: float
     color: tuple[int, int, int]
     font_size_pt: float
+    angle_deg: float = 0
 
 
 @dataclass(frozen=True)
@@ -239,6 +240,7 @@ class ComponentLayout:
     font_size_pt: float | None = None
     text_lines: tuple[RenderTextLine, ...] = ()
     text_metadata: RenderTextMetadata | None = None
+    ink_regions: tuple[RenderRect, ...] | None = None
 
     @property
     def value_label(self) -> str:

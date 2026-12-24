@@ -39,15 +39,19 @@ class BoxFit:
             (target[1] - source[1] * scale) / 2,
         )
 
+    def point(self, point: Point) -> Point:
+        """Map one point."""
+
+        return (
+            point[0] * self.scale_x + self.offset_x,
+            point[1] * self.scale_y + self.offset_y,
+        )
+
     def points(self, values: Sequence[float]) -> tuple[float, ...]:
         """Map a flat list of x and y values."""
 
-        return tuple(
-            value * self.scale_y + self.offset_y
-            if index % 2
-            else value * self.scale_x + self.offset_x
-            for index, value in enumerate(values)
-        )
+        pairs = zip(values[::2], values[1::2], strict=True)
+        return tuple(value for pair in pairs for value in self.point(pair))
 
 
 def turn_point(point: Point, angle_deg: float, pivot: Point) -> Point:

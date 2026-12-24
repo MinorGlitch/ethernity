@@ -13,6 +13,7 @@ import zxingcpp
 from PIL import Image, ImageChops
 
 from ethernity.render.errors import RenderValidationError
+from ethernity.render.geometry import text_matrix
 from ethernity.render.types import (
     PAINT_TOLERANCE_MM,
     POINT_TO_MM,
@@ -113,7 +114,7 @@ def _validate_text_objects(
             or abs(baseline_y_mm - line.baseline_y_mm) > PAINT_TOLERANCE_MM
             or any(
                 abs(value - target) > 1e-5
-                for value, target in zip(matrix[:4], (1, 0, 0, 1), strict=True)
+                for value, target in zip(matrix[:4], text_matrix(line.angle_deg), strict=True)
             )
             or abs(obj.get_font_size() - line.font_size_pt) > 0.01
         ):
