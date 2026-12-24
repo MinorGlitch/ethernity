@@ -12,7 +12,7 @@ from ethernity.render.direct_pdf.artwork_recovery import recovery_document
 from ethernity.render.direct_pdf.artwork_sheet import sheet_document
 from ethernity.render.direct_pdf.components import (
     ImageBoxPlan,
-    TextBoxPlan,
+    TextPlan,
     VectorPathPlan,
 )
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan
@@ -124,7 +124,7 @@ def _content_constraints(plans: list[PaintPlan]) -> tuple[SeparationConstraint, 
     """Check visible ink and QR regions; decorative panels may contain their text."""
     regions = []
     for plan in plans:
-        if isinstance(plan, TextBoxPlan):
+        if isinstance(plan, TextPlan):
             rect = plan.layout.used_rect
         elif isinstance(plan, ImageBoxPlan):
             rect = plan.layout.rect

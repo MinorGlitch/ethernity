@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import Annotated, Literal, Self
 
@@ -17,6 +18,8 @@ Rectangle = tuple[float, float, NonNegative, NonNegative]
 _MAXIMUM_PATH_SEGMENTS = 2000
 # Coordinates in a template are rounded, so a drawing may end this far outside its box.
 _BOX_TOLERANCE = 0.01
+# The engine measures and numbers fallback lines by these bindings, in plain text only.
+_FALLBACK_BINDING = re.compile(r"\{(payload|number)\b")
 
 
 class TemplateModel(BaseModel):
@@ -75,6 +78,13 @@ def _validate_outline(outline: tuple[tuple[float, ...], ...], *, closed: bool, n
         raise ValueError(f"{name} is closed but has no area")
 
 
+class TextRun(TemplateModel):
+    """A part of a text; without a style of its own it has the style of its element."""
+
+    text: str = Field(min_length=1)
+    style: str | None = None
+
+
 class LayoutElement(TemplateModel):
     """One measured component, with optional bindings to document content."""
 
@@ -109,6 +119,7 @@ class LayoutElement(TemplateModel):
     line: tuple[float, float, float, float] | None = None
     qr_slot: int | None = Field(default=None, ge=0)
     path: PathShape | None = None
+    runs: tuple[TextRun, ...] = ()
 
     @model_validator(mode="after")
     def validate_component(self) -> Self:
@@ -144,6 +155,20 @@ class LayoutElement(TemplateModel):
             )
         if not width or not height:
             raise ValueError("path requires a box with a width and a height")
+        return self
+
+    @model_validator(mode="after")
+    def validate_runs(self) -> Self:
+        if not self.runs:
+            return self
+        if self.kind != "text":
+            raise ValueError("only a text element has runs")
+        if self.text:
+            raise ValueError("text is given either as text or as runs")
+        if self.metadata:
+            raise ValueError("a recovery value is printed as text, not as runs")
+        if any(_FALLBACK_BINDING.search(run.text) for run in self.runs):
+            raise ValueError("a fallback line is printed as text, not as runs")
         return self
 
     @property
@@ -249,12 +274,11 @@ class Template(TemplateModel):
 
     @model_validator(mode="after")
     def validate_references(self) -> Self:
-        for node in _nodes(self.model_dump()):
+        for owner, node in _nodes(self.model_dump()):
             _validate_flow_references(node)
             for key, value in node.items():
                 if (key == "style" or key.endswith("_style")) and value and "family" not in node:
                     if value not in self.styles:
-                        owner = f"element {node['key']!r}: " if "kind" in node else ""
                         raise ValueError(f"{owner}unknown text style: {value}")
             if node.get("kind") == "group" and node["ref"] not in self.components:
                 raise ValueError(f"unknown component: {node['ref']}")
@@ -272,14 +296,17 @@ class Template(TemplateModel):
                 self._check_component_cycle(element.ref, (*ancestors, name))
 
 
-def _nodes(value: object) -> Iterator[dict]:
+def _nodes(value: object, owner: str = "") -> Iterator[tuple[str, dict]]:
+    """Yield every object in template data, with the start of an error message about it."""
     if isinstance(value, dict):
-        yield value
+        if "kind" in value:
+            owner = f"element {value['key']!r}: "
+        yield owner, value
         for child in value.values():
-            yield from _nodes(child)
+            yield from _nodes(child, owner)
     elif isinstance(value, (list, tuple)):
         for child in value:
-            yield from _nodes(child)
+            yield from _nodes(child, owner)
 
 
 def _validate_flow_references(node: dict) -> None:

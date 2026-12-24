@@ -15,6 +15,7 @@ from ethernity.render.direct_pdf.artwork import (
 from ethernity.render.direct_pdf.document_inputs import DocumentRenderContext, non_negative_int
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.text_fit import fit_text_to_width
+from ethernity.render.direct_pdf.text_runs import RunsBox
 from ethernity.render.template import InventoryArtwork, LayoutElement, PageArtwork
 from ethernity.render.types import RenderInputs
 
@@ -78,21 +79,19 @@ def _inventory_rows(inputs: RenderInputs) -> tuple[_InventoryRow, ...]:
 
 
 def _measure_row(painter: Artwork, spec: InventoryArtwork, row: _InventoryRow) -> _MeasuredRow:
-    values = {"identifier": row.identifier, "detail": row.detail, "status": row.status}
+    values: dict[str, str | int] = {
+        "identifier": row.identifier,
+        "detail": row.detail,
+        "status": row.status,
+    }
     sx, sy = painter.scale
     height = spec.row_height
     elements = []
     for element in spec.row:
         x, y, width, box_height = element.box
         if element.kind == "text" and element.fit == "wrap":
-            fit = fit_text_to_width(
-                painter.surface,
-                element.text.format_map(values),
-                text_style(painter.definition, element.style or ""),
-                max_width_mm=width * sx,
-                line_height_multiplier=element.line_height,
-            )
-            measured = max(box_height, fit.height_mm / sy)
+            text_height = _wrapped_height(painter, element, values, width * sx)
+            measured = max(box_height, text_height / sy)
             height = max(height, spec.row_height + measured - box_height)
             element = element.with_box((x, y, width, measured))
         elements.append(element)
@@ -101,6 +100,22 @@ def _measure_row(painter: Artwork, spec: InventoryArtwork, row: _InventoryRow) -
         for e in elements
     )
     return _MeasuredRow(measured_elements, height)
+
+
+def _wrapped_height(
+    painter: Artwork, element: LayoutElement, values: Mapping[str, str | int], width_mm: float
+) -> float:
+    if element.runs:
+        runs = painter.styled_runs(element, values)
+        box = RunsBox(element.key, runs, line_height_multiplier=element.line_height)
+        return box.height_mm(painter.surface, width_mm)
+    return fit_text_to_width(
+        painter.surface,
+        element.text.format_map(values),
+        text_style(painter.definition, element.style or ""),
+        max_width_mm=width_mm,
+        line_height_multiplier=element.line_height,
+    ).height_mm
 
 
 def inventory_document(

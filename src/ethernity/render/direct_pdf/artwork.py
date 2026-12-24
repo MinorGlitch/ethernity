@@ -11,6 +11,7 @@ from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.responsive_layout import ResolvedGrid
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy
+from ethernity.render.direct_pdf.text_runs import RunsBox, StyledRun
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.doc_types import DOC_TYPE_KIT
 from ethernity.render.geometry import BoxFit
@@ -221,21 +222,47 @@ class Artwork:
 
     def _plan_text(self, placed: _PlacedElement) -> PaintPlan:
         element, rect = placed.element, placed.rect
-        style = text_style(self.definition, element.style or "")
-        if element.font_size:
-            style = replace(style, size_pt=element.font_size)
         height = rect.height_mm if element.scale_height else max(element.box[3], rect.height_mm)
+        rect = replace(rect, height_mm=height)
+        min_size = min(element.min_size, element.font_size or element.min_size)
+        if element.runs:
+            return RunsBox(
+                placed.key,
+                self.styled_runs(element, placed.values),
+                policy=TextFitPolicy(element.fit),
+                max_lines=element.max_lines,
+                min_size_pt=min_size,
+                align=components.TextAlign(element.align),
+                line_height_multiplier=element.line_height,
+            ).plan(self.surface, rect)
         return components.TextBox(
             placed.key,
             element.text.format_map(placed.values),
-            style,
+            self._element_style(element),
             policy=TextFitPolicy(element.fit),
             max_lines=element.max_lines,
-            min_size_pt=min(element.min_size, element.font_size or element.min_size),
+            min_size_pt=min_size,
             align=components.TextAlign(element.align),
             line_height_multiplier=element.line_height,
             text_metadata=_text_metadata(element, placed.values),
-        ).plan(self.surface, replace(rect, height_mm=height))
+        ).plan(self.surface, rect)
+
+    def styled_runs(
+        self, element: LayoutElement, values: Mapping[str, str | int]
+    ) -> tuple[StyledRun, ...]:
+        """Return the current text of each run; ``font_size`` changes the element's own style."""
+        own_style = self._element_style(element)
+        return tuple(
+            StyledRun(
+                run.text.format_map(values),
+                text_style(self.definition, run.style) if run.style else own_style,
+            )
+            for run in element.runs
+        )
+
+    def _element_style(self, element: LayoutElement) -> TextStyle:
+        style = text_style(self.definition, element.style or "")
+        return replace(style, size_pt=element.font_size) if element.font_size else style
 
     def _plan_image(self, placed: _PlacedElement) -> PaintPlan:
         if placed.item is None:

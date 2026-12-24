@@ -10,7 +10,7 @@ from math import floor
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.types import TextStyle
 
-_SHRINK_STEP_PT = 0.25
+SHRINK_STEP_PT = 0.25
 _DEFAULT_MIN_SIZE_RATIO = 0.75
 _DEFAULT_MIN_SIZE_PT = 4.0
 
@@ -188,7 +188,7 @@ def _fit_with_shrink(
             break
         current_size = max(
             resolved_min_size,
-            round(current_size - _SHRINK_STEP_PT, 2),
+            round(current_size - SHRINK_STEP_PT, 2),
         )
     raise TextFitError(
         "text cannot shrink enough to fit",
@@ -348,6 +348,7 @@ def _build_result(
 
 
 __all__ = [
+    "SHRINK_STEP_PT",
     "TextFitError",
     "TextFitPolicy",
     "TextFitResult",

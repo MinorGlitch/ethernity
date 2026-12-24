@@ -450,14 +450,38 @@ class TextBoxPlan:
     def paint(self, surface: PdfSurface) -> None:
         """Paint planned lines to a PDF surface."""
 
-        if self.text_metadata is not None:
-            surface.begin_text_metadata(self.text_metadata)
-        try:
-            for piece in self.placed_text:
-                surface.draw_text(piece.x_mm, piece.baseline_y_mm, piece.text, piece.style)
-        finally:
-            if self.text_metadata is not None:
-                surface.end_text_metadata()
+        _paint_text(surface, self.placed_text, self.text_metadata)
+
+
+@dataclass(frozen=True)
+class PlacedTextPlan:
+    """Measured plan for text whose pieces have a place and a style of their own."""
+
+    component_id: str
+    placed_text: tuple[PlacedText, ...]
+    layout: TextPlacement
+    text_metadata: RenderTextMetadata | None = None
+
+    def paint(self, surface: PdfSurface) -> None:
+        """Paint the pieces in reading order."""
+
+        _paint_text(surface, self.placed_text, self.text_metadata)
+
+
+TextPlan = TextBoxPlan | PlacedTextPlan
+
+
+def _paint_text(
+    surface: PdfSurface, pieces: Sequence[PlacedText], metadata: RenderTextMetadata | None
+) -> None:
+    if metadata is not None:
+        surface.begin_text_metadata(metadata)
+    try:
+        for piece in pieces:
+            surface.draw_text(piece.x_mm, piece.baseline_y_mm, piece.text, piece.style)
+    finally:
+        if metadata is not None:
+            surface.end_text_metadata()
 
 
 @dataclass(frozen=True)
@@ -512,7 +536,7 @@ class TextBox:
                 line_height_multiplier=self.line_height_multiplier,
             )
         except TextFitError as exc:
-            raise _component_text_fit_error(self.component_id, exc) from exc
+            raise component_text_fit_error(self.component_id, exc) from exc
         if fit.height_mm > rect.height_mm + 1e-9:
             raise TextFitError(
                 "text height exceeds box height",
@@ -582,7 +606,9 @@ def _placed_lines(lines: Sequence[TextLinePlacement], style: TextStyle) -> tuple
     )
 
 
-def _component_text_fit_error(component_id: str, exc: TextFitError) -> TextFitError:
+def component_text_fit_error(component_id: str, exc: TextFitError) -> TextFitError:
+    """Return the same error with the component that it belongs to."""
+
     message = str(exc)
     details: dict[str, object] = {}
     if len(exc.args) >= 1:
@@ -608,7 +634,7 @@ def _place_lines(
         placements.append(
             TextLinePlacement(
                 text=line,
-                x_mm=_line_x(rect, width, align=align),
+                x_mm=aligned_x(rect, width, align=align),
                 baseline_y_mm=first_baseline_y + index * fit.line_height_mm,
                 width_mm=width,
             )
@@ -616,7 +642,9 @@ def _place_lines(
     return tuple(placements)
 
 
-def _line_x(rect: PdfRect, width_mm: float, *, align: TextAlign) -> float:
+def aligned_x(rect: PdfRect, width_mm: float, *, align: TextAlign) -> float:
+    """Return where a line of this width starts in the box."""
+
     if align == TextAlign.CENTER:
         return rect.x_mm + max(0.0, (rect.width_mm - width_mm) / 2.0)
     if align == TextAlign.RIGHT:
@@ -662,6 +690,7 @@ __all__ = [
     "Panel",
     "PanelPlan",
     "PlacedText",
+    "PlacedTextPlan",
     "Rule",
     "RulePlan",
     "TextAlign",
@@ -669,7 +698,10 @@ __all__ = [
     "TextBoxPlan",
     "TextLinePlacement",
     "TextPlacement",
+    "TextPlan",
     "VectorPath",
     "VectorPathPlan",
+    "aligned_x",
+    "component_text_fit_error",
     "used_text_rect",
 ]

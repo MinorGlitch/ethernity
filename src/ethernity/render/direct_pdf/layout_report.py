@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from ethernity.render.direct_pdf.components import TextBoxPlan
+from ethernity.render.direct_pdf.components import TextPlan
 from ethernity.render.direct_pdf.page import (
     DirectPdfPagePlan,
     PaintPlan,
@@ -75,10 +75,10 @@ def _component_layout(plan: PaintPlan) -> ComponentLayout:
                 )
                 for piece in plan.placed_text
             )
-            if isinstance(plan, TextBoxPlan)
+            if isinstance(plan, TextPlan)
             else ()
         ),
-        text_metadata=plan.text_metadata if isinstance(plan, TextBoxPlan) else None,
+        text_metadata=plan.text_metadata if isinstance(plan, TextPlan) else None,
     )
 
 

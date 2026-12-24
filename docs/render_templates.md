@@ -167,6 +167,38 @@ Half of the line width counts toward the edge of the page. The renderer rejects 
 drawn after a QR code if their bounds overlap. A ring around a code is therefore placed before
 the code.
 
+## Several styles in one text
+
+A text element can hold `runs` instead of `text`. Each run is printed in its own style:
+
+```json
+{
+  "key": "quorum",
+  "kind": "text",
+  "box": [120, 40, 60, 14],
+  "style": "body",
+  "fit": "wrap",
+  "runs": [
+    {"text": "{shard_threshold}", "style": "numeral"},
+    {"text": " of "},
+    {"text": "{shard_total}", "style": "numeral"},
+    {"text": " sheets restore this backup."}
+  ]
+}
+```
+
+A run without a style takes the one of its element. Runs follow each other without a gap, so
+write the spaces between words in the text of a run. Each run can have bindings; one with an
+empty value prints nothing.
+
+The runs of a line share a baseline, and the line is as high as its tallest run needs. `align`,
+`max_lines`, and `line_height` work as in plain text. With `fit: "wrap"`, lines break at spaces
+in any run, but not where two runs meet inside a word. With `fit: "shrink"`, all runs keep their
+relative sizes until the smallest reaches `min_size`.
+
+Recovery values with `metadata` and the `{payload}` and `{number}` of fallback lines take plain
+`text`, because the engine measures and checks them.
+
 ## Compact paper layouts
 
 A5 is available throughout the app and commands through the paper-size registry. All five
