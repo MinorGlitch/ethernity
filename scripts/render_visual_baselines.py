@@ -762,11 +762,15 @@ def _fallback_component_keys(
                 if element.box == holder.box and element.stack is None
             )
     elif document.recovery:
-        profiles = (document.recovery.first, document.recovery.continuation)
+        name = "section" if role == "panel" else "row"
+        holders = tuple(
+            _rows_holder(expanded_elements(template, page.elements))[0]
+            for page in (document.first, document.page(2))
+        )
         elements = tuple(
-            element
-            for profile in profiles
-            for element in (profile.section if role == "panel" else profile.row)
+            holder.stack.rows[name]
+            for holder in holders
+            if holder.stack is not None and name in holder.stack.rows
         )
     else:
         return ()
