@@ -1,0 +1,129 @@
+/* Rebuild, on an opened backup. */
+
+RebuildPanel {
+    layout: horizontal;
+
+    .contents {
+        width: 1fr;
+        margin: 0 1 0 0;
+    }
+
+    /* Key: only there when the passphrase would be printed */
+    .key {
+        display: none;
+        height: auto;
+        margin: 0 0 1 0;
+
+        .fact,
+        .printed {
+            color: $warning;
+        }
+        .printed,
+        .why,
+        .agreed {
+            width: 100%;
+            padding: 0 2;
+        }
+        .printed {
+            text-style: bold;
+        }
+        .why {
+            margin: 1 0;
+        }
+        .agreed {
+            display: none;
+            margin: 1 0 0 0;
+            color: $success;
+        }
+        .answer {
+            height: 1;
+            margin: 0 2;
+        }
+        .letter {
+            width: 3;
+            content-align: center middle;
+            color: $muted;
+            background: $raised;
+            text-style: bold;
+        }
+        Button,
+        Button:hover,
+        Button:focus {
+            width: 1fr;
+            height: 1;
+            min-width: 0;
+            padding: 0;
+            border: none;
+            color: $foreground;
+            background: $raised-quiet;
+            background-tint: transparent 0%;
+            text-style: none;
+            content-align: left middle;
+            text-align: left;
+        }
+        Button:focus {
+            background: $raised;
+            text-style: bold;
+        }
+        .then {
+            margin: 0 0 1 6;
+            color: $muted;
+        }
+
+        /* It needs an answer, so it is lit in the colour of a warning. */
+        &:focus-within {
+            background: $warning 20%;
+            border-left: wide $warning;
+
+            .slab-title,
+            .letter {
+                color: $ink;
+                background: $warning;
+            }
+        }
+    }
+    &.-bare .key {
+        display: block;
+    }
+    /* "Guide with passphrase" is a little longer than the other names. */
+    &.-bare .prints DocumentItem .name {
+        width: 24;
+    }
+    &.-agreed .key {
+        .print,
+        .then {
+            display: none;
+        }
+        .agreed {
+            display: block;
+        }
+    }
+
+    .files {
+        height: 1fr;
+
+        .count {
+            display: none;
+        }
+        FileTree {
+            height: 1fr;
+        }
+    }
+
+    .prints {
+        width: 42;
+
+        DocumentItem .name {
+            width: 22;
+        }
+    }
+}
+
+OpenDesk.-wide RebuildPanel {
+    .files .count {
+        display: block;
+    }
+    .prints {
+        width: 56;
+    }
+}

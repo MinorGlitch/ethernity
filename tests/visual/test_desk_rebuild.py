@@ -1,0 +1,108 @@
+"""Pictures of Rebuild: what goes in, the passphrase in the guide, the options and the run."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+
+import pytest
+
+from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
+from tests.support.desk_open import sheet
+from tests.support.desk_pictures import (
+    LARGE,
+    SMALLEST,
+    USUAL,
+    Picture,
+    Size,
+    check_picture,
+    photograph,
+)
+from tests.support.desk_rebuild import RebuildDesk, pictured_rebuild
+from tests.support.desk_restore import PICTURED, with_files
+
+Take = Callable[[Size], Awaitable[str]]
+
+WITH_SHEETS = with_files(PICTURED, sheets=(sheet(1), sheet(2), sheet(3)))
+BARE = with_files(PICTURED, by_passphrase=True)
+
+
+async def _asked(size: Size) -> str:
+    async with pictured_rebuild(size, WITH_SHEETS) as desk:
+        await desk.wait_to_see("1 question left", "about 9")
+        return await photograph(desk.desk)
+
+
+async def _bare(size: Size) -> str:
+    async with pictured_rebuild(size, BARE) as desk:
+        await desk.say_newest()
+        await desk.wait_to_see("1 question left", "g print in guide", "about 2")
+        return await photograph(desk.desk)
+
+
+async def _agree(desk: RebuildDesk) -> None:
+    await desk.say_newest()
+    await desk.wait_to_see("g print in guide")
+    await desk.press("g")
+
+
+async def _bare_agreed(size: Size) -> str:
+    async with pictured_rebuild(size, BARE) as desk:
+        await _agree(desk)
+        await desk.wait_to_see("You said it may be printed.", "Review pages  r")
+        return await photograph(desk.desk)
+
+
+def _options(*keys: str) -> Take:
+    async def take(size: Size) -> str:
+        async with pictured_rebuild(size, WITH_SHEETS) as desk:
+            await desk.say_newest()
+            await desk.wait_to_see("Review pages  r")
+            await desk.press("m", *keys)
+            await desk.wait_to_see("More options", "384 bytes")
+            return await photograph(desk.desk)
+
+    return take
+
+
+def _look(title: str, found: OpenBackupSnapshot) -> Take:
+    async def take(size: Size) -> str:
+        async with pictured_rebuild(size, found) as desk:
+            await (_agree(desk) if found is BARE else desk.say_newest())
+            await desk.look(title)
+            return await photograph(desk.desk)
+
+    return take
+
+
+def _done(title: str, create: str, found: OpenBackupSnapshot) -> Take:
+    async def take(size: Size) -> str:
+        async with pictured_rebuild(size, found) as desk:
+            await (_agree(desk) if found is BARE else desk.say_newest())
+            await desk.look(title)
+            await desk.click(create)
+            await desk.desk.until(lambda: bool(desk.run.states), "the run")
+            await desk.end("Your new backup is ready")
+            return await photograph(desk.desk)
+
+    return take
+
+
+PRINT_IT, MAKE_IT = "Print the passphrase in the guide?", "Create this new backup?"
+PICTURES = [
+    *(Picture("rebuild", size, _asked) for size in (USUAL, SMALLEST, LARGE)),
+    *(Picture("bare", size, _bare) for size in (USUAL, SMALLEST, LARGE)),
+    Picture("bare-agreed", USUAL, _bare_agreed),
+    *(Picture("options-rebuild", size, _options("down", "left")) for size in (USUAL, LARGE)),
+    Picture("rebuild-confirm", USUAL, _look(MAKE_IT, WITH_SHEETS)),
+    *(Picture("bare-confirm", size, _look(PRINT_IT, BARE)) for size in (USUAL, SMALLEST, LARGE)),
+    Picture("rebuild-done", USUAL, _done(MAKE_IT, "Create the PDFs", WITH_SHEETS)),
+    *(
+        Picture("bare-done", size, _done(PRINT_IT, "Create 3 PDFs", BARE))
+        for size in (USUAL, SMALLEST, LARGE)
+    ),
+]
+
+
+@pytest.mark.parametrize("picture", PICTURES, ids=str)
+def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
+    check_picture(picture, update=update_tui_snapshots)
