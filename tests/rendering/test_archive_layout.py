@@ -224,7 +224,7 @@ def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mo
     )
     assert expected in text
     assert "Scan every QR code" in text
-    assert "original backup's passphrase or enough of its shards" in text
+    assert "original backup and its passphrase" in text
 
 
 @pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))

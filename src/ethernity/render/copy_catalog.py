@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from ethernity.core.validation import integer_text_or_default
@@ -39,6 +39,8 @@ _SCAN_ALL = "Scan every QR code, in any order. Check that no segment number is m
 _TYPE_INSTEAD = (
     "If a code will not scan, start again and type all the text from the recovery document."
 )
+# A main document and an update are printed without knowing whether shards exist.
+_PASSPHRASE_SOURCE = "The recovery document says how to get it."
 _SIGNING_KEY_PURPOSE = "The signing key signs new shards and updates. It cannot open your files."
 
 
@@ -62,7 +64,7 @@ def build_copy_bundle(
         instructions = (
             _SCAN_ALL,
             _TYPE_INSTEAD,
-            "To restore, you also need the passphrase or enough shard documents.",
+            f"To restore, you also need the passphrase. {_PASSPHRASE_SOURCE}",
         )
         if _origin_kind(context) == "extension":
             instructions = (
@@ -111,14 +113,14 @@ def build_instruction_copy(
             "Scan every QR code, in any order.",
             "Check that no segment number is missing.",
             _TYPE_INSTEAD,
-            "Then enter the passphrase or add enough shard documents.",
+            f"Then enter the passphrase. {_PASSPHRASE_SOURCE}",
         )
         if _origin_kind(context) == "extension":
             lines = (
                 _extension_dependencies(context),
                 _SCAN_ALL,
                 _TYPE_INSTEAD,
-                "Then enter the original backup's passphrase or add enough of its shards.",
+                "Then enter the passphrase of the original backup.",
             )
     elif normalized_doc_type == DOC_TYPE_RECOVERY:
         extension = _origin_kind(context) == "extension"
@@ -225,7 +227,7 @@ def _recovery_access(meta: RecoveryMeta | None, *, extension: bool) -> str:
             return "Keep it safe: the passphrase is printed in it."
         return "Keep it safe: it holds the passphrase, so it can restore the backup by itself."
     if extension:
-        return "To restore, you also need the original backup's passphrase or enough of its shards."
+        return "To restore, you also need the original backup and its passphrase."
     return f"To restore, you also need {_passphrase_or_shards(meta)}. Keep them elsewhere."
 
 
@@ -243,8 +245,8 @@ def _recovery_access_check(context: Mapping[str, object], meta: RecoveryMeta | N
     if _origin_kind(context) != "extension":
         return f"[ ] {_passphrase_or_shards(meta).capitalize()}."
     if _origin_mapping(context).get("update_mode") == "cumulative":
-        return "[ ] The original backup and its passphrase or shards."
-    return "[ ] The original backup, every earlier update, and the passphrase or shards."
+        return "[ ] The original backup and its passphrase."
+    return "[ ] The original backup, its passphrase, and every earlier update."
 
 
 def _backup_strip_notice(context: Mapping[str, object], meta: RecoveryMeta | None = None) -> str:
@@ -253,11 +255,8 @@ def _backup_strip_notice(context: Mapping[str, object], meta: RecoveryMeta | Non
     if _origin_kind(context) != "extension":
         return f"To restore, you also need {_passphrase_or_shards(meta)}"
     if _origin_mapping(context).get("update_mode") == "cumulative":
-        return "To restore, you also need the original backup and its passphrase or shards"
-    return (
-        "To restore, you also need the original backup, its passphrase or shards, "
-        "and any earlier updates"
-    )
+        return "To restore, you also need the original backup and its passphrase"
+    return "To restore, you also need the original backup, its passphrase, and any earlier updates"
 
 
 def _guidance(text: str) -> dict[str, object]:
@@ -270,13 +269,15 @@ def _main_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
     copy: dict[str, object] = {
         "title": "Main Document",
         "subtitle": "Your encrypted files as QR codes",
-        "strip_notice": _backup_strip_notice(context),
-        **_guidance("Keep apart from recovery document and shards"),
+        "strip_notice": _backup_strip_notice(context)
+        if _origin_kind(context) == "extension"
+        else "To restore, you also need the passphrase: see the recovery document",
+        **_guidance("Keep apart from the other backup documents"),
         "directives_label": "How to restore",
         "security_notice_label": "About this sheet",
         "security_notice_body": (
-            "It holds your encrypted files. Nobody can read them without the passphrase "
-            "or enough shard documents."
+            "It holds your encrypted files. Nobody can read them without the passphrase. "
+            f"{_PASSPHRASE_SOURCE}"
         ),
         "continuation_hint": "More QR codes of this document. Scan them all, in any order.",
         "segment_prefix": "Segment",
@@ -316,7 +317,7 @@ def _recovery_document_copy(
         if passphrase_printed
         else _backup_strip_notice(context, meta),
         "subtitle": "Your encrypted files as text",
-        **_guidance("Keep apart from main document and shards"),
+        **_guidance(f"Keep apart from main document{'' if passphrase_printed else ' and shards'}"),
         "warning_title": "Keep this document safe",
         "warning_body": (
             "The passphrase is printed in it. Anyone who has this document can read your files."
@@ -569,16 +570,28 @@ def _signing_key_shard_document_copy(
     }
 
 
+def _lists_shards(context: Mapping[str, object]) -> bool:
+    """Say whether a kit index lists shards. Without a list it speaks of them."""
+
+    rows = context.get("inventory_rows")
+    if not isinstance(rows, Sequence) or not rows:
+        return True
+    return any(
+        "SHARD-" in str(row.get("component_id", "")) for row in rows if isinstance(row, Mapping)
+    )
+
+
 def _kit_index_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
+    shards = _lists_shards(context)
     copy: dict[str, object] = {
         "title": "Recovery Kit Index",
         "subtitle": "What was printed and where it is kept",
         "strip_notice": "This is a list of the printed sheets. It holds none of your files",
-        **_guidance("Keep apart from recovery document and shards"),
+        **_guidance(f"Keep apart from recovery document{' and shards' if shards else ''}"),
         "warning_title": "This list shows where to find everything",
         "warning_body": (
-            "Write down who keeps each document and where. Keep the list apart from the shards and "
-            "the recovery document."
+            "Write down who keeps each document and where. Keep the list apart from "
+            f"{'the shards and ' if shards else ''}the recovery document."
         ),
         "hardware_inventory_label": "Printed documents",
         "handling_log_label": "Handling Log",

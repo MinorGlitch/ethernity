@@ -28,7 +28,7 @@ class TestCopyCatalog(unittest.TestCase):
                 "Check that no segment number is missing.",
                 "If a code will not scan, start again and type all the text from the recovery "
                 "document.",
-                "Then enter the passphrase or add enough shard documents.",
+                "Then enter the passphrase. The recovery document says how to get it.",
             ),
             "recovery": (
                 "Type this text if the QR codes in the main document will not scan.",
@@ -99,7 +99,7 @@ class TestCopyCatalog(unittest.TestCase):
             ({}, printed, "it holds the passphrase, so it can restore the backup by itself"),
             ({}, split, "you also need the passphrase, or 2 of 3 shards"),
             ({}, neither, "you also need the passphrase or enough shards"),
-            (extension, neither, "you also need the original backup's passphrase"),
+            (extension, neither, "you also need the original backup and its passphrase"),
         ):
             with self.subTest(expected=expected):
                 instructions = build_instruction_copy(
@@ -123,12 +123,12 @@ class TestCopyCatalog(unittest.TestCase):
             (
                 update("cumulative"),
                 None,
-                "[ ] The original backup and its passphrase or shards.",
+                "[ ] The original backup and its passphrase.",
             ),
             (
                 update("incremental"),
                 None,
-                "[ ] The original backup, every earlier update, and the passphrase or shards.",
+                "[ ] The original backup, its passphrase, and every earlier update.",
             ),
         ):
             with self.subTest(expected=expected):
@@ -138,6 +138,44 @@ class TestCopyCatalog(unittest.TestCase):
                 self.assertEqual(checklist[-1], expected)
                 # Scanned codes and typed text of one document cannot be combined.
                 self.assertNotIn("main document", " ".join(checklist))
+
+    def test_no_sheet_names_shards_that_do_not_exist(self) -> None:
+        printed = _recovery_meta(passphrase="one two three")
+        update = {"origin": {"kind": "extension", "extension_index": 2}}
+        rebuilt = {"origin": {"kind": "rebuilt_backup"}}
+        for doc_type, context, meta in (
+            # A main document and an update do not know whether the backup has shards.
+            ("main", {}, None),
+            ("main", rebuilt, None),
+            ("main", update, None),
+            ("recovery", update, None),
+            ("recovery", {}, printed),
+            ("recovery", rebuilt, printed),
+            ("kit_index", _inventory(), None),
+            ("kit_index", {**_inventory(), **rebuilt}, None),
+        ):
+            with self.subTest(doc_type=doc_type, context=context):
+                copy = build_copy_bundle(doc_type=doc_type, context=context, recovery_meta=meta)
+                lines = build_instruction_copy(
+                    doc_type=doc_type, context=context, recovery_meta=meta
+                ).lines
+                self.assertNotIn("shard", " ".join(map(str, (*copy.values(), *lines))).lower())
+
+    def test_backup_with_shards_keeps_them_apart(self) -> None:
+        split = build_copy_bundle(
+            doc_type="recovery", context={}, recovery_meta=_recovery_meta(threshold=2, shares=3)
+        )
+        self.assertEqual(split["header_guidance"], "Keep apart from main document and shards")
+        for shards in (("SHARD-01",), ("SHARD-01", "SIGNING-SHARD-01"), ("RB-SHARD-01",)):
+            with self.subTest(shards=shards):
+                index = build_copy_bundle(doc_type="kit_index", context=_inventory(*shards))
+                self.assertEqual(
+                    index["footer_guidance"], "Keep apart from recovery document and shards"
+                )
+                self.assertIn(
+                    "Keep the list apart from the shards and the recovery document.",
+                    str(index["warning_body"]),
+                )
 
     def test_replacement_shards_warn_against_destroying_older_ones(self) -> None:
         for doc_type, tested in (
@@ -160,7 +198,7 @@ class TestCopyCatalog(unittest.TestCase):
         copy = build_copy_bundle(doc_type="main", context={})
         self.assertEqual(copy["title"], "Main Document")
         self.assertEqual(copy["subtitle"], "Your encrypted files as QR codes")
-        self.assertEqual(copy["header_guidance"], "Keep apart from recovery document and shards")
+        self.assertEqual(copy["header_guidance"], "Keep apart from the other backup documents")
         self.assertEqual(copy["segment_prefix"], "Segment")
 
     def test_extension_main_bundle_is_origin_aware(self) -> None:
@@ -279,20 +317,26 @@ class TestCopyCatalog(unittest.TestCase):
             ShardPosition(index=1, total=3, threshold=threshold) for threshold in (1, 2)
         )
         for doc_type, context, shard, meta, expected in (
-            ("main", {}, None, None, "To restore, you also need the passphrase or enough shards"),
+            (
+                "main",
+                {},
+                None,
+                None,
+                "To restore, you also need the passphrase: see the recovery document",
+            ),
             (
                 "main",
                 update("cumulative"),
                 None,
                 None,
-                "To restore, you also need the original backup and its passphrase or shards",
+                "To restore, you also need the original backup and its passphrase",
             ),
             (
                 "main",
                 update("incremental"),
                 None,
                 None,
-                "To restore, you also need the original backup, its passphrase or shards, "
+                "To restore, you also need the original backup, its passphrase, "
                 "and any earlier updates",
             ),
             (
@@ -336,6 +380,11 @@ class TestCopyCatalog(unittest.TestCase):
             build_copy_bundle(doc_type="unknown", context={})
         with self.assertRaisesRegex(ValueError, "unsupported render doc_type"):
             build_instruction_copy(doc_type="unknown", context={})
+
+
+def _inventory(*shards: str) -> dict[str, object]:
+    names = ("QR-DOC-01", "RECOVERY-DOC-01", *shards)
+    return {"inventory_rows": [{"component_id": name} for name in names]}
 
 
 def _recovery_meta(
