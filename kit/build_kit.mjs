@@ -22,6 +22,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gunzipSync, constants as zlibConstants } from "node:zlib";
 
+import { build as esbuild } from "esbuild";
 import { minify as terserMinify } from "terser";
 import { gzipAsync } from "@gfx/zopfli";
 
@@ -30,6 +31,7 @@ import {
   DEFAULT_KIT_COMPRESSION,
   selectedCompressions,
 } from "./lib/build_compression.mjs";
+import { inlineCssVariables, kitTransformPlugin } from "./lib/build_transforms.mjs";
 import { scannerPathForMode, selectedVariants } from "./lib/build_variants.mjs";
 import { buildCompressedLoaderHtml } from "./lib/loader_html.js";
 import { buildAssemblerTemplate } from "./lib/assembler_html.mjs";
@@ -40,6 +42,8 @@ import { SUPPORTED_DOCUMENT_VERSIONS } from "./app/constants.js";
 const BASE91_ALPHABET =
   "!#$%&'()*+,-./0123456789:;=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 const DEFAULT_KIT_PROPERTY_MANGLE = "true";
+// Browsers with the gzip DecompressionStream that the kit requires also run ES2022 classes.
+const KIT_SCRIPT_TARGET = "es2022";
 const SCANNER_ONLY_CSS_RE =
   /\s*\/\* ETHERNITY_SCANNER_CSS_START \*\/[\s\S]*?\/\* ETHERNITY_SCANNER_CSS_END \*\//gu;
 const IDENTIFIER_LIKE_PROPERTY_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
@@ -295,7 +299,7 @@ async function minifyJsBundle(source, outputPath) {
       passes: 3,
       toplevel: true,
     },
-    ecma: 2020,
+    ecma: 2022,
     mangle,
   });
   if (result.error) {
@@ -334,30 +338,26 @@ async function buildBundleVariant(variant, workDir) {
   const tmpBase = resolve(workDir, variant.id);
   const tmpOut = `${tmpBase}.min.js`;
   const scannerPath = scannerPathForMode(variant.scannerMode, scannerLeanPath, scannerJsqrPath);
-  const esbuildArgs = [
-    entryPoint,
-    "--bundle",
-    "--format=iife",
-    "--platform=browser",
-    "--target=es2020",
-    "--minify",
-    "--tree-shaking=true",
-    "--legal-comments=none",
-    '--define:process.env.NODE_ENV="production"',
-    `--alias:${scannerRuntimeImport}=${scannerPath}`,
-    `--outfile=${tmpOut}`,
-  ];
-  const result = spawnSync("npx", ["--no-install", "esbuild", ...esbuildArgs], {
-    stdio: "inherit",
+  await esbuild({
+    entryPoints: [entryPoint],
+    absWorkingDir: kitDir,
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: KIT_SCRIPT_TARGET,
+    minify: true,
+    treeShaking: true,
+    legalComments: "none",
+    define: { "process.env.NODE_ENV": '"production"' },
+    alias: { [scannerRuntimeImport]: scannerPath },
+    plugins: [kitTransformPlugin({ scanner: variant.scannerMode === "jsqr" })],
+    outfile: tmpOut,
   });
-  if (result.status !== 0) {
-    process.exit(result.status ?? 1);
-  }
 
   const terserOut = `${tmpBase}.terser.js`;
   await minifyJsBundle(await readFile(tmpOut, "utf8"), terserOut);
   const minified = await readFile(terserOut, "utf8");
-  const variantHtml = htmlForBundleVariant(html, variant);
+  const variantHtml = inlineCssVariables(htmlForBundleVariant(html, variant));
   const metadata = JSON.stringify({
     capability: "ethernity-unanchored-rescue",
     version: 1,
