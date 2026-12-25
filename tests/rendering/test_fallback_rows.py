@@ -379,6 +379,38 @@ def test_narrow_row_prints_its_lines_at_the_next_size_with_numbers_to_match(
     assert not at_next.words.layout.overflow and not at_next.number.layout.overflow
 
 
+TWO_SIZES = {"sizes": [{"font_size": 24}, {"font_size": 6}]}
+
+
+@pytest.mark.parametrize("width", (17, 19, 21.5))
+def test_row_with_less_room_than_one_letter_prints_its_lines_at_the_next_size(
+    tmp_path, monkeypatch, width
+):
+    """At 24 pt the number leaves the words a fraction of a millimetre; at 6 pt a group fits."""
+    template = plain((10, 40, width, 200), lines=TWO_SIZES)
+
+    made = lay_out(tmp_path, monkeypatch, template, b"x" * 200)
+
+    lines = lines_of(made.page())
+    assert len(lines) > 3
+    assert {line.words.fit.style.size_pt for line in lines} == {6}
+    assert all(not line.words.layout.overflow for line in lines)
+
+
+@pytest.mark.parametrize("width", (0.5, 6, 6.5, 10))
+def test_row_too_narrow_at_every_size_is_refused_by_name_at_the_last(tmp_path, monkeypatch, width):
+    template = plain((10, 40, width, 200), lines=TWO_SIZES)
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"design 'archive', document 'recovery', paper A4 \(210 x 297 mm\): p1-lines:"
+            rf" a row {width:.1f} mm wide has no room for one group of a fallback line at 6 pt"
+        ),
+    ):
+        lay_out(tmp_path, monkeypatch, template, b"x" * 200)
+
+
 def test_lines_without_a_number_style_start_their_rows_with_the_words(tmp_path, monkeypatch):
     template = plain(BOX, lines={"number_style": None, "padding": [1, 0, 1, 4]})
 

@@ -16,7 +16,7 @@ from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.render.direct_pdf import flow
 from ethernity.render.direct_pdf.artwork import Artwork, RowsPlace, bound_text, text_style
 from ethernity.render.direct_pdf.surface import TextStyle
-from ethernity.render.direct_pdf.text_measure import NoGroupFits, measured_grouped_line_length
+from ethernity.render.direct_pdf.text_measure import measured_grouped_line_length
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.template import FallbackLines, LayoutElement, LineSize
 
@@ -127,7 +127,9 @@ class LineRows:
         holds no group is refused.
         """
         style = self._words_style
-        # A mistake of the design in a row is its own error: only too little room is caught.
+        # A mistake of the design in a row is its own error, so the row is made before the
+        # room is asked for. Everything raised after that says the row is too narrow: no room
+        # for a cell, or words with less room than one letter.
         row = self.line("measure", ZBASE32_ALPHABET[0], self.widest_number)
         assert isinstance(row, flow.Stack)
         rect = PdfRect(0.0, 0.0, self.cell_width_mm, self.row_height_mm)
@@ -143,7 +145,7 @@ class LineRows:
                 max_width_mm=width,
                 safety_mm=self.layout.safety,
             )
-        except (flow.NoRoom, NoGroupFits) as exc:
+        except ValueError as exc:
             raise NoRoomForLine(
                 f"a row {self.cell_width_mm:.1f} mm wide has no room for one group of a"
                 f" fallback line at {style.size_pt:g} pt"
