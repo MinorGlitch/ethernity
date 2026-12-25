@@ -242,6 +242,15 @@ def test_impossible_grid_is_refused_when_the_design_loads(tmp_path, element, mes
         load_elements(tmp_path, element)
 
 
+def test_code_in_a_slot_that_is_not_shown_is_refused(tmp_path):
+    """A code without a place would be counted in the document and be on no page."""
+    hidden = {"key": "code", "kind": "image", "box": [15, 20, 40, 40], "qr_slot": 0}
+    hidden["visible"] = "shard_index"
+
+    with pytest.raises(ValueError, match="the document has 3 QR codes and its pages show 2"):
+        planned(tmp_path, hidden, body(grid()), codes=3)
+
+
 def test_stack_with_a_grid_and_children_is_refused_when_the_design_loads(tmp_path):
     both = grid()
     both["stack"]["children"] = [note()]

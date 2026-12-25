@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from itertools import combinations
 
 from ethernity.render.checks import build_rendered_document_summary
@@ -61,6 +62,7 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
         pages, fallback = sheet_document(painter, inputs, context, payloads[0], where=where)
     else:
         pages = inventory_document(painter, inputs, context)
+    _require_every_code(pages, len(payloads), where)
     page_plans = tuple(
         build_page_plan(
             page_number=number,
@@ -84,6 +86,17 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
         fallback_summary=fallback,
     )
     return DirectPdfDocumentPlan(page_plans, summary, fallback)
+
+
+def _require_every_code(pages: Sequence[Sequence[PaintPlan]], given: int, where: str) -> None:
+    """Refuse pages that do not show each QR code of the document once.
+
+    A design can leave a code without a place, with a slot that is not shown or a sheet
+    without one. The document would say that it holds a code that no page has.
+    """
+    shown = sum(isinstance(plan, ImageBoxPlan) for page in pages for plan in page)
+    if shown != given:
+        raise ValueError(f"{where}: the document has {given} QR codes and its pages show {shown}")
 
 
 def _validate_inputs(kind: str, inputs: RenderInputs) -> None:

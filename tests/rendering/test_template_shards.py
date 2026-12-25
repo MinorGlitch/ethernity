@@ -221,6 +221,10 @@ def _too_narrow(sheet):
     sheet["box"] = (0, 53, 38, 215)
 
 
+def _without_a_code(sheet):
+    sheet["stack"]["children"] = sheet["stack"]["children"][1:]
+
+
 # What is said of a sheet with the columns of its smallest size too narrow for four letters.
 _NO_GROUP = "has no room for one group of a fallback line"
 
@@ -232,6 +236,7 @@ _NO_GROUP = "has no room for one group of a fallback line"
         (_too_narrow, f"p1-lines: a row 3.0 mm wide {_NO_GROUP} at 6.5 pt"),
         (_without_rows, "p1: this page has no stack that takes rows"),
         (_rows_of_its_own, "p1-lines: a sheet prints its text in a stack with lines"),
+        (_without_a_code, "paper A4 .*: the document has 1 QR codes and its pages show 0"),
     ),
 )
 def test_sheet_without_room_for_its_fallback_text_is_refused(tmp_path, monkeypatch, change, error):
