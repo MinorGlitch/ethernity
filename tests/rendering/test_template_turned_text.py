@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import replace
 from functools import partial
 
@@ -86,7 +87,7 @@ def test_turned_text_writes_its_own_matrix_color_and_font(tmp_path):
         b"q 1.0000 0.0000 0.2000 rg "
         b"BT 0.866025 -0.500000 0.500000 0.866025 10.0000 100.0000 Tm (" in content
     )
-    assert content.rstrip().endswith(b" Tj ET Q")
+    assert content.rstrip().endswith(b" Tj ET Q\nEMC")
 
 
 def test_paint_after_turned_text_is_the_same_as_without_it(tmp_path):
@@ -100,7 +101,8 @@ def test_paint_after_turned_text_is_the_same_as_without_it(tmp_path):
         surface.draw_text(20, 30, "after", style)
         surface.draw_rect(PdfRect(5, 25, 9, 9), fill=PdfColor(1, 1, 1))
         surface.output(tmp_path / "paint.pdf")
-        return PdfReader(tmp_path / "paint.pdf").pages[0].get_contents().get_data()
+        paint = PdfReader(tmp_path / "paint.pdf").pages[0].get_contents().get_data()
+        return re.sub(rb"/P <</MCID \d+>> BDC\n|EMC\n?", b"", paint)
 
     drawn, plain = content(True), content(False)
     first = drawn.index(b"q 0.0039 0.0078")
