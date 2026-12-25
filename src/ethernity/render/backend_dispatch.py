@@ -12,6 +12,7 @@ from ethernity.render.direct_pdf import document
 from ethernity.render.direct_pdf.artwork import Artwork
 from ethernity.render.direct_pdf.artwork_codes import QrPages, page_name, qr_pages
 from ethernity.render.direct_pdf.engine import plan_document
+from ethernity.render.direct_pdf.page_elements import PageElement, PageElements, page_elements
 from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.doc_types import DOC_TYPE_KIT, DOC_TYPE_MAIN
@@ -73,4 +74,60 @@ def plan_qr_pages(
     return qr_pages(painter, template.document(kind), values or {}, where=where)
 
 
-__all__ = ["plan_qr_pages", "plan_document_summary", "render_frames_to_pdf"]
+def plan_page_elements(
+    design_name: str | Path,
+    paper: PaperSize,
+    doc_type: str,
+    values: Mapping[str, str | int] | None = None,
+    *,
+    page_number: int = 1,
+    page_count: int | None = None,
+    codes: int | None = None,
+) -> PageElements:
+    """Return where a design puts the elements of one page: its texts, panels, rules and codes.
+
+    Nothing is rendered and no document is needed. The page is laid out by the engine that
+    prints it, so a stack, a group or a grid has its elements where they are printed. A page
+    counts as one of the last pages of its document, which show no codes, only when
+    ``page_count`` says so.
+
+    ``values`` are the words of the document that are known, by their names in the design.
+    A word that is not given prints as a dash, an element that is shown only with that word
+    is left out, and a text that prints it has no ``text``. A place can depend on the words:
+    text that takes more lines when it is printed moves what stands below it in a stack.
+
+    ``codes`` is how many QR codes the whole backup or kit has. While it is None each of its
+    pages shows all the codes it holds. A sheet shows its one code. The rows of a document,
+    which are its fallback text and the lines of its table, are not on the page, and a
+    stack that only holds rows is left out with its panel.
+
+    A design that does not print the document on the paper is refused as it is when the
+    document is rendered, and every refusal is a ValueError.
+    """
+    kind = doc_type.strip().lower()
+    definition = load_design_definition(design_name)
+    if not definition.supports_doc_type(kind):
+        raise ValueError(f"design {definition.name!r} does not support {kind!r}")
+    definition.require_page_size(kind, paper)
+    template = load_page_template(design_name, paper)
+    surface = document.build_surface(paper.width_mm, paper.height_mm)
+    painter = Artwork(surface, template, PdfRect(0.0, 0.0, paper.width_mm, paper.height_mm))
+    return page_elements(
+        painter,
+        kind,
+        values or {},
+        page_number=page_number,
+        page_count=page_count,
+        codes=codes,
+        where=page_name(definition.name, kind, paper),
+    )
+
+
+__all__ = [
+    "PageElement",
+    "PageElements",
+    "plan_page_elements",
+    "plan_qr_pages",
+    "plan_document_summary",
+    "render_frames_to_pdf",
+]

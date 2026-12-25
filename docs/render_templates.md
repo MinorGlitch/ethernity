@@ -404,6 +404,18 @@ rendering: the codes each page holds, the pages of a document with a given numbe
 and the square of each code on a page. The renderer cuts the pages with the same function,
 so a count taken from it is the count that is printed.
 
+`plan_page_elements(design, paper, doc_type, values, page_number=, page_count=, codes=)`,
+beside it, gives the elements of one page of any document where the design puts them: each
+text with the names of its words, what it says and its colour, each panel and rule with its
+colours, and each code with its square. It is for a picture of a page before the document
+exists, and nothing outside the renderer needs to read a template for one. The page is laid
+out by the engine that prints it. Three things it cannot know are settled as follows. A word
+that is not in `values` prints as a dash, an element that is shown only with that word is
+left out, and a text that prints it says nothing. The rows of a document are not there, and
+the stack that takes them is as high as it is when they fill it: the code of a sheet stands
+where it does above the longest text, and some designs print it lower or larger above a
+shorter one. Lines and the background of a grid are not listed.
+
 ### Fallback lines
 
 A stack with `lines` in place of `children` prints the fallback text of a recovery document

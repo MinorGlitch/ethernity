@@ -94,6 +94,16 @@ class _PlacedElement:
 
 
 @dataclass(frozen=True)
+class PlacedPart:
+    """An element of a page and the place it is printed at; a code has its number."""
+
+    key: str
+    element: LayoutElement
+    rect: PdfRect
+    code: int | None = None
+
+
+@dataclass(frozen=True)
 class _Filling:
     """What the elements of a stack show, and how its lengths become printed millimetres."""
 
@@ -224,6 +234,8 @@ class Artwork:
     surface: PdfSurface
     definition: Template
     page: PdfRect
+    # Each element that is planned is put here when a page is laid out only to be looked at.
+    record: list[PlacedPart] | None = None
 
     @property
     def scale(self) -> tuple[float, float]:
@@ -281,6 +293,44 @@ class Artwork:
             preceding[element.key] = getattr(plan.layout, "used_rect", rect)
             plans.append(plan)
         return plans, preceding
+
+    def placed_parts(
+        self,
+        artwork: PageArtwork,
+        values: Mapping[str, str | int],
+        *,
+        prefix: str,
+        codes: int = 0,
+    ) -> tuple[PlacedPart, ...]:
+        """Lay out a page as it is printed and return its elements in the order of painting.
+
+        The page shows ``codes`` codes. Its document gives it no rows: the stack that takes
+        them is as high as it is when they fill it. The background of a stack is there as
+        the stack; the lines and the background of a grid are left out.
+        """
+        record: list[PlacedPart] = []
+        items = tuple(_stand_in(index) for index in range(codes))
+        rows = self._full_rows(artwork, values, prefix, items)
+        replace(self, record=record).place(artwork, values, prefix=prefix, items=items, rows=rows)
+        return tuple(record)
+
+    def _full_rows(
+        self,
+        artwork: PageArtwork,
+        values: Mapping[str, str | int],
+        prefix: str,
+        items: Sequence[document_inputs.QrPayloadItem],
+    ) -> tuple[flow.Node, ...]:
+        """Return one empty row that takes all the room a page has for rows, if it takes any."""
+        elements = expanded_elements(self.definition, artwork.elements)
+        if not any(
+            element.stack is not None and element.stack.holds_rows and self._shows(element, values)
+            for element in elements
+        ):
+            return ()
+        place = self.rows_place(artwork, values, prefix=prefix, items=items)
+        sizing = flow.Sizing(height=place.room.height_mm)
+        return (_Drawn(f"{place.key}-room", sizing, lambda _rect: []),)
 
     def _placed_rect(self, element: LayoutElement, preceding: Mapping[str, PdfRect]) -> PdfRect:
         """Convert template coordinates to the page and keep clear of the element above."""
@@ -637,7 +687,7 @@ class Artwork:
         )
 
         def panel(rect: PdfRect) -> PaintPlan:
-            return self._plan_panel(_PlacedElement(key, element, rect, filling.values, None))
+            return self._plan_element(_PlacedElement(key, element, rect, filling.values, None))
 
         # The least height of a stack is one of its own lengths, like its gap and padding.
         sizing = replace(
@@ -717,8 +767,15 @@ class Artwork:
             "ellipse": self._plan_ellipse,
             "panel": self._plan_panel,
             "path": self._plan_path,
+            # A stack is planned as the panel behind its children.
+            "stack": self._plan_panel,
         }
-        return planners[placed.element.kind](placed)
+        plan = planners[placed.element.kind](placed)
+        if self.record is not None:
+            is_code = placed.element.kind == "image" and placed.item is not None
+            code = placed.item.payload_index if placed.item is not None and is_code else None
+            self.record.append(PlacedPart(placed.key, placed.element, plan.layout.rect, code))
+        return plan
 
     def _plan_text(self, placed: _PlacedElement) -> PaintPlan:
         element, rect = placed.element, placed.rect
@@ -961,7 +1018,7 @@ def _text_metadata(
     return RenderTextMetadata(
         element.metadata,
         str(values.get("print_mode")) if is_passphrase else None,
-        continuation_index=int(values.get("continuation_index", 0)),
+        continuation_index=int(values.get("continuation_index") or 0),
         value_prefix=bound_text(key, element.value_prefix, values),
     )
 
