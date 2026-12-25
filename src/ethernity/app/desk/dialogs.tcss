@@ -1,0 +1,349 @@
+/* Dialogs, and the message for a window that is too small. */
+
+/* The desk stays visible below a dialog, but far darker. */
+ModalScreen {
+    background: $background 72%;
+}
+
+TooSmall {
+    align: center middle;
+    background: $background;
+
+    Label {
+        width: 100%;
+        text-align: center;
+    }
+    .what-to-do {
+        text-style: bold;
+    }
+    .sizes {
+        color: $muted;
+    }
+    .note {
+        color: $dim;
+    }
+    .while-busy {
+        display: none;
+    }
+
+    /* A dialog that opened meanwhile lies over the message, and shows the desk below instead. */
+    &.-covered {
+        background: transparent;
+
+        Label {
+            display: none;
+        }
+    }
+}
+
+App.-busy TooSmall {
+    .while-idle {
+        display: none;
+    }
+    .while-busy {
+        display: block;
+    }
+}
+
+/* A dialog in the middle, with its keys in the last line */
+DeskDialog {
+    align: center middle;
+
+    .box {
+        width: 84;
+        max-width: 100%;
+        height: auto;
+        max-height: 100%;
+        padding: 1 3;
+        background: $slab-lit;
+        border-left: outer $accent;
+    }
+    .ask {
+        text-style: bold;
+    }
+    Footer {
+        dock: none;
+        width: 100%;
+        margin-top: 2;
+        padding: 0;
+        background: transparent;
+
+        FooterKey,
+        FooterLabel,
+        .footer-key--key,
+        .footer-key--description {
+            background: transparent;
+        }
+        FooterLabel,
+        .footer-key--description {
+            color: $muted;
+        }
+    }
+    Input {
+        height: 1;
+        padding: 0 1;
+        background: $raised;
+        border: none;
+
+        &:focus {
+            background-tint: transparent 0%;
+        }
+        & > .input--placeholder,
+        & > .input--suggestion {
+            color: $dim;
+        }
+    }
+}
+
+/* A question with two answers */
+Confirm {
+    /* The question and the answers stay in place while the rest scrolls. */
+    .ask {
+        dock: top;
+    }
+    .reason {
+        color: $muted;
+    }
+    .decision {
+        dock: bottom;
+        height: auto;
+    }
+    .answers {
+        height: 3;
+        margin-top: 2;
+    }
+}
+
+AnswerButton,
+AnswerButton:hover,
+AnswerButton:focus,
+AnswerButton.-active {
+    width: 1fr;
+    height: 3;
+    color: $muted;
+    background: $raised;
+    background-tint: transparent 0%;
+    border: none;
+    text-style: bold;
+}
+AnswerButton {
+    &:first-child {
+        margin-right: 2;
+    }
+    &:hover {
+        color: $foreground;
+    }
+    &:focus {
+        color: $ink;
+        background: $accent;
+    }
+    &.-active {
+        tint: $background 20%;
+    }
+}
+
+QuitDialog {
+    .losses {
+        height: auto;
+    }
+    .loss {
+        height: auto;
+        margin-top: 1;
+        padding: 0 1 0 1;
+        background: $raised;
+        border-left: wide $warning;
+    }
+    .name {
+        width: 17;
+        text-style: bold;
+    }
+    .words {
+        width: 1fr;
+        color: $warning;
+    }
+
+    /* It is also there in a window that is too small, and then saves room. */
+    &.-low {
+        .question {
+            padding: 0 3;
+        }
+        .loss {
+            margin-top: 0;
+        }
+        .answers {
+            height: 1;
+            margin-top: 0;
+        }
+        AnswerButton {
+            height: 1;
+        }
+        .reason,
+        Footer {
+            display: none;
+        }
+    }
+    &.-narrow {
+        .question {
+            padding: 0;
+            border-left: none;
+        }
+        .loss {
+            layout: vertical;
+            padding: 0;
+        }
+        .words {
+            width: 100%;
+        }
+        AnswerButton {
+            min-width: 0;
+        }
+    }
+}
+
+/* The choices that few people need */
+OptionsDialog {
+    .head {
+        height: 1;
+        margin-bottom: 1;
+    }
+    .ask {
+        width: auto;
+    }
+    .note {
+        width: 1fr;
+        color: $muted;
+        text-align: right;
+    }
+    DetailedValueList {
+        max-height: 22;
+    }
+}
+
+/* A passphrase. The fields begin one cell before the words around them. */
+PassphraseDialog {
+    .box {
+        padding: 1 2;
+    }
+    .ask,
+    .reason {
+        width: 100%;
+        margin: 0 1 1 1;
+    }
+    .reason {
+        color: $muted;
+    }
+    RefusalLine {
+        width: 100%;
+        height: 1;
+        margin: 1 1 0 1;
+        color: $warning;
+    }
+    Footer {
+        margin: 1 1 0 1;
+    }
+    PassphraseInput {
+        height: 3;
+        margin-top: 1;
+        padding: 1 2;
+    }
+}
+
+/* The text of an error */
+ErrorDetail {
+    VerticalScroll {
+        height: auto;
+        max-height: 22;
+        margin-top: 1;
+    }
+    VerticalScroll > Label {
+        width: 100%;
+        color: $muted;
+    }
+}
+
+/* The files and folders to choose from */
+Picker {
+    /* The lit row begins one cell before the words around it. */
+    .box {
+        padding: 1 2;
+    }
+    .head,
+    ContentSwitcher,
+    RefusalLines,
+    .save-as,
+    .keys {
+        height: auto;
+        margin: 0 1 1 1;
+    }
+    .ask {
+        width: 1fr;
+    }
+    MarkCount {
+        width: auto;
+        color: $muted;
+    }
+    FolderLine {
+        width: 100%;
+        height: 1;
+        color: $dim;
+    }
+    FileTree {
+        height: auto;
+        min-height: 3;
+        /* In lines: the box doesn't count with a part of the window when it measures the list. */
+        max-height: 17;
+        margin-bottom: 1;
+    }
+    RefusalLines {
+        margin: 0 1;
+
+        Label {
+            width: 100%;
+        }
+        Label:last-child {
+            margin-bottom: 1;
+        }
+        .refused {
+            color: $error;
+            text-style: bold;
+        }
+        .advice {
+            color: $muted;
+        }
+    }
+    .save-as {
+        Label {
+            width: 10;
+            color: $muted;
+        }
+        Input {
+            width: 1fr;
+        }
+    }
+    .keys {
+        margin: 0;
+    }
+    /* A button has one free cell on each side of its words. */
+    KeyButton,
+    KeyButton:hover,
+    KeyButton.-active {
+        width: auto;
+        min-width: 0;
+        height: 1;
+        margin-right: 1;
+        padding: 0;
+        color: $muted;
+        background: transparent;
+        border: none;
+        text-style: none;
+    }
+    KeyButton:hover {
+        color: $foreground;
+    }
+    Footer {
+        margin: 1 1 0 1;
+    }
+    &.-tall FileTree {
+        max-height: 28;
+    }
+}

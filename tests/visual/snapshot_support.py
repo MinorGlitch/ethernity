@@ -4,56 +4,35 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import inspect
 import os
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from unittest.mock import patch
 
-from textual.app import App
-from textual.pilot import Pilot
-
-from tests.support.app import run_app_test
-
-RunBeforeCapture = Callable[[App[object], Pilot[object]], Awaitable[None] | None]
+from ethernity.app.desk.app import DeskApp
+from tests.support.desk import Desk, open_desk
 
 
-def capture_svg(
-    app_factory: Callable[[], App[object]],
+def capture_desk_svg(
+    make_app: Callable[[], DeskApp],
     *,
-    terminal_size: tuple[int, int],
     title: str,
-    run_before: RunBeforeCapture | None = None,
+    size: tuple[int, int] = (120, 36),
+    run_before: Callable[[Desk], Awaitable[None]] | None = None,
 ) -> str:
-    """Run an app headlessly at a fixed size and return a settled SVG render."""
+    """Open the desk, let ``run_before`` do what the user does, and return the picture as SVG."""
 
-    with patch.dict(
-        os.environ,
-        {"COLORTERM": "truecolor", "TERM": "xterm-256color"},
-        clear=False,
-    ):
+    with patch.dict(os.environ, {"COLORTERM": "truecolor", "TERM": "xterm-256color"}):
         os.environ.pop("NO_COLOR", None)
-        app = app_factory()
+        app = make_app()
 
     async def capture() -> str:
         app.animation_level = "none"
-        async with run_app_test(
-            app,
-            size=terminal_size,
-            tooltips=False,
-            notifications=False,
-        ) as pilot:
-            await pilot.pause()
-            app.screen.refresh(layout=True)
-            await pilot.pause()
+        async with open_desk(app, size=size) as opened:
             if run_before is not None:
-                result = run_before(app, pilot)
-                if inspect.isawaitable(result):
-                    await result
-                await pilot.pause()
-                app.screen.refresh(layout=True)
-                await pilot.pause()
+                await run_before(opened)
+            await opened.settle()
             return app.export_screenshot(title=title, simplify=True)
 
     return _normalize_svg(asyncio.run(capture()))

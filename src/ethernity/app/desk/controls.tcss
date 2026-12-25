@@ -1,0 +1,388 @@
+/* Buttons, lists and choosers. */
+
+/* Files and folders */
+FileTree {
+    background: transparent;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+
+    &:focus {
+        background-tint: transparent 0%;
+    }
+    & > .tree--cursor {
+        color: $foreground;
+        background: $raised-quiet;
+        text-style: bold;
+    }
+    &:focus > .tree--cursor {
+        color: $foreground;
+        background: $raised;
+        text-style: bold;
+    }
+    & > .tree--highlight-line {
+        background: $raised-quiet;
+    }
+    & > .file-tree--marked {
+        color: $success;
+        text-style: bold;
+    }
+    & > .file-tree--unmarked {
+        color: $dim;
+    }
+    & > .file-tree--quiet {
+        color: $muted;
+    }
+    & > .file-tree--folder {
+        color: $accent;
+    }
+    & > .file-tree--off {
+        color: $dim;
+        text-style: not bold;
+    }
+    & > .file-tree--size {
+        text-style: not bold;
+    }
+    & > .file-tree--reason {
+        color: $dim;
+        text-style: italic;
+    }
+    & > .file-tree--refused {
+        color: $error;
+        text-style: bold;
+    }
+    & > .file-tree--gone {
+        color: $error;
+        text-style: strike;
+    }
+    & > .file-tree--bar {
+        color: $accent;
+    }
+    & > .file-tree--rest {
+        color: $line;
+    }
+
+    /* Where one row is chosen, that row is lit in one colour. */
+    &.-choosing:focus > .tree--cursor {
+        color: $ink;
+        background: $accent;
+    }
+    & > .file-tree--lit,
+    & > .file-tree--lit-reason {
+        color: $ink;
+        text-style: not bold;
+    }
+}
+
+/* Lists. A list only shows which row is lit while it has the focus, or where a rule here says so. */
+ValueList,
+DocumentList {
+    height: auto;
+    background: transparent;
+
+    & > ListItem {
+        layout: horizontal;
+        height: 1;
+        background: transparent;
+    }
+    & > ListItem.-hovered,
+    & > ListItem.-highlight {
+        color: $foreground;
+        background: transparent;
+        text-style: none;
+    }
+    &:focus {
+        background-tint: transparent 0%;
+    }
+    &:focus > ListItem.-highlight {
+        color: $foreground;
+        background: transparent;
+        text-style: none;
+    }
+}
+
+/* Values */
+ValueList {
+    & > .heading {
+        color: $accent;
+        text-style: bold;
+        opacity: 100%;
+        text-opacity: 100%;
+    }
+    & > ValueRow {
+        .name {
+            width: 12;
+            color: $muted;
+        }
+        .dot,
+        .hint {
+            display: none;
+        }
+        .less,
+        .more {
+            width: 3;
+            color: $muted;
+        }
+        .less.-off,
+        .more.-off {
+            color: $line;
+        }
+        .value {
+            width: auto;
+            min-width: 13;
+            text-align: center;
+            text-style: bold;
+        }
+        &.-number .value {
+            min-width: 4;
+        }
+        &.-pick {
+            .less,
+            .more {
+                visibility: hidden;
+            }
+        }
+        &.-hovered .name {
+            color: $foreground;
+        }
+    }
+
+    &:focus > ValueRow.-highlight {
+        .name {
+            color: $foreground;
+        }
+        .less,
+        .value,
+        .more {
+            color: $ink;
+            background: $accent;
+            text-style: bold;
+        }
+        .less.-off,
+        .more.-off {
+            color: $ink 40%;
+        }
+    }
+}
+
+/* Values in Options and Settings, where there is room to explain */
+DetailedValueList > ValueRow {
+    margin: 0 0 1 0;
+
+    .name {
+        width: 24;
+    }
+    .dot {
+        display: block;
+        visibility: hidden;
+        width: 2;
+        color: $warning;
+    }
+    .value,
+    &.-number .value {
+        min-width: 13;
+    }
+    &.-changed {
+        .dot {
+            visibility: visible;
+        }
+        .value {
+            color: $warning;
+        }
+    }
+    .hint {
+        display: block;
+        width: 1fr;
+        padding: 0 0 0 2;
+        color: $dim;
+    }
+}
+DetailedValueList:focus > ValueRow.-highlight .name {
+    text-style: bold;
+}
+
+/* Documents. The lit one is the one on the page beside it, so it shows without the focus too. */
+DocumentList > DocumentItem {
+    padding: 0 1 0 2;
+
+    .dot {
+        width: 2;
+        color: $muted;
+    }
+    .name {
+        width: 20;
+        height: 1;
+        color: $muted;
+    }
+    .chip {
+        margin: 0 0 0 1;
+        padding: 0 1;
+        color: $ink;
+        background: $warning;
+        text-style: bold;
+    }
+    .count {
+        width: 5;
+        color: $muted;
+        text-align: right;
+    }
+    ProgressBar {
+        width: 1fr;
+    }
+    Bar {
+        width: 1fr;
+
+        & > .bar--bar,
+        & > .bar--complete {
+            color: $muted;
+            background: $line;
+        }
+    }
+    &.doc-backup {
+        .dot {
+            color: $doc-backup;
+        }
+        Bar > .bar--bar,
+        Bar > .bar--complete {
+            color: $doc-backup;
+        }
+    }
+    &.doc-guide {
+        .dot {
+            color: $doc-guide;
+        }
+        Bar > .bar--bar,
+        Bar > .bar--complete {
+            color: $doc-guide;
+        }
+    }
+    &.doc-inventory {
+        .dot {
+            color: $doc-inventory;
+        }
+        Bar > .bar--bar,
+        Bar > .bar--complete {
+            color: $doc-inventory;
+        }
+    }
+    &.doc-sheet {
+        .dot {
+            color: $doc-sheet;
+        }
+        Bar > .bar--bar,
+        Bar > .bar--complete {
+            color: $doc-sheet;
+        }
+    }
+    &.doc-signing-sheet, &.doc-kit {
+        .dot {
+            color: $doc-key;
+        }
+        Bar > .bar--bar,
+        Bar > .bar--complete {
+            color: $doc-key;
+        }
+    }
+    &.-hovered .name {
+        color: $foreground;
+    }
+}
+DocumentList > DocumentItem.-highlight,
+DocumentList:focus > DocumentItem.-highlight {
+    background: $raised;
+
+    .name {
+        color: $foreground;
+        text-style: bold;
+    }
+    .count {
+        color: $foreground;
+    }
+}
+
+/* The tasks in the header, on one line */
+DocTabs {
+    height: 1;
+
+    #tabs-scroll,
+    #tabs-list-bar,
+    #tabs-list {
+        height: 1;
+        min-height: 1;
+    }
+    Underline {
+        display: none;
+    }
+    Tab {
+        height: 1;
+        padding: 0 1;
+        color: $muted;
+    }
+    Tab:hover {
+        color: $foreground;
+    }
+    Tab:disabled {
+        color: $dim 60%;
+        opacity: 100%;
+    }
+    Tab.-active {
+        color: $foreground;
+        background: $raised;
+        text-style: bold;
+    }
+}
+
+/* The loud button */
+LoudButton,
+LoudButton:hover,
+LoudButton:focus,
+LoudButton.-active {
+    width: 24;
+    height: 3;
+    color: $ink;
+    background: $accent;
+    background-tint: transparent 0%;
+    border: none;
+    text-style: bold;
+}
+LoudButton {
+    &:hover {
+        background: $accent 85%;
+    }
+    &.-active {
+        tint: $background 20%;
+    }
+    &.-done {
+        background: $success;
+    }
+    &.-asks {
+        background: $warning;
+    }
+    &.-risky {
+        background: $error;
+    }
+    &:disabled {
+        color: $dim;
+        background: $line;
+        opacity: 100%;
+        text-opacity: 100%;
+    }
+}
+
+/* Progress */
+PageProgress {
+    width: 1fr;
+
+    Bar {
+        width: 1fr;
+
+        & > .bar--bar,
+        & > .bar--indeterminate {
+            color: $accent;
+            background: $raised;
+        }
+        & > .bar--complete {
+            color: $success;
+            background: $raised;
+        }
+    }
+}

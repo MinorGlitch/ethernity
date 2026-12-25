@@ -1,0 +1,116 @@
+/* What every screen of the desk shares. Colours come from look.py. */
+
+Screen {
+    background: $background;
+    color: $foreground;
+}
+
+/* The top of a screen: the name of the app and of the task, and below that the folder. */
+.masthead {
+    height: 1;
+    padding: 0 0 0 1;
+
+    Label {
+        width: auto;
+    }
+    .mark {
+        padding: 0 1 0 0;
+        color: $accent;
+        text-style: bold;
+    }
+    .product {
+        text-style: bold;
+    }
+    .step {
+        padding: 0 2;
+        color: $dim;
+    }
+}
+.where {
+    height: 1;
+    margin: 0 1 1 1;
+    padding: 0 0 0 2;
+    color: $dim;
+}
+
+/* A slab: one of the panels of a desk. It is lit while the focus is inside. */
+.slab {
+    height: 1fr;
+    padding: 1 2 1 1;
+    background: $surface;
+    border-left: wide $surface;
+
+    .slab-head {
+        height: 1;
+        margin-bottom: 1;
+    }
+    .slab-title {
+        width: auto;
+        padding: 0 1;
+        color: $muted;
+        text-style: bold;
+    }
+    .slab-fact {
+        width: 1fr;
+        color: $muted;
+        text-align: right;
+    }
+
+    &:focus-within {
+        background: $slab-lit;
+        border-left: wide $accent;
+
+        .slab-title {
+            color: $ink;
+            background: $accent;
+        }
+    }
+}
+
+/* Scroll bars. Their colours are in the theme. */
+* {
+    scrollbar-size-vertical: 1;
+}
+
+Footer {
+    scrollbar-size: 0 0;
+    padding: 0 1;
+
+    FooterKey {
+        margin-right: 2;
+
+        .footer-key--key {
+            padding: 0 1 0 0;
+        }
+    }
+    KeyGroup FooterKey {
+        margin-right: 0;
+
+        .footer-key--key {
+            padding: 0;
+        }
+    }
+    KeyGroup.-compact {
+        margin-right: 1;
+        padding: 0;
+    }
+    FooterLabel {
+        margin-right: 3;
+    }
+}
+
+/* Under a dialog its own line of keys says all that works. Textual can't keep the line below it: it
+   makes that anew for the keys of the dialog, or leaves it empty. So nothing of it is painted. */
+.-covered Footer * {
+    text-opacity: 0%;
+}
+
+/* Notices */
+Toast {
+    padding: 1 2;
+    background: $raised;
+
+    &.-information {
+        border-left: outer $accent;
+    }
+}
