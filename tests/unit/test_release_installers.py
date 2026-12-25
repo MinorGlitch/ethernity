@@ -98,9 +98,9 @@ def test_pypi_uses_verified_release_bytes_without_rebuilding(tmp_path, monkeypat
     monkeypatch.setattr(python_package, "run", lambda *args: commands.append(args))
     python_package.prepare("MinorGlitch/ethernity", "v1.2.0", tmp_path)
     assert (
-        tmp_path / "ethernity_paper-1.2.0.tar.gz"
+        tmp_path / "ethernity_backup-1.2.0.tar.gz"
     ).read_bytes() == b"ethernity-source-v1.2.0.tar.gz"
-    assert (tmp_path / "ethernity_paper-1.2.0-py3-none-any.whl").exists()
+    assert (tmp_path / "ethernity_backup-1.2.0-py3-none-any.whl").exists()
     assert len(commands) == 2
     assert all(command[:2] == ("cosign", "verify-blob") for command in commands)
     assert all("--certificate-identity-regexp" in command for command in commands)

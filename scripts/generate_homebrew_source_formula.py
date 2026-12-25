@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-_ROOT_LOCK_PACKAGE_NAME = "ethernity-paper"
+_ROOT_LOCK_PACKAGE_NAME = "ethernity-backup"
 _HOMEBREW_PYTHON_MINOR = 13
 _HOMEBREW_PYTHON_TAG = f"cp3{_HOMEBREW_PYTHON_MINOR}"
 _RESOURCE_PLACEHOLDER = "  # @locked-python-resources@"

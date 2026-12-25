@@ -30,10 +30,10 @@ def prepare(repo: str, tag: str, destination: Path) -> None:
     if any(destination.iterdir()):
         raise ValueError("Python distribution directory must be empty")
     names = (
-        (f"ethernity-source-{tag}.tar.gz", f"ethernity_paper-{version}.tar.gz"),
+        (f"ethernity-source-{tag}.tar.gz", f"ethernity_backup-{version}.tar.gz"),
         (
-            f"ethernity_paper-{version}-py3-none-any.whl",
-            f"ethernity_paper-{version}-py3-none-any.whl",
+            f"ethernity_backup-{version}-py3-none-any.whl",
+            f"ethernity_backup-{version}-py3-none-any.whl",
         ),
     )
     with tempfile.TemporaryDirectory() as temp:

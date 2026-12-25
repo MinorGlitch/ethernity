@@ -23,18 +23,19 @@ for more examples and how to check your files before printing.
 Install Ethernity in an isolated environment. With [uv](https://docs.astral.sh/uv/getting-started/installation/):
 
 ```sh
-uv tool install --python 3.13 ethernity-paper
+uv tool install --python 3.13 ethernity-backup
 ethernity --version
 ethernity
 ```
 
 uv can install Python for you. If `ethernity` is not found, run `uv tool update-shell` and open
-a new terminal. Update with `uv tool upgrade ethernity-paper` and remove it with
-`uv tool uninstall ethernity-paper`.
+a new terminal. Update with `uv tool upgrade ethernity-backup` and remove it with
+`uv tool uninstall ethernity-backup`.
 
 With Python 3.11 or newer and [pipx](https://pipx.pypa.io/stable/installation/), use
-`pipx install ethernity-paper`. Update with `pipx upgrade ethernity-paper` and remove it with
-`pipx uninstall ethernity-paper`. The package name is `ethernity-paper`; the command is `ethernity`.
+`pipx install ethernity-backup`. Update with `pipx upgrade ethernity-backup` and remove it with
+`pipx uninstall ethernity-backup`. The package name is `ethernity-backup`; the command is
+`ethernity`.
 
 The [installation guide](https://github.com/MinorGlitch/ethernity/blob/master/docs/install.md)
 covers Homebrew and standalone downloads, which include Python. This README describes version

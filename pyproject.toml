@@ -1,5 +1,5 @@
 [project]
-name = "ethernity-paper"
+name = "ethernity-backup"
 version = "1.2.0"
 description = "Secure, offline-recoverable backup system with QR-based recovery documents"
 readme = { file = "README_PYPI.md", content-type = "text/markdown" }
@@ -152,7 +152,7 @@ project-excludes = [
     "kit/node_modules",
     "kit/dist",
     "src/ethernity.egg-info",
-    "src/ethernity_paper.egg-info",
+    "src/ethernity_backup.egg-info",
     "src/.claude",
 ]
 search-path = ["src", "tooling"]

@@ -48,7 +48,7 @@ def release_files(tag: str, *, signed: bool = True) -> tuple[str, ...]:
     files += (
         f"ethernity-{tag}-windows-x64-setup.exe",
         f"ethernity-{tag}-macos-arm64.dmg",
-        f"ethernity_paper-{tag.removeprefix('v')}-py3-none-any.whl",
+        f"ethernity_backup-{tag.removeprefix('v')}-py3-none-any.whl",
         "install.sh",
         "install.ps1",
         "SHA256SUMS",

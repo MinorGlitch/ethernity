@@ -101,7 +101,7 @@ It restores the source archive's standard Python filename and publishes the same
 `uv publish --trusted-publishing always`. It does not rebuild them. Upload retries use uv's
 existing-file checks rather than overwriting distributions.
 
-Before the first publication, configure a PyPI trusted publisher on `ethernity-paper`:
+Before the first publication, configure a PyPI trusted publisher on `ethernity-backup`:
 
 - GitHub owner: `MinorGlitch`
 - Repository: `ethernity`

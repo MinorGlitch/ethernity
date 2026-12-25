@@ -17,7 +17,7 @@ hiddenimports = (
     + collect_submodules("rich._unicode_data")
     + collect_submodules("zxingcpp")
 )
-datas = collect_data_files("ethernity") + copy_metadata("ethernity-paper")
+datas = collect_data_files("ethernity") + copy_metadata("ethernity-backup")
 if sys.platform in {"darwin", "win32"}:
     hiddenimports += ["pystray._darwin" if sys.platform == "darwin" else "pystray._win32"]
 hiddenimports += ["ethernity.app.desktop_session"]

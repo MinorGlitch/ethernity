@@ -187,7 +187,7 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
 
     def test_runtime_resources_are_generated_from_transitive_lock_dependencies(self) -> None:
         lock = {
-            "ethernity-paper": {"dependencies": [{"name": "direct"}]},
+            "ethernity-backup": {"dependencies": [{"name": "direct"}]},
             "direct": {
                 "dependencies": [{"name": "transitive"}],
                 "wheels": [_wheel("py3-none-any")],
@@ -200,7 +200,7 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
 
     def test_required_runtime_resource_names_skip_windows_only_and_formula_depends_on(self) -> None:
         lock_packages = {
-            "ethernity-paper": {
+            "ethernity-backup": {
                 "dependencies": [
                     {"name": "click"},
                     {"name": "pillow"},
@@ -226,7 +226,7 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
 
     def test_required_runtime_resource_names_include_supported_non_windows_markers(self) -> None:
         lock_packages = {
-            "ethernity-paper": {
+            "ethernity-backup": {
                 "dependencies": [
                     {"name": "click"},
                 ]
@@ -249,7 +249,7 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
 
     def test_required_runtime_resource_names_skip_non_homebrew_runtime_markers(self) -> None:
         lock_packages = {
-            "ethernity-paper": {
+            "ethernity-backup": {
                 "dependencies": [
                     {"name": "cryptography"},
                 ]

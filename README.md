@@ -121,7 +121,7 @@ itself on five A4 pages. Scan those pages later to get the web page back, even i
 | macOS, Apple silicon | `brew install minorglitch/tap/ethernity` |
 | Windows, x64 | Download and run `-setup.exe` from the release |
 | Linux, x64 and ARM64 | Download `install.sh` from the release and run `sh install.sh` |
-| Any, with Python 3.11 or newer | `uv tool install --python 3.13 ethernity-paper` or `pipx install ethernity-paper` |
+| Any, with Python 3.11 or newer | `uv tool install --python 3.13 ethernity-backup` or `pipx install ethernity-backup` |
 
 Then run `ethernity` in a terminal of at least 116 by 34 characters. On Windows, open Ethernity from
 Start. To use the same app in your browser, run `ethernity --web`. It stays on your computer.

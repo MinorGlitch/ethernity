@@ -214,22 +214,22 @@ This option downloads the bundle and requires an internet connection.
 With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed:
 
 ```sh
-uv tool install --python 3.13 ethernity-paper
+uv tool install --python 3.13 ethernity-backup
 ethernity
 ```
 
 uv installs a suitable Python if needed and isolates Ethernity's dependencies. If the command is
 not found, run `uv tool update-shell` and open a new terminal. Update with
-`uv tool upgrade ethernity-paper`; uninstall with `uv tool uninstall ethernity-paper`.
+`uv tool upgrade ethernity-backup`; uninstall with `uv tool uninstall ethernity-backup`.
 
 If you already have Python 3.11 or newer and [pipx](https://pipx.pypa.io/stable/installation/):
 
 ```sh
-pipx install ethernity-paper
+pipx install ethernity-backup
 ```
 
-Use `pipx upgrade ethernity-paper` to update and `pipx uninstall ethernity-paper` to remove it.
-The package name is `ethernity-paper`; the installed command is `ethernity`.
+Use `pipx upgrade ethernity-backup` to update and `pipx uninstall ethernity-backup` to remove it.
+The package name is `ethernity-backup`; the installed command is `ethernity`.
 
 ## After installing or upgrading
 
