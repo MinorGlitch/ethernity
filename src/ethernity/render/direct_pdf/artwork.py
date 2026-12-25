@@ -586,7 +586,20 @@ class Artwork:
             for element in elements
             if self._shows(element, filling.values)
             and (element.qr_slot is None or element.qr_slot < len(filling.items))
+            and self._has_children_to_show(element, filling)
         ]
+
+    def _has_children_to_show(self, element: LayoutElement, filling: _Filling) -> bool:
+        """Whether an element is anything but a stack whose children are all left out.
+
+        A stack with nothing to show is not there, however deep it lies: it has no panel and
+        takes no room and no gap, whatever its least height. A stack of rows, of lines or of
+        codes is given its content by the document and is always there.
+        """
+        layout = element.stack
+        if layout is None or layout.rows or layout.lines or layout.grid is not None:
+            return True
+        return bool(self._shown(_repeated(self.definition, layout.children), filling))
 
     def _group_node(self, element: LayoutElement, filling: _Filling) -> flow.Stack:
         """Return the elements of a component as layers, each where its box puts it."""

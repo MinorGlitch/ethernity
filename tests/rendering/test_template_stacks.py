@@ -145,6 +145,23 @@ def test_stack_with_nothing_to_show_prints_nothing_and_holds_nothing_back(tmp_pa
     assert plans["after"].layout.rect.y_mm == pytest.approx(33)
 
 
+@pytest.mark.parametrize("direction", ("down", "layers"))
+def test_stack_inside_a_stack_with_nothing_to_show_is_not_there(tmp_path, direction):
+    """A column of facts that a document leaves out takes no room, however deep it lies."""
+    absent = words("absent", visible="shard_index")
+    inner = child(stack(absent, key="inner", stroke="#000000", min_height=20))
+    deep = child(stack(inner, key="deep", gap=1.2)) | {"height": "content"}
+    beside = {"box": [40, 0, 30, 6]} if direction == "layers" else {}
+    element = stack(words("first"), deep, words("last", **beside), gap=2, direction=direction)
+
+    plans = plan_elements(tmp_path, element, QR)
+
+    first, last = rects(plans, "first", "last")
+    assert not {"absent", "inner", "deep"} & set(plans)
+    if direction == "down":
+        assert last.y_mm == pytest.approx(first.bottom_mm + 2)
+
+
 def test_element_after_a_stack_follows_its_measured_bottom(tmp_path):
     after = words("after", box=[20, 10, 80, 9], after="facts", gap_after=3)
 
