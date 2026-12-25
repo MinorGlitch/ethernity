@@ -41,6 +41,7 @@ _TYPE_INSTEAD = "If a code will not scan, start again and type every line of the
 _PASSPHRASE_SOURCE = "The recovery document says how to get it."
 _UPDATE_PASSPHRASE_SOURCE = "The original backup says how to get it."
 _SIGNING_KEY_PURPOSE = "The signing key signs new shards and updates. It cannot open your files."
+_SHARDS_NEEDED_LABEL = "Shards needed"
 
 
 @dataclass(frozen=True)
@@ -349,6 +350,8 @@ def _recovery_document_copy(
         "verify_label": "Checked",
         "index_label": "Line",
     }
+    if meta is not None and meta.quorum_value:
+        copy["shards_needed_label"] = _SHARDS_NEEDED_LABEL
     origin_kind = _origin_kind(context)
     if origin_kind == "extension":
         label = _extension_label(_origin_extension_index(context))
@@ -520,6 +523,7 @@ def _shard_sheet_copy(
         "qr_caption": caption,
         "shard_heading": heading,
         "shards_needed_count": "Only this one" if only else f"{shard.threshold} of {shard.total}",
+        "shards_needed_label": _SHARDS_NEEDED_LABEL,
         "shards_needed": "Needed: only this shard"
         if only
         else f"Needed: {shard.threshold} of {shard.total} shards",

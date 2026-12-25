@@ -150,7 +150,7 @@
               ]}},
               {"key": "metadata", "kind": "stack", "stack": {"scale": "none", "gap": 3, "padding": [0, 0, 3, 0], "children": [
                 {"key": "metadata-field-0", "kind": "stack", "visible": "quorum", "stack": {"children": [
-                  {"key": "metadata-label-0", "kind": "text", "text": "SHARDS NEEDED", "style": "recovery-label", "fit": "shrink", "height": 4.8, "margin": [0, 0, 0.4, 0]},
+                  {"key": "metadata-label-0", "kind": "text", "text": "{copy_shards_needed_label_upper}", "style": "recovery-label", "fit": "shrink", "height": 4.8, "margin": [0, 0, 0.4, 0]},
                   {"key": "metadata-box-0", "kind": "stack", "stroke": "#cbd5e1", "fill": "#f8fafc", "min_height": 7.8, "stack": {"padding": [2, 3, 0.2, 3], "children": [
                     {"key": "metadata-value-0", "kind": "text", "text": "{quorum}", "style": "recovery-value", "fit": "wrap", "metadata": "recovery_quorum"}
                   ]}}
@@ -559,7 +559,7 @@
         {"key": "fingerprint-value", "kind": "text", "box": [90, 102, 46, 4], "text": "{doc_id}", "style": "fingerprint-value", "fit": "shrink"},
         {"key": "fingerprint-guidance", "kind": "text", "box": [90, 109, 46, 8], "text": "Match this ID to the backup document.", "style": "reference-guidance", "fit": "wrap", "line_height": 1.05},
         {"key": "specs-table", "kind": "panel", "box": [143, 92, 52, 29], "stroke": "#cbd5e1", "fill": "#ffffff"},
-        {"key": "specs-title", "kind": "text", "box": [146, 95, 46, 3.2], "text": "SHARDS NEEDED", "style": "reference-title"},
+        {"key": "specs-title", "kind": "text", "box": [146, 95, 46, 3.2], "text": "{copy_shards_needed_label_upper}", "style": "reference-title"},
         {"key": "specs-value", "kind": "text", "box": [146, 102, 46, 4], "text": "{copy_shards_needed_count}", "style": "fingerprint-value", "fit": "shrink"},
         {"key": "specs-guidance", "kind": "text", "box": [146, 109, 46, 8], "text": "To recover the signing key.", "style": "reference-guidance", "fit": "wrap", "line_height": 1.05},
         {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]}

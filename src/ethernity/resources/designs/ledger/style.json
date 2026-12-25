@@ -91,7 +91,7 @@
                     {"key": "meta-value-0", "kind": "text", "text": "{document_id_label}: {doc_id}", "style": "metadata-value-bold", "fit": "wrap", "align": "right", "line_height": 1.12}
                   ]}},
                   {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "stroke": "#bbae9c", "fill": "#ffffff", "line_width": 0.35, "min_height": 5.5, "stack": {"padding": [1, 2, 0.8, 2], "children": [
-                    {"key": "meta-value-1", "kind": "text", "text": "{quorum_label}: {quorum}", "style": "metadata-value-bold", "fit": "wrap", "align": "right", "line_height": 1.12, "metadata": "recovery_quorum", "value_prefix": "{quorum_label}: "}
+                    {"key": "meta-value-1", "kind": "text", "text": "{copy_shards_needed_label}: {quorum}", "style": "metadata-value-bold", "fit": "wrap", "align": "right", "line_height": 1.12, "metadata": "recovery_quorum", "value_prefix": "{copy_shards_needed_label}: "}
                   ]}},
                   {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "stroke": "#bbae9c", "fill": "#ffffff", "line_width": 0.35, "min_height": 5.5, "stack": {"padding": [1, 2, 0.8, 2], "children": [
                     {"key": "meta-value-2", "kind": "text", "text": "Signing Pub Key: {signing_public_key_inline}", "style": "key-value", "fit": "wrap", "align": "right", "line_height": 1.12, "metadata": "recovery_signing_public_key", "value_prefix": "Signing Pub Key: "}
@@ -516,7 +516,7 @@
                   {"key": "meta-value-0", "kind": "text", "text": "{passphrase}", "style": "compact-phrase", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_passphrase"}
                 ]}},
                 {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "stroke": "#bbae9c", "fill": "#ffffff", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
-                  {"key": "meta-label-1", "kind": "text", "text": "SHARDS NEEDED", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
+                  {"key": "meta-label-1", "kind": "text", "text": "{copy_shards_needed_label_upper}", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
                   {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "compact-body", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_quorum"}
                 ]}},
                 {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "stroke": "#bbae9c", "fill": "#ffffff", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [

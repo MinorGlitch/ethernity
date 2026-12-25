@@ -65,6 +65,7 @@ def test_designs_print_no_invented_protocols_or_jargon(name):
         "html bundle",
         "insert",
         "checksum",
+        "quorum_label",
     ):
         assert phrase not in printed
 

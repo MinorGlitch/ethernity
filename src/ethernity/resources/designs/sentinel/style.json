@@ -436,7 +436,7 @@
         {"key": "session-row-value-1", "kind": "text", "box": [39, 94.9, 29, 4.2], "text": "{created_timestamp}", "style": "session-field-value", "align": "right", "fit": "shrink"},
         {"key": "session-row-label-2", "kind": "text", "box": [16, 100.8, 23, 4.2], "text": "PAGE", "style": "session-field-label", "fit": "shrink"},
         {"key": "session-row-value-2", "kind": "text", "box": [39, 100.8, 29, 4.2], "text": "Page {page_number} / {page_count}", "style": "session-field-value", "align": "right", "fit": "shrink"},
-        {"key": "session-row-label-3", "kind": "text", "box": [16, 106.7, 23, 4.2], "text": "SHARDS NEEDED", "style": "session-field-label", "fit": "shrink", "visible": "quorum"},
+        {"key": "session-row-label-3", "kind": "text", "box": [16, 106.7, 23, 4.2], "text": "{copy_shards_needed_label_upper}", "style": "session-field-label", "fit": "shrink", "visible": "quorum"},
         {"key": "session-row-value-3", "kind": "text", "box": [39, 106.7, 29, 4.2], "text": "{quorum}", "style": "session-field-value", "align": "right", "fit": "shrink", "metadata": "recovery_quorum"},
         {"key": "workspace-dash", "kind": "rule", "box": [14, 117, 52, 0.28], "fill": "#e8dfce"},
         {"key": "workspace-title", "kind": "text", "box": [14, 120.5, 51, 4.3], "text": "{copy_workspace_check_label_upper}", "style": "recovery-label", "fit": "shrink"},

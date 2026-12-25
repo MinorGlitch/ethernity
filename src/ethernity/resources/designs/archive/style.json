@@ -104,7 +104,7 @@
                 ]}},
                 {"key": "meta-column", "kind": "stack", "box": [54, 0, 63, 0], "height": "content", "stack": {"scale": "none", "gap": 1.2, "children": [
                   {"key": "meta-box-2", "kind": "stack", "visible": "quorum", "min_height": 10, "stack": {"padding": [0, 0, 0.2, 0], "children": [
-                    {"key": "meta-label-2", "kind": "text", "text": "SHARDS NEEDED", "style": "recovery-label", "fit": "shrink", "height": 2.6, "margin": [0, 0, 0.1, 0]},
+                    {"key": "meta-label-2", "kind": "text", "text": "{copy_shards_needed_label_upper}", "style": "recovery-label", "fit": "shrink", "height": 2.6, "margin": [0, 0, 0.1, 0]},
                     {"key": "meta-value-2", "kind": "text", "text": "{quorum}", "style": "metadata-value", "fit": "wrap", "line_height": 1.08, "metadata": "recovery_quorum"}
                   ]}},
                   {"key": "meta-box-4", "kind": "stack", "visible": "passphrase", "min_height": 10, "stack": {"padding": [0, 0, 0.2, 0], "children": [
@@ -571,7 +571,7 @@
                   {"key": "meta-value-0", "kind": "text", "text": "{passphrase}", "style": "compact-phrase", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_passphrase"}
                 ]}},
                 {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "stroke": "#d1d5db", "fill": "#f9fafb", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
-                  {"key": "meta-label-1", "kind": "text", "text": "SHARDS NEEDED", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
+                  {"key": "meta-label-1", "kind": "text", "text": "{copy_shards_needed_label_upper}", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
                   {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "compact-body", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_quorum"}
                 ]}},
                 {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "stroke": "#d1d5db", "fill": "#f9fafb", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
