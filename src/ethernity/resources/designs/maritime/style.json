@@ -431,9 +431,6 @@
         {"key": "panel", "kind": "panel", "box": [0, 0, 128, 12.5], "fill": "#eef5f7", "stroke": "#869aa3", "line_width": 0.35},
         {"key": "instructions", "kind": "text", "box": [3, 1, 122, 11], "text": "{instructions_text}", "style": "instruction-body", "font_size": 8.5, "fit": "wrap", "line_height": 1.1, "scale_height": true}
       ],
-      "instruction-card": [
-        {"key": "card", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-instruction-card"}
-      ],
       "compact-document-heading": [
         {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-title"},
         {"key": "subtitle", "kind": "text", "box": [10, 19.4, 76, 5], "text": "{copy_subtitle}", "style": "document-subtitle", "font_size": 6.8, "fit": "wrap", "line_height": 1}

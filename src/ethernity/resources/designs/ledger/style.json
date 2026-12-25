@@ -419,9 +419,6 @@
         {"key": "rail", "kind": "rule", "box": [0, 0, 1.2, 12.5], "fill": "#2b3f46"},
         {"key": "instructions", "kind": "text", "box": [3, 1, 122, 11], "text": "{instructions_text}", "style": "instruction-body", "font_size": 8.5, "fit": "wrap", "line_height": 1.1, "scale_height": true}
       ],
-      "instruction-card": [
-        {"key": "card", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-instruction-card"}
-      ],
       "compact-document-heading": [
         {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-title"},
         {"key": "subtitle", "kind": "text", "box": [10, 19.4, 76, 5], "text": "{copy_subtitle}", "style": "document-subtitle", "font_size": 6.8, "fit": "wrap", "line_height": 1}
