@@ -73,7 +73,6 @@ class FolderListing:
 class InputMeasure:
     """How much there is in the files and folders that were measured.
 
-    - ``hidden_files`` is how many of ``files`` are hidden and came along with a folder.
     - ``problem`` is the first reason why a backup would refuse them.
     - ``complete`` is False when a limit was passed. Then the numbers are only what was counted
       until there.
@@ -82,7 +81,6 @@ class InputMeasure:
     """
 
     files: int
-    hidden_files: int
     bytes: int
     problem: InputProblem | None
     complete: bool
@@ -95,7 +93,6 @@ class _Found:
 
     path: Path
     size: int = 0
-    hidden: bool = False
     problem: InputProblem | None = None
 
 
@@ -263,7 +260,7 @@ def measure_inputs(paths: Iterable[Path]) -> InputMeasure:
     that is a little too big.
     """
 
-    files = hidden_files = size = 0
+    files = size = 0
     refused: dict[InputProblem, list[Path]] = {"missing": [], "link": [], "unreadable": []}
     limit: InputProblem | None = None
     for found in _files_in(paths):
@@ -271,7 +268,6 @@ def measure_inputs(paths: Iterable[Path]) -> InputMeasure:
             refused[found.problem].append(found.path)
             continue
         files += 1
-        hidden_files += found.hidden
         size += found.size
         if files > MAX_MANIFEST_FILES:
             limit = "too_many_files"
@@ -284,7 +280,6 @@ def measure_inputs(paths: Iterable[Path]) -> InputMeasure:
         problem = "empty"
     return InputMeasure(
         files=files,
-        hidden_files=hidden_files,
         bytes=size,
         problem=problem,
         complete=limit is None,
@@ -387,21 +382,21 @@ def rows_by_top_folder(files: Iterable[tuple[str, int]]) -> tuple[FileRow, ...]:
 def _files_in(paths: Iterable[Path]) -> Iterator[_Found]:
     """Go through files and folders without following links."""
 
-    waiting = [(absolute_path(path), False) for path in paths]
+    waiting = [absolute_path(path) for path in paths]
     waiting.reverse()
     while waiting:
         cancellation_point()
-        path, hidden = waiting.pop()
+        path = waiting.pop()
         found = _look_at(path)
         if found is not None:
-            yield replace(found, hidden=hidden)
+            yield found
             continue
         try:
             names = sorted(os.listdir(path), reverse=True)
         except OSError:
             yield _Found(path, problem="unreadable")
             continue
-        waiting.extend((path / name, hidden or name.startswith(".")) for name in names)
+        waiting.extend(path / name for name in names)
 
 
 def _look_at(path: Path) -> _Found | None:

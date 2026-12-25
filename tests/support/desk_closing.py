@@ -62,7 +62,9 @@ class TerminalSession:
 
 
 @contextlib.contextmanager
-def terminal_session(directory: Path, script: str, *args: str) -> Iterator[TerminalSession]:
+def terminal_session(
+    directory: Path, script: str, *args: str, nohup: bool = False
+) -> Iterator[TerminalSession]:
     (directory / "input.txt").write_text("test input")
     (directory / "out").mkdir()
     environment = {
@@ -80,7 +82,7 @@ def terminal_session(directory: Path, script: str, *args: str) -> Iterator[Termi
 
     def take_terminal() -> None:
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN if nohup else signal.SIG_DFL)
 
     process = subprocess.Popen(
         [sys.executable, str(SUPPORT / script), str(directory), *args],
@@ -111,12 +113,17 @@ def wait_until(condition: Callable[[], object], timeout: float = 30) -> None:
 
 
 def end_session(session: TerminalSession, ending: str) -> None:
-    """End it by "window-closed", "ctrl+c" or the name of a signal."""
+    """End it by "window-closed", "ctrl+c", "SIGHUP-twice" or the name of a signal."""
     if ending == "window-closed":
         session.close_window()
     elif ending == "ctrl+c":
         # The terminal interrupts every process of the command, not only the server.
         os.write(session.master, b"\x03")
+    elif ending == "SIGHUP-twice":
+        # The shell and the terminal can both report that the window closed.
+        session.process.send_signal(signal.SIGHUP)
+        threading.Event().wait(0.2)
+        session.process.send_signal(signal.SIGHUP)
     else:
         session.process.send_signal(getattr(signal, ending))
 
@@ -126,5 +133,8 @@ def check_exit(session: TerminalSession, ending: str) -> None:
     if ending == "window-closed":
         # Python reports 120 when it cannot flush output to the closed terminal.
         assert returncode in (0, 120)
+    elif ending == "SIGHUP-twice":
+        # The repeat may arrive after the app has closed, while Python itself is exiting.
+        assert returncode in (0, -signal.SIGHUP)
     else:
         assert returncode == 0

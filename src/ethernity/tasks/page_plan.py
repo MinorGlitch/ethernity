@@ -106,6 +106,7 @@ class PagePlan:
 class DocumentRow:
     """One line of the pile: a PDF, or several of one kind together.
 
+    ``chip`` is the last word of the name when it has to stand out. ``name`` is then without it.
     ``pages`` is None when there is nothing to show, and also while ``counting``.
     """
 
@@ -113,6 +114,7 @@ class DocumentRow:
     name: str
     pages: int | None
     counting: bool = False
+    chip: str = ""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

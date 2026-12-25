@@ -58,11 +58,6 @@ class ExecutionControl:
         with self._lock:
             return self._cancel_requested
 
-    @property
-    def committing(self) -> bool:
-        with self._lock:
-            return self._committing
-
     def request_cancel(self) -> bool:
         with self._lock:
             if self._committing:

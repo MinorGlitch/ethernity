@@ -38,9 +38,6 @@ def test_backup_estimate_counts_nested_files_and_uses_compression_without_encryp
 
     estimate = estimate_backup(request)
 
-    assert estimate.file_count == 2
-    assert estimate.input_bytes == 9000
-    assert estimate.document_bytes < estimate.input_bytes
     assert estimate.backup_pages == 1
     assert estimate.qr_count == 2
     assert sorted(path.name for path in nested.iterdir()) == ["a.txt", "b.txt"]
@@ -119,8 +116,8 @@ def test_estimate_tells_the_size_after_encryption(tmp_path: Path) -> None:
     estimate = estimate_backup(request)
 
     assert estimate.encrypted_bytes is not None
-    assert estimate.encrypted_bytes > estimate.document_bytes
-    assert BackupEstimate(1, 32, 240, 1, 2).encrypted_bytes is None
+    assert estimate.encrypted_bytes > path.stat().st_size
+    assert BackupEstimate(1, 2).encrypted_bytes is None
 
 
 def test_print_choices_change_estimated_pagination_and_execution_request(tmp_path: Path) -> None:
@@ -147,17 +144,14 @@ def test_estimate_cache_ignores_recovery_secrets_and_rejects_stale_print_setting
     request = state.estimate_request()
     assert request is not None
     assert request.passphrase is None
-    estimate = BackupEstimate(1, 32, 240, 1, 2)
-    assert state.store_estimate(request, estimate)
     state.output_dir = Path("elsewhere")
     state.passphrase = "new secret"
     state.recovery_method = "custom_shards"
     state.shard_count = 5
-    assert state.current_estimate() == estimate
+    assert state.estimate_request() == request
 
     state.paper_size = "LETTER"
-    assert state.current_estimate() is None
-    assert not state.store_estimate(request, estimate)
+    assert state.estimate_request() != request
 
 
 def test_estimate_matches_generated_main_pages_and_result_reports_final_counts(

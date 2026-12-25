@@ -85,22 +85,22 @@ def test_measuring_a_folder_counts_every_file_below_it(tmp_path: Path) -> None:
     _write(tmp_path / "legal" / "old" / "will.pdf", 12)
 
     assert measure_input(tmp_path / "legal") == InputMeasure(
-        files=2, hidden_files=0, bytes=42, problem=None, complete=True
+        files=2, bytes=42, problem=None, complete=True
     )
 
 
-def test_hidden_files_go_in_and_are_counted_as_hidden(tmp_path: Path) -> None:
+def test_hidden_files_go_in(tmp_path: Path) -> None:
     _write(tmp_path / "legal" / "deed.pdf")
     _write(tmp_path / "legal" / ".DS_Store")
     _write(tmp_path / "legal" / ".git" / "config")
 
     measure = measure_input(tmp_path / "legal")
 
-    assert (measure.files, measure.hidden_files) == (3, 2)
+    assert measure.files == 3
 
 
-def test_a_hidden_file_that_was_marked_itself_is_no_surprise(tmp_path: Path) -> None:
-    assert measure_input(_write(tmp_path / ".env")).hidden_files == 0
+def test_a_hidden_file_can_be_marked_itself(tmp_path: Path) -> None:
+    assert measure_input(_write(tmp_path / ".env")).files == 1
 
 
 def test_more_than_64_mib_says_too_large_without_reading_it(tmp_path: Path) -> None:
@@ -361,7 +361,7 @@ def test_only_a_file_with_a_problem_can_not_be_marked(row: FileRow, can: bool) -
 def test_a_backup_is_large_with_many_files_or_a_quarter_of_what_fits(
     files: int, complete: bool, packed: int | None, large: bool
 ) -> None:
-    measure = InputMeasure(files=files, hidden_files=0, bytes=9000, problem=None, complete=complete)
+    measure = InputMeasure(files=files, bytes=9000, problem=None, complete=complete)
 
     assert is_large_backup(measure, packed_bytes=packed, limit_bytes=1000) == large
 

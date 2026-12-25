@@ -72,8 +72,8 @@ def test_pages_that_are_not_known_have_no_number_and_no_bar() -> None:
 
 
 def test_a_word_of_a_name_can_stand_out() -> None:
-    documents = DocumentList(chip="passphrase")
-    documents.documents = (BACKUP, replace(GUIDE, name="Guide with passphrase"))
+    documents = DocumentList()
+    documents.documents = (BACKUP, replace(GUIDE, name="Guide with", chip="passphrase"))
 
     async def check(opened: OpenStand, documents: DocumentList) -> None:
         assert opened.desk.sees("■ Guide with")

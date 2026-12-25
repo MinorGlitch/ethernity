@@ -6,12 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ethernity.tasks.endings import (
+    ERROR_HINT,
     RunStory,
     StepState,
     StoryAct,
     StoryButton,
     StoryStep,
     StoryText,
+    story_buttons,
 )
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.models import TaskExecutionResult
@@ -27,13 +29,7 @@ from ethernity.tasks.run_ending import RunFailure, SuccessKind
 from ethernity.tasks.run_progress import RunProgress, StageState
 from ethernity.tasks.shown_text import shown_text
 
-_LABELS: dict[StoryAct, str] = {
-    "go_back": "Back to the backup",
-    "start_again": "Start again",
-    "try_again": "Try again",
-    "choose_folder": "Choose another folder",
-    "open_folder": "Open the folder",
-}
+_OWN_LABELS: dict[StoryAct, str] = {"go_back": "Back to the backup"}
 
 # What is wrong with a page or sheet, and what helps.
 _PAGE_REASONS = {
@@ -174,7 +170,7 @@ class RestoreStories:
                 else "Your files may be there",
                 reason=None if failure.saved == "there" else self._reason(failure),
                 steps=_steps(progress, "failed"),
-                hint="e shows the error itself",
+                hint=ERROR_HINT,
             )
         if failure.reason in _FOLDER_REASONS:
             acts = ("choose_folder", "try_again")
@@ -190,7 +186,7 @@ class RestoreStories:
             reason=self._reason(failure),
             outcomes=(StoryText("Nothing was saved", "The backup is still open."),),
             steps=_steps(progress, "failed"),
-            hint="e shows the error itself",
+            hint=ERROR_HINT,
             left="files",
             buttons=_buttons(*acts),
             first_button=acts[0],
@@ -326,7 +322,7 @@ def _reported(progress: RunProgress) -> tuple[StoryText, ...]:
 
 
 def _buttons(*acts: StoryAct) -> tuple[StoryButton, ...]:
-    return tuple(StoryButton(act, _LABELS[act]) for act in acts)
+    return story_buttons(_OWN_LABELS, *acts)
 
 
 def _steps(progress: RunProgress, running: StepState) -> tuple[StoryStep, ...]:

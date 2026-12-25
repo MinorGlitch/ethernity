@@ -48,7 +48,6 @@ def test_existing_destination_blocks_review_and_execution(tmp_path, kind, monkey
     assert issue.severity == "error"
     assert issue.section == "output"
     assert section.status == "blocked"
-    assert section.detail == issue.message
     assert "choose a new folder" in issue.message
     assert not any(warning.section == "output" for warning in state.preview().warnings)
     assert not any("may be replaced" in warning.message for warning in state.preview().warnings)

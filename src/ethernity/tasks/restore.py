@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -41,7 +40,6 @@ from ethernity.tasks.file_scan import (
 from ethernity.tasks.file_summary import display_path, format_count
 from ethernity.tasks.models import (
     PreviewItem,
-    TaskExecutionPlan,
     TaskExecutionResult,
     TaskIssue,
     TaskPreview,
@@ -72,10 +70,8 @@ from ethernity.tasks.source_assessment import (
     SourceSelection,
 )
 from ethernity.workflows.execution import execute_recovery
-from ethernity.workflows.recovery.service import RestoreInventory, inspect_restore_inventory
 from ethernity.workflows.shared.outputs import validate_recovery_directory
 from ethernity.workflows.shared.requests import RecoveryRequest
-from ethernity.workflows.shared.source_files import source_files_version
 
 RestoreTarget = Literal["latest", "original", "specific_update"]
 
@@ -84,15 +80,6 @@ _TRUST_WORDS = {
     "internally_consistent": "Signatures valid; newer updates may be missing",
     "unauthenticated": "Restored without verifying authenticity",
 }
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class InspectionKey:
-    """Separate immediate input changes from disk revisions read by a worker."""
-
-    inputs: tuple[object, ...]
-    source_version: str | None
-    sheet_version: str | None
 
 
 class RestoreTaskState(ContentRecoveryTaskState):
@@ -106,14 +93,7 @@ class RestoreTaskState(ContentRecoveryTaskState):
     output_path: Path | None = None
     allow_unsigned: bool = False
 
-    _credential_revision: object = PrivateAttr(default_factory=object)
     _default_folder: Path | None = PrivateAttr(default=None)
-
-    def __setattr__(self, name: str, value: object) -> None:
-        changed = name in {"passphrase", "recovery_text"} and value != getattr(self, name)
-        super().__setattr__(name, value)
-        if changed:
-            self._credential_revision = object()
 
     def take_default_folder(self, folder: Path) -> None:
         """Restore to this folder, which nobody chose, unless the user chose another one."""
@@ -128,38 +108,6 @@ class RestoreTaskState(ContentRecoveryTaskState):
         if self.output_path == self._default_folder:
             values["output_path"] = None
         return values
-
-    def inspection_inputs(self) -> tuple[object, ...]:
-        """Invalidate a displayed inventory immediately without storing secrets in the view."""
-        return (
-            self._credential_revision,
-            tuple(self.source_paths),
-            self.config_path,
-            self.recovery_text_file,
-            self.payloads_file,
-            self.auth_text_file,
-            self.auth_payloads_file,
-            self.allow_unsigned,
-            tuple(self.recovery_documents),
-            tuple(self.recovery_payload_files),
-            self.target,
-            self.extension_index,
-            self.extension_doc_hash,
-            self.expected_head_doc_hash,
-        )
-
-    async def read_sheet_version(self) -> str | None:
-        carriers = (*self.recovery_documents, *self.recovery_payload_files)
-        return await asyncio.to_thread(source_files_version, carriers) if carriers else None
-
-    def inspection_key(self, *, sheet_version: str | None = None) -> InspectionKey:
-        source = self.source_assessment_request()
-        carriers = (*self.recovery_documents, *self.recovery_payload_files)
-        if carriers and sheet_version is None:
-            sheet_version = source_files_version(carriers)
-        return InspectionKey(
-            self.inspection_inputs(), source.key if source else None, sheet_version
-        )
 
     def sections(self) -> tuple[TaskSection, ...]:
         destination_issue = self._destination_issue()
@@ -176,7 +124,6 @@ class RestoreTaskState(ContentRecoveryTaskState):
                 title="Version",
                 status="ready",
                 summary=self._target_summary(),
-                action_label="Change target",
             ),
             TaskSection(
                 key="output",
@@ -195,7 +142,6 @@ class RestoreTaskState(ContentRecoveryTaskState):
                     if destination_issue
                     else display_path(self.output_path)
                 ),
-                action_label="Choose restore folder...",
             ),
         )
 
@@ -288,30 +234,6 @@ class RestoreTaskState(ContentRecoveryTaskState):
             warnings=tuple(warnings),
         )
 
-    def execution_plan(self) -> TaskExecutionPlan:
-        output_paths = (self.output_path,) if self.output_path is not None else ()
-        return TaskExecutionPlan(
-            summary=self._execution_summary(),
-            read_paths=self._read_paths(),
-            output_paths=output_paths,
-            writes_files=True,
-            safety_notes=self._destination_safety_notes(),
-            trust_notes=(
-                f"Signature check: {self._authentication_summary()}",
-                "Verification source: "
-                f"{signature_source_summary(self.auth_text_file, self.auth_payloads_file)}",
-                f"Latest fingerprint: {self._expected_head_summary()}",
-            ),
-            recovery_notes=(f"Unlock: {unlock_input_summary(self)}",),
-        )
-
-    def inspect_files(self) -> RestoreInventory:
-        """Read the selected version independently of the destination and execution session."""
-        for issue in self.validate_task().issues:
-            if issue.severity == "error" and issue.section != "output":
-                raise ValueError(issue.message)
-        return inspect_restore_inventory(replace(self.to_recovery_request(), output_path=None))
-
     def execute(self) -> TaskExecutionResult:
         validation = self.validate_task()
         validation.require_ready("Restore is not ready.")
@@ -345,17 +267,6 @@ class RestoreTaskState(ContentRecoveryTaskState):
             ),
         )
 
-    def recoverable_errors(self) -> tuple[TaskIssue, ...]:
-        return self.validate_task().issues
-
-    def _destination_safety_notes(self) -> tuple[str, ...]:
-        if self.output_path is None:
-            return ()
-        issue = self._destination_issue()
-        if issue is not None:
-            return (issue.message,)
-        return ("Recovered files require a new or empty folder. Existing files are not replaced.",)
-
     def _destination_issue(self) -> TaskIssue | None:
         if self.output_path is None:
             return None
@@ -383,13 +294,6 @@ class RestoreTaskState(ContentRecoveryTaskState):
             output_path=self.output_path,
             output_is_directory=True,
             allow_unsigned=self.allow_unsigned,
-        )
-
-    def _read_paths(self) -> tuple[Path, ...]:
-        return self.content_read_paths(
-            auth_text_file=self.auth_text_file,
-            auth_payloads_file=self.auth_payloads_file,
-            content_paths=(),
         )
 
     def _source_summary(self) -> str:
@@ -433,10 +337,6 @@ class RestoreTaskState(ContentRecoveryTaskState):
         if self.target == "specific_update":
             return self.extension_index
         return None
-
-    def _execution_summary(self) -> str:
-        output = str(self.output_path) if self.output_path is not None else "missing output"
-        return f"Recover files into {output}"
 
 
 def follow_opened_backup(state: RestoreTaskState, opened: OpenBackup) -> None:
@@ -515,7 +415,7 @@ def files_inside(version: LoadedVersion) -> FilesInside:
     """List every folder of a version. The key of a row is the path in the backup."""
 
     measure = InputMeasure(
-        files=len(version.files), hidden_files=0, bytes=version.size, problem=None, complete=True
+        files=len(version.files), bytes=version.size, problem=None, complete=True
     )
     many = is_large_backup(measure, packed_bytes=None, limit_bytes=0)
     listed = _listed_folders(version.files)

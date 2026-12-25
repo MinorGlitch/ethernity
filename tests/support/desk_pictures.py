@@ -182,9 +182,7 @@ def count_pages(state: BackupTaskState) -> BackupCount:
     return replace(
         count,
         measure=measure,
-        estimate=BackupEstimate(
-            measure.files, measure.bytes, measure.bytes, main, 6 * main, measure.bytes
-        ),
+        estimate=BackupEstimate(main, 6 * main, measure.bytes),
         plan=planned(count.plan, main, guide),
     )
 
@@ -277,7 +275,6 @@ async def pictured_run(size: Size, *, large: bool = False) -> AsyncIterator[Open
     measure = InputMeasure(
         files=299 if large else 8,
         bytes=362_500 if large else 58_163,
-        hidden_files=0,
         problem=None,
         complete=True,
     )

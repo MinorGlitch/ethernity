@@ -42,12 +42,12 @@ Take = Callable[[Size], Awaitable[str]]
 
 def _new_folder(folder: Path) -> UpdateFolderCheck:
     """The place in the pictures is on no disk, and the update can go there."""
-    return UpdateFolderCheck(folder)
+    return UpdateFolderCheck()
 
 
 def _folder_that_exists(folder: Path) -> UpdateFolderCheck:
     found = check_update_folder(Path.cwd(), look=lambda paths: tuple(paths))
-    return UpdateFolderCheck(folder, found.issue, (folder,))
+    return UpdateFolderCheck(found.issue, (folder,))
 
 
 def _some_files(folder: Path) -> tuple[Path, Path]:

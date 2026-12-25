@@ -243,7 +243,6 @@ def test_optional_recovery_sheets_delegate_to_replacement_recovery(
         recovery_sheet_count=3,
     )
     state.prepare_review(force=True)
-    plan = state.execution_plan()
 
     result = state.execute()
 
@@ -257,10 +256,6 @@ def test_optional_recovery_sheets_delegate_to_replacement_recovery(
     assert recovery_request.create_passphrase_shards
     assert not recovery_request.create_signing_key_shards
     assert recovery_request.output_dir == output_dir
-    assert plan.output_paths == (
-        published,
-        output_dir,
-    )
     assert execution.recovery_sheets.status == "created"
     assert len(result.output_paths) == 5
     assert result.recovery_check_paths == (
@@ -416,13 +411,11 @@ def test_review_assessment_is_shared_and_exact_payload_is_executed(
     state.prepare_review(force=True)
 
     assert state.validate_task().ready
-    assert "03" in state.execution_plan().summary
     preview = state.preview()
     assert any(item.label == "New fingerprint" for item in preview.items)
     assert next(item.detail for item in preview.items if item.label == "Recovery chain") == (
         "Recovery requires the original backup and updates 01 through 03."
     )
-    assert "updates 01 through 03" in state.execution_plan().recovery_notes[1]
     result = state.execute()
 
     assert len(assessment_calls) == 1
@@ -473,7 +466,6 @@ def test_failed_assessment_blocks_review_without_replanning(monkeypatch) -> None
     state.prepare_review(force=True)
     validation = state.validate_task()
     state.preview()
-    state.execution_plan()
 
     assert not validation.ready
     assert validation.issues[0].code == issue_codes.ADD_FILES_NO_CHANGES
@@ -576,7 +568,7 @@ def test_reviewed_task_reuses_assessment_and_ignores_later_mutation(
         passphrase="secret",
     )
     state.prepare_review(force=True)
-    reviewed_task = ReviewedTask.capture("add_files", state)
+    reviewed_task = ReviewedTask.capture(state)
 
     state.input_paths = [tmp_path / "later.txt"]
     config_path.write_text(
@@ -616,7 +608,6 @@ def test_automatic_destination_is_shared_by_preview_and_plan_until_the_source_ch
 
     assert state.output_dir is None
     assert state.resolved_output_dir() == destination
-    assert state.execution_plan().output_paths == (destination,)
     assert next(item.detail for item in state.preview().items if item.label == "Update folder") == (
         str(destination)
     )

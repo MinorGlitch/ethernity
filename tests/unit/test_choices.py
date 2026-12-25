@@ -15,19 +15,12 @@ from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.saved_defaults import (
     follow_saved_settings,
     state_from_saved_defaults,
-    with_saved_defaults,
 )
 from ethernity.tasks.settings import SettingsTaskState
 
 Follow: TypeAlias = Callable[
     [BackupTaskState, SettingsTaskState, SettingsTaskState], BackupTaskState
 ]
-
-
-def _with_saved_defaults(
-    state: BackupTaskState, _before: SettingsTaskState, after: SettingsTaskState
-) -> BackupTaskState:
-    return with_saved_defaults(state, after)
 
 
 def _row(state: BackupTaskState, key: str, settings: SettingsTaskState | None = None) -> ChoiceRow:
@@ -164,7 +157,7 @@ def test_own_sheets_for_the_signing_key_have_their_own_numbers() -> None:
     assert state.step_choice("signing_sheets", -4) is None
     assert _shown(state, "signing_sheets") == ("1", False, True, True)
     assert _shown(state, "signing_needed") == ("1", False, False, True)
-    assert not state.recoverable_errors()
+    assert not state.validate_task().issues
 
 
 def test_saved_settings_are_the_start_not_a_change() -> None:
@@ -242,7 +235,7 @@ def _signing_settings(mode: str, needed: int | None = None, count: int | None = 
     return settings
 
 
-@pytest.mark.parametrize("follow", [_with_saved_defaults, follow_saved_settings])
+@pytest.mark.parametrize("follow", [follow_saved_settings])
 @pytest.mark.parametrize("numbers", [(None, None), (2, 5)])
 @pytest.mark.parametrize("started_with", ["embedded", "sharded"])
 def test_without_sheets_the_signing_key_stays_in_the_backup_when_settings_change(
@@ -257,7 +250,7 @@ def test_without_sheets_the_signing_key_stays_in_the_backup_when_settings_change
     assert state.signing_key_mode == "embedded"
     assert _row(state, "signing_key", after).value == "in the backup"
     assert state.facts().signing_recovery is None
-    assert not state.recoverable_errors()
+    assert not state.validate_task().issues
 
 
 def test_without_sheets_a_backup_without_a_choice_for_the_signing_key_keeps_it_inside() -> None:
@@ -268,7 +261,7 @@ def test_without_sheets_a_backup_without_a_choice_for_the_signing_key_keeps_it_i
     assert state.signing_key_mode == "embedded"
 
 
-@pytest.mark.parametrize("follow", [_with_saved_defaults, follow_saved_settings])
+@pytest.mark.parametrize("follow", [follow_saved_settings])
 @pytest.mark.parametrize("started_with", ["embedded", "sharded"])
 def test_a_signing_key_that_only_the_sheets_moved_still_follows_the_settings(
     started_with: str, follow: Follow
@@ -286,7 +279,7 @@ def test_a_signing_key_that_only_the_sheets_moved_still_follows_the_settings(
     assert state.signing_key_mode == after.setting_value("backup_signing_key_mode")
 
 
-@pytest.mark.parametrize("follow", [_with_saved_defaults, follow_saved_settings])
+@pytest.mark.parametrize("follow", [follow_saved_settings])
 def test_a_signing_key_that_the_user_moved_stays_there_when_settings_change(
     follow: Follow,
 ) -> None:
@@ -299,4 +292,4 @@ def test_a_signing_key_that_the_user_moved_stays_there_when_settings_change(
     state = follow(state, before, after)
 
     assert state.signing_key_mode == "embedded"
-    assert not state.recoverable_errors()
+    assert not state.validate_task().issues

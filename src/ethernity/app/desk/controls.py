@@ -649,19 +649,18 @@ class DocumentItem(ListItem):
     )
     all_pages: reactive[int] = reactive(0, recompose=True)
 
-    def __init__(self, document: DocumentRow, all_pages: int, chip: str = "") -> None:
+    def __init__(self, document: DocumentRow, all_pages: int) -> None:
         super().__init__(classes=f"doc-{document.kind.replace('_', '-')}")
         self.document = document
         self.all_pages = all_pages
-        self._chip = chip
 
     def compose(self) -> ComposeResult:
         row = self.document
         yield Label("■", classes="dot")
-        if self._chip and row.name.endswith(self._chip):
+        if row.chip:
             with Horizontal(classes="name"):
-                yield _label(row.name.removesuffix(self._chip).rstrip(), "before")
-                yield _label(self._chip, "chip")
+                yield _label(row.name, "before")
+                yield _label(row.chip, "chip")
         else:
             yield _label(row.name, "name")
         if row.pages is not None:
@@ -673,10 +672,7 @@ class DocumentItem(ListItem):
 
 
 class DocumentList(ListView):
-    """The documents of a pile. Left and right ask for the design before or after this one.
-
-    ``chip`` is a word that stands out where a name ends with it.
-    """
+    """The documents of a pile. Left and right ask for the design before or after this one."""
 
     BINDINGS = [
         Binding("up", "cursor_up", "up", group=_LOOK),
@@ -699,17 +695,6 @@ class DocumentList(ListView):
 
     documents: reactive[tuple[DocumentRow, ...]] = reactive(())
 
-    def __init__(
-        self,
-        *,
-        chip: str = "",
-        id: str | None = None,
-        classes: str | None = None,
-        disabled: bool = False,
-    ) -> None:
-        super().__init__(id=id, classes=classes, disabled=disabled)
-        self._chip = chip
-
     async def watch_documents(
         self, old: tuple[DocumentRow, ...], documents: tuple[DocumentRow, ...]
     ) -> None:
@@ -721,7 +706,7 @@ class DocumentList(ListView):
                 item.document = row
                 item.all_pages = all_pages
         else:
-            items = [DocumentItem(row, all_pages, self._chip) for row in documents]
+            items = [DocumentItem(row, all_pages) for row in documents]
             await _refill(self, items, _new_index(before, after, self.index))
 
     def action_step_design(self, step: int) -> None:

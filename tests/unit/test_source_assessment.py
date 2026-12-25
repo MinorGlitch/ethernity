@@ -81,8 +81,6 @@ def test_a_locked_backup_is_identified_and_is_no_problem(monkeypatch: pytest.Mon
 
     assessment = assess_source_request(selection.snapshot())
 
-    assert assessment.backup_identity == "12" * 8
-    assert assessment.version_summary == "1 backup document found"
     assert assessment.issue is None
 
 
@@ -106,7 +104,6 @@ def test_every_kind_of_source_is_read_together(monkeypatch: pytest.MonkeyPatch) 
     assessment = assess_source_request(selection.snapshot())
 
     assert selection.source_kind == "recovery_inputs"
-    assert assessment.source_label == "Backup documents"
     assert assessment.issue is None
     (request,) = requests
     assert request.scan_paths == (Path("renamed.pdf"),)

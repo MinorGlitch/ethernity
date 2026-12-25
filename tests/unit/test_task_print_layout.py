@@ -40,10 +40,6 @@ def test_print_edit_preserves_current_decoded_source_details() -> None:
     request = state.source_assessment_request()
     assert request is not None
     assessment = SourceAssessment(
-        source_kind=request.source_kind,
-        source_label=request.source_label,
-        source_summary=request.source_summary,
-        backup_identity="Decoded backup",
         has_updates=True,
     )
     assert state.store_source_assessment(request, assessment)

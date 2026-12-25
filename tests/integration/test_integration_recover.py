@@ -43,7 +43,11 @@ from ethernity.formats.manifest import PAYLOAD_CODEC_GZIP, BackupFile
 from ethernity.formats.payload_codec import encode_payload_for_manifest
 from ethernity.render.fallback_text import format_zbase32_lines
 from ethernity.tasks.restore import RestoreTaskState
-from ethernity.workflows.recovery.service import execute_recover_plan, prepare_recover_plan
+from ethernity.workflows.recovery.service import (
+    execute_recover_plan,
+    inspect_restore_inventory,
+    prepare_recover_plan,
+)
 from ethernity.workflows.shared.requests import RecoveryRequest
 from tests.test_support import suppress_output
 
@@ -428,9 +432,9 @@ def test_restore_task_creates_a_folder_for_a_single_file_backup(tmp_path: Path) 
     assert state.validate_task().ready
     wrong_phrase = RestoreTaskState(payloads_file=source, passphrase="incorrect test phrase")
     with pytest.raises(ValueError):
-        wrong_phrase.inspect_files()
+        inspect_restore_inventory(wrong_phrase.to_recovery_request())
     assert not destination.exists()
-    inventory = state.inspect_files()
+    inventory = inspect_restore_inventory(replace(state.to_recovery_request(), output_path=None))
     assert inventory.authenticated
     assert inventory.files == (("note.txt", len(payload)),)
     assert not destination.exists()

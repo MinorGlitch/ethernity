@@ -83,12 +83,6 @@ def saved_default_values(
     return {} if resolver is None else resolver(settings)
 
 
-def with_saved_defaults(state: TaskStateModel, settings: SettingsTaskState) -> TaskStateModel:
-    """Fill the fields of an existing state that nobody has set explicitly."""
-
-    return _with_inherited(state, saved_default_values(type(state), settings))
-
-
 def follow_saved_settings(
     state: TaskStateModel, before: SettingsTaskState, after: SettingsTaskState
 ) -> TaskStateModel:
@@ -101,7 +95,8 @@ def follow_saved_settings(
     settings do not go together with what the user set.
 
     The result is another object without the private data of the old one, such as an estimate or an
-    opened backup. The settings themselves are returned as they are.
+    opened backup. Add files still knows which backup its answers are for. The settings themselves
+    are returned as they are.
     """
 
     values = saved_default_values(type(state), after)
@@ -109,10 +104,13 @@ def follow_saved_settings(
         return state
     if not changed_fields(state, before):
         return state_from_saved_defaults(type(state), {}, after)
+    followed = state
     for together in _checked_together(values):
         with suppress(ValidationError):
-            state = _with_inherited(state, together)
-    return state
+            followed = _with_inherited(followed, together)
+    if isinstance(state, AddFilesTaskState) and isinstance(followed, AddFilesTaskState):
+        followed.follow_backup_of(state)
+    return followed
 
 
 def changed_fields(state: BaseModel, settings: SettingsTaskState) -> set[str]:
@@ -262,5 +260,4 @@ __all__ = [
     "load_saved_settings_or_problem",
     "saved_default_values",
     "state_from_saved_defaults",
-    "with_saved_defaults",
 ]

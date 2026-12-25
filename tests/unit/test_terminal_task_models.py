@@ -15,12 +15,11 @@ from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupDestination, BackupTaskState
 from ethernity.tasks.backup_facts import SheetQuorum
 from ethernity.tasks.kit import PrintKitTaskState
-from ethernity.tasks.presentation.builder import build_task_presentation
 from ethernity.tasks.rebuild import RebuildTaskState
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.saved_defaults import with_saved_defaults
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.tasks.saved_defaults import follow_saved_settings
+from ethernity.tasks.settings import SETTING_DESCRIPTORS, SettingsTaskState
 from ethernity.workflows.execution import prepare_backup
 
 
@@ -92,118 +91,6 @@ def test_backup_task_preview_uses_beginner_language() -> None:
     assert state.validate_task().ready
 
 
-def test_backup_task_presentation_owns_workspace_and_outcome_copy() -> None:
-    state = BackupTaskState()
-    validation = state.validate_task()
-    presentation = build_task_presentation(
-        task_key="backup",
-        title="Create a backup",
-        state=state,
-        validation=validation,
-        preview=state.preview(),
-        primary_label="Review backup",
-        diagnostics_available=state.diagnostics_available(),
-    )
-
-    assert [group.key for group in presentation.workspace_groups] == [
-        "files",
-        "print",
-        "documents",
-        "recovery",
-        "destination",
-        "advanced",
-    ]
-    assert presentation.workspace_groups[0].empty_label == "No files selected."
-    assert [issue.code for issue in presentation.summary.blockers] == [
-        "BACKUP_FILES_REQUIRED",
-    ]
-    assert presentation.summary.warnings == ()
-    assert [item.label for item in presentation.summary.items] == [
-        "Backup pages",
-        "Recovery guide",
-        "3 recovery sheets",
-        "Document inventory",
-        "Print setup",
-    ]
-    assert not presentation.primary_action.enabled
-    assert presentation.primary_action.label == "Review backup"
-
-
-def test_ready_backup_task_presentation_enables_review_without_blockers() -> None:
-    state = BackupTaskState(input_paths=[Path("secrets.txt")], output_dir=Path("backup-out"))
-    validation = state.validate_task()
-    presentation = build_task_presentation(
-        task_key="backup",
-        title="Create a backup",
-        state=state,
-        validation=validation,
-        preview=state.preview(),
-        primary_label="Review backup",
-        diagnostics_available=state.diagnostics_available(),
-    )
-
-    assert presentation.primary_action.enabled
-    assert presentation.summary.blockers == ()
-    assert presentation.workspace_groups[0].values[0].value == "secrets.txt"
-
-
-def test_task_presentations_only_build_workspace_groups_rendered_outside_guided_steps() -> None:
-    cases = [
-        (
-            "backup",
-            "Create a backup",
-            BackupTaskState(),
-            ("files", "print", "documents", "recovery", "destination", "advanced"),
-        ),
-        (
-            "restore",
-            "Restore files",
-            RestoreTaskState(),
-            ("authentication",),
-        ),
-        (
-            "add_files",
-            "Add files to a backup",
-            AddFilesTaskState(),
-            ("advanced",),
-        ),
-        (
-            "rebuild",
-            "Rebuild a backup",
-            RebuildTaskState(),
-            ("advanced",),
-        ),
-        (
-            "replace_recovery_docs",
-            "Replace recovery documents",
-            ReplaceRecoveryDocsTaskState(),
-            ("signing-key-recovery",),
-        ),
-        (
-            "kit",
-            "Recovery kit",
-            PrintKitTaskState(),
-            ("variant", "output", "layout", "qr"),
-        ),
-    ]
-
-    for task_key, title, state, expected_groups in cases:
-        validation = state.validate_task()
-        presentation = build_task_presentation(
-            task_key=task_key,
-            title=title,
-            state=state,
-            validation=validation,
-            preview=state.preview(),
-            primary_label=f"Review {task_key}",
-            diagnostics_available=False,
-        )
-
-        assert [group.key for group in presentation.workspace_groups] == list(expected_groups)
-        assert all(group.title for group in presentation.workspace_groups)
-        assert all(group.kind for group in presentation.workspace_groups)
-
-
 def test_backup_task_diagnostics_redact_sensitive_values(tmp_path) -> None:
     input_path = tmp_path / "secrets.txt"
     input_text = "hello backup internals"
@@ -235,10 +122,8 @@ def test_backup_task_diagnostics_redact_sensitive_values(tmp_path) -> None:
         block for block in diagnostics.blocks if block.title == "Signing Private Key (hex)"
     )
 
-    assert diagnostics.title == "Backup diagnostics"
-    assert diagnostics.has_sensitive_values
-    assert "<masked chars=" in secret_block.display_content(reveal_sensitive=False)
-    assert secret_block.display_content(reveal_sensitive=True) == "Passphrase\nsuper secret"
+    assert "<masked chars=" in secret_block.content
+    assert not any("super secret" in block.content for block in diagnostics.blocks)
     assert "Passphrase" in block_titles
     assert "Backup metadata (JSON)" in block_titles
     assert "Backup metadata (CBOR)" in block_titles
@@ -251,19 +136,13 @@ def test_backup_task_diagnostics_redact_sensitive_values(tmp_path) -> None:
     )
     assert f"|{input_text[:8]}|" in payload_preview.content
     assert "... truncated 14 bytes" in payload_preview.content
-    assert "<masked bytes=" in manifest_block.display_content(reveal_sensitive=False)
-    assert "<masked bytes=" not in manifest_block.display_content(reveal_sensitive=True)
-    metadata_redacted = metadata_block.display_content(reveal_sensitive=False)
-    metadata_revealed = metadata_block.display_content(reveal_sensitive=True)
+    assert "<masked bytes=" in manifest_block.content
+    metadata_redacted = metadata_block.content
     assert "manifest_cbor_bytes" in metadata_redacted
     assert '"cbor"' in metadata_redacted
     assert '"files"' in metadata_redacted
     assert '"seed": "<masked bytes=' in metadata_redacted
-    assert '"seed": "<masked bytes=' not in metadata_revealed
-    assert '"seed": "' in metadata_revealed
-    assert "00000000" not in metadata_revealed
-    assert signing_seed_block.display_content(reveal_sensitive=False).startswith("<masked bytes=")
-    assert signing_seed_block.display_content(reveal_sensitive=True)
+    assert signing_seed_block.content.startswith("<masked bytes=")
 
 
 def test_backup_task_rejects_invalid_custom_shard_counts() -> None:
@@ -490,7 +369,7 @@ def test_print_kit_task_is_ready_with_default_output() -> None:
         "variant",
         "qr",
     ]
-    assert str(state.execution_plan().output_paths[0]) == "recovery_kit_qr.pdf"
+    assert str(state.output_path) == "recovery_kit_qr.pdf"
 
 
 def test_print_kit_task_rejects_invalid_chunk_size() -> None:
@@ -577,7 +456,6 @@ def test_add_files_automatic_destination_is_deferred_until_verified_review() -> 
     assert state.validate_task().ready
     assert state.resolved_output_dir() is None
     assert state.to_add_files_request().output_dir is None
-    assert state.execution_plan().output_paths == ()
 
 
 def test_add_files_task_decodes_pasted_text_and_forwards_signature_source() -> None:
@@ -659,29 +537,6 @@ def test_add_files_task_exposes_advanced_update_options() -> None:
     assert args.qr_chunk_size == 384
 
 
-def test_add_files_review_states_update_rules_and_freshness_scope() -> None:
-    state = AddFilesTaskState(
-        source_paths=[Path("backup-out")],
-        output_dir=Path("update-out"),
-        allow_stale_head=True,
-        input_paths=[Path("new-file.txt")],
-        passphrase="secret",
-    )
-
-    plan = state.execution_plan()
-
-    assert "Matching paths are replaced" in plan.safety_notes[1]
-    assert "not deleted or renamed" in plan.safety_notes[1]
-    assert "newest valid version in the documents you loaded" in plan.trust_notes[1]
-    assert plan.output_paths == (Path("update-out"),)
-    assert plan.read_paths[0] == Path("backup-out")
-    recovery_sheet_note = next(
-        note for note in plan.recovery_notes if "passphrase and signing key" in note
-    )
-    assert "uses the same passphrase and signing key" in recovery_sheet_note
-    assert "No new recovery sheets" in recovery_sheet_note
-
-
 def test_add_files_task_rejects_invalid_qr_chunk_size() -> None:
     with pytest.raises(ValidationError):
         AddFilesTaskState(qr_chunk_size=0)
@@ -743,14 +598,6 @@ def test_rebuild_task_ready_with_folder_passphrase_and_output() -> None:
     args = state.to_rebuild_request()
     assert args.backup_folder == Path("backup-out")
     assert args.output_dir == Path("rebuilt")
-
-    plan = state.execution_plan()
-    assert "newest valid version in the documents you loaded" in plan.trust_notes[1]
-    assert (
-        "passphrase stays the same; an embedded signing key is preserved"
-        in (plan.recovery_notes[2])
-    )
-    assert "Use Create backup" in plan.recovery_notes[3]
 
 
 def test_rebuild_task_exposes_signature_source_inputs() -> None:
@@ -922,26 +769,10 @@ def test_settings_task_reports_unsupported_design() -> None:
 
 def test_settings_descriptors_cover_config_snapshot() -> None:
     snapshot = get_config_snapshot(DEFAULT_CONFIG_PATH)
-    state = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
 
-    descriptor_paths = {descriptor.path for descriptor in state.descriptors()}
+    descriptor_paths = {descriptor.path for descriptor in SETTING_DESCRIPTORS}
 
     assert descriptor_paths == _leaf_paths(snapshot.values)
-
-
-def test_settings_enum_descriptors_reference_config_options() -> None:
-    snapshot = get_config_snapshot(DEFAULT_CONFIG_PATH)
-    state = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
-
-    for descriptor in state.descriptors():
-        if descriptor.kind != "enum":
-            continue
-        assert descriptor.option_key is not None
-        assert descriptor.option_key in snapshot.options
-        options = tuple(str(option) for option in snapshot.options[descriptor.option_key])
-        value = state.setting_value(descriptor.key)
-        if value is not None:
-            assert str(value) in options
 
 
 def test_settings_task_validates_extension_chunking_profile() -> None:
@@ -1058,7 +889,7 @@ def test_no_order_of_choices_gives_a_backup_that_can_not_be_made(choices) -> Non
         assert issue is None or _choices(state) == before
         assert "private" not in repr(issue)
         assert "private" not in repr((state.choice_rows("key"), state.held_words()))
-        assert state.recoverable_errors() == ()
+        assert state.validate_task().issues == ()
         assert BackupTaskState.model_validate(state.model_dump()).model_dump() == state.model_dump()
 
 
@@ -1086,7 +917,7 @@ def test_choosing_a_number_of_sheets_sets_everything_that_goes_with_it(
     recovery = state.facts().recovery
     assert recovery is not None
     assert (state.recovery_method, recovery.total, recovery.required) == (method, count, needed)
-    assert (state.to_backup_request().shard_count, state.recoverable_errors()) == (count, ())
+    assert (state.to_backup_request().shard_count, state.validate_task().issues) == (count, ())
 
 
 def _quorum(state: BackupTaskState) -> tuple[int, int]:
@@ -1177,7 +1008,7 @@ def test_no_sheets_puts_the_signing_key_back_in_the_backup() -> None:
 
     assert state.facts().recovery is None
     assert state.signing_key_mode == "embedded"
-    assert state.recoverable_errors() == ()
+    assert state.validate_task().issues == ()
 
 
 def test_the_signing_key_gets_its_own_sheets_back_with_the_recovery_sheets() -> None:
@@ -1191,7 +1022,7 @@ def test_the_signing_key_gets_its_own_sheets_back_with_the_recovery_sheets() -> 
     _step(copy, "sheets", 3)
 
     assert copy.facts().signing_recovery == SheetQuorum(2, 5)
-    assert [issue.section for issue in copy.recoverable_errors()] == ["files"]
+    assert [issue.section for issue in copy.validate_task().issues] == ["files"]
 
 
 def test_a_signing_key_in_the_backup_stays_there_when_sheets_come_back() -> None:
@@ -1296,12 +1127,13 @@ def test_your_own_passphrase_and_a_made_up_one_replace_each_other() -> None:
 
 def test_a_chosen_number_of_sheets_survives_changed_settings() -> None:
     settings = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
+    before = settings.model_copy(deep=True)
     settings.set_setting_value("backup_shard_count", 9)
     settings.set_setting_value("backup_shard_threshold", 8)
     state = BackupTaskState()
     state.set_sheet_count(5)
 
-    recovery = with_saved_defaults(state, settings).facts().recovery
+    recovery = follow_saved_settings(state, before, settings).facts().recovery
 
     assert recovery is not None
     assert (recovery.required, recovery.total) == (2, 5)

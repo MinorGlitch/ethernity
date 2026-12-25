@@ -38,12 +38,10 @@ from pypdf.errors import PdfReadError
 
 from ethernity.crypto.passphrases import DEFAULT_PASSPHRASE_WORDS, MNEMONIC_WORD_COUNTS
 from ethernity.crypto.sharding import MAX_SHARES
-from ethernity.encoding.chunking import DEFAULT_CHUNK_SIZE
 from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_display_name
 from ethernity.render.recovery_kit_index import supports_recovery_kit_index_style
 from ethernity.tasks import file_scan
 from ethernity.tasks.backup_debug import build_backup_internals_diagnostics
-from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.backup_facts import (
     RECOMMENDED_RECOVERY,
     BackupFacts,
@@ -65,7 +63,6 @@ from ethernity.tasks.models import (
     PreviewItem,
     TaskDiagnosticBlock,
     TaskDiagnostics,
-    TaskExecutionPlan,
     TaskExecutionResult,
     TaskIssue,
     TaskPreview,
@@ -75,7 +72,6 @@ from ethernity.tasks.models import (
     TaskValidation,
 )
 from ethernity.tasks.output_checks import (
-    BACKUP_OUTPUT_NOTE,
     GeneratedBackupOutputs,
     backup_destination_issues,
     generated_output_paths,
@@ -87,6 +83,7 @@ from ethernity.tasks.page_layout import (
     ValidatedPaperSizeName,
     require_workflow_page_size,
 )
+from ethernity.tasks.qr_density import density_steps, saved_density
 from ethernity.tasks.quorum import (
     OptionalSigningDocumentCount,
     validate_required_shard_count,
@@ -113,7 +110,6 @@ _COMPATIBLE_VALUES: Mapping[str, object] = {
 _SIGNING_FIELDS = frozenset(
     {"signing_key_mode", "signing_key_shard_threshold", "signing_key_shard_count"}
 )
-_QR_DENSITY_STEPS = range(128, 1537, 128)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,9 +141,6 @@ class BackupTaskState(BaseModel):
     signing_key_mode: SigningKeyMode | None = "embedded"
     signing_key_shard_threshold: OptionalSigningDocumentCount = None
     signing_key_shard_count: OptionalSigningDocumentCount = None
-    _estimate_request: BackupRequest | None = PrivateAttr(default=None)
-    _estimate: BackupEstimate | None = PrivateAttr(default=None)
-    _estimate_error: str | None = PrivateAttr(default=None)
     # How many sheets were needed before there were too few of them. More sheets bring it back, so
     # that going down and up again doesn't leave a backup that any single sheet opens.
     _needed_before: int | None = PrivateAttr(default=None)
@@ -291,7 +284,7 @@ class BackupTaskState(BaseModel):
             "output_dir": self.destination().parent,
             "passphrase": self.passphrase is not None,
             "passphrase_words": self.words_to_make,
-            "qr_chunk_size": self.qr_chunk_size or _saved_density(settings or SettingsTaskState()),
+            "qr_chunk_size": self.qr_chunk_size or saved_density(settings or SettingsTaskState()),
             "signing_key_shard_threshold": signing.required if signing else None,
             "signing_key_shard_count": signing.total if signing else None,
         }
@@ -505,7 +498,7 @@ class BackupTaskState(BaseModel):
                 int(facts.signing_recovery is not None),
                 lambda own_sheets: self.set_signing_key("sharded" if own_sheets else "embedded"),
             ),
-            "qr_chunk_size": self._density_steps(settings),
+            "qr_chunk_size": density_steps(self.qr_chunk_size, settings, self._set_density),
         }
         if facts.signing_recovery is not None:
             needed, count = facts.signing_recovery.required, facts.signing_recovery.total
@@ -517,17 +510,10 @@ class BackupTaskState(BaseModel):
             )
         return steps
 
-    def _density_steps(self, settings: SettingsTaskState) -> ChoiceSteps:
-        saved = _saved_density(settings)
-
-        def store(value: int) -> TaskIssue | None:
-            # The saved density is left out of the task, so it follows a change in the settings.
-            return self._store(
-                _refused("This density can't be used.", "advanced"),
-                qr_chunk_size=None if value == saved else value,
-            )
-
-        return ChoiceSteps({*_QR_DENSITY_STEPS, saved}, self.qr_chunk_size or saved, store)
+    def _set_density(self, density: int | None) -> TaskIssue | None:
+        return self._store(
+            _refused("This density can't be used.", "advanced"), qr_chunk_size=density
+        )
 
     def _key_rows(self, settings: SettingsTaskState) -> tuple[ChoiceRow, ...]:
         steps = self._choice_steps(settings)
@@ -595,7 +581,7 @@ class BackupTaskState(BaseModel):
     def _density_row(
         self, settings: SettingsTaskState, steps: Mapping[str, ChoiceSteps]
     ) -> ChoiceRow:
-        saved = _saved_density(settings)
+        saved = saved_density(settings)
         density = steps["qr_chunk_size"].current
         if density > saved:
             hint = "Fewer pages, harder to scan"
@@ -628,10 +614,6 @@ class BackupTaskState(BaseModel):
             signing_key_mode=self.signing_key_mode,
             signing_quorum=signing_quorum,
             include_inventory=supports_recovery_kit_index_style(self.design),
-            selected_files=len(self.input_paths),
-            selected_folders=len(self.input_dirs),
-            estimate=self.current_estimate(),
-            estimate_error=self.estimate_error(),
         )
 
     def sections(self) -> tuple[TaskSection, ...]:
@@ -648,21 +630,18 @@ class BackupTaskState(BaseModel):
                     base_dir=self.base_dir,
                     empty_label="Choose at least one file or folder.",
                 ),
-                action_label="Choose files...",
             ),
             TaskSection(
                 key="recovery",
                 title="Recovery method",
                 status=self._recovery_status(),
                 summary=self._recovery_summary(),
-                action_label="Change recovery method...",
             ),
             TaskSection(
                 key="print",
                 title="Print setup",
                 status="ready",
                 summary=f"{paper_size_display_name(self.paper_size)}, {self.design.title()}",
-                action_label="Change print setup",
             ),
             backup_destination_section(self.output_dir, "Save documents to"),
             advanced_section(
@@ -701,21 +680,6 @@ class BackupTaskState(BaseModel):
         )
         return TaskPreview(title="Documents to create", items=tuple(items), warnings=warnings)
 
-    def execution_plan(self) -> TaskExecutionPlan:
-        output = planned_backup_output(self.output_dir)
-        return TaskExecutionPlan(
-            summary=f"Create backup documents in {display_path(output)}",
-            read_paths=(*self.input_paths, *self.input_dirs),
-            output_paths=(output,),
-            writes_files=True,
-            safety_notes=(BACKUP_OUTPUT_NOTE,),
-            trust_notes=(self._signing_review_note(),),
-            recovery_notes=(
-                self._recovery_summary(),
-                "Store recovery sheets separately from encrypted backup documents.",
-            ),
-        )
-
     def execute(self) -> TaskExecutionResult:
         validation = self.validate_task()
         validation.require_ready("Backup is not ready.")
@@ -753,50 +717,17 @@ class BackupTaskState(BaseModel):
             signing_key_mode="embedded",
         )
 
-    def store_estimate(
-        self,
-        request: BackupRequest,
-        estimate: BackupEstimate | None,
-        *,
-        error: str | None = None,
-    ) -> bool:
-        if request != self.estimate_request():
-            return False
-        self._estimate_request = request
-        self._estimate = estimate
-        self._estimate_error = error
-        return True
-
-    def clear_estimate(self) -> None:
-        self._estimate_request = None
-        self._estimate = None
-        self._estimate_error = None
-
-    def current_estimate(self) -> BackupEstimate | None:
-        if self._estimate_request != self.estimate_request():
-            return None
-        return self._estimate
-
-    def estimate_error(self) -> str | None:
-        if self._estimate_request != self.estimate_request():
-            return None
-        return self._estimate_error
-
-    def recoverable_errors(self) -> tuple[TaskIssue, ...]:
-        return self.validate_task().issues
-
     def diagnostics_available(self) -> bool:
         return has_selected_inputs(self.input_paths, self.input_dirs)
 
     def diagnostics(self) -> TaskDiagnostics:
         if not has_selected_inputs(self.input_paths, self.input_dirs):
-            return TaskDiagnostics(title="Backup diagnostics")
+            return TaskDiagnostics()
 
         try:
             prepared = prepare_backup(self.to_backup_request())
         except Exception as exc:
             return TaskDiagnostics(
-                title="Backup diagnostics",
                 blocks=(
                     TaskDiagnosticBlock(
                         title="Preparation Error",
@@ -863,13 +794,6 @@ class BackupTaskState(BaseModel):
                 ),
             )
         return ()
-
-    def _signing_review_note(self) -> str:
-        if self.signing_key_mode == "sharded":
-            return "Separate signing-key recovery sheets will be created."
-        if self.signing_key_mode == "embedded":
-            return "The signing key will be embedded in the backup documents."
-        return "Signing-key recovery follows the configured backup policy."
 
     def _advanced_summary(self) -> str:
         parts: list[str] = []
@@ -973,10 +897,6 @@ def _step_row(
 def _saved_number(settings: SettingsTaskState, key: str, usual: int) -> int:
     value = settings.setting_value(key)
     return value if isinstance(value, int) and value > 0 else usual
-
-
-def _saved_density(settings: SettingsTaskState) -> int:
-    return _saved_number(settings, "qr_chunk_size", DEFAULT_CHUNK_SIZE)
 
 
 def _started_quorum(settings: SettingsTaskState) -> SheetQuorum:

@@ -665,7 +665,7 @@ class RunScreen(DeskScreen[RunEnding | None]):
     @work(group="snapshot", description="Take the task as it is now")
     async def take_snapshot(self) -> None:
         try:
-            reviewed = await asyncio.to_thread(ReviewedTask.capture, self.job.task, self.job.state)
+            reviewed = await asyncio.to_thread(ReviewedTask.capture, self.job.state)
         except (OSError, RuntimeError, ValueError):
             # The error can hold what was typed, so nobody gets to see it.
             self.refusal = "The settings or a file can't be read. Go back and try again."

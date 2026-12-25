@@ -40,19 +40,16 @@ def test_collection_detects_authenticated_sheets_and_unlocks_without_separate_in
 
     assert assessment is not None
     assert assessment.issue is None
-    assert assessment.document_count == 1
     assert not assessment.has_updates
     assert assessment.unlock_ready
     assert assessment.unlock_summary == "Recovery sheets ready: 2 validated."
     assert has_unlock_inputs(state)
     assert not state.recovery_documents
-    assert "authentication found for 1" in assessment.document_summary
 
     plan = plan_from_request(RecoveryRequest(scan_paths=["renamed-folder"]))
     assert plan.shard_frames == tuple(sheets)
     assert plan.passphrase
     assert plan.auth_status == "verified"
-    assert plan.doc_hash.hex() == assessment.root_doc_hash
     assert plan.expected_head_doc_hash is None
 
     state.source_paths = [Path("different-folder")]

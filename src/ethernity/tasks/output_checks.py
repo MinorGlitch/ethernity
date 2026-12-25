@@ -11,10 +11,6 @@ from ethernity.tasks.models import TaskIssue, TaskIssueSeverity, TaskSectionStat
 from ethernity.workflows.shared.outputs import backup_output_path
 
 ExistingOutputTarget = Literal["output_folder", "pdf_file"]
-BACKUP_OUTPUT_NOTE = (
-    "A new backup-<id> folder will be created inside the destination. "
-    "Existing backups stay unchanged."
-)
 
 
 def planned_backup_output(parent: Path | None) -> Path:
@@ -91,21 +87,6 @@ def selected_output_status(path: Path | None) -> TaskSectionStatus:
     if path.exists():
         return "warning"
     return "ready"
-
-
-def existing_output_summary(
-    path: Path | None,
-    *,
-    target: ExistingOutputTarget,
-    missing_summary: str,
-) -> str:
-    if path is None:
-        return missing_summary
-    if not path.exists():
-        return display_path(path)
-    if target == "pdf_file":
-        return f"Existing PDF: {display_path(path)}"
-    return f"Existing output folder: {display_path(path)}"
 
 
 def existing_output_warning(

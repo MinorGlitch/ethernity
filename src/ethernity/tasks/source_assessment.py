@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
 import stat
-from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field, PrivateAttr
 
@@ -20,7 +18,6 @@ from ethernity.tasks.file_summary import display_path
 from ethernity.tasks.models import TaskIssue, TaskSection, TaskSectionStatus, TaskValidation
 from ethernity.tasks.presentation.recovery import pasted_text_summary
 from ethernity.tasks.recovery_inputs import ParsedRecoveryText, has_recovery_source
-from ethernity.tasks.source_types import SourceDescription, SourceKind
 from ethernity.workflows.execution import (
     WorkflowExecutionError,
     inspect_recovery,
@@ -41,6 +38,11 @@ _UNLOCK_ONLY_BLOCKERS = frozenset(
 )
 
 
+SourceKind = Literal[
+    "backup_folder", "scanned_pages", "recovery_text", "payload_files", "recovery_inputs"
+]
+
+
 def source_freshness_status(
     source_paths: Sequence[Path],
     *,
@@ -59,7 +61,6 @@ class SourceSelection:
     """Immutable user selections. Capturing these performs no filesystem reads."""
 
     source_kind: SourceKind
-    source_label: str
     source_summary: str
     issue_section: str
     backup_folder: Path | None = None
@@ -130,16 +131,13 @@ class SourceAssessmentRequest(SourceSelection):
 
 
 @dataclass(frozen=True, slots=True)
-class SourceAssessment(SourceDescription):
+class SourceAssessment:
     """Decoded source details and errors found without writing any data."""
 
     issue: TaskIssue | None = None
-    document_summary: str = ""
     unlock_summary: str = ""
     unlock_ready: bool = False
     has_updates: bool = False
-    document_count: int = 0
-    root_doc_hash: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,21 +151,6 @@ class SourceAssessableTaskState(BaseModel):
 
     _source_assessment_cache: _SourceAssessmentCache | None = PrivateAttr(default=None)
     _recovery_session: RecoverySession = PrivateAttr(default_factory=RecoverySession)
-    _presentation_request: tuple[SourceAssessmentRequest | None] | None = PrivateAttr(default=None)
-
-    @contextmanager
-    def presentation_snapshot(
-        self, request: SourceAssessmentRequest | None = None
-    ) -> Iterator[None]:
-        """Read the source revision once while synchronously building one view."""
-        if self._presentation_request is not None:
-            yield
-            return
-        self._presentation_request = (request or self._build_source_assessment_request(),)
-        try:
-            yield
-        finally:
-            self._presentation_request = None
 
     @property
     def recovery_session(self) -> RecoverySession:
@@ -176,31 +159,12 @@ class SourceAssessableTaskState(BaseModel):
     def use_recovery_session(self, session: RecoverySession) -> None:
         self._recovery_session = session
 
-    def source_assessment_request(self) -> SourceAssessmentRequest | None:
-        if self._presentation_request is not None:
-            return self._presentation_request[0]
-        return self._build_source_assessment_request()
-
     def source_selection(self) -> SourceSelection | None:
         raise NotImplementedError
 
-    def _build_source_assessment_request(self) -> SourceAssessmentRequest | None:
+    def source_assessment_request(self) -> SourceAssessmentRequest | None:
         selection = self.source_selection()
         return selection.snapshot() if selection is not None else None
-
-    async def read_source_request(self) -> SourceAssessmentRequest | None:
-        """Resolve immutable inputs off the event loop, retrying if the selection changed."""
-        while (selection := self.source_selection()) is not None:
-            request = await asyncio.to_thread(selection.snapshot)
-            if selection == self.source_selection() and selection.session is self.recovery_session:
-                return request
-        return None
-
-    async def store_current_assessment(
-        self, request: SourceAssessmentRequest, assessment: SourceAssessment
-    ) -> bool:
-        """Recheck the disk revision before updating the cache on the owning thread."""
-        return self._publish_assessment(request, assessment, await self.read_source_request())
 
     def current_source_assessment(self) -> SourceAssessment | None:
         request = self.source_assessment_request()
@@ -212,7 +176,7 @@ class SourceAssessableTaskState(BaseModel):
     def assess_source(self) -> SourceAssessment | None:
         """Assess the current source and publish the result only if the source is unchanged."""
 
-        request = self._build_source_assessment_request()
+        request = self.source_assessment_request()
         if request is None:
             self._source_assessment_cache = None
             return None
@@ -227,9 +191,7 @@ class SourceAssessableTaskState(BaseModel):
     ) -> bool:
         """Store an assessment only while its exact source request remains current."""
 
-        return self._publish_assessment(
-            request, assessment, self._build_source_assessment_request()
-        )
+        return self._publish_assessment(request, assessment, self.source_assessment_request())
 
     def _publish_assessment(
         self,
@@ -279,6 +241,9 @@ class RecoveryTaskState(SourceAssessableTaskState):
     auth_text_file: Path | None = None
     auth_payloads_file: Path | None = None
 
+    def follow_backup(self, number: int) -> None:
+        """Drop what was chosen for another backup. Each one that is opened has its own number."""
+
     def unlock_request_fields(self) -> RecoveryUnlockRequestFields:
         return RecoveryUnlockRequestFields(
             passphrase=self.passphrase,
@@ -295,17 +260,6 @@ class RecoveryTaskState(SourceAssessableTaskState):
 
     def sections(self) -> tuple[TaskSection, ...]:
         raise NotImplementedError
-
-    def recovery_read_paths(
-        self, *, content_paths: Sequence[Path] = (), trailing_paths: Sequence[Path | None] = ()
-    ) -> tuple[Path, ...]:
-        return (
-            *self.source_paths,
-            *content_paths,
-            *self.recovery_documents,
-            *self.recovery_payload_files,
-            *(path for path in trailing_paths if path is not None),
-        )
 
 
 class ContentRecoveryTaskState(RecoveryTaskState):
@@ -330,23 +284,6 @@ class ContentRecoveryTaskState(RecoveryTaskState):
     def external_recovery_text_file(self) -> Path | None:
         return self.recovery_text_file if not self.recovery_text else None
 
-    def content_read_paths(
-        self,
-        *,
-        auth_text_file: Path | None,
-        auth_payloads_file: Path | None,
-        content_paths: Sequence[Path] = (),
-    ) -> tuple[Path, ...]:
-        return self.recovery_read_paths(
-            content_paths=content_paths,
-            trailing_paths=(
-                self.recovery_text_file,
-                self.payloads_file,
-                auth_text_file,
-                auth_payloads_file,
-            ),
-        )
-
     def source_section(self, title: str, source_error: str | None, summary: str) -> TaskSection:
         status = (
             "blocked"
@@ -362,7 +299,6 @@ class ContentRecoveryTaskState(RecoveryTaskState):
             summary="Pasted recovery text is not valid recovery text."
             if source_error is not None
             else summary,
-            action_label="Load backup...",
         )
 
     def recovery_text_issues(
@@ -420,25 +356,23 @@ def recovery_source_selection(
     """Describe selected backup documents, payloads, and fallback text."""
 
     paths = tuple(scan_paths)
-    sources: list[tuple[SourceKind, str, str]] = []
+    sources: list[tuple[SourceKind, str]] = []
     if paths:
-        sources.append(("scanned_pages", "Backup documents", _paths_source_summary(paths)))
+        sources.append(("scanned_pages", _paths_source_summary(paths)))
     if recovery_text:
-        sources.append(("recovery_text", "Recovery text", pasted_text_summary(recovery_text)))
+        sources.append(("recovery_text", pasted_text_summary(recovery_text)))
     if recovery_text_file is not None:
-        sources.append(("recovery_text", "Recovery text", display_path(recovery_text_file)))
+        sources.append(("recovery_text", display_path(recovery_text_file)))
     if payloads_file is not None:
-        sources.append(("payload_files", "Backup payload file", display_path(payloads_file)))
+        sources.append(("payload_files", display_path(payloads_file)))
     if not sources:
         return None
-    source_kind, source_label, source_summary = sources[0]
+    source_kind, source_summary = sources[0]
     if len(sources) > 1:
         source_kind = "recovery_inputs"
-        source_label = "Backup documents"
-        source_summary = "; ".join(source[2] for source in sources)
+        source_summary = "; ".join(source[1] for source in sources)
     return SourceSelection(
         source_kind=source_kind,
-        source_label=source_label,
         source_summary=source_summary,
         issue_section=issue_section,
         scan_paths=paths,
@@ -472,7 +406,6 @@ def folder_or_scans_source_selection(
     if backup_folder is not None:
         return SourceSelection(
             source_kind="backup_folder",
-            source_label="Backup folder",
             source_summary=display_path(backup_folder),
             issue_section=issue_section,
             backup_folder=backup_folder,
@@ -483,7 +416,6 @@ def folder_or_scans_source_selection(
         )
     return SourceSelection(
         source_kind="scanned_pages",
-        source_label="Backup documents",
         source_summary=_paths_source_summary(paths),
         issue_section=issue_section,
         scan_paths=paths,
@@ -578,36 +510,13 @@ def _assessment_from_recovery(
     document_ids = {
         frame.doc_id for frame in source_frames if frame.frame_type == FrameType.MAIN_DOCUMENT
     }
-    document_count = len(document_ids)
     issue = _first_source_issue(request, inspection.blocking_issues)
-    root_known = document_count == 1 or inspection.decoded_import_session is not None
-    identity = inspection.doc_id.hex() if root_known else ""
-    noun = "document" if document_count == 1 else "documents"
-    version_summary = f"{document_count} backup {noun} found"
     unlock = inspection.unlock
-    auth_count = len(
-        {
-            frame.doc_id
-            for frame in (*source_frames, *inspection.auth_frames)
-            if frame.frame_type == FrameType.AUTH
-        }
-    )
-    document_summary = (
-        f"{document_count} complete backup {noun}; authentication found for {auth_count}"
-    )
     return SourceAssessment(
-        source_kind=request.source_kind,
-        source_label=request.source_label,
-        source_summary=request.source_summary,
-        backup_identity=identity,
-        version_summary=version_summary,
         issue=issue,
-        document_summary=document_summary,
         unlock_summary=_source_unlock_summary(inspection),
         unlock_ready=unlock.satisfied,
-        has_updates=document_count > 1,
-        document_count=document_count,
-        root_doc_hash=inspection.doc_hash.hex() if root_known else "",
+        has_updates=len(document_ids) > 1,
     )
 
 
@@ -649,9 +558,6 @@ def _failed_assessment(
     message: str,
 ) -> SourceAssessment:
     return SourceAssessment(
-        source_kind=request.source_kind,
-        source_label=request.source_label,
-        source_summary=request.source_summary,
         issue=TaskIssue(
             code=code,
             message=message or "The selected backup source could not be assessed.",

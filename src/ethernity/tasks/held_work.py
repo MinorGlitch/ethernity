@@ -66,14 +66,6 @@ def held_work(
     return tuple(held)
 
 
-def is_untouched(state: TaskState, defaults: SettingsTaskState) -> bool:
-    """Tell whether a task is as it started, so that it can follow a changed setting."""
-
-    if isinstance(state, SettingsTaskState):
-        return not state.save_pending
-    return not changed_fields(state, defaults)
-
-
 def _things(state: TaskState, touched: set[str]) -> tuple[str, ...]:
     if not touched:
         return ()
@@ -102,5 +94,4 @@ __all__ = [
     "HeldWork",
     "SaysWhatItHolds",
     "held_work",
-    "is_untouched",
 ]

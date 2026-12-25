@@ -40,8 +40,6 @@ class TaskSection(BaseModel):
     title: str
     status: TaskSectionStatus
     summary: str
-    action_label: str | None = None
-    detail: str | None = None
 
 
 class TaskIssue(BaseModel):
@@ -88,7 +86,6 @@ class TaskPreview(BaseModel):
     title: str
     items: tuple[PreviewItem, ...] = ()
     warnings: tuple[TaskIssue, ...] = ()
-    writes_files: bool = True
 
 
 class TaskValidation(BaseModel):
@@ -106,18 +103,6 @@ class TaskValidation(BaseModel):
             return
         issue = next((issue for issue in self.issues if issue.severity == "error"), None)
         raise TaskValidationError(issue or TaskIssue(code="TASK_NOT_READY", message=message))
-
-
-class TaskExecutionPlan(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    summary: str
-    read_paths: tuple[Path, ...] = Field(default_factory=tuple)
-    output_paths: tuple[Path, ...] = Field(default_factory=tuple)
-    writes_files: bool = True
-    safety_notes: tuple[str, ...] = Field(default_factory=tuple)
-    trust_notes: tuple[str, ...] = Field(default_factory=tuple)
-    recovery_notes: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class TaskResultDetail(BaseModel):
@@ -171,23 +156,12 @@ class TaskDiagnosticBlock(BaseModel):
 
     title: str
     content: str
-    sensitive_content: str | None = None
-
-    def display_content(self, *, reveal_sensitive: bool) -> str:
-        if reveal_sensitive and self.sensitive_content is not None:
-            return self.sensitive_content
-        return self.content
 
 
 class TaskDiagnostics(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    title: str = "Internals"
     blocks: tuple[TaskDiagnosticBlock, ...] = ()
-
-    @property
-    def has_sensitive_values(self) -> bool:
-        return any(block.sensitive_content is not None for block in self.blocks)
 
 
 class TaskState(Protocol):
@@ -197,8 +171,4 @@ class TaskState(Protocol):
 
     def preview(self) -> TaskPreview: ...
 
-    def execution_plan(self) -> TaskExecutionPlan: ...
-
     def execute(self) -> TaskExecutionResult: ...
-
-    def recoverable_errors(self) -> tuple[TaskIssue, ...]: ...

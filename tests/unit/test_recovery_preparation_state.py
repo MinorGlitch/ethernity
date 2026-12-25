@@ -3,11 +3,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from ethernity.tasks import recovery_inputs, source_assessment
+from ethernity.tasks import recovery_inputs
 from ethernity.tasks.add_files import AddFilesTaskState, _AssessmentCache
 from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.source_assessment import SourceAssessment
 
@@ -16,9 +14,6 @@ def _save_assessment(state: RestoreTaskState) -> SourceAssessment:
     request = state.source_assessment_request()
     assert request is not None
     assessment = SourceAssessment(
-        source_kind=request.source_kind,
-        source_label=request.source_label,
-        source_summary=request.source_summary,
         issue=TaskIssue(code="SOURCE_INVALID", message="Invalid old input", section="source"),
     )
     assert state.store_source_assessment(request, assessment)
@@ -93,60 +88,8 @@ def test_review_config_copy_keeps_assessment_but_changed_config_invalidates_it(t
     assert state.current_source_assessment() is None
 
 
-@pytest.mark.parametrize(
-    "state_type",
-    [
-        RestoreTaskState,
-        AddFilesTaskState,
-        RebuildTaskState,
-        ReplaceRecoveryDocsTaskState,
-    ],
-)
-def test_presentation_reuses_source_revision_until_the_next_view(tmp_path, monkeypatch, state_type):
-    source = tmp_path / "source"
-    source.mkdir()
-    for index in range(30):
-        (source / f"page-{index}.pdf").write_bytes(b"source")
-    config = tmp_path / "config.toml"
-    config.write_text("config")
-    state = state_type(source_paths=[source], config_path=config)
-    assessment = _save_assessment(state)
-    revision = Mock(wraps=source_assessment.source_files_version)
-    monkeypatch.setattr(source_assessment, "source_files_version", revision)
-    read = Mock(wraps=Path.read_bytes)
-    monkeypatch.setattr(Path, "read_bytes", lambda path: read(path))
-
-    with state.presentation_snapshot():
-        for _ in range(3):
-            assert state.current_source_assessment() is assessment
-            state.sections()
-            state.validate_task()
-            state.preview()
-    assert revision.call_count == read.call_count == 1
-
-    (source / "new-page.pdf").write_bytes(b"changed")
-    with state.presentation_snapshot():
-        assert state.current_source_assessment() is None
-    assert revision.call_count == read.call_count == 2
-
-
-def test_presentation_scope_cleans_up_after_nested_failure(tmp_path):
-    source = tmp_path / "payload.txt"
-    source.write_text("old")
-    state = RestoreTaskState(payloads_file=source)
-    assessment = _save_assessment(state)
-    with pytest.raises(RuntimeError, match="failed view"):
-        with state.presentation_snapshot(), state.presentation_snapshot():
-            assert state.current_source_assessment() is assessment
-            raise RuntimeError("failed view")
-    source.write_text("new")
-    assert state.current_source_assessment() is None
-
-
 @pytest.mark.parametrize("change", ["config", "destination"])
-def test_add_files_display_reuses_review_key_without_retaining_stale_results(
-    tmp_path, monkeypatch, change
-):
+def test_add_files_display_reuses_review_key_without_retaining_stale_results(tmp_path, change):
     config = tmp_path / "config.toml"
     config.write_text("old")
     state = AddFilesTaskState(source_paths=[tmp_path / "backup.pdf"], config_path=config)
@@ -159,20 +102,14 @@ def test_add_files_display_reuses_review_key_without_retaining_stale_results(
         ),
     )
     state._assessment_cache = cached
-    read = Mock(wraps=Path.read_bytes)
-    monkeypatch.setattr(Path, "read_bytes", lambda path: read(path))
-    with state.presentation_snapshot():
-        state.validate_task()
-        state.preview()
-        assert state._current_assessment_cache() is cached
-    assert read.call_count == 1
+    state.validate_task()
+    state.preview()
+    assert state._current_assessment_cache() is cached
     if change == "config":
         config.write_text("new")
     else:
         state.output_dir = tmp_path / "new-output"
-    with state.presentation_snapshot():
-        assert state._current_assessment_cache() is None
-    assert read.call_count == 2
+    assert state._current_assessment_cache() is None
 
 
 def test_presentation_snapshot_cannot_authorize_a_stale_completion(tmp_path):
@@ -180,20 +117,8 @@ def test_presentation_snapshot_cannot_authorize_a_stale_completion(tmp_path):
     source.write_text("old")
     state = RestoreTaskState(payloads_file=source)
     assessment = _save_assessment(state)
-    with state.presentation_snapshot():
-        request = state.source_assessment_request()
-        assert request is not None
-        source.write_text("changed")
-        assert not state.store_source_assessment(request, assessment)
+    request = state.source_assessment_request()
+    assert request is not None
+    source.write_text("changed")
+    assert not state.store_source_assessment(request, assessment)
     assert state.current_source_assessment() is None
-
-
-def test_inventory_key_tracks_replaced_recovery_sheets_but_ignores_output(tmp_path):
-    sheet = tmp_path / "sheet.pdf"
-    sheet.write_bytes(b"first")
-    state = RestoreTaskState(source_paths=[tmp_path / "backup.pdf"], recovery_documents=[sheet])
-    key = state.inspection_key()
-    state.output_path = tmp_path / "restored"
-    assert state.inspection_key() == key
-    sheet.write_bytes(b"replacement")
-    assert state.inspection_key() != key

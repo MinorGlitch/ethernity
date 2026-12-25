@@ -35,9 +35,6 @@ class BackupEstimate:
     ``encrypted_bytes`` is the expected size after encryption, which is what has to fit on paper.
     """
 
-    file_count: int
-    input_bytes: int
-    document_bytes: int
     backup_pages: int
     qr_count: int
     encrypted_bytes: int | None = None
@@ -57,7 +54,7 @@ def estimate_backup(request: BackupRequest) -> BackupEstimate:
         BackupFile(path=item.relative_path, data=item.data, mtime=item.mtime)
         for item in prepared.input_files
     ]
-    document, raw_payload = encode_standalone_backup(
+    document, _ = encode_standalone_backup(
         parts,
         sealed=prepared.plan.sealed,
         signing_seed=None if prepared.plan.sealed else bytes(32),
@@ -110,9 +107,6 @@ def estimate_backup(request: BackupRequest) -> BackupEstimate:
     summary = plan_document_summary(inputs)
     cancellation_point()
     return BackupEstimate(
-        file_count=len(prepared.input_files),
-        input_bytes=len(raw_payload),
-        document_bytes=len(document),
         backup_pages=summary.page_count,
         qr_count=len(frames),
         encrypted_bytes=ciphertext_size,

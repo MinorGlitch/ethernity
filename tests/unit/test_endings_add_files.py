@@ -72,7 +72,7 @@ def stories(
     )
     count = UpdateCount(
         key=update_count_key(state),
-        measure=InputMeasure(files=8, bytes=59_800, hidden_files=0, problem=None, complete=True),
+        measure=InputMeasure(files=8, bytes=59_800, problem=None, complete=True),
         plan=PagePlan(
             documents=(DocumentPages(kind="backup", pages=5), DocumentPages(kind="guide", pages=2)),
             exact=True,

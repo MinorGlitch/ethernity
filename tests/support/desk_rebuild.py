@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Hashable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
@@ -42,15 +42,12 @@ PAGES: Mapping[DocumentKind, int] = {"backup": 9, "guide": 2, "inventory": 1}
 WITH_SHEETS = open_snapshot(sheets=(sheet(1), sheet(2), sheet(3)))
 BARE = open_snapshot(by_passphrase=True)
 
-Count = Callable[
-    [RebuildTaskState, OpenBackupSnapshot, Hashable, RebuiltContents | None], RebuildCount
-]
+Count = Callable[[RebuildTaskState, OpenBackupSnapshot, RebuiltContents | None], RebuildCount]
 
 
 def quick_count(
     state: RebuildTaskState,
     _snapshot: OpenBackupSnapshot,
-    key: Hashable,
     _contents: RebuiltContents | None = None,
     *,
     pages: Mapping[DocumentKind, int] = PAGES,
@@ -59,7 +56,7 @@ def quick_count(
 
     named = documents_to_rebuild(state).documents
     documents = tuple(replace(document, pages=pages[document.kind]) for document in named)
-    return RebuildCount(key=key, plan=PagePlan(documents=documents, exact=False))
+    return RebuildCount(plan=PagePlan(documents=documents, exact=False))
 
 
 class HeldRebuild(RebuildTaskState):

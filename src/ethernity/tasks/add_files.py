@@ -19,8 +19,7 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -59,7 +58,6 @@ from ethernity.tasks.models import (
     CreatedDocument,
     DocumentKind,
     PreviewItem,
-    TaskExecutionPlan,
     TaskExecutionResult,
     TaskIssue,
     TaskPreview,
@@ -101,7 +99,6 @@ from ethernity.tasks.restore import restore_choices
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.tasks.source_assessment import (
     ContentRecoveryTaskState,
-    SourceAssessmentRequest,
     SourceSelection,
 )
 from ethernity.workflows.add_files.capacity import require_rebuildable_result
@@ -167,26 +164,24 @@ class AddFilesTaskState(ContentRecoveryTaskState):
     recovery_sheet_count: int = 3
 
     _assessment_cache: _AssessmentCache | None = PrivateAttr(default=None)
-    _presentation_assessment_key: bytes | None = PrivateAttr(default=None)
-
-    @contextmanager
-    def presentation_snapshot(
-        self, request: SourceAssessmentRequest | None = None
-    ) -> Iterator[None]:
-        previous_key = self._presentation_assessment_key
-        with super().presentation_snapshot(request):
-            if self._assessment_cache is not None:
-                self._presentation_assessment_key = self._assessment_key()
-            try:
-                yield
-            finally:
-                self._presentation_assessment_key = previous_key
+    # Which opened backup ``update_mode`` is for. None until the task was given one.
+    _backup_number: int | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _validate_advanced_options(self) -> AddFilesTaskState:
         validate_backup_print_options(self.design, self.paper_size, self.qr_chunk_size)
         validate_recovery_sheet_counts(self.recovery_threshold, self.recovery_sheet_count)
         return self
+
+    def follow_backup(self, number: int) -> None:
+        if self._backup_number not in (None, number):
+            self.update_mode = None
+        self._backup_number = number
+
+    def follow_backup_of(self, state: AddFilesTaskState) -> None:
+        """Stay with the backup of the state that this one was made from."""
+
+        self._backup_number = state._backup_number
 
     @property
     def new_files(self) -> tuple[Path, ...]:
@@ -301,7 +296,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
                 title="Current backup",
                 status=self._source_status(),
                 summary=self._source_summary(),
-                action_label="Choose backup source...",
             ),
             TaskSection(
                 key="files",
@@ -310,7 +304,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
                     "ready" if has_selected_inputs(self.input_paths, self.input_dirs) else "missing"
                 ),
                 summary=self._input_summary(),
-                action_label="Choose files...",
             ),
             unlock_section(self, "Unlock backup"),
             confirmed_source_section(
@@ -323,7 +316,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
                 summary=display_path(output_dir)
                 if output_dir is not None
                 else "Automatic folder in the current directory",
-                action_label="Choose output folder...",
             ),
             advanced_section((), self._advanced_warnings(), self._advanced_summary()),
         )
@@ -335,7 +327,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             section.model_copy(
                 update={
                     "status": "blocked",
-                    "detail": cache.issue.message,
                 }
             )
             if section.key == issue_section
@@ -537,40 +528,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             warnings=warnings,
         )
 
-    def execution_plan(self) -> TaskExecutionPlan:
-        output_folder = self.resolved_output_dir()
-        cache = self._current_assessment_cache()
-        assessment = cache.assessment if cache is not None else None
-        assessed = assessment.assessed if assessment is not None else None
-        recovery_output = self._recovery_sheet_output_path(assessment)
-        outputs = tuple(path for path in (output_folder, recovery_output) if path is not None)
-        summary = (
-            f"Create backup update {assessed.prepared.next_index:02d} in {output_folder}"
-            if assessed is not None
-            else f"Add files to {output_folder or 'an automatic update folder'}"
-        )
-        return TaskExecutionPlan(
-            summary=summary,
-            read_paths=self._read_paths(),
-            output_paths=outputs,
-            writes_files=True,
-            safety_notes=(
-                "New update documents are written to the selected output folder.",
-                "Matching paths are replaced. Other paths are not deleted or renamed.",
-            ),
-            trust_notes=(
-                f"Backup version: {self._freshness_summary()}",
-                "Latest means the newest valid version in the documents you loaded.",
-            ),
-            recovery_notes=(
-                f"Unlock: {unlock_input_summary(self)}",
-                self._chain_recovery_guidance(
-                    assessed.prepared.next_index if assessed is not None else None
-                ),
-                self._recovery_plan_note(),
-            ),
-        )
-
     def execute(self) -> TaskExecutionResult:
         if self._current_assessment_cache() is None:
             self.prepare_review()
@@ -727,9 +684,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             documents=_saved_documents(output_paths),
         )
 
-    def recoverable_errors(self) -> tuple[TaskIssue, ...]:
-        return self.validate_task().issues
-
     def to_add_files_request(self) -> AddFilesRequest:
         base_dir = self.base_dir
         if base_dir is None and self.use_saved_base_dir:
@@ -766,18 +720,12 @@ class AddFilesTaskState(ContentRecoveryTaskState):
         )
 
     def _assessment_key(self) -> bytes:
-        if self._presentation_assessment_key is not None:
-            return self._presentation_assessment_key
         state_payload = self.model_dump_json(exclude={"config_path"}).encode("utf-8")
-        request = self._presentation_request[0] if self._presentation_request else None
-        if request is not None:
-            config_version = request.config_version
-        else:
-            try:
-                config_payload = resolve_config_snapshot_path(self.config_path).read_bytes()
-            except OSError as exc:
-                config_payload = f"{type(exc).__name__}:{exc}".encode()
-            config_version = hashlib.sha256(config_payload).hexdigest()
+        try:
+            config_payload = resolve_config_snapshot_path(self.config_path).read_bytes()
+        except OSError as exc:
+            config_payload = f"{type(exc).__name__}:{exc}".encode()
+        config_version = hashlib.sha256(config_payload).hexdigest()
         return hashlib.sha256(state_payload + b"\0" + config_version.encode()).digest()
 
     def _current_assessment_cache(self) -> _AssessmentCache | None:
@@ -794,13 +742,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
         if request is not None:
             return request.source_summary
         return "Choose backup documents, printed text, or exported data."
-
-    def _read_paths(self) -> tuple[Path, ...]:
-        return self.content_read_paths(
-            auth_text_file=self.auth_text_file,
-            auth_payloads_file=self.auth_payloads_file,
-            content_paths=(*self.input_paths, *self.input_dirs),
-        )
 
     def _freshness_summary(self) -> str:
         if self.expected_head_doc_hash is not None:
@@ -860,15 +801,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             f"{self.recovery_threshold} needed to restore"
         )
 
-    def _recovery_plan_note(self) -> str:
-        inherited = "The update uses the same passphrase and signing key."
-        if not self.create_recovery_sheets:
-            return f"{inherited} No new recovery sheets will be created."
-        return (
-            f"{inherited} After saving the update, create "
-            f"{self.recovery_sheet_count} recovery sheets for it."
-        )
-
     def resolved_update_mode(self) -> UpdateMode | None:
         cache = self._current_assessment_cache()
         assessed = cache.assessment.assessed if cache and cache.assessment else None
@@ -898,12 +830,6 @@ class AddFilesTaskState(ContentRecoveryTaskState):
         if next_index is None:
             return "Recovery requires the original backup and every update."
         return f"Recovery requires the original backup and updates 01 through {next_index:02d}."
-
-    def _recovery_sheet_output_path(
-        self,
-        assessment: AddFilesAssessment | None,
-    ) -> Path | None:
-        return assessment.recovery_sheet_output_dir if assessment is not None else None
 
 
 def _assessment_issue_section(issue: AddFilesIssue) -> str:
@@ -1121,9 +1047,7 @@ def _plan_update_pages(state: AddFilesTaskState, snapshot: OpenBackupSnapshot) -
 
 
 # The pages of a sheet depend on the passphrase alone, and not on how large the backup is.
-_ANY_ESTIMATE = BackupEstimate(
-    file_count=1, input_bytes=1, document_bytes=1, backup_pages=1, qr_count=1, encrypted_bytes=1
-)
+_ANY_ESTIMATE = BackupEstimate(backup_pages=1, qr_count=1, encrypted_bytes=1)
 
 
 def _plan_new_sheets(
@@ -1257,7 +1181,6 @@ def _files_problem(state: AddFilesTaskState, measure: file_scan.InputMeasure) ->
 class UpdateFolderCheck:
     """What was found at the folder of an update. ``pages`` can be loaded if it is one already."""
 
-    folder: Path
     issue: TaskIssue | None = None
     pages: tuple[Path, ...] = ()
 
@@ -1276,7 +1199,7 @@ def check_update_folder(
 
     issue = check_save_folder(folder, must_be_new=True)
     there = issue is not None and issue.code == _IS_THERE and folder.is_dir()
-    return UpdateFolderCheck(folder, issue, look((folder,)) if there else ())
+    return UpdateFolderCheck(issue, look((folder,)) if there else ())
 
 
 _IS_THERE = "SAVE_FOLDER_EXISTS"

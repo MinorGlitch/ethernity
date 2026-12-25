@@ -12,13 +12,17 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks import backup as backup_task
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.held_work import HeldWork, held_work, is_untouched
+from ethernity.tasks.held_work import HeldWork, held_work
 from ethernity.tasks.kit import PrintKitTaskState
 from ethernity.tasks.page_plan import backup_count_key
 from ethernity.tasks.rebuild import RebuildTaskState
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.saved_defaults import follow_saved_settings, state_from_saved_defaults
+from ethernity.tasks.saved_defaults import (
+    changed_fields,
+    follow_saved_settings,
+    state_from_saved_defaults,
+)
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.tasks.task_types import TaskKey, TaskState
 
@@ -49,7 +53,6 @@ def states(settings: SettingsTaskState) -> dict[TaskKey, TaskState]:
 
 def test_a_fresh_start_holds_nothing_whatever_the_settings_are(states, settings) -> None:
     assert held_work(states, settings) == ()
-    assert all(is_untouched(state, settings) for state in states.values())
 
 
 def test_marked_files_are_held(states, settings, tmp_path: Path) -> None:
@@ -57,7 +60,6 @@ def test_marked_files_are_held(states, settings, tmp_path: Path) -> None:
         states["backup"].mark(tmp_path / f"{number}.txt")
 
     assert held_work(states, settings) == (HeldWork("backup", ("8 marked files",)),)
-    assert not is_untouched(states["backup"], settings)
 
 
 def test_a_marked_folder_is_not_called_a_file(states, settings, tmp_path: Path) -> None:
@@ -132,7 +134,6 @@ def test_what_was_cleared_again_is_not_held(states, settings, tmp_path: Path) ->
     backup.set_sheet_count(5)
 
     assert held_work(states, settings) == ()
-    assert is_untouched(backup, settings)
 
 
 SAVED_CHOICES: tuple[dict[str, object], ...] = (
@@ -201,12 +202,11 @@ def test_a_choice_that_was_put_back_is_not_held(steps, saved: SettingsTaskState)
     first, back = steps
     if backup.step_choice(*first, saved) is None:
         assert _changed(backup, saved)
-        assert not is_untouched(backup, saved)
+        assert held_work({"backup": backup}, saved) != ()
         assert backup.step_choice(*back, saved) is None
 
     assert _changed(backup, saved) == []
     assert held_work({"backup": backup}, saved) == ()
-    assert is_untouched(backup, saved)
     assert backup_count_key(backup) == key
 
 
@@ -227,7 +227,6 @@ def test_choices_are_held_exactly_when_a_row_says_that_they_changed(steps, order
         backup.step_choice(name, step, saved)
 
         untouched = not _changed(backup, saved)
-        assert is_untouched(backup, saved) == untouched
         assert (held_work({"backup": backup}, saved) == ()) == untouched
         assert not untouched or backup_count_key(backup) == key
 
@@ -240,7 +239,7 @@ def test_picking_the_folders_from_the_settings_again_is_not_held(tmp_path: Path)
     backup.output_dir = Path.home() / "papers"
 
     assert _changed(backup, saved) == []
-    assert is_untouched(backup, saved)
+    assert held_work({"backup": backup}, saved) == ()
 
     backup.output_dir = tmp_path
     assert held_work({"backup": backup}, saved) == (HeldWork("backup", ("changed choices",)),)
@@ -252,14 +251,15 @@ def test_a_changed_setting_does_not_touch_the_tasks_that_still_have_the_old_one(
     settings.set_setting_value("render_style", "ledger")
     settings.set_setting_value("backup_shard_count", 7)
 
-    assert all(is_untouched(state, settings) for state in states.values())
+    assert not any(
+        changed_fields(state, settings) for state in states.values() if state is not settings
+    )
 
 
 def test_settings_that_are_not_saved_yet_are_held(states, settings) -> None:
     settings.save_pending = True
 
     assert held_work(states, settings) == (HeldWork("settings", ("unsaved settings",)),)
-    assert not is_untouched(settings, settings)
 
 
 @pytest.mark.parametrize("density", [None, 512, 640, 700])
@@ -276,7 +276,6 @@ def test_the_density_that_becomes_the_saved_one_is_no_longer_a_change(
     changed = _changed(backup, after)
     assert changed == ([] if density == 640 else ["qr_chunk_size"])
     assert (held_work({"backup": backup}, after) == ()) == (density == 640)
-    assert is_untouched(backup, after) == (density == 640)
 
 
 def test_a_backup_that_leaves_the_density_open_holds_nothing_when_the_saved_one_changes() -> None:
@@ -367,17 +366,6 @@ def test_a_paper_size_that_the_chosen_design_does_not_have_gives_way(
 
     assert (followed.design, followed.paper_size) == ("archive", "A4")
     assert followed.base_dir == Path("/records")
-
-
-def test_the_page_count_of_the_old_settings_is_not_kept(tmp_path: Path) -> None:
-    before, after = _saved({}), _saved({"qr_chunk_size": 700})
-    backup = state_from_saved_defaults(BackupTaskState, {}, before)
-    backup.mark(tmp_path / "will.pdf")
-    request = backup.estimate_request()
-    assert request is not None
-    assert backup.store_estimate(request, None, error="too large")
-
-    assert follow_saved_settings(backup, before, after).estimate_error() is None
 
 
 def test_settings_that_are_being_edited_are_not_replaced() -> None:

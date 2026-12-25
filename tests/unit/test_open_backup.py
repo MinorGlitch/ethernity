@@ -17,12 +17,13 @@ from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup_reader import read_backup
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask, VersionState
 from ethernity.tasks.fingerprint import compare_fingerprint
-from ethernity.tasks.held_work import is_untouched
+from ethernity.tasks.held_work import held_work
 from ethernity.tasks.open_backup import OpenBackup
 from ethernity.tasks.rebuild import RebuildTaskState
 from ethernity.tasks.recovery_inputs import SheetsIn, SheetTarget, check_sheets
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
+from ethernity.tasks.saved_defaults import follow_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
 from tests.unit.small_backups import (
     FILES,
@@ -499,9 +500,6 @@ def test_sheets_unlock_once_there_are_enough(tmp_path: Path) -> None:
     loaded.backup.fill("restore", state)
     assert state.recovery_payload_files == [one, two]
 
-    loaded.backup.remove_sheets(one)
-    assert loaded.read().needs == "1 more sheet needed: 1 or 3"
-
 
 def test_a_file_of_sheets_that_is_not_there_is_named(tmp_path: Path) -> None:
     loaded = load(export(tmp_path, *small_backup().signed), None, tmp_path / "gone.pdf")
@@ -887,13 +885,53 @@ def test_a_closed_backup_leaves_a_task_as_it_was_before(
     backup.load(BackupSource.from_paths([folder]))
     backup.use_passphrase(PASSPHRASE)
     backup.fill(task, state)
-    assert not is_untouched(state, defaults)
+    assert held_work({task: state}, defaults) != ()
 
     backup.close()
     backup.fill(task, state)
 
-    assert is_untouched(state, defaults)
+    assert held_work({task: state}, defaults) == ()
     assert backup.phase == "nothing"
+
+
+def test_what_updates_hold_is_chosen_for_one_backup() -> None:
+    backup, state = OpenBackup(), AddFilesTaskState()
+    source = BackupSource("text", text=small_backup().original.text)
+    backup.load(source)
+    backup.fill("add_files", state)
+    state.update_mode = UpdateMode.INCREMENTAL
+
+    # The desk fills the task after every change, and empties it while another tab is in front.
+    backup.use_passphrase(PASSPHRASE)
+    backup.fill("add_files", state)
+    OpenBackup().fill("add_files", state)
+    backup.fill("add_files", state)
+    assert state.update_mode == UpdateMode.INCREMENTAL
+
+    backup.load(BackupSource("text", text="another original"))
+    backup.fill("add_files", state)
+    assert state.update_mode is None
+
+    state.update_mode = UpdateMode.INCREMENTAL
+    backup.close()
+    backup.fill("add_files", state)
+    assert state.update_mode is None
+
+
+def test_saved_settings_do_not_take_what_updates_hold_to_another_backup() -> None:
+    before, after = SettingsTaskState(), SettingsTaskState()
+    after.set_setting_value("page_size", "LETTER")
+    backup, state = OpenBackup(), AddFilesTaskState()
+    backup.load(BackupSource("text", text="an original"))
+    backup.fill("add_files", state)
+    state.update_mode = UpdateMode.INCREMENTAL
+
+    followed = follow_saved_settings(state, before, after)
+    assert (followed.paper_size, followed.update_mode) == ("LETTER", UpdateMode.INCREMENTAL)
+
+    backup.load(BackupSource("text", text="another original"))
+    backup.fill("add_files", followed)
+    assert followed.update_mode is None
 
 
 def test_secrets_are_not_shown_when_something_is_printed(single: Loaded) -> None:

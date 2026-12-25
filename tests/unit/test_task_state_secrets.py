@@ -59,7 +59,6 @@ def test_a_task_does_not_show_pasted_recovery_text(task: type[ContentRecoveryTas
 def test_a_chosen_source_does_not_show_pasted_recovery_text() -> None:
     selection = SourceSelection(
         source_kind="recovery_text",
-        source_label="Pasted text",
         source_summary="1 line",
         issue_section="source",
         recovery_text=SECRET,

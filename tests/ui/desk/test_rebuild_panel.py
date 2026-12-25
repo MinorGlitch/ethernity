@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Hashable
 from pathlib import Path
 from threading import Event
 
@@ -105,8 +104,8 @@ async def test_an_unsigned_backup_can_not_be_rebuilt(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_a_design_that_does_not_fit_is_told(tmp_path: Path) -> None:
-    def fail(state, snapshot, key: Hashable, contents) -> RebuildCount:
-        return RebuildCount(key=key, problem=DOES_NOT_FIT)
+    def fail(state, snapshot, contents) -> RebuildCount:
+        return RebuildCount(problem=DOES_NOT_FIT)
 
     async with open_rebuild(tmp_path, count=fail) as desk:
         await desk.wait_to_see("Doesn't fit this design")
@@ -125,11 +124,11 @@ class CountsFromTheSecondTimeOn:
     def __init__(self) -> None:
         self.failed = False
 
-    def __call__(self, state, snapshot, key: Hashable, contents) -> RebuildCount:
+    def __call__(self, state, snapshot, contents) -> RebuildCount:
         if not self.failed:
             self.failed = True
             raise OSError("no plum orbit candle")
-        return quick_count(state, snapshot, key)
+        return quick_count(state, snapshot)
 
 
 @on_the_desk
@@ -175,9 +174,9 @@ async def test_pages_that_can_not_be_read_are_told_and_read_again(tmp_path: Path
 async def test_the_user_need_not_wait_for_the_count(tmp_path: Path) -> None:
     end = Event()
 
-    def wait(state, snapshot, key: Hashable, contents) -> RebuildCount:
+    def wait(state, snapshot, contents) -> RebuildCount:
         end.wait(10)
-        return quick_count(state, snapshot, key)
+        return quick_count(state, snapshot)
 
     try:
         async with open_rebuild(tmp_path, count=wait) as desk:

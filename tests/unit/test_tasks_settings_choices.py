@@ -12,6 +12,7 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.settings import (
+    SETTING_DESCRIPTORS,
     SettingsTaskState,
     read_settings_file,
     save_settings,
@@ -59,7 +60,7 @@ def test_every_saved_setting_has_exactly_one_row() -> None:
     keys = [row.key for row in settings.choice_rows() if isinstance(row, ChoiceRow)]
 
     assert len(keys) == len(set(keys))
-    assert {descriptor.key for descriptor in settings.descriptors()} <= set(keys)
+    assert {descriptor.key for descriptor in SETTING_DESCRIPTORS} <= set(keys)
 
 
 def test_the_rows_say_the_values_in_words() -> None:

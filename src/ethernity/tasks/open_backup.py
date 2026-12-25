@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from dataclasses import replace
+from itertools import count
 from pathlib import Path
 
 from ethernity.tasks.backup_reader import read_backup
@@ -37,6 +38,9 @@ from ethernity.workflows.recovery.session import RecoverySession
 
 STILL_READING = "Still reading it"
 
+# Every backup that is opened, and every closing, has its own number.
+_NUMBERS = count(1)
+
 
 class OpenBackup:
     """The backup that is open now. The app keeps one, and every task works on it.
@@ -54,10 +58,13 @@ class OpenBackup:
     def __init__(self) -> None:
         self.turn = asyncio.Lock()
         self.close()
+        # Nothing was open yet, so there is no backup that a task could still have choices for.
+        self._number = None
 
     def close(self) -> None:
         """Forget the backup, with its passphrase and its decrypted files."""
 
+        self._number: int | None = next(_NUMBERS)
         self._source: BackupSource | None = None
         self._passphrase: str | None = None
         self._sheet_files: tuple[Path, ...] = ()
@@ -171,9 +178,6 @@ class OpenBackup:
         self._sheet_files = tuple(dict.fromkeys((*self._sheet_files, *paths)))
         if not keep_passphrase:
             self._passphrase = None
-
-    def remove_sheets(self, path: Path) -> None:
-        self._sheet_files = tuple(item for item in self._sheet_files if item != path)
 
     def allow_unsigned_pages(self, allow: bool) -> None:
         self._allow_unsigned = allow
@@ -305,6 +309,8 @@ class OpenBackup:
             if name in fields and getattr(state, name) != value:
                 setattr(state, name, value)
         state.use_recovery_session(self._unsigned_session if unsigned else self._session)
+        if self._number is not None:
+            state.follow_backup(self._number)
 
     def _values_for(self, task: OpenTask, *, folder_field: bool) -> dict[str, object]:
         source = self._source or BackupSource("files")

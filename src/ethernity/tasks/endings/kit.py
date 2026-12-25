@@ -6,12 +6,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ethernity.tasks.endings import (
+    ERROR_HINT,
     RunStory,
     StepState,
     StoryAct,
     StoryButton,
     StoryStep,
     StoryText,
+    story_buttons,
 )
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.kit import ApprovedKit
@@ -21,14 +23,9 @@ from ethernity.tasks.run_progress import RunProgress
 
 # "look_again" and "larger_codes" are of the kit: its screen looks at the place of the file once
 # more, or opens the options.
-_LABELS: dict[StoryAct, str] = {
+_OWN_LABELS: dict[StoryAct, str] = {
     "go_back": "Back to the kit",
-    "start_again": "Start again",
-    "try_again": "Try again",
     "look_again": "Look again",
-    "larger_codes": "Use larger codes",
-    "choose_folder": "Choose another folder",
-    "open_folder": "Open the folder",
     "open_pdfs": "Open the PDF",
 }
 
@@ -39,7 +36,6 @@ _PLACE_REASONS: dict[FailureReason, StoryText] = {
 }
 
 _ANOTHER_RUN = "Another run asks before it replaces a file."
-_ERROR_HINT = "e shows the error itself"
 
 _NEXT_STEPS = (
     StoryStep(
@@ -163,20 +159,20 @@ class KitStories:
                 steps=steps,
                 buttons=_buttons("open_folder", "go_back"),
                 first_button="open_folder",
-                hint=_ERROR_HINT,
+                hint=ERROR_HINT,
                 folder=self.folder,
                 place="file",
             )
-        acts = self._way_on(failure)
+        first, *others = self._way_on(failure)
         return RunStory(
             title="The kit was not replaced" if self.replaces else "The kit was not made",
             sentence=where,
             reason=self._reason(failure),
             outcomes=(self._nothing_saved(),),
             steps=steps,
-            buttons=_buttons(*acts),
-            first_button=acts[0],
-            hint=_ERROR_HINT,
+            buttons=_buttons(first, *others),
+            first_button=first,
+            hint=ERROR_HINT,
         )
 
     def done(
@@ -263,7 +259,7 @@ def _not_seen(title: str, reason: StoryText) -> RunStory:
 
 
 def _buttons(*acts: StoryAct) -> tuple[StoryButton, ...]:
-    return tuple(StoryButton(act, _LABELS[act]) for act in acts)
+    return story_buttons(_OWN_LABELS, *acts)
 
 
 def _stages(progress: RunProgress, now: StepState) -> tuple[StoryStep, ...]:

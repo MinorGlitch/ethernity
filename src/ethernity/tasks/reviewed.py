@@ -10,14 +10,11 @@ from tempfile import TemporaryDirectory
 
 from ethernity.config import get_config_snapshot, resolve_config_snapshot_path
 from ethernity.tasks.models import (
-    TaskExecutionPlan,
     TaskExecutionResult,
     TaskPreview,
     TaskValidation,
 )
-from ethernity.tasks.presentation.models import ReviewDetail
-from ethernity.tasks.presentation.registry import build_review_details
-from ethernity.tasks.task_types import TaskKey, TaskState
+from ethernity.tasks.task_types import TaskState
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,18 +50,15 @@ class ReviewedConfig:
 
 @dataclass(frozen=True, slots=True)
 class ReviewedTask:
-    """The exact task state and plan approved for one execution attempt."""
+    """The exact task state approved for one execution attempt."""
 
-    task: TaskKey
     state_snapshot: TaskState = field(repr=False)
     validation: TaskValidation = field(repr=False)
     preview: TaskPreview = field(repr=False)
-    plan: TaskExecutionPlan = field(repr=False)
-    review_details: tuple[ReviewDetail, ...] = field(repr=False)
     reviewed_config: ReviewedConfig = field(repr=False)
 
     @classmethod
-    def capture(cls, task: TaskKey, state: TaskState) -> ReviewedTask:
+    def capture(cls, state: TaskState) -> ReviewedTask:
         snapshot = state.model_copy(deep=True)
         reviewed_config = ReviewedConfig.capture(snapshot.config_path)
         with reviewed_config.temporary_path() as config_path:
@@ -74,16 +68,11 @@ class ReviewedTask:
                 prepare_review()
             validation = snapshot.validate_task()
             preview = snapshot.preview()
-            plan = snapshot.execution_plan()
         snapshot.config_path = reviewed_config.source_path
-        review_details = build_review_details(task, snapshot, plan)
         return cls(
-            task=task,
             state_snapshot=snapshot,
             validation=validation,
             preview=preview,
-            plan=plan,
-            review_details=review_details,
             reviewed_config=reviewed_config,
         )
 

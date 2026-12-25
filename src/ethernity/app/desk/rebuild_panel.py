@@ -70,9 +70,7 @@ _SHORT_NAMES: Mapping[str, str] = dict(
 _WITH_SHEETS = NewSheets(RECOMMENDED_RECOVERY)
 
 ReadContents = Callable[[RebuildTaskState], RebuiltContents]
-CountPages = Callable[
-    [RebuildTaskState, OpenBackupSnapshot, Hashable, RebuiltContents], RebuildCount
-]
+CountPages = Callable[[RebuildTaskState, OpenBackupSnapshot, RebuiltContents], RebuildCount]
 
 
 class RebuildDocuments(PanelDocuments):
@@ -153,7 +151,7 @@ class RebuildPanel(PrintingPanel):
                     Words().data_bind(words=RebuildPanel.size_words),
                 )
                 yield FileTree(mode="viewing").data_bind(RebuildPanel.rows, RebuildPanel.inside)
-        documents = RebuildDocuments(chip="passphrase").data_bind(lit=RebuildPanel.lit_document)
+        documents = RebuildDocuments().data_bind(lit=RebuildPanel.lit_document)
         # The guide can still grow by a page when it is made.
         yield self.prints(documents, planned=True)
 
@@ -324,14 +322,14 @@ class RebuildPanel(PrintingPanel):
     async def count_pages(
         self, state: RebuildTaskState, snapshot: OpenBackupSnapshot, key: Hashable, facts: DeskFacts
     ) -> None:
-        count = RebuildCount(key=key, problem=BACKUP_NOT_READ)
+        count = RebuildCount(problem=BACKUP_NOT_READ)
         with Attempt():
             async with facts.opened.turn:
                 run = await asyncio.to_thread(rebuild_to_run, state, facts.folder)
                 contents = await ExecutionControl().run_in_thread(partial(self._read, run))
-            count = RebuildCount(key=key, problem=PAGES_NOT_COUNTED)
+            count = RebuildCount(problem=PAGES_NOT_COUNTED)
             count = await ExecutionControl().run_in_thread(
-                partial(self._lay_out, run, snapshot, key, contents)
+                partial(self._lay_out, run, snapshot, contents)
             )
         if key == self._counting:
             self._count = count

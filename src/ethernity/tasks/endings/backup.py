@@ -8,12 +8,14 @@ from pathlib import Path
 from ethernity.tasks.backup import BackupTaskState, lost_sheets_warning
 from ethernity.tasks.backup_facts import SheetQuorum
 from ethernity.tasks.endings import (
+    ERROR_HINT,
     RunStory,
     StepState,
     StoryAct,
     StoryButton,
     StoryStep,
     StoryText,
+    story_buttons,
 )
 from ethernity.tasks.file_scan import InputMeasure, format_size
 from ethernity.tasks.file_summary import format_count
@@ -33,15 +35,7 @@ _DOCUMENT_NAMES: dict[DocumentKind, str] = {
     "kit": "Recovery kit",
 }
 
-_LABELS: dict[StoryAct, str] = {
-    "go_back": "Back to the files",
-    "start_again": "Start again",
-    "try_again": "Try again",
-    "larger_codes": "Use larger codes",
-    "choose_folder": "Choose another folder",
-    "open_folder": "Open the folder",
-    "open_pdfs": "Open the PDFs",
-}
+_OWN_LABELS: dict[StoryAct, str] = {"go_back": "Back to the files"}
 
 # Each failure says what happened, what helps, and offers the way that helps most first.
 _FILE_REASONS: dict[FailureReason, tuple[str, str]] = {
@@ -174,7 +168,7 @@ class BackupStories:
             steps=_stages(progress, reached="failed"),
             buttons=_buttons(*acts),
             first_button=acts[0],
-            hint="e shows the error itself",
+            hint=ERROR_HINT,
         )
 
     def done(
@@ -256,7 +250,7 @@ class BackupStories:
             steps=_stages(progress, reached="failed"),
             buttons=_buttons("open_folder", "go_back"),
             first_button="open_folder",
-            hint="e shows the error itself",
+            hint=ERROR_HINT,
             folder=self._place(progress.folder),
         )
 
@@ -410,7 +404,7 @@ def _were_made(result: TaskExecutionResult) -> str:
 
 
 def _buttons(*acts: StoryAct) -> tuple[StoryButton, ...]:
-    return tuple(StoryButton(act, _LABELS[act]) for act in acts)
+    return story_buttons(_OWN_LABELS, *acts)
 
 
 def _way_on(failure: RunFailure) -> tuple[StoryAct, StoryAct]:

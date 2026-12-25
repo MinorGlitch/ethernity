@@ -175,7 +175,7 @@ def test_a_fault_of_the_desk_does_not_become_an_ending(tmp_path: Path) -> None:
         if progress.stage is not None:
             raise LookupError("a fault of the desk")
 
-    reviewed = ReviewedTask.capture(job.task, job.state)
+    reviewed = ReviewedTask.capture(job.state)
     with pytest.raises(LookupError, match="a fault of the desk"):
         run_to_ending(job, reviewed, ExecutionControl(), show)
     assert saved(tmp_path) == []

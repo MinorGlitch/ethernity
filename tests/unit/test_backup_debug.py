@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from ethernity.crypto import signing
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_debug import blocks_without_secrets
 from ethernity.tasks.models import TaskDiagnosticBlock, TaskDiagnostics
@@ -18,7 +21,11 @@ def _diagnostics(folder: Path) -> TaskDiagnostics:
     return BackupTaskState(input_paths=[file], passphrase=PASSPHRASE).diagnostics()
 
 
-def test_what_is_shown_has_no_passphrase_no_contents_and_no_private_key(tmp_path: Path) -> None:
+def test_what_is_shown_has_no_passphrase_no_contents_and_no_private_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private, public = signing.generate_signing_keypair()
+    monkeypatch.setattr(signing, "generate_signing_keypair", lambda: (private, public))
     diagnostics = _diagnostics(tmp_path)
     shown = blocks_without_secrets(diagnostics)
     assert [block.title for block in shown] == [
@@ -27,12 +34,11 @@ def test_what_is_shown_has_no_passphrase_no_contents_and_no_private_key(tmp_path
         "Backup metadata (CBOR)",
         "Signing Public Key (hex)",
     ]
-    (private,) = (b for b in diagnostics.blocks if b.title == "Signing Private Key (hex)")
-    assert private.sensitive_content is not None
-    assert all(block.sensitive_content is None for block in shown)
     text = "\n".join(block.content for block in shown)
-    for secret in (PASSPHRASE, CONTENTS, CONTENTS.encode().hex(), private.sensitive_content):
+    for secret in (PASSPHRASE, CONTENTS, CONTENTS.encode().hex()):
         assert secret not in text
+    assert public.hex() in "".join(text.split())
+    assert private.hex() not in "".join(text.split())
 
 
 def test_a_block_that_nobody_named_is_left_out(tmp_path: Path) -> None:
@@ -48,7 +54,6 @@ def test_of_an_error_only_its_kind_is_told(tmp_path: Path) -> None:
     assert block.title == "The backup can't be prepared"
     assert block.content == "A file you marked is gone."
     odd = TaskDiagnostics(
-        title="",
         blocks=(TaskDiagnosticBlock(title="Preparation Error", content=f"KeyError: {PASSPHRASE}"),),
     )
     (block,) = blocks_without_secrets(odd)

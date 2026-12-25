@@ -41,7 +41,6 @@ from ethernity.tasks.models import (
     CreatedDocument,
     DocumentKind,
     PreviewItem,
-    TaskExecutionPlan,
     TaskExecutionResult,
     TaskIssue,
     TaskPreview,
@@ -165,7 +164,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
                 title="Signing-key recovery",
                 status="ready" if self._creates_signing_key_recovery() else "warning",
                 summary=self._signing_key_section_summary(),
-                action_label="Change key-sheet options",
             ),
             TaskSection(
                 key="recovery",
@@ -175,7 +173,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
                     f"{self.recovery_document_count} new recovery sheets; "
                     f"any {self.recovery_threshold} can restore"
                 ),
-                action_label="Change recovery method...",
             ),
         )
 
@@ -310,8 +307,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             summary=display_path(self.output_dir)
             if self.output_dir
             else "No output folder selected.",
-            detail=issues[0].message if issues else None,
-            action_label="Choose folder...",
         )
 
     def _replacement_option_issues(self) -> list[TaskIssue]:
@@ -426,30 +421,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             warnings=tuple(warnings),
         )
 
-    def execution_plan(self) -> TaskExecutionPlan:
-        outputs = (self.output_dir,) if self.output_dir is not None else ()
-        return TaskExecutionPlan(
-            summary=(
-                f"Create replacement recovery sheets in {self.output_dir or 'missing output'}"
-            ),
-            read_paths=self._read_paths(),
-            output_paths=outputs,
-            writes_files=True,
-            safety_notes=(
-                "Creates a new folder for the PDFs. The destination must not already exist.",
-                "Existing backup files stay unchanged.",
-            ),
-            trust_notes=(f"Scan version: {self._freshness_summary()}",),
-            recovery_notes=(
-                f"Passphrase recovery: {self.passphrase_recovery_summary()}",
-                f"Signing-key recovery: {self._signing_key_section_summary()}",
-                "The new recovery sheets unlock the original backup and any intact version "
-                "of its update chain.",
-                "Test the new recovery sheets before retiring old sheets. Existing sheets "
-                "remain valid while the credentials stay unchanged.",
-            ),
-        )
-
     def execute(self) -> TaskExecutionResult:
         validation = self.validate_task()
         validation.require_ready("Replacement recovery sheets are not ready.")
@@ -475,9 +446,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
                 "Store the new sheets before retiring the old set.",
             ),
         )
-
-    def recoverable_errors(self) -> tuple[TaskIssue, ...]:
-        return self.validate_task().issues
 
     def to_replacement_recovery_request(self) -> ReplacementRecoveryRequest:
         return ReplacementRecoveryRequest(
@@ -508,17 +476,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             create_signing_key_shards=self._creates_signing_key_recovery(),
         )
 
-    def _read_paths(self) -> tuple[Path, ...]:
-        return self.recovery_read_paths(
-            content_paths=(),
-            trailing_paths=(
-                *self.signing_key_recovery_payload_files,
-                *self.signing_key_recovery_documents,
-                self.recovery_text_file,
-                self.payloads_file,
-            ),
-        )
-
     def _creates_signing_key_recovery(self) -> bool:
         return bool(
             self.create_signing_key_recovery
@@ -544,16 +501,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             return "No separate key sheets"
         return self._signing_key_recovery_summary()
 
-    def passphrase_recovery_summary(self) -> str:
-        if not self.create_passphrase_recovery:
-            return "No passphrase recovery sheets"
-        if self.passphrase_replacement_count is not None:
-            return f"Replace {format_count(self.passphrase_replacement_count, 'sheet')}"
-        return (
-            f"{format_count(self.recovery_document_count, 'sheet')}; "
-            f"any {self.recovery_threshold} can restore"
-        )
-
     def _recovery_status(self) -> TaskSectionStatus:
         if self.recovery_threshold == 2 and self.recovery_document_count == 3:
             return "ready"
@@ -571,11 +518,6 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
                 section="recovery",
             ),
         )
-
-    def signing_key_recovery_payloads_summary(self) -> str:
-        if not self.signing_key_recovery_payload_files:
-            return "No exported key data loaded"
-        return format_count(len(self.signing_key_recovery_payload_files), "key data file")
 
     def _source_summary(self) -> str:
         request = self.source_assessment_request()
@@ -972,7 +914,7 @@ def count_new_sheets(state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> 
         plan = plan_backup_pages(
             PagePlanRequest(
                 # Only the sheets are looked at. What else there is makes no difference to them.
-                estimate=BackupEstimate(1, 1, 1, backup_pages=1, qr_count=1, encrypted_bytes=1),
+                estimate=BackupEstimate(backup_pages=1, qr_count=1, encrypted_bytes=1),
                 recovery=recovery.quorum if recovery is not None else None,
                 signing_recovery=signing.quorum if signing is not None else None,
                 design=state.design,

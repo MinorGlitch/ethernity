@@ -43,7 +43,6 @@ from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.models import (
     CreatedDocument,
     PreviewItem,
-    TaskExecutionPlan,
     TaskExecutionResult,
     TaskIssue,
     TaskPreview,
@@ -243,28 +242,24 @@ class PrintKitTaskState(BaseModel):
                 title="Save PDF as",
                 status=self._output_status(),
                 summary=self._output_summary(),
-                action_label="Choose PDF file...",
             ),
             TaskSection(
                 key="layout",
                 title="Print setup",
                 status="ready",
                 summary=f"{paper_size_display_name(self.paper_size)}, {self.design.title()}",
-                action_label="Change layout",
             ),
             TaskSection(
                 key="variant",
                 title="Kit type",
                 status="ready",
                 summary=KIT_VARIANT_LABELS[self.variant],
-                action_label="Change variant",
             ),
             TaskSection(
                 key="qr",
                 title="QR sizing",
                 status="warning" if self.chunk_size is not None else "optional",
                 summary=self._qr_sizing_summary(),
-                action_label="Set QR sizing...",
             ),
         )
 
@@ -289,21 +284,6 @@ class PrintKitTaskState(BaseModel):
             title="Offline recovery kit to create",
             items=tuple(items),
             warnings=warnings,
-        )
-
-    def execution_plan(self) -> TaskExecutionPlan:
-        return TaskExecutionPlan(
-            summary=f"Create offline recovery kit PDF at {self._output_summary()}",
-            output_paths=(self.output_path,),
-            writes_files=True,
-            safety_notes=(
-                "The PDF's parent folder must be writable.",
-                *(issue.message for issue in self._output_warnings()),
-            ),
-            recovery_notes=(
-                "You still need your backup documents and passphrase or recovery sheets.",
-                "Keep the latest fingerprint separately to check for missing updates.",
-            ),
         )
 
     def execute(self) -> TaskExecutionResult:
@@ -332,9 +312,6 @@ class PrintKitTaskState(BaseModel):
                 "Keep the latest backup fingerprint separately to check for missing updates.",
             ),
         )
-
-    def recoverable_errors(self) -> tuple[TaskIssue, ...]:
-        return self.validate_task().issues
 
     def _output_summary(self) -> str:
         issue = self._output_issue()

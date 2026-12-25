@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.file_summary import format_count
 
 RecoveryMethod = Literal["recommended_shards", "single_phrase", "custom_shards"]
@@ -26,19 +25,9 @@ RECOMMENDED_RECOVERY = SheetQuorum(required=2, total=3)
 
 
 @dataclass(frozen=True, slots=True)
-class RecoveryOption:
-    key: RecoveryMethod
-    label: str
-    selected: bool
-
-
-@dataclass(frozen=True, slots=True)
 class BackupDocument:
-    kind: Literal["backup", "guide", "recovery", "signing", "inventory"]
     label: str
     detail: str = ""
-    review_label: str | None = None
-    compact_label: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,10 +37,6 @@ class BackupFacts:
     signing_key_mode: SigningKeyMode | None
     signing_quorum: SheetQuorum
     include_inventory: bool
-    selected_files: int
-    selected_folders: int
-    estimate: BackupEstimate | None
-    estimate_error: str | None
 
     @property
     def recovery_summary(self) -> str:
@@ -63,21 +48,6 @@ class BackupFacts:
                 f"any {self.recovery.required} can restore (recommended)"
             )
         return self.recovery.summary
-
-    @property
-    def recovery_options(self) -> tuple[RecoveryOption, ...]:
-        recommended = RECOMMENDED_RECOVERY
-        labels = (
-            (
-                "recommended_shards",
-                f"{recommended.total} sheets, any {recommended.required} unlock (recommended)",
-            ),
-            ("single_phrase", "Single recovery phrase"),
-            ("custom_shards", "Custom sheet counts"),
-        )
-        return tuple(
-            RecoveryOption(key, label, self.recovery_method == key) for key, label in labels
-        )
 
     @property
     def signing_recovery(self) -> SheetQuorum | None:
@@ -96,34 +66,18 @@ class BackupFacts:
 
     @property
     def documents(self) -> tuple[BackupDocument, ...]:
-        main_label = (
-            f"About {format_count(self.estimate.backup_pages, 'backup page')}"
-            if self.estimate is not None
-            else "Backup pages"
-        )
         documents = [
-            BackupDocument("backup", main_label, "Contain your encrypted files", "Backup PDF"),
-            BackupDocument(
-                "guide",
-                "Recovery guide",
-                "Instructions and a full text backup",
-                "Recovery guide",
-                "guide",
-            ),
+            BackupDocument("Backup pages", "Contain your encrypted files"),
+            BackupDocument("Recovery guide", "Instructions and a full text backup"),
         ]
         if self.recovery is None:
-            documents.append(
-                BackupDocument("recovery", "One recovery phrase", compact_label="1 recovery phrase")
-            )
+            documents.append(BackupDocument("One recovery phrase"))
         else:
             label = format_count(self.recovery.total, "recovery sheet")
             documents.append(
                 BackupDocument(
-                    "recovery",
                     label,
                     f"Any {self.recovery.required} unlock the backup",
-                    label,
-                    label,
                 )
             )
         if self.signing_recovery is not None:
@@ -131,38 +85,15 @@ class BackupFacts:
             label = format_count(quorum.total, "signing-key recovery sheet")
             documents.append(
                 BackupDocument(
-                    "signing",
                     label,
                     f"Any {quorum.required} can recover the signing key",
-                    label,
-                    format_count(quorum.total, "key sheet"),
                 )
             )
         if self.include_inventory:
             documents.append(
                 BackupDocument(
-                    "inventory",
                     "Document inventory",
                     "Lists the printed kit",
-                    "Document inventory PDF",
-                    "inventory",
                 )
             )
         return tuple(documents)
-
-    @property
-    def document_summary(self) -> str:
-        return "\n".join(doc.review_label for doc in self.documents if doc.review_label is not None)
-
-    @property
-    def compact_document_summary(self) -> str:
-        documents = self.documents
-        main = next(doc.label for doc in documents if doc.kind == "backup")
-        recovery = next(doc.compact_label for doc in documents if doc.kind == "recovery")
-        extras = [
-            doc.compact_label
-            for kind in ("guide", "inventory", "signing")
-            for doc in documents
-            if doc.kind == kind
-        ]
-        return f"{main} + {recovery}\nAlso: {', '.join(extras)}"

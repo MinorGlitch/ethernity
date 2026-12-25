@@ -48,8 +48,6 @@ class FingerprintGroup:
 class FingerprintMatch:
     """What a typed fingerprint says about the newest version that can be used.
 
-    - ``matching`` is how many characters agree with it, up to the first wrong one.
-    - ``version`` is the name of the version it belongs to, for "match" and "older_version".
     - ``fingerprint`` is the whole one, only for "match". That one answers "is this the newest".
     - ``words`` and ``detail`` never have the fingerprint of the backup in them, so nobody can
       copy it from the screen instead of from paper.
@@ -59,8 +57,6 @@ class FingerprintMatch:
     words: str
     detail: str = ""
     groups: tuple[FingerprintGroup, ...] = ()
-    matching: int = 0
-    version: str | None = None
     fingerprint: str | None = None
 
     @property
@@ -105,8 +101,6 @@ def compare_fingerprint(typed: str, versions: Sequence[KnownVersion]) -> Fingerp
             words=f"This is {_the(older.name)}'s.",
             detail=f"You have loaded {_the(newest.name)}, which is newer.",
             groups=tuple(FingerprintGroup(group, "match") for group in in_groups(text)),
-            matching=len(text),
-            version=older.name,
         )
     return _compared_with(newest, text)
 
@@ -125,14 +119,12 @@ def _compared_with(newest: KnownVersion, text: str) -> FingerprintMatch:
             words=f"This is not {_the(newest.name)}'s. Check your typing first.",
             detail="If it is right, look for a newer one.",
             groups=groups,
-            matching=matching,
         )
     if len(text) < FINGERPRINT_LENGTH:
         return FingerprintMatch(
             verdict="matches_so_far",
             words=f"{matching} of {FINGERPRINT_LENGTH} match so far",
             groups=groups,
-            matching=matching,
         )
     name = _the(newest.name)
     return FingerprintMatch(
@@ -140,8 +132,6 @@ def _compared_with(newest: KnownVersion, text: str) -> FingerprintMatch:
         words="It matches.",
         detail=f"{name[0].upper()}{name[1:]} is the version you saved this for.",
         groups=groups,
-        matching=matching,
-        version=newest.name,
         fingerprint=text,
     )
 

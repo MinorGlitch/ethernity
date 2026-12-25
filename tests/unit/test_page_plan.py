@@ -279,7 +279,7 @@ def test_many_sheets_are_planned_without_making_them(
 
     plan = plan_backup_pages(
         PagePlanRequest(
-            estimate=BackupEstimate(1, 32, 240, 1, 2, encrypted_bytes=600),
+            estimate=BackupEstimate(1, 2, encrypted_bytes=600),
             recovery=SheetQuorum(200, 255),
             signing_recovery=None,
             design="sentinel",
@@ -555,7 +555,7 @@ def test_sheets_can_hold_a_passphrase_that_can_not_be_printed(state: BackupTaskS
 def test_nothing_that_is_counted_holds_the_passphrase(state: BackupTaskState) -> None:
     state.set_sheet_count(0)
     state.set_own_passphrase(SECRET)
-    estimate = BackupEstimate(1, 32, 240, 1, 2, encrypted_bytes=600)
+    estimate = BackupEstimate(1, 2, encrypted_bytes=600)
     request = PagePlanRequest(
         estimate=estimate,
         recovery=None,

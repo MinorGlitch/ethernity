@@ -94,7 +94,6 @@ def test_task_preview_names_the_child_without_parent_overwrite_warning(
 
     assert output.status == "ready"
     assert output.summary == display_path(expected)
-    assert state.execution_plan().output_paths == (expected,)
     assert not any(warning.section == "output" for warning in state.preview().warnings)
     assert parent.exists() is existing
 

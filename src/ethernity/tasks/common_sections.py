@@ -15,9 +15,7 @@ from ethernity.tasks.models import (
 )
 from ethernity.tasks.output_checks import (
     backup_destination_issues,
-    existing_output_summary,
     planned_backup_output,
-    selected_output_status,
 )
 from ethernity.tasks.presentation.recovery import unlock_input_summary
 from ethernity.tasks.recovery_inputs import UnlockInputs, has_unlock_inputs
@@ -29,16 +27,13 @@ def unlock_section(inputs: UnlockInputs, title: str) -> TaskSection:
         title=title,
         status="ready" if has_unlock_inputs(inputs) else "missing",
         summary=unlock_input_summary(inputs),
-        action_label="Set unlock method...",
     )
 
 
 def freshness_section(
     status: TaskSectionStatus, summary: str, title: str = "Backup version"
 ) -> TaskSection:
-    return TaskSection(
-        key="freshness", title=title, status=status, summary=summary, action_label="Confirm source"
-    )
+    return TaskSection(key="freshness", title=title, status=status, summary=summary)
 
 
 def advanced_section(
@@ -49,19 +44,6 @@ def advanced_section(
         title="Advanced",
         status=optional_section_status(issues, warnings),
         summary=summary,
-        action_label="Review advanced options",
-    )
-
-
-def output_folder_section(path: Path | None, title: str) -> TaskSection:
-    return TaskSection(
-        key="output",
-        title=title,
-        status=selected_output_status(path),
-        summary=existing_output_summary(
-            path, target="output_folder", missing_summary="No output folder selected."
-        ),
-        action_label="Choose output folder...",
     )
 
 
@@ -77,7 +59,6 @@ def backup_destination_section(
         title=title,
         status="blocked" if backup_destination_issues(parent) else "ready",
         summary=display_path(planned_backup_output(parent)),
-        action_label="Choose parent folder...",
     )
 
 

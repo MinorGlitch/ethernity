@@ -44,7 +44,6 @@ from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
 from ethernity.tasks.file_summary import display_path
 from ethernity.tasks.models import (
     PreviewItem,
-    TaskExecutionPlan,
     TaskExecutionResult,
     TaskIssue,
     TaskPreview,
@@ -65,14 +64,9 @@ SettingKind = Literal["enum", "int", "optional_int", "path", "save_path", "bool"
 class SettingDescriptor:
     key: str
     path: tuple[str, ...]
-    group: str
     title: str
     kind: SettingKind
-    action_label: str
-    prompt: str
     default: object
-    option_key: str | None = None
-    placeholder: str = ""
     empty_label: str = "Automatic"
 
 
@@ -80,272 +74,175 @@ SETTING_DESCRIPTORS: tuple[SettingDescriptor, ...] = (
     SettingDescriptor(
         "render_style",
         ("render", "style"),
-        "Printing",
         "Print design",
         "enum",
-        "Change",
-        "Visual style for new backup and recovery PDFs.",
-        "sentinel",
-        "render_styles",
         "sentinel",
     ),
     SettingDescriptor(
         "page_size",
         ("page", "size"),
-        "Printing",
         "Paper size",
         "enum",
-        "Change",
-        "Page size for new backup and recovery PDFs.",
-        DEFAULT_PAPER_SIZE_NAME,
-        "page_sizes",
         DEFAULT_PAPER_SIZE_NAME,
     ),
     SettingDescriptor(
         "qr_error",
         ("qr", "error"),
-        "Advanced",
         "QR correction",
         "enum",
-        "Change",
-        "Higher correction tolerates more damage but may add QR codes.",
-        "M",
-        "qr_error_correction",
         "M",
     ),
     SettingDescriptor(
         "qr_chunk_size",
         ("qr", "chunk_size"),
-        "Advanced",
         "QR density",
         "int",
-        "Change",
-        "More bytes can reduce page count but make QR codes harder to scan.",
         DEFAULT_CHUNK_SIZE,
-        placeholder=str(DEFAULT_CHUNK_SIZE),
     ),
     SettingDescriptor(
         "extension_chunk_target",
         ("extension", "chunking", "target_size"),
-        "Advanced",
         "Update chunk target",
         "int",
-        "Change",
-        "Typical chunk size for the first update in a new backup chain, in bytes.",
         DEFAULT_EXTENSION_CHUNKING_PROFILE.target_size,
-        placeholder="16384",
     ),
     SettingDescriptor(
         "extension_chunk_min",
         ("extension", "chunking", "min_size"),
-        "Advanced",
         "Update chunk minimum",
         "int",
-        "Change",
-        "Smallest chunk for the first update in a new backup chain, in bytes.",
         DEFAULT_EXTENSION_CHUNKING_PROFILE.min_size,
-        placeholder="4096",
     ),
     SettingDescriptor(
         "extension_chunk_max",
         ("extension", "chunking", "max_size"),
-        "Advanced",
         "Update chunk maximum",
         "int",
-        "Change",
-        "Largest chunk for the first update in a new backup chain, in bytes.",
         DEFAULT_EXTENSION_CHUNKING_PROFILE.max_size,
-        placeholder="65536",
     ),
     SettingDescriptor(
         "backup_base_dir",
         ("defaults", "backup", "base_dir"),
-        "Backup defaults",
         "Input base folder",
         "path",
-        "Choose folder...",
-        "Automatic uses the common parent of the selected files.",
         None,
         empty_label="Automatic",
     ),
     SettingDescriptor(
         "backup_output_dir",
         ("defaults", "backup", "output_dir"),
-        "Backup defaults",
         "Backup parent folder",
         "save_path",
-        "Choose folder...",
-        "Each backup gets a new backup-<id> folder inside this destination.",
         None,
-        placeholder="parent-folder",
         empty_label="Current folder",
     ),
     SettingDescriptor(
         "backup_shard_threshold",
         ("defaults", "backup", "shard_threshold"),
-        "Recovery defaults",
         "Backup: sheets required",
         "optional_int",
-        "Change",
-        "Sheets needed to restore a new backup.",
         None,
-        placeholder="2",
     ),
     SettingDescriptor(
         "backup_shard_count",
         ("defaults", "backup", "shard_count"),
-        "Recovery defaults",
         "Backup: sheets created",
         "optional_int",
-        "Change",
-        "Recovery sheets created for a new backup.",
         None,
-        placeholder="3",
     ),
     SettingDescriptor(
         "backup_signing_key_mode",
         ("defaults", "backup", "signing_key_mode"),
-        "Security defaults",
         "Backup signing key",
         "enum",
-        "Change",
-        "Encrypt the key in the backup, or protect it with separate recovery sheets.",
         None,
-        "signing_key_modes",
-        "embedded",
         empty_label="Default: embedded in backup",
     ),
     SettingDescriptor(
         "backup_signing_key_shard_threshold",
         ("defaults", "backup", "signing_key_shard_threshold"),
-        "Security defaults",
         "Backup key sheets required",
         "optional_int",
-        "Change",
-        "Sheets needed to recover the backup signing key.",
         None,
-        placeholder="2",
     ),
     SettingDescriptor(
         "backup_signing_key_shard_count",
         ("defaults", "backup", "signing_key_shard_count"),
-        "Security defaults",
         "Backup key sheets created",
         "optional_int",
-        "Change",
-        "Sheets created for the backup signing key.",
         None,
-        placeholder="3",
     ),
     SettingDescriptor(
         "backup_payload_codec",
         ("defaults", "backup", "payload_codec"),
-        "Advanced",
         "Backup compression",
         "enum",
-        "Change",
-        "Automatic uses compression only when it makes the backup smaller.",
-        "auto",
-        "payload_codecs",
         "auto",
     ),
     SettingDescriptor(
         "backup_qr_payload_codec",
         ("defaults", "backup", "qr_payload_codec"),
-        "Advanced",
         "Backup QR encoding",
         "enum",
-        "Change",
-        "Raw works with most scanners. Use Base64 only when required.",
-        "raw",
-        "qr_payload_codecs",
         "raw",
     ),
     SettingDescriptor(
         "recover_output",
         ("defaults", "recover", "output"),
-        "Recovery defaults",
         "Restore output folder",
         "save_path",
-        "Choose folder...",
-        "When no folder is saved, each restore asks.",
         None,
-        placeholder="recovered",
         empty_label="Ask every time",
     ),
     SettingDescriptor(
         "add_files_base_dir",
         ("defaults", "add_files", "base_dir"),
-        "Backup defaults",
         "Update base folder",
         "path",
-        "Choose folder...",
-        "Automatic uses the common parent of the files being added.",
         None,
         empty_label="Automatic",
     ),
     SettingDescriptor(
         "add_files_qr_payload_codec",
         ("defaults", "add_files", "qr_payload_codec"),
-        "Advanced",
         "Update QR encoding",
         "enum",
-        "Change",
-        "Raw works with most scanners. Use Base64 only when required.",
-        "raw",
-        "qr_payload_codecs",
         "raw",
     ),
     SettingDescriptor(
         "ui_quiet",
         ("ui", "quiet"),
-        "Advanced",
         "Quiet output",
         "bool",
-        "Toggle",
-        "Suppress routine output from scriptable commands.",
         False,
     ),
     SettingDescriptor(
         "ui_no_color",
         ("ui", "no_color"),
-        "Advanced",
         "Disable color",
         "bool",
-        "Toggle",
-        "Turn off color in scriptable command output.",
         False,
     ),
     SettingDescriptor(
         "ui_no_animations",
         ("ui", "no_animations"),
-        "Advanced",
         "Disable animations",
         "bool",
-        "Toggle",
-        "Turn off terminal animations.",
         False,
     ),
     SettingDescriptor(
         "ui_show_internals",
         ("ui", "show_internals"),
-        "Advanced",
         "Show backup diagnostics",
         "bool",
-        "Toggle",
-        "Show a Diagnostics action while creating a backup.",
         False,
     ),
     SettingDescriptor(
         "debug_max_bytes",
         ("debug", "max_bytes"),
-        "Advanced",
         "Payload preview limit",
         "optional_int",
-        "Change",
-        "Maximum bytes shown in internal payload previews.",
         1024,
-        placeholder="1024",
     ),
 )
 
@@ -498,19 +395,8 @@ class SettingsTaskState(BaseModel):
         ).name
 
     @property
-    def backup_output_dir(self) -> Path | None:
-        return _path_or_none(self.setting_value("backup_output_dir"))
-
-    @backup_output_dir.setter
-    def backup_output_dir(self, value: Path | None) -> None:
-        self.set_setting_value("backup_output_dir", str(value) if value is not None else None)
-
-    @property
     def available_designs(self) -> tuple[str, ...]:
         return self.options.get("render_styles", ())
-
-    def descriptors(self) -> tuple[SettingDescriptor, ...]:
-        return SETTING_DESCRIPTORS
 
     def descriptor(self, key: str) -> SettingDescriptor | None:
         return next(
@@ -552,19 +438,6 @@ class SettingsTaskState(BaseModel):
             )
         return key in RISKY_CUSTOM_SETTING_MESSAGES and not self.setting_is_default(key)
 
-    def reset_group(self, group: str) -> bool:
-        matched = False
-        for descriptor in SETTING_DESCRIPTORS:
-            if descriptor.group != group:
-                continue
-            self.clear_setting(descriptor.key)
-            matched = True
-        return matched
-
-    def reset_all(self) -> None:
-        for descriptor in SETTING_DESCRIPTORS:
-            self.clear_setting(descriptor.key)
-
     def display_value(self, key: str) -> str:
         descriptor = self.descriptor(key)
         value = self.setting_value(key)
@@ -596,8 +469,6 @@ class SettingsTaskState(BaseModel):
                 title=descriptor.title,
                 status="warning" if self.setting_is_risky_custom(descriptor.key) else "ready",
                 summary=self.display_value(descriptor.key),
-                action_label=descriptor.action_label,
-                detail=descriptor.group,
             )
             for descriptor in SETTING_DESCRIPTORS
         ]
@@ -607,7 +478,6 @@ class SettingsTaskState(BaseModel):
                 title="Settings file",
                 status="ready",
                 summary=self._config_summary(),
-                detail="Storage",
             )
         )
         return tuple(sections)
@@ -622,13 +492,6 @@ class SettingsTaskState(BaseModel):
             items=(PreviewItem(label="Settings file", detail=self._config_summary()),),
         )
 
-    def execution_plan(self) -> TaskExecutionPlan:
-        return TaskExecutionPlan(
-            summary=f"Save settings to {self._config_summary()}",
-            output_paths=(Path(self._config_summary()),),
-            writes_files=True,
-        )
-
     def execute(self) -> TaskExecutionResult:
         validation = self.validate_task()
         validation.require_ready("Settings are not ready.")
@@ -640,9 +503,6 @@ class SettingsTaskState(BaseModel):
             output_paths=(Path(snapshot.path),),
             next_steps=_kept_invalid_file_notes(snapshot),
         )
-
-    def recoverable_errors(self) -> tuple[TaskIssue, ...]:
-        return self.validate_task().issues
 
     # The rows of the app. ``ethernity run`` asks for none of this.
 

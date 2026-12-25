@@ -53,7 +53,7 @@ PLAN = PagePlan(
     ),
     exact=False,
 )
-MEASURE = InputMeasure(files=8, hidden_files=0, bytes=56_800, problem=None, complete=True)
+MEASURE = InputMeasure(files=8, bytes=56_800, problem=None, complete=True)
 COUNT = BackupCount(key="key", measure=MEASURE, plan=PLAN)
 NOTHING_SAVED = StoryText("Nothing was saved", "Everything you chose is still there.")
 

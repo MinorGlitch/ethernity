@@ -9,7 +9,7 @@ import pytest
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.tasks.backup_snapshot import Signatures
-from ethernity.tasks.held_work import held_work, is_untouched
+from ethernity.tasks.held_work import held_work
 from ethernity.tasks.open_backup import (
     BackupSource,
     LoadedVersion,
@@ -290,12 +290,12 @@ def test_a_new_folder_is_offered_and_does_not_count_as_a_choice(tmp_path: Path) 
 
     state.take_default_folder(new_restore_folder(tmp_path))
     assert state.output_path == tmp_path / "restored-files-2"
-    assert is_untouched(state, defaults)
+    assert held_work({"restore": state}, defaults) == ()
 
     state.output_path = tmp_path / "mine"
     state.take_default_folder(new_restore_folder(tmp_path))
     assert state.output_path == tmp_path / "mine"
-    assert not is_untouched(state, defaults)
+    assert held_work({"restore": state}, defaults) != ()
 
 
 def test_an_opened_backup_is_held(updated: OpenBackup) -> None:

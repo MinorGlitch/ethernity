@@ -53,7 +53,6 @@ from ethernity.tasks.file_summary import display_path, format_count
 from ethernity.tasks.models import (
     DocumentKind,
     PreviewItem,
-    TaskExecutionPlan,
     TaskExecutionResult,
     TaskIssue,
     TaskPreview,
@@ -67,7 +66,6 @@ from ethernity.tasks.open_backup import (
     look_for_sheets_among_pages,
 )
 from ethernity.tasks.output_checks import (
-    BACKUP_OUTPUT_NOTE,
     backup_destination_issues,
     check_save_folder,
     generated_output_paths,
@@ -138,7 +136,6 @@ class RebuildTaskState(RecoveryTaskState):
                 title="Existing backup",
                 status="ready" if self._has_exactly_one_source() else "missing",
                 summary=self._source_summary(),
-                action_label="Choose backup folder...",
             ),
             unlock_section(self, "Unlock backup"),
             confirmed_source_section(
@@ -240,29 +237,6 @@ class RebuildTaskState(RecoveryTaskState):
             warnings=warnings,
         )
 
-    def execution_plan(self) -> TaskExecutionPlan:
-        output = planned_backup_output(self.output_dir) if self.output_dir is not None else None
-        outputs = (output,) if output is not None else ()
-        return TaskExecutionPlan(
-            summary=f"Rebuild backup into {display_path(output) if output else 'missing output'}",
-            read_paths=self._read_paths(),
-            output_paths=outputs,
-            writes_files=True,
-            safety_notes=(BACKUP_OUTPUT_NOTE,),
-            trust_notes=(
-                f"Backup version: {self._freshness_summary()}",
-                "Latest means the newest valid version in the documents you loaded.",
-                "Verification source: "
-                f"{signature_source_summary(self.auth_text_file, self.auth_payloads_file)}",
-            ),
-            recovery_notes=(
-                f"Unlock: {unlock_input_summary(self)}",
-                "The rebuilt backup gets a new set of recovery sheets.",
-                "The passphrase stays the same; an embedded signing key is preserved.",
-                "Use Create backup when you need a new passphrase or signing key.",
-            ),
-        )
-
     def execute(self) -> TaskExecutionResult:
         validation = self.validate_task()
         validation.require_ready("Rebuild is not ready.")
@@ -298,9 +272,6 @@ class RebuildTaskState(RecoveryTaskState):
             ),
         )
 
-    def recoverable_errors(self) -> tuple[TaskIssue, ...]:
-        return self.validate_task().issues
-
     def to_rebuild_request(self) -> RebuildRequest:
         return RebuildRequest(
             config_path=self.config_path,
@@ -317,12 +288,6 @@ class RebuildTaskState(RecoveryTaskState):
 
     def _has_exactly_one_source(self) -> bool:
         return (self.backup_folder is not None) != bool(self.source_paths)
-
-    def _read_paths(self) -> tuple[Path, ...]:
-        paths = self.recovery_read_paths(
-            trailing_paths=(self.auth_text_file, self.auth_payloads_file)
-        )
-        return (self.backup_folder, *paths) if self.backup_folder is not None else paths
 
     def _source_summary(self) -> str:
         if self.backup_folder is not None and self.source_paths:
@@ -413,11 +378,9 @@ class RebuiltContents:
 class RebuildCount:
     """The pages of the new backup without its sheets, or why they can't be counted.
 
-    How many sheets there are is only known once they are made. ``key`` tells whether the count
-    still belongs to what is on screen: compare it with ``rebuild_count_key``.
+    How many sheets there are is only known once they are made.
     """
 
-    key: Hashable
     plan: PagePlan | None = None
     problem: TaskIssue | None = None
 
@@ -466,7 +429,6 @@ def read_contents(state: RebuildTaskState) -> RebuiltContents:
 def count_rebuild(
     state: RebuildTaskState,
     snapshot: OpenBackupSnapshot,
-    key: Hashable,
     contents: RebuiltContents,
 ) -> RebuildCount:
     """Lay the new backup out and count its pages. Call it from a worker."""
@@ -479,7 +441,7 @@ def count_rebuild(
             config = replace(config, qr_chunk_size=state.qr_chunk_size)
         estimate = _estimate(contents, config)
         if estimate is None:
-            return RebuildCount(key=key, problem=TOO_LARGE)
+            return RebuildCount(problem=TOO_LARGE)
         plan = plan_backup_pages(
             PagePlanRequest(
                 estimate=estimate,
@@ -492,19 +454,19 @@ def count_rebuild(
             )
         )
     except PagesDoNotFit:
-        return RebuildCount(key=key, problem=DOES_NOT_FIT)
+        return RebuildCount(problem=DOES_NOT_FIT)
     except (OSError, RuntimeError, ValueError):
         # The text of the error can hold the passphrase, so it goes no further.
-        return RebuildCount(key=key, problem=PAGES_NOT_COUNTED)
+        return RebuildCount(problem=PAGES_NOT_COUNTED)
     documents = tuple(document for document in plan.documents if document.number is None)
-    return RebuildCount(key=key, plan=replace(plan, documents=documents))
+    return RebuildCount(plan=replace(plan, documents=documents))
 
 
 def _estimate(contents: RebuiltContents, config: AppConfig) -> BackupEstimate | None:
     """Pack the files as the core does and lay out as many codes. None when it is too much."""
 
     manifest = contents.manifest
-    document, raw_payload = encode_standalone_backup(
+    document, _ = encode_standalone_backup(
         contents.files,
         input_origin=manifest.input_origin,
         input_roots=manifest.input_roots,
@@ -541,9 +503,7 @@ def _estimate(contents: RebuiltContents, config: AppConfig) -> BackupEstimate | 
             origin=DocumentOrigin(kind="rebuilt_backup"),
         )
     ).page_count
-    return BackupEstimate(
-        len(contents.files), len(raw_payload), len(document), pages, len(frames), size
-    )
+    return BackupEstimate(pages, len(frames), size)
 
 
 TOO_LARGE = TaskIssue(code="REBUILD_TOO_LARGE", message="Too much for one backup", section="source")
@@ -575,18 +535,22 @@ def documents_to_rebuild(state: RebuildTaskState) -> PagePlan:
     return PagePlan(documents=tuple(documents), exact=False)
 
 
+_GUIDE_NAME, _GUIDE_CHIP = "Guide with", "passphrase"
+
+
 def rebuilt_names(sheets: NewSheets) -> dict[DocumentKind, str]:
     """What is printed under another name than usual."""
 
-    return {"guide": "Guide with passphrase"} if sheets.passphrase_is_printed else {}
+    return {"guide": f"{_GUIDE_NAME} {_GUIDE_CHIP}"} if sheets.passphrase_is_printed else {}
 
 
 def rebuild_rows(plan: PagePlan, sheets: NewSheets, *, counting: bool) -> tuple[DocumentRow, ...]:
     """List what is printed. Sheets have no number of pages, as nobody knows it before the run."""
 
-    names = rebuilt_names(sheets)
     rows = tuple(
-        replace(row, name=names.get(row.kind, row.name))
+        replace(row, name=_GUIDE_NAME, chip=_GUIDE_CHIP)
+        if row.kind == "guide" and sheets.passphrase_is_printed
+        else row
         for row in document_rows(plan, counting=counting)
     )
     if sheets.recovery is not None:

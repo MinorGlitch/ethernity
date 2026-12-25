@@ -90,17 +90,14 @@ def build_backup_internals_diagnostics(
         TaskDiagnosticBlock(
             title="Passphrase",
             content=f"Passphrase\n{masked_passphrase}",
-            sensitive_content=(f"Passphrase\n{passphrase}" if passphrase is not None else None),
         ),
         TaskDiagnosticBlock(
             title="Backup metadata (JSON)",
-            content=_manifest_json(manifest, reveal_sensitive=False),
-            sensitive_content=_manifest_json(manifest, reveal_sensitive=True),
+            content=_manifest_json(manifest),
         ),
         TaskDiagnosticBlock(
             title="Backup metadata (CBOR)",
-            content=_manifest_cbor_json(manifest, manifest_bytes, reveal_sensitive=False),
-            sensitive_content=_manifest_cbor_json(manifest, manifest_bytes, reveal_sensitive=True),
+            content=_manifest_cbor_json(manifest, manifest_bytes),
         ),
         TaskDiagnosticBlock(title="Input entries", content=_input_entries(prepared.input_files)),
         TaskDiagnosticBlock(
@@ -122,11 +119,9 @@ def build_backup_internals_diagnostics(
         TaskDiagnosticBlock(
             title="Signing Private Key (hex)",
             content=_format_masked_bytes_secret(sign_priv),
-            sensitive_content="\n".join(format_hex_lines(sign_priv)),
         ),
     ]
     return TaskDiagnostics(
-        title="Backup diagnostics",
         blocks=tuple(blocks),
     )
 
@@ -159,27 +154,18 @@ def _prepare_debug_document(
     return document, payload, manifest, manifest_bytes
 
 
-def _manifest_json(manifest: BackupManifest, *, reveal_sensitive: bool) -> str:
+def _manifest_json(manifest: BackupManifest) -> str:
     manifest_dict = json_safe_debug_value(manifest.to_dict())
-    if (
-        not reveal_sensitive
-        and isinstance(manifest_dict, dict)
-        and manifest.signing_seed is not None
-    ):
+    if isinstance(manifest_dict, dict) and manifest.signing_seed is not None:
         manifest_dict["signing_seed"] = _format_masked_bytes_secret(manifest.signing_seed)
     return json.dumps(manifest_dict, indent=2, sort_keys=True)
 
 
-def _manifest_cbor_json(
-    manifest: BackupManifest,
-    manifest_bytes: bytes,
-    *,
-    reveal_sensitive: bool,
-) -> str:
+def _manifest_cbor_json(manifest: BackupManifest, manifest_bytes: bytes) -> str:
     decoded = decode_manifest_debug_value(manifest_bytes)
     if decoded is None:
         decoded = "(unable to decode manifest CBOR map)"
-    if not reveal_sensitive and isinstance(decoded, dict) and manifest.signing_seed is not None:
+    if isinstance(decoded, dict) and manifest.signing_seed is not None:
         decoded["seed"] = _format_masked_bytes_secret(manifest.signing_seed)
     return json.dumps(
         {

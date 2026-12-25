@@ -36,6 +36,7 @@ from ethernity.tasks.rebuild import (
     rebuild_readiness,
     rebuild_rows,
     rebuild_to_run,
+    rebuilt_names,
     sheets_to_make,
     step_print_choice,
     step_rebuild_choice,
@@ -168,7 +169,7 @@ def test_a_real_rebuild_makes_what_was_counted(tmp_path: Path) -> None:
 
     run = rebuild_to_run(state, tmp_path)
     key = rebuild_count_key(state, snapshot, settings)
-    count = count_rebuild(run, snapshot, key, read_contents(run))
+    count = count_rebuild(run, snapshot, read_contents(run))
     result = run.execute()
 
     assert count.problem is None and count.plan is not None
@@ -203,7 +204,12 @@ def test_new_sheets_are_named_without_a_number() -> None:
 def test_the_paper_with_the_passphrase_is_named() -> None:
     rows = rebuild_rows(THREE_PDFS, NewSheets(), counting=False)
 
-    assert [row.name for row in rows] == ["Backup", "Guide with passphrase", "Inventory"]
+    assert [(row.name, row.chip) for row in rows] == [
+        ("Backup", ""),
+        ("Guide with", "passphrase"),
+        ("Inventory", ""),
+    ]
+    assert rebuilt_names(NewSheets()) == {"guide": "Guide with passphrase"}
 
 
 # Going on
@@ -221,7 +227,7 @@ def ready(
     state = RebuildTaskState()
     if agreed:
         state.agree_to_print_passphrase(snapshot)
-    count = RebuildCount(key=(), plan=plan, problem=problem)
+    count = RebuildCount(plan=plan, problem=problem)
     return rebuild_readiness(state, snapshot, count, asks_newest=asks_newest, folder_check=folder)
 
 
@@ -288,7 +294,7 @@ def test_pages_without_a_count_say_what_helps(problem: TaskIssue, again: bool) -
 
     assert (told.words, told.kind, told.blocks) == (problem.message, "wrong", True)
     assert told.detail
-    assert RebuildCount(key=(), problem=problem).can_be_tried_again is again
+    assert RebuildCount(problem=problem).can_be_tried_again is again
 
 
 def test_it_can_not_save_into_the_old_backup(tmp_path: Path) -> None:

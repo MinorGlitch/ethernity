@@ -14,7 +14,6 @@ from ethernity.tasks.kit import PrintKitTaskState
 from ethernity.tasks.presentation.recovery import (
     pasted_text_summary,
     recovery_text_summary,
-    signature_source_control_value,
     signature_source_summary,
     unlock_input_summary,
 )
@@ -92,9 +91,6 @@ def test_recovery_presentation_preserves_user_facing_text() -> None:
     assert signature_source_summary(None, Path("payloads.txt")) == (
         "Signature payload: payloads.txt"
     )
-    assert signature_source_control_value(None, None) == "auto"
-    assert signature_source_control_value(object(), None) == "text"
-    assert signature_source_control_value(None, object()) == "payloads"
     assert pasted_text_summary("one\n\n two\n") == "Pasted text: 2 lines"
     assert recovery_text_summary(None) == "Pasted recovery text"
     assert recovery_text_summary("one") == "Pasted recovery text: 1 line"

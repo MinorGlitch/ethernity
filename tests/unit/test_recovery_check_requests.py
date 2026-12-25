@@ -83,7 +83,7 @@ def test_root_document_checks_pin_new_result_identity(
         if task == "backup"
         else RebuildTaskState(expected_head_doc_hash="13" * 32)
     )
-    reviewed = ReviewedTask.capture(task, state)
+    reviewed = ReviewedTask.capture(state)
     carrier = tmp_path / "arbitrary-created-document.pdf"
     result = TaskExecutionResult(
         status="succeeded",
@@ -98,4 +98,4 @@ def test_root_document_checks_pin_new_result_identity(
 
 def _reviewed(state: AddFilesTaskState) -> ReviewedTask:
     # Only the task snapshot is consumed by the request mapper.
-    return ReviewedTask.capture("add_files", state)
+    return ReviewedTask.capture(state)

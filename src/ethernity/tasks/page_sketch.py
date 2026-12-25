@@ -129,7 +129,6 @@ class PrintedDocument:
 class PageSketch:
     """The look of one page. Colours are None on a plain page, of which only the name is known."""
 
-    kind: DocumentKind
     width_mm: float
     height_mm: float
     title: str
@@ -167,7 +166,6 @@ def page_sketch(
     paper = resolve_paper_size(paper_size)
     words = _words(document, page_number, page_count)
     plain = PageSketch(
-        kind=document.kind,
         width_mm=paper.width_mm,
         height_mm=paper.height_mm,
         title=words["copy_title_upper"],

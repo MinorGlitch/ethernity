@@ -1,34 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
-from typing import get_args
 
 import pytest
 
-from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.backup_facts import RecoveryMethod, SheetQuorum
-from ethernity.tasks.kit import PrintKitTaskState
-from ethernity.tasks.models import TaskExecutionPlan, TaskValidation
-from ethernity.tasks.presentation.builder import workspace_groups
-from ethernity.tasks.presentation.registry import build_review_details, task_presenter
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.settings import SettingsTaskState
-from ethernity.tasks.task_types import TaskKey, TaskState
-
-_STATES: dict[TaskKey, Callable[[], TaskState]] = {
-    "backup": BackupTaskState,
-    "restore": RestoreTaskState,
-    "add_files": AddFilesTaskState,
-    "rebuild": RebuildTaskState,
-    "replace_recovery_docs": ReplaceRecoveryDocsTaskState,
-    "kit": PrintKitTaskState,
-    "settings": SettingsTaskState,
-}
 
 
 @pytest.mark.parametrize(
@@ -56,27 +33,12 @@ def test_selected_policy_drives_request_preview_workspace_and_review(
     assert (request.shard_threshold, request.shard_count) == (
         (expected.required, expected.total) if expected is not None else (None, None)
     )
-    group = next(
-        group
-        for group in workspace_groups("backup", state, state.validate_task())
-        if group.key == "recovery"
-    )
-    assert (
-        next(value.value for value in group.values if value.key == "recovery")
-        == facts.recovery_summary
-    )
-    assert next(choice.key for choice in group.choices if choice.selected) == method
-    details = {
-        item.label: item.value
-        for item in build_review_details("backup", state, TaskExecutionPlan(summary="Backup"))
-    }
+    assert facts.recovery_method == method
     if expected is None:
-        assert details["Recovery"] == "One recovery phrase"
+        assert facts.recovery_summary == "One recovery phrase"
         assert any(item.label == "One recovery phrase" for item in state.preview().items)
     else:
-        assert (
-            details["Recovery"] == f"{expected.total} sheets, {expected.required} needed to restore"
-        )
+        assert f"any {expected.required} can restore" in facts.recovery_summary
         assert any(
             item.label == f"{expected.total} recovery sheets" for item in state.preview().items
         )
@@ -103,12 +65,11 @@ def test_signing_sheet_counts_share_the_resolved_recovery_policy(
     )
     facts = state.facts()
     assert facts.signing_recovery == expected
-    assert f"{expected.total} signing-key recovery sheets" in facts.document_summary
     assert any(
         item.label == f"{expected.total} signing-key recovery sheets"
         for item in state.preview().items
     )
-    assert f"{expected.total} key sheets" in facts.compact_document_summary
+    assert f"{expected.total} key sheets" in facts.signing_summary
 
 
 def test_document_inventory_has_one_owner_for_all_presentations() -> None:
@@ -116,13 +77,8 @@ def test_document_inventory_has_one_owner_for_all_presentations() -> None:
     facts = state.facts()
     expected = {doc.label for doc in facts.documents}
     assert expected <= {item.label for item in state.preview().items}
-    details = build_review_details("backup", state, TaskExecutionPlan(summary="Backup"))
-    assert (
-        next(detail.value for detail in details if detail.label == "Documents")
-        == facts.document_summary
-    )
-    assert not any(doc.kind == "signing" for doc in facts.documents)
-    assert ("Document inventory PDF" in facts.document_summary) == facts.include_inventory
+    assert not any("signing-key" in doc.label for doc in facts.documents)
+    assert ("Document inventory" in expected) == facts.include_inventory
 
 
 def test_inherited_signing_policy_is_not_reported_as_embedded() -> None:
@@ -131,40 +87,6 @@ def test_inherited_signing_policy_is_not_reported_as_embedded() -> None:
     assert "From settings" in next(
         section.summary for section in state.sections() if section.key == "advanced"
     )
-
-
-def test_stale_estimate_is_not_shared_with_presenters(tmp_path: Path) -> None:
-    state = BackupTaskState(input_paths=[tmp_path / "first.txt"])
-    request = state.estimate_request()
-    assert request is not None
-    estimate = BackupEstimate(
-        file_count=1, input_bytes=123, document_bytes=456, backup_pages=2, qr_count=3
-    )
-    assert state.store_estimate(request, estimate)
-    assert state.facts().estimate == estimate
-    state.input_paths = [tmp_path / "second.txt"]
-    assert state.facts().estimate is None
-    assert "About" not in state.facts().compact_document_summary
-    assert not any(
-        detail.label == "Backup pages"
-        for detail in build_review_details("backup", state, TaskExecutionPlan(summary="Backup"))
-    )
-
-
-@pytest.mark.parametrize("task", get_args(TaskKey))
-def test_every_workflow_routes_to_its_own_task_presenter(task: TaskKey) -> None:
-    state = _STATES[task]()
-    assert task_presenter(task).state_type is type(state)
-    workspace_groups(task, state, state.validate_task())
-    build_review_details(task, state, state.execution_plan())
-
-
-def test_mismatched_task_state_is_rejected_by_all_presenters() -> None:
-    state = RestoreTaskState()
-    with pytest.raises(TypeError, match="Expected BackupTaskState"):
-        workspace_groups("backup", state, TaskValidation(sections=()))
-    with pytest.raises(TypeError, match="Expected BackupTaskState"):
-        build_review_details("backup", state, TaskExecutionPlan(summary="Backup"))
 
 
 def test_invalid_separate_key_choice_is_not_described_as_embedded() -> None:
