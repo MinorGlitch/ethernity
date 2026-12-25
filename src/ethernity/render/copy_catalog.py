@@ -478,12 +478,13 @@ def _shard_sheet_copy(
     """Build the wording shared by passphrase and signing-key shards."""
 
     handling = (
-        f"It recovers the {secret} by itself"
+        f"it recovers the {secret} by itself"
         if shard.threshold == 1
-        else "Keep it apart from the other shards"
+        else "keep it apart from the other shards"
     )
     copy: dict[str, object] = {
-        "strip_notice": f"{secret.capitalize()} shard {shard.index} of {shard.total}. {handling}",
+        # A number with a full stop starts a line of recovery text, so a colon stands here.
+        "strip_notice": f"{secret.capitalize()} shard {shard.index} of {shard.total}: {handling}",
         "qr_caption": f"Shard {shard.index} of {shard.total}",
         **_guidance(guidance),
         "warning_title": "Keep this shard safe",

@@ -265,14 +265,14 @@ class TestCopyCatalog(unittest.TestCase):
                 {},
                 one_of_three,
                 None,
-                "Passphrase shard 1 of 3. Keep it apart from the other shards",
+                "Passphrase shard 1 of 3: keep it apart from the other shards",
             ),
             (
                 "signing_key_shard",
                 {},
                 alone,
                 None,
-                "Signing key shard 1 of 3. It recovers the signing key by itself",
+                "Signing key shard 1 of 3: it recovers the signing key by itself",
             ),
         ):
             with self.subTest(doc_type=doc_type, expected=expected):
@@ -280,6 +280,7 @@ class TestCopyCatalog(unittest.TestCase):
                     doc_type=doc_type, context=context, shard=shard, recovery_meta=meta
                 )
                 self.assertEqual(copy["strip_notice"], expected)
+                self.assertNotRegex(str(copy["strip_notice"]), r"\d\.")
 
     def test_unknown_doc_type_raises(self) -> None:
         with self.assertRaisesRegex(ValueError, "unsupported render doc_type"):
