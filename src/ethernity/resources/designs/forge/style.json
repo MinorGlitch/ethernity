@@ -564,18 +564,18 @@
         {"key": "qr-paper", "kind": "panel", "box": [15, 57, 64, 64], "stroke": "#0f172a", "fill": "#ffffff", "line_width": 0.5}
       ],
       "signing-sheet-reference": [
-        {"key": "key-section-title", "kind": "text", "box": [19, 129, 92, 4], "text": "01. KEY SHARE", "style": "signing-section-label"},
+        {"key": "key-section-title", "kind": "text", "box": [19, 129, 92, 4], "text": "KEY SHARE", "style": "signing-section-label"},
         {"key": "payload-shard-meta", "kind": "text", "box": [117, 129, 74, 4], "text": "SHARD {shard_index} / {shard_total} // QR + TEXT", "style": "shard-id", "align": "right"},
         {"key": "payload-corner-tl", "kind": "panel", "box": [15, 127, 3.2, 3.2], "stroke": "#0f172a", "fill": "#0f172a"},
         {"key": "payload-corner-tr", "kind": "panel", "box": [191.8, 127, 3.2, 3.2], "stroke": "#0f172a", "fill": "#0f172a"},
         {"key": "payload-corner-bl", "kind": "panel", "box": [15, 251.8, 3.2, 3.2], "stroke": "#0f172a", "fill": "#0f172a"},
         {"key": "payload-corner-br", "kind": "panel", "box": [191.8, 251.8, 3.2, 3.2], "stroke": "#0f172a", "fill": "#0f172a"},
         {"key": "reference-panel", "kind": "panel", "box": [87, 92, 52, 29], "stroke": "#cbd5e1", "fill": "#f8fafc"},
-        {"key": "reference-title", "kind": "text", "box": [90, 95, 46, 3.2], "text": "02. PUBLIC REFERENCE", "style": "reference-title"},
+        {"key": "reference-title", "kind": "text", "box": [90, 95, 46, 3.2], "text": "PUBLIC REFERENCE", "style": "reference-title"},
         {"key": "fingerprint-value", "kind": "text", "box": [90, 102, 46, 4], "text": "{doc_id}", "style": "fingerprint-value", "fit": "shrink"},
         {"key": "fingerprint-guidance", "kind": "text", "box": [90, 109, 46, 8], "text": "Match this ID to the backup document.", "style": "reference-guidance", "fit": "wrap", "line_height": 1.05},
         {"key": "specs-table", "kind": "panel", "box": [143, 92, 52, 29], "stroke": "#cbd5e1", "fill": "#ffffff"},
-        {"key": "specs-title", "kind": "text", "box": [146, 95, 46, 3.2], "text": "03. SPECIFICATIONS", "style": "reference-title"},
+        {"key": "specs-title", "kind": "text", "box": [146, 95, 46, 3.2], "text": "SPECIFICATIONS", "style": "reference-title"},
         {"key": "specs-summary", "kind": "text", "box": [146, 101, 46, 16], "text": "SCHEMA: SHAMIR\nTHRESHOLD: {shard_threshold} OF {shard_total}\nENCODING: QR + Z-BASE-32", "style": "reference-body", "fit": "wrap", "line_height": 1.08},
         {"key": "intact-notice", "kind": "text", "box": [40, 256.5, 130, 3], "text": "Valid only if physically intact. Verify checksums before restoration.", "style": "reference-guidance", "align": "center"},
         {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]}
