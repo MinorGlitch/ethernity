@@ -1,0 +1,99 @@
+"""Replace sheets: what is printed, how it looks, and what the options are for."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+from tests.support.desk_backup import on_the_desk
+from tests.support.desk_open import open_snapshot, sheet
+from tests.support.desk_replace import HeldCount, open_replace
+
+
+@on_the_desk
+async def test_a_new_set_is_offered_and_the_old_sheets_keep_working(tmp_path: Path) -> None:
+    async with open_replace(tmp_path) as desk:
+        await desk.wait_to_see("a new set", "3 PDFs, 3 pages", "Review pages  r")
+        assert desk.sees("plus any 2 of 3", "Enough of the old sheets still", "don't mix.")
+
+
+@on_the_desk
+async def test_the_number_of_sheets_can_be_changed_and_stays_on_other_tabs(tmp_path: Path) -> None:
+    async with open_replace(tmp_path) as desk:
+        await desk.press("down", "right", "right", "down", "right")
+        await desk.wait_to_see("plus any 3 of 5", "5 PDFs, 5 pages")
+        await desk.go_to("1", "restore")
+        await desk.go_to("3", "replace_recovery_docs")
+        await desk.wait_to_see("plus any 3 of 5", "5 PDFs, 5 pages")
+
+
+@on_the_desk
+async def test_an_old_sheet_is_printed_again_once_the_others_are_loaded(tmp_path: Path) -> None:
+    old = [tmp_path / name for name in ("first.png", "second.png")]
+    for path in old:
+        path.write_bytes(b"a scan")
+    loaded = open_snapshot(sheets=tuple(sheet(n, file=str(f)) for n, f in enumerate(old, 1)))
+    async with open_replace(tmp_path, open_snapshot(), loaded) as desk:
+        await desk.wait_to_see("To print an old sheet again")
+        await desk.press("enter")
+        await desk.pick("Load recovery sheets", "first.png", "second.png")
+        await desk.wait_to_see("Or only sheets that are missing")
+        await desk.press("right")
+        await desk.wait_to_see("only sheet 3", "1 PDF, 1 page", "It works with the sheets you")
+        await desk.last_look()
+        assert desk.sees("Print sheet 3 again?")
+
+
+@on_the_desk
+async def test_the_signing_key_can_have_sheets_and_then_the_others_can_be_left_out(
+    tmp_path: Path,
+) -> None:
+    async with open_replace(tmp_path) as desk:
+        await desk.press("down", "down", "down", "right")
+        await desk.wait_to_see("own sheets", "6 PDFs, 6 pages", "Signing-key sheets")
+        await desk.press("up", "up", "up", "left")
+        await desk.wait_to_see("none", "3 PDFs, 3 pages", "The recovery sheets stay")
+        await desk.last_look()
+        assert desk.sees("Create 3 signing-key sheets?")
+
+
+@on_the_desk
+async def test_old_sheets_of_the_signing_key_are_loaded_in_the_options(tmp_path: Path) -> None:
+    key = tmp_path / "key.png"
+    key.write_bytes(b"a scan")
+    loaded = open_snapshot(sheets=(replace(sheet(1, file=str(key)), kind="signing_key"),))
+    async with open_replace(tmp_path, open_snapshot(), loaded) as desk:
+        await desk.options()
+        await desk.press("down", "enter")
+        await desk.wait_to_see("Load signing-key sheets")
+        await desk.wait_to_light("key.png")
+        await desk.press("space")
+        await desk.wait_to_see("1 marked")
+        await desk.press("enter")
+        # The dialog stays open, and tells when they are read.
+        await desk.wait_to_see("More options", "its old sheets")
+        assert desk.host.opened_backup.sheet_files == (key,)
+
+
+@on_the_desk
+async def test_the_design_and_the_paper_are_changed_beside_the_page(tmp_path: Path) -> None:
+    async with open_replace(tmp_path) as desk:
+        await desk.wait_to_see("Sentinel A4", "3 PDFs, 3 pages")
+        await desk.press("tab", "right", "s")
+        await desk.wait_until_gone("Sentinel")
+        await desk.wait_to_see("Letter")
+        assert desk.state.design != "sentinel"
+        assert desk.state.paper_size == "LETTER"
+
+
+@on_the_desk
+async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> None:
+    count = HeldCount()
+    async with open_replace(tmp_path, count=count) as desk:
+        try:
+            await desk.wait_to_see("3 PDFs, counting pages", "Counting pages")
+            await desk.press("r")
+            assert desk.task == "replace_recovery_docs"
+        finally:
+            count.end.set()
+        await desk.wait_to_see("3 PDFs, 3 pages", "Review pages  r")

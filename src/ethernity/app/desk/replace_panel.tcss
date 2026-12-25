@@ -1,0 +1,96 @@
+/* Replace sheets, on an opened backup. */
+
+ReplacePanel {
+    layout: horizontal;
+
+    .sheets {
+        width: 1fr;
+        margin: 0 1 0 0;
+
+        SheetValues {
+            margin: 0 2;
+
+            /* The arrows stand right beside the value, or some values would not fit. */
+            .value {
+                min-width: 0;
+            }
+            /* It has a value, and enter does more with it. The arrows are there but quiet. */
+            & > ValueRow.-pick {
+                .less,
+                .more {
+                    visibility: visible;
+                }
+            }
+        }
+        /* What the lit choice does. The place is always there, so that nothing below it moves. */
+        .choice-hint {
+            display: block;
+            visibility: hidden;
+            width: 100%;
+            height: 2;
+            margin: 1 0;
+            padding: 0 2;
+            color: $accent;
+        }
+        &:focus-within .choice-hint {
+            visibility: visible;
+        }
+        SheetCards {
+            height: 4;
+            margin: 0 2 1 2;
+        }
+        .card {
+            width: 6;
+            height: 4;
+            margin: 0 2 0 0;
+            color: $ink;
+            background: $paper;
+            border-top: outer $doc-sheet;
+            text-align: center;
+            text-style: bold;
+
+            &.-spare {
+                opacity: 50%;
+            }
+        }
+        .more-cards {
+            width: auto;
+            margin: 1 0 0 0;
+            color: $muted;
+        }
+        .opens,
+        .old {
+            width: 100%;
+            padding: 0 2;
+        }
+        .old {
+            margin: 1 0 0 0;
+            color: $muted;
+        }
+    }
+
+    &.-many-sheets .card {
+        width: 5;
+        margin: 0 1 0 0;
+    }
+
+    .prints {
+        width: 41;
+
+        .arrow {
+            color: $muted;
+        }
+    }
+}
+
+OpenDesk.-wide ReplacePanel .prints {
+    width: 56;
+}
+OpenDesk.-narrow ReplacePanel {
+    .prints {
+        width: 38;
+    }
+    .old {
+        margin: 0;
+    }
+}
