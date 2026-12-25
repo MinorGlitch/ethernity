@@ -477,6 +477,9 @@ The other settings are the look of the rows:
   its last line there, which makes them a card. `section_gap_rows` keeps that many empty
   rows between two frames on a page; the gap counts in pagination and is left out at the
   start of a page.
+- The rows are made before their pages are counted, so `after`, `head` and `section` cannot
+  print `{page_number}` or `{page_count}`: a design that asks for it does not load. A text
+  of the page outside the rows prints them.
 - `fill_rows` shares the room that is left on a page among its rows. `empty_rows` prints the
   rule of a row in every place of the page that holds no line, so that a ruled page is
   ruled to its end.

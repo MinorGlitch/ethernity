@@ -27,6 +27,12 @@ _MAXIMUM_PATH_SEGMENTS = 2000
 _BOX_TOLERANCE = 0.01
 # The words and the number of a fallback line: only the lines of a stack print them.
 _FALLBACK_BINDING = re.compile(r"\{(payload|number)\b")
+# The page of a row is known when the rows are cut into pages, after they are made.
+_PAGE_BINDING = re.compile(r"\{page_(number|count)\b")
+_NO_PAGE_IN_ROWS = (
+    "the rows of fallback lines are made before their pages are counted: they cannot print"
+    " {page_number} or {page_count}"
+)
 # Settings that only mean something to the stack an element is a child of.
 _CHILD_SETTINGS = ("width", "height", "share", "margin")
 _STACK_CHILD_KINDS = ("text", "panel", "rule", "ellipse", "stack", "group", "image", "hatch")
@@ -237,6 +243,9 @@ class FallbackLines(TemplateModel):
             raise ValueError("a head names what stands after the words: the rows have nothing")
         if self.head is not None and self.head.number and self.number_style is None:
             raise ValueError("a head names the numbers: the lines are not numbered")
+        head = self.head
+        if head is not None and _PAGE_BINDING.search(head.number + head.words + head.after):
+            raise ValueError(f"head: {_NO_PAGE_IN_ROWS}")
         return self
 
 
@@ -635,20 +644,27 @@ class Template(TemplateModel):
                     self._check_uses(page.elements if page else (), in_stack=False)
         return self
 
-    def _check_uses(self, elements: Iterable[LayoutElement], *, in_stack: bool) -> None:
+    def _check_uses(
+        self, elements: Iterable[LayoutElement], *, in_stack: bool, in_lines: bool = False
+    ) -> None:
+        """Check the elements of a page or a stack; ``in_lines`` are those of fallback rows."""
         for element in elements:
+            texts = (element.text, *(run.text for run in element.runs))
+            if in_lines and any(_PAGE_BINDING.search(text) for text in texts):
+                raise ValueError(f"element {element.key!r}: {_NO_PAGE_IN_ROWS}")
             if element.kind == "group":
                 component = self.components[element.ref or ""]
                 _check_component(element.ref or "", component, in_stack=in_stack)
-                self._check_uses(component, in_stack=in_stack)
+                self._check_uses(component, in_stack=in_stack, in_lines=in_lines)
             if element.stack is not None:
                 held = (*element.stack.children, *element.stack.rows.values())
                 if element.stack.grid is not None:
                     held = (*held, element.stack.grid.card)
-                if element.stack.lines is not None:
-                    lines = element.stack.lines
-                    held = (*held, *(part for part in (lines.after, lines.section) if part))
-                self._check_uses(held, in_stack=True)
+                self._check_uses(held, in_stack=True, in_lines=in_lines)
+                lines = element.stack.lines
+                if lines is not None:
+                    parts = tuple(part for part in (lines.after, lines.section) if part)
+                    self._check_uses(parts, in_stack=True, in_lines=True)
 
     def _check_component_cycle(self, name: str, ancestors: tuple[str, ...]) -> None:
         if name in ancestors:

@@ -599,6 +599,43 @@ def test_impossible_lines_are_refused_when_the_design_loads(stack, message):
         Template.model_validate_json(json.dumps(template))
 
 
+_MARK = {"key": "mark", "kind": "text", "width": 30, "style": "mono"}
+_TICK = {"key": "tick", "kind": "panel", "width": 10, "stroke": "#000000"}
+_NOTE = {"key": "note", "kind": "text", "box": [0, 0, 30, 4], "style": "mono"}
+
+
+@pytest.mark.parametrize(
+    ("lines", "named"),
+    (
+        ({"after": _MARK | {"text": "page {page_number}"}}, "element 'mark'"),
+        ({"after": _MARK | {"text": "of {page_count:02d}"}}, "element 'mark'"),
+        ({"head": {"style": "mono", "words": "PAGE {page_number}"}}, "head"),
+        ({"head": {"style": "mono", "number": "{page_count}"}}, "head"),
+        ({"after": _TICK, "head": {"style": "mono", "after": "{page_number}"}}, "head"),
+        ({"section": {"key": "card", "kind": "group", "ref": "card"}}, "element 'note'"),
+    ),
+    ids=("after", "after-count", "head-words", "head-number", "head-after", "section-component"),
+)
+def test_rows_cannot_print_the_number_of_their_page(lines, named):
+    """Rows are made before the pages are cut, so they would print "1 of 1" on every page."""
+    stack = {"lines": _lines(number_style="mono") | lines}
+    element = {"key": "lines", "kind": "stack", "box": [10, 40, 120, 60], "stack": stack}
+    template = {
+        "styles": {"mono": MONO},
+        "components": {"card": [_NOTE | {"text": "{page_number} / {page_count}"}]},
+        "documents": {"shard": {"first": {"elements": [element]}}},
+    }
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"{named}: the rows of fallback lines are made before their pages are counted:"
+            r" they cannot print \{page_number\} or \{page_count\}"
+        ),
+    ):
+        Template.model_validate_json(json.dumps(template))
+
+
 @pytest.mark.parametrize("text", ("{number:02d}. {payload}", "{payload}", "{number}."))
 def test_text_of_a_design_cannot_print_a_fallback_line(text):
     element = {"key": "line", "kind": "text", "box": [10, 40, 120, 4], "style": "mono"}
