@@ -349,7 +349,11 @@ def test_page_that_cannot_keep_a_title_with_its_first_line_is_refused(tmp_path, 
 def test_page_without_room_for_a_row_is_refused(tmp_path, monkeypatch, titled):
     template = plain((10, 40, 180, ROW_MM - 1))
 
-    with pytest.raises(ValueError, match="fallback: page 1 has no room for p1-fallback-0-0-0"):
+    refusal = (
+        r"design '\w+', document 'recovery', paper A4 \(210 x 297 mm\):"
+        " fallback: page 1 has no room for p1-fallback-0-0-0"
+    )
+    with pytest.raises(ValueError, match=refusal):
         _printed(tmp_path, monkeypatch, template, b"x", titled=titled)
 
 

@@ -29,6 +29,7 @@ from ethernity.render.direct_pdf.page import (
 )
 from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.surface import PdfSurface
+from ethernity.render.direct_pdf.text_fit import TextFitError
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT,
@@ -38,6 +39,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SHARD,
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
+from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import FallbackSummary, RenderInputs
 
 
@@ -52,16 +54,22 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
     fallback: FallbackSummary | None = None
     payloads: tuple[bytes | str, ...] = ()
     where = page_name(load_design_definition(inputs.design_name).name, kind, geometry.paper)
-    if kind in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
-        payloads = document_inputs.resolved_qr_payloads(inputs)
-        pages = qr_document(painter, inputs, context, payloads, where=where)
-    elif kind == DOC_TYPE_RECOVERY:
-        pages, fallback = recovery_document(painter, inputs, context, where=where)
-    elif kind in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
-        payloads = (document_inputs.resolved_single_qr_payload(inputs),)
-        pages, fallback = sheet_document(painter, inputs, context, payloads[0], where=where)
-    else:
-        pages = inventory_document(painter, inputs, context)
+    try:
+        if kind in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
+            payloads = document_inputs.resolved_qr_payloads(inputs)
+            pages = qr_document(painter, inputs, context, payloads, where=where)
+        elif kind == DOC_TYPE_RECOVERY:
+            pages, fallback = recovery_document(painter, inputs, context, where=where)
+        elif kind in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
+            payloads = (document_inputs.resolved_single_qr_payload(inputs),)
+            pages, fallback = sheet_document(painter, inputs, context, payloads[0], where=where)
+        else:
+            pages = inventory_document(painter, inputs, context)
+    except ValueError as exc:
+        named = _named(exc, where)
+        if named is exc:
+            raise
+        raise named from exc
     _require_every_code(pages, len(payloads), where)
     page_plans = tuple(
         build_page_plan(
@@ -86,6 +94,18 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
         fallback_summary=fallback,
     )
     return DirectPdfDocumentPlan(page_plans, summary, fallback)
+
+
+def _named(refusal: ValueError, where: str) -> ValueError:
+    """Return the refusal of a layout with the design, document and paper it is about.
+
+    A text that does not fit, and a check that failed, carry facts of their own and are
+    left as they are.
+    """
+    kept = isinstance(refusal, (TextFitError, RenderValidationError))
+    if kept or str(refusal).startswith(f"{where}:"):
+        return refusal
+    return ValueError(f"{where}: {refusal}")
 
 
 def _require_every_code(pages: Sequence[Sequence[PaintPlan]], given: int, where: str) -> None:

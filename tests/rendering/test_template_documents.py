@@ -111,7 +111,11 @@ def test_impossible_inventory_row_fails_instead_of_looping(tmp_path):
             ],
         },
     )
-    with pytest.raises(ValueError, match="inventory: page 1 has no room for p1-inventory-0-row"):
+    refusal = (
+        r"design '\w+', document 'kit_index', paper A4 \(210 x 297 mm\):"
+        " inventory: page 1 has no room for p1-inventory-0-row"
+    )
+    with pytest.raises(ValueError, match=refusal):
         plan_document(build_document_surface(inputs), inputs)
 
 

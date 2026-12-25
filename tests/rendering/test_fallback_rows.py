@@ -15,7 +15,7 @@ from scripts import render_visual_baselines as baselines
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.page_sizes import PaperSize
 from ethernity.render.designs import list_design_definitions
-from ethernity.render.direct_pdf import engine
+from ethernity.render.direct_pdf import engine, fallback_layout
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
@@ -327,6 +327,19 @@ def test_row_without_room_for_one_group_is_refused_by_name(tmp_path, monkeypatch
         ),
     ):
         lay_out(tmp_path, monkeypatch, template, b"x")
+
+
+def test_text_of_more_lines_than_the_format_allows_is_refused_by_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(fallback_layout, "MAX_FALLBACK_LINES", 3)
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"design 'archive', document 'recovery', paper A4 \(210 x 297 mm\):"
+            " fallback text exceeds line_count"
+        ),
+    ):
+        lay_out(tmp_path, monkeypatch, plain(BOX), b"x" * 300)
 
 
 @pytest.mark.parametrize(

@@ -101,4 +101,5 @@ def test_malformed_binding_names_the_element_and_its_text(tmp_path, form, bindin
     }[form]
     with pytest.raises(ValueError) as caught:
         plan_elements(tmp_path, {**TITLE, **content}, QR)
-    assert str(caught.value).startswith(f"p1-title: cannot print {binding!r}: ")
+    where = "design 'external', document 'main', paper A4 (210 x 297 mm)"
+    assert str(caught.value).startswith(f"{where}: p1-title: cannot print {binding!r}: ")
