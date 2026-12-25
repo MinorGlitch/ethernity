@@ -191,14 +191,7 @@ class SourceAssessableTaskState(BaseModel):
     ) -> bool:
         """Store an assessment only while its exact source request remains current."""
 
-        return self._publish_assessment(request, assessment, self.source_assessment_request())
-
-    def _publish_assessment(
-        self,
-        request: SourceAssessmentRequest,
-        assessment: SourceAssessment,
-        current_request: SourceAssessmentRequest | None,
-    ) -> bool:
+        current_request = self.source_assessment_request()
         if current_request is not None and current_request.key == request.key:
             self._source_assessment_cache = _SourceAssessmentCache(
                 key=request.key,

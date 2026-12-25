@@ -112,7 +112,7 @@ def test_add_files_display_reuses_review_key_without_retaining_stale_results(tmp
     assert state._current_assessment_cache() is None
 
 
-def test_presentation_snapshot_cannot_authorize_a_stale_completion(tmp_path):
+def test_a_result_for_a_changed_source_is_not_stored(tmp_path):
     source = tmp_path / "payload.txt"
     source.write_text("old")
     state = RestoreTaskState(payloads_file=source)

@@ -1,13 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from ethernity.tasks.file_summary import display_path, format_count
 from ethernity.tasks.recovery_inputs import UnlockInputs, detected_unlock_summary
-
-if TYPE_CHECKING:
-    pass
 
 __all__ = [
     "signature_source_summary",

@@ -66,7 +66,7 @@ def task_story(task: TaskKey, recovery: SheetQuorum | None) -> TaskStory:
         case "backup":
             return TaskStory(
                 (_MAIN, _GUIDE, *(_sheets(recovery, task, most=2) if recovery else ())),
-                ("Your files become pages of codes.", _what_opens_it(recovery)),
+                ("Your files become pages of codes.", what_opens_it(recovery)),
             )
         case "restore":
             # Nobody knows yet how many sheets that backup has, and how many it takes.
@@ -104,7 +104,9 @@ def _sheets(recovery: SheetQuorum, made_by: TaskKey, *, most: int) -> Iterable[T
         yield TaskPaper(PrintedDocument("sheet", made_by, sheet=place), f"SHARD {number}")
 
 
-def _what_opens_it(recovery: SheetQuorum | None) -> str:
+def what_opens_it(recovery: SheetQuorum | None) -> str:
+    """Say which papers open a backup with these recovery sheets, or with none."""
+
     if recovery is None:
         return "The pages and the guide open it."
     if recovery.total == 1:
@@ -120,4 +122,4 @@ def short_held_words(work: HeldWork) -> str:
     return work.things[0]
 
 
-__all__ = ["TaskPaper", "TaskStory", "short_held_words", "task_story"]
+__all__ = ["TaskPaper", "TaskStory", "short_held_words", "task_story", "what_opens_it"]

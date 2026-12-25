@@ -37,6 +37,10 @@ def _rows(settings: SettingsTaskState) -> dict[str, ChoiceRow]:
     return {row.key: row for row in settings.choice_rows() if isinstance(row, ChoiceRow)}
 
 
+def _can_go(row: ChoiceRow) -> bool:
+    return row.can_go_down or row.can_go_up
+
+
 def _changed(outcome: SettingsTaskState | TaskIssue) -> SettingsTaskState:
     assert isinstance(outcome, SettingsTaskState), outcome
     assert outcome.validate_task().ready
@@ -80,6 +84,12 @@ def test_the_rows_say_the_values_in_words() -> None:
     assert not any(row.changed for row in _rows(_built_in()).values())
     looking = _rows(_changed(_built_in().stepped("check_for_updates", 1)))
     assert looking["check_for_updates"].value == "look once a day"
+
+
+def test_every_choice_that_steps_has_another_value() -> None:
+    rows = _rows(_built_in()).values()
+
+    assert [row.label for row in rows if row.kind == "step" and not _can_go(row)] == []
 
 
 def test_a_step_leaves_the_settings_it_started_from_as_they_were() -> None:

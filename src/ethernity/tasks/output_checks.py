@@ -10,7 +10,11 @@ from ethernity.tasks.file_summary import display_path
 from ethernity.tasks.models import TaskIssue, TaskIssueSeverity, TaskSectionStatus
 from ethernity.workflows.shared.outputs import backup_output_path
 
-ExistingOutputTarget = Literal["output_folder", "pdf_file"]
+ExistingOutputTarget = Literal["pdf_file"]
+
+_EXISTING_OUTPUT_WORDS: dict[ExistingOutputTarget, str] = {
+    "pdf_file": "Selected PDF file already exists and may be replaced.",
+}
 
 
 def planned_backup_output(parent: Path | None) -> Path:
@@ -100,19 +104,10 @@ def existing_output_warning(
     return (
         TaskIssue(
             code=code,
-            message=_existing_output_message(target),
+            message=_EXISTING_OUTPUT_WORDS[target],
             severity="warning",
             section="output",
         ),
-    )
-
-
-def _existing_output_message(target: ExistingOutputTarget) -> str:
-    if target == "pdf_file":
-        return "Selected PDF file already exists and may be replaced."
-    return (
-        "Selected output folder already exists; generated files with the same names may be "
-        "replaced."
     )
 
 

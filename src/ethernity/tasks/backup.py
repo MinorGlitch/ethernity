@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +38,7 @@ from pypdf.errors import PdfReadError
 
 from ethernity.crypto.passphrases import DEFAULT_PASSPHRASE_WORDS, MNEMONIC_WORD_COUNTS
 from ethernity.crypto.sharding import MAX_SHARES
-from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_display_name
+from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_display_name, paper_size_names
 from ethernity.render.recovery_kit_index import supports_recovery_kit_index_style
 from ethernity.tasks import file_scan
 from ethernity.tasks.backup_debug import build_backup_internals_diagnostics
@@ -82,6 +82,7 @@ from ethernity.tasks.page_layout import (
     BACKUP_RENDER_DOC_TYPES,
     ValidatedPaperSizeName,
     require_workflow_page_size,
+    with_print_layout,
 )
 from ethernity.tasks.qr_density import density_steps, saved_density
 from ethernity.tasks.quorum import (
@@ -462,6 +463,30 @@ class BackupTaskState(BaseModel):
             setattr(self, name, getattr(checked, name))
         return None
 
+    def step_design(self, designs: Sequence[str], step: int) -> None:
+        """Take the next design (1) or the one before (-1) that prints a backup on this paper."""
+
+        for design in _others(self.design, designs, step):
+            if self._can_print(design, self.paper_size):
+                self.design = design
+                return
+
+    def next_paper(self) -> None:
+        """Take the next paper size that this design prints a backup on."""
+
+        for paper_size in _others(self.paper_size, paper_size_names(), 1):
+            if self._can_print(self.design, paper_size):
+                self.paper_size = paper_size
+                return
+
+    def _can_print(self, design: str, paper_size: str) -> bool:
+        try:
+            with_print_layout(self, design=design, paper_size=paper_size)
+        except ValueError:
+            # Its text has the whole task in it, so nobody gets to see it.
+            return False
+        return True
+
     def choice_rows(
         self, group: ChoiceGroup, settings: SettingsTaskState | None = None
     ) -> tuple[ChoiceRow, ...]:
@@ -726,7 +751,8 @@ class BackupTaskState(BaseModel):
 
         try:
             prepared = prepare_backup(self.to_backup_request())
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
+            # The files, the settings or the choices are not right. Anything else is a mistake here.
             return TaskDiagnostics(
                 blocks=(
                     TaskDiagnosticBlock(
@@ -868,6 +894,14 @@ def _can_be_encoded(text: str) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+def _others(current: str, names: Sequence[str], step: int) -> Iterable[str]:
+    """The names after this one, or before it, and round again until all others were there."""
+
+    place = names.index(current) if current in names else 0
+    turned = [*names[place:], *names[:place]]
+    return (name for name in turned[::step] if name != current)
 
 
 def _refused(message: str, section: str) -> TaskIssue:

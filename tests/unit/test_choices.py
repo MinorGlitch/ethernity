@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
-from typing import TypeAlias
 
 import pytest
 
@@ -17,10 +15,6 @@ from ethernity.tasks.saved_defaults import (
     state_from_saved_defaults,
 )
 from ethernity.tasks.settings import SettingsTaskState
-
-Follow: TypeAlias = Callable[
-    [BackupTaskState, SettingsTaskState, SettingsTaskState], BackupTaskState
-]
 
 
 def _row(state: BackupTaskState, key: str, settings: SettingsTaskState | None = None) -> ChoiceRow:
@@ -235,17 +229,16 @@ def _signing_settings(mode: str, needed: int | None = None, count: int | None = 
     return settings
 
 
-@pytest.mark.parametrize("follow", [follow_saved_settings])
 @pytest.mark.parametrize("numbers", [(None, None), (2, 5)])
 @pytest.mark.parametrize("started_with", ["embedded", "sharded"])
 def test_without_sheets_the_signing_key_stays_in_the_backup_when_settings_change(
-    started_with: str, numbers: tuple[int | None, int | None], follow: Follow
+    started_with: str, numbers: tuple[int | None, int | None]
 ) -> None:
     before, after = _signing_settings(started_with), _signing_settings("sharded", *numbers)
     state = state_from_saved_defaults(BackupTaskState, {"input_paths": [Path("note.txt")]}, before)
     assert state.set_sheet_count(0) is None
 
-    state = follow(state, before, after)
+    state = follow_saved_settings(state, before, after)
 
     assert state.signing_key_mode == "embedded"
     assert _row(state, "signing_key", after).value == "in the backup"
@@ -261,10 +254,9 @@ def test_without_sheets_a_backup_without_a_choice_for_the_signing_key_keeps_it_i
     assert state.signing_key_mode == "embedded"
 
 
-@pytest.mark.parametrize("follow", [follow_saved_settings])
 @pytest.mark.parametrize("started_with", ["embedded", "sharded"])
 def test_a_signing_key_that_only_the_sheets_moved_still_follows_the_settings(
-    started_with: str, follow: Follow
+    started_with: str,
 ) -> None:
     before = _signing_settings(started_with)
     after = _signing_settings("sharded" if started_with == "embedded" else "embedded")
@@ -274,22 +266,19 @@ def test_a_signing_key_that_only_the_sheets_moved_still_follows_the_settings(
     state.set_sheet_count(3)
     assert state.signing_key_mode == started_with
 
-    state = follow(state, before, after)
+    state = follow_saved_settings(state, before, after)
 
     assert state.signing_key_mode == after.setting_value("backup_signing_key_mode")
 
 
-@pytest.mark.parametrize("follow", [follow_saved_settings])
-def test_a_signing_key_that_the_user_moved_stays_there_when_settings_change(
-    follow: Follow,
-) -> None:
+def test_a_signing_key_that_the_user_moved_stays_there_when_settings_change() -> None:
     before, after = _signing_settings("sharded"), _signing_settings("sharded", 2, 5)
     state = state_from_saved_defaults(BackupTaskState, {"input_paths": [Path("note.txt")]}, before)
     state.set_signing_key("embedded")
     state.set_sheet_count(0)
     state.set_sheet_count(3)
 
-    state = follow(state, before, after)
+    state = follow_saved_settings(state, before, after)
 
     assert state.signing_key_mode == "embedded"
     assert not state.validate_task().issues

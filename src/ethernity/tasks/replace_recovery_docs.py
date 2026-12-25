@@ -905,6 +905,12 @@ class CountedSheets:
     plan: PagePlan
     problem: TaskIssue | None = None
 
+    @property
+    def can_be_tried_again(self) -> bool:
+        """Whether the same count can come out well later, when something on the disk is back."""
+
+        return self.problem is not None and self.problem.code == _NOT_COUNTED.code
+
 
 def count_new_sheets(state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
     """Lay out sheets of the right size and count their pages. Call it from a worker."""
