@@ -75,6 +75,16 @@ def rects(plans, *keys):
         (stack(words("title", width="wide")), "width", "title"),
         (stack(words("title", margin=[1, 2])), "margin", "title"),
         (stack(words("title"), gap=-1), "gap", "facts"),
+        (
+            {**stack(), "stack": {"gap": 1, "lines": {"style": "body", "title_style": "body"}}},
+            "a stack with rows or lines has no gap",
+            "facts",
+        ),
+        (
+            {**stack(), "stack": {"gap": 1, "rows": {"row": {**words("row"), "height": 5}}}},
+            "a stack with rows or lines has no gap",
+            "facts",
+        ),
         (stack(words("title"), direction="up"), "direction", "facts"),
         (stack(child(stack(words("title"), key="inner", anchor="bottom"))), "anchored", "facts"),
         (words("note", box=[20, 30, 80, 9], width=40), "only a child of a stack has width", "note"),

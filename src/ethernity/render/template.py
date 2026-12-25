@@ -132,9 +132,9 @@ class GridLayout(TemplateModel):
     background: Color | None = None
     border: Color | None = None
     rule: Color | None = None
-    border_width: float = 0.45
+    border_width: Positive = 0.45
     grid_step: Positive = 22
-    padding: float = 2
+    padding: NonNegative = 2
 
     @model_validator(mode="after")
     def validate_card(self) -> Self:
@@ -272,6 +272,9 @@ class StackLayout(TemplateModel):
             raise ValueError("a stack has either children, rows, lines or a grid")
         if (self.rows or self.lines) and self.direction != "down":
             raise ValueError("rows run down the page")
+        if (self.rows or self.lines) and self.gap:
+            # Pages are cut by the heights of the rows; a gap between them would not be counted.
+            raise ValueError("a stack with rows or lines has no gap: a row has its own room")
         if self.grid is not None:
             self._validate_grid_settings()
         for child in (*self.children, *self.rows.values()):
@@ -627,7 +630,8 @@ class Template(TemplateModel):
         """Check each component where it is used: on a page by its boxes, in a stack as layers."""
         for document in self.documents.values():
             if isinstance(document, DocumentArtwork):
-                for page in (document.first, document.continuation, *document.trailing):
+                phrase = document.recovery.passphrase.page if document.recovery else None
+                for page in (document.first, document.continuation, *document.trailing, phrase):
                     self._check_uses(page.elements if page else (), in_stack=False)
         return self
 
@@ -708,7 +712,7 @@ class PassphraseLayout(TemplateModel):
     guidance_style: str
     width: Positive
     height: Positive
-    line_height: float = 1.15
+    line_height: Positive = 1.15
     single_line: bool = False
 
 

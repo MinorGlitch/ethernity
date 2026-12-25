@@ -99,9 +99,11 @@ def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, d
     assert rows.line_length() <= short.line_length()
 
 
-def _forge(change):
+def _forge(change, change_template=None):
     """Return Forge on A4 with its recovery document changed."""
     data = load_page_template("forge", SIZES[0]).model_dump()
+    if change_template is not None:
+        change_template(data)
     change(data["documents"]["recovery"])
     return Template.model_validate_json(json.dumps(data))
 
@@ -155,6 +157,41 @@ def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypa
 
     with pytest.raises(ValueError, match="no text that prints {continuation_text}"):
         render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+
+
+def _set_line_height(document):
+    document["recovery"]["passphrase"]["line_height"] = 0
+
+
+def _add_component_without_a_box(document):
+    page = document["recovery"]["passphrase"]["page"]
+    page["elements"] = [
+        *page["elements"],
+        {"key": "loose", "kind": "group", "box": [0, 0, 0, 0], "ref": "loose"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    (
+        (_set_line_height, "line_height"),
+        (_add_component_without_a_box, "component 'loose': element 'words': .* needs a box"),
+    ),
+)
+def test_impossible_passphrase_page_is_refused_when_the_design_loads(change, message):
+    """A long passphrase is rare: its page is checked when the design loads, not when it prints."""
+
+    def with_component(data):
+        words = {
+            "key": "words",
+            "kind": "text",
+            "text": "Words",
+            "style": next(iter(data["styles"])),
+        }
+        data["components"]["loose"] = [words]
+
+    with pytest.raises(ValueError, match=message):
+        _forge(change, with_component)
 
 
 def _printed(tmp_path, monkeypatch, template, *payloads, design="archive", titled=True):

@@ -228,6 +228,8 @@ def _grid_of_no_length():
         (body(grid(horizontal="justify")), "horizontal"),
         (body(grid(columns=3)), "columns"),
         (body(grid(direction="across")), "a stack with a grid has no direction"),
+        (body(grid(border_width=0)), "border_width"),
+        (body(grid(padding=-1)), "padding"),
         (body(_grid_of_no_length()), "a grid has no content to measure"),
         (
             {**_grid_of_no_length(), "box": [15, 40, 180, 0]},
