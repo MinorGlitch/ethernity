@@ -27,6 +27,8 @@ from tests.rendering.external_design import (
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 TRIANGLE = [[0, 0], [20, 0], [10, 10]]
+# How a refusal names the page it is about.
+WHERE = r"design 'external', document 'main', paper A4 \(210 x 297 mm\)"
 # The curve reaches 6 mm up, its control points 8 mm.
 ARCH = [[0, 6], [0, -2, 20, -2, 20, 6]]
 
@@ -171,7 +173,8 @@ def test_path_works_in_groups_and_repeats(tmp_path):
 
 @pytest.mark.parametrize("box", ((-1, 30, 20, 10), (195, 30, 20, 10), (20, 290, 20, 10)))
 def test_path_off_the_page_is_refused(tmp_path, box):
-    with pytest.raises(ValueError, match="component outside page bounds: p1-leaf"):
+    refusal = f"{WHERE}: component outside page bounds: p1-leaf"
+    with pytest.raises(ValueError, match=refusal):
         plan_elements(tmp_path, path([TRIANGLE], box=box), QR)
 
 
@@ -183,7 +186,7 @@ def test_line_width_counts_at_the_edge_of_the_page(tmp_path):
 
 def test_path_over_a_code_is_refused_and_one_under_it_is_printed(tmp_path):
     shape = path([TRIANGLE], box=(130, 270, 20, 15))
-    with pytest.raises(ValueError, match="p1-leaf over p1-code.*rectangles overlap"):
+    with pytest.raises(ValueError, match=f"{WHERE}: .*p1-leaf over p1-code.*rectangles overlap"):
         plan_elements(tmp_path, QR, shape)
 
     inputs, result = render_elements(tmp_path, shape, QR)

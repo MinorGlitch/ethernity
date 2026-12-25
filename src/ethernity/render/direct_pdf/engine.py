@@ -22,6 +22,7 @@ from ethernity.render.direct_pdf.components import (
 )
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan
 from ethernity.render.direct_pdf.page import (
+    DirectPdfPagePlan,
     InkRegions,
     LayoutRegion,
     PaintPlan,
@@ -66,25 +67,13 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
             pages, fallback = sheet_document(painter, inputs, context, payloads[0], where=where)
         else:
             pages = inventory_document(painter, inputs, context)
+        _require_every_code(pages, len(payloads), where)
+        page_plans = _checked_pages(pages, painter.page)
     except ValueError as exc:
         named = _named(exc, where)
         if named is exc:
             raise
         raise named from exc
-    _require_every_code(pages, len(payloads), where)
-    page_plans = tuple(
-        build_page_plan(
-            page_number=number,
-            rect=painter.page,
-            plans=content,
-            separation_constraints=(
-                *_content_constraints(content),
-                *_ink_constraints(content),
-                *_covered_qr_constraints(content),
-            ),
-        )
-        for number, content in enumerate(pages, 1)
-    )
     summary = build_rendered_document_summary(
         inputs,
         qr_payloads=payloads,
@@ -95,6 +84,25 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
         fallback_summary=fallback,
     )
     return DirectPdfDocumentPlan(page_plans, summary, fallback)
+
+
+def _checked_pages(
+    pages: Sequence[list[PaintPlan]], rect: PdfRect
+) -> tuple[DirectPdfPagePlan, ...]:
+    """Return the pages with what was checked: all is on the paper and nothing lies over a text."""
+    return tuple(
+        build_page_plan(
+            page_number=number,
+            rect=rect,
+            plans=content,
+            separation_constraints=(
+                *_content_constraints(content),
+                *_ink_constraints(content),
+                *_covered_qr_constraints(content),
+            ),
+        )
+        for number, content in enumerate(pages, 1)
+    )
 
 
 def _named(refusal: ValueError, where: str) -> ValueError:
