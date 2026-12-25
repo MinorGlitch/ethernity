@@ -117,7 +117,8 @@ again has them among its own elements; a passphrase that has pages of its own is
 there. The stack that takes the fallback text has `lines` in place of children, on the first
 page and on the pages after it; see [Fallback lines](#fallback-lines). `recovery.passphrase`
 gives the `width` and `height` a passphrase has among the facts, and the `page` that one too
-long for them continues on: its room there is the text that prints `{continuation_text}`.
+long for them continues on: its room there is the box of the text that prints
+`{continuation_text}`, so that text stands outside a stack.
 Inventory tables measure each row and paginate without truncating descriptions. Templates
 choose appearance; the engine owns encoding, content measurement, pagination, and payload
 accounting.

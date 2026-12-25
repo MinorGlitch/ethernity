@@ -154,7 +154,26 @@ def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypa
     template = _forge(leave_out_text)
     monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
 
-    with pytest.raises(ValueError, match="no text that prints {continuation_text}"):
+    with pytest.raises(ValueError, match="no text outside a stack that prints {continuation_text}"):
+        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+
+
+def test_passphrase_page_with_its_passphrase_in_a_stack_is_refused(tmp_path, monkeypatch):
+    def move_text_into_a_stack(document):
+        page = document["recovery"]["passphrase"]["page"]
+        text = {
+            "key": "phrase",
+            "kind": "text",
+            "text": "{continuation_text}",
+            "style": "recovery-value",
+        }
+        stack = {"key": "column", "kind": "stack", "box": [10, 10, 100, 100]}
+        page["elements"] = [stack | {"stack": {"children": [text]}}]
+
+    template = _forge(move_text_into_a_stack)
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+
+    with pytest.raises(ValueError, match="no text outside a stack that prints {continuation_text}"):
         render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
 
 

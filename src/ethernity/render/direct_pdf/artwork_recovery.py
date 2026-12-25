@@ -386,13 +386,18 @@ def _paginate_passphrase(
 
 
 def _continuation_room(painter: Artwork, page: PageArtwork) -> flow.Size:
-    """Return the room of the text that prints a passphrase on a page of its own."""
+    """Return the room of the text that prints a passphrase on a page of its own.
+
+    The room is the box the design gives that text, so the text stands outside a stack.
+    """
     scale_x, scale_y = painter.scale
     for element in expanded_elements(painter.definition, page.elements):
         if "{continuation_text}" in element.text:
             _, _, width, height = element.box
             return flow.Size(width * scale_x, height * scale_y)
-    raise ValueError("the passphrase page has no text that prints {continuation_text}")
+    raise ValueError(
+        "the passphrase page has no text outside a stack that prints {continuation_text}"
+    )
 
 
 def _passphrase_page(
