@@ -498,6 +498,13 @@ Text copied from a row of a page arrives as one line, and recovery takes one num
 from each line of text: a row with lines 21 and 22 would be copied as one line that no
 reader takes.
 
+Every text that is painted is tagged in the PDF in the order in which it is painted, upright,
+turned or on an arc, with one structure element for each page. A viewer that copies text, and
+a screen reader, then follow that order and do not guess one from where the text stands: some
+would read a column of numbers whole before the words beside it. So list the elements of a
+page in the order in which they are read. A row of fallback text paints its number before its
+words.
+
 An element with `after` can follow a stack: it then follows the measured bottom of the stack.
 Children are named by their own `key`, so keys are unique within a component, stacks included.
 
