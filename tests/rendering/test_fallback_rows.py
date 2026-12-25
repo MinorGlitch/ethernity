@@ -19,7 +19,7 @@ from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
 from tests.rendering.fallback_lines import GAP_MM, MONO, ROW_MM, lay_out, lines_of, plain, width_for
-from tests.support.template_samples import PRINTED_SIZES
+from tests.support.template_samples import A4, LARGE, LETTER, PRINTED_SIZES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -131,6 +131,27 @@ def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, 
     ]
     assert 2 == min(digits) < max(digits)
     assert _pages_with_full_lines(surface, pages) == len(pages)
+
+
+# Groups in a full line of Forge's two columns, beside numbers of two and of three digits.
+FORGE_GROUPS = {A4: {2: 10, 3: 9}, LETTER: {2: 10, 3: 10}, LARGE: {2: 12, 3: 11}}
+
+
+@pytest.mark.parametrize("size", FORGE_GROUPS, ids=lambda size: f"{size.width_mm:g}")
+def test_forge_columns_hold_their_groups_beside_short_and_long_numbers(size):
+    """The gap between the columns is as wide as leaves a tenth group its room on A4."""
+    _, pages = _sample("forge", "recovery", size)
+
+    groups = {}
+    for page in pages:
+        lines = lines_of(page)
+        full = [first for first, second in pairwise(lines) if _place(first)[0] == _place(second)[0]]
+        digits = max((len(line.number.lines[0].text) - 1 for line in lines), default=0)
+        groups.setdefault(digits, set()).update(
+            len(line.words.lines[0].text.split()) for line in full
+        )
+
+    assert groups == {digits: {count} for digits, count in FORGE_GROUPS[size].items()}
 
 
 def _pages_with_full_lines(surface, pages):
