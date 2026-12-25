@@ -171,6 +171,10 @@ per text line. The surface also tags every text draw in paint order, so copied t
 readers follow the order in which a design's elements are painted. List elements in reading order,
 with a row's number before its payload.
 
+One tool is known to ignore that order. In its default mode, poppler's `pdftotext` reads a
+two-column page across the columns, so text copied that way from a Forge recovery document is
+refused by recovery. `pdftotext -raw` follows the painted order and recovers.
+
 The compact layout uses fewer QR codes per page, a single fallback column, and measured metadata
 stacks. Ordinary recovery sheets start at 8pt fallback text; unusually large sheet payloads can
 use the existing 6pt floor to keep one QR and its complete fallback on one sheet. Separate number
