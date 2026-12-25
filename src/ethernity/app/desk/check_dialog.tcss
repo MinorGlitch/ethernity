@@ -1,0 +1,68 @@
+/* The two tests to choose from, and a line for each page of a scan.
+   The box, the words and the bar of the dialog are in run.tcss. */
+
+CheckDialog {
+    TestList {
+        height: auto;
+        margin: 1 0 0 0;
+        background: transparent;
+    }
+    TestItem,
+    TestItem.-highlight,
+    TestItem.-hovered {
+        height: auto;
+        padding: 0 1;
+        color: $foreground;
+        background: transparent;
+
+        .name {
+            text-style: bold;
+        }
+        .about {
+            color: $muted;
+        }
+    }
+    TestItem.-hovered {
+        background: $raised-quiet;
+    }
+    TestList:focus > TestItem.-highlight {
+        background: $raised;
+    }
+
+    /* There is nothing to choose while a test runs, or while it waits for the passphrase. */
+    &.-testing TestList,
+    &.-stopping TestList,
+    &.-locked TestList {
+        display: none;
+    }
+
+    PageLines {
+        height: auto;
+        margin: 1 0 0 0;
+        display: none;
+
+        &.-some {
+            display: block;
+        }
+        Horizontal {
+            height: auto;
+        }
+        .sign {
+            width: 2;
+            text-style: bold;
+        }
+        .-good .sign {
+            color: $success;
+        }
+        .-bad .sign {
+            color: $error;
+        }
+        .name {
+            width: 30;
+        }
+        .about {
+            width: 1fr;
+            color: $muted;
+        }
+    }
+}

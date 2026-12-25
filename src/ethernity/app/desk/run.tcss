@@ -1,0 +1,608 @@
+/* A task that is running, and how it ended. */
+
+RunScreen {
+    .panels {
+        height: 1fr;
+        margin: 0 1 1 1;
+    }
+
+    /* The pages or the files */
+    .left {
+        width: 1fr;
+        margin: 0 1 0 0;
+        background: $surface;
+    }
+    .pages,
+    .files {
+        width: 1fr;
+        height: 1fr;
+    }
+    .pages {
+        padding: 0 1;
+    }
+    &.-wide .pages {
+        padding: 0 3 0 2;
+    }
+    .files {
+        display: none;
+        padding: 1;
+    }
+    &.-files {
+        .pages {
+            display: none;
+        }
+        .files {
+            display: block;
+        }
+    }
+
+    /* The panel */
+    .panel {
+        width: 48;
+        padding: 2 1 1 3;
+        background: $slab-lit;
+        border-left: wide $accent;
+
+        & > * {
+            padding: 0 2 0 0;
+        }
+    }
+    /* In the lowest window a result with a long folder just fits. */
+    &.-low .panel {
+        padding: 1 1 1 3;
+    }
+    /* A scroll bar has a column of its own, and one more keeps it apart from what it moves. */
+    .panel .facts,
+    .panel NextSteps {
+        padding: 0;
+    }
+    .facts > *,
+    NextStep,
+    NextStep.-highlight {
+        padding: 0 1 0 0;
+    }
+    StoryPart,
+    Blocks {
+        height: auto;
+    }
+    Heading {
+        Horizontal,
+        Vertical {
+            height: auto;
+        }
+        .sign {
+            width: 2;
+            text-style: bold;
+        }
+        .notes {
+            width: 1fr;
+            color: $warning;
+        }
+    }
+    .title {
+        text-style: bold;
+    }
+    .title,
+    .sentence {
+        width: 1fr;
+    }
+    .sentence,
+    .detail {
+        color: $muted;
+    }
+    .facts {
+        height: 1fr;
+        margin: 2 0 0 0;
+        scrollbar-gutter: stable;
+        /* Without this Textual adds a line for a horizontal bar when the height is auto. */
+        scrollbar-size-horizontal: 0;
+    }
+
+    Documents {
+        margin: 0 0 1 0;
+
+        & > DocumentItem,
+        & > DocumentItem.-highlight {
+            padding: 0;
+            background: transparent;
+
+            .name {
+                width: 22;
+                color: $foreground;
+                text-style: none;
+            }
+            .count {
+                color: $foreground;
+                text-style: bold;
+            }
+        }
+    }
+
+    Outcomes {
+        .outcome {
+            height: auto;
+        }
+        .text {
+            width: 1fr;
+            color: $muted;
+        }
+        .detail {
+            width: auto;
+            color: $foreground;
+            text-style: bold;
+        }
+        Digits {
+            width: auto;
+            margin: 0 2 0 0;
+        }
+        .-counted .detail {
+            margin: 2 0 0 0;
+            color: $muted;
+            text-style: none;
+        }
+    }
+    Blocks {
+        margin: 1 0 2 0;
+
+        PageProgress {
+            height: 1;
+            margin: 0 1 0 0;
+        }
+        PageProgress:last-child {
+            margin: 0;
+        }
+    }
+    Steps {
+        .step {
+            height: 1;
+            margin: 1 0 0 0;
+            color: $dim;
+        }
+        .step:first-child {
+            margin: 0;
+        }
+        .sign {
+            width: 3;
+        }
+        .-done {
+            color: $muted;
+
+            .sign {
+                color: $success;
+            }
+        }
+        .-running {
+            .sign {
+                color: $accent;
+            }
+            .text {
+                color: $foreground;
+                text-style: bold;
+            }
+        }
+        .detail {
+            width: 1fr;
+            padding: 0 0 0 3;
+            color: $accent;
+        }
+    }
+    SavePlace {
+        margin: 1 0 0 0;
+
+        PathLines {
+            width: 1fr;
+            height: auto;
+        }
+        .parent {
+            color: $muted;
+        }
+        .name {
+            text-style: bold;
+        }
+    }
+    Notes {
+        color: $warning;
+
+        .note {
+            height: auto;
+            margin: 1 0 0 0;
+        }
+        .sign {
+            width: 2;
+            text-style: bold;
+        }
+        Vertical {
+            height: auto;
+        }
+        .text,
+        .detail {
+            width: 1fr;
+        }
+    }
+    Refusal {
+        height: auto;
+        margin: 1 0 0 0;
+        color: $error;
+    }
+    Hint {
+        display: none;
+        height: auto;
+        margin: 1 0;
+        color: $muted;
+    }
+    &.-hint Hint {
+        display: block;
+    }
+
+    /* The buttons. The first is large, and the one with the focus is lit. */
+    Answer,
+    Answer:hover,
+    Answer:focus,
+    Answer.-active {
+        width: 1fr;
+        height: 1;
+        margin: 1 0 0 0;
+    }
+    Answer:first-child {
+        height: 3;
+        margin: 0;
+    }
+    Answer,
+    Answer.-risky {
+        color: $muted;
+        background: transparent;
+        text-style: none;
+
+        &:first-child {
+            color: $foreground;
+            background: $raised;
+            text-style: bold;
+        }
+        &:hover {
+            color: $foreground;
+        }
+        &:focus {
+            color: $ink;
+            background: $accent;
+            text-style: bold;
+        }
+        &:disabled {
+            color: $dim;
+            background: $line;
+        }
+    }
+    Answer.-risky:focus {
+        background: $error;
+    }
+
+    /* Why it failed, and what is on the disk */
+    .facts > Reason {
+        padding: 0 1 0 2;
+
+        .what,
+        .detail {
+            width: 1fr;
+        }
+        .what {
+            color: $error;
+            text-style: bold;
+        }
+    }
+
+    /* What to do with the result */
+    NextSteps {
+        height: 1fr;
+        margin: 1 0 0 0;
+    }
+    StepList {
+        height: 1fr;
+        background: transparent;
+        scrollbar-gutter: stable;
+    }
+    NextStep,
+    NextStep.-highlight {
+        height: auto;
+        margin: 0 0 1 0;
+        color: $foreground;
+        background: transparent;
+
+        Horizontal {
+            height: auto;
+        }
+
+        .sign {
+            width: 3;
+            color: $muted;
+        }
+        .text {
+            width: 1fr;
+            text-style: bold;
+        }
+        .detail {
+            width: 1fr;
+            padding: 0 0 0 3;
+        }
+        .key {
+            width: 3;
+            padding: 0 1;
+            color: $ink;
+            background: $muted;
+            text-style: bold;
+        }
+        &:disabled .sign {
+            color: $doc-sheet;
+        }
+        &.-done .sign {
+            color: $success;
+        }
+        &:last-child {
+            margin: 0;
+        }
+    }
+    StepList:focus > NextStep.-highlight {
+        background: $raised;
+    }
+    Fingerprint {
+        margin: 1 0 0 0;
+
+        .head {
+            color: $muted;
+        }
+        .groups {
+            width: 1fr;
+            color: $accent;
+        }
+    }
+
+    /* Each part shows only at its own time. */
+    Blocks,
+    Steps,
+    NextSteps,
+    Fingerprint,
+    .below {
+        display: none;
+    }
+    &.-look Hint {
+        display: none;
+    }
+    &.-running,
+    &.-stopping {
+        Documents,
+        SavePlace,
+        Notes,
+        Refusal {
+            display: none;
+        }
+        Blocks,
+        Steps {
+            display: block;
+        }
+    }
+    &.-stopping {
+        .panel {
+            border-left: wide $line;
+        }
+        Digits,
+        Steps Label,
+        Steps .step .sign,
+        Steps .step .text {
+            color: $dim;
+        }
+        PageProgress Bar > .bar--bar,
+        PageProgress Bar > .bar--complete {
+            color: $dim;
+        }
+    }
+
+    /* How it ended */
+    &.-ended {
+        .facts {
+            margin: 0;
+        }
+        Hint,
+        Answers {
+            margin: 1 0 0 0;
+        }
+        Reason .what {
+            margin: 1 0 0 0;
+        }
+        .facts Notes,
+        Documents,
+        Refusal {
+            display: none;
+        }
+        .below {
+            display: block;
+
+            .note {
+                margin: 0;
+                padding: 1 2;
+                background: $warning 15%;
+                border-left: wide $warning;
+            }
+            .text {
+                color: $foreground;
+                text-style: bold;
+            }
+        }
+        Steps {
+            display: block;
+
+            .step {
+                margin: 0;
+            }
+            .step:first-child {
+                margin: 2 0 0 0;
+            }
+            .-done .sign {
+                color: $muted;
+            }
+            .-failed {
+                .sign {
+                    color: $error;
+                }
+                .text {
+                    color: $foreground;
+                    text-style: bold;
+                }
+            }
+        }
+        SavePlace {
+            margin: 0;
+
+            .parent {
+                margin: 1 0 0 0;
+            }
+        }
+        Outcomes .outcome {
+            layout: vertical;
+            margin: 1 0 0 0;
+            padding: 1 2;
+            background: $raised;
+
+            .text {
+                color: $foreground;
+                text-style: bold;
+            }
+            .detail {
+                width: 1fr;
+                margin: 0;
+                color: $muted;
+                text-style: none;
+            }
+        }
+    }
+    &.-kept Outcomes .outcome .text {
+        color: $warning;
+    }
+    /* One of several outcomes, some made and others not: a line each. */
+    &.-ended Outcomes {
+        .outcome.-done,
+        .outcome.-failed {
+            layout: horizontal;
+            margin: 0;
+            padding: 0;
+            background: transparent;
+
+            &:first-child {
+                margin: 1 0 0 0;
+            }
+            .sign {
+                width: 2;
+                color: $success;
+                text-style: bold;
+            }
+            .text {
+                color: $foreground;
+            }
+            .detail {
+                width: auto;
+            }
+        }
+        .outcome.-failed {
+            .sign,
+            .detail {
+                color: $error;
+            }
+        }
+    }
+    &.-good,
+    &.-careful {
+        .panel {
+            border-left: wide $success;
+        }
+        Heading .sign {
+            color: $success;
+        }
+        Answer:focus {
+            background: $success;
+        }
+    }
+    /* It went well, but not without a but. */
+    &.-careful {
+        .panel {
+            border-left: wide $warning;
+        }
+        Heading .sign {
+            color: $warning;
+        }
+    }
+    &.-partly {
+        .panel {
+            border-left: wide $warning;
+        }
+        Heading .sign,
+        Reason .what {
+            color: $warning;
+        }
+        Answer:focus {
+            background: $warning;
+        }
+    }
+    &.-stopped {
+        .panel {
+            border-left: wide $muted;
+        }
+        Heading .sign {
+            color: $muted;
+        }
+    }
+    &.-bad {
+        .panel {
+            border-left: wide $error;
+        }
+        Heading .sign {
+            color: $error;
+        }
+    }
+    /* With something left to do, the button stands between the folder and that. */
+    &.-ended.-next {
+        .facts {
+            height: auto;
+            max-height: 50%;
+        }
+        NextSteps,
+        Fingerprint {
+            display: block;
+        }
+    }
+}
+
+/* The test of the saved PDFs */
+CheckDialog {
+    CheckWords {
+        height: auto;
+    }
+    .ask,
+    .reason {
+        width: 100%;
+    }
+    .reason {
+        color: $muted;
+    }
+    PageProgress {
+        display: none;
+        height: 1;
+        margin: 1 0 0 0;
+    }
+    &.-testing PageProgress,
+    &.-stopping PageProgress {
+        display: block;
+    }
+    &.-passed {
+        .box {
+            border-left: outer $success;
+        }
+        .ask {
+            color: $success;
+        }
+    }
+    &.-failed {
+        .box {
+            border-left: outer $error;
+        }
+        .ask {
+            color: $error;
+        }
+    }
+}

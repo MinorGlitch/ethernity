@@ -1,0 +1,127 @@
+"""Pictures of the last look, the run and how it ends."""
+
+from __future__ import annotations
+
+import errno
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+import pytest
+
+from ethernity.render.errors import RenderValidationError
+from ethernity.workflows.shared import issue_codes
+from tests.support.desk_pictures import (
+    LARGE,
+    SMALLEST,
+    UNREADABLE,
+    USUAL,
+    Picture,
+    Size,
+    check_picture,
+    photograph,
+    pictured_run,
+)
+from tests.support.desk_restore import unplugged_restore
+
+_SMALLER_CODES = {
+    "code": issue_codes.BACKUP_QR_CHUNK_SIZE_REDUCED,
+    "message": "Raw words of the core",
+    "details": {"requested_chunk_size": 1024, "effective_chunk_size": 744},
+}
+
+
+def _look(*, large: bool = False) -> Callable[[Size], Awaitable[str]]:
+    async def take(size: Size) -> str:
+        async with pictured_run(size, large=large) as run:
+            return await photograph(run.desk)
+
+    return take
+
+
+def _running(point: str, *words: str, large: bool = False) -> Callable[[Size], Awaitable[str]]:
+    """The run at a point where it says ``words``."""
+
+    async def take(size: Size) -> str:
+        async with pictured_run(size, large=large) as run:
+            await run.start()
+            await run.go_on_to(point, *words)
+            return await photograph(run.desk, at_work=["run"])
+
+    return take
+
+
+def _done(*warnings: dict[str, object]) -> Callable[[Size], Awaitable[str]]:
+    async def take(size: Size) -> str:
+        async with pictured_run(size) as run:
+            run.run.warnings = list(warnings)
+            await run.finish("Your backup is ready")
+            return await photograph(run.desk)
+
+    return take
+
+
+async def _stopped(size: Size) -> str:
+    async with pictured_run(size) as run:
+        await run.start()
+        await run.go_on_to("checked 2", "Inventory, preparing")
+        await run.press("escape")
+        await run.wait_to_see("Stopping")
+        await run.go_to_the_end()
+        return await photograph(run.desk)
+
+
+def _failed(before: str, error: Callable[[Path], Exception]) -> Callable[[Size], Awaitable[str]]:
+    """The end of a run that got an error just before a point.
+
+    ``error`` is given the folder of the files that are backed up.
+    """
+
+    async def take(size: Size) -> str:
+        async with pictured_run(size) as run:
+            await run.start()
+            await run.go_before(before)
+            run.run.error = error(run.state.input_paths[0].parent)
+            await run.go_to_the_end()
+            return await photograph(run.desk)
+
+    return take
+
+
+def _no_right_to_read(records: Path) -> Exception:
+    return PermissionError(errno.EACCES, "Permission denied", str(records / UNREADABLE))
+
+
+def _bad_page(_records: Path) -> Exception:
+    return RenderValidationError("A page can't be read back")
+
+
+def _drive_unplugged(_records: Path) -> Exception:
+    return OSError(errno.ENXIO, "Device not configured")
+
+
+PICTURES = [
+    *(Picture("backup-confirm", size, _look()) for size in (USUAL, SMALLEST, LARGE)),
+    Picture("large-confirm", USUAL, _look(large=True)),
+    Picture("backup-starting", USUAL, _running("reading", "Read files")),
+    Picture("backup-working", USUAL, _running("drawn 2", "Recovery guide, checking")),
+    *(
+        Picture("large-working", size, _running("drawn 2", "Recovery guide, checking", large=True))
+        for size in (USUAL, SMALLEST)
+    ),
+    Picture("backup-checking", USUAL, _running("testing", "open the backup?")),
+    Picture("backup-saving", USUAL, _running("saving", "This can't be stopped now")),
+    *(Picture("backup-done", size, _done()) for size in (USUAL, SMALLEST, LARGE)),
+    Picture("done-density", USUAL, _done(_SMALLER_CODES)),
+    Picture("stopped", USUAL, _stopped),
+    *(
+        Picture("failed-early", size, _failed("encrypting", _no_right_to_read))
+        for size in (USUAL, SMALLEST)
+    ),
+    Picture("failed-page", USUAL, _failed("drawn 2", _bad_page)),
+    Picture("failed-saving", USUAL, unplugged_restore(_drive_unplugged)),
+]
+
+
+@pytest.mark.parametrize("picture", PICTURES, ids=str)
+def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
+    check_picture(picture, update=update_tui_snapshots)

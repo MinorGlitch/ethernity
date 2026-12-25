@@ -1,0 +1,102 @@
+"""The run screen for every task: it does what the story says, also what New backup never says."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ethernity.app.desk.run_screen import RunJob
+from ethernity.tasks.endings import StoryButton, StoryText
+from ethernity.tasks.file_scan import FileRow
+from ethernity.tasks.page_plan import PagePlan
+from tests.support.desk_backup import on_the_desk
+from tests.support.desk_dialogs import some_records
+from tests.support.desk_run import HeldBackup, backup_job, held_backup, open_run
+
+ONLY_CREATE = (StoryButton("create", "Create anyway"), StoryButton("go_back", "Go back"))
+TWO = (StoryText("1", "of 3 PDFs"), StoryText("0", "of 2 new sheets"))
+
+
+def test_the_papers_stay_as_they_were_approved(tmp_path: Path) -> None:
+    job = backup_job(held_backup(some_records(tmp_path), design="forge"))
+    assert job.draw is not None
+    document = job.plan.documents[0]
+    before = job.draw(document)
+    job.state.design = "ledger"
+    assert job.draw(document) == before
+
+
+@on_the_desk
+async def test_enter_goes_back_when_the_story_puts_that_first(tmp_path: Path) -> None:
+    look = {"buttons": ONLY_CREATE, "first_button": "go_back"}
+    state = held_backup(some_records(tmp_path))
+    async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
+        await last_look.wait_for_look()
+        await last_look.press("enter")
+        assert await last_look.answer() is None
+        assert not last_look.host.controls
+
+
+@on_the_desk
+async def test_a_risky_start_is_red_and_can_still_be_chosen(tmp_path: Path) -> None:
+    look = {"buttons": ONLY_CREATE, "first_button": "go_back", "risky": True}
+    state = held_backup(some_records(tmp_path))
+    async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
+        await last_look.wait_for_look()
+        await last_look.press("up")
+        error = last_look.host.get_css_variables()["error"].lower()
+        focused = last_look.host.screen.focused
+        assert focused is not None
+        assert focused.styles.background.hex.lower() == error
+        await last_look.press("enter")
+        await last_look.wait_to_see("Making your backup")
+
+
+@on_the_desk
+async def test_two_outcomes_are_both_shown(tmp_path: Path) -> None:
+    look = {"outcomes": (StoryText("3 PDFs", "20 pages"), StoryText("2 new sheets", "2 pages"))}
+    state = held_backup(some_records(tmp_path))
+    async with open_run(
+        state, job=lambda state: backup_job(state, look=look, runs={"outcomes": TWO})
+    ) as run:
+        await run.wait_to_see("3 PDFs", "20 pages", "2 new sheets", "2 pages")
+        await run.start()
+        await run.wait_to_see("of 3 PDFs", "of 2 new sheets")
+        assert run.number == ["1", "0"]
+
+
+@on_the_desk
+async def test_a_note_shows_its_detail(tmp_path: Path) -> None:
+    look = {"notes": (StoryText("A newer version may exist.", "Look for its pages."),)}
+    state = held_backup(some_records(tmp_path))
+    async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
+        await last_look.wait_to_see("A newer version may exist.", "Look for its pages.")
+
+
+@on_the_desk
+async def test_files_are_shown_when_the_story_asks_for_them(tmp_path: Path) -> None:
+    files = (FileRow(key="will.pdf", name="will.pdf", folder=False, size=900),)
+    look = {"left": "files", "outcomes": (StoryText("1 file", "900 bytes"),)}
+    state = held_backup(some_records(tmp_path))
+
+    def restore(state: HeldBackup) -> RunJob:
+        nothing = PagePlan(documents=(), exact=True)
+        return backup_job(
+            state, look=look, runs={"left": "files"}, files=files, plan=nothing, draw=None
+        )
+
+    async with open_run(state, job=restore) as run:
+        await run.wait_to_see("will.pdf", "1 file")
+        await run.start()
+        await run.wait_to_see("Making your backup", "will.pdf")
+
+
+@on_the_desk
+async def test_a_folder_with_brackets_in_its_name_is_shown_as_it_is(tmp_path: Path) -> None:
+    folder = tmp_path / "a [red]b [c"
+    folder.mkdir()
+    state = held_backup(some_records(tmp_path), output_dir=folder)
+    async with open_run(state, size=(160, 45)) as run:
+        await run.wait_for_look()
+        assert "a [red]b [c/" in "".join(run.place_lines("/"))
+        await run.finish("Your backup is ready")
+        assert "a [red]b [c/backup-0123456789abcdef/" in "".join(run.place_lines("/"))
