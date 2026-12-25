@@ -8,12 +8,14 @@ from dataclasses import replace
 
 import pytest
 
+from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import plan_document_summary, render_frames_to_pdf
 from ethernity.render.design_style import load_design_style
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.template import Template
+from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.template_samples import SIZES, inputs_for
 
@@ -35,6 +37,36 @@ def test_every_template_document_and_geometry_preserves_content(tmp_path, design
         inputs=inputs, result=result, document_label=f"{design}/{kind}/{size.name}"
     )
     assert plan_document_summary(inputs) == result.document_summary
+
+
+@pytest.mark.parametrize("design", tuple(list_design_definitions()))
+@pytest.mark.parametrize("size", (*SIZES[:2], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize("kind", ("main", "recovery"))
+@pytest.mark.parametrize("origin", ("rebuilt_backup", "extension"))
+def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, kind, origin):
+    inputs = inputs_for(tmp_path, design, kind, size=size, phrase=None)
+    frame = inputs.frames[0]
+    if kind == "main":
+        inputs = replace(
+            inputs, frames=tuple(replace(frame, index=index, total=14) for index in range(14))
+        )
+    extension = origin == "extension"
+    result = render_frames_to_pdf(
+        inputs := replace(
+            inputs,
+            origin=DocumentOrigin(
+                kind=origin,
+                extension_index=2 if extension else None,
+                update_mode=UpdateMode.CUMULATIVE if extension else None,
+                root_doc_id="11" * 8 if extension else None,
+            ),
+        )
+    )
+    if kind == "main":
+        assert result.document_summary.page_count > 1
+    validate_rendered_pdf_document(
+        inputs=inputs, result=result, document_label=f"{design}/{kind}/{origin}/{size.name}"
+    )
 
 
 def test_add_template_without_registering_code(tmp_path):

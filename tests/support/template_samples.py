@@ -34,7 +34,7 @@ def inputs_for(
     *,
     size: PaperSize = SIZES[0],
     payload_size: int = 400,
-    phrase: str = "alpha bravo charlie",
+    phrase: str | None = "alpha bravo charlie",
 ) -> RenderInputs:
     shard = kind in ("shard", "signing_key_shard")
     frame = Frame(

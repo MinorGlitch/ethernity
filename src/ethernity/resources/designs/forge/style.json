@@ -433,7 +433,7 @@
       ],
       "sheet-introduction": [
         {"key": "header-kicker", "kind": "text", "box": [15, 15.2, 100, 4.6], "text": "THE FORGE // SECURE OFFLINE STORAGE", "style": "header-kicker"},
-        {"key": "header-title", "kind": "text", "box": [15, 20.5, 106, 23.5], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 17},
+        {"key": "header-title", "kind": "text", "box": [15, 20.5, 106, 15.8], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 17},
         {"key": "header-subtitle", "kind": "text", "box": [15, 33.8061625, 106, 5.6], "after": "header-title", "gap_after": 2.1, "text": "{copy_subtitle}", "style": "document-subtitle", "fit": "shrink"},
         {"key": "header-guidance", "kind": "text", "box": [15, 39.7002875, 106, 4], "after": "header-subtitle", "gap_after": 2.1, "text": "{copy_header_guidance_upper}", "style": "header-guidance", "fit": "shrink"},
         {"key": "document-identity", "kind": "group", "ref": "document-identity", "box": [0, 0, 0, 0]},
@@ -630,7 +630,7 @@
         {"key": "header-page-label", "kind": "text", "box": [145, 32, 50, 4.5], "text": "PAGE {page_number} / {page_count}", "style": "header-meta", "align": "right"}
       ],
       "heading-frame": [
-        {"key": "header-title", "kind": "text", "box": [15, 15, 106, 23.5], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 17},
+        {"key": "header-title", "kind": "text", "box": [15, 15, 106, 15.8], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 17},
         {"key": "header-subtitle", "kind": "text", "box": [15, 28.3061625, 106, 5.6], "after": "header-title", "gap_after": 2.1, "text": "{copy_subtitle}", "style": "document-subtitle", "fit": "shrink"},
         {"key": "header-guidance", "kind": "text", "box": [15, 34.2002875, 106, 4], "after": "header-subtitle", "gap_after": 2.1, "text": "{copy_header_guidance_upper}", "style": "header-guidance", "fit": "shrink"}
       ],
