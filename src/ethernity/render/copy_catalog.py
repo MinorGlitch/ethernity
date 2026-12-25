@@ -230,6 +230,31 @@ def _recovery_access(meta: RecoveryMeta | None, *, extension: bool) -> str:
     return f"To restore, you also need {needed}. Keep them apart from this one."
 
 
+def _recovery_access_check(meta: RecoveryMeta | None, *, extension: bool) -> str:
+    if meta is not None and meta.passphrase_lines:
+        return "[ ] All pages of this document. The passphrase is in it."
+    if extension:
+        return "[ ] The original backup and its passphrase or shards."
+    if meta is not None and meta.quorum_value:
+        return f"[ ] Any {meta.quorum_value} shard documents."
+    return "[ ] The passphrase, or enough shard documents."
+
+
+def _backup_strip_notice(context: Mapping[str, object], meta: RecoveryMeta | None = None) -> str:
+    """Name what a backup sheet needs besides itself, for the strip along the page edge."""
+
+    if _origin_kind(context) != "extension":
+        if meta is not None and meta.quorum_value:
+            return f"To restore, you also need {meta.quorum_value} shards"
+        return "To restore, you also need the passphrase or enough shards"
+    if _origin_mapping(context).get("update_mode") == "cumulative":
+        return "To restore, you also need the original backup and its passphrase or shards"
+    return (
+        "To restore, you also need the original backup, its passphrase or shards, "
+        "and any earlier updates"
+    )
+
+
 def _guidance(text: str) -> dict[str, object]:
     """Print the same guidance above and below the page content."""
 
@@ -240,6 +265,7 @@ def _main_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
     copy: dict[str, object] = {
         "title": "Main Document",
         "subtitle": "Your encrypted files as QR codes",
+        "strip_notice": _backup_strip_notice(context),
         **_guidance("Keep apart from recovery document and shards"),
         "directives_label": "How to restore",
         "security_notice_label": "About this sheet",
@@ -281,6 +307,9 @@ def _recovery_document_copy(
     passphrase_printed = meta is not None and bool(meta.passphrase_lines)
     copy: dict[str, object] = {
         "title": "Recovery Document",
+        "strip_notice": "The passphrase is printed in this document"
+        if passphrase_printed
+        else _backup_strip_notice(context, meta),
         "subtitle": "Your encrypted files as text",
         **_guidance("Keep apart from main document and shards"),
         "warning_title": "Keep this document safe",
@@ -300,7 +329,7 @@ def _recovery_document_copy(
             "[ ] Delete any copies you no longer need.",
             "[ ] Put this document back in its safe place.",
         ),
-        "verified_sha_label": "Restored on (date):",
+        "restored_on_label": "Restored on (date):",
         "data_entry_label": "Text",
         "verify_label": "Checked",
         "index_label": "Line",
@@ -323,9 +352,7 @@ def _recovery_document_copy(
         "[ ] A computer you trust, with the network off.",
         "[ ] The Ethernity app or the recovery kit.",
         "[ ] The main document, if you can still scan it.",
-        "[ ] The original backup and its passphrase or shards."
-        if extension
-        else "[ ] The passphrase, or enough shard documents.",
+        _recovery_access_check(meta, extension=extension),
     )
     return copy
 
@@ -391,6 +418,7 @@ def _kit_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
     copy: dict[str, object] = {
         "title": "Recovery Kit",
         "subtitle": "Browser app that restores your backup",
+        "strip_notice": "This kit restores your backup. It holds none of your files",
         **_guidance("Start with QR 1 and QR 2; add remaining scans in any order"),
         "warning_title": "This kit holds no backup data",
         "warning_body": (
@@ -440,11 +468,22 @@ def _shard_set_prefix(context: Mapping[str, object]) -> str:
 
 
 def _shard_sheet_copy(
-    *, context: Mapping[str, object], shard: ShardPosition, guidance: str, warning: str
+    *,
+    context: Mapping[str, object],
+    shard: ShardPosition,
+    secret: str,
+    guidance: str,
+    warning: str,
 ) -> dict[str, object]:
     """Build the wording shared by passphrase and signing-key shards."""
 
+    handling = (
+        f"It recovers the {secret} by itself"
+        if shard.threshold == 1
+        else "Keep it apart from the other shards"
+    )
     copy: dict[str, object] = {
+        "strip_notice": f"{secret.capitalize()} shard {shard.index} of {shard.total}. {handling}",
         "qr_caption": f"Shard {shard.index} of {shard.total}",
         **_guidance(guidance),
         "warning_title": "Keep this shard safe",
@@ -464,16 +503,16 @@ def _shard_document_copy(
 ) -> dict[str, object]:
     shard_index, shard_total, threshold = shard.index, shard.total, shard.threshold
     prefix = _shard_set_prefix(context)
-    guidance = (
-        "This shard alone recovers the passphrase"
-        if threshold == 1
-        else "One shard alone cannot recover the passphrase"
-    )
     return {
         **_shard_sheet_copy(
             context=context,
             shard=shard,
-            guidance=guidance,
+            secret="passphrase",
+            guidance=(
+                "This shard alone recovers the passphrase"
+                if threshold == 1
+                else "One shard alone cannot recover the passphrase"
+            ),
             warning=(
                 f"This is {prefix.lower()}shard {shard_index} of {shard_total}. "
                 f"{_shard_recovery_notice(threshold, secret='passphrase')} To restore, you need "
@@ -483,7 +522,6 @@ def _shard_document_copy(
         ),
         "title": f"{prefix}Shard Document",
         "subtitle": f"{prefix}Shard {shard_index} of {shard_total}",
-        "handling_guidance": f"Passphrase Shard // Store Separately // {guidance}",
         "manual_transcription_label": "Type this if the code will not scan",
     }
 
@@ -497,6 +535,7 @@ def _signing_key_shard_document_copy(
         **_shard_sheet_copy(
             context=context,
             shard=shard,
+            secret="signing key",
             guidance=(
                 "This shard alone recovers the signing key"
                 if threshold == 1
@@ -519,6 +558,7 @@ def _kit_index_document_copy(*, context: Mapping[str, object]) -> dict[str, obje
     copy: dict[str, object] = {
         "title": "Recovery Kit Index",
         "subtitle": "What was printed and where it is kept",
+        "strip_notice": "This is a list of the printed sheets. It holds none of your files",
         **_guidance("Keep apart from recovery document and shards"),
         "warning_title": "This list shows where to find everything",
         "warning_body": (

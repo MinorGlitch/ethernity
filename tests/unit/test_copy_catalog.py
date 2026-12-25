@@ -222,6 +222,65 @@ class TestCopyCatalog(unittest.TestCase):
         self.assertEqual(copy["origin_badge"], "Rebuilt Backup")
         self.assertIn("rebuilt backup", copy["warning_body"].lower())
 
+    def test_strip_notice_names_what_the_holder_needs(self) -> None:
+        def update(mode: str) -> dict[str, object]:
+            return {"origin": {"kind": "extension", "extension_index": 2, "update_mode": mode}}
+
+        alone, one_of_three = (
+            ShardPosition(index=1, total=3, threshold=threshold) for threshold in (1, 2)
+        )
+        for doc_type, context, shard, meta, expected in (
+            ("main", {}, None, None, "To restore, you also need the passphrase or enough shards"),
+            (
+                "main",
+                update("cumulative"),
+                None,
+                None,
+                "To restore, you also need the original backup and its passphrase or shards",
+            ),
+            (
+                "main",
+                update("incremental"),
+                None,
+                None,
+                "To restore, you also need the original backup, its passphrase or shards, "
+                "and any earlier updates",
+            ),
+            (
+                "recovery",
+                {},
+                None,
+                _recovery_meta(passphrase="one two three"),
+                "The passphrase is printed in this document",
+            ),
+            (
+                "recovery",
+                {},
+                None,
+                _recovery_meta(threshold=2, shares=3),
+                "To restore, you also need 2 of 3 shards",
+            ),
+            (
+                "shard",
+                {},
+                one_of_three,
+                None,
+                "Passphrase shard 1 of 3. Keep it apart from the other shards",
+            ),
+            (
+                "signing_key_shard",
+                {},
+                alone,
+                None,
+                "Signing key shard 1 of 3. It recovers the signing key by itself",
+            ),
+        ):
+            with self.subTest(doc_type=doc_type, expected=expected):
+                copy = build_copy_bundle(
+                    doc_type=doc_type, context=context, shard=shard, recovery_meta=meta
+                )
+                self.assertEqual(copy["strip_notice"], expected)
+
     def test_unknown_doc_type_raises(self) -> None:
         with self.assertRaisesRegex(ValueError, "unsupported render doc_type"):
             build_copy_bundle(doc_type="unknown", context={})
