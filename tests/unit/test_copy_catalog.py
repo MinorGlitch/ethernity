@@ -241,11 +241,12 @@ class TestCopyCatalog(unittest.TestCase):
                     context={"origin": {"kind": "replacement_recovery"}},
                     shard=ShardPosition(index=3, total=3, threshold=2),
                 )
-                self.assertIn(
+                self.assertEqual(
+                    copy["replacement_warning"],
                     f"Do not destroy any older shard until you have {tested} with the shards you "
                     "will keep.",
-                    str(copy["warning_body"]),
                 )
+                self.assertIn(str(copy["replacement_warning"]), str(copy["warning_body"]))
 
     def test_main_bundle_contains_document_specific_copy(self) -> None:
         copy = build_copy_bundle(doc_type="main", context={})

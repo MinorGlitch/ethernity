@@ -519,10 +519,11 @@ def _shard_sheet_copy(
         copy["origin_badge"] = "Replacement Shard Set"
         # A replacement can be one missing shard, which works only together with older ones.
         tested = "restored" if secret == "passphrase" else f"recovered the {secret}"
-        copy["warning_body"] = (
-            f"{warning} Do not destroy any older shard until you have {tested} once with the "
-            "shards you will keep."
+        copy["replacement_warning"] = (
+            f"Do not destroy any older shard until you have {tested} once with the shards you "
+            "will keep."
         )
+        copy["warning_body"] = f"{warning} {copy['replacement_warning']}"
     return copy
 
 

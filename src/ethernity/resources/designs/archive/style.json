@@ -281,11 +281,6 @@
         {"key": "badge-text", "kind": "text", "box": [175, 15.5, 20, 2.7], "text": "SHARD {shard_index} / {shard_total}", "style": "sheet-classification", "align": "center", "fit": "shrink"},
         {"key": "meta-panel", "kind": "panel", "box": [14, 25, 182, 11], "stroke": "#d1d5db", "fill": "#f9fafb"}
       ],
-      "handling-instructions": [
-        {"key": "instruction-line-0", "kind": "text", "box": [0, 0, 148, 4], "text": "{instruction_0}", "style": "instruction-body", "fit": "wrap", "line_height": 1.22},
-        {"key": "instruction-line-1", "kind": "text", "box": [0, 4.3, 148, 4], "text": "{instruction_1}", "style": "instruction-body", "fit": "wrap", "line_height": 1.22},
-        {"key": "instruction-line-2", "kind": "text", "box": [0, 8.6, 148, 4], "text": "{instruction_2}", "style": "instruction-body", "fit": "wrap", "line_height": 1.22}
-      ],
       "recovery-header": [
         {"key": "page-border", "kind": "group", "box": [0, 0, 0, 0], "ref": "paper"},
         {"key": "title", "kind": "text", "box": [14, 16, 112, 7], "text": "{copy_title_upper}", "style": "recovery-title", "fit": "shrink", "min_size": 12},
@@ -295,17 +290,23 @@
         {"key": "update-identity", "kind": "text", "box": [97, 21.5, 99, 4], "text": "{copy_subtitle_upper}", "style": "recovery-subtitle", "align": "right", "fit": "shrink", "visible": "extension"}
       ],
       "recovery-instructions": [
-        {"key": "card", "kind": "group", "box": [0, 0, 0, 0], "ref": "handling-card"},
+        {"key": "card", "kind": "group", "box": [0, 0, 182, 15], "ref": "handling-card"},
         {"key": "divider", "kind": "rule", "box": [0, 18, 182, 0.35], "fill": "#0f172a"}
       ],
       "instruction-label": [
         {"key": "label", "kind": "text", "box": [2.8, 2.0, 25, 4], "text": "{instructions_label_upper}", "style": "section-label", "fit": "shrink"}
       ],
       "handling-card": [
-        {"key": "panel", "kind": "panel", "box": [0, 0.0, 182, 15], "stroke": "#d1d5db", "fill": "#f9fafb", "line_width": 0.22},
-        {"key": "accent", "kind": "rule", "box": [0, 0.0, 1, 15], "fill": "#1763cf"},
-        {"key": "label", "kind": "group", "box": [0, 0, 0, 0], "ref": "instruction-label"},
-        {"key": "text", "kind": "group", "box": [31, 2.0, 0, 0], "ref": "handling-instructions"}
+        {"key": "panel", "kind": "stack", "box": [0, 0, 182, 0], "min_height": 15, "fill": "#f9fafb", "stroke": "#d1d5db", "line_width": 0.22, "stack": {"scale": "page", "direction": "layers", "children": [
+          {"key": "accent", "kind": "rule", "width": 1, "fill": "#1763cf"},
+          {"key": "label", "kind": "group", "ref": "instruction-label"},
+          {"key": "text", "kind": "stack", "stack": {"padding": [2, 3, 0, 31], "gap": 0.3, "children": [
+            {"key": "instruction-line-0", "kind": "text", "height": 4, "text": "{instruction_0}", "style": "instruction-body", "fit": "wrap", "line_height": 1.22},
+            {"key": "instruction-line-1", "kind": "text", "height": 4, "text": "{instruction_1}", "style": "instruction-body", "fit": "wrap", "line_height": 1.22},
+            {"key": "instruction-line-2", "kind": "text", "height": 4, "text": "{instruction_2}", "style": "instruction-body", "fit": "wrap", "line_height": 1.22},
+            {"key": "replacement-warning", "kind": "text", "margin": [0, 0, 1.5, 0], "visible": "copy_replacement_warning", "text": "{copy_replacement_warning}", "style": "instruction-body", "fit": "wrap", "line_height": 1.22}
+          ]}}
+        ]}}
       ],
       "paper": [
         {"key": "page-border", "kind": "panel", "box": [0, 0, 210, 297], "stroke": "#e5e7eb", "fill": "#ffffff", "line_width": 0.26}
@@ -455,7 +456,8 @@
         {"key": "divider", "kind": "rule", "box": [10, 43.5, 128, 0.35], "fill": "#0f172a"}
       ],
       "compact-sheet-heading": [
-        {"key": "instructions", "kind": "text", "box": [10, 38, 70, 30], "text": "{instructions_text}", "style": "compact-small", "fit": "wrap", "scale_height": true}
+        {"key": "instructions", "kind": "text", "box": [10, 38, 70, 30], "text": "{instructions_text}", "style": "compact-small", "fit": "wrap", "scale_height": true},
+        {"key": "replacement-warning", "kind": "text", "box": [10, 38, 70, 14], "after": "instructions", "gap_after": 1, "visible": "copy_replacement_warning", "text": "{copy_replacement_warning}", "style": "compact-small", "fit": "wrap", "scale_height": true}
       ],
       "compact-footer": [
         {"key": "content", "kind": "stack", "box": [10, 198, 128, 0], "stack": {"scale": "page", "children": [{"key": "content", "kind": "group", "ref": "footer-content"}]}}

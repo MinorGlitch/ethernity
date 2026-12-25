@@ -7,6 +7,7 @@ from dataclasses import replace
 from itertools import pairwise
 
 import pytest
+from pypdf import PdfReader
 from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
 from ethernity.formats.extension_mode import UpdateMode
@@ -26,7 +27,9 @@ ORIGINS = {
         )
         for mode in UpdateMode
     },
+    "replacement": DocumentOrigin("replacement_recovery"),
 }
+MAIN_ORIGINS = tuple(origin for origin in ORIGINS if origin != "replacement")
 
 
 def _first_page(tmp_path, design, doc_type, paper, **changes):
@@ -35,7 +38,21 @@ def _first_page(tmp_path, design, doc_type, paper, **changes):
     return render_frames_to_pdf(inputs).layout_report.pages[0]
 
 
-@pytest.mark.parametrize("origin", ORIGINS)
+def _printed_text(tmp_path):
+    return " ".join(PdfReader(tmp_path / "sheet.pdf").pages[0].extract_text().split())
+
+
+def _code_and_lines(page):
+    placed = [
+        (part.component_id, part.rect, getattr(part, "font_size_pt", None))
+        for part in page.components
+        if re.search(r"qr-image$|-(number|words)$", part.component_id)
+    ]
+    assert len(placed) > 5
+    return placed
+
+
+@pytest.mark.parametrize("origin", MAIN_ORIGINS)
 @pytest.mark.parametrize("paper", PAPERS)
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
 def test_steps_of_a_main_document_have_one_text_size(tmp_path, design, paper, origin):
@@ -52,7 +69,7 @@ def test_steps_of_a_main_document_have_one_text_size(tmp_path, design, paper, or
         assert len(set(sizes)) == 1
 
 
-@pytest.mark.parametrize("origin", ORIGINS)
+@pytest.mark.parametrize("origin", MAIN_ORIGINS)
 @pytest.mark.parametrize("paper", ("A4", "LETTER"))
 def test_checklists_of_a_sentinel_recovery_document_are_evenly_spaced(tmp_path, paper, origin):
     page = _first_page(tmp_path, "sentinel", "recovery", paper, origin=ORIGINS[origin])
@@ -65,3 +82,26 @@ def test_checklists_of_a_sentinel_recovery_document_are_evenly_spaced(tmp_path, 
         assert not any(line.overflow for line in lines)
         sizes.update(line.font_size_pt for line in lines)
     assert len(sizes) == 1
+
+
+@pytest.mark.parametrize("paper", PAPERS)
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize(
+    ("doc_type", "tested"),
+    (("shard", "restored"), ("signing_key_shard", "recovered the signing key")),
+)
+def test_replacement_shards_print_the_warning_about_older_shards(
+    tmp_path, doc_type, tested, design, paper
+):
+    warning = (
+        f"Do not destroy any older shard until you have {tested} once "
+        "with the shards you will keep."
+    )
+    ordinary = _first_page(tmp_path, design, doc_type, paper)
+    assert "older shard" not in _printed_text(tmp_path)
+
+    replacement = _first_page(tmp_path, design, doc_type, paper, origin=ORIGINS["replacement"])
+    assert _printed_text(tmp_path).count(warning) == 1
+    assert not replacement.overflow_component_ids
+    # The code and the lines to type keep their place and size.
+    assert _code_and_lines(replacement) == _code_and_lines(ordinary)
