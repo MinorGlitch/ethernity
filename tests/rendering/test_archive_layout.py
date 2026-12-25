@@ -67,7 +67,7 @@ def test_archive_partial_pages_keep_full_grid_positions(
         assert_instructions_above_divider(result.layout_report.pages[0])
         pages = [(p.extract_text() or "") for p in PdfReader(inputs.output_path).pages]
         assert "Scan every QR code" in pages[0]
-        assert "type the text from the recovery document" in pages[0]
+        assert "type all the text from the recovery document" in pages[0]
         assert all("Scan every QR code" not in text for text in pages[1:])
 
 

@@ -14,8 +14,9 @@ from ethernity.render.design_style import load_design_style
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
+from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import Template
-from ethernity.render.types import DocumentOrigin
+from ethernity.render.types import DocumentOrigin, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.template_samples import SIZES, inputs_for
 
@@ -66,6 +67,36 @@ def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
         assert result.document_summary.page_count > 1
     validate_rendered_pdf_document(
         inputs=inputs, result=result, document_label=f"{design}/{kind}/{origin}/{size.name}"
+    )
+
+
+@pytest.mark.parametrize("design", tuple(list_design_definitions()))
+@pytest.mark.parametrize("size", (*SIZES[:2], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize("quorum", (None, 255))
+def test_recovery_document_without_a_printed_passphrase_fits(tmp_path, design, size, quorum):
+    inputs = replace(
+        inputs_for(tmp_path, design, "recovery", size=size),
+        recovery_meta=build_recovery_meta(
+            passphrase=None, quorum_threshold=quorum, quorum_shares=quorum, signing_pub=None
+        ),
+    )
+    validate_rendered_pdf_document(
+        inputs=inputs, result=render_frames_to_pdf(inputs), document_label=f"{design}/{size.name}"
+    )
+
+
+@pytest.mark.parametrize("design", tuple(list_design_definitions()))
+@pytest.mark.parametrize("size", (*SIZES[:2], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize("kind", ("shard", "signing_key_shard"))
+@pytest.mark.parametrize("threshold, total", ((1, 3), (2, 3), (255, 255)))
+def test_replacement_shard_warnings_fit(tmp_path, design, size, kind, threshold, total):
+    inputs = replace(
+        inputs_for(tmp_path, design, kind, size=size, payload_size=120),
+        origin=DocumentOrigin(kind="replacement_recovery"),
+        shard=ShardPosition(index=total, total=total, threshold=threshold),
+    )
+    validate_rendered_pdf_document(
+        inputs=inputs, result=render_frames_to_pdf(inputs), document_label=f"{design}/{size.name}"
     )
 
 

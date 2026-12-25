@@ -190,7 +190,7 @@ def test_signing_sheet_instructions_and_specs_use_actual_quorum(
     render_frames_to_pdf(inputs)
     text = " ".join(extract_pdf_text(PdfReader(inputs.output_path)).lower().split())
     assert f"shard {index} of {total}" in text
-    assert f"to recover it, you need {needed}" in text
+    assert f"you can recover it with {needed}" in text
     assert "shard 1 of 3" not in text
     assert "threshold: 2 of 3" not in text
     if threshold == 1:

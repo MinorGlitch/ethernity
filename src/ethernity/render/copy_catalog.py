@@ -35,7 +35,10 @@ __all__ = ["InstructionCopy", "build_copy_bundle", "build_instruction_copy"]
 
 
 _SCAN_ALL = "Scan every QR code, in any order. Check that no segment number is missing."
-_TYPE_INSTEAD = "If a code will not scan, type the text from the recovery document."
+# Typed text holds the whole backup, so it replaces the scanned codes and cannot complete them.
+_TYPE_INSTEAD = (
+    "If a code will not scan, start again and type all the text from the recovery document."
+)
 _SIGNING_KEY_PURPOSE = "The signing key signs new shards and updates. It cannot open your files."
 
 
@@ -140,14 +143,14 @@ def build_instruction_copy(
         if normalized_doc_type == DOC_TYPE_SIGNING_KEY_SHARD:
             lines = (
                 _shard_recovery_notice(shard_threshold, secret="signing key"),
-                f"To recover it, you need {needed}."
+                f"You can recover it with {needed}."
                 + ("" if shard_total == 1 else " Keep them apart."),
                 _SIGNING_KEY_PURPOSE,
             )
         else:
             lines = (
                 _shard_recovery_notice(shard_threshold, secret="passphrase"),
-                f"To restore, you need {needed} and the backup pages.",
+                f"To restore without the passphrase, you need {needed} and the backup pages.",
                 _keep_shard_apart(shard_total),
             )
     else:
@@ -223,30 +226,32 @@ def _recovery_access(meta: RecoveryMeta | None, *, extension: bool) -> str:
         return "Keep it safe: it holds the passphrase, so it can restore the backup by itself."
     if extension:
         return "To restore, you also need the original backup's passphrase or enough of its shards."
+    return f"To restore, you also need {_passphrase_or_shards(meta)}. Keep them elsewhere."
+
+
+def _passphrase_or_shards(meta: RecoveryMeta | None) -> str:
+    """Name both ways to open a backup, because either one is enough."""
+
     if meta is not None and meta.quorum_value:
-        needed = f"{meta.quorum_value} shard documents"
-    else:
-        needed = "the passphrase or enough shard documents"
-    return f"To restore, you also need {needed}. Keep them apart from this one."
+        return f"the passphrase, or {meta.quorum_value} shards"
+    return "the passphrase or enough shards"
 
 
-def _recovery_access_check(meta: RecoveryMeta | None, *, extension: bool) -> str:
+def _recovery_access_check(context: Mapping[str, object], meta: RecoveryMeta | None) -> str:
     if meta is not None and meta.passphrase_lines:
         return "[ ] All pages of this document. The passphrase is in it."
-    if extension:
+    if _origin_kind(context) != "extension":
+        return f"[ ] {_passphrase_or_shards(meta).capitalize()}."
+    if _origin_mapping(context).get("update_mode") == "cumulative":
         return "[ ] The original backup and its passphrase or shards."
-    if meta is not None and meta.quorum_value:
-        return f"[ ] Any {meta.quorum_value} shard documents."
-    return "[ ] The passphrase, or enough shard documents."
+    return "[ ] The original backup, every earlier update, and the passphrase or shards."
 
 
 def _backup_strip_notice(context: Mapping[str, object], meta: RecoveryMeta | None = None) -> str:
     """Name what a backup sheet needs besides itself, for the strip along the page edge."""
 
     if _origin_kind(context) != "extension":
-        if meta is not None and meta.quorum_value:
-            return f"To restore, you also need {meta.quorum_value} shards"
-        return "To restore, you also need the passphrase or enough shards"
+        return f"To restore, you also need {_passphrase_or_shards(meta)}"
     if _origin_mapping(context).get("update_mode") == "cumulative":
         return "To restore, you also need the original backup and its passphrase or shards"
     return (
@@ -286,8 +291,8 @@ def _main_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
             ),
             **_guidance(_extension_dependencies(context, compact=True)),
             "security_notice_body": (
-                "It holds the files that this update adds or replaces, encrypted. The original "
-                "backup's passphrase or shards open it."
+                "It holds changes to your backup, encrypted. It cannot restore your files by "
+                "itself."
             ),
             "origin_badge": label,
         }
@@ -351,8 +356,7 @@ def _recovery_document_copy(
     copy["workspace_checklist"] = (
         "[ ] A computer you trust, with the network off.",
         "[ ] The Ethernity app or the recovery kit.",
-        "[ ] The main document, if you can still scan it.",
-        _recovery_access_check(meta, extension=extension),
+        _recovery_access_check(context, meta),
     )
     return copy
 
@@ -495,7 +499,12 @@ def _shard_sheet_copy(
         copy["origin_badge"] = "Rebuilt Backup"
     elif origin_kind == "replacement_recovery":
         copy["origin_badge"] = "Replacement Shard Set"
-        copy["warning_body"] = f"{warning} Test this set before you destroy an older one."
+        # A replacement can be one missing shard, which works only together with older ones.
+        tested = "restored" if secret == "passphrase" else f"recovered the {secret}"
+        copy["warning_body"] = (
+            f"{warning} Do not destroy any older shard until you have {tested} once with the "
+            "shards you will keep."
+        )
     return copy
 
 
@@ -504,6 +513,12 @@ def _shard_document_copy(
 ) -> dict[str, object]:
     shard_index, shard_total, threshold = shard.index, shard.total, shard.threshold
     prefix = _shard_set_prefix(context)
+    # A replacement needs this room for its warning, and its subtitle says the same.
+    position = (
+        ""
+        if _origin_kind(context) == "replacement_recovery"
+        else f"This is {prefix.lower()}shard {shard_index} of {shard_total}. "
+    )
     return {
         **_shard_sheet_copy(
             context=context,
@@ -515,10 +530,9 @@ def _shard_document_copy(
                 else "One shard alone cannot recover the passphrase"
             ),
             warning=(
-                f"This is {prefix.lower()}shard {shard_index} of {shard_total}. "
-                f"{_shard_recovery_notice(threshold, secret='passphrase')} To restore, you need "
-                f"{_shards_needed(threshold, shard_total)} and the backup pages. "
-                f"{_keep_shard_apart(shard_total)}"
+                f"{position}{_shard_recovery_notice(threshold, secret='passphrase')} To restore "
+                f"without the passphrase, you need {_shards_needed(threshold, shard_total)} and "
+                f"the backup pages. {_keep_shard_apart(shard_total)}"
             ),
         ),
         "title": f"{prefix}Shard Document",

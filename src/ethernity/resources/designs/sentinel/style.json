@@ -443,7 +443,6 @@
         {"key": "workspace-line-0", "kind": "text", "box": [14, 126, 51, 10.5], "text": "{copy_workspace_checklist_0}", "style": "workspace-body", "fit": "wrap", "line_height": 1.25},
         {"key": "workspace-line-1", "kind": "text", "box": [14, 134.4, 51, 10.5], "text": "{copy_workspace_checklist_1}", "style": "workspace-body", "fit": "wrap", "line_height": 1.25},
         {"key": "workspace-line-2", "kind": "text", "box": [14, 142.8, 51, 10.5], "text": "{copy_workspace_checklist_2}", "style": "workspace-body", "fit": "wrap", "line_height": 1.25},
-        {"key": "workspace-line-3", "kind": "text", "box": [14, 151.2, 51, 10.5], "text": "{copy_workspace_checklist_3}", "style": "workspace-body", "fit": "wrap", "line_height": 1.25},
         {"key": "completion-heading-panel", "kind": "panel", "box": [10.5, 216.5, 59.4, 57.3], "stroke": "#e8dfce", "fill": "#ffffff", "line_width": 0.18},
         {"key": "completion-title", "kind": "text", "box": [14, 221, 51, 4.5], "text": "{copy_completion_check_label_upper}", "style": "completion-label", "fit": "shrink"},
         {"key": "completion-line-0", "kind": "text", "box": [14, 228, 51, 8.8], "text": "{copy_completion_checklist_0}", "style": "completion-body", "fit": "wrap", "line_height": 1.24},

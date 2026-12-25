@@ -62,7 +62,7 @@ def test_qr_pages_keep_large_sequential_slots_and_first_page_instructions(docume
                 assert slot.y_mm - actual[0].y_mm == pytest.approx(original.y_mm - first[0].y_mm)
         if kind == "main":
             assert "Scan every QR code" in texts[0]
-            assert "type the text from the recovery document" in texts[0]
+            assert "type all the text from the recovery document" in texts[0]
             assert all("Scan every QR code" not in text for text in texts[1:])
 
 

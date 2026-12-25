@@ -26,14 +26,14 @@ class TestCopyCatalog(unittest.TestCase):
             "main": (
                 "Scan every QR code, in any order.",
                 "Check that no segment number is missing.",
-                "If a code will not scan, type the text from the recovery document.",
+                "If a code will not scan, start again and type all the text from the recovery "
+                "document.",
                 "Then enter the passphrase or add enough shard documents.",
             ),
             "recovery": (
                 "Type this text if the QR codes in the main document will not scan.",
                 "Copy every line exactly, with the headings AUTH FRAME and MAIN FRAME.",
-                "To restore, you also need the passphrase or enough shard documents. "
-                "Keep them apart from this one.",
+                "To restore, you also need the passphrase or enough shards. Keep them elsewhere.",
             ),
             "kit": (
                 "Copy QR 1, then QR 2 into one plain-text file.",
@@ -60,7 +60,8 @@ class TestCopyCatalog(unittest.TestCase):
             build_instruction_copy(doc_type="shard", context={}, shard=shard).lines,
             (
                 "This shard alone cannot recover the passphrase.",
-                "To restore, you need any 3 of the 5 shards and the backup pages.",
+                "To restore without the passphrase, you need any 3 of the 5 shards and the "
+                "backup pages.",
                 "Keep it apart from the recovery document and the other shards.",
             ),
         )
@@ -68,7 +69,7 @@ class TestCopyCatalog(unittest.TestCase):
             build_instruction_copy(doc_type="signing_key_shard", context={}, shard=shard).lines,
             (
                 "This shard alone cannot recover the signing key.",
-                "To recover it, you need any 3 of the 5 shards. Keep them apart.",
+                "You can recover it with any 3 of the 5 shards. Keep them apart.",
                 "The signing key signs new shards and updates. It cannot open your files.",
             ),
         )
@@ -96,8 +97,8 @@ class TestCopyCatalog(unittest.TestCase):
 
         for context, meta, expected in (
             ({}, printed, "it holds the passphrase, so it can restore the backup by itself"),
-            ({}, split, "you also need 2 of 3 shard documents"),
-            ({}, neither, "you also need the passphrase or enough shard documents"),
+            ({}, split, "you also need the passphrase, or 2 of 3 shards"),
+            ({}, neither, "you also need the passphrase or enough shards"),
             (extension, neither, "you also need the original backup's passphrase"),
         ):
             with self.subTest(expected=expected):
@@ -109,7 +110,51 @@ class TestCopyCatalog(unittest.TestCase):
         printed_copy = build_copy_bundle(doc_type="recovery", context={}, recovery_meta=printed)
         self.assertIn("The passphrase is printed in it.", str(printed_copy["warning_body"]))
         split_copy = build_copy_bundle(doc_type="recovery", context={}, recovery_meta=split)
-        self.assertNotIn("passphrase", str(split_copy["warning_body"]))
+        self.assertIn("the passphrase, or 2 of 3 shards", str(split_copy["warning_body"]))
+        self.assertNotIn("printed", str(split_copy["warning_body"]))
+
+    def test_recovery_checklist_names_everything_the_holder_needs(self) -> None:
+        def update(mode: str) -> dict[str, object]:
+            return {"origin": {"kind": "extension", "extension_index": 2, "update_mode": mode}}
+
+        for context, meta, expected in (
+            ({}, _recovery_meta(threshold=2, shares=3), "[ ] The passphrase, or 2 of 3 shards."),
+            ({}, _recovery_meta(), "[ ] The passphrase or enough shards."),
+            (
+                update("cumulative"),
+                None,
+                "[ ] The original backup and its passphrase or shards.",
+            ),
+            (
+                update("incremental"),
+                None,
+                "[ ] The original backup, every earlier update, and the passphrase or shards.",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                copy = build_copy_bundle(doc_type="recovery", context=context, recovery_meta=meta)
+                checklist = copy["workspace_checklist"]
+                assert isinstance(checklist, tuple)
+                self.assertEqual(checklist[-1], expected)
+                # Scanned codes and typed text of one document cannot be combined.
+                self.assertNotIn("main document", " ".join(checklist))
+
+    def test_replacement_shards_warn_against_destroying_older_ones(self) -> None:
+        for doc_type, tested in (
+            ("shard", "restored once"),
+            ("signing_key_shard", "recovered the signing key once"),
+        ):
+            with self.subTest(doc_type=doc_type):
+                copy = build_copy_bundle(
+                    doc_type=doc_type,
+                    context={"origin": {"kind": "replacement_recovery"}},
+                    shard=ShardPosition(index=3, total=3, threshold=2),
+                )
+                self.assertIn(
+                    f"Do not destroy any older shard until you have {tested} with the shards you "
+                    "will keep.",
+                    str(copy["warning_body"]),
+                )
 
     def test_main_bundle_contains_document_specific_copy(self) -> None:
         copy = build_copy_bundle(doc_type="main", context={})
@@ -127,6 +172,10 @@ class TestCopyCatalog(unittest.TestCase):
         self.assertEqual(copy["subtitle"], "Update 02 - Added and replaced files")
         self.assertEqual(copy["origin_badge"], "Update 02")
         self.assertEqual(copy["header_guidance"], "Keep original + all updates through this one")
+        self.assertEqual(
+            copy["security_notice_body"],
+            "It holds changes to your backup, encrypted. It cannot restore your files by itself.",
+        )
 
     def test_extension_recovery_bundle_describes_the_encrypted_text(self) -> None:
         copy = build_copy_bundle(
@@ -258,7 +307,7 @@ class TestCopyCatalog(unittest.TestCase):
                 {},
                 None,
                 _recovery_meta(threshold=2, shares=3),
-                "To restore, you also need 2 of 3 shards",
+                "To restore, you also need the passphrase, or 2 of 3 shards",
             ),
             (
                 "shard",
