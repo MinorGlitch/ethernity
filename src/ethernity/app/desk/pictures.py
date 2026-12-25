@@ -22,6 +22,7 @@ from textual.reactive import reactive
 from textual.strip import Strip
 from textual.widget import Widget
 
+from ethernity.page_sizes import A4_WIDTH_MM
 from ethernity.tasks.models import DocumentKind
 
 # What a page is made of. Read-only, so that any type with these facts will do.
@@ -110,6 +111,33 @@ class Document:
     holds_passphrase: bool = False
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BlankPapers:
+    """The papers of a new backup before anything is printed on them. The large one says its size.
+
+    ``name`` is what the paper is called, ``width`` and ``height`` are its measures in words.
+    """
+
+    name: str
+    width: str
+    height: str
+    width_mm: float
+    height_mm: float
+
+
+@dataclass(frozen=True, slots=True)
+class SheetRow:
+    """A backup, and beside it every one of its sheets. Those after the first ``needed`` are dim."""
+
+    page: Paper
+    sheets: tuple[Paper, ...]
+    needed: int
+
+
+# What the first setup shows, one after the other.
+SetupPicture: TypeAlias = BlankPapers | Fan | SheetRow
+
+
 # How the pile of one PDF looks. Before a run and during it:
 # - "empty": it is not made yet.
 # - "preparing": it is being made now.
@@ -176,6 +204,16 @@ _PLACES: dict[Arrangement, tuple[_Place, ...]] = {
     ),
     "kit": (_Place(0, 0, 1, 1), _Place(0.525, -0.1, 1, 0)),
 }
+
+# The papers of the first setup stand where Home has those of a new backup, so that the large page
+# never moves. Where the lowest of them ends, and their middle.
+_SETUP_PLACES = _PLACES["backup"]
+_SETUP_FOOT = max(place.y + place.width * 0.71 for place in _SETUP_PLACES)
+_SETUP_MIDDLE = max(place.x + place.width for place in _SETUP_PLACES) / 2
+# How far a sheet that may get lost fades into the ground.
+_LOSS_FADES = 0.6
+# How long print takes to come in from the top.
+_PRINT_SECONDS = 0.35
 
 # From this width on a page shows its whole head. Below it, only its short name.
 _WIDE = 22
@@ -282,17 +320,109 @@ def _draw_fan(fan: Fan, width: int, height: int, look: _Look) -> tuple[Strip, ..
     unit, left, top = _room_for([place for place, _ in papers], width, height)
     for seed, (place, paper) in enumerate(papers):
         page = paper.page
-        columns = round(place.width * unit)
-        area = Region(
-            round(left + place.x * unit),
-            2 * round(top + place.y * unit),
-            columns,
-            2 * round(columns * page.height_mm / page.width_mm / 2),
-        )
-        canvas.shade(Region(area.x - 1, area.y, area.width + 3, area.height + 2), look.shadow)
+        area = _area_of(place, page.height_mm / page.width_mm, unit, left, top)
+        _draw_shadow(canvas, area, look)
         in_front = len(papers) - 1 - seed
         _PageDrawing(canvas, area, in_front * _DARKER, look).draw(page, paper.name, seed)
     return canvas.strips()
+
+
+def _area_of(place: _Place, ratio: float, unit: float, left: float, top: float) -> Region:
+    """Where a paper lies on the canvas. ``ratio`` is its height in widths of it."""
+
+    columns = round(place.width * unit)
+    return Region(
+        round(left + place.x * unit),
+        2 * round(top + place.y * unit),
+        columns,
+        _rows_of(columns, ratio),
+    )
+
+
+def _draw_shadow(canvas: _Canvas, area: Region, look: _Look) -> None:
+    canvas.shade(Region(area.x - 1, area.y, area.width + 3, area.height + 2), look.shadow)
+
+
+@lru_cache(maxsize=32)
+def _draw_setup(picture: SetupPicture, width: int, height: int, look: _Look) -> tuple[Strip, ...]:
+    canvas = _Canvas(width, height, look.ground)
+    unit, left, top = _room_for(_SETUP_PLACES, width, height)
+    # A small paper is drawn small, in the middle, and stands on the line where the others do.
+    across, down = _paper_of(picture)
+    scale = min(1, across / A4_WIDTH_MM)
+    left += (1 - scale) * unit * _SETUP_MIDDLE
+    top += (1 - scale) * unit * _SETUP_FOOT
+    unit *= scale
+
+    def lay(place: _Place) -> Region:
+        area = _area_of(place, down / across, unit, left, top)
+        _draw_shadow(canvas, area, look)
+        return area
+
+    match picture:
+        case BlankPapers():
+            area = Region()
+            for place in sorted(_SETUP_PLACES, key=lambda place: place.layer):
+                area = lay(place)
+                darkness = look.shadow.with_alpha((3 - place.layer) * _DARKER)
+                canvas.fill(area, _blend(look.paper, darkness))
+            _write_size(canvas, area, picture, look)
+        case Fan(papers=papers):
+            lying = sorted(
+                zip(_SETUP_PLACES, papers, strict=False), key=lambda lying: lying[0].layer
+            )
+            for seed, (place, paper) in enumerate(lying):
+                darker = (len(lying) - 1 - seed) * _DARKER
+                _PageDrawing(canvas, lay(place), darker, look).draw(paper.page, paper.name, seed)
+        case SheetRow(page=page, sheets=sheets, needed=needed):
+            # The numbers make each code look the same as on the question before.
+            _PageDrawing(canvas, lay(_SETUP_PLACES[0]), 0, look).draw(page.page, page.name, 3)
+            places = _sheet_places(len(sheets))
+            for number, (place, sheet) in enumerate(zip(places, sheets, strict=True), 1):
+                area = lay(place)
+                _PageDrawing(canvas, area, 0, look).draw(sheet.page, sheet.name, number)
+                if number > needed:
+                    canvas.shade(area, look.ground.with_alpha(_LOSS_FADES))
+    return canvas.strips()
+
+
+def _paper_of(picture: SetupPicture) -> tuple[float, float]:
+    match picture:
+        case BlankPapers(width_mm=width, height_mm=height):
+            return width, height
+        case Fan(papers=(paper, *_)) | SheetRow(page=paper):
+            return paper.page.width_mm, paper.page.height_mm
+    raise ValueError("there is no paper to draw")
+
+
+def _sheet_places(count: int) -> list[_Place]:
+    """Lay the sheets over each other so that the head of each one can be read."""
+
+    first, last = {1: (0.21, 0.21), 2: (0.08, 0.43), 3: (0.0, 0.44)}.get(count, (-0.1, 0.46))
+    steps = max(count - 1, 1)
+    return [
+        _Place(1.08 + 0.12 / steps * place, first + (last - first) / steps * place, 0.5, place + 1)
+        for place in range(count)
+    ]
+
+
+def _write_size(canvas: _Canvas, area: Region, paper: BlankPapers, look: _Look) -> None:
+    """Write the name of the paper on it, and beside two of its edges how long they are."""
+
+    words, line = look.paper.blend(look.ink, 0.6), look.paper.blend(look.ink, 0.25)
+    # All of these are the upper halves of cells.
+    top, foot = area.y + 2, area.bottom - 4
+    middle = (top + foot) // 4 * 2
+
+    # Where the title of the document gets printed next.
+    canvas.write(area.x + 2, top, paper.name, look.ink, bold=True)
+    canvas.write(area.x + 2, foot, "─" * (area.width - 4), line)
+    across = f" {paper.width} "
+    canvas.write(area.x + (area.width - len(across)) // 2, foot, across, words)
+    for row in range(top + 4, foot - 2, 2):
+        if abs(row - middle) > 2:
+            canvas.write(area.x + 2, row, "│", line)
+    canvas.write(area.x + 2, middle, paper.height, words)
 
 
 def _room_for(places: Sequence[_Place], width: int, height: int) -> tuple[float, float, float]:
@@ -576,13 +706,44 @@ class PageFan(Widget):
 
     def render_line(self, y: int) -> Strip:
         width, height = self.size
-        look = _Look(
-            self.background_colors[1],
-            *_colours_of(self, ("page-fan--paper", "page-fan--ink", "page-fan--shadow")),
-        )
+        look = self._look()
         if self.fan is None or not self.fan.papers or not 0 <= y < height:
             return Strip.blank(width, Style(bgcolor=look.ground.rich_color))
         return _draw_fan(self.fan, width, height, look)[y]
+
+    def _look(self) -> _Look:
+        return _Look(
+            self.background_colors[1],
+            *_colours_of(self, ("page-fan--paper", "page-fan--ink", "page-fan--shadow")),
+        )
+
+
+class SetupPapers(PageFan):
+    """The papers of the first setup. Print comes in from the top, as paper leaves a printer."""
+
+    picture: reactive[SetupPicture | None] = reactive(None)
+    # How much of the new picture has come in, from 0 to 1.
+    printed: reactive[float] = reactive(1.0)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._before: SetupPicture | None = None
+
+    def watch_picture(self, before: SetupPicture | None, picture: SetupPicture | None) -> None:
+        if before is None or before == picture:
+            return
+        # Another size of paper is there at once. Halves of two sizes would look like a mistake.
+        self._before = picture if isinstance(picture, BlankPapers) else before
+        self.set_reactive(SetupPapers.printed, 0.0)
+        self.animate("printed", 1.0, duration=_PRINT_SECONDS, easing="out_cubic")
+
+    def render_line(self, y: int) -> Strip:
+        width, height = self.size
+        look = self._look()
+        picture = self.picture if y < self.printed * height else self._before
+        if picture is None or not 0 <= y < height:
+            return Strip.blank(width, Style(bgcolor=look.ground.rich_color))
+        return _draw_setup(picture, width, height, look)[y]
 
 
 # How many pages are drawn behind a page at most, and how many of a longer document make one more.
@@ -1109,6 +1270,7 @@ class Logo(Widget):
 
 __all__ = [
     "Arrangement",
+    "BlankPapers",
     "Document",
     "Fan",
     "Logo",
@@ -1121,4 +1283,7 @@ __all__ = [
     "PrintedBand",
     "PrintedCode",
     "PrintedPage",
+    "SetupPapers",
+    "SetupPicture",
+    "SheetRow",
 ]
