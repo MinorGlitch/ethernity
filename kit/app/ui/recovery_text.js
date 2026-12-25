@@ -1,5 +1,5 @@
 /* Copyright (C) 2026 Alex Stoyanov. SPDX-License-Identifier: GPL-3.0-or-later */
-import { splitFallbackLineLabel } from "../../lib/encoding.js";
+import { splitFallbackLineLabel, splitTrailingIcons } from "../../lib/encoding.js";
 import { button } from "./controls.js";
 
 export function recoveryTextField(id, label) {
@@ -22,7 +22,8 @@ function highlightedLine(line, number) {
   const row = document.createElement("div");
   row.className = "recovery-line";
   const content = span("", "recovery-line-text");
-  const [label, body] = splitFallbackLineLabel(line);
+  const [label, rest] = splitFallbackLineLabel(line);
+  const [body, tail] = splitTrailingIcons(rest);
   if (label) content.append(span(label, "recovery-label"));
   const header =
     /^[=:\-\s]*(?:main frame|auth frame|key frame|shard frame|shard payload)[=:\-\s]*$/i.test(body);
@@ -35,6 +36,7 @@ function highlightedLine(line, number) {
     if (!header && !separator && invalid.test(token)) word.classList.add("recovery-invalid");
     content.append(word);
   }
+  if (tail) content.append(span(tail));
   if (!line) content.textContent = " ";
   row.append(span(String(number), "recovery-line-number"), content);
   return row;

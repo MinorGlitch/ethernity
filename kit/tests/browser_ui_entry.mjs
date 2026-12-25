@@ -113,6 +113,12 @@ async function checkApp(root) {
   check(input.value === "ybnr fghj 1934\nkmnp @", "Tidy altered payload digits or retained labels");
   root.querySelector("#payload-text-tidy").click();
   check(input.value === draft, "Undo tidy lost the original draft");
+  input.value = "01. ybnr \ue86c\n\ue86c";
+  input.dispatchEvent(new Event("input"));
+  check(!editor.querySelector(".recovery-invalid"), "Ignored icons were marked invalid");
+  input.value = "01. yb\ue86cnr";
+  input.dispatchEvent(new Event("input"));
+  check(editor.querySelector(".recovery-invalid"), "Misplaced icon was not marked invalid");
   input.value = "<img src=x onerror=alert(1)>";
   input.dispatchEvent(new Event("input"));
   check(!editor.querySelector("img"), "Highlighting interpreted input as HTML");

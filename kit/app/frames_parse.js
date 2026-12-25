@@ -90,8 +90,8 @@ function decodeFrameLines(lines, shardOnly) {
 function allLinesLookLikeFallback(lines) {
   if (!lines.length) return false;
   try {
-    const filtered = filterZBase32Lines(lines.join("\n"));
-    return filtered.length === lines.length;
+    // Labels and icons copied onto their own lines leave nothing after filtering.
+    return filterZBase32Lines(lines.join("\n")).length > 0;
   } catch {
     return false;
   }

@@ -58,10 +58,23 @@ def split_fallback_line_label(line: str) -> tuple[str, str]:
     return line[:end], line[end:]
 
 
+def _strip_trailing_icons(line: str) -> str:
+    """Drop icons copied from a PDF after the text, with surrounding whitespace.
+
+    Icon fonts use private-use characters, which never encode data. Anywhere else in a
+    line they stay invalid.
+    """
+    end = len(line)
+    while end and (line[end - 1].isspace() or "\ue000" <= line[end - 1] <= "\uf8ff"):
+        end -= 1
+    return line[:end]
+
+
 def tidy_recovery_text(text: str) -> str:
     """Clean entry formatting, preserving case, line boundaries, and invalid input."""
     lines = []
-    for line in re.split(r"\r\n|\r|\n", text):
+    for raw in re.split(r"\r\n|\r|\n", text):
+        line = _strip_trailing_icons(raw)
         label, body = split_fallback_line_label(line)
         # Repeated labels are malformed. Removing one here and another during
         # decoding would accidentally accept them, or change a later tidy pass.
@@ -76,7 +89,8 @@ def filter_fallback_lines(lines: Sequence[str]) -> list[str]:
     filtered: list[str] = []
 
     for line in lines:
-        _, stripped = split_fallback_line_label(line.strip())
+        _, body = split_fallback_line_label(line.strip())
+        stripped = _strip_trailing_icons(body)
         if not stripped:
             continue
 

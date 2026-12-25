@@ -75,6 +75,8 @@ sealed sources receive a new key because their manifests contain no signing seed
 The v1.2 readers also clarify or tighten validation:
 
 - Fallback decoding removes one dotted rendered line label deterministically.
+- Fallback decoding ignores private-use icon characters at the end of a line. Text copied from a
+  PDF can contain them.
 - Identical AUTH copies are accepted; conflicting AUTH payloads are rejected.
 - Raw payload lengths must match exactly, and the existing POSIX path restrictions apply.
 - A file set containing both `a` and `a/b`, or another file/ancestor conflict, is rejected before

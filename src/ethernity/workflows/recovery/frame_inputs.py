@@ -409,16 +409,16 @@ def _non_empty_lines(lines: list[str]) -> list[str]:
 
 
 def _all_lines_match_fallback_text(lines: list[str]) -> bool:
-    """Return whether all non-empty lines look like fallback text content."""
+    """Return whether the text has fallback content and no invalid lines."""
 
     non_empty = _non_empty_lines(lines)
     if not non_empty:
         return False
     try:
-        filtered = _filter_fallback_lines(non_empty)
+        # Labels and icons copied onto their own lines leave nothing after filtering.
+        return bool(_filter_fallback_lines(non_empty))
     except ValueError:
         return False
-    return len(filtered) == len(non_empty)
 
 
 def parse_recovery_text(text: str) -> tuple[str, FrameInputResult]:

@@ -6,5 +6,8 @@
   {"input": "AUTH FRAME\r01. ybnr-fghj\r\rMAIN FRAME\r01. kmnp\r", "expected": "AUTH FRAME\nybnr-fghj\n\nMAIN FRAME\nkmnp\n"},
   {"input": "  QVkBAA+/  dGVzdA\t\n", "expected": "QVkBAA+/ dGVzdA\n"},
   {"input": "\u0661. ybnr\n01. \u212A  @  0", "expected": "\u0661. ybnr\n\u212A @ 0"},
-  {"input": "\n  \t\n01. \n", "expected": "\n\n\n"}
+  {"input": "\n  \t\n01. \n", "expected": "\n\n\n"},
+  {"input": "16. ybnr fghj \ue86c\n\ue86c\n17. \ue86c \ue002", "expected": "ybnr fghj\n\n"},
+  {"input": "\ue86c ybnr\nyb\ue86cnr \ue86c", "expected": "\ue86c ybnr\nyb\ue86cnr"},
+  {"input": "01. 02. ybnr \ue86c", "expected": "01. 02. ybnr"}
 ]

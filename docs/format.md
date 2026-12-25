@@ -649,15 +649,19 @@ Decoding:
   2. For each line, if a leading rendered line label matches `[0-9]{1,5}\.` followed by optional
      whitespace, decoders MUST remove exactly one such prefix. A second prefix, and any undotted
      digit prefix, MUST NOT be treated as a rendered line label.
-  3. Remove all Unicode whitespace code points and ASCII dashes (`-`).
-  4. If the resulting string is empty, discard it.
-  5. Every remaining code point MUST be ASCII and MUST belong to the z-base-32 alphabet
+  3. Remove the longest trailing run of Unicode whitespace and private-use code points
+     U+E000 through U+F8FF. Icon fonts use these code points, and copying text from a PDF can
+     append them to a line or place them on their own line. Decoders MUST NOT remove a private-use
+     code point that precedes any other remaining character.
+  4. Remove all Unicode whitespace code points and ASCII dashes (`-`).
+  5. If the resulting string is empty, discard it.
+  6. Every remaining code point MUST be ASCII and MUST belong to the z-base-32 alphabet
      (`ybndrfg8ejkmcpqxot1uwisza345h769`) after ASCII `A-Z` case folding. Decoders MUST reject
      non-ASCII lookalikes or Unicode compatibility characters before case normalization.
-  6. Normalize ASCII uppercase characters to lowercase and append the remaining string to the
+  7. Normalize ASCII uppercase characters to lowercase and append the remaining string to the
      filtered-line list.
-- `MAX_FALLBACK_LINES` counts the number of filtered lines after Step 6.
-- `MAX_FALLBACK_NORMALIZED_CHARS` counts the sum of lengths of all filtered lines after Step 6.
+- `MAX_FALLBACK_LINES` counts the number of filtered lines after Step 7.
+- `MAX_FALLBACK_NORMALIZED_CHARS` counts the sum of lengths of all filtered lines after Step 7.
 - Decoders MUST reject any fallback section that exceeds either bound.
 - Decoders MUST decode each filtered line list by concatenating filtered lines in order and applying
   z-base-32 decoding.
@@ -1031,7 +1035,8 @@ A conforming decoder MUST accept at least these scenarios:
 4. A valid QR payload that decodes to a valid frame using either:
    - raw frame bytes transport, or
    - unpadded base64 text transport (with optional whitespace only).
-5. Equivalent fallback text with and without one dotted rendered line label per payload line.
+5. Equivalent fallback text with and without one dotted rendered line label per payload line, and
+   with and without trailing private-use code points removable under Section 11.
 6. Redundant, identical copies of the one AUTH frame, treated as one distinct AUTH frame.
 7. The GF(2^128) arithmetic vector in Section 15.6.
 8. A raw payload whose byte length equals the sum of manifest file sizes, including an all-empty
@@ -1066,6 +1071,7 @@ A conforming decoder MUST reject at least these scenarios:
     removable under Section 11.
 15. A Version 2 document with a missing, unknown, overflowing, or noncanonical KIND field.
 16. A standalone body labeled as an update, or an update body labeled as a standalone backup.
+17. A fallback payload line with a private-use code point before or between its z-base-32 characters.
 
 ## 19) Extension chain format (extension document)
 

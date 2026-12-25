@@ -127,7 +127,8 @@ export function filterZBase32Lines(text) {
   const lines = text.split(/\r\n|\r|\n/);
   const filtered = [];
   for (const raw of lines) {
-    const [, line] = splitFallbackLineLabel(raw.trim());
+    const [, body] = splitFallbackLineLabel(raw.trim());
+    const [line] = splitTrailingIcons(body);
     if (!line) continue;
     for (const ch of line) {
       if (ch === "-" || /\s/.test(ch)) continue;
@@ -152,10 +153,19 @@ export function splitFallbackLineLabel(line) {
   return [label, line.slice(label.length)];
 }
 
+// Copying from a PDF can carry icons printed after the text. Icon fonts use private-use
+// characters, which never encode data. Anywhere else in a line they stay invalid.
+export function splitTrailingIcons(line) {
+  let end = line.length;
+  while (end && /[\s\ue000-\uf8ff]/.test(line[end - 1])) end -= 1;
+  return [line.slice(0, end), line.slice(end)];
+}
+
 export function tidyRecoveryText(text) {
   return text
     .split(/\r\n|\r|\n/)
-    .map((line) => {
+    .map((raw) => {
+      let [line] = splitTrailingIcons(raw);
       const [label, body] = splitFallbackLineLabel(line);
       // Leave repeated labels invalid, including after another tidy or decode pass.
       if (label && !splitFallbackLineLabel(body)[0]) line = body;
