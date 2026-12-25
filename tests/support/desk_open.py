@@ -210,8 +210,9 @@ class LateKeys:
         """Press the keys, all at once, as soon as ``when`` is true."""
         self._keys, self._when = keys, when
 
-    def press_in_turn(self, *keys: tuple[int, str]) -> None:
-        """Press each key after the app handled so many messages since the one before."""
+    def press_in_turn(self, first: str, *keys: tuple[int, str]) -> None:
+        """Press a key now, and each other one after so many messages since the one before."""
+        self._send(first)
         self._in_turn = list(keys)
 
     def look(self, _message: Message) -> None:
@@ -337,8 +338,7 @@ class OpenBackupDesk(OpenDialog):
 
     async def press_in_between(self, first: str, *keys: tuple[int, str]) -> None:
         """Press a key, and the others while the app is still at work with the ones before."""
-        self.late.press_in_turn(*keys)
-        await self.press(first)
+        self.late.press_in_turn(first, *keys)
         await self.desk.until(lambda: self.late.came, "the other keys")
 
     async def go_to(self, key: str, task: OpenTask) -> None:

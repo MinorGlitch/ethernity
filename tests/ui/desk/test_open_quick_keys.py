@@ -16,8 +16,13 @@ PAGES = BackupSource("folder", (Path("backup-8d44f129"),))
 async def _expect(opened: OpenBackupDesk, version: str, moment: object) -> None:
     """The version is lit and is the one that Restore restores. Then go back to the newest."""
 
+    def right() -> bool:
+        return opened.lit_version == opened.chosen_version == version
+
+    await opened.desk.until(right, f"{version} to be lit and chosen, at {moment}")
     await opened.desk.settle()
-    assert (opened.lit_version, opened.chosen_version) == (version, version), moment
+    # Nothing that came later has changed it.
+    await opened.desk.until(right, f"{version} to stay lit and chosen, at {moment}")
     while opened.lit_version != "update 04":
         before = opened.lit_version
         await opened.press("down")
