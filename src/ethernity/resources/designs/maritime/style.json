@@ -31,8 +31,7 @@
       "kit-original-callout-body": {"family": "Helvetica", "size_pt": 8.4, "color": "#0c2230"},
       "kit-original-checklist-body": {"family": "Helvetica", "size_pt": 8.2, "color": "#0c2230"},
       "kit-original-kit-footer-kind": {"family": "Helvetica", "size_pt": 8, "color": "#31495a", "char_spacing_pt": 0.2},
-      "kit-original-kit-footer-page": {"family": "Courier", "size_pt": 7, "style": "B", "color": "#1f5e73", "char_spacing_pt": 0.06},
-      "kit-original-kit-footer-id": {"family": "Courier", "size_pt": 7, "color": "#0c2230", "char_spacing_pt": 0.06}
+      "kit-original-kit-footer-page": {"family": "Courier", "size_pt": 7, "style": "B", "color": "#1f5e73", "char_spacing_pt": 0.06}
     },
     "documents": {
       "main": {

@@ -40,8 +40,7 @@
       "kit-original-checkbox": {"family": "Material Symbols Outlined", "size_pt": 14.5, "color": "#111418"},
       "kit-original-checklist-body": {"family": "Helvetica", "size_pt": 9.4, "color": "#111418"},
       "kit-original-kit-footer-kind": {"family": "Helvetica", "size_pt": 7.4, "color": "#111418", "char_spacing_pt": 0.16},
-      "kit-original-kit-footer-page": {"family": "Courier", "size_pt": 6.5, "color": "#6b7280", "char_spacing_pt": 0.1},
-      "kit-original-kit-footer-id": {"family": "Courier", "size_pt": 6.5, "color": "#111418", "char_spacing_pt": 0.1}
+      "kit-original-kit-footer-page": {"family": "Courier", "size_pt": 6.5, "color": "#6b7280", "char_spacing_pt": 0.1}
     },
     "documents": {
       "main": {
