@@ -3,6 +3,7 @@
 from pathlib import Path
 from unittest import mock
 
+import pypdfium2 as pdfium
 import pytest
 
 from ethernity.config import AppConfig
@@ -126,6 +127,26 @@ def test_sharded_create_reconstructs_both_secrets_from_staged_carriers(tmp_path:
     assert passphrase.call_count == signing.call_count == 1
     assert len(passphrase.call_args.args[0]) == len(signing.call_args.args[0]) == 2
     assert len(result.shard_paths) == len(result.signing_key_shard_paths) == 3
+
+
+@pytest.mark.parametrize("sharded", (False, True))
+def test_kit_index_says_whether_the_recovery_document_prints_the_passphrase(
+    tmp_path: Path, sharded: bool
+) -> None:
+    result = _create_backup(tmp_path / "root", sharded=sharded)
+    assert result.kit_index_path is not None
+    index, recovery = (
+        " ".join(_page_text(path).split()) for path in (result.kit_index_path, result.recovery_path)
+    )
+
+    assert ("test passphrase" in recovery) is not sharded
+    assert "Encrypted files as text" in index
+    assert ("Encrypted files as text, and the passphrase" in index) is not sharded
+
+
+def _page_text(path: str) -> str:
+    with pdfium.PdfDocument(path) as document:
+        return document[0].get_textpage().get_text_range()
 
 
 @pytest.mark.parametrize("failure", ("document", "quorum"))

@@ -458,6 +458,7 @@ def run_backup(
                 "inventory_rows": build_recovery_kit_index_inventory_rows(
                     shard_payloads=shard_payloads,
                     signing_key_shard_payloads=signing_key_shard_payloads,
+                    recovery_document_has_passphrase=plan.sharding is None,
                 ),
             }
         )

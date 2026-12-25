@@ -91,7 +91,9 @@ def _largest_inventory():
         sign_pub=derive_public_key(seed),
     )
     rows = build_recovery_kit_index_inventory_rows(
-        shard_payloads=shards, signing_key_shard_payloads=shards
+        shard_payloads=shards,
+        signing_key_shard_payloads=shards,
+        recovery_document_has_passphrase=False,
     )
     return tuple(rows)
 
