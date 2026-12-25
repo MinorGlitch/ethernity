@@ -243,8 +243,9 @@ def _passphrase_or_shards(meta: RecoveryMeta | None) -> str:
     """Name both ways to open a backup, because either one is enough."""
 
     if meta is not None and meta.quorum_value:
-        only = meta.quorum_value == "1 of 1"
-        return f"the passphrase, or {'the only shard' if only else f'{meta.quorum_value} shards'}"
+        if meta.quorum_value == "1 of 1":
+            return "the passphrase or its only shard"
+        return f"the passphrase, or {meta.quorum_value} shards"
     return "the passphrase or enough shards"
 
 
@@ -480,10 +481,10 @@ def _shard_set_prefix(context: Mapping[str, object]) -> str:
     }.get(_origin_kind(context), "")
 
 
-def _only_shard(context: Mapping[str, object], name: str = "shard") -> str:
+def _only_shard(context: Mapping[str, object], secret: str) -> str:
     """Name the shard of a set of one. Counting it as 1 of 1 tells the holder nothing."""
 
-    return f"The only {name}" + {
+    return f"The only {secret} shard" + {
         "rebuilt_backup": " of the rebuilt backup",
         "replacement_recovery": " of the replacement set",
     }.get(_origin_kind(context), "")
@@ -506,12 +507,18 @@ def _shard_sheet_copy(
     )
     only = shard.total == 1
     position = f"{shard.index} of {shard.total}"
-    name = f"The only {secret} shard" if only else f"{secret.capitalize()} shard {position}"
+    name, caption = f"{secret.capitalize()} shard {position}", f"Shard {position}"
+    heading = f"Shard {shard.index:02d}"
+    if only:
+        # Older shards can still work, so the one shard of a replacement set is not the only one.
+        replacement = _origin_kind(context) == "replacement_recovery"
+        name = f"{'Replacement' if replacement else 'The only'} {secret} shard"
+        caption, heading = name, f"{secret.capitalize()} shard"
     copy: dict[str, object] = {
         # A number with a full stop starts a line of recovery text, so a colon stands here.
         "strip_notice": f"{name}: {handling}",
-        "qr_caption": "The only shard" if only else f"Shard {position}",
-        "shard_heading": "The only shard" if only else f"Shard {shard.index:02d}",
+        "qr_caption": caption,
+        "shard_heading": heading,
         "shards_needed_count": "Only this one" if only else f"{shard.threshold} of {shard.total}",
         "shards_needed": "Needed: only this shard"
         if only
@@ -542,7 +549,7 @@ def _shard_document_copy(
     shard_index, shard_total, threshold = shard.index, shard.total, shard.threshold
     prefix = _shard_set_prefix(context)
     if shard_total == 1:
-        subtitle = _only_shard(context)
+        subtitle = _only_shard(context, "passphrase")
         position = f"This is {subtitle.replace('The', 'the', 1)}. "
     else:
         subtitle = f"{prefix}Shard {shard_index} of {shard_total}"
@@ -577,7 +584,7 @@ def _signing_key_shard_document_copy(
     threshold = shard.threshold
     prefix = _shard_set_prefix(context)
     if shard.total == 1:
-        subtitle = _only_shard(context, "signing key shard")
+        subtitle = _only_shard(context, "signing key")
     else:
         origin = f"{prefix.rstrip()} - " if prefix else ""
         subtitle = f"{origin}Signing key shard {shard.index} of {shard.total}"
