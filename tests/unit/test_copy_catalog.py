@@ -51,9 +51,15 @@ class TestCopyCatalog(unittest.TestCase):
                 self.assertEqual(instructions.label, "Instructions")
                 self.assertEqual(instructions.lines, lines)
 
+        # The index also counts the codes of the main document, so it names the kit.
+        index = build_instruction_copy(doc_type="kit_index", context={})
+        self.assertEqual(index.label, "How to rebuild the recovery kit")
         self.assertEqual(
-            build_instruction_copy(doc_type="kit_index", context={}).lines,
-            expected_lines["kit"],
+            index.lines,
+            (
+                "Copy QR 1, then QR 2 of the recovery kit into one plain-text file.",
+                *expected_lines["kit"][1:],
+            ),
         )
 
     def test_shard_instruction_copy_formats_context_for_both_shard_types(self) -> None:

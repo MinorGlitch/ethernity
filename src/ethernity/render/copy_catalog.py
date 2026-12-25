@@ -132,8 +132,10 @@ def build_instruction_copy(
             _recovery_access(recovery_meta, extension=extension),
         )
     elif normalized_doc_type in {DOC_TYPE_KIT, DOC_TYPE_KIT_INDEX}:
+        # The index also counts the codes of the main document, so it names the kit.
+        of_kit = " of the recovery kit" if normalized_doc_type == DOC_TYPE_KIT_INDEX else ""
         lines = (
-            "Copy QR 1, then QR 2 into one plain-text file.",
+            f"Copy QR 1, then QR 2{of_kit} into one plain-text file.",
             "Save as start.html and open it in a browser.",
             "Paste QR 3 onwards into the page in any order.",
             "Choose Save recovery kit, then open the downloaded HTML.",
@@ -158,7 +160,12 @@ def build_instruction_copy(
     else:
         raise ValueError(f"unsupported render doc_type for instruction copy: {doc_type!r}")
 
-    return InstructionCopy(label="Instructions", lines=lines)
+    label = (
+        "How to rebuild the recovery kit"
+        if normalized_doc_type == DOC_TYPE_KIT_INDEX
+        else "Instructions"
+    )
+    return InstructionCopy(label=label, lines=lines)
 
 
 def _int_value(value: object, *, default: int) -> int:
