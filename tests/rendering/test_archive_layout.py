@@ -30,8 +30,8 @@ def assert_instructions_above_divider(page):
 @pytest.mark.parametrize(
     "paper,capacity,columns,min_qr_mm",
     (
-        ("A4", 12, 3, 53),
-        ("LETTER", 12, 3, 49),
+        ("A4", 12, 3, 51),
+        ("LETTER", 12, 3, 48),
         ("A5", 4, 2, 60),
     ),
 )

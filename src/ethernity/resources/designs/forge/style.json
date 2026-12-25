@@ -12,7 +12,6 @@
       "classification-label": {"family": "Courier", "size_pt": 6, "style": "B", "color": "#0f172a"},
       "header-id": {"family": "Courier", "size_pt": 6.2, "color": "#475569"},
       "header-meta": {"family": "Courier", "size_pt": 6, "color": "#475569"},
-      "section-heading": {"family": "Times", "size_pt": 13.5, "style": "B", "color": "#0f172a"},
       "directive-icon": {"family": "Material Symbols Outlined", "size_pt": 17, "color": "#1e293b"},
       "directive-body": {"family": "Helvetica", "size_pt": 9, "color": "#334155"},
       "qr-label": {"family": "Courier", "size_pt": 8.5, "style": "B", "color": "#0f172a"},
@@ -90,10 +89,10 @@
         "first": {
           "elements": [
             {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "main-introduction"},
-            {"key": "body", "kind": "stack", "box": [15, 104.5, 180, 155], "stack": {"scale": "page", "children": [
+            {"key": "body", "kind": "stack", "box": [15, 72.5, 180, 187], "stack": {"scale": "page", "children": [
               {"key": "codes", "kind": "stack", "height": "fill", "stack": {"grid": {
                 "card": {"key": "qr", "kind": "group", "ref": "qr-card"},
-                "largest": [57.1666666667, 65], "smallest": [57, 61], "gap": [4.25, 4.25],
+                "largest": [57.1666666667, 65], "smallest": [57, 55], "gap": [4.25, 4.25],
                 "horizontal": "space_between", "vertical": "space_between", "reserve_rows": true
               }}}
             ]}},
@@ -307,20 +306,19 @@
       ],
       "main-introduction": [
         {"key": "main-header", "kind": "group", "ref": "main-header", "box": [0, 0, 0, 0]},
-        {"key": "directives-title", "kind": "text", "box": [15, 51, 62, 7.5], "text": "{copy_directives_label}", "style": "section-heading"},
-        {"key": "directive-card-0", "kind": "panel", "box": [15, 62, 41.8125, 27], "fill": "#f8fafc", "line_width": 0.18},
-        {"key": "directive-icon-0", "kind": "text", "box": [18, 64.8, 10, 7.2], "text": "\ue8f5", "style": "directive-icon"},
-        {"key": "directive-text-0", "kind": "text", "box": [18, 74, 35.8125, 12.6], "text": "{instruction_0}", "style": "directive-body", "fit": "shrink", "line_height": 1.15},
-        {"key": "directive-card-1", "kind": "panel", "box": [61.0625, 62, 41.8125, 27], "fill": "#f8fafc", "line_width": 0.18},
-        {"key": "directive-icon-1", "kind": "text", "box": [64.0625, 64.8, 10, 7.2], "text": "\ue899", "style": "directive-icon"},
-        {"key": "directive-text-1", "kind": "text", "box": [64.0625, 74, 35.8125, 12.6], "text": "{instruction_1}", "style": "directive-body", "fit": "shrink", "line_height": 1.15},
-        {"key": "directive-card-2", "kind": "panel", "box": [107.125, 62, 41.8125, 27], "fill": "#f8fafc", "line_width": 0.18},
-        {"key": "directive-icon-2", "kind": "text", "box": [110.125, 64.8, 10, 7.2], "text": "\ue9b0", "style": "directive-icon"},
-        {"key": "directive-text-2", "kind": "text", "box": [110.125, 74, 35.8125, 12.6], "text": "{instruction_2}", "style": "directive-body", "fit": "shrink", "line_height": 1.15},
-        {"key": "directive-card-3", "kind": "panel", "box": [153.1875, 62, 41.8125, 27], "fill": "#f8fafc", "line_width": 0.18},
-        {"key": "directive-icon-3", "kind": "text", "box": [156.1875, 64.8, 10, 7.2], "text": "\ue873", "style": "directive-icon"},
-        {"key": "directive-text-3", "kind": "text", "box": [156.1875, 74, 35.8125, 12.6], "text": "Store this QR document separately from the recovery document.", "style": "directive-body", "fit": "shrink", "line_height": 1.15},
-        {"key": "directives-rule", "kind": "rule", "box": [15, 95.6, 180, 0.35], "fill": "#e2e8f0"}
+        {"key": "directive-card-0", "kind": "panel", "box": [15, 49, 41.8125, 17], "fill": "#f8fafc", "line_width": 0.18},
+        {"key": "directive-icon-0", "kind": "text", "box": [17.5, 51.5, 8, 7.2], "text": "\ue8f5", "style": "directive-icon"},
+        {"key": "directive-text-0", "kind": "text", "box": [26.5, 51, 28.8, 13], "text": "{instruction_0}", "style": "directive-body", "font_size": 8, "fit": "shrink", "line_height": 1.15},
+        {"key": "directive-card-1", "kind": "panel", "box": [61.0625, 49, 41.8125, 17], "fill": "#f8fafc", "line_width": 0.18},
+        {"key": "directive-icon-1", "kind": "text", "box": [63.5625, 51.5, 8, 7.2], "text": "\ue899", "style": "directive-icon"},
+        {"key": "directive-text-1", "kind": "text", "box": [72.5625, 51, 28.8, 13], "text": "{instruction_1}", "style": "directive-body", "font_size": 8, "fit": "shrink", "line_height": 1.15},
+        {"key": "directive-card-2", "kind": "panel", "box": [107.125, 49, 41.8125, 17], "fill": "#f8fafc", "line_width": 0.18},
+        {"key": "directive-icon-2", "kind": "text", "box": [109.625, 51.5, 8, 7.2], "text": "\ue9b0", "style": "directive-icon"},
+        {"key": "directive-text-2", "kind": "text", "box": [118.625, 51, 28.8, 13], "text": "{instruction_2}", "style": "directive-body", "font_size": 8, "fit": "shrink", "line_height": 1.15},
+        {"key": "directive-card-3", "kind": "panel", "box": [153.1875, 49, 41.8125, 17], "fill": "#f8fafc", "line_width": 0.18},
+        {"key": "directive-icon-3", "kind": "text", "box": [155.6875, 51.5, 8, 7.2], "text": "\ue873", "style": "directive-icon"},
+        {"key": "directive-text-3", "kind": "text", "box": [164.6875, 51, 28.8, 13], "text": "Store this QR document separately from the recovery document.", "style": "directive-body", "font_size": 8, "fit": "shrink", "line_height": 1.15},
+        {"key": "directives-rule", "kind": "rule", "box": [15, 69, 180, 0.35], "fill": "#e2e8f0"}
       ],
       "footer": [
         {"key": "footer-rule", "kind": "rule", "box": [15, 263, 180, 0.35], "fill": "#cbd5e1"},

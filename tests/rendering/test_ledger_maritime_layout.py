@@ -51,7 +51,7 @@ def test_qr_pages_keep_large_sequential_slots_and_first_page_instructions(docume
         assert len(first) == columns * rows
         assert len({round(r.x_mm, 3) for r in first}) == columns
         assert len({round(r.y_mm, 3) for r in first}) == rows
-        minimum = 59 if paper == "A5" else 49
+        minimum = 59 if paper == "A5" else 48
         assert min(r.width_mm for r in first) >= minimum
         for page in qr_pages[1:]:
             actual = images(page)
