@@ -161,7 +161,7 @@ def test_shard_fallback_panel_is_full_width_and_bottom_anchored(rendered_shard, 
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("kind", ("shard", "signing_key_shard"))
 @pytest.mark.parametrize("origin", ("rebuilt_backup", "replacement_recovery"))
-@pytest.mark.parametrize("size", (SIZES[0], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize("size", (SIZES[0], SIZES[1], SIZES[-1]), ids=lambda size: size.name)
 def test_reissued_shard_captions_fit_and_preserve_origin(tmp_path, design, kind, origin, size):
     inputs = inputs_for(tmp_path, design, kind, size=size)
     inputs = replace(inputs, origin=DocumentOrigin(kind=origin))
@@ -177,17 +177,20 @@ def test_reissued_shard_captions_fit_and_preserve_origin(tmp_path, design, kind,
     assert "shard" in text
 
 
-@pytest.mark.parametrize("index,total,threshold", ((4, 5, 3), (2, 2, 1)))
+@pytest.mark.parametrize(
+    "index,total,threshold,needed",
+    ((4, 5, 3, "any 3 of the 5 shards"), (2, 2, 1, "any one of the 2 shards")),
+)
 @pytest.mark.parametrize("size", (SIZES[0], SIZES[-1]), ids=lambda size: size.name)
 def test_signing_sheet_instructions_and_specs_use_actual_quorum(
-    tmp_path, index, total, threshold, size
+    tmp_path, index, total, threshold, needed, size
 ):
     inputs = inputs_for(tmp_path, "forge", "signing_key_shard", size=size)
     inputs = replace(inputs, shard=ShardPosition(index=index, total=total, threshold=threshold))
     render_frames_to_pdf(inputs)
     text = " ".join(extract_pdf_text(PdfReader(inputs.output_path)).lower().split())
     assert f"shard {index} of {total}" in text
-    assert f"recovery requires {threshold}/{total} shards" in text
+    assert f"to recover it, you need {needed}" in text
     assert "shard 1 of 3" not in text
     assert "threshold: 2 of 3" not in text
     if threshold == 1:

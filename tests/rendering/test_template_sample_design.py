@@ -22,7 +22,7 @@ from tests.support.template_samples import SIZES, inputs_for
 
 SEAL = Path(__file__).parents[1] / "fixtures/render/sample-designs/seal"
 WORDS = {
-    "main": ("Main Document", "Security Notice. This document", "2026-07-06"),
+    "main": ("Main Document", "About this sheet. It holds", "2026-07-06"),
     "shard": ("Shard Document", "2 of 3", "Shard 1 of 3. This shard", "2026-07-06"),
 }
 

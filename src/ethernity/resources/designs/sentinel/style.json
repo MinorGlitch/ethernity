@@ -147,7 +147,7 @@
                 ]}}
               ]}},
               {"key": "metadata-field-1", "kind": "stack", "visible": "signing_public_key", "stack": {"children": [
-                {"key": "metadata-label-1", "kind": "text", "text": "MASTER SIGNING PUBLIC KEY", "style": "recovery-label", "fit": "shrink", "height": 4.2, "margin": [0, 3.2, 0.7, 0]},
+                {"key": "metadata-label-1", "kind": "text", "text": "SIGNING PUBLIC KEY", "style": "recovery-label", "fit": "shrink", "height": 4.2, "margin": [0, 3.2, 0.7, 0]},
                 {"key": "metadata-box-1", "kind": "stack", "stroke": "#e8dfce", "fill": "#faf8f4", "line_width": 0.18, "min_height": 8.7, "stack": {"padding": [2, 2.5, 3, 2.5], "children": [
                   {"key": "metadata-value-1", "kind": "text", "text": "{signing_public_key}", "style": "recovery-value", "fit": "wrap", "line_height": 1.15, "metadata": "recovery_signing_public_key"}
                 ]}}

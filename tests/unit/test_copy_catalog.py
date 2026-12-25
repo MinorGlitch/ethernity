@@ -16,6 +16,7 @@
 import unittest
 
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
+from ethernity.render.recovery_meta import RecoveryMeta, build_recovery_meta
 from ethernity.render.types import ShardPosition
 
 
@@ -23,14 +24,16 @@ class TestCopyCatalog(unittest.TestCase):
     def test_instruction_copy_preserves_document_specific_instructions(self) -> None:
         expected_lines = {
             "main": (
-                "Record all segment labels for this document set.",
-                "Scan segments in any order; capture each label once.",
-                "Use Recovery Document text fallback only if scanning fails.",
+                "Scan every QR code, in any order.",
+                "Check that no segment number is missing.",
+                "If a code will not scan, type the text from the recovery document.",
+                "Then enter the passphrase or add enough shard documents.",
             ),
             "recovery": (
-                "This document contains recovery keys and full text fallback.",
-                "Keep it separate from the main document.",
-                "Fallback includes AUTH + MAIN sections; keep the labels when transcribing.",
+                "Type this text if the QR codes in the main document will not scan.",
+                "Copy every line exactly, with the headings AUTH FRAME and MAIN FRAME.",
+                "To restore, you also need the passphrase or enough shard documents. "
+                "Keep them apart from this one.",
             ),
             "kit": (
                 "Copy QR 1, then QR 2 into one plain-text file.",
@@ -53,23 +56,66 @@ class TestCopyCatalog(unittest.TestCase):
 
     def test_shard_instruction_copy_formats_context_for_both_shard_types(self) -> None:
         shard = ShardPosition(index=2, total=5, threshold=3)
-        for doc_type, secret in (("shard", "secret"), ("signing_key_shard", "signing key")):
-            with self.subTest(doc_type=doc_type):
-                instructions = build_instruction_copy(doc_type=doc_type, context={}, shard=shard)
-                self.assertEqual(
-                    instructions.lines,
-                    (
-                        f"This shard alone cannot recover the {secret}.",
-                        "Recovery requires 3/5 shards. Keep each shard secure.",
-                        "Keep it apart from recovery documents and other shards.",
-                    ),
+        self.assertEqual(
+            build_instruction_copy(doc_type="shard", context={}, shard=shard).lines,
+            (
+                "This shard alone cannot recover the passphrase.",
+                "To restore, you need any 3 of the 5 shards and the backup pages.",
+                "Keep it apart from the recovery document and the other shards.",
+            ),
+        )
+        self.assertEqual(
+            build_instruction_copy(doc_type="signing_key_shard", context={}, shard=shard).lines,
+            (
+                "This shard alone cannot recover the signing key.",
+                "To recover it, you need any 3 of the 5 shards. Keep them apart.",
+                "The signing key signs new shards and updates. It cannot open your files.",
+            ),
+        )
+
+    def test_shard_copy_counts_the_shards_that_are_needed(self) -> None:
+        for threshold, total, needed in (
+            (1, 1, "only this shard"),
+            (1, 3, "any one of the 3 shards"),
+            (2, 3, "any 2 of the 3 shards"),
+            (3, 3, "all 3 shards"),
+        ):
+            with self.subTest(threshold=threshold, total=total):
+                shard = ShardPosition(index=1, total=total, threshold=threshold)
+                lines = build_instruction_copy(doc_type="shard", context={}, shard=shard).lines
+                alone = "can recover" if threshold == 1 else "cannot recover"
+                self.assertIn(f"This shard alone {alone}", lines[0])
+                self.assertIn(f"you need {needed} and the backup pages", lines[1])
+                self.assertEqual("the other shards" in lines[2], total > 1)
+
+    def test_recovery_copy_says_what_else_the_holder_needs(self) -> None:
+        extension = {"origin": {"kind": "extension", "extension_index": 2}}
+        printed = _recovery_meta(passphrase="one two three")
+        split = _recovery_meta(threshold=2, shares=3)
+        neither = _recovery_meta()
+
+        for context, meta, expected in (
+            ({}, printed, "it holds the passphrase, so it can restore the backup by itself"),
+            ({}, split, "you also need 2 of 3 shard documents"),
+            ({}, neither, "you also need the passphrase or enough shard documents"),
+            (extension, neither, "you also need the original backup's passphrase"),
+        ):
+            with self.subTest(expected=expected):
+                instructions = build_instruction_copy(
+                    doc_type="recovery", context=context, recovery_meta=meta
                 )
+                self.assertIn(expected, instructions.lines[-1])
+
+        printed_copy = build_copy_bundle(doc_type="recovery", context={}, recovery_meta=printed)
+        self.assertIn("The passphrase is printed in it.", str(printed_copy["warning_body"]))
+        split_copy = build_copy_bundle(doc_type="recovery", context={}, recovery_meta=split)
+        self.assertNotIn("passphrase", str(split_copy["warning_body"]))
 
     def test_main_bundle_contains_document_specific_copy(self) -> None:
         copy = build_copy_bundle(doc_type="main", context={})
         self.assertEqual(copy["title"], "Main Document")
-        self.assertEqual(copy["subtitle"], "Passphrase-protected payload")
-        self.assertEqual(copy["header_guidance"], "Use with matching recovery document")
+        self.assertEqual(copy["subtitle"], "Your encrypted files as QR codes")
+        self.assertEqual(copy["header_guidance"], "Keep apart from recovery document and shards")
         self.assertEqual(copy["segment_prefix"], "Segment")
 
     def test_extension_main_bundle_is_origin_aware(self) -> None:
@@ -78,18 +124,18 @@ class TestCopyCatalog(unittest.TestCase):
             context={"origin": {"kind": "extension", "extension_index": 2}},
         )
         self.assertEqual(copy["title"], "Update Document")
-        self.assertEqual(copy["subtitle"], "Extension 02 - Added and replaced files")
-        self.assertEqual(copy["origin_badge"], "Extension 02")
+        self.assertEqual(copy["subtitle"], "Update 02 - Added and replaced files")
+        self.assertEqual(copy["origin_badge"], "Update 02")
         self.assertEqual(copy["header_guidance"], "Keep original + all updates through this one")
 
-    def test_extension_recovery_bundle_describes_encoded_fallback(self) -> None:
+    def test_extension_recovery_bundle_describes_the_encrypted_text(self) -> None:
         copy = build_copy_bundle(
             doc_type="recovery",
             context={"origin": {"kind": "extension", "extension_index": 2}},
         )
-        self.assertEqual(copy["origin_badge"], "Extension 02")
-        self.assertIn("encoded fallback lines", copy["transcription_guidance"])
-        self.assertNotIn("decrypted", copy["transcription_guidance"].lower())
+        self.assertEqual(copy["origin_badge"], "Update 02")
+        self.assertEqual(copy["subtitle"], "Update 02 - Encrypted files as text")
+        self.assertNotIn("decrypted", " ".join(map(str, copy.values())).lower())
 
     def test_rebuild_recovery_bundle_is_origin_aware(self) -> None:
         copy = build_copy_bundle(
@@ -126,7 +172,7 @@ class TestCopyCatalog(unittest.TestCase):
         self.assertEqual(copy["title"], "Shard Document")
         self.assertEqual(copy["subtitle"], "Shard 2 of 5")
         self.assertIn("shard 2 of 5", copy["warning_body"])
-        self.assertIn("Recovery requires 3/5 shards.", copy["warning_body"])
+        self.assertIn("you need any 3 of the 5 shards", copy["warning_body"])
 
     def test_signing_key_shard_bundle_formats_dynamic_subtitle(self) -> None:
         copy = build_copy_bundle(
@@ -136,7 +182,7 @@ class TestCopyCatalog(unittest.TestCase):
         )
         self.assertEqual(copy["title"], "Signing Key Shard")
         self.assertEqual(copy["subtitle"], "Signing key shard 4 of 7")
-        self.assertEqual(copy["key_share_label"], "Key Share")
+        self.assertEqual(copy["key_share_label"], "Shard")
 
     def test_rebuild_signing_key_shard_bundle_mentions_backup(self) -> None:
         copy = build_copy_bundle(
@@ -164,7 +210,7 @@ class TestCopyCatalog(unittest.TestCase):
     def test_kit_index_bundle_contains_expected_copy(self) -> None:
         copy = build_copy_bundle(doc_type="kit_index", context={})
         self.assertEqual(copy["title"], "Recovery Kit Index")
-        self.assertEqual(copy["subtitle"], "Inventory + Handling Log")
+        self.assertEqual(copy["subtitle"], "What was printed and where it is kept")
         self.assertEqual(copy["handling_log_label"], "Handling Log")
 
     def test_rebuild_kit_index_bundle_mentions_backup(self) -> None:
@@ -181,6 +227,17 @@ class TestCopyCatalog(unittest.TestCase):
             build_copy_bundle(doc_type="unknown", context={})
         with self.assertRaisesRegex(ValueError, "unsupported render doc_type"):
             build_instruction_copy(doc_type="unknown", context={})
+
+
+def _recovery_meta(
+    *, passphrase: str | None = None, threshold: int | None = None, shares: int | None = None
+) -> RecoveryMeta:
+    return build_recovery_meta(
+        passphrase=passphrase,
+        quorum_threshold=threshold,
+        quorum_shares=shares,
+        signing_pub=None,
+    )
 
 
 if __name__ == "__main__":

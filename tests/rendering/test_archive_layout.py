@@ -67,7 +67,7 @@ def test_archive_partial_pages_keep_full_grid_positions(
         assert_instructions_above_divider(result.layout_report.pages[0])
         pages = [(p.extract_text() or "") for p in PdfReader(inputs.output_path).pages]
         assert "Scan every QR code" in pages[0]
-        assert "Recovery Document's text fallback" in pages[0]
+        assert "type the text from the recovery document" in pages[0]
         assert all("Scan every QR code" not in text for text in pages[1:])
 
 
@@ -111,7 +111,7 @@ def test_archive_kit_keeps_instructions_on_the_final_page(tmp_path, paper):
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive kit")
     texts = [page.extract_text() or "" for page in PdfReader(inputs.output_path).pages]
     for text in texts:
-        assert "Standalone offline HTML bundle" not in text
+        assert "Browser app that restores your backup" not in text
         assert "DOC ID" not in text
         assert "DOCUMENT ID" not in text
         assert "CREATED" not in text
@@ -224,7 +224,7 @@ def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mo
     )
     assert expected in text
     assert "Scan every QR code" in text
-    assert "Recovery Document's text fallback" in text
+    assert "original backup's passphrase or enough of its shards" in text
 
 
 @pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
@@ -236,8 +236,8 @@ def test_archive_recovery_reclaims_space_and_preserves_numbered_content(tmp_path
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive recovery")
     texts = [p.extract_text() or "" for p in PdfReader(inputs.output_path).pages]
     assert len(texts) >= 2
-    assert "Keep it separate from the main document." in texts[0]
-    assert all("Keep it separate from the main document." not in t for t in texts[1:])
+    assert "Copy every line exactly" in texts[0]
+    assert all("Copy every line exactly" not in t for t in texts[1:])
     assert all("FALLBACK BLOCKS" not in t and "SECURITY INSTRUCTIONS" not in t for t in texts)
     assert all("Verified by:" not in t for t in texts)
     assert all(text.upper().count("PAGE ") == 1 for text in texts)

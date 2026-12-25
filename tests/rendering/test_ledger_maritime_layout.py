@@ -62,7 +62,7 @@ def test_qr_pages_keep_large_sequential_slots_and_first_page_instructions(docume
                 assert slot.y_mm - actual[0].y_mm == pytest.approx(original.y_mm - first[0].y_mm)
         if kind == "main":
             assert "Scan every QR code" in texts[0]
-            assert "Recovery Document's text fallback" in texts[0]
+            assert "type the text from the recovery document" in texts[0]
             assert all("Scan every QR code" not in text for text in texts[1:])
 
 
@@ -97,8 +97,8 @@ def test_shards_share_layout_identity_cards_and_centered_qrs(documents):
 def test_recovery_cards_are_separated_and_numbering_continues(documents):
     _, paper, rendered = documents
     result, texts = rendered["recovery"]
-    assert "Keep it separate from the main document." in texts[0]
-    assert all("Keep it separate from the main document." not in t for t in texts[1:])
+    assert "Copy every line exactly" in texts[0]
+    assert all("Copy every line exactly" not in t for t in texts[1:])
     assert all(text.upper().count("PAGE ") == 1 for text in texts)
     number = total = 0
     for page, text in zip(result.layout_report.pages, texts, strict=True):
@@ -155,7 +155,7 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
     _, _, rendered = documents
     result, texts = rendered["kit"]
     assert all("8888888888888888" not in t and "CREATED" not in t.upper() for t in texts)
-    assert all("Standalone offline HTML bundle" not in text for text in texts)
+    assert all("Browser app that restores your backup" not in text for text in texts)
     assert "REBUILD THE RECOVERY KIT" in texts[-1]
     first = result.layout_report.pages[0]
     title = next(c.rect for c in first.components if c.component_id.endswith("-title"))

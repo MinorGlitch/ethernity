@@ -59,5 +59,5 @@ def recovery_fields(
             meta.quorum_label, (meta.quorum_value,) if meta.quorum_value else (), ""
         ),
         passphrase=RecoveryField(meta.passphrase_label, lines, meta.passphrase_instructions),
-        signing_key=RecoveryField("Master Signing Public Key", meta.signing_pub_lines, ""),
+        signing_key=RecoveryField("Signing Public Key", meta.signing_pub_lines, ""),
     )

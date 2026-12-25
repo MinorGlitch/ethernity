@@ -407,8 +407,9 @@ def test_missing_recovery_metadata_value_is_rejected(
     draw_text = FpdfSurface.draw_text
 
     def omit_value(surface, x, y, text, style):
-        # Preserve the field's text geometry while removing its recovery value.
-        draw_text(surface, x, y, text.replace(value, "-" * len(value)), style)
+        # Preserve the field's text geometry while removing its recovery value. The instructions
+        # name the quorum too ("2 of 3 shard documents"); that sentence is not the field.
+        draw_text(surface, x, y, re.sub(f"{value}(?! shard)", "-" * len(value), text), style)
 
     with mock.patch.object(FpdfSurface, "draw_text", omit_value):
         result = render_frames_to_pdf(inputs)
@@ -463,7 +464,7 @@ def test_threshold_one_security_copy_matches_actual_recovery(
             secret, threshold=1, shares=2, doc_hash=b"h" * 32, sign_priv=private, sign_pub=public
         )
         assert sharding.recover_passphrase([payloads[0]]) == secret
-        expected = "this shard alone can recover the secret"
+        expected = "this shard alone can recover the passphrase"
     else:
         payloads = sharding.split_signing_seed(
             private, threshold=1, shares=2, doc_hash=b"h" * 32, sign_priv=private, sign_pub=public
@@ -491,10 +492,10 @@ def test_threshold_one_security_copy_matches_actual_recovery(
         text = " ".join(extract_pdf_text(PdfReader(variant.output_path)).lower().split())
         assert expected in text
         assert "alone is insufficient" not in text
-        assert "single shard cannot" not in text
+        assert "shard alone cannot" not in text
         assert "threshold protected" not in text
         if role == "signing_key_shard":
-            assert "this shard alone can authorize future extensions" in text
+            assert "the signing key signs new shards and updates" in text
 
 
 def test_qr_matrix_compares_identity_multiplicity_and_kit_order() -> None:

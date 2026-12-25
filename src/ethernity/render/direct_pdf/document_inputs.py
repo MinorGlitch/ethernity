@@ -63,9 +63,17 @@ def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> Doc
     base_context["origin"] = origin_payload(inputs.origin)
     page = resolve_page_geometry(inputs)
     base_context["paper_size"] = page.paper_size
-    copy = build_copy_bundle(doc_type=doc_type, context=base_context, shard=inputs.shard)
+    copy = build_copy_bundle(
+        doc_type=doc_type,
+        context=base_context,
+        shard=inputs.shard,
+        recovery_meta=inputs.recovery_meta,
+    )
     instructions = build_instruction_copy(
-        doc_type=doc_type, context=base_context, shard=inputs.shard
+        doc_type=doc_type,
+        context=base_context,
+        shard=inputs.shard,
+        recovery_meta=inputs.recovery_meta,
     )
     return DocumentRenderContext(
         doc_type=doc_type,

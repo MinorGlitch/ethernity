@@ -18,7 +18,7 @@
     ],
     "compact-main-note": [
       {"key": "note-background", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-note-decoration"},
-      {"key": "note", "kind": "text", "box": [13, 46, 122, 9], "text": "{instruction_0}", "style": "compact-body", "fit": "wrap", "scale_height": true}
+      {"key": "note", "kind": "text", "box": [13, 44.5, 122, 11.5], "text": "{instructions_text}", "style": "compact-body", "fit": "wrap", "scale_height": true, "line_height": 1.1}
     ],
     "compact-card-decoration": [
       {"key": "border", "kind": "panel", "box": [0, 0, 60, 65], "fill": "#ffffff", "stroke": "#cbd5e1"}
