@@ -36,6 +36,6 @@
     "@noble/ciphers": "^2.3.0",
     "@noble/ed25519": "^3.1.0",
     "@noble/hashes": "^2.3.0",
-    "jsqr": "https://github.com/MinorGlitch/jsQR/archive/3fd85b9f977186b036a25cf05c8fb89607c06f3e.tar.gz"
+    "jsqr": "https://github.com/MinorGlitch/jsQR/archive/fa8d4f3569a189ba66608b5dace53c75f6e324a1.tar.gz"
   }
 }
