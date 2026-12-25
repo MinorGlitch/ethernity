@@ -15,13 +15,11 @@ from ethernity.render.backend_dispatch import (
     render_frames_to_pdf,
 )
 from ethernity.render.designs import list_design_definitions
-from tests.rendering.external_design import A4, INK, QR, write_design
-from tests.rendering.test_template_grid import with_codes
+from tests.rendering.external_design import INK, QR, write_design
+from tests.support.template_samples import A4, A5, LETTER, with_codes
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-A5 = PaperSize("A5", "A5", 148, 210)
-LETTER = PaperSize("LETTER", "Letter", 215.9, 279.4)
 DESIGNS = tuple(list_design_definitions())
 TITLE = {"key": "title", "kind": "text", "box": [20, 20, 170, 8], "style": "body"}
 SHEETS = ("shard", "signing_key_shard")

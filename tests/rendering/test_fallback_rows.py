@@ -13,23 +13,17 @@ import pytest
 from scripts import render_visual_baselines as baselines
 
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
-from ethernity.page_sizes import PaperSize
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import engine, fallback_layout
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
 from tests.rendering.fallback_lines import GAP_MM, MONO, ROW_MM, lay_out, lines_of, plain, width_for
+from tests.support.template_samples import PRINTED_SIZES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-PAPERS = (
-    PaperSize("A4", "A4", 210, 297),
-    PaperSize("A5", "A5", 148, 210),
-    PaperSize("LETTER", "Letter", 215.9, 279.4),
-    PaperSize("CUSTOM", "Custom", 190, 285),
-    PaperSize("CUSTOM", "Custom", 250, 353),
-)
+PAPERS = PRINTED_SIZES
 KINDS = ("recovery", "shard", "signing_key_shard")
 # The most that a design keeps free at the end of a line.
 MOST_SAFETY_MM = 0.6

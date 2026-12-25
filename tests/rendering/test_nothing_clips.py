@@ -19,24 +19,17 @@ from scripts import render_visual_baselines as baselines
 from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
 from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_public_key
-from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import plan_qr_pages, render_frames_to_pdf
 from ethernity.render.checks import validate_fallback_text_in_pdf
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
+from tests.support.template_samples import A5, LARGE, NARROW, PRINTED_SIZES, with_codes
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-SIZES = (
-    PaperSize("A4", "A4", 210, 297),
-    PaperSize("A5", "A5", 148, 210),
-    PaperSize("LETTER", "Letter", 215.9, 279.4),
-    PaperSize("CUSTOM", "Custom", 190, 285),
-)
-# Paper that is larger than the drawing of every design: a row of fallback text is longer on it.
-LARGE = PaperSize("CUSTOM", "Custom", 250, 353)
+SIZES = PRINTED_SIZES[:4]
 KINDS = ("main", "recovery", "shard", "signing_key_shard", "kit", "kit_index")
 SHARDS = ("shard", "signing_key_shard")
 # The documents that print fallback text.
@@ -73,7 +66,7 @@ FREE_TEXT = {
 # Rows with a name or a status too long for its one line in the table of the larger papers:
 # they are refused there. The papers with the compact layout print every row.
 ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
-COMPACT = (SIZES[1], SIZES[3])
+COMPACT = (A5, NARROW)
 
 
 def _cases(kinds=KINDS, sizes=SIZES):
@@ -106,15 +99,6 @@ def _largest_inventory():
 def _sample(tmp_path, design, kind, size):
     case = baselines.VisualBaselineCase(design, kind, size.name, size)
     return baselines.build_sample_inputs(case, tmp_path / "document.pdf")
-
-
-def _with_codes(made, count):
-    """Return the inputs of a backup or a kit with this many QR codes."""
-    frames, payloads = made.frames, made.qr_payloads
-    codes = tuple(replace(frames[i % len(frames)], index=i, total=count) for i in range(count))
-    if payloads is not None:
-        payloads = tuple(payloads[i % len(payloads)] for i in range(count))
-    return replace(made, frames=codes, qr_payloads=payloads)
 
 
 def _long_values(tmp_path, design, kind, size):
@@ -272,7 +256,7 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
     page = plan_qr_pages(design, size, kind).first.capacity
     count = {"one": 1, "a-page": page, "a-page-and-one": page + 1, "120": 120}[codes]
 
-    layout = _layout(tmp_path, _with_codes(_sample(tmp_path, design, kind, size), count))
+    layout = _layout(tmp_path, with_codes(_sample(tmp_path, design, kind, size), count))
 
     codes_of = [
         [part["rect"] for part in sheet["components"] if part["component_type"] == "image"]

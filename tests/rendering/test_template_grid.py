@@ -13,14 +13,18 @@ from ethernity.render.backend_dispatch import plan_qr_pages, render_frames_to_pd
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
-from tests.rendering.external_design import A4, QR, load_elements, write_design
-from tests.support.template_samples import inputs_for
+from tests.rendering.external_design import QR, load_elements, write_design
+from tests.support.template_samples import (
+    A4,
+    A5,
+    NARROW,
+    PRINTED_SIZES,
+    inputs_for,
+    with_codes,
+)
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-A5 = PaperSize("A5", "A5", 148, 210)
-LETTER = PaperSize("LETTER", "Letter", 215.9, 279.4)
-NARROW = PaperSize("CUSTOM", "Custom", 190, 285)
 CARD = [
     {"key": "frame", "kind": "panel", "box": [0, 0, 50, 60], "stroke": "#000000"},
     {"key": "code", "kind": "image", "box": [5, 5, 40, 40]},
@@ -51,15 +55,6 @@ def body(*children, box=(15, 40, 180, 240), key="body"):
 
 def note(text=NOTE, **settings):
     return {"key": "note", "kind": "text", "text": text, "style": "body", "fit": "wrap", **settings}
-
-
-def with_codes(inputs, count):
-    """Return the inputs with this many frames, and so this many QR codes."""
-    frames, payloads = inputs.frames, inputs.qr_payloads
-    made = tuple(replace(frames[i % len(frames)], index=i, total=count) for i in range(count))
-    if payloads is not None:
-        payloads = tuple(payloads[i % len(payloads)] for i in range(count))
-    return replace(inputs, frames=made, qr_payloads=payloads)
 
 
 def planned(root, *elements, codes, size=A4):
@@ -166,7 +161,11 @@ def test_page_with_no_room_for_one_card_is_refused_by_design_document_and_paper(
 def test_page_whose_other_children_leave_the_grid_no_room_is_refused(tmp_path):
     crowded = body(note(height=200), grid())
 
-    with pytest.raises(ValueError, match=r"design 'external', document 'main', paper A4 .*"):
+    message = (
+        r"design 'external', document 'main', paper A4 \(210 x 297 mm\): page 1 has no room"
+        r" for a QR code: a room of 180\.0 x 40\.0 mm holds no item of 40\.0 x 48\.0 mm"
+    )
+    with pytest.raises(ValueError, match=message):
         planned(tmp_path, crowded, codes=1)
 
 
@@ -259,13 +258,39 @@ def test_stack_with_a_grid_and_children_is_refused_when_the_design_loads(tmp_pat
         load_elements(tmp_path, body(both))
 
 
-SIZES = (A4, A5, LETTER, NARROW)
 BUILT_IN = tuple(
-    pytest.param(design.name, kind, size, id=f"{size.name}-{kind}-{design.name}")
+    pytest.param(
+        design.name, kind, size, id=f"{size.width_mm:g}x{size.height_mm:g}-{kind}-{design.name}"
+    )
     for design in list_design_definitions().values()
     for kind in ("main", "kit")
-    for size in SIZES
+    for size in PRINTED_SIZES
 )
+# The QR codes on the first page and on each later page, on A4, A5, Letter, 190 x 285 and
+# 250 x 353 mm. They follow from the room a page leaves its grid, so they are written here.
+CODES_ON_A_PAGE = {
+    ("archive", "main"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
+    ("archive", "kit"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
+    ("forge", "main"): ("6/9", "4/4", "6/9", "4/4", "6/9"),
+    ("forge", "kit"): ("6/6", "4/4", "6/6", "4/4", "9/9"),
+    ("ledger", "main"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
+    ("ledger", "kit"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
+    ("maritime", "main"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
+    ("maritime", "kit"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
+    ("sentinel", "main"): ("4/9", "3/4", "4/9", "3/4", "4/9"),
+    ("sentinel", "kit"): ("9/9", "4/4", "9/9", "4/4", "9/9"),
+}
+
+
+@pytest.mark.parametrize("design,kind", tuple(CODES_ON_A_PAGE))
+def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
+    held = []
+    for size in PRINTED_SIZES:
+        pages = plan_qr_pages(design, size, kind)
+        held.append(f"{pages.first.capacity}/{pages.later.capacity}")
+
+    assert tuple(held) == CODES_ON_A_PAGE[design, kind]
+    assert {name for name, _ in CODES_ON_A_PAGE} == set(list_design_definitions())
 
 
 @pytest.mark.parametrize("design,kind,size", BUILT_IN)

@@ -1,5 +1,6 @@
 """Inputs shared by the template document, shard, and recovery matrices."""
 
+from dataclasses import replace
 from pathlib import Path
 
 from ethernity.encoding.framing import VERSION, Frame, FrameType
@@ -17,6 +18,13 @@ SIZES = (
     PaperSize("CUSTOM", "Custom", 260, 360),
     PaperSize("A5", "A5", 148, 210),
 )
+A4, LETTER, A5 = SIZES[0], SIZES[1], SIZES[4]
+# Paper that every design prints with its compact layout, though it is larger than A5.
+NARROW = PaperSize("CUSTOM", "Custom", 190, 285)
+# Paper that is larger than the drawing of every design: a row of fallback text is longer on it.
+LARGE = PaperSize("CUSTOM", "Custom", 250, 353)
+# The papers of the program, and one that is narrower and one that is larger than A4.
+PRINTED_SIZES = (A4, A5, LETTER, NARROW, LARGE)
 
 
 def inputs_for(
@@ -60,3 +68,12 @@ def inputs_for(
         if kind == "recovery" or shard
         else (),
     )
+
+
+def with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
+    """Return the inputs of a backup or a kit with this many frames, and so this many QR codes."""
+    frames, payloads = inputs.frames, inputs.qr_payloads
+    made = tuple(replace(frames[i % len(frames)], index=i, total=count) for i in range(count))
+    if payloads is not None:
+        payloads = tuple(payloads[i % len(payloads)] for i in range(count))
+    return replace(inputs, frames=made, qr_payloads=payloads)
