@@ -427,7 +427,7 @@
         {"key": "session-panel", "kind": "panel", "box": [10.5, 57.8, 59.4, 216], "stroke": "#e8dfce", "fill": "#faf8f4", "line_width": 0.22},
         {"key": "session-heading-panel", "kind": "panel", "box": [10.5, 57.8, 59.4, 19], "stroke": "#e8dfce", "fill": "#ffffff", "line_width": 0.18},
         {"key": "session-heading", "kind": "text", "box": [14, 62, 50, 4.8], "text": "{copy_session_log_label_upper}", "style": "session-heading", "fit": "shrink", "min_size": 7.5},
-        {"key": "session-note", "kind": "text", "box": [14, 67, 50, 8], "text": "Check that this ID matches your main document.", "style": "session-note", "fit": "wrap"},
+        {"key": "session-note", "kind": "text", "box": [14, 67, 50, 8], "text": "{copy_document_id_check}", "style": "session-note", "fit": "wrap"},
         {"key": "session-label", "kind": "text", "box": [14, 81, 30, 4.5], "text": "THIS DOCUMENT", "style": "session-label"},
         {"key": "session-table", "kind": "panel", "box": [14, 85, 55.5, 28], "stroke": "#e8dfce", "fill": "#ffffff"},
         {"key": "session-row-label-0", "kind": "text", "box": [16, 89, 23, 4.2], "text": "{short_id_label}", "style": "session-field-label", "fit": "shrink"},

@@ -15,7 +15,9 @@
 
 import unittest
 
+from ethernity.crypto.sharding import KEY_TYPE_PASSPHRASE, KEY_TYPE_SIGNING_SEED, ShardPayload
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
+from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import RecoveryMeta, build_recovery_meta
 from ethernity.render.types import ShardPosition
 
@@ -26,7 +28,8 @@ class TestCopyCatalog(unittest.TestCase):
             "main": (
                 "Scan every QR code, in any order.",
                 "Check that no segment number is missing.",
-                "If a code will not scan, start again and type the whole recovery document.",
+                "If a code will not scan, start again and type every line of the recovery "
+                "document.",
                 "Then enter the passphrase. The recovery document says how to get it.",
             ),
             "recovery": (
@@ -152,7 +155,11 @@ class TestCopyCatalog(unittest.TestCase):
             ({}, printed, "it holds the passphrase, so it can restore the backup by itself"),
             ({}, split, "you also need the passphrase, or 2 of 3 shards"),
             ({}, neither, "you also need the passphrase or enough shards"),
-            (extension, neither, "you also need the original backup and its passphrase"),
+            (
+                extension,
+                neither,
+                "you also need the passphrase. The original backup says how to get it.",
+            ),
         ):
             with self.subTest(expected=expected):
                 instructions = build_instruction_copy(
@@ -167,21 +174,20 @@ class TestCopyCatalog(unittest.TestCase):
         self.assertNotIn("printed", str(split_copy["warning_body"]))
 
     def test_recovery_checklist_names_everything_the_holder_needs(self) -> None:
-        def update(mode: str) -> dict[str, object]:
-            return {"origin": {"kind": "extension", "extension_index": 2, "update_mode": mode}}
-
         for context, meta, expected in (
             ({}, _recovery_meta(threshold=2, shares=3), "[ ] The passphrase, or 2 of 3 shards."),
             ({}, _recovery_meta(), "[ ] The passphrase or enough shards."),
             (
-                update("cumulative"),
+                _update("cumulative"),
                 None,
-                "[ ] The original backup and its passphrase.",
+                "[ ] The original backup and the passphrase. "
+                "The original backup says how to get it.",
             ),
             (
-                update("incremental"),
+                _update("incremental"),
                 None,
-                "[ ] The original backup, its passphrase, and every earlier update.",
+                "[ ] The original backup, every earlier update, and the passphrase. "
+                "The original backup says how to get it.",
             ),
         ):
             with self.subTest(expected=expected):
@@ -219,15 +225,31 @@ class TestCopyCatalog(unittest.TestCase):
             doc_type="recovery", context={}, recovery_meta=_recovery_meta(threshold=2, shares=3)
         )
         self.assertEqual(split["header_guidance"], "Keep apart from main document and shards")
-        for shards in (("SHARD-01",), ("SHARD-01", "SIGNING-SHARD-01"), ("RB-SHARD-01",)):
-            with self.subTest(shards=shards):
-                index = build_copy_bundle(doc_type="kit_index", context=_inventory(*shards))
+        for prefix, signing_keys in (("", 0), ("", 2), ("RB-", 1)):
+            with self.subTest(prefix=prefix, signing_keys=signing_keys):
+                index = build_copy_bundle(
+                    doc_type="kit_index",
+                    context=_inventory(passphrases=2, signing_keys=signing_keys, prefix=prefix),
+                )
                 self.assertEqual(
                     index["footer_guidance"], "Keep apart from recovery document and shards"
                 )
                 self.assertIn(
                     "Keep the list apart from the shards and the recovery document.",
                     str(index["warning_body"]),
+                )
+
+    def test_id_check_names_the_document_with_the_same_id(self) -> None:
+        for context, document in (
+            ({}, "main"),
+            ({"origin": {"kind": "rebuilt_backup"}}, "main"),
+            (_update("cumulative"), "update"),
+        ):
+            with self.subTest(context=context):
+                copy = build_copy_bundle(doc_type="recovery", context=context)
+                self.assertEqual(
+                    copy["document_id_check"],
+                    f"Check that this ID matches your {document} document.",
                 )
 
     def test_replacement_shards_warn_against_destroying_older_ones(self) -> None:
@@ -364,9 +386,6 @@ class TestCopyCatalog(unittest.TestCase):
         self.assertIn("rebuilt backup", copy["warning_body"].lower())
 
     def test_strip_notice_names_what_the_holder_needs(self) -> None:
-        def update(mode: str) -> dict[str, object]:
-            return {"origin": {"kind": "extension", "extension_index": 2, "update_mode": mode}}
-
         alone, one_of_three = (
             ShardPosition(index=1, total=3, threshold=threshold) for threshold in (1, 2)
         )
@@ -380,18 +399,25 @@ class TestCopyCatalog(unittest.TestCase):
             ),
             (
                 "main",
-                update("cumulative"),
+                _update("cumulative"),
                 None,
                 None,
-                "To restore, you also need the original backup and its passphrase",
+                "To restore, you also need the original backup and the passphrase",
             ),
             (
                 "main",
-                update("incremental"),
+                _update("incremental", index=1),
                 None,
                 None,
-                "To restore, you also need the original backup, its passphrase, "
-                "and any earlier updates",
+                "To restore, you also need the original backup and the passphrase",
+            ),
+            (
+                "main",
+                _update("incremental"),
+                None,
+                None,
+                "To restore, you also need the original backup, every earlier update, "
+                "and the passphrase",
             ),
             (
                 "recovery",
@@ -436,9 +462,40 @@ class TestCopyCatalog(unittest.TestCase):
             build_instruction_copy(doc_type="unknown", context={})
 
 
-def _inventory(*shards: str) -> dict[str, object]:
-    names = ("QR-DOC-01", "RECOVERY-DOC-01", *shards)
-    return {"inventory_rows": [{"component_id": name} for name in names]}
+def _update(mode: str, *, index: int = 2) -> dict[str, object]:
+    return {"origin": {"kind": "extension", "extension_index": index, "update_mode": mode}}
+
+
+def _shards(key_type: str, count: int) -> list[ShardPayload]:
+    return [
+        ShardPayload(
+            share_index=index,
+            threshold=1,
+            share_count=count,
+            key_type=key_type,
+            share=b"s" * 16,
+            secret_len=16,
+            doc_hash=b"d" * 32,
+            sign_pub=b"p" * 32,
+            signature=b"g" * 64,
+        )
+        for index in range(1, count + 1)
+    ]
+
+
+def _inventory(
+    *, passphrases: int = 0, signing_keys: int = 0, prefix: str = ""
+) -> dict[str, object]:
+    """List the printed documents as the backup run does."""
+
+    return {
+        "inventory_rows": build_recovery_kit_index_inventory_rows(
+            shard_payloads=_shards(KEY_TYPE_PASSPHRASE, passphrases),
+            signing_key_shard_payloads=_shards(KEY_TYPE_SIGNING_SEED, signing_keys),
+            recovery_document_has_passphrase=not passphrases,
+            component_id_prefix=prefix,
+        )
+    }
 
 
 def _recovery_meta(

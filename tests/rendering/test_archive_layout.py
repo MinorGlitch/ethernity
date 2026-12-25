@@ -67,7 +67,7 @@ def test_archive_partial_pages_keep_full_grid_positions(
         assert_instructions_above_divider(result.layout_report.pages[0])
         pages = [(p.extract_text() or "") for p in PdfReader(inputs.output_path).pages]
         assert "Scan every QR code" in pages[0]
-        assert "type the whole recovery document" in pages[0]
+        assert "type every line of the recovery document" in pages[0]
         assert all("Scan every QR code" not in text for text in pages[1:])
 
 
@@ -224,7 +224,7 @@ def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mo
     )
     assert expected in text
     assert "Scan every QR code" in text
-    assert "original backup and its passphrase" in text
+    assert "you also need the passphrase. The original backup says how to get it." in text
 
 
 @pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))

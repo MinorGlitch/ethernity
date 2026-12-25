@@ -36,9 +36,10 @@ __all__ = ["InstructionCopy", "build_copy_bundle", "build_instruction_copy"]
 
 _SCAN_ALL = "Scan every QR code, in any order. Check that no segment number is missing."
 # Typed text holds the whole backup, so it replaces the scanned codes and cannot complete them.
-_TYPE_INSTEAD = "If a code will not scan, start again and type the whole recovery document."
+_TYPE_INSTEAD = "If a code will not scan, start again and type every line of the recovery document."
 # A main document and an update are printed without knowing whether shards exist.
 _PASSPHRASE_SOURCE = "The recovery document says how to get it."
+_UPDATE_PASSPHRASE_SOURCE = "The original backup says how to get it."
 _SIGNING_KEY_PURPOSE = "The signing key signs new shards and updates. It cannot open your files."
 
 
@@ -118,7 +119,7 @@ def build_instruction_copy(
                 _extension_dependencies(context),
                 _SCAN_ALL,
                 _TYPE_INSTEAD,
-                "Then enter the passphrase of the original backup.",
+                f"Then enter the passphrase. {_UPDATE_PASSPHRASE_SOURCE}",
             )
     elif normalized_doc_type == DOC_TYPE_RECOVERY:
         extension = _origin_kind(context) == "extension"
@@ -217,6 +218,15 @@ def _extension_dependencies(context: Mapping[str, object], *, compact: bool = Fa
     return "Keep the original backup and every update through this one."
 
 
+def _extension_needs(context: Mapping[str, object]) -> str:
+    """Name everything a restore needs besides this update."""
+
+    cumulative = _origin_mapping(context).get("update_mode") == "cumulative"
+    if cumulative or _origin_extension_index(context) == 1:
+        return "the original backup and the passphrase"
+    return "the original backup, every earlier update, and the passphrase"
+
+
 def _recovery_access(meta: RecoveryMeta | None, *, extension: bool) -> str:
     """Say what a holder of the recovery document needs besides it."""
 
@@ -225,7 +235,7 @@ def _recovery_access(meta: RecoveryMeta | None, *, extension: bool) -> str:
             return "Keep it safe: the passphrase is printed in it."
         return "Keep it safe: it holds the passphrase, so it can restore the backup by itself."
     if extension:
-        return "To restore, you also need the original backup and its passphrase."
+        return f"To restore, you also need the passphrase. {_UPDATE_PASSPHRASE_SOURCE}"
     return f"To restore, you also need {_passphrase_or_shards(meta)}. Keep them elsewhere."
 
 
@@ -243,9 +253,7 @@ def _recovery_access_check(context: Mapping[str, object], meta: RecoveryMeta | N
         return "[ ] All pages of this document. The passphrase is in it."
     if _origin_kind(context) != "extension":
         return f"[ ] {_passphrase_or_shards(meta).capitalize()}."
-    if _origin_mapping(context).get("update_mode") == "cumulative":
-        return "[ ] The original backup and its passphrase."
-    return "[ ] The original backup, its passphrase, and every earlier update."
+    return f"[ ] {_extension_needs(context).capitalize()}. {_UPDATE_PASSPHRASE_SOURCE}"
 
 
 def _backup_strip_notice(context: Mapping[str, object], meta: RecoveryMeta | None = None) -> str:
@@ -253,9 +261,7 @@ def _backup_strip_notice(context: Mapping[str, object], meta: RecoveryMeta | Non
 
     if _origin_kind(context) != "extension":
         return f"To restore, you also need {_passphrase_or_shards(meta)}"
-    if _origin_mapping(context).get("update_mode") == "cumulative":
-        return "To restore, you also need the original backup and its passphrase"
-    return "To restore, you also need the original backup, its passphrase, and any earlier updates"
+    return f"To restore, you also need {_extension_needs(context)}"
 
 
 def _guidance(text: str) -> dict[str, object]:
@@ -275,8 +281,8 @@ def _main_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
         "directives_label": "How to restore",
         "security_notice_label": "About this sheet",
         "security_notice_body": (
-            "It holds your encrypted files. Nobody can read them without the passphrase. "
-            f"{_PASSPHRASE_SOURCE}"
+            "It holds your encrypted files. Nobody can read them with this sheet alone. "
+            "The recovery document says what else you need."
         ),
         "continuation_hint": "More QR codes of this document. Scan them all, in any order.",
         "segment_prefix": "Segment",
@@ -309,6 +315,8 @@ def _recovery_document_copy(
     *, context: Mapping[str, object], meta: RecoveryMeta | None
 ) -> dict[str, object]:
     extension = _origin_kind(context) == "extension"
+    # The document with the same ID, whose QR codes hold the same files.
+    scanned = "update" if extension else "main"
     passphrase_printed = meta is not None and bool(meta.passphrase_lines)
     copy: dict[str, object] = {
         "title": "Recovery Document",
@@ -324,6 +332,7 @@ def _recovery_document_copy(
             else _recovery_access(meta, extension=extension)
         ),
         "session_log_label": "Before you type",
+        "document_id_check": f"Check that this ID matches your {scanned} document.",
         "workspace_check_label": "Have these ready",
         "completion_check_label": "After you restore",
         "transcription_sequence_label": "Text to type",
