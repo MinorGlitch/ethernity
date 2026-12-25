@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -43,6 +44,52 @@ class TestDirectPdfSurface(unittest.TestCase):
             surface.draw_text(10, 20, "AB", TextStyle("Helvetica", 10, char_spacing_pt=1.0))
             surface.output(path)
             self.assertIn(b"1.00 Tc", PdfReader(path).pages[0].get_contents().get_data())
+
+    def test_text_is_tagged_in_paint_order(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tagged.pdf"
+            surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
+            style = TextStyle("Helvetica", 10)
+            for count in (3, 2):
+                surface.add_page()
+                for index in range(count):
+                    surface.draw_text(10 + 20 * index, 20, f"text {index}", style)
+            surface.output(path)
+
+            reader = PdfReader(path)
+            root = reader.root_object
+            self.assertTrue(root["/MarkInfo"]["/Marked"])
+            elements = [kid.get_object() for kid in root["/StructTreeRoot"]["/K"][0]["/K"]]
+            pages = [reader.get_page_number(element["/Pg"]) for element in elements]
+            self.assertEqual(pages, [0, 1])
+            self.assertEqual([list(element["/K"]) for element in elements], [[0, 1, 2], [0, 1]])
+            parents = root["/StructTreeRoot"]["/ParentTree"]["/Nums"]
+            self.assertEqual([len(parents[index]) for index in (1, 3)], [3, 2])
+            for page, count in zip(reader.pages, (3, 2), strict=True):
+                content = page.get_contents().get_data()
+                self.assertEqual(content.count(b"BDC"), count)
+                self.assertEqual(content.count(b"EMC"), count)
+
+    def test_turned_text_is_tagged_in_paint_order_with_upright_text(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "turned.pdf"
+            surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
+            style = TextStyle("Helvetica", 10)
+            surface.add_page()
+            surface.draw_text(10, 20, "upright", style)
+            surface.draw_turned_text(40, 20, "turned", style, 90)
+            surface.draw_text(10, 40, "last", style)
+            surface.output(path)
+
+            reader = PdfReader(path)
+            (element,) = reader.root_object["/StructTreeRoot"]["/K"][0]["/K"]
+            self.assertEqual(list(element.get_object()["/K"]), [0, 1, 2])
+            content = reader.pages[0].get_contents().get_data().decode("latin-1")
+            tagged = re.findall(r"/P <</MCID (\d)>> BDC(.*?)EMC", content, flags=re.S)
+            self.assertEqual([number for number, _ in tagged], ["0", "1", "2"])
+            self.assertEqual(["Tm" in drawn for _, drawn in tagged], [False, True, False])
+            shown = [len(re.findall(r"\) Tj|\] TJ|> Tj", drawn)) for _, drawn in tagged]
+            self.assertEqual(shown, [1, 1, 1])
 
 
 if __name__ == "__main__":
