@@ -1,0 +1,179 @@
+/* Settings, help and diagnostics */
+
+Settings {
+    .-none {
+        display: none;
+    }
+    .panels {
+        height: 1fr;
+        margin: 0 1 1 1;
+    }
+    .slab {
+        width: 1fr;
+        padding: 1 0;
+    }
+    .slab-head {
+        padding: 0 2 0 1;
+    }
+    .problem {
+        height: auto;
+        margin: 0 0 1 0;
+        padding: 0 2;
+        color: $warning;
+    }
+    SettingsList {
+        height: 1fr;
+        padding: 0 1 0 0;
+    }
+
+    .prints {
+        width: 41;
+        margin: 0 0 0 1;
+    }
+    &.-wide .prints {
+        width: 56;
+    }
+    PageView {
+        margin: 0 0 1 0;
+    }
+    DocumentList {
+        margin: 0 1 0 0;
+    }
+}
+
+/* The hint of a setting stands below it, while it is lit. */
+SettingsList > ValueRow {
+    height: 2;
+    margin: 0;
+
+    /* A changed value has its dot before the name. */
+    .dot {
+        dock: left;
+        margin: 0 0 0 2;
+    }
+    .name {
+        width: 23;
+    }
+    &.-changed .value {
+        color: $foreground;
+    }
+
+    .value,
+    &.-number .value {
+        min-width: 20;
+    }
+    /* Without arrows the value gets their room. */
+    &.-pick {
+        .less,
+        .more {
+            display: none;
+        }
+        .value {
+            min-width: 26;
+        }
+    }
+    .hint {
+        position: absolute;
+        offset: 27 1;
+        width: auto;
+        padding: 0;
+        color: $accent;
+        visibility: hidden;
+    }
+}
+SettingsList > .heading {
+    padding: 0 0 0 2;
+}
+SettingsList:focus > ValueRow.-highlight .hint {
+    visibility: visible;
+}
+
+NumberDialog {
+    .box {
+        padding: 1 2;
+    }
+    .ask,
+    .reason {
+        width: 100%;
+        margin: 0 1 1 1;
+    }
+    .reason {
+        color: $muted;
+    }
+    Input {
+        height: 3;
+        padding: 1 2;
+    }
+    RefusalLine {
+        width: 100%;
+        height: 1;
+        margin: 1 1 0 1;
+        color: $warning;
+    }
+    Footer {
+        margin: 1 1 0 1;
+    }
+}
+
+Help .page,
+Diagnostics .page {
+    height: 1fr;
+    margin: 1;
+    padding: 1 3;
+    background: $surface;
+}
+
+Help Markdown {
+    padding: 0;
+
+    MarkdownBlock > .strong,
+    MarkdownTableCellContents > .strong {
+        color: $foreground;
+    }
+
+    MarkdownH2,
+    MarkdownH3 {
+        margin: 0;
+        background: transparent;
+        color: $accent;
+        text-style: bold;
+    }
+    MarkdownH3 {
+        margin: 1 0 0 1;
+        color: $foreground;
+    }
+    MarkdownParagraph {
+        margin: 1 0 0 1;
+        color: $muted;
+    }
+    MarkdownTable {
+        margin: 0 0 1 0;
+        background: transparent;
+    }
+    MarkdownTableContent {
+        grid-columns: 24 1fr;
+        grid-gutter: 0;
+        keyline: none;
+        color: $muted;
+
+        .header {
+            display: none;
+        }
+    }
+}
+
+Diagnostics .page {
+
+    .heading {
+        margin: 0 0 1 0;
+        color: $accent;
+        text-style: bold;
+    }
+    .block {
+        width: 100%;
+        margin: 0 0 2 0;
+    }
+    .note {
+        color: $muted;
+    }
+}
