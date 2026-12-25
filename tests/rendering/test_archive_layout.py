@@ -141,7 +141,7 @@ def test_archive_kit_keeps_instructions_on_the_final_page(tmp_path, paper):
         assert "2. OPEN AND RECOVER" in guide
     else:
         assert "TROUBLESHOOTING" in guide
-        assert "SCAN + ASSEMBLE" in guide
+        assert "SCAN AND SAVE" in guide
         assert "OPEN THE KIT" in guide
 
 

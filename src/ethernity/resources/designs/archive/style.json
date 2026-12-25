@@ -104,7 +104,7 @@
                 ]}},
                 {"key": "meta-column", "kind": "stack", "box": [54, 0, 63, 0], "height": "content", "stack": {"scale": "none", "gap": 1.2, "children": [
                   {"key": "meta-box-2", "kind": "stack", "visible": "quorum", "min_height": 10, "stack": {"padding": [0, 0, 0.2, 0], "children": [
-                    {"key": "meta-label-2", "kind": "text", "text": "{quorum_label_upper}", "style": "recovery-label", "fit": "shrink", "height": 2.6, "margin": [0, 0, 0.1, 0]},
+                    {"key": "meta-label-2", "kind": "text", "text": "SHARDS NEEDED", "style": "recovery-label", "fit": "shrink", "height": 2.6, "margin": [0, 0, 0.1, 0]},
                     {"key": "meta-value-2", "kind": "text", "text": "{quorum}", "style": "metadata-value", "fit": "wrap", "line_height": 1.08, "metadata": "recovery_quorum"}
                   ]}},
                   {"key": "meta-box-4", "kind": "stack", "visible": "passphrase", "min_height": 10, "stack": {"padding": [0, 0, 0.2, 0], "children": [
@@ -114,7 +114,7 @@
                   ]}}
                 ]}},
                 {"key": "meta-box-3", "kind": "stack", "box": [119, 0, 63, 0], "height": "content", "visible": "signing_public_key", "min_height": 10, "stack": {"scale": "none", "padding": [0, 0, 0.2, 0], "children": [
-                  {"key": "meta-label-3", "kind": "text", "text": "SIGNING KEY", "style": "recovery-label", "fit": "shrink", "height": 2.6, "margin": [0, 0, 0.1, 0]},
+                  {"key": "meta-label-3", "kind": "text", "text": "SIGNING PUBLIC KEY", "style": "recovery-label", "fit": "shrink", "height": 2.6, "margin": [0, 0, 0.1, 0]},
                   {"key": "meta-value-3", "kind": "text", "text": "{signing_public_key}", "style": "metadata-value", "fit": "wrap", "line_height": 1.08, "metadata": "recovery_signing_public_key"}
                 ]}}
               ]}},
@@ -239,10 +239,10 @@
       ],
       "passphrase-continuation": [
         {"key": "page-border", "kind": "group", "box": [0, 0, 0, 0], "ref": "paper"},
-        {"key": "passphrase-continuation-title", "kind": "text", "box": [14, 16, 112, 7], "text": "RECOVERY PASSPHRASE", "style": "recovery-title", "fit": "shrink", "min_size": 12},
+        {"key": "passphrase-continuation-title", "kind": "text", "box": [14, 16, 112, 7], "text": "PASSPHRASE", "style": "recovery-title", "fit": "shrink", "min_size": 12},
         {"key": "passphrase-continuation-title-rule", "kind": "rule", "box": [14, 26, 90, 0.25], "fill": "#d1d5db"},
         {"key": "passphrase-continuation-doc-id", "kind": "text", "box": [124, 17, 72, 4], "text": "{document_id_label_upper}: {doc_id}", "style": "sheet-id", "align": "right", "fit": "shrink"},
-        {"key": "passphrase-continuation-part", "kind": "text", "box": [14, 36, 182, 4.5], "text": "METADATA CONTINUATION {continuation_index} / {continuation_count}", "style": "passphrase-part"},
+        {"key": "passphrase-continuation-part", "kind": "text", "box": [14, 36, 182, 4.5], "text": "CONTINUATION {continuation_index} / {continuation_count}", "style": "passphrase-part"},
         {"key": "passphrase-continuation-instructions", "kind": "text", "box": [14, 43, 182, 16], "text": "{continuation_instructions}", "style": "passphrase-instructions", "fit": "wrap"},
         {"key": "passphrase-continuation-panel", "kind": "panel", "box": [57, 67, 96, 210.3], "stroke": "#d1d5db", "fill": "#f9fafb", "line_width": 0.25},
         {"key": "passphrase-continuation-value", "kind": "text", "box": [60, 69, 90, 206.3], "text": "{continuation_text}", "style": "metadata-value", "line_height": 1.08, "metadata": "recovery_passphrase"},
@@ -322,7 +322,7 @@
         {"key": "instruction-rule", "kind": "rule", "box": [21, 41.8, 168, 0.35], "fill": "#cbd5e1"},
         {"key": "instruction-badge-1", "kind": "panel", "box": [21, 47.5, 46.25, 8.6], "stroke": "#111418", "line_width": 0.25},
         {"key": "instruction-badge-icon-1", "kind": "text", "box": [23.4, 48.9, 6, 6], "text": "\ue9f4", "style": "kit-original-kit-icon", "line_height": 1},
-        {"key": "instruction-badge-text-1", "kind": "text", "box": [31.8, 50.1, 33.25, 3.4], "text": "SCAN + ASSEMBLE", "style": "kit-original-kit-section-label", "fit": "shrink", "min_size": 6.2},
+        {"key": "instruction-badge-text-1", "kind": "text", "box": [31.8, 50.1, 33.25, 3.4], "text": "SCAN AND SAVE", "style": "kit-original-kit-section-label", "fit": "shrink", "min_size": 6.2},
         {"key": "instruction-bullet-1-0", "kind": "text", "box": [21, 61.5, 6, 6], "text": "\ue39e", "style": "kit-original-kit-icon", "line_height": 1},
         {"key": "instruction-line-1-0", "kind": "text", "box": [29.5, 61.3, 73, 12], "text": "{copy_guide_scan_steps_0}", "style": "kit-original-kit-step-body", "fit": "wrap", "line_height": 1.16},
         {"key": "instruction-bullet-1-1", "kind": "text", "box": [21, 71.9961111111, 6, 6], "text": "\ue39e", "style": "kit-original-kit-icon", "line_height": 1},
@@ -377,7 +377,7 @@
         {"key": "checklist-box-5", "kind": "text", "box": [111.3, 222.7232055556, 6, 6], "text": "\ue835", "style": "kit-original-checkbox", "line_height": 1},
         {"key": "checklist-line-5", "kind": "text", "box": [119.5, 222.7232055556, 65.5, 13], "text": "{copy_guide_checklist_5}", "style": "kit-original-checklist-body", "fit": "shrink", "line_height": 1.08, "scale_height": true},
         {"key": "instruction-footer-rule", "kind": "rule", "box": [21, 267, 168, 0.25], "fill": "#cbd5e1"},
-        {"key": "instruction-footer-kind", "kind": "text", "box": [21, 272, 63, 4], "text": "RECOVERY KIT: OFFLINE HTML BUNDLE", "style": "kit-original-kit-footer-kind", "fit": "shrink"},
+        {"key": "instruction-footer-kind", "kind": "text", "box": [21, 272, 63, 4], "text": "RECOVERY KIT INSTRUCTIONS", "style": "kit-original-kit-footer-kind", "fit": "shrink"},
         {"key": "instruction-footer-page", "kind": "text", "box": [88, 272, 34, 4], "text": "PAGE {page_number} / {page_count}", "style": "kit-original-kit-footer-page", "align": "center", "fit": "shrink"}
       ]
     }
@@ -569,7 +569,7 @@
                   {"key": "meta-value-0", "kind": "text", "text": "{passphrase}", "style": "compact-phrase", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_passphrase"}
                 ]}},
                 {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "stroke": "#d1d5db", "fill": "#f9fafb", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
-                  {"key": "meta-label-1", "kind": "text", "text": "{quorum_label_upper}", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
+                  {"key": "meta-label-1", "kind": "text", "text": "SHARDS NEEDED", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
                   {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "compact-body", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_quorum"}
                 ]}},
                 {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "stroke": "#d1d5db", "fill": "#f9fafb", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [

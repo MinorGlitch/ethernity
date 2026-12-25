@@ -1,4 +1,6 @@
 import json
+import re
+from importlib.resources import files
 
 import pytest
 
@@ -27,6 +29,44 @@ def _template():
             }
         },
     }
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "_shared/compact.json",
+        "_shared/kit-guide.json",
+        "_shared/kit-guide-wide.json",
+        *(f"{name}/style.json" for name in ("archive", "forge", "ledger", "maritime", "sentinel")),
+    ),
+)
+def test_designs_print_no_invented_protocols_or_jargon(name):
+    """A text must tell the holder something about the sheet, so these must not come back."""
+    texts = re.findall(
+        r'"text": "([^"]*)"',
+        files("ethernity.resources.designs").joinpath(name).read_text(encoding="utf-8"),
+    )
+    assert texts
+    printed = " ".join(texts).lower()
+    for phrase in (
+        "//",
+        "protocol",
+        "session id",
+        "verification complete",
+        "custodian",
+        "validator",
+        "component id",
+        "schema",
+        "encoding",
+        "chunks",
+        "manual fallback",
+        "document inventory",
+        "extended metadata",
+        "html bundle",
+        "insert",
+        "checksum",
+    ):
+        assert phrase not in printed
 
 
 def test_builtin_styles_expose_template_settings_and_live_capabilities():

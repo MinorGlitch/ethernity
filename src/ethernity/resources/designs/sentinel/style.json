@@ -359,7 +359,7 @@
         {"key": "instruction-title-rule", "kind": "rule", "box": [22, 42.2, 166, 0.45], "fill": "#d1c7b7"},
         {"key": "instruction-badge-1", "kind": "panel", "box": [22, 48, 43.3, 7.9], "stroke": "#1c170d", "line_width": 0.25},
         {"key": "instruction-badge-icon-1", "kind": "text", "box": [24.3, 49.3, 5, 5.5], "text": "\ue9f4", "style": "kit-section-icon", "line_height": 1},
-        {"key": "instruction-section-title-1", "kind": "text", "box": [32.5, 50.2, 30.9, 3.8], "text": "SCAN + ASSEMBLE", "style": "kit-section-label", "fit": "shrink", "min_size": 6.3},
+        {"key": "instruction-section-title-1", "kind": "text", "box": [32.5, 50.2, 30.9, 3.8], "text": "SCAN AND SAVE", "style": "kit-section-label", "fit": "shrink", "min_size": 6.3},
         {"key": "instruction-bullet-icon-1-0", "kind": "text", "box": [22, 61, 6, 6], "text": "\ue39e", "style": "kit-bullet-icon", "line_height": 1},
         {"key": "instruction-line-1-0", "kind": "text", "box": [30, 60.7, 72, 12.8], "text": "{copy_guide_scan_steps_0}", "style": "kit-step-body", "fit": "wrap", "line_height": 1.16},
         {"key": "instruction-bullet-icon-1-1", "kind": "text", "box": [22, 70.2836116667, 6, 6], "text": "\ue39e", "style": "kit-bullet-icon", "line_height": 1},

@@ -34,12 +34,12 @@
       {"key": "qr-image", "kind": "image", "box": [5, 10, 50, 50]}
     ],
     "compact-recovery-heading": [
-      {"key": "fallback-label", "kind": "text", "box": [0, 1, 128, 5], "text": "MANUAL FALLBACK", "style": "compact-heading", "fit": "wrap", "scale_height": true},
-      {"key": "fallback-guidance", "kind": "text", "box": [0, 7, 128, 4], "text": "Copy every group exactly, in numbered order.", "style": "compact-small", "fit": "wrap", "scale_height": true}
+      {"key": "fallback-label", "kind": "text", "box": [0, 1, 128, 5], "text": "{copy_transcription_sequence_label_upper}", "style": "compact-heading", "fit": "wrap", "scale_height": true},
+      {"key": "fallback-guidance", "kind": "text", "box": [0, 7, 128, 4], "text": "{copy_transcription_guidance}", "style": "compact-small", "fit": "wrap", "scale_height": true}
     ],
     "compact-phrase-continuation": [
       {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-recovery-shell"},
-      {"key": "label", "kind": "text", "box": [10, 44, 128, 5], "text": "RECOVERY PHRASE / CONTINUED", "style": "compact-heading", "fit": "wrap", "scale_height": true},
+      {"key": "label", "kind": "text", "box": [10, 44, 128, 5], "text": "PASSPHRASE, CONTINUED", "style": "compact-heading", "fit": "wrap", "scale_height": true},
       {"key": "instructions", "kind": "text", "box": [10, 51, 128, 20], "text": "{continuation_instructions}", "style": "compact-small", "fit": "wrap", "scale_height": true},
       {"key": "phrase", "kind": "text", "box": [10, 76, 128, 117], "text": "{continuation_text}", "style": "compact-phrase", "fit": "wrap", "scale_height": true, "metadata": "recovery_passphrase", "line_height": 1.12}
     ],
@@ -50,7 +50,7 @@
       {"key": "created", "kind": "text", "box": [10, 41, 75, 4], "text": "{created_date}", "style": "compact-mono", "scale_height": true}
     ],
     "compact-sheet-fallback-decoration": [
-      {"key": "heading", "kind": "text", "box": [0, 0, 128, 4], "text": "MANUAL FALLBACK", "style": "compact-label", "fit": "wrap", "scale_height": true}
+      {"key": "heading", "kind": "text", "box": [0, 0, 128, 4], "text": "{copy_manual_transcription_label_upper}", "style": "compact-label", "fit": "wrap", "scale_height": true}
     ],
     "compact-page": [
       {"key": "paper", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-paper"},
@@ -109,7 +109,7 @@
                 {"key": "meta-value-0", "kind": "text", "text": "{passphrase}", "style": "compact-phrase", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_passphrase"}
               ]}},
               {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "min_height": 4, "stack": {"padding": [0, 0, 1, 0], "children": [
-                {"key": "meta-label-1", "kind": "text", "text": "{quorum_label}", "style": "compact-label", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1.5, 0]},
+                {"key": "meta-label-1", "kind": "text", "text": "SHARDS NEEDED", "style": "compact-label", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1.5, 0]},
                 {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "compact-body", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_quorum"}
               ]}},
               {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "min_height": 4, "stack": {"padding": [0, 0, 1, 0], "children": [
@@ -218,15 +218,16 @@
       "first": {
         "elements": [
           {"key": "shell", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-shell"},
-          {"key": "count", "kind": "text", "box": [10, 44, 128, 6], "text": "{kit_qr_page_count} QR pages / {kit_qr_chunk_count} segments", "style": "compact-body", "fit": "wrap", "scale_height": true},
-          {"key": "heading", "kind": "text", "box": [10, 56, 128, 5], "text": "DOCUMENT INVENTORY", "style": "compact-heading", "fit": "wrap", "scale_height": true},
+          {"key": "count", "kind": "text", "box": [10, 44, 128, 6], "text": "{kit_qr_page_count} QR pages / {kit_qr_chunk_count} QR codes", "style": "compact-body", "fit": "wrap", "scale_height": true},
+          {"key": "heading", "kind": "text", "box": [10, 56, 66, 5], "text": "{copy_hardware_inventory_label_upper}", "style": "compact-heading", "fit": "wrap", "scale_height": true},
+          {"key": "keeper-heading", "kind": "text", "box": [78, 57, 57, 4], "text": "WHO KEEPS IT, AND WHERE", "style": "compact-label", "fit": "wrap", "scale_height": true},
           {"key": "inventory", "kind": "stack", "box": [10, 66, 128, 120], "stack": {"scale": "page", "rows": {
-            "row": {"key": "row", "kind": "stack", "fill": "#f8fafc", "min_height": 15, "stack": {"gap": 1, "padding": [1, 3, 1, 3], "children": [
-              {"key": "head", "kind": "stack", "min_height": 4, "stack": {"direction": "across", "gap": 4, "children": [
-                {"key": "identifier", "kind": "text", "text": "{identifier}", "style": "compact-label", "fit": "wrap", "width": "fill"},
-                {"key": "status", "kind": "text", "text": "{status}", "style": "compact-small", "fit": "wrap", "align": "right", "width": 27}
+            "row": {"key": "row", "kind": "stack", "fill": "#f8fafc", "min_height": 15, "stack": {"direction": "across", "gap": 4, "padding": [1, 3, 1, 3], "children": [
+              {"key": "document", "kind": "stack", "width": 61, "stack": {"gap": 1, "children": [
+                {"key": "identifier", "kind": "text", "text": "{identifier}", "style": "compact-label", "fit": "wrap", "min_height": 4},
+                {"key": "detail", "kind": "text", "text": "{detail}", "style": "compact-body", "fit": "wrap", "min_height": 8}
               ]}},
-              {"key": "detail", "kind": "text", "text": "{detail}", "style": "compact-body", "fit": "wrap", "min_height": 8}
+              {"key": "keeper", "kind": "rule", "width": "fill", "height": 0.2, "margin": [10.5, 0, 0, 0], "fill": "#94a3b8"}
             ]}}
           }}}
         ]

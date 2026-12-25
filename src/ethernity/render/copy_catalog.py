@@ -505,12 +505,14 @@ def _shard_sheet_copy(
         "strip_notice": f"{name}: {handling}",
         "qr_caption": "The only shard" if only else f"Shard {position}",
         "shard_heading": "The only shard" if only else f"Shard {shard.index:02d}",
+        "shards_needed_count": "Only this one" if only else f"{shard.threshold} of {shard.total}",
         "shards_needed": "Needed: only this shard"
         if only
         else f"Needed: {shard.threshold} of {shard.total} shards",
         **_guidance(guidance),
         "warning_title": "Keep this shard safe",
         "warning_body": warning,
+        "manual_transcription_label": "Type this if the code will not scan",
     }
     origin_kind = _origin_kind(context)
     if origin_kind == "rebuilt_backup":
@@ -558,7 +560,6 @@ def _shard_document_copy(
         ),
         "title": f"{prefix}Shard Document",
         "subtitle": subtitle,
-        "manual_transcription_label": "Type this if the code will not scan",
     }
 
 

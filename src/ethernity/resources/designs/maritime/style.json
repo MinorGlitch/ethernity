@@ -22,7 +22,6 @@
       "guide-title": {"family": "Times", "size_pt": 14, "style": "B", "color": "#0c2230", "char_spacing_pt": 0},
       "guide-heading": {"family": "Times", "size_pt": 9.5, "style": "B", "color": "#0c2230", "char_spacing_pt": 0},
       "guide-body": {"family": "Helvetica", "size_pt": 10.5, "color": "#0c2230", "char_spacing_pt": 0},
-      "kit-original-kit-stamp": {"family": "Times", "size_pt": 7, "style": "B", "color": "#1f5e73", "char_spacing_pt": 0.35},
       "kit-original-kit-title": {"family": "Times", "size_pt": 15, "style": "B", "color": "#0c2230", "char_spacing_pt": 0.26},
       "kit-original-kit-subtitle": {"family": "Helvetica", "size_pt": 9, "color": "#31495a", "char_spacing_pt": 0.08},
       "kit-original-kit-section-label": {"family": "Times", "size_pt": 8, "style": "B", "color": "#1f5e73", "char_spacing_pt": 0.28},
@@ -97,7 +96,7 @@
                     {"key": "meta-column-0", "kind": "stack", "width": "fill", "stack": {"children": [{"key": "meta-value-0", "kind": "text", "text": "{doc_id}", "style": "metadata-value", "fit": "wrap", "line_height": 1.1}]}}
                   ]}},
                   {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "min_height": 4, "stack": {"direction": "across", "children": [
-                    {"key": "meta-label-1", "kind": "text", "text": "{quorum_label_upper}", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
+                    {"key": "meta-label-1", "kind": "text", "text": "SHARDS NEEDED", "style": "metadata-label", "fit": "shrink", "width": 24, "height": 3.1, "margin": [0, 5, 0, 0]},
                     {"key": "meta-column-1", "kind": "stack", "width": "fill", "stack": {"children": [
                       {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "metadata-value", "fit": "wrap", "line_height": 1.1, "metadata": "recovery_quorum"}
                     ]}}
@@ -526,7 +525,7 @@
                   {"key": "meta-value-0", "kind": "text", "text": "{passphrase}", "style": "compact-phrase", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_passphrase"}
                 ]}},
                 {"key": "meta-box-1", "kind": "stack", "visible": "quorum", "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [
-                  {"key": "meta-label-1", "kind": "text", "text": "{quorum_label_upper}", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
+                  {"key": "meta-label-1", "kind": "text", "text": "SHARDS NEEDED", "style": "fallback-title", "fit": "shrink", "height": 3.5, "margin": [0, 0, 1, 0]},
                   {"key": "meta-value-1", "kind": "text", "text": "{quorum}", "style": "compact-body", "fit": "wrap", "line_height": 1.12, "metadata": "recovery_quorum"}
                 ]}},
                 {"key": "meta-box-2", "kind": "stack", "visible": "signing_public_key", "stroke": "#869aa3", "fill": "#f7fbfc", "line_width": 0.22, "min_height": 4, "stack": {"padding": [2, 3, 2, 3], "children": [

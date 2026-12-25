@@ -44,7 +44,6 @@
       "fallback-body": {"family": "Courier", "size_pt": 7, "color": "#1e293b"},
       "continuation-hint": {"family": "Helvetica", "size_pt": 8, "color": "#475569"},
       "recovery-guidance": {"family": "Helvetica", "size_pt": 6.4, "color": "#475569"},
-      "header-kicker": {"family": "Helvetica", "size_pt": 7.2, "style": "B", "color": "#64748b"},
       "sheet-warning-icon": {"family": "Material Symbols Outlined", "size_pt": 10, "color": "#ffffff"},
       "sheet-warning-title": {"family": "Helvetica", "size_pt": 9.5, "style": "B", "color": "#0f172a"},
       "sheet-warning-body": {"family": "Helvetica", "size_pt": 7.6, "color": "#1e293b"},
@@ -66,7 +65,6 @@
       "reference-title": {"family": "Helvetica", "size_pt": 6.2, "style": "B", "color": "#0f172a"},
       "fingerprint-value": {"family": "Courier", "size_pt": 7, "style": "B", "color": "#0f172a"},
       "reference-guidance": {"family": "Helvetica", "size_pt": 6, "color": "#334155"},
-      "reference-body": {"family": "Courier", "size_pt": 6, "color": "#1e293b"},
       "index-stat-label": {"family": "Helvetica", "size_pt": 9, "style": "B", "color": "#1e293b"},
       "index-stat-value": {"family": "Courier", "size_pt": 8.8, "color": "#0f172a"},
       "index-warning-title": {"family": "Helvetica", "size_pt": 10, "style": "B", "color": "#0f172a"},
@@ -75,12 +73,7 @@
       "index-section-title": {"family": "Helvetica", "size_pt": 14, "style": "B", "color": "#0f172a"},
       "inventory-heading": {"family": "Helvetica", "size_pt": 9.2, "style": "B", "color": "#0f172a"},
       "inventory-detail": {"family": "Courier", "size_pt": 6.4, "color": "#334155"},
-      "inventory-status": {"family": "Helvetica", "size_pt": 6.6, "color": "#1e293b"},
-      "index-instruction-body": {"family": "Helvetica", "size_pt": 8.6, "style": "B", "color": "#1e293b"},
-      "protocol-label": {"family": "Helvetica", "size_pt": 7.6, "color": "#0f172a"},
-      "session-id": {"family": "Helvetica", "size_pt": 7.4, "color": "#0f172a"},
-      "verification-icon": {"family": "Material Symbols Outlined", "size_pt": 12, "color": "#0f172a"},
-      "verification-caption": {"family": "Courier", "size_pt": 6.2, "color": "#1e293b"}
+      "index-instruction-body": {"family": "Helvetica", "size_pt": 8.6, "style": "B", "color": "#1e293b"}
     },
     "documents": {
       "main": {
@@ -153,11 +146,11 @@
               }}},
               {"key": "metadata-heading", "kind": "stack", "margin": [4, 0, 0, 0], "height": 12, "stack": {"direction": "layers", "children": [
                 {"key": "metadata-rule", "kind": "rule", "box": [0, 0, 180, 0.75], "fill": "#0f172a"},
-                {"key": "metadata-title", "kind": "text", "box": [2, 5, 75, 6], "text": "EXTENDED METADATA", "style": "recovery-section-heading"}
+                {"key": "metadata-title", "kind": "text", "box": [2, 5, 75, 6], "text": "BACKUP DETAILS", "style": "recovery-section-heading"}
               ]}},
               {"key": "metadata", "kind": "stack", "stack": {"scale": "none", "gap": 3, "padding": [0, 0, 3, 0], "children": [
                 {"key": "metadata-field-0", "kind": "stack", "visible": "quorum", "stack": {"children": [
-                  {"key": "metadata-label-0", "kind": "text", "text": "{quorum_label_upper}", "style": "recovery-label", "fit": "shrink", "height": 4.8, "margin": [0, 0, 0.4, 0]},
+                  {"key": "metadata-label-0", "kind": "text", "text": "SHARDS NEEDED", "style": "recovery-label", "fit": "shrink", "height": 4.8, "margin": [0, 0, 0.4, 0]},
                   {"key": "metadata-box-0", "kind": "stack", "stroke": "#cbd5e1", "fill": "#f8fafc", "min_height": 7.8, "stack": {"padding": [2, 3, 0.2, 3], "children": [
                     {"key": "metadata-value-0", "kind": "text", "text": "{quorum}", "style": "recovery-value", "fit": "wrap", "metadata": "recovery_quorum"}
                   ]}}
@@ -259,10 +252,8 @@
                 {"key": "inventory-row-0", "kind": "panel", "stroke": "#e2e8f0", "fill": "#ffffff", "line_width": 0.12, "margin": [0, 15, 0, 15]},
                 {"key": "inventory-component-0", "kind": "text", "box": [18, 4, 46, 5], "text": "{identifier}", "style": "sheet-stat-value", "fit": "shrink", "min_size": 6.5},
                 {"key": "inventory-detail-0", "kind": "text", "text": "{detail}", "style": "inventory-detail", "fit": "wrap", "line_height": 1, "margin": [9.7, 0, 1.5, 18], "width": 46, "height": "content", "min_height": 7.3},
-                {"key": "inventory-custodian-line-0", "kind": "rule", "box": [70, 12.3, 39, 0.25], "fill": "#cbd5e1"},
-                {"key": "inventory-location-line-0", "kind": "rule", "box": [115, 12.3, 42, 0.25], "fill": "#cbd5e1"},
-                {"key": "inventory-status-pill-0", "kind": "panel", "box": [163.5, 6.2, 28, 6], "stroke": "#e2e8f0", "fill": "#eff6ff", "line_width": 0.12},
-                {"key": "inventory-status-0", "kind": "text", "box": [164.5, 7.3, 26, 3.8], "text": "{status}", "style": "inventory-status", "align": "center", "fit": "shrink"}
+                {"key": "inventory-custodian-line-0", "kind": "rule", "box": [70, 12.3, 56, 0.25], "fill": "#cbd5e1"},
+                {"key": "inventory-location-line-0", "kind": "rule", "box": [133, 12.3, 59, 0.25], "fill": "#cbd5e1"}
               ]}}
             }}}
           ]
@@ -275,10 +266,8 @@
                 {"key": "inventory-row-0", "kind": "panel", "stroke": "#e2e8f0", "fill": "#ffffff", "line_width": 0.12, "margin": [0, 15, 0, 15]},
                 {"key": "inventory-component-0", "kind": "text", "box": [18, 4, 46, 5], "text": "{identifier}", "style": "sheet-stat-value", "fit": "shrink", "min_size": 6.5},
                 {"key": "inventory-detail-0", "kind": "text", "text": "{detail}", "style": "inventory-detail", "fit": "wrap", "line_height": 1, "margin": [9.7, 0, 1.5, 18], "width": 46, "height": "content", "min_height": 7.3},
-                {"key": "inventory-custodian-line-0", "kind": "rule", "box": [70, 12.3, 39, 0.25], "fill": "#cbd5e1"},
-                {"key": "inventory-location-line-0", "kind": "rule", "box": [115, 12.3, 42, 0.25], "fill": "#cbd5e1"},
-                {"key": "inventory-status-pill-0", "kind": "panel", "box": [163.5, 6.2, 28, 6], "stroke": "#e2e8f0", "fill": "#eff6ff", "line_width": 0.12},
-                {"key": "inventory-status-0", "kind": "text", "box": [164.5, 7.3, 26, 3.8], "text": "{status}", "style": "inventory-status", "align": "center", "fit": "shrink"}
+                {"key": "inventory-custodian-line-0", "kind": "rule", "box": [70, 12.3, 56, 0.25], "fill": "#cbd5e1"},
+                {"key": "inventory-location-line-0", "kind": "rule", "box": [133, 12.3, 59, 0.25], "fill": "#cbd5e1"}
               ]}}
             }}}
           ]
@@ -347,7 +336,7 @@
         {"key": "instruction-rule", "kind": "rule", "box": [22, 42, 166, 0.45], "fill": "#cbd5e1"},
         {"key": "instruction-badge-1", "kind": "panel", "box": [22, 43.5, 43.5, 9], "stroke": "#0f172a", "line_width": 0.25},
         {"key": "instruction-badge-icon-1", "kind": "text", "box": [25, 44.7, 6, 7], "text": "\ue9f4", "style": "kit-section-icon", "line_height": 1},
-        {"key": "instruction-section-title-1", "kind": "text", "box": [33.5, 46, 29.5, 4.2], "text": "SCAN + ASSEMBLE", "style": "kit-section-label", "fit": "shrink", "min_size": 7},
+        {"key": "instruction-section-title-1", "kind": "text", "box": [33.5, 46, 29.5, 4.2], "text": "SCAN AND SAVE", "style": "kit-section-label", "fit": "shrink", "min_size": 7},
         {"key": "instruction-bullet-icon-1-0", "kind": "text", "box": [22, 57.5, 7, 7], "text": "\ue39e", "style": "kit-bullet-icon", "line_height": 1},
         {"key": "instruction-line-1-0", "kind": "text", "box": [30, 57.5, 71, 10], "text": "{copy_guide_scan_steps_0}", "style": "kit-step-body", "fit": "wrap", "line_height": 1.16},
         {"key": "instruction-bullet-icon-1-1", "kind": "text", "box": [22, 68.5, 7, 7], "text": "\ue39e", "style": "kit-bullet-icon", "line_height": 1},
@@ -402,7 +391,7 @@
         {"key": "checklist-box-5", "kind": "text", "box": [113, 230.01555, 6, 7], "text": "\ue835", "style": "checkbox", "line_height": 1},
         {"key": "checklist-line-5", "kind": "text", "box": [121, 230.01555, 63, 13], "text": "{copy_guide_checklist_5}", "style": "checklist-body", "fit": "shrink", "line_height": 1.08, "scale_height": true},
         {"key": "instruction-footer-rule", "kind": "rule", "box": [22, 263, 166, 0.25], "fill": "#cbd5e1"},
-        {"key": "instruction-footer-kind", "kind": "text", "box": [22, 268, 72, 5], "text": "RECOVERY KIT: OFFLINE HTML BUNDLE", "style": "kit-footer-kind"},
+        {"key": "instruction-footer-kind", "kind": "text", "box": [22, 268, 72, 5], "text": "RECOVERY KIT INSTRUCTIONS", "style": "kit-footer-kind"},
         {"key": "instruction-footer-doc-id", "kind": "text", "box": [102, 268, 86, 5], "text": "{document_id_label_upper}: {doc_id}", "style": "kit-footer-id", "align": "right", "fit": "shrink"},
         {"key": "instruction-footer-page", "kind": "text", "box": [84, 268, 42, 5], "text": "PAGE {page_number} / {page_count}", "style": "kit-footer-id", "align": "center"}
       ],
@@ -434,7 +423,6 @@
         {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]}
       ],
       "sheet-introduction": [
-        {"key": "header-kicker", "kind": "text", "box": [15, 15.2, 100, 4.6], "text": "THE FORGE // SECURE OFFLINE STORAGE", "style": "header-kicker"},
         {"key": "header-title", "kind": "text", "box": [15, 20.5, 106, 15.8], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 17},
         {"key": "header-subtitle", "kind": "text", "box": [15, 33.8061625, 106, 5.6], "after": "header-title", "gap_after": 2.1, "text": "{copy_subtitle}", "style": "document-subtitle", "fit": "shrink"},
         {"key": "header-guidance", "kind": "text", "box": [15, 39.7002875, 106, 4], "after": "header-subtitle", "gap_after": 2.1, "text": "{copy_header_guidance_upper}", "style": "header-guidance", "fit": "shrink"},
@@ -456,8 +444,8 @@
         {"key": "validator-line", "kind": "rule", "box": [15, 271.5, 80, 0.35], "fill": "#0f172a"},
         {"key": "date-line", "kind": "rule", "box": [142, 271.5, 53, 0.35], "fill": "#0f172a"},
         {"key": "date-placeholder", "kind": "text", "box": [125, 266, 70, 4], "text": "____ / ____ / ________", "style": "date-placeholder", "align": "right"},
-        {"key": "validator-label", "kind": "text", "box": [15, 273.5, 70, 2.6], "text": "VALIDATOR SIGNATURE", "style": "signature-label"},
-        {"key": "date-label", "kind": "text", "box": [130, 273.5, 65, 2.6], "text": "DATE VERIFIED", "style": "signature-label", "align": "right"}
+        {"key": "validator-label", "kind": "text", "box": [15, 273.5, 70, 2.6], "text": "SCAN TESTED BY", "style": "signature-label"},
+        {"key": "date-label", "kind": "text", "box": [130, 273.5, 65, 2.6], "text": "TESTED ON (DATE)", "style": "signature-label", "align": "right"}
       ],
       "signing-sheet-introduction": [
         {"key": "heading-frame", "kind": "group", "ref": "heading-frame", "box": [0, 0, 0, 0]},
@@ -560,27 +548,27 @@
         {"key": "qr-paper", "kind": "panel", "box": [15, 57, 64, 64], "stroke": "#0f172a", "fill": "#ffffff", "line_width": 0.5}
       ],
       "signing-sheet-reference": [
-        {"key": "key-section-title", "kind": "text", "box": [19, 129, 92, 4], "text": "SIGNING KEY SHARD", "style": "signing-section-label"},
-        {"key": "payload-shard-meta", "kind": "text", "box": [117, 129, 74, 4], "text": "SHARD {shard_index} / {shard_total} // QR + TEXT", "style": "shard-id", "align": "right"},
+        {"key": "key-section-title", "kind": "text", "box": [19, 129, 92, 4], "text": "{copy_manual_transcription_label_upper}", "style": "signing-section-label"},
+        {"key": "payload-shard-meta", "kind": "text", "box": [117, 129, 74, 4], "text": "{copy_qr_caption_upper}", "style": "shard-id", "align": "right"},
         {"key": "payload-corner-tl", "kind": "panel", "box": [15, 127, 3.2, 3.2], "stroke": "#0f172a", "fill": "#0f172a"},
         {"key": "payload-corner-tr", "kind": "panel", "box": [191.8, 127, 3.2, 3.2], "stroke": "#0f172a", "fill": "#0f172a"},
         {"key": "payload-corner-bl", "kind": "panel", "box": [15, 251.8, 3.2, 3.2], "stroke": "#0f172a", "fill": "#0f172a"},
         {"key": "payload-corner-br", "kind": "panel", "box": [191.8, 251.8, 3.2, 3.2], "stroke": "#0f172a", "fill": "#0f172a"},
         {"key": "reference-panel", "kind": "panel", "box": [87, 92, 52, 29], "stroke": "#cbd5e1", "fill": "#f8fafc"},
-        {"key": "reference-title", "kind": "text", "box": [90, 95, 46, 3.2], "text": "PUBLIC REFERENCE", "style": "reference-title"},
+        {"key": "reference-title", "kind": "text", "box": [90, 95, 46, 3.2], "text": "{copy_document_id_label_upper}", "style": "reference-title"},
         {"key": "fingerprint-value", "kind": "text", "box": [90, 102, 46, 4], "text": "{doc_id}", "style": "fingerprint-value", "fit": "shrink"},
         {"key": "fingerprint-guidance", "kind": "text", "box": [90, 109, 46, 8], "text": "Match this ID to the backup document.", "style": "reference-guidance", "fit": "wrap", "line_height": 1.05},
         {"key": "specs-table", "kind": "panel", "box": [143, 92, 52, 29], "stroke": "#cbd5e1", "fill": "#ffffff"},
-        {"key": "specs-title", "kind": "text", "box": [146, 95, 46, 3.2], "text": "SPECIFICATIONS", "style": "reference-title"},
-        {"key": "specs-summary", "kind": "text", "box": [146, 101, 46, 16], "text": "SCHEMA: SHAMIR\nTHRESHOLD: {shard_threshold} OF {shard_total}\nENCODING: QR + Z-BASE-32", "style": "reference-body", "fit": "wrap", "line_height": 1.08},
-        {"key": "intact-notice", "kind": "text", "box": [40, 256.5, 130, 3], "text": "Valid only if physically intact. Verify checksums before restoration.", "style": "reference-guidance", "align": "center"},
+        {"key": "specs-title", "kind": "text", "box": [146, 95, 46, 3.2], "text": "SHARDS NEEDED", "style": "reference-title"},
+        {"key": "specs-value", "kind": "text", "box": [146, 102, 46, 4], "text": "{copy_shards_needed_count}", "style": "fingerprint-value", "fit": "shrink"},
+        {"key": "specs-guidance", "kind": "text", "box": [146, 109, 46, 8], "text": "To recover the signing key.", "style": "reference-guidance", "fit": "wrap", "line_height": 1.05},
         {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]}
       ],
       "inventory-introduction": [
         {"key": "inventory-header", "kind": "group", "ref": "inventory-header", "box": [0, 0, 0, 0]},
         {"key": "qr-pages-label", "kind": "text", "box": [15, 68.8, 55, 5.5], "text": "QR PAGES", "style": "index-stat-label"},
         {"key": "qr-pages-value", "kind": "text", "box": [15, 77, 55, 5.5], "text": "{kit_qr_page_count}", "style": "index-stat-value"},
-        {"key": "qr-chunks-label", "kind": "text", "box": [105, 68.8, 55, 5.5], "text": "QR CHUNKS", "style": "index-stat-label"},
+        {"key": "qr-chunks-label", "kind": "text", "box": [105, 68.8, 55, 5.5], "text": "QR CODES", "style": "index-stat-label"},
         {"key": "qr-chunks-value", "kind": "text", "box": [105, 77, 55, 5.5], "text": "{kit_qr_chunk_count}", "style": "index-stat-value"},
         {"key": "warning-panel", "kind": "panel", "box": [15, 88, 180, 20.8], "fill": "#eff6ff", "line_width": 0.18},
         {"key": "warning-accent", "kind": "rule", "box": [15, 88, 1, 20.8], "fill": "#1976d2"},
@@ -591,10 +579,9 @@
         {"key": "inventory-title", "kind": "text", "box": [24, 114.7, 100, 7.5], "text": "{copy_hardware_inventory_label_upper}", "style": "index-section-title"},
         {"key": "inventory-title-rule", "kind": "rule", "box": [15, 123.9, 180, 0.35], "fill": "#e2e8f0"},
         {"key": "inventory-header", "kind": "panel", "box": [15, 128.5, 180, 10], "stroke": "#e2e8f0", "fill": "#f8fafc", "line_width": 0.15},
-        {"key": "inventory-header-0", "kind": "text", "box": [18, 131.3, 46, 5], "text": "COMPONENT ID", "style": "inventory-heading"},
-        {"key": "inventory-header-1", "kind": "text", "box": [70, 131.3, 39, 5], "text": "CUSTODIAN", "style": "inventory-heading"},
-        {"key": "inventory-header-2", "kind": "text", "box": [115, 131.3, 42, 5], "text": "LOCATION", "style": "inventory-heading"},
-        {"key": "inventory-header-3", "kind": "text", "box": [163, 131.3, 29, 5], "text": "STATUS", "style": "inventory-heading"},
+        {"key": "inventory-header-0", "kind": "text", "box": [18, 131.3, 46, 5], "text": "DOCUMENT", "style": "inventory-heading"},
+        {"key": "inventory-header-1", "kind": "text", "box": [70, 131.3, 56, 5], "text": "WHO KEEPS IT", "style": "inventory-heading"},
+        {"key": "inventory-header-2", "kind": "text", "box": [133, 131.3, 59, 5], "text": "WHERE IT IS KEPT", "style": "inventory-heading"},
         {"key": "kit-instructions-icon", "kind": "text", "box": [15, 200, 8, 7], "text": "\ue8e8", "style": "index-section-icon"},
         {"key": "kit-instructions-title", "kind": "text", "box": [24, 198.5, 96, 7.5], "text": "{instructions_label_upper}", "style": "index-section-title"},
         {"key": "kit-instructions-title-rule", "kind": "rule", "box": [15, 208.5, 180, 0.35], "fill": "#e2e8f0"},
@@ -610,21 +597,18 @@
         {"key": "kit-instructions-card-3", "kind": "panel", "box": [106, 238, 89, 21.5], "stroke": "#e2e8f0", "fill": "#f8fafc", "line_width": 0.12},
         {"key": "kit-instructions-check-3", "kind": "panel", "box": [109.5, 242.2, 5.8, 5.8], "stroke": "#cbd5e1", "fill": "#ffffff", "line_width": 0.25},
         {"key": "kit-instructions-line-3", "kind": "text", "box": [119, 242.3, 70, 13.5], "text": "{instruction_3}", "style": "index-instruction-body", "fit": "wrap", "line_height": 1.18},
-        {"key": "inventory-footer", "kind": "group", "ref": "inventory-footer", "box": [0, 0, 0, 0]}
+        {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]}
       ],
       "inventory-continuation": [
         {"key": "inventory-header", "kind": "group", "ref": "inventory-header", "box": [0, 0, 0, 0]},
-        {"key": "continuation-panel", "kind": "panel", "box": [15, 63.5097041667, 180, 10], "stroke": "#e2e8f0", "fill": "#f8fafc", "line_width": 0.18},
-        {"key": "continuation-text", "kind": "text", "box": [19, 66.0097041667, 172, 4.5], "text": "Inventory continued", "style": "kit-footer-kind", "align": "center", "fit": "shrink"},
         {"key": "inventory-icon", "kind": "text", "box": [15, 67.2097041667, 8, 7], "text": "\ue1a1", "style": "index-section-icon"},
         {"key": "inventory-title", "kind": "text", "box": [24, 65.7097041667, 100, 7.5], "text": "{copy_hardware_inventory_label_upper}", "style": "index-section-title"},
         {"key": "inventory-title-rule", "kind": "rule", "box": [15, 74.9097041667, 180, 0.35], "fill": "#e2e8f0"},
         {"key": "inventory-header", "kind": "panel", "box": [15, 79.5097041667, 180, 10], "stroke": "#e2e8f0", "fill": "#f8fafc", "line_width": 0.15},
-        {"key": "inventory-header-0", "kind": "text", "box": [18, 82.3097041667, 46, 5], "text": "COMPONENT ID", "style": "inventory-heading"},
-        {"key": "inventory-header-1", "kind": "text", "box": [70, 82.3097041667, 39, 5], "text": "CUSTODIAN", "style": "inventory-heading"},
-        {"key": "inventory-header-2", "kind": "text", "box": [115, 82.3097041667, 42, 5], "text": "LOCATION", "style": "inventory-heading"},
-        {"key": "inventory-header-3", "kind": "text", "box": [163, 82.3097041667, 29, 5], "text": "STATUS", "style": "inventory-heading"},
-        {"key": "inventory-footer", "kind": "group", "ref": "inventory-footer", "box": [0, 0, 0, 0]}
+        {"key": "inventory-header-0", "kind": "text", "box": [18, 82.3097041667, 46, 5], "text": "DOCUMENT", "style": "inventory-heading"},
+        {"key": "inventory-header-1", "kind": "text", "box": [70, 82.3097041667, 56, 5], "text": "WHO KEEPS IT", "style": "inventory-heading"},
+        {"key": "inventory-header-2", "kind": "text", "box": [133, 82.3097041667, 59, 5], "text": "WHERE IT IS KEPT", "style": "inventory-heading"},
+        {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]}
       ],
       "document-identity": [
         {"key": "header-doc-id", "kind": "text", "box": [123, 22.3, 72, 4.6], "text": "{short_id_label}: {doc_id}", "style": "header-id", "align": "right", "fit": "shrink"},
@@ -637,22 +621,11 @@
         {"key": "header-guidance", "kind": "text", "box": [15, 34.2002875, 106, 4], "after": "header-subtitle", "gap_after": 2.1, "text": "{copy_header_guidance_upper}", "style": "header-guidance", "fit": "shrink"}
       ],
       "inventory-header": [
-        {"key": "header-kicker", "kind": "text", "box": [15, 15.2, 100, 4.6], "text": "THE FORGE // SECURE OFFLINE STORAGE", "style": "header-kicker"},
         {"key": "header-title", "kind": "text", "box": [15, 20.5, 106, 23.5], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 17},
         {"key": "header-subtitle", "kind": "text", "box": [15, 45.2361625, 106, 5.6], "after": "header-title", "gap_after": 2.1, "text": "{copy_subtitle}", "style": "document-subtitle", "fit": "shrink"},
         {"key": "header-guidance", "kind": "text", "box": [15, 51.1302875, 106, 4], "after": "header-subtitle", "gap_after": 2.1, "text": "{copy_header_guidance_upper}", "style": "header-guidance", "fit": "shrink"},
         {"key": "document-identity", "kind": "group", "ref": "document-identity", "box": [0, 0, 0, 0]},
         {"key": "header-rule", "kind": "rule", "box": [15, 60.4597041667, 180, 1.05], "fill": "#0f172a"}
-      ],
-      "inventory-footer": [
-        {"key": "index-footer-rule", "kind": "rule", "box": [15, 263, 180, 0.35], "fill": "#e2e8f0"},
-        {"key": "protocol-label", "kind": "text", "box": [15, 266, 64, 4.5], "text": "Ethernity Forge Security Protocols v2.1", "style": "protocol-label", "fit": "shrink"},
-        {"key": "session-id", "kind": "text", "box": [15, 273, 86, 4.5], "text": "Printed from secure session ID: {doc_id}", "style": "session-id", "fit": "shrink"},
-        {"key": "signature-label", "kind": "text", "box": [132, 266, 63, 4.5], "text": "CUSTODIAN SIGNATURE", "style": "signing-section-label", "align": "right"},
-        {"key": "signature-line", "kind": "rule", "box": [145, 273, 50, 0.3], "fill": "#cbd5e1"},
-        {"key": "verification-lock", "kind": "text", "box": [156, 274.5, 6, 6], "text": "\ue88d", "style": "verification-icon"},
-        {"key": "verification-complete", "kind": "text", "box": [163, 275.5, 32, 4], "text": "Verification Complete", "style": "verification-caption"},
-        {"key": "index-footer-page", "kind": "text", "box": [86, 266, 38, 4.5], "text": "PAGE {page_number} / {page_count}", "style": "verification-caption", "align": "center"}
       ],
       "recovery-heading-frame": [
         {"key": "header-title", "kind": "text", "box": [15, 15, 106, 23.5], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 17},
