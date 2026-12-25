@@ -95,6 +95,9 @@ def test_numbers_of_a_page_have_one_column_before_the_words(design, kind, size):
     for page in pages:
         sizes = set()
         named = any(plan.component_id.endswith("-head-number-name") for plan in page)
+        # Every column of a page keeps the room that the longest number of the page needs.
+        labels = (line.number.lines[0].text for line in lines_of(page) if line.number)
+        longest = max(labels, key=len, default="")
         for column in _columns(lines_of(page)):
             if column[0].number is None:
                 assert all(line.number is None for line in column)
@@ -102,14 +105,12 @@ def test_numbers_of_a_page_have_one_column_before_the_words(design, kind, size):
             assert len({round(line.number.rect.x_mm, 6) for line in column}) == 1
             assert len({round(line.number.rect.width_mm, 6) for line in column}) == 1
             assert len({round(line.words.rect.right_mm, 6) for line in column}) == 1
-            longest = ""
             for line in column:
                 label = line.number.lines[0]
                 assert re.fullmatch(r"\d{2,5}\.", label.text)
                 assert label.x_mm + label.width_mm == pytest.approx(line.number.rect.right_mm)
                 assert not line.number.layout.overflow and not line.words.layout.overflow
                 assert line.number.rect.right_mm < line.words.rect.x_mm
-                longest = max(longest, label.text, key=len)
                 sizes.add(line.number.fit.style.size_pt)
             style = column[0].number.fit.style
             needed = _widest(surface, "0" * (len(longest) - 1) + ".", style)

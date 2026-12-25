@@ -116,12 +116,16 @@ class LaidOut:
         return found
 
 
-def lay_out(tmp_path, monkeypatch, template, *payloads, design="archive", size=SIZES[0]) -> LaidOut:
-    """Lay out a recovery document that has one section for each payload."""
+def lay_out(
+    tmp_path, monkeypatch, template, *payloads, design="archive", size=SIZES[0], titled=True
+) -> LaidOut:
+    """Lay out a recovery document that has one section for each payload, titled or not."""
     monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
     inputs = inputs_for(tmp_path, design, "recovery", size=size)
     frames = tuple(replace(inputs.frames[0], data=payload) for payload in payloads)
-    sections = tuple(FallbackSection(f"FRAME {i}", frame) for i, frame in enumerate(frames))
+    sections = tuple(
+        FallbackSection(f"FRAME {i}" if titled else None, frame) for i, frame in enumerate(frames)
+    )
     inputs = replace(inputs, frames=frames, fallback_sections=sections)
     surface = build_document_surface(inputs)
     return LaidOut(inputs, surface, engine.plan_document(surface, inputs))

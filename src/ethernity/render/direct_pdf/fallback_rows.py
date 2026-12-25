@@ -228,20 +228,6 @@ class LineRows:
         lines = flow.Stack(f"{key}-rows", flow.Sizing(), tuple(rows))
         return flow.Stack(key, flow.Sizing(), (behind, lines), "layers")
 
-    def side_by_side(
-        self, key: str, cells: Sequence[flow.Node | None], height_mm: float
-    ) -> flow.Node:
-        """Return rows side by side, each as wide as the others; a place may be empty."""
-        if len(cells) == 1 and cells[0] is not None:
-            return cells[0]
-        even = tuple(
-            flow.Stack(f"{key}-{index}", flow.Sizing(width="fill"), () if cell is None else (cell,))
-            for index, cell in enumerate(cells)
-        )
-        return flow.Stack(
-            key, flow.Sizing(height=height_mm), even, "across", self.place.column_gap_mm
-        )
-
     def in_columns(self, key: str, columns: Sequence[Sequence[flow.Node]]) -> flow.Node:
         """Return rows that are already cut into columns as one node for their stack."""
         stacks = tuple(

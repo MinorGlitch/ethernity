@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, is_dataclass, replace
 from functools import cached_property
 from itertools import groupby
@@ -84,12 +84,18 @@ class _Row:
 class _FallbackRows:
     """The fallback text as rows, each made for the page that takes it.
 
-    A page prints lines as long as its rows are wide and as many side by side as it has
-    columns. A title stays with the first lines of its section, and the gap between two
-    sections is dropped where a page starts.
+    A page prints lines as long as its rows are wide. A title stays with the first lines of
+    its section, and the gap between two sections is dropped where a page starts.
+
+    The lines of a section on a page are a block, numbered down each of its columns. Two
+    lines that follow each other never stand in one row, where a reader of the page would
+    take them for one line. So the first row of a block brings one line and the second row
+    the rest of two full rows: a block of one row holds one line, and a block of more rows
+    holds as many lines as it has places.
 
     ``classes`` are the rows of the first page and of the pages after it. ``longest`` is the
     longest number that a page keeps a column for, by the page counted from zero.
+    ``block_row`` counts the rows of the block that the next line belongs to.
     """
 
     classes: tuple[_PageRows, _PageRows]
@@ -97,7 +103,8 @@ class _FallbackRows:
     text: fallback_layout.FallbackCursor
     longest: Mapping[int, int] = field(default_factory=dict)
     gap_left: int = 0
-    following: tuple[fallback_layout.FallbackCursor, int] | None = None
+    block_row: int = 0
+    following: tuple[fallback_layout.FallbackCursor, int, int] | None = None
     _made: dict[tuple[int, int], _PageRows] = field(default_factory=dict, init=False, repr=False)
 
     @property
@@ -113,15 +120,15 @@ class _FallbackRows:
         return self._made[made]
 
     def mark(self) -> object:
-        return self.text, self.gap_left
+        return self.text, self.gap_left, self.block_row
 
     def rewind(self, mark: object) -> None:
         assert isinstance(mark, tuple)
-        self.text, self.gap_left = mark
+        self.text, self.gap_left, self.block_row = mark
 
     def advance(self) -> None:
         assert self.following is not None
-        self.text, self.gap_left = self.following
+        self.text, self.gap_left, self.block_row = self.following
 
     def peek(self, page: int, position: int) -> _Row | None:
         text = self.text
@@ -131,24 +138,37 @@ class _FallbackRows:
         rows = page_rows.rows
         prefix = f"p{page + 1}-fallback"
         if self.gap_left and position:
-            self.following = text, self.gap_left - 1
+            self.following = text, self.gap_left - 1, 0
             return _Row(_kept(_blank_row(page_rows, prefix, position)))
         title = text.title
         if title is not None:
-            self.following = text.after_title(), 0
+            self.following = text.after_title(), 0, 0
             placed = fallback_layout.FallbackPageEntry(title, position, None)
-            node = _entries_row(page_rows, prefix, (placed,))
-            return _Row(node, title.section_index, (placed,))
+            return _Row(_title_row(page_rows, prefix, placed), title.section_index, (placed,))
         section = text.section_index
+        block_row = self.block_row if position else 0
         lines: list[fallback_layout.FallbackPageEntry] = []
-        while len(lines) < rows.columns and text.section_index == section:
+        while len(lines) < _lines_of_row(block_row, rows.columns) and text.section_index == section:
             line, text = text.line(page_rows.line_length)
-            lines.append(
-                fallback_layout.FallbackPageEntry(line, position, line.line_number, len(lines))
-            )
-        gap = rows.layout.section_gap_rows if text.section_index != section else 0
-        self.following = text, gap
-        return _Row(_entries_row(page_rows, prefix, lines), section, tuple(lines))
+            lines.append(fallback_layout.FallbackPageEntry(line, position, line.line_number))
+        if text.section_index != section:
+            self.following = text, rows.layout.section_gap_rows, 0
+        else:
+            self.following = text, 0, block_row + 1
+        # The row is as high as any row of lines: where its lines stand is dealt later.
+        node = _blank_row(page_rows, f"{prefix}-{section}", position)
+        return _Row(node, section, tuple(lines))
+
+
+def _lines_of_row(block_row: int, columns: int) -> int:
+    """Return how many lines a row brings to its block, by its place in the block.
+
+    A block of one row holds one line. The second row brings what two full rows hold, and
+    every row after it one more row of lines.
+    """
+    if block_row == 0:
+        return 1
+    return 2 * columns - 1 if block_row == 1 else columns
 
 
 def recovery_document(
@@ -261,8 +281,36 @@ def _digits(number: int) -> int:
 def _printed_pages(pages: Sequence[Sequence[_Row]]) -> tuple[fallback_layout.FallbackPage, ...]:
     """Return what each page prints of the fallback text, for the check that none is lost."""
     return tuple(
-        fallback_layout.FallbackPage(number, tuple(entry for row in rows for entry in row.entries))
+        fallback_layout.FallbackPage(
+            number, tuple(entry for part in _parts(rows) for entry in _placed(part))
+        )
         for number, rows in enumerate(pages, start=1)
+    )
+
+
+def _parts(rows: Sequence[_Row]) -> Iterator[list[_Row]]:
+    """Return the rows of a page in parts: each block of lines, and every other row alone."""
+    for (_, lines), group in groupby(rows, key=lambda row: (row.section, _has_lines(row))):
+        part = list(group)
+        if lines:
+            yield part
+        else:
+            yield from ([row] for row in part)
+
+
+def _has_lines(row: _Row) -> bool:
+    return bool(row.entries) and isinstance(row.entries[0].entry, fallback_layout.FallbackLineEntry)
+
+
+def _placed(part: Sequence[_Row]) -> tuple[fallback_layout.FallbackPageEntry, ...]:
+    """Return what a part prints and where: the lines of a block go down each column in turn."""
+    entries = [entry for row in part for entry in row.entries]
+    if not _has_lines(part[0]):
+        return tuple(entries)
+    first, count = entries[0].row_index, len(part)
+    return tuple(
+        replace(entry, row_index=first + index % count, column_index=index // count)
+        for index, entry in enumerate(entries)
     )
 
 
@@ -276,8 +324,7 @@ def _page_nodes(page_rows: _PageRows, number: int, taken: Sequence[_Row]) -> lis
         result.append(head)
     for section, group in groupby(taken, key=lambda row: row.section):
         built = [
-            _entries_row(page_rows, prefix, row.entries) if row.entries else row.node
-            for row in group
+            node for part in _parts(list(group)) for node in _part_nodes(page_rows, prefix, part)
         ]
         if section is None or rows.layout.section is None:
             result.extend(built)
@@ -294,21 +341,39 @@ def _blank_row(page_rows: _PageRows, prefix: str, position: int) -> flow.Node:
     return page_rows.rows.blank(f"{prefix}-empty-{position}", height_mm=page_rows.row_height_mm)
 
 
-def _entries_row(
-    page_rows: _PageRows, prefix: str, entries: Sequence[fallback_layout.FallbackPageEntry]
+def _title_row(
+    page_rows: _PageRows, prefix: str, placed: fallback_layout.FallbackPageEntry
 ) -> flow.Node:
-    """Return the row of a title, or of lines: side by side when the page has columns."""
-    rows, height = page_rows.rows, page_rows.row_height_mm
-    position = entries[0].row_index
-    cells: list[flow.Node | None] = [None] * rows.columns
-    for placed in entries:
+    """Return the row of a title, which stays on the page of the lines under it."""
+    entry = placed.entry
+    assert isinstance(entry, fallback_layout.FallbackTitleEntry)
+    key = f"{prefix}-{entry.section_index}-{placed.row_index}-{placed.column_index}"
+    return _kept(page_rows.rows.title(key, entry.title, height_mm=page_rows.title_height_mm))
+
+
+def _part_nodes(page_rows: _PageRows, prefix: str, part: Sequence[_Row]) -> list[flow.Node]:
+    """Return a part of a page as rows of its stack: a title, a row without text, or a block.
+
+    A block with columns is one row of its stack. Its columns are painted one after the
+    other, which is the order its lines are read in.
+    """
+    rows = page_rows.rows
+    if not part[0].entries:
+        return [part[0].node]
+    if not _has_lines(part[0]):
+        return [_title_row(page_rows, prefix, part[0].entries[0])]
+    columns: list[list[flow.Node]] = [[] for _ in range(rows.columns)]
+    for placed in _placed(part):
         entry = placed.entry
-        key = f"{prefix}-{entry.section_index}-{position}-{placed.column_index}"
-        if isinstance(entry, fallback_layout.FallbackTitleEntry):
-            # A title stays on the page of the lines under it.
-            return _kept(rows.title(key, entry.title, height_mm=page_rows.title_height_mm))
-        cells[placed.column_index] = rows.line(key, entry.text, entry.line_number, height_mm=height)
-    return rows.side_by_side(f"{prefix}-row-{position}", cells, height)
+        assert isinstance(entry, fallback_layout.FallbackLineEntry)
+        key = f"{prefix}-{entry.section_index}-{placed.row_index}-{placed.column_index}"
+        columns[placed.column_index].append(
+            rows.line(key, entry.text, entry.line_number, height_mm=page_rows.row_height_mm)
+        )
+    if rows.columns == 1:
+        return columns[0]
+    first = part[0].entries[0]
+    return [rows.in_columns(f"{prefix}-{first.entry.section_index}-{first.row_index}", columns)]
 
 
 def _kept(node: flow.Node) -> flow.Node:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from itertools import pairwise
+from itertools import groupby, pairwise
 
 import pytest
 from pypdf import PdfReader
@@ -157,13 +157,13 @@ def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypa
         render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
 
 
-def _printed(tmp_path, monkeypatch, template, *payloads, design="archive"):
+def _printed(tmp_path, monkeypatch, template, *payloads, design="archive", titled=True):
     """Lay out a recovery document; return its inputs, its plan, and what each page prints.
 
     A page is a list of (row, column, section, text), a title with no column. The text of
     a line is its number and its words, as a reader of the page copies them.
     """
-    made = lay_out(tmp_path, monkeypatch, template, *payloads, design=design)
+    made = lay_out(tmp_path, monkeypatch, template, *payloads, design=design, titled=titled)
     pages = []
     for page in made.plan.page_plans:
         found = []
@@ -219,6 +219,53 @@ def test_gap_between_sections_is_kept_inside_a_page_and_dropped_at_its_top(
         for (row, _, section, _), (next_row, _, next_section, _) in pairwise(page):
             if section != next_section:
                 assert next_row - row == gap + 1
+
+
+def _blocks(page):
+    """Return the lines of a page in blocks: the lines of one section, as they are painted."""
+    places = (
+        (int(section), int(row), int(column), line)
+        for line in page
+        for section, row, column in [line.key.split("-")[-3:]]
+    )
+    return [list(block) for _, block in groupby(places, key=lambda place: place[0])]
+
+
+@pytest.mark.parametrize("columns", (1, 2))
+@pytest.mark.parametrize("titled", (True, False))
+def test_lines_go_down_each_column_and_no_row_holds_two_that_follow_each_other(
+    tmp_path, monkeypatch, columns, titled
+):
+    """Text that is copied from one row of a page arrives as one line, which no reader takes."""
+    template = plain(columns=columns, gap=1)
+
+    for size in (*range(1, 90, 6), 700):
+        made = lay_out(tmp_path, monkeypatch, template, b"x" * size, b"y" * size, titled=titled)
+        painted = [lines_of(page.plans) for page in made.plan.page_plans]
+
+        numbers = [line.number.lines[0].text for page in painted for line in page]
+        each = len(numbers) // 2
+        assert numbers == [f"{number:02d}." for number in range(1, each + 1)] * 2
+        for section, frame in enumerate(made.inputs.frames):
+            words = (line.words.lines[0].text for page in painted for line in page)
+            printed = "".join(list(words)[section * each :][:each]).replace(" ", "")
+            assert printed == encode_zbase32(encode_frame(frame))
+        for page in painted:
+            for block in _blocks(page):
+                places = [(row, column) for _, row, column, _ in block]
+                rows = {row for row, _ in places}
+                assert len(set(places)) == len(places)
+                assert len(rows) == max(min(len(block), 2), -(-len(block) // columns))
+                for (row, column), (next_row, next_column) in pairwise(places):
+                    assert next_row != row
+                    assert (next_row, next_column) in ((row + 1, column), (min(rows), column + 1))
+                tops = {row: line.words.rect.y_mm for _, row, _, line in block}
+                assert sorted(tops.values()) == [tops[row] for row in sorted(tops)]
+                for _, row, column, line in block:
+                    assert line.words.rect.y_mm == pytest.approx(tops[row])
+                    assert (line.words.rect.x_mm > block[0][3].words.rect.right_mm) == (column > 0)
+            blocks = [{row for _, row, _, _ in block} for block in _blocks(page)]
+            assert sum(len(block) for block in blocks) == len(set().union(*blocks))
 
 
 def test_numbers_continue_over_pages_and_a_title_stays_with_its_first_line(tmp_path, monkeypatch):
