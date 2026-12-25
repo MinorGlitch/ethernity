@@ -14,6 +14,12 @@ Copy a directory under `src/ethernity/resources/designs/`, change the name in bo
 and edit the template. The renderer discovers built-in directories automatically. It also
 accepts an external directory as `RenderInputs.design_name`.
 
+A design written for 1.2.0b1 does not load as it is: an unknown setting is refused by its
+name ("Extra inputs are not permitted"), and nothing reads the older form. Settings that
+placed things by hand are gone, such as `qr_capacity`, a `grid` or a `sheet` of a page, and
+the recovery metadata box. Stacks measure in their place: see [Stacks](#stacks), the grid of
+a stack for pages of QR codes, and [Fallback lines](#fallback-lines).
+
 A template has three parts:
 
 - `styles`: fonts named for their use, such as `document-title`, `metadata-label`, and
@@ -505,8 +511,8 @@ fills it:
 ```json
 "components": {
   "card": [
-    {"key": "panel", "kind": "panel", "panel": "card"},
-    {"key": "rail", "kind": "panel", "width": 1, "panel": "rail"}
+    {"key": "panel", "kind": "panel", "fill": "#f8fafc", "stroke": "#cbd5e1"},
+    {"key": "rail", "kind": "panel", "width": 1, "fill": "#1d4ed8"}
   ]
 },
 "elements": [
