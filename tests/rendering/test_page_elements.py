@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 
 import pytest
@@ -14,7 +15,11 @@ from ethernity.render.backend_dispatch import (
     plan_qr_pages,
     render_frames_to_pdf,
 )
+from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import list_design_definitions
+from ethernity.render.direct_pdf import document_inputs
+from ethernity.render.direct_pdf.artwork import document_values
+from ethernity.render.direct_pdf.metadata import recovery_fields
 from tests.rendering.external_design import INK, QR, write_design
 from tests.support.template_samples import A4, A5, LETTER, with_codes
 
@@ -23,6 +28,17 @@ pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 DESIGNS = tuple(list_design_definitions())
 TITLE = {"key": "title", "kind": "text", "box": [20, 20, 170, 8], "style": "body"}
 SHEETS = ("shard", "signing_key_shard")
+# The pages whose elements stand where they are printed, whatever their rows are.
+PAGES_WITH_ROOM_OF_THEIR_OWN = tuple(
+    (design, kind)
+    for design, definition in list_design_definitions().items()
+    for kind in ("main", "kit", "recovery", "kit_index")
+    if definition.supports_doc_type(kind)
+)
+# What a page paints and does not count among its elements: the rows of its document, the
+# ground that the engine rules behind a grid of codes, and lines.
+ROWS = re.compile(r"p\d+-(fallback|inventory)-")
+GRID_GROUND = re.compile(r"p\d+-grid-(background|[xy]-\d+)$")
 
 
 def by_key(page):
@@ -33,30 +49,101 @@ def place(rect):
     return pytest.approx((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm), abs=0.01)
 
 
-@pytest.mark.parametrize("size", (A4, A5), ids=("A4", "A5"))
-@pytest.mark.parametrize("kind", ("main", "kit"))
-@pytest.mark.parametrize("design", DESIGNS)
-def test_elements_of_a_page_of_codes_are_where_they_are_printed(tmp_path, design, kind, size):
-    codes = plan_qr_pages(design, size, kind).first.capacity + 1
+def sample(tmp_path, design, kind, size):
     case = baselines.VisualBaselineCase(design, kind, size.name, size)
+    return baselines.build_sample_inputs(case, tmp_path / "document.pdf")
+
+
+def printed_pages(tmp_path, inputs):
+    """Print a document and return what each of its pages paints, by the name of the part."""
     report = tmp_path / "layout.json"
-    inputs = with_codes(baselines.build_sample_inputs(case, tmp_path / "document.pdf"), codes)
     render_frames_to_pdf(replace(inputs, layout_debug_json_path=report))
-    printed = json.loads(report.read_text())["pages"]
+    return [
+        {part["component_id"]: part for part in page["components"]}
+        for page in json.loads(report.read_text())["pages"]
+    ]
 
-    for number in (1, 2):
-        parts = {part["component_id"]: part["rect"] for part in printed[number - 1]["components"]}
+
+def words_of(inputs, design, size):
+    """Return the words that a document prints, by the names its design has for them."""
+    kind = inputs.doc_type
+    words = document_values(document_inputs.build_document_render_context(inputs, doc_type=kind))
+    if kind == "recovery":
+        layout = load_page_template(design, size).document(kind).recovery
+        single_line = layout.passphrase.single_line
+        words |= recovery_fields(inputs.recovery_meta, single_line_passphrase=single_line).values()
+        words["print_mode"] = inputs.recovery_meta.passphrase_print_mode
+    return words
+
+
+def has_no_element(key, part):
+    """Return whether a painted part is one that a page does not count among its elements."""
+    return bool(part["component_type"] == "line" or ROWS.match(key) or GRID_GROUND.match(key))
+
+
+def sides(rect):
+    return tuple(rect[side] for side in ("x_mm", "y_mm", "width_mm", "height_mm"))
+
+
+def holds(outer, inner):
+    left, top, width, height = outer
+    x, y, inner_width, inner_height = inner
+    return (
+        left <= x + 0.01
+        and top <= y + 0.01
+        and x + inner_width <= left + width + 0.01
+        and y + inner_height <= top + height + 0.01
+    )
+
+
+@pytest.mark.parametrize("size", (A4, A5), ids=("A4", "A5"))
+@pytest.mark.parametrize(("design", "kind"), PAGES_WITH_ROOM_OF_THEIR_OWN)
+def test_elements_of_a_page_are_what_is_printed_and_where(tmp_path, design, kind, size):
+    inputs = sample(tmp_path, design, kind, size)
+    codes = None
+    if kind in ("main", "kit"):
+        codes = plan_qr_pages(design, size, kind).first.capacity + 1
+        inputs = with_codes(inputs, codes)
+    printed = printed_pages(tmp_path, inputs)
+    words = words_of(inputs, design, size)
+
+    roles = []
+    for number, parts in enumerate(printed, start=1):
         page = plan_page_elements(
-            design, size, kind, page_number=number, page_count=len(printed), codes=codes
+            design, size, kind, words, page_number=number, page_count=len(printed), codes=codes
         )
+        roles.append(page.role)
 
-        assert page.role == ("first", "later")[number - 1]
-        assert len(page.elements) > 5
-        for element in page.elements:
-            rect = parts[element.key]
-            assert place(element.rect) == tuple(
-                rect[side] for side in ("x_mm", "y_mm", "width_mm", "height_mm")
-            ), element.key
+        places = {element.key: place(element.rect) for element in page.elements}
+        assert len(places) == len(page.elements)
+        assert places == {
+            key: sides(part["rect"]) for key, part in parts.items() if not has_no_element(key, part)
+        }
+    assert roles[0] == "first" and set(roles[1:]) <= {"later", "trailing"}
+    if codes is not None:
+        assert roles[1] == "later"
+
+
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
+@pytest.mark.parametrize("kind", SHEETS)
+@pytest.mark.parametrize("design", DESIGNS)
+def test_sheet_has_its_printed_elements_and_the_room_its_rows_take(tmp_path, design, kind, size):
+    inputs = sample(tmp_path, design, kind, size)
+    (parts,) = printed_pages(tmp_path, inputs)
+    rows = [sides(part["rect"]) for key, part in parts.items() if ROWS.match(key)]
+
+    page = plan_page_elements(design, size, kind, words_of(inputs, design, size))
+
+    panels = {element.key: element for element in page.elements if element.kind == "panel"}
+    around = [key for key in panels if all(holds(sides(parts[key]["rect"]), row) for row in rows)]
+    assert rows and around
+    for key in around:
+        rect = panels[key].rect
+        room = (rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm)
+        assert all(holds(room, row) for row in rows), key
+    assert {element.key for element in page.elements} == {
+        key for key, part in parts.items() if not has_no_element(key, part)
+    }
 
 
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
