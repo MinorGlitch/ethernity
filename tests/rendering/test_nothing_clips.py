@@ -14,6 +14,7 @@ from functools import cache
 from itertools import combinations
 
 import pytest
+from pypdf import PdfReader
 from scripts import render_visual_baselines as baselines
 
 from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
@@ -21,6 +22,7 @@ from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
 from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_public_key
 from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import plan_qr_pages, render_frames_to_pdf
+from ethernity.render.checks import validate_fallback_text_in_pdf
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
@@ -34,8 +36,12 @@ SIZES = (
     PaperSize("LETTER", "Letter", 215.9, 279.4),
     PaperSize("CUSTOM", "Custom", 190, 285),
 )
+# Paper that is larger than the drawing of every design: a row of fallback text is longer on it.
+LARGE = PaperSize("CUSTOM", "Custom", 250, 353)
 KINDS = ("main", "recovery", "shard", "signing_key_shard", "kit", "kit_index")
 SHARDS = ("shard", "signing_key_shard")
+# The documents that print fallback text.
+TYPED = ("recovery", *SHARDS)
 # How many QR codes a backup or a kit is printed with; a page is the first page of the document.
 CODES = ("one", "a-page", "a-page-and-one", "120")
 # Patterns that a design draws behind its text on purpose.
@@ -65,14 +71,13 @@ FREE_TEXT = {
 }
 
 
-def _cases(kinds=KINDS):
+def _cases(kinds=KINDS, sizes=SIZES):
     for design in list_design_definitions().values():
         for kind in kinds:
             if kind in design.page_support:
-                for size in SIZES:
-                    yield pytest.param(
-                        design.name, kind, size, id=f"{size.name}-{kind}-{design.name}"
-                    )
+                for size in sizes:
+                    paper = size.name if size in SIZES else f"{size.width_mm:g}x{size.height_mm:g}"
+                    yield pytest.param(design.name, kind, size, id=f"{paper}-{kind}-{design.name}")
 
 
 @cache
@@ -139,9 +144,14 @@ def _long_values(tmp_path, design, kind, size):
 
 
 def _layout(tmp_path, inputs):
+    return _printed(tmp_path, inputs)[1]
+
+
+def _printed(tmp_path, inputs):
+    """Print a document and return what the renderer answers with the layout of its pages."""
     report = tmp_path / "layout.json"
-    render_frames_to_pdf(replace(inputs, layout_debug_json_path=report))
-    return json.loads(report.read_text())
+    result = render_frames_to_pdf(replace(inputs, layout_debug_json_path=report))
+    return result, json.loads(report.read_text())
 
 
 def _inside(inner, outer, slack=SLACK_MM):
@@ -194,6 +204,19 @@ def _printed_over(parts):
             yield from (f"{name} crosses {rule}" for rule, place in rules if _overlap(rect, place))
 
 
+def _whole(tmp_path, inputs):
+    """Print a document: nothing is cut off, and its fallback text reads back as it was given."""
+    result, layout = _printed(tmp_path, inputs)
+    assert _faults(layout) == []
+    if inputs.doc_type in TYPED:
+        validate_fallback_text_in_pdf(
+            document_label=inputs.doc_type,
+            reader=PdfReader(inputs.output_path),
+            fallback_sections=inputs.fallback_sections,
+            fallback_summary=result.fallback_summary,
+        )
+
+
 def _faults(layout):
     return [
         f"page {page['page_num']}: {fault}"
@@ -204,8 +227,21 @@ def _faults(layout):
 
 @pytest.mark.parametrize("design,kind,size", tuple(_cases()))
 def test_long_values_are_printed_whole(tmp_path, design, kind, size):
-    layout = _layout(tmp_path, _long_values(tmp_path, design, kind, size))
-    assert _faults(layout) == []
+    _whole(tmp_path, _long_values(tmp_path, design, kind, size))
+
+
+@pytest.mark.parametrize("values", ("sample", "longest"))
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(TYPED, (LARGE,))))
+def test_rows_of_fallback_text_are_printed_whole_on_large_paper(
+    tmp_path, design, kind, size, values
+):
+    make = _sample if values == "sample" else _long_values
+    _whole(tmp_path, make(tmp_path, design, kind, size))
+
+
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(TYPED)))
+def test_fallback_text_of_a_sample_is_printed_whole(tmp_path, design, kind, size):
+    _whole(tmp_path, _sample(tmp_path, design, kind, size))
 
 
 @pytest.mark.parametrize("codes", CODES)
