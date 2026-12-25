@@ -615,28 +615,26 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertTrue(
             _MODULE.is_manual_fallback_line_number_component(
                 archive_shard,
-                "p1-fallback-1-line",
+                "p1-fallback-1-number",
             )
         )
         self.assertTrue(
             _MODULE.is_manual_fallback_line_number_component(
                 forge_recovery,
-                "p2-fallback-0-3-0-fallback-line-number-1",
+                "p2-fallback-0-3-0-number",
             )
         )
         self.assertFalse(
             _MODULE.is_manual_fallback_line_number_component(
                 forge_shard,
-                "p1-fallback-3-fallback-line-1",
+                "p1-fallback-3-number",
             )
         )
         self.assertTrue(
-            _MODULE.is_fallback_component(archive_shard, "p1-fallback-1-line", "payload")
+            _MODULE.is_fallback_component(archive_shard, "p1-fallback-1-words", "payload")
         )
         self.assertFalse(
-            _MODULE.is_fallback_component(
-                forge_recovery, "p2-fallback-0-3-0-fallback-line-number-1", "payload"
-            )
+            _MODULE.is_fallback_component(forge_recovery, "p2-fallback-0-3-0-number", "payload")
         )
         self.assertFalse(
             _MODULE.is_manual_fallback_line_number_component(archive_shard, "p1-fallback-0-title")

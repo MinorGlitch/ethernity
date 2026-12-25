@@ -45,7 +45,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
 from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.template import LayoutElement, Template
+from ethernity.render.template import FallbackLines, LayoutElement, Template
 from ethernity.render.types import (
     ComponentLayout,
     DocumentOrigin,
@@ -714,11 +714,9 @@ def validate_qr_scans(
 
 
 def requires_manual_fallback_line_numbers(case: VisualBaselineCase) -> bool:
-    """Return whether this design/document renders explicitly numbered manual fallback rows."""
+    """Return whether this design/document numbers its manual fallback rows."""
 
-    page = case.page_spec or resolve_paper_size(case.paper_size)
-    document = load_page_template(case.design, page).document(case.doc_type)
-    return document.recovery is not None or bool(_fallback_component_keys(case, "number"))
+    return any(lines.number_style is not None for lines, _ in _fallback_holders(case))
 
 
 def is_manual_fallback_line_number_component(
@@ -735,74 +733,85 @@ def is_fallback_component(
     component_id: str,
     role: Literal["number", "payload", "panel"],
 ) -> bool:
-    """Match measured fallback components to their expanded template definitions."""
+    """Match measured components to the rows that print fallback lines.
 
-    keys = _fallback_component_keys(case, role)
-    if role != "panel" and "-fallback-" not in component_id:
+    The rows name their parts themselves: the number of a line ends in ``-number`` and its
+    words in ``-words``. The panel is the one the design draws behind the lines.
+    """
+
+    if role == "panel":
+        return any(component_id.endswith(f"-{key}") for key in _fallback_panel_keys(case))
+    if "-fallback-" not in component_id:
         return False
-    return any(component_id.endswith(f"-{key}") for key in keys)
+    if role == "number":
+        return requires_manual_fallback_line_numbers(case) and component_id.endswith("-number")
+    return component_id.endswith("-words")
 
 
 @cache
-def _fallback_component_keys(
-    case: VisualBaselineCase, role: Literal["number", "payload", "panel"]
-) -> tuple[str, ...]:
+def _fallback_holders(
+    case: VisualBaselineCase,
+) -> tuple[tuple[FallbackLines, tuple[LayoutElement, ...]], ...]:
+    """Return the lines of each page class and the panels the design draws behind them."""
     page = case.page_spec or resolve_paper_size(case.paper_size)
     template = load_page_template(case.design, page)
     document = template.document(case.doc_type)
-    if document.sheet:
-        holder, beside = _rows_holder(document.first.elements)
-        assert holder.stack is not None
-        if role != "panel":
-            elements = (holder.stack.rows["row"],)
+    if document.recovery:
+        pages = (document.first, document.page(2))
+    else:
+        pages = (document.first,)
+    found = []
+    for art in pages:
+        elements = expanded_elements(template, art.elements) if document.recovery else art.elements
+        try:
+            holder, beside = _rows_holder(elements)
+        except LookupError:
+            continue
+        assert holder.stack is not None and holder.stack.lines is not None
+        lines = holder.stack.lines
+        if lines.section is not None:
+            behind: tuple[LayoutElement, ...] = (lines.section,)
+        elif document.recovery:
+            behind = ()
         else:
-            elements = beside or tuple(
+            behind = beside or tuple(
                 element
-                for element in expanded_elements(template, document.first.elements)
+                for element in expanded_elements(template, art.elements)
                 if element.box == holder.box and element.stack is None
             )
-    elif document.recovery:
-        name = "section" if role == "panel" else "row"
-        holders = tuple(
-            _rows_holder(expanded_elements(template, page.elements))[0]
-            for page in (document.first, document.page(2))
-        )
-        elements = tuple(
-            holder.stack.rows[name]
-            for holder in holders
-            if holder.stack is not None and name in holder.stack.rows
-        )
-    else:
-        return ()
+        found.append((lines, behind))
+    return tuple(found)
+
+
+@cache
+def _fallback_panel_keys(case: VisualBaselineCase) -> tuple[str, ...]:
+    page = case.page_spec or resolve_paper_size(case.paper_size)
+    template = load_page_template(case.design, page)
     return tuple(
         element.key
-        for element in _drawn_elements(template, elements)
-        if (
-            element.kind == "panel" and element.fill is not None
-            if role == "panel"
-            else element.kind == "text"
-            and (f"{{{role}}}" in element.text or f"{{{role}:" in element.text)
-        )
+        for _, behind in _fallback_holders(case)
+        for element in _drawn_elements(template, behind)
+        if element.kind == "panel" and element.fill is not None
     )
 
 
 def _rows_holder(
     elements: Sequence[LayoutElement],
 ) -> tuple[LayoutElement, tuple[LayoutElement, ...]]:
-    """Return the stack that holds a sheet's fallback rows and what is stacked with it."""
+    """Return the stack that holds the fallback lines and what is stacked with it."""
     for element in elements:
         if element.stack is None:
             continue
-        if element.stack.rows:
+        if element.stack.lines:
             return element, ()
         for child in element.stack.children:
-            if child.stack is not None and child.stack.rows:
+            if child.stack is not None and child.stack.lines:
                 return child, element.stack.children
         try:
             return _rows_holder(element.stack.children)
         except LookupError:
             continue
-    raise LookupError("no stack holds fallback rows")
+    raise LookupError("no stack holds fallback lines")
 
 
 def _drawn_elements(
