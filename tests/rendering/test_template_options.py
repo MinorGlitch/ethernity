@@ -66,8 +66,6 @@ def test_recovery_page_without_a_metadata_block_prints_its_fallback(tmp_path, us
 def test_repeated_metadata_leaves_out_a_passphrase_that_has_its_own_pages(tmp_path, use_ledger):
     def repeat_first_page(document):
         document["continuation"] = None
-        recovery = document["recovery"]
-        recovery["continuation"] = recovery["first"]
 
     use_ledger("recovery", repeat_first_page)
 

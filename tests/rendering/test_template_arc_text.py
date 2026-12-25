@@ -82,7 +82,7 @@ def same_angle(first, second):
         (seal(max_lines=1), "cannot wrap or have max_lines"),
         (seal(after="code"), "cannot follow another element"),
         (seal(metadata="recovery_quorum"), "recovery value cannot be printed on an arc"),
-        (seal("{payload}"), "recovery value cannot be printed on an arc"),
+        (seal("{payload}"), "a fallback line is printed by the lines of a stack"),
         ({**seal(), "box": [65, 60, 80, 0]}, "a box with a width and a height"),
         (seal(style="loud"), "unknown text style: loud"),
     ),

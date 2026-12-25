@@ -203,11 +203,35 @@ def _without_rows(sheet):
     sheet["stack"]["children"] = sheet["stack"]["children"][:1]
 
 
+def _stack_with_lines(element):
+    stack = element.get("stack") or {}
+    if stack.get("lines"):
+        return stack
+    found = (_stack_with_lines(child) for child in stack.get("children", ()))
+    return next((stack for stack in found if stack), None)
+
+
+def _rows_of_its_own(sheet):
+    stack = _stack_with_lines(sheet)
+    stack["lines"] = None
+    stack["rows"] = {"row": {"key": "row", "kind": "panel", "height": 4}}
+
+
+def _too_narrow(sheet):
+    sheet["box"] = (0, 53, 38, 215)
+
+
+# What is said of a sheet with the columns of its smallest size too narrow for four letters.
+_NO_GROUP = "has no room for one group of a fallback line"
+
+
 @pytest.mark.parametrize(
     ("change", "error"),
     (
         (_too_short, "p1-lines: the fallback text does not fit its room of 182.0 x .* mm"),
+        (_too_narrow, f"p1-lines: a row 3.0 mm wide {_NO_GROUP} at 6.5 pt"),
         (_without_rows, "p1: this page has no stack that takes rows"),
+        (_rows_of_its_own, "p1-lines: a sheet prints its text in a stack with lines"),
     ),
 )
 def test_sheet_without_room_for_its_fallback_text_is_refused(tmp_path, monkeypatch, change, error):

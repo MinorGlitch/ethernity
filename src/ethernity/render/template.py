@@ -25,7 +25,7 @@ Extent = NonNegative | Literal["content", "fill"]
 _MAXIMUM_PATH_SEGMENTS = 2000
 # Coordinates in a template are rounded, so a drawing may end this far outside its box.
 _BOX_TOLERANCE = 0.01
-# The engine measures and numbers fallback lines by these bindings, in plain text only.
+# The words and the number of a fallback line: only the lines of a stack print them.
 _FALLBACK_BINDING = re.compile(r"\{(payload|number)\b")
 # Settings that only mean something to the stack an element is a child of.
 _CHILD_SETTINGS = ("width", "height", "share", "margin")
@@ -153,6 +153,93 @@ class GridLayout(TemplateModel):
         return self
 
 
+class LineSize(TemplateModel):
+    """One size at which fallback lines are printed.
+
+    ``font_size`` and ``title_size`` are in points; without them the lines have the size of
+    their styles. ``padding`` replaces the padding of the rows at this size.
+    """
+
+    font_size: Annotated[float, Field(ge=6)] | None = None
+    title_size: Annotated[float, Field(ge=6)] | None = None
+    columns: int = Field(default=1, ge=1, le=2)
+    padding: Edges | None = None
+    row_gap: NonNegative = 0
+
+
+class LinesHead(TemplateModel):
+    """A row over the lines of a page that names their columns."""
+
+    style: str
+    number: str = ""
+    words: str = ""
+    after: str = ""
+    padding: Edges = (0, 0, 0, 0)
+
+
+class FallbackLines(TemplateModel):
+    """The rows of a stack that print fallback text: one row for each line.
+
+    A row has the number of its line in a column of its own, as wide as the longest number
+    of the page, then ``gap``, then the words, which take the rest of the row. A line has as
+    many groups as fit the words at their printed size, less ``safety``. The row is as high
+    as its text and ``padding``, and the text stands in the middle of that height. A design
+    sets the look: the styles, whether lines are numbered (``number_style``), the padding,
+    a ``rule`` under each row, a panel behind the words, an element ``after`` the words and
+    a card behind each ``section``. It does not place anything in the row.
+
+    ``sizes`` are tried in order. A document of one page prints its text at the first size
+    at which all of it fits; a document of many pages at the first size at which a line
+    holds a group. The lengths across follow the scale of the stack. A row is as high on
+    every paper, unless ``scale_height`` is set: then it is lower on paper that is lower
+    than the drawing, by as much as the paper. The text keeps its size, and a row is
+    never made higher.
+    """
+
+    style: str
+    number_style: str | None = None
+    title_style: str
+    title_align: Literal["left", "words", "center"] = "left"
+    title_fill: Color | None = None
+    title_stroke: Color | None = None
+    line_width: Positive = 0.2
+    padding: Edges = (0, 0, 0, 0)
+    scale_height: bool = False
+    gap: NonNegative = 2
+    sizes: tuple[LineSize, ...] = Field(default=(LineSize(),), min_length=1)
+    safety: NonNegative = 0.2
+    rule: Color | None = None
+    rule_width: Positive = 0.2
+    words_fill: Color | None = None
+    words_stroke: Color | None = None
+    words_padding: Edges = (0, 0, 0, 0)
+    after: LayoutElement | None = None
+    head: LinesHead | None = None
+    section: LayoutElement | None = None
+    section_gap_rows: int = Field(default=0, ge=0)
+    fill_rows: bool = False
+    empty_rows: bool = False
+    balanced_columns: bool = False
+
+    @model_validator(mode="after")
+    def validate_cells(self) -> Self:
+        if self.after is not None:
+            problem = _stack_child_problem(self.after, "across")
+            if not problem and not isinstance(self.after.width, (int, float)):
+                problem = "the element after the words has a width"
+            if problem:
+                raise ValueError(f"after {self.after.key!r}: {problem}")
+        if self.section is not None:
+            problem = _stack_child_problem(self.section, "layers")
+            if problem:
+                raise ValueError(f"section {self.section.key!r}: {problem}")
+        if self.head is not None and self.head.after and self.after is None:
+            raise ValueError("a head names what stands after the words: the rows have nothing")
+        if self.head is not None and self.head.number and self.number_style is None:
+            raise ValueError("a head names the numbers: the lines are not numbered")
+        return self
+
+
 class StackLayout(TemplateModel):
     """Children placed after each is measured: one after another, or over each other in layers.
 
@@ -160,8 +247,9 @@ class StackLayout(TemplateModel):
     the page like a box. A stack without the setting has that of the stack it lies in.
 
     A stack has either children or ``rows``: templates by role for rows that the document
-    supplies, such as the lines of a fallback text. ``column_gap`` lies between their columns.
-    Or it has a ``grid``: cards for the QR codes of the page, as many as its room holds.
+    supplies, such as the entries of an inventory. Or it has ``lines``: the rows of a fallback
+    text; ``column_gap`` lies between their columns. Or it has a ``grid``: cards for the QR
+    codes of the page, as many as its room holds.
     """
 
     direction: Literal["down", "across", "layers"] = "down"
@@ -175,12 +263,14 @@ class StackLayout(TemplateModel):
     rows: dict[str, LayoutElement] = Field(default_factory=dict)
     column_gap: NonNegative = 0
     grid: GridLayout | None = None
+    lines: FallbackLines | None = None
 
     @model_validator(mode="after")
     def validate_children(self) -> Self:
-        if sum((bool(self.children), bool(self.rows), self.grid is not None)) != 1:
-            raise ValueError("a stack has either children, rows or a grid")
-        if self.rows and self.direction != "down":
+        held = (bool(self.children), bool(self.rows), self.grid is not None, self.lines is not None)
+        if sum(held) != 1:
+            raise ValueError("a stack has either children, rows, lines or a grid")
+        if (self.rows or self.lines) and self.direction != "down":
             raise ValueError("rows run down the page")
         if self.grid is not None:
             self._validate_grid_settings()
@@ -200,7 +290,7 @@ class StackLayout(TemplateModel):
     @property
     def holds_rows(self) -> bool:
         """Whether the document supplies rows to this stack or to a stack inside it."""
-        return bool(self.rows) or any(
+        return bool(self.rows or self.lines) or any(
             child.stack is not None and child.stack.holds_rows for child in self.children
         )
 
@@ -318,8 +408,15 @@ class LayoutElement(TemplateModel):
             raise ValueError("text is given either as text or as runs")
         if self.metadata:
             raise ValueError("a recovery value is printed as text, not as runs")
-        if any(_FALLBACK_BINDING.search(run.text) for run in self.runs):
-            raise ValueError("a fallback line is printed as text, not as runs")
+        return self
+
+    @model_validator(mode="after")
+    def validate_no_fallback_line(self) -> Self:
+        texts = (self.text, *(run.text for run in self.runs))
+        if any(_FALLBACK_BINDING.search(text) for text in texts):
+            raise ValueError(
+                "a fallback line is printed by the lines of a stack, not by a text of the design"
+            )
         return self
 
     @model_validator(mode="after")
@@ -332,8 +429,6 @@ class LayoutElement(TemplateModel):
             raise ValueError("only a text element has an angle")
         if self.after:
             raise ValueError("turned text cannot follow another element")
-        if _FALLBACK_BINDING.search(self.text):
-            raise ValueError("a fallback line cannot be turned")
         if not self.box[2] or not self.box[3]:
             raise ValueError("turned text requires a box with a width and a height")
         return self
@@ -352,26 +447,11 @@ class LayoutElement(TemplateModel):
             raise ValueError("text on an arc is one line: it cannot wrap or have max_lines")
         if self.after:
             raise ValueError("text on an arc cannot follow another element")
-        if self.metadata or _FALLBACK_BINDING.search(self.text):
+        if self.metadata:
             raise ValueError("a recovery value cannot be printed on an arc")
         if not self.box[2] or not self.box[3]:
             raise ValueError("text on an arc requires a box with a width and a height")
         return self
-
-    @property
-    def is_number(self) -> bool:
-        """Whether this text prints only the number of a fallback line."""
-        return self.text == "{number:02d}."
-
-    @property
-    def is_payload(self) -> bool:
-        """Whether this text prints only the characters of a fallback line."""
-        return self.text == "{payload}"
-
-    @property
-    def has_payload(self) -> bool:
-        """Whether this text prints fallback characters, alone or after their number."""
-        return "{payload}" in self.text
 
     @property
     def keeps_shape(self) -> bool:
@@ -494,7 +574,6 @@ class DocumentArtwork(TemplateModel):
     continuation: PageArtwork | None = None
     trailing: tuple[PageArtwork, ...] = ()
     recovery: RecoveryArtwork | None = None
-    sheet: SheetFallback | None = None
 
     def page(self, number: int) -> PageArtwork:
         """Return the artwork of a content page; pages are counted from one."""
@@ -562,6 +641,9 @@ class Template(TemplateModel):
                 held = (*element.stack.children, *element.stack.rows.values())
                 if element.stack.grid is not None:
                     held = (*held, element.stack.grid.card)
+                if element.stack.lines is not None:
+                    lines = element.stack.lines
+                    held = (*held, *(part for part in (lines.after, lines.section) if part))
                 self._check_uses(held, in_stack=True)
 
     def _check_component_cycle(self, name: str, ancestors: tuple[str, ...]) -> None:
@@ -614,23 +696,6 @@ def _validate_flow_references(node: dict) -> None:
             preceding.add(element["key"])
 
 
-class FallbackProfile(TemplateModel):
-    """How the fallback lines of a recovery page are measured and counted.
-
-    The lines are the rows of the stack with rows on the page. A row is ``row_height`` high,
-    less on a page shorter than the drawing, and a taller page holds more rows instead of
-    higher ones; with ``fill_rows`` the rows share out all the room of their stack. A line is
-    as long as the text of the row template that prints ``{payload}`` is wide, less
-    ``safety``, counted in ``body_style``.
-    """
-
-    row_height: Positive
-    body_style: str
-    safety: NonNegative = 0.2
-    columns: int = Field(default=1, ge=1, le=2)
-    fill_rows: bool = False
-
-
 class PassphraseLayout(TemplateModel):
     """A passphrase too long for the first page continues on pages of its own.
 
@@ -648,35 +713,6 @@ class PassphraseLayout(TemplateModel):
 
 
 class RecoveryArtwork(TemplateModel):
-    """How a recovery document fills its pages with fallback lines and a long passphrase."""
+    """How a recovery document prints a passphrase that is too long for its first page."""
 
-    first: FallbackProfile
-    continuation: FallbackProfile
     passphrase: PassphraseLayout
-    section_gap_rows: int = Field(default=0, ge=0)
-
-
-class SheetDensity(TemplateModel):
-    columns: int = Field(default=1, ge=1, le=2)
-    row_height: float = Field(gt=0)
-    font_size: float = Field(ge=6)
-    title_size: float = Field(ge=6)
-    title_height: Positive | None = None
-    row_gap: float = Field(default=0, ge=0)
-
-    @property
-    def title_extra_height(self) -> float:
-        return max(0, (self.title_height or self.row_height) - self.row_height)
-
-
-class SheetFallback(TemplateModel):
-    """How densely a one-page sheet may print its fallback text.
-
-    The first density whose lines fit the room of the stack with rows on the page is used.
-    That stack has a ``title`` and a ``row`` template; a line is as long as the text of the
-    row template that prints ``{payload}`` is wide, less ``safety``.
-    """
-
-    balanced_columns: bool = False
-    safety: float = 0.2
-    profiles: tuple[SheetDensity, ...] = Field(min_length=1)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import replace
 from itertools import pairwise
 
 import pytest
@@ -19,11 +18,12 @@ from ethernity.render.direct_pdf import document_inputs, engine
 from ethernity.render.direct_pdf.artwork import Artwork, document_values
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import build_document_surface
+from ethernity.render.direct_pdf.fallback_rows import LineRows
 from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.template import Template
-from ethernity.render.types import FallbackSection
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.rendering.fallback_lines import MONO, ROW_MM, lay_out, lines_of, plain, width_for
 from tests.support.template_samples import DESIGNS, SIZES, inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -78,25 +78,25 @@ def _page_values(inputs, number):
 def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, design, size):
     inputs = inputs_for(tmp_path, design, "recovery", size=size)
     template = load_page_template(design, size)
-    painter = Artwork(
-        build_document_surface(inputs), template, PdfRect(0, 0, size.width_mm, size.height_mm)
-    )
-    document = template.document("recovery")
+    surface = build_document_surface(inputs)
+    painter = Artwork(surface, template, PdfRect(0, 0, size.width_mm, size.height_mm))
     values = _page_values(inputs, 2)
-    place = painter.rows_place(document.page(2), values, prefix="p2")
-    row = painter.row_node(
-        place, "row", {"payload": "ybnd rfgh jkmn", "number": 50000}, "p2-fallback-0-0-0"
-    )
+    place = painter.rows_place(template.document("recovery").page(2), values, prefix="p2")
+    (first, *_) = place.element.stack.lines.sizes
+    short = LineRows(painter, place, first, values=values)
+    rows = short.with_numbers_to(50000)
+    row = rows.line("p2-fallback-0-0-0", "ybnd rfgh jkmn", 50000)
 
-    plans = painter.paint_plans(document.page(2), values, prefix="p2", rows=(row,))
+    (line,) = lines_of(row.place(PdfRect(0, 0, rows.cell_width_mm, rows.row_height_mm)))
 
-    texts = [p for p in plans if isinstance(p, TextBoxPlan) and "-fallback-0-0-0" in p.component_id]
-    assert any(p.lines[0].text.startswith("50000.") for p in texts)
-    assert all(not p.layout.overflow for p in texts)
-    number = next((p for p in texts if p.lines[0].text == "50000."), None)
-    if number is not None:
-        payload = next(p for p in texts if p.lines[0].text == "ybnd rfgh jkmn")
-        assert number.rect.right_mm < payload.rect.x_mm
+    assert line.text == "50000. ybnd rfgh jkmn"
+    assert not line.number.layout.overflow and not line.words.layout.overflow
+    assert line.number.rect.right_mm < line.words.rect.x_mm
+    label = surface.measure_text_width("50000.", line.number.fit.style)
+    assert line.number.rect.width_mm >= label
+    assert rows.row_height_mm == short.row_height_mm
+    assert rows.number_width_mm > short.number_width_mm
+    assert rows.line_length() <= short.line_length()
 
 
 def _forge(change):
@@ -109,13 +109,9 @@ def _forge(change):
 def test_lines_of_a_row_stand_side_by_side_in_columns_of_one_width(tmp_path):
     inputs = inputs_for(tmp_path, "forge", "recovery", payload_size=900)
     plan = engine.plan_document(build_document_surface(inputs), inputs)
-    lines = {
-        p.component_id: p.rect
-        for p in plan.page_plans[0].plans
-        if isinstance(p, TextBoxPlan) and "fallback-line-text" in p.component_id
-    }
-    left = lines["p1-fallback-0-1-0-fallback-line-text-1"]
-    right = lines["p1-fallback-0-1-1-fallback-line-text-1"]
+    lines = {line.key: line.words.rect for line in lines_of(plan.page_plans[0].plans)}
+    left = lines["p1-fallback-0-1-0"]
+    right = lines["p1-fallback-0-1-1"]
 
     assert (right.y_mm, right.width_mm) == pytest.approx((left.y_mm, left.width_mm))
     assert right.x_mm > left.right_mm
@@ -133,6 +129,21 @@ def test_recovery_page_without_a_stack_for_its_lines_is_refused(tmp_path, monkey
         render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
 
 
+def test_recovery_page_with_rows_of_its_own_for_its_lines_is_refused(tmp_path, monkeypatch):
+    def rows_of_its_own(document):
+        stack = next(e for e in document["continuation"]["elements"] if e["key"] == "fallback")
+        stack["stack"]["lines"] = None
+        stack["stack"]["rows"] = {"row": {"key": "row", "kind": "panel", "height": 4}}
+
+    template = _forge(rows_of_its_own)
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+
+    with pytest.raises(
+        ValueError, match="p2-fallback: a recovery page prints its text in a stack with lines"
+    ):
+        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+
+
 def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypatch):
     def leave_out_text(document):
         page = document["recovery"]["passphrase"]["page"]
@@ -146,65 +157,25 @@ def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypa
         render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
 
 
-MONO = {"family": "Courier", "size_pt": 7, "color": "#000000"}
-ROW_MM = 4
-
-
-def _plain(first=(10, 40, 180, 24), later=None, *, columns=1, gap=0, mono=MONO, row_mm=ROW_MM):
-    """Return a recovery document that is only a stack of fallback rows on each page."""
-
-    def page(box):
-        line = "{number:02d}. {payload}"
-        rows = {
-            "title": {"key": "title", "kind": "text", "height": row_mm, "text": "{title}"},
-            "row": {"key": "line", "kind": "text", "height": row_mm, "text": line, "max_lines": 1},
-        }
-        for template in rows.values():
-            template["style"] = "mono"
-        stack = {"key": "lines", "kind": "stack", "box": list(box), "stack": {"rows": rows}}
-        return {"elements": [stack]}
-
-    phrase = {"key": "phrase", "kind": "text", "box": [10, 10, 100, 100], "style": "mono"}
-    profile = {"row_height": row_mm, "body_style": "mono", "columns": columns}
-    recovery = {
-        "first": profile,
-        "continuation": profile,
-        "section_gap_rows": gap,
-        "passphrase": {
-            "page": {"elements": [phrase | {"text": "{continuation_text}"}]},
-            "style": "mono",
-            "guidance_style": "mono",
-            "width": 100,
-            "height": 20,
-        },
-    }
-    document = {"first": page(first), "continuation": page(later or first), "recovery": recovery}
-    template = {"styles": {"mono": mono}, "documents": {"recovery": document}}
-    return Template.model_validate_json(json.dumps(template))
-
-
 def _printed(tmp_path, monkeypatch, template, *payloads, design="archive"):
     """Lay out a recovery document; return its inputs, its plan, and what each page prints.
 
-    A page is a list of (row, column, section, text), a title with no column.
+    A page is a list of (row, column, section, text), a title with no column. The text of
+    a line is its number and its words, as a reader of the page copies them.
     """
-    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
-    inputs = inputs_for(tmp_path, design, "recovery")
-    frames = tuple(replace(inputs.frames[0], data=payload) for payload in payloads)
-    sections = tuple(FallbackSection(f"FRAME {i}", frame) for i, frame in enumerate(frames))
-    inputs = replace(inputs, frames=frames, fallback_sections=sections)
-    plan = engine.plan_document(build_document_surface(inputs), inputs)
+    made = lay_out(tmp_path, monkeypatch, template, *payloads, design=design)
     pages = []
-    for page in plan.page_plans:
+    for page in made.plan.page_plans:
         found = []
         for text in page.plans:
-            name = re.fullmatch(r"p\d+-fallback-(\d+)-(\d+)-(\d+)-(title|line)", text.component_id)
+            name = re.fullmatch(r"p\d+-fallback-(\d+)-(\d+)-\d+-title", text.component_id)
             if name and isinstance(text, TextBoxPlan):
-                section, row, column = (int(name[index]) for index in (1, 2, 3))
-                column = None if name[4] == "title" else column
-                found.append((row, column, section, text.lines[0].text))
-        pages.append(found)
-    return inputs, plan, pages
+                found.append((int(name[2]), None, int(name[1]), text.lines[0].text))
+        for line in lines_of(page.plans):
+            section, row, column = (int(part) for part in line.key.split("-")[-3:])
+            found.append((row, column, section, line.text))
+        pages.append(sorted(found, key=lambda entry: (entry[0], entry[1] or 0)))
+    return made.inputs, made.plan, pages
 
 
 def _lines(pages):
@@ -216,12 +187,6 @@ def _groups(page):
     return {
         len(text.split(". ", 1)[1].split()) for _, column, _, text in page if column is not None
     }
-
-
-def _width_for(groups, mono=MONO):
-    """Return a width that holds `groups` groups after a two-digit number, and no digit more."""
-    character_mm = 0.6 * mono["size_pt"] * 25.4 / 72
-    return (len("00. ") + 5 * groups - 1 + 0.5) * character_mm + 0.2
 
 
 def _payload(pages, section):
@@ -240,9 +205,9 @@ def test_gap_between_sections_is_kept_inside_a_page_and_dropped_at_its_top(
     tmp_path, monkeypatch, columns, gap
 ):
     payloads = (b"x",) * 5
-    _, _, close = _printed(tmp_path, monkeypatch, _plain(columns=columns), *payloads)
+    _, _, close = _printed(tmp_path, monkeypatch, plain(columns=columns), *payloads)
 
-    _, plan, pages = _printed(tmp_path, monkeypatch, _plain(columns=columns, gap=gap), *payloads)
+    _, plan, pages = _printed(tmp_path, monkeypatch, plain(columns=columns, gap=gap), *payloads)
 
     assert _lines(pages) == _lines(close)
     assert len(pages) >= len(close)
@@ -257,7 +222,7 @@ def test_gap_between_sections_is_kept_inside_a_page_and_dropped_at_its_top(
 
 
 def test_numbers_continue_over_pages_and_a_title_stays_with_its_first_line(tmp_path, monkeypatch):
-    template = _plain((10, 40, 180, 12))
+    template = plain((10, 40, 180, 12))
 
     _, _, pages = _printed(tmp_path, monkeypatch, template, b"x" * 600, b"y" * 600)
 
@@ -276,9 +241,9 @@ def test_numbers_continue_over_pages_and_a_title_stays_with_its_first_line(tmp_p
 
 
 def test_title_that_would_end_a_page_starts_the_next_one(tmp_path, monkeypatch):
-    whole = _plain((10, 40, 180, 80))
+    whole = plain((10, 40, 180, 80))
     _, _, (only,) = _printed(tmp_path, monkeypatch, whole, b"first")
-    template = _plain((10, 40, 180, (len(only) + 1) * ROW_MM))
+    template = plain((10, 40, 180, (len(only) + 1) * ROW_MM))
 
     _, _, pages = _printed(tmp_path, monkeypatch, template, b"first", b"second")
 
@@ -288,17 +253,17 @@ def test_title_that_would_end_a_page_starts_the_next_one(tmp_path, monkeypatch):
 
 
 def test_page_that_cannot_keep_a_title_with_its_first_line_is_refused(tmp_path, monkeypatch):
-    template = _plain((10, 40, 180, ROW_MM))
+    template = plain((10, 40, 180, ROW_MM))
 
     with pytest.raises(
         ValueError,
-        match="fallback: page 1 cannot keep p1-fallback-0-0-0-title with the row after it",
+        match="fallback: page 1 cannot keep p1-fallback-0-0-0 with the row after it",
     ):
         _printed(tmp_path, monkeypatch, template, b"x")
 
 
 def test_page_without_room_for_a_row_is_refused(tmp_path, monkeypatch):
-    template = _plain((10, 40, 180, ROW_MM - 1))
+    template = plain((10, 40, 180, ROW_MM - 1))
 
     with pytest.raises(ValueError, match="fallback: page 1 has no room for p1-fallback-0-0-0"):
         _printed(tmp_path, monkeypatch, template, b"x")
@@ -306,7 +271,7 @@ def test_page_without_room_for_a_row_is_refused(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("width", (140, 190))
 def test_each_page_holds_the_rows_its_stack_has_room_for(tmp_path, monkeypatch, width):
-    template = _plain((10, 50, width, 30), (10, 40, width, 43))
+    template = plain((10, 50, width, 30), (10, 40, width, 43))
 
     inputs, plan, pages = _printed(tmp_path, monkeypatch, template, b"x" * 4000)
 
@@ -318,15 +283,15 @@ def test_each_page_holds_the_rows_its_stack_has_room_for(tmp_path, monkeypatch, 
 
 
 def test_wider_rows_hold_longer_lines_on_fewer_pages(tmp_path, monkeypatch):
-    narrow = _printed(tmp_path, monkeypatch, _plain((10, 50, 140, 100)), b"x" * 4000)[2]
-    wide = _printed(tmp_path, monkeypatch, _plain((10, 50, 190, 100)), b"x" * 4000)[2]
+    narrow = _printed(tmp_path, monkeypatch, plain((10, 50, 140, 100)), b"x" * 4000)[2]
+    wide = _printed(tmp_path, monkeypatch, plain((10, 50, 190, 100)), b"x" * 4000)[2]
 
     assert len(_lines(wide)[0]) > len(_lines(narrow)[0])
     assert len(wide) < len(narrow)
 
 
 def test_wider_later_pages_print_longer_lines_and_lose_nothing(tmp_path, monkeypatch):
-    template = _plain((10, 50, 120, 60), (10, 40, 190, 80))
+    template = plain((10, 50, 120, 60), (10, 40, 190, 80))
 
     inputs, _, pages = _printed(tmp_path, monkeypatch, template, b"x" * 4000)
 
@@ -339,21 +304,24 @@ def test_wider_later_pages_print_longer_lines_and_lose_nothing(tmp_path, monkeyp
 
 
 def test_longer_numbers_make_shorter_lines_on_the_pages_that_print_them(tmp_path, monkeypatch):
-    template = _plain((10, 40, _width_for(16), 80))
+    template = plain((10, 40, width_for(16), 80))
 
     inputs, _, pages = _printed(tmp_path, monkeypatch, template, b"x" * 12_000)
 
     numbers = [int(text.split(". ")[0]) for text in _lines(pages)]
     assert numbers == list(range(1, len(numbers) + 1))
-    assert numbers[-1] >= 100 > len(pages[0])
-    assert [_groups(page) for page in pages[:-1]] == [{16}, *[{15}] * (len(pages) - 2)]
+    longest = [int(_lines([page])[-1].split(". ")[0]) for page in pages[:-1]]
+    assert longest[1] < 100 <= longest[-1]
+    assert [_groups(page) for page in pages[:-1]] == [
+        {16} if number < 100 else {15} for number in longest
+    ]
     assert _payload(pages, 0) == encode_zbase32(encode_frame(inputs.frames[0]))
 
 
 def test_first_page_with_longer_numbers_prints_shorter_lines(tmp_path, monkeypatch):
     small = MONO | {"size_pt": 6}
     rows = 105
-    template = _plain((10, 10, _width_for(20, small), rows * 2.6), mono=small, row_mm=2.6)
+    template = plain((10, 10, width_for(20, small), rows * 2.6), mono=small, row_mm=2.6)
     sparse = _printed(tmp_path, monkeypatch, template, b"s" * 3_000)[2]
 
     dense = _printed(tmp_path, monkeypatch, template, b"d" * 12_000)[2]
@@ -363,35 +331,8 @@ def test_first_page_with_longer_numbers_prints_shorter_lines(tmp_path, monkeypat
     assert _groups(dense[0]) == {19}
 
 
-def test_number_in_a_text_of_its_own_leaves_the_lines_their_length(tmp_path, monkeypatch):
-    def separate(document):
-        for page in (document["first"], document["continuation"]):
-            (stack,) = page["elements"]
-            line = stack["stack"]["rows"]["row"]
-            number = line | {"key": "number", "width": 12, "text": "{number:02d}.", "fit": "shrink"}
-            payload = line | {"width": "fill", "text": "{payload}"}
-            stack["stack"]["rows"]["row"] = {
-                "key": "line",
-                "kind": "stack",
-                "height": ROW_MM,
-                "stack": {"direction": "across", "children": [number, payload]},
-            }
-
-    data = json.loads(_plain((10, 40, 120, 80)).model_dump_json())
-    separate(data["documents"]["recovery"])
-    template = Template.model_validate_json(json.dumps(data))
-    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
-    inputs = inputs_for(tmp_path, "archive", "recovery", payload_size=10_000)
-
-    plan = engine.plan_document(build_document_surface(inputs), inputs)
-
-    lines = plan.fallback_summary.emitted_fallback_lines
-    assert len(lines) > 100
-    assert len({len(line) for line in lines[:-1]}) == 1
-
-
 def test_first_page_of_a_design_that_says_so_takes_one_section(tmp_path, monkeypatch):
-    template = _plain((10, 40, 180, 80), columns=2)
+    template = plain((10, 40, 180, 80), columns=2)
 
     _, _, pages = _printed(tmp_path, monkeypatch, template, b"x", b"y", b"z", design="forge")
 

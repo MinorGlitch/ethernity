@@ -70,8 +70,11 @@ def surface():
         (text(QUORUM, text="2 of 3"), "either as text or as runs"),
         ({**text(QUORUM), "kind": "panel", "fill": "#ffffff"}, "only a text element has runs"),
         (text(QUORUM, metadata="recovery_quorum"), "recovery value is printed as text"),
-        (text([{"text": "{number:02d}. "}, {"text": "x"}]), "fallback line is printed as text"),
-        (text([{"text": "{payload}"}]), "fallback line is printed as text"),
+        (
+            text([{"text": "{number:02d}. "}, {"text": "x"}]),
+            "a fallback line is printed by the lines of a stack",
+        ),
+        (text([{"text": "{payload}"}]), "a fallback line is printed by the lines of a stack"),
         (text([{"text": ""}]), "text"),
         (text([{"style": "strong"}]), "text"),
         (text([{"text": "x", "size": 9}]), "size"),

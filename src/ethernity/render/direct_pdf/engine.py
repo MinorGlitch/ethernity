@@ -50,16 +50,15 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
     painter = Artwork(surface, template, geometry.rect)
     fallback: FallbackSummary | None = None
     payloads: tuple[bytes | str, ...] = ()
+    where = page_name(load_design_definition(inputs.design_name).name, kind, geometry.paper)
     if kind in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
         payloads = document_inputs.resolved_qr_payloads(inputs)
-        design = load_design_definition(inputs.design_name).name
-        where = page_name(design, kind, geometry.paper)
         pages = qr_document(painter, inputs, context, payloads, where=where)
     elif kind == DOC_TYPE_RECOVERY:
-        pages, fallback = recovery_document(painter, inputs, context)
+        pages, fallback = recovery_document(painter, inputs, context, where=where)
     elif kind in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
         payloads = (document_inputs.resolved_single_qr_payload(inputs),)
-        pages, fallback = sheet_document(painter, inputs, context, payloads[0])
+        pages, fallback = sheet_document(painter, inputs, context, payloads[0], where=where)
     else:
         pages = inventory_document(painter, inputs, context)
     page_plans = tuple(

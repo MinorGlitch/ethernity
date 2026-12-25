@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, is_dataclass, replace
+from dataclasses import dataclass, field, is_dataclass, replace
+from functools import cached_property
 from itertools import groupby
 
-from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.render.direct_pdf import fallback_layout, flow
 from ethernity.render.direct_pdf.artwork import (
     Artwork,
-    RowsPlace,
     document_values,
     expanded_elements,
     text_style,
 )
 from ethernity.render.direct_pdf.document_inputs import DocumentRenderContext
+from ethernity.render.direct_pdf.fallback_rows import GROUP_SIZE, LineRows, NoRoomForLine
 from ethernity.render.direct_pdf.metadata import RecoveryFields, recovery_fields
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.recovery_metadata import (
@@ -24,39 +24,37 @@ from ethernity.render.direct_pdf.recovery_metadata import (
     RecoveryPassphrasePagination,
     paginate_recovery_passphrase,
 )
-from ethernity.render.direct_pdf.text_measure import measured_grouped_line_length
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.recovery_meta import PASSPHRASE_PRINT_MODE_LITERAL, RecoveryMeta
-from ethernity.render.template import (
-    FallbackProfile,
-    LayoutElement,
-    PageArtwork,
-    PassphraseLayout,
-)
+from ethernity.render.template import PageArtwork, PassphraseLayout
 from ethernity.render.types import FallbackSummary, RenderInputs
-
-_GROUP_SIZE = 4
 
 
 @dataclass(frozen=True)
 class _PageRows:
-    """The stack of a page class that takes the fallback lines, and the height of its rows."""
+    """The rows of a page, and the height they have on it."""
 
-    place: RowsPlace
-    data: FallbackProfile
-    pitch_mm: float
+    rows: LineRows
+
+    @cached_property
+    def line_length(self) -> int:
+        return self.rows.line_length()
 
     @property
     def row_height_mm(self) -> float:
         """Return the height of a row; rows that fill share out the room of their stack."""
-        count = flow.spare_rows((), self.place.room, self.pitch_mm)
-        if not self.data.fill_rows or not count:
-            return self.pitch_mm
-        return self.place.room.height_mm / count
+        rows = self.rows
+        count = flow.spare_rows((), rows.room, rows.row_height_mm)
+        if not rows.layout.fill_rows or not count:
+            return rows.row_height_mm
+        return rows.room.height_mm / count
 
     @property
-    def templates(self) -> Mapping[str, LayoutElement]:
-        return self.place.element.stack.rows if self.place.element.stack else {}
+    def title_height_mm(self) -> float:
+        return max(self.row_height_mm, self.rows.title_height_mm)
+
+    def numbered_to(self, widest_number: int) -> _PageRows:
+        return _PageRows(self.rows.with_numbers_to(widest_number))
 
 
 @dataclass(frozen=True)
@@ -89,20 +87,30 @@ class _FallbackRows:
     A page prints lines as long as its rows are wide and as many side by side as it has
     columns. A title stays with the first lines of its section, and the gap between two
     sections is dropped where a page starts.
+
+    ``classes`` are the rows of the first page and of the pages after it. ``longest`` is the
+    longest number that a page keeps a column for, by the page counted from zero.
     """
 
-    painter: Artwork
     classes: tuple[_PageRows, _PageRows]
-    lengths: tuple[int, int]
-    gap_rows: int
     first_page_single_section: bool
     text: fallback_layout.FallbackCursor
+    longest: Mapping[int, int] = field(default_factory=dict)
     gap_left: int = 0
     following: tuple[fallback_layout.FallbackCursor, int] | None = None
+    _made: dict[tuple[int, int], _PageRows] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def done(self) -> bool:
         return self.text.done
+
+    def page_rows(self, page: int) -> _PageRows:
+        """Return the rows of a page, with a column for the longest number it prints."""
+        longest = self.longest.get(page, 0)
+        made = (min(page, 1), len(str(longest)))
+        if made not in self._made:
+            self._made[made] = self.classes[made[0]].numbered_to(longest)
+        return self._made[made]
 
     def mark(self) -> object:
         return self.text, self.gap_left
@@ -119,37 +127,34 @@ class _FallbackRows:
         text = self.text
         if text.done or (page == 0 and self.first_page_single_section and text.section_index):
             return None
-        rows = self.classes[min(page, 1)]
+        page_rows = self.page_rows(page)
+        rows = page_rows.rows
         prefix = f"p{page + 1}-fallback"
         if self.gap_left and position:
             self.following = text, self.gap_left - 1
-            return _Row(_kept(_blank_row(self.painter, rows, prefix, position)))
+            return _Row(_kept(_blank_row(page_rows, prefix, position)))
         title = text.title
         if title is not None:
             self.following = text.after_title(), 0
-            node = self.painter.row_node(
-                rows.place,
-                "title",
-                {"title": title.title},
-                f"{prefix}-{title.section_index}-{position}-0",
-                height_mm=rows.row_height_mm,
-            )
             placed = fallback_layout.FallbackPageEntry(title, position, None)
-            return _Row(_kept(node), title.section_index, (placed,))
+            node = _entries_row(page_rows, prefix, (placed,))
+            return _Row(node, title.section_index, (placed,))
         section = text.section_index
         lines: list[fallback_layout.FallbackPageEntry] = []
-        while len(lines) < rows.data.columns and text.section_index == section:
-            line, text = text.line(self.lengths[min(page, 1)])
+        while len(lines) < rows.columns and text.section_index == section:
+            line, text = text.line(page_rows.line_length)
             lines.append(
                 fallback_layout.FallbackPageEntry(line, position, line.line_number, len(lines))
             )
-        self.following = text, self.gap_rows if text.section_index != section else 0
-        return _Row(_lines_row(self.painter, rows, prefix, position, lines), section, tuple(lines))
+        gap = rows.layout.section_gap_rows if text.section_index != section else 0
+        self.following = text, gap
+        return _Row(_entries_row(page_rows, prefix, lines), section, tuple(lines))
 
 
 def recovery_document(
-    painter: Artwork, inputs: RenderInputs, context: DocumentRenderContext
+    painter: Artwork, inputs: RenderInputs, context: DocumentRenderContext, *, where: str
 ) -> tuple[list[list[PaintPlan]], FallbackSummary]:
+    """Return the pages of a recovery document; ``where`` names it when a page is refused."""
     document = painter.definition.document(inputs.doc_type)
     spec = document.recovery
     meta = inputs.recovery_meta
@@ -170,19 +175,12 @@ def recovery_document(
     later = {**values, **_later_fields(fields, bool(pagination.continuation_pages)).values()}
 
     classes = (
-        _page_rows(painter, spec.first, document.first, values, "p1"),
-        _page_rows(painter, spec.continuation, document.page(2), later, "p2"),
+        _page_rows(painter, document.first, values, "p1", where),
+        _page_rows(painter, document.page(2), later, "p2", where),
     )
-    text = fallback_layout.fallback_text(inputs.fallback_sections or (), group_size=_GROUP_SIZE)
-    source = _FallbackRows(
-        painter,
-        classes,
-        (0, 0),
-        spec.section_gap_rows,
-        context.capabilities.recovery_first_page_single_section,
-        text,
-    )
-    cut = _fallback_pages(source)
+    text = fallback_layout.fallback_text(inputs.fallback_sections or (), group_size=GROUP_SIZE)
+    single = context.capabilities.recovery_first_page_single_section
+    cut, rows_of = _fallback_pages(_FallbackRows(classes, single, text))
 
     count = len(cut) + len(pagination.continuation_pages)
     pages = []
@@ -193,7 +191,7 @@ def recovery_document(
             "page_number": number,
             "page_count": count,
         }
-        rows = _page_nodes(painter, classes[min(number, 2) - 1], number, taken)
+        rows = _page_nodes(rows_of.page_rows(number - 1), number, taken)
         pages.append(
             painter.paint_plans(document.page(number), shown, prefix=f"p{number}", rows=rows)
         )
@@ -208,70 +206,56 @@ def recovery_document(
 
 def _page_rows(
     painter: Artwork,
-    data: FallbackProfile,
     art: PageArtwork,
     values: Mapping[str, str | int],
     prefix: str,
+    where: str,
 ) -> _PageRows:
-    """Return the stack with rows of a page and the room the rest of the page leaves it."""
+    """Return the rows of a page at the first size at which a line holds a group."""
     place = painter.rows_place(art, values, prefix=prefix)
-    return _PageRows(place, data, data.row_height * min(1, place.factors[1]))
+    stack = place.element.stack
+    if stack is None or stack.lines is None:
+        raise ValueError(f"{place.key}: a recovery page prints its text in a stack with lines")
+    refusal: NoRoomForLine | None = None
+    for size in stack.lines.sizes:
+        rows = LineRows(painter, place, size, values=values)
+        try:
+            rows.line_length()
+        except NoRoomForLine as exc:
+            refusal = exc
+            continue
+        return _PageRows(rows)
+    raise ValueError(f"{where}: {place.key}: {refusal}") from refusal
 
 
-def _fallback_pages(source: _FallbackRows) -> list[list[_Row]]:
+def _fallback_pages(source: _FallbackRows) -> tuple[list[list[_Row]], _FallbackRows]:
     """Cut the fallback text into pages, with lines as long as each page prints them.
 
-    A number printed in the text of its line takes room from the line. Longer numbers make
-    shorter lines and so more of them: the text is cut again until the lengths hold.
+    The column of numbers of a page is as wide as its longest number, and its words take
+    the rest: a page with longer numbers has shorter lines. Shorter lines are more lines, so
+    the text is cut again until every page has the column that its numbers need. A column
+    is never made narrower again, which ends the cutting.
     """
-    widest = (0, 0)
-    lengths = _line_lengths(source, widest)
+    longest: dict[int, int] = {}
     while True:
+        cut = replace(source, longest=dict(longest))
         pages = flow.break_rows(
-            replace(source, lengths=lengths),
-            lambda page: source.classes[min(page, 1)].place.room,
-            "fallback",
+            cut, lambda page, cut=cut: cut.page_rows(page).rows.room, "fallback"
         )
-        printed = _printed_pages(pages)
-        widest = (
-            max(widest[0], fallback_layout.largest_line_number(printed[:1])),
-            max(widest[1], fallback_layout.largest_line_number(printed[1:])),
-        )
-        measured = _line_lengths(source, widest)
-        if measured == lengths:
-            return pages
-        if measured[0] > lengths[0] or measured[1] > lengths[1]:
-            raise RuntimeError("fallback lines must not grow longer when their numbers do")
-        lengths = measured
+        grown = {
+            page: number
+            for page, printed in enumerate(_printed_pages(pages))
+            if _digits(number := fallback_layout.largest_line_number((printed,)))
+            > _digits(longest.get(page, 0))
+        }
+        if not grown:
+            return pages, cut
+        longest.update(grown)
 
 
-def _line_lengths(source: _FallbackRows, widest: tuple[int, int]) -> tuple[int, int]:
-    first, continuation = source.classes
-    return (
-        _line_length(source.painter, first, widest[0]),
-        _line_length(source.painter, continuation, widest[1]),
-    )
-
-
-def _line_length(painter: Artwork, rows: _PageRows, widest_number: int) -> int:
-    """Return how many characters a line of this page has, with its spaces.
-
-    A line is as long as the text of the row that prints it is wide. A number printed in
-    the same text comes off that width; a number in a text of its own does not.
-    """
-    place, data = rows.place, rows.data
-    gaps = (data.columns - 1) * place.column_gap_mm
-    cell = flow.Size((place.room.width_mm - gaps) / data.columns, rows.row_height_mm)
-    values = {"payload": ZBASE32_ALPHABET[0], "number": widest_number}
-    room = painter.text_room(place, "row", "payload", values, cell)
-    return measured_grouped_line_length(
-        painter.surface,
-        style=text_style(painter.definition, data.body_style),
-        alphabet=ZBASE32_ALPHABET,
-        group_size=_GROUP_SIZE,
-        max_width_mm=room.width_mm - room.lead_mm,
-        safety_mm=data.safety,
-    )
+def _digits(number: int) -> int:
+    """Return how many digits a number has: what the width of its column depends on."""
+    return len(str(number))
 
 
 def _printed_pages(pages: Sequence[Sequence[_Row]]) -> tuple[fallback_layout.FallbackPage, ...]:
@@ -282,57 +266,49 @@ def _printed_pages(pages: Sequence[Sequence[_Row]]) -> tuple[fallback_layout.Fal
     )
 
 
-def _page_nodes(
-    painter: Artwork, rows: _PageRows, number: int, taken: Sequence[_Row]
-) -> list[flow.Node]:
-    """Return the rows of a page, each section on its card, then empty rows if it draws them."""
+def _page_nodes(page_rows: _PageRows, number: int, taken: Sequence[_Row]) -> list[flow.Node]:
+    """Return the rows of a page: its head, each section on its card, then empty rows."""
+    rows = page_rows.rows
     prefix = f"p{number}-fallback"
     result: list[flow.Node] = []
+    head = rows.head(f"{prefix}-head")
+    if head is not None:
+        result.append(head)
     for section, group in groupby(taken, key=lambda row: row.section):
-        built = [row.node for row in group]
-        if section is None or "section" not in rows.templates:
+        built = [
+            _entries_row(page_rows, prefix, row.entries) if row.entries else row.node
+            for row in group
+        ]
+        if section is None or rows.layout.section is None:
             result.extend(built)
-            continue
-        key = f"{prefix}-section-{section}"
-        card = painter.row_node(rows.place, "section", {}, key)
-        lines = flow.Stack(f"{key}-rows", flow.Sizing(), tuple(built))
-        result.append(flow.Stack(key, flow.Sizing(), (card, lines), "layers"))
-    if "empty" in rows.templates:
-        spare = flow.spare_rows(taken, rows.place.room, rows.row_height_mm)
-        result.extend(
-            _blank_row(painter, rows, prefix, len(taken) + index) for index in range(spare)
-        )
+        else:
+            result.append(rows.section(f"{prefix}-section-{section}", built))
+    if rows.layout.empty_rows:
+        spare = flow.spare_rows(taken, rows.room, page_rows.row_height_mm)
+        result.extend(_blank_row(page_rows, prefix, len(taken) + index) for index in range(spare))
     return result
 
 
-def _blank_row(painter: Artwork, rows: _PageRows, prefix: str, position: int) -> flow.Node:
-    """Return a row without text: the empty row of the page if it draws one."""
-    height = rows.row_height_mm
-    if "empty" in rows.templates:
-        key = f"{prefix}-empty-{position}"
-        return painter.row_node(rows.place, "empty", {}, key, height_mm=height)
-    return flow.Stack(f"{prefix}-gap-{position}", flow.Sizing(height=height), ())
+def _blank_row(page_rows: _PageRows, prefix: str, position: int) -> flow.Node:
+    """Return a row without text."""
+    return page_rows.rows.blank(f"{prefix}-empty-{position}", height_mm=page_rows.row_height_mm)
 
 
-def _lines_row(
-    painter: Artwork,
-    rows: _PageRows,
-    prefix: str,
-    position: int,
-    lines: Sequence[fallback_layout.FallbackPageEntry],
+def _entries_row(
+    page_rows: _PageRows, prefix: str, entries: Sequence[fallback_layout.FallbackPageEntry]
 ) -> flow.Node:
-    """Return the lines of one row, side by side when the page has columns."""
-    place, height = rows.place, rows.row_height_mm
-    cells: list[flow.Node | None] = [None] * rows.data.columns
-    for placed in lines:
+    """Return the row of a title, or of lines: side by side when the page has columns."""
+    rows, height = page_rows.rows, page_rows.row_height_mm
+    position = entries[0].row_index
+    cells: list[flow.Node | None] = [None] * rows.columns
+    for placed in entries:
         entry = placed.entry
-        assert isinstance(entry, fallback_layout.FallbackLineEntry)
         key = f"{prefix}-{entry.section_index}-{position}-{placed.column_index}"
-        values = {"payload": entry.text, "number": entry.line_number}
-        cells[placed.column_index] = painter.row_node(place, "row", values, key, height_mm=height)
-    if len(cells) == 1 and cells[0] is not None:
-        return cells[0]
-    return painter.cells_node(place, f"{prefix}-row-{position}", cells, height)
+        if isinstance(entry, fallback_layout.FallbackTitleEntry):
+            # A title stays on the page of the lines under it.
+            return _kept(rows.title(key, entry.title, height_mm=page_rows.title_height_mm))
+        cells[placed.column_index] = rows.line(key, entry.text, entry.line_number, height_mm=height)
+    return rows.side_by_side(f"{prefix}-row-{position}", cells, height)
 
 
 def _kept(node: flow.Node) -> flow.Node:

@@ -233,52 +233,21 @@
                     "kind": "stack",
                     "stack": {
                       "padding": [3, 10, 3, 10],
-                      "rows": {
-                        "title": {
-                          "key": "title",
-                          "kind": "text",
-                          "height": 4,
-                          "style": "heading",
-                          "text": "{title}",
-                          "fit": "shrink"
-                        },
-                        "row": {
-                          "key": "row",
-                          "kind": "stack",
-                          "stack": {
-                            "direction": "layers",
-                            "children": [
-                              {
-                                "key": "number",
-                                "kind": "text",
-                                "box": [0, 0, 8, 4],
-                                "style": "payload",
-                                "text": "{number:02d}.",
-                                "fit": "shrink"
-                              },
-                              {
-                                "key": "payload",
-                                "kind": "text",
-                                "box": [10, 0, 148, 4],
-                                "style": "payload",
-                                "text": "{payload}",
-                                "max_lines": 1
-                              }
-                            ]
-                          }
-                        }
+                      "lines": {
+                        "style": "payload",
+                        "number_style": "payload",
+                        "title_style": "heading",
+                        "padding": [0.5113, 0, 0.5113, 0],
+                        "sizes": [
+                          {"font_size": 8, "title_size": 8},
+                          {"font_size": 6.5, "title_size": 6.5, "padding": [0.2404, 0, 0.2404, 0]}
+                        ]
                       }
                     }
                   }
                 ]
               }
             }
-          ]
-        },
-        "sheet": {
-          "profiles": [
-            {"row_height": 4, "font_size": 8, "title_size": 8},
-            {"row_height": 2.9, "font_size": 6.5, "title_size": 6.5}
           ]
         }
       }

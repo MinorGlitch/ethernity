@@ -244,7 +244,7 @@ def test_stack_with_a_grid_and_children_is_refused_when_the_design_loads(tmp_pat
     both = grid()
     both["stack"]["children"] = [note()]
 
-    with pytest.raises(ValueError, match="a stack has either children, rows or a grid"):
+    with pytest.raises(ValueError, match="a stack has either children, rows, lines or a grid"):
         load_elements(tmp_path, body(both))
 
 

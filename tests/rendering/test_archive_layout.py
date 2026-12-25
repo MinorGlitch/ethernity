@@ -179,11 +179,10 @@ def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, ki
         assert content.rect.right_mm < fallback.right_mm
         assert content.rect.bottom_mm < fallback.bottom_mm
     assert any(c.text_lines[0].text == "SHARD PAYLOAD" for c in contents)
-    assert all(
-        c.text_lines[0].text.split(". ", 1)[0].isdigit()
-        for c in contents
-        if c.text_lines[0].text != "SHARD PAYLOAD"
-    )
+    numbers = [c for c in contents if c.component_id.endswith("-number")]
+    words = [c for c in contents if c.component_id.endswith("-words")]
+    assert len(numbers) == len(words) == (len(contents) - 1) // 2
+    assert all(c.text_lines[0].text.removesuffix(".").isdigit() for c in numbers)
     if paper == "A5":
         assert text.count("PAGE 1 / 1") == 1
         assert "SHARD" in text

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -83,10 +82,6 @@ def qr_values(item: document_inputs.QrPayloadItem, *, is_kit: bool) -> dict[str,
 _UNBOUNDED_MM = 1e6
 
 
-# A fallback line number is not printed smaller than this, however dense its lines are.
-_MINIMUM_NUMBER_SIZE_PT = 6.5
-
-
 @dataclass(frozen=True)
 class _PlacedElement:
     """One element on the page, with the values and QR image it may show."""
@@ -108,8 +103,6 @@ class _Filling:
     item: document_inputs.QrPayloadItem | None = None
     factors: tuple[float, float] = (1.0, 1.0)
     rows: Sequence[flow.Node] = ()
-    text_size: float | None = None
-    placed: list[_PlacedElement] | None = None
     # The codes of the page that its grid shows: those no element shows by its slot.
     cards: Sequence[document_inputs.QrPayloadItem] = ()
     # When the room of the grid is asked for, it is put here and no card is made.
@@ -129,16 +122,6 @@ class RowsPlace:
     def column_gap_mm(self) -> float:
         assert self.element.stack is not None
         return self.element.stack.column_gap * self.factors[0]
-
-
-@dataclass(frozen=True)
-class TextRoom:
-    """The width a row gives the text that prints a binding, and what it prints before it."""
-
-    element: LayoutElement
-    width_mm: float
-    lead_mm: float
-    style: TextStyle
 
 
 @dataclass(frozen=True)
@@ -517,7 +500,7 @@ class Artwork:
         layout = element.stack
         assert layout is not None
         factors = self._factors(layout.scale, factors)
-        if layout.rows:
+        if layout.rows or layout.lines:
             return element, factors
         inner = next(child for child in layout.children if child.stack and child.stack.holds_rows)
         return self._rows_holder(inner, factors)
@@ -528,87 +511,25 @@ class Artwork:
         return self.scale if scale == "page" else (1.0, 1.0)
 
     def row_node(
-        self,
-        place: RowsPlace,
-        role: str,
-        values: Mapping[str, str | int],
-        prefix: str,
-        *,
-        text_size: float | None = None,
-        height_mm: float | None = None,
-        space_after_mm: float = 0,
+        self, place: RowsPlace, role: str, values: Mapping[str, str | int], prefix: str
     ) -> flow.Node:
-        """Return one row of a document, made from the template of its role.
-
-        The document may give the row its height and the space after it, in printed
-        millimetres, and the size of its text.
-        """
-        node = self._row_node(place, role, _Filling(values, prefix, text_size=text_size))
-        top, right, bottom, left = node.sizing.margin
-        sizing = replace(node.sizing, margin=(top, right, bottom + space_after_mm, left))
-        if height_mm is not None:
-            sizing = replace(sizing, height=height_mm)
-        return replace(node, sizing=sizing)
-
-    def _row_node(
-        self, place: RowsPlace, role: str, filling: _Filling
-    ) -> flow.Leaf | flow.Stack | _Drawn:
+        """Return one row of a document, made from the template of its role."""
         assert place.element.stack is not None
         template = place.element.stack.rows.get(role)
         if template is None:
-            raise ValueError(f"{filling.prefix}: the stack {place.element.key} has no {role} row")
-        return self.flow_node(template, replace(filling, factors=place.factors))
+            raise ValueError(f"{prefix}: the stack {place.element.key} has no {role} row")
+        return self.flow_node(template, _Filling(values, prefix, factors=place.factors))
 
-    def text_room(
+    def element_node(
         self,
-        place: RowsPlace,
-        role: str,
-        binding: str,
+        element: LayoutElement,
         values: Mapping[str, str | int],
-        size: flow.Size,
-        text_size: float | None = None,
-    ) -> TextRoom:
-        """Return how wide the text that prints a binding is in a row of this size."""
-        placed: list[_PlacedElement] = []
-        key = f"{place.element.key}-{role}"
-        node = self._row_node(
-            place, role, _Filling(values, key, text_size=text_size, placed=placed)
-        )
-        row = flow.Stack(key, flow.Sizing(), (node,), "layers")
-        row.place(PdfRect(0, 0, size.width_mm, size.height_mm))
-        marker = re.compile(r"\{" + binding + r"\b")
-        for text in placed:
-            found = marker.search(text.element.text)
-            if found:
-                style = self._element_style(text.element)
-                before = bound_text(text.key, text.element.text[: found.start()], values)
-                lead = self.surface.measure_text_width(before, style)
-                return TextRoom(text.element, text.rect.width_mm, lead, style)
-        raise ValueError(f"{key}: no text of the row prints {{{binding}}}")
-
-    def cells_node(
-        self, place: RowsPlace, key: str, cells: Sequence[flow.Node | None], height_mm: float
-    ) -> flow.Node:
-        """Return one row of cells side by side, each as wide as the others; a cell may be empty."""
-        even = tuple(
-            flow.Stack(f"{key}-{index}", flow.Sizing(width="fill"), () if cell is None else (cell,))
-            for index, cell in enumerate(cells)
-        )
-        return flow.Stack(key, flow.Sizing(height=height_mm), even, "across", place.column_gap_mm)
-
-    def columns_node(
-        self, place: RowsPlace, prefix: str, columns: Sequence[Sequence[flow.Node]], count: int
-    ) -> flow.Node:
-        """Return rows that are already cut into columns as one node for their stack."""
-        stacks = tuple(
-            flow.Stack(
-                f"{prefix}-column-{index}",
-                flow.Sizing(width="fill"),
-                tuple(columns[index]) if index < len(columns) else (),
-            )
-            for index in range(count)
-        )
-        return flow.Stack(f"{prefix}-columns", flow.Sizing(), stacks, "across", place.column_gap_mm)
+        prefix: str,
+        *,
+        factors: tuple[float, float] = (1.0, 1.0),
+    ) -> flow.Leaf | flow.Stack | _Drawn:
+        """Return an element as a node for a stack that the document builds itself."""
+        return self.flow_node(element, _Filling(values, prefix, factors=factors))
 
     @staticmethod
     def _shows(element: LayoutElement, values: Mapping[str, str | int]) -> bool:
@@ -639,7 +560,6 @@ class Artwork:
     def _leaf_node(self, key: str, element: LayoutElement, filling: _Filling) -> flow.Leaf:
         """Return an element that plans itself in the rectangle it is given."""
         sizing = _sizing(element, filling.factors)
-        element = _with_text_size(element, filling.text_size, self.definition)
         item = filling.item
         if element.qr_slot is not None:
             item = filling.items[element.qr_slot]
@@ -652,10 +572,7 @@ class Artwork:
         def plan(rect: PdfRect) -> PaintPlan:
             if element.kind == "image":
                 rect = image_rect(rect)
-            placed = _PlacedElement(key, element, rect, filling.values, item)
-            if filling.placed is not None:
-                filling.placed.append(placed)
-            return self._plan_element(placed)
+            return self._plan_element(_PlacedElement(key, element, rect, filling.values, item))
 
         content = partial(self._content_size, key, element, filling.values)
         if element.kind == "image":
@@ -701,7 +618,9 @@ class Artwork:
             return _Drawn(key, sizing, partial(self._plan_cards, element, inner))
         shown = self._shown(_repeated(self.definition, layout.children), inner)
         children = (
-            filling.rows if layout.rows else [self.flow_node(child, inner) for child in shown]
+            filling.rows
+            if layout.rows or layout.lines
+            else [self.flow_node(child, inner) for child in shown]
         )
 
         def panel(rect: PdfRect) -> PaintPlan:
@@ -1013,18 +932,6 @@ def _image_rect(rect: PdfRect, factors: tuple[float, float], align: str) -> PdfR
     spare = rect.width_mm - width
     x = rect.x_mm + {"left": 0.0, "center": spare / 2, "right": spare}[align]
     return PdfRect(x, rect.y_mm, width, height)
-
-
-def _with_text_size(
-    element: LayoutElement, size: float | None, definition: Template
-) -> LayoutElement:
-    """Return text at the size of its rows; a line number keeps its own size when it is smaller."""
-    if size is None or element.kind != "text" or element.keeps_shape:
-        return element
-    if element.is_number:
-        own = definition.styles[element.style or ""].size_pt
-        size = max(_MINIMUM_NUMBER_SIZE_PT, min(own, size))
-    return element.model_copy(update={"font_size": size})
 
 
 def _least_size(element: LayoutElement) -> float:

@@ -222,6 +222,6 @@ def test_dense_serif_sheet_heading_has_its_own_height(tmp_path, design):
     assert result.document_summary.page_count == 1
     page = result.layout_report.pages[0]
     title = next(c for c in page.components if c.component_id.endswith("-fallback-0-title"))
-    row = next(c for c in page.components if c.component_id.endswith("-fallback-1-line"))
-    assert title.rect.height_mm == pytest.approx(2.5)
+    row = next(c for c in page.components if c.component_id.endswith("-fallback-1-words"))
+    assert title.rect.height_mm > row.rect.height_mm
     assert title.rect.bottom_mm <= row.rect.y_mm + 1e-6

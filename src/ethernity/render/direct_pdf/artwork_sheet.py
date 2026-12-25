@@ -1,31 +1,28 @@
-"""One-page recovery sheets: the densest readable fallback text that fits beside the QR code."""
+"""One-page recovery sheets: the largest readable fallback text that fits beside the QR code."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.qr.codec import QrConfig
 from ethernity.render.direct_pdf import document_inputs, fallback_layout, flow
 from ethernity.render.direct_pdf.artwork import Artwork, RowsPlace, document_values
+from ethernity.render.direct_pdf.fallback_rows import GROUP_SIZE, LineRows, NoRoomForLine
 from ethernity.render.direct_pdf.page import PaintPlan
-from ethernity.render.direct_pdf.text_measure import measured_grouped_line_length
 from ethernity.render.fallback_text import fallback_section_title
-from ethernity.render.template import SheetDensity, SheetFallback
 from ethernity.render.types import FallbackSummary, RenderInputs
 
-# The widest number a sheet prints before a line.
-_WIDEST_NUMBER = 99
+_UNTITLED = "SHARD PAYLOAD"
 
 
 @dataclass(frozen=True)
 class _MeasuredSheet:
-    """The fallback text at the density that fits, as lines and as columns of rows."""
+    """The fallback text at the size that fits, as lines and as columns of rows."""
 
+    rows: LineRows
     sections: tuple[fallback_layout.FallbackSectionLines, ...]
     entries: tuple[fallback_layout.FallbackEntry, ...]
     columns: list[list[flow.Node]]
-    count: int
 
 
 def sheet_document(
@@ -33,10 +30,11 @@ def sheet_document(
     inputs: RenderInputs,
     context: document_inputs.DocumentRenderContext,
     payload: bytes | str,
+    *,
+    where: str,
 ) -> tuple[list[list[PaintPlan]], FallbackSummary]:
+    """Return the page of a sheet; ``where`` names it when its text is refused."""
     document = painter.definition.document(inputs.doc_type)
-    if document.sheet is None:
-        raise ValueError("Recovery sheet requires a fallback layout")
     values = document_values(context)
     sections = inputs.fallback_sections or ()
     values.update(
@@ -47,9 +45,16 @@ def sheet_document(
     )
     items = document_inputs.qr_payload_items((payload,), config=inputs.qr_config or QrConfig())
     place = painter.rows_place(document.first, values, prefix="p1", items=items)
-    measured = _sheet_content(painter, inputs, document.sheet, place)
-    rows = painter.columns_node(place, "p1-fallback", measured.columns, measured.count)
-    plans = painter.paint_plans(document.first, values, prefix="p1", items=items, rows=(rows,))
+    stack = place.element.stack
+    if stack is None or stack.lines is None:
+        raise ValueError(f"{place.key}: a sheet prints its text in a stack with lines")
+    measured = _sheet_content(painter, inputs, place, values, where)
+    rows: list[flow.Node] = []
+    head = measured.rows.head("p1-fallback-head")
+    if head is not None:
+        rows.append(head)
+    rows.append(measured.rows.in_columns("p1-fallback", measured.columns))
+    plans = painter.paint_plans(document.first, values, prefix="p1", items=items, rows=rows)
     page = fallback_layout.FallbackPage(
         1,
         tuple(
@@ -67,70 +72,69 @@ def sheet_document(
 
 
 def _sheet_content(
-    painter: Artwork, inputs: RenderInputs, spec: SheetFallback, place: RowsPlace
+    painter: Artwork,
+    inputs: RenderInputs,
+    place: RowsPlace,
+    values: dict[str, str | int],
+    where: str,
 ) -> _MeasuredSheet:
-    """Return the lines at the first density at which they fit the room of their stack."""
-    for density in spec.profiles:
-        gaps = (density.columns - 1) * place.column_gap_mm
-        room = flow.Size((place.room.width_mm - gaps) / density.columns, place.room.height_mm)
-        sections = fallback_layout.fallback_sections(
-            inputs.fallback_sections or (),
-            group_size=4,
-            line_length=_line_length(painter, spec, place, density, room.width_mm),
-        )
-        entries = fallback_layout.fallback_entries(sections)
-        titled = entries
-        if not sections[0].title:
-            titled = (fallback_layout.FallbackTitleEntry(0, "SHARD PAYLOAD"), *entries)
-        rows = [_row(painter, place, density, entry, index) for index, entry in enumerate(titled)]
-        columns = flow.in_columns(rows, density.columns, room, spec.balanced_columns)
-        if columns:
-            return _MeasuredSheet(sections, entries, columns, density.columns)
+    """Return the lines at the first size at which all of them fit the room of their stack."""
+    stack = place.element.stack
+    assert stack is not None and stack.lines is not None
+    refusal: NoRoomForLine | None = None
+    for size in stack.lines.sizes:
+        try:
+            measured = _at_size(LineRows(painter, place, size, values=values), inputs)
+        except NoRoomForLine as exc:
+            refusal = exc
+            continue
+        if measured is not None:
+            return measured
+        refusal = None
+    if refusal is not None:
+        raise ValueError(f"{where}: {place.key}: {refusal}") from refusal
     raise ValueError(
-        f"{place.key}: the fallback text does not fit its room of"
+        f"{where}: {place.key}: the fallback text does not fit its room of"
         f" {place.room.width_mm:.1f} x {place.room.height_mm:.1f} mm at any readable size"
     )
 
 
-def _line_length(
-    painter: Artwork, spec: SheetFallback, place: RowsPlace, density: SheetDensity, width_mm: float
-) -> int:
-    """Return how many characters of a line fit the text that prints them at this density."""
-    values = {"payload": ZBASE32_ALPHABET[0], "number": _WIDEST_NUMBER}
-    size = flow.Size(width_mm, density.row_height)
-    room = painter.text_room(place, "row", "payload", values, size, density.font_size)
-    return measured_grouped_line_length(
-        painter.surface,
-        style=room.style,
-        alphabet=ZBASE32_ALPHABET,
-        group_size=4,
-        max_width_mm=room.width_mm - room.lead_mm,
-        safety_mm=spec.safety,
-    )
+def _at_size(rows: LineRows, inputs: RenderInputs) -> _MeasuredSheet | None:
+    """Return the text cut into lines and columns at one size, or nothing if it does not fit.
+
+    The column of numbers is as wide as the last number; a longer number makes shorter
+    lines, so the text is cut again until the width holds.
+    """
+    while True:
+        sections = fallback_layout.fallback_sections(
+            inputs.fallback_sections or (),
+            group_size=GROUP_SIZE,
+            line_length=rows.line_length(),
+        )
+        entries = fallback_layout.fallback_entries(sections)
+        last = max(
+            (
+                entry.line_number
+                for entry in entries
+                if isinstance(entry, fallback_layout.FallbackLineEntry)
+            ),
+            default=0,
+        )
+        if len(str(last)) <= len(str(rows.widest_number)) or not rows.numbered:
+            break
+        rows = rows.with_numbers_to(last)
+    titled = entries
+    if not sections[0].title:
+        titled = (fallback_layout.FallbackTitleEntry(0, _UNTITLED), *entries)
+    built = [_row(rows, entry, index) for index, entry in enumerate(titled)]
+    room = flow.Size(rows.cell_width_mm, rows.room.height_mm)
+    columns = flow.in_columns(built, rows.columns, room, rows.layout.balanced_columns)
+    return _MeasuredSheet(rows, sections, entries, columns) if columns else None
 
 
-def _row(
-    painter: Artwork,
-    place: RowsPlace,
-    density: SheetDensity,
-    entry: fallback_layout.FallbackEntry,
-    index: int,
-) -> flow.Node:
-    """Return one title or payload line as a row of the density's height, in printed mm."""
-    values: dict[str, str | int]
+def _row(rows: LineRows, entry: fallback_layout.FallbackEntry, index: int) -> flow.Node:
+    """Return one title or line as a row."""
+    key = f"p1-fallback-{index}"
     if isinstance(entry, fallback_layout.FallbackTitleEntry):
-        values = {"title": entry.title}
-        role, size = "title", density.title_size
-        height = max(density.title_height or density.row_height, density.row_height)
-    else:
-        values = {"payload": entry.text, "number": entry.line_number}
-        role, size, height = "row", density.font_size, density.row_height
-    return painter.row_node(
-        place,
-        role,
-        values,
-        f"p1-fallback-{index}",
-        text_size=size,
-        height_mm=height,
-        space_after_mm=density.row_gap,
-    )
+        return rows.title(key, entry.title)
+    return rows.line(key, entry.text, entry.line_number, space_after_mm=rows.size.row_gap)

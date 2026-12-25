@@ -85,12 +85,14 @@ def test_changed_turned_text_is_refused(tmp_path, printed, changed):
 def test_turned_text_in_a_fallback_row_keeps_its_size_and_box(tmp_path):
     design = shutil.copytree(SEAL, tmp_path / "seal")
     data = json.loads((design / "style.json").read_text())
-    tick = {"key": "tick", "kind": "text", "box": [160, 0.3, 3, 3], "angle": 90}
+    tick = {"key": "tick", "kind": "text", "box": [0, 0, 3, 3], "angle": 90}
     tick |= {"pivot": [1.5, 1.5], "text": "I", "style": "tick"}
+    mark = {"key": "mark", "kind": "stack", "width": 3, "height": 3}
+    mark["stack"] = {"direction": "layers", "children": [tick]}
     data["template"]["styles"]["tick"] = {"family": "Helvetica", "size_pt": 6.5, "color": "#222222"}
     sheet = data["template"]["documents"]["shard"]["first"]["elements"][-1]
     lines = sheet["stack"]["children"][-1]
-    lines["stack"]["rows"]["row"]["stack"]["children"].append(tick)
+    lines["stack"]["lines"]["after"] = mark
     (design / "style.json").write_text(json.dumps(data))
     inputs = inputs_for(tmp_path, str(design), "shard", payload_size=120)
 
@@ -101,4 +103,5 @@ def test_turned_text_in_a_fallback_row_keeps_its_size_and_box(tmp_path):
     for layout in ticks:
         assert layout.font_size_pt == 6.5
         assert (layout.rect.width_mm, layout.rect.height_mm) == pytest.approx((3, 3))
-    assert ticks[1].rect.y_mm - ticks[0].rect.y_mm == pytest.approx(4)
+    # A row is as high as the mark and its padding.
+    assert ticks[1].rect.y_mm - ticks[0].rect.y_mm == pytest.approx(3 + 2 * 0.5113)
