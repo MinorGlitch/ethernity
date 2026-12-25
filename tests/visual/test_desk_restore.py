@@ -1,0 +1,121 @@
+"""Pictures of Restore: the files inside, where they go, the options, the run and how it ends."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import pytest
+
+from ethernity.tasks.models import TaskIssue
+from tests.support.desk_open import locked_snapshot, sheet
+from tests.support.desk_pictures import (
+    LARGE,
+    MANY_FILES,
+    SMALLEST,
+    USUAL,
+    Picture,
+    Size,
+    check_picture,
+    photograph,
+)
+from tests.support.desk_restore import PICTURED, pictured_restore, with_files
+
+Take = Callable[[Size], Awaitable[str]]
+
+MANY = with_files(MANY_FILES)
+# Without signatures only the original can be opened, so there are no updates.
+UNSIGNED = with_files(PICTURED, updates=0, signatures="missing", unsigned=True)
+# Down to the folder with the letters, into it, and to one of them.
+_LETTERS = (*["down"] * 4, "right", *["down"] * 5)
+FULL = TaskIssue(
+    code="SAVE_FOLDER_NOT_EMPTY", message="there are files in it already", section="output"
+)
+
+
+def _shows(*words: str, found: Any = None, keys: tuple[str, ...] = (), **options: Any) -> Take:
+    """The panel, once it shows ``words`` after ``keys``."""
+
+    async def take(size: Size) -> str:
+        async with pictured_restore(size, *([found] if found else []), **options) as desk:
+            if keys:
+                await desk.wait_to_see("Restore files  r")
+                await desk.press(*keys)
+            await desk.wait_to_see(*words)
+            return await photograph(desk.desk)
+
+    return take
+
+
+async def _unsigned(size: Size) -> str:
+    async with pictured_restore(size, UNSIGNED) as desk:
+        await desk.wait_to_see("Restore files  r")
+        await desk.press("m")
+        await desk.wait_to_see("More options")
+        await desk.press("right", "escape")
+        await desk.back()
+        await desk.wait_to_see("Unsigned pages: allow", "Restore files  r")
+        return await photograph(desk.desk)
+
+
+async def _look(size: Size) -> str:
+    async with pictured_restore(size) as desk:
+        await desk.look()
+        return await photograph(desk.desk)
+
+
+async def _restoring(size: Size) -> str:
+    async with pictured_restore(size, MANY) as desk:
+        await desk.start()
+        desk.run.go_on_to("written 172")
+        await desk.wait_to_see("Restoring your files", "of 299 files")
+        return await photograph(desk.desk, at_work=["run"])
+
+
+async def _done(size: Size) -> str:
+    async with pictured_restore(size) as desk:
+        await desk.start()
+        await desk.end("Your files are back")
+        return await photograph(desk.desk)
+
+
+async def _done_unsigned(size: Size) -> str:
+    async with pictured_restore(size, UNSIGNED) as desk:
+        desk.run.verified = False
+        await desk.start()
+        await desk.end("Your files are back, not verified")
+        return await photograph(desk.desk)
+
+
+PICTURES = [
+    *(
+        Picture("restore-ready", size, _shows("Restore files  r"))
+        for size in (USUAL, SMALLEST, LARGE)
+    ),
+    Picture("restore-locked", USUAL, _shows("sheet 2 or 3", found=locked_snapshot(sheet(1)))),
+    Picture("restore-unsigned", USUAL, _unsigned),
+    Picture("restore-no-place", USUAL, _shows("Can't save here", refusal=FULL)),
+    *(
+        Picture("large-restore", size, _shows("letter-04.pdf", found=MANY, keys=_LETTERS))
+        for size in (USUAL, LARGE)
+    ),
+    Picture(
+        "large-restore-find",
+        USUAL,
+        _shows("esc close find", found=MANY, keys=("slash", *"policy-1", "enter", "down")),
+    ),
+    Picture(
+        "options-restore",
+        USUAL,
+        _shows("More options", found=UNSIGNED, keys=("m", "right", "down")),
+    ),
+    *(Picture("restore-confirm", size, _look) for size in (USUAL, SMALLEST)),
+    Picture("large-restoring", USUAL, _restoring),
+    *(Picture("restore-done", size, _done) for size in (USUAL, LARGE)),
+    Picture("done-unsigned", USUAL, _done_unsigned),
+]
+
+
+@pytest.mark.parametrize("picture", PICTURES, ids=str)
+def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
+    check_picture(picture, update=update_tui_snapshots)

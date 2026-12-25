@@ -1,0 +1,411 @@
+"""What the desk shows about an opened backup, and what the user can do about it."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
+from pathlib import Path
+from threading import Event
+
+import pytest
+
+from ethernity.tasks.backup_files import PagesToAdd
+from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask
+from tests.support.desk_backup import on_the_desk
+from tests.support.desk_open import (
+    WRONG_PASSPHRASE,
+    Checker,
+    MadeUp,
+    OpenBackupDesk,
+    fingerprint_of,
+    locked_snapshot,
+    open_backup,
+    open_snapshot,
+    sheet,
+)
+
+# Not on the disk: what is in it is made up.
+PAGES = BackupSource("folder", (Path("/visual-fixtures/backup-8d44f129"),))
+ASKS = "Did you ever print an update 03?"
+
+
+@on_the_desk
+async def test_with_nothing_open_the_first_way_is_lit(tmp_path: Path) -> None:
+    async with open_backup(tmp_path) as opened:
+        await opened.wait_to_see("Nothing is open yet", "Open a backup first")
+        assert not opened.sees("more options")
+        await opened.desk.until(lambda: "Open a folder or files" in opened.lit_words, "the way")
+        await opened.press("enter")
+        await opened.wait_to_see("Open a backup", "enter choose")
+
+
+@on_the_desk
+async def test_while_the_pages_are_read_something_has_the_focus(tmp_path: Path) -> None:
+    read = MadeUp(open_snapshot(), held=True)
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+        await opened.wait_to_see("Reading the pages", "Still reading it")
+        assert opened.something_has_the_focus
+        # The keys work meanwhile, and going from task to task does not begin again.
+        await opened.go_to("2", "add_files")
+        await opened.go_to("1", "restore")
+        read.end.set()
+        await opened.wait_to_see("signed, unlocked", "update 02")
+        assert opened.something_has_the_focus
+        assert len(read.readings) == 1
+
+
+@on_the_desk
+async def test_unlocking_says_that_it_takes_a_while(tmp_path: Path) -> None:
+    read = MadeUp(locked_snapshot(), open_snapshot())
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+        await opened.wait_to_see("signed, locked")
+        read.end.clear()
+        await opened.type_passphrase("words")
+        await opened.wait_to_see("Unlocking the backup", "This is slow on purpose", "15 seconds")
+        assert opened.something_has_the_focus
+        read.end.set()
+        await opened.wait_to_see("signed, unlocked")
+
+
+@on_the_desk
+async def test_only_one_reading_at_a_time_when_another_backup_is_opened(tmp_path: Path) -> None:
+    read = MadeUp(open_snapshot(), held=True)
+    async with open_backup(tmp_path, read=read, source=_first(tmp_path)) as opened:
+        await opened.wait_to_see("Reading the pages")
+        await asyncio.to_thread(_wait_for, read)
+        await opened.open("second")
+        await opened.wait_to_see("second/", "reading")
+        read.end.set()
+        await opened.wait_to_see("second/", "signed, unlocked")
+        assert [found.source.name for found in read.readings][-1].endswith("second")
+        assert (len(read.readings), read.most_at_work) == (2, 1)
+
+
+@on_the_desk
+async def test_coming_back_during_a_reading_waits_for_it_to_end(tmp_path: Path) -> None:
+    read = MadeUp(open_snapshot(), held=True)
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+        await opened.wait_to_see("Reading the pages")
+        await asyncio.to_thread(_wait_for, read)
+        await opened.press("escape")
+        await opened.wait_to_see("backups that live on paper")
+        again = type(opened.screen)(
+            opened.host.task_states, opened.host.opened_backup, "restore", read=read
+        )
+        opened.host.call_later(opened.host.push_screen, again)
+        await opened.wait_to_see("Reading the pages")
+        read.end.set()
+        await opened.wait_to_see("signed, unlocked")
+        assert read.most_at_work == 1
+
+
+def _first(folder: Path) -> BackupSource:
+    """The first of two backups, which are beside each other on the disk."""
+    for name in ("first", "second"):
+        (folder / name).mkdir()
+    return BackupSource("folder", (folder / "first",))
+
+
+def _wait_for(read: MadeUp) -> None:
+    """Wait in a thread until a reading has begun."""
+    if not read.begun.wait(10):
+        raise TimeoutError("Nothing was read")
+
+
+@on_the_desk
+async def test_a_task_that_cannot_be_used_yet_says_why(tmp_path: Path) -> None:
+    sealed = open_snapshot(sealed=True)
+    async with open_backup(tmp_path, read=MadeUp(sealed), source=PAGES) as opened:
+        await opened.wait_to_see("signed, unlocked")
+        await opened.go_to("2", "add_files")
+        await opened.wait_to_see("Not with this backup", "This backup is sealed. It can't be")
+        await opened.go_to("3", "replace_recovery_docs")
+        await opened.wait_to_see("New sheets need its signing-key", "Load signing-key sheets")
+        await opened.press("a")
+        await opened.wait_to_see("Load signing-key sheets", "enter choose")
+
+
+@pytest.mark.parametrize("key, name", [("p", "Type the passphrase"), ("a", "Load recovery sheets")])
+@on_the_desk
+async def test_a_locked_backup_can_be_unlocked_from_every_task(
+    tmp_path: Path, key: str, name: str
+) -> None:
+    async with open_backup(tmp_path, read=MadeUp(locked_snapshot()), source=PAGES) as opened:
+        await opened.go_to("4", "rebuild")
+        await opened.wait_to_see("Unlock it first", name)
+        await opened.press(key)
+        await opened.wait_to_see(name, "esc close")
+
+
+@pytest.mark.parametrize(
+    "key, name",
+    [
+        ("a", "Load recovery sheets"),
+        ("p", "Type the passphrase"),
+        ("o", "Open a backup"),
+    ],
+)
+@on_the_desk
+async def test_a_dialog_that_was_closed_changes_nothing(
+    tmp_path: Path, key: str, name: str
+) -> None:
+    read = MadeUp(locked_snapshot(sheet(1)))
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+        await opened.wait_to_see("sheet 2 or 3")
+        lit = opened.lit_words
+        await opened.press(key)
+        await opened.wait_to_see(name, "esc close")
+        await opened.press("escape")
+        await opened.back()
+        assert opened.lit_words == lit
+        assert len(read.readings) == 1
+
+
+@on_the_desk
+async def test_sheets_that_are_wrong_are_named_and_not_counted(tmp_path: Path) -> None:
+    other = sheet(1, "Sheet 1 of another backup", fits=False, file="other.png")
+    found = locked_snapshot(sheet(1, file="mine.png"), other)
+    async with open_backup(tmp_path, read=MadeUp(found), source=PAGES) as opened:
+        await opened.wait_to_see("Sheet 1 of another", "Not used", "sheet 2 or 3")
+
+
+@on_the_desk
+async def test_the_button_does_what_helps_with_a_problem(tmp_path: Path) -> None:
+    found = locked_snapshot(problem=WRONG_PASSPHRASE)
+    async with open_backup(tmp_path, read=MadeUp(found), source=PAGES) as opened:
+        # A typed passphrase was wrong, so its dialog is there already.
+        await opened.wait_to_see("signed, locked", "esc close")
+        await opened.press("escape")
+        await opened.back()
+        await opened.press("tab", "enter")
+        await opened.wait_to_see("esc close")
+
+
+# Versions
+
+
+@on_the_desk
+async def test_up_and_down_choose_the_version_to_restore(tmp_path: Path) -> None:
+    async with open_backup(tmp_path, read=MadeUp(open_snapshot()), source=PAGES) as opened:
+        await opened.wait_to_see("newest you loaded")
+        assert opened.tasks.restore.target == "latest"
+        await opened.press("up")
+        await opened.desk.until(lambda: opened.tasks.restore.extension_index == 1, "update 01")
+        await opened.press("up")
+        await opened.desk.until(lambda: opened.tasks.restore.target == "original", "the original")
+        # The choice is still there after a look at another task.
+        await opened.go_to("2", "add_files")
+        await opened.go_to("1", "restore")
+        await opened.press("down")
+        await opened.desk.until(lambda: opened.tasks.restore.extension_index == 1, "update 01")
+
+
+@on_the_desk
+async def test_the_chosen_one_of_many_versions_is_in_view(tmp_path: Path) -> None:
+    read = MadeUp(open_snapshot(updates=15))
+    async with open_backup(tmp_path, read=read, source=PAGES, size=(116, 34)) as opened:
+        await opened.wait_to_see("update 15", "newest you loaded")
+        await opened.press(*["up"] * 15)
+        await opened.wait_to_see("original")
+        await opened.press("down", "down")
+        await opened.go_to("3", "replace_recovery_docs")
+        await opened.wait_to_see("new sheets")
+        await opened.go_to("1", "restore")
+        await opened.wait_to_see("update 02")
+
+
+@on_the_desk
+async def test_another_backup_starts_with_its_newest_version(tmp_path: Path) -> None:
+    async with open_backup(
+        tmp_path, read=MadeUp(open_snapshot()), source=_first(tmp_path)
+    ) as opened:
+        await opened.wait_to_see("newest you loaded")
+        await opened.press("up")
+        await opened.desk.until(lambda: opened.tasks.restore.extension_index == 1, "update 01")
+        await opened.go_to("2", "add_files")
+        await opened.open("second")
+        await opened.wait_to_see("second/", "signed, unlocked")
+        await opened.go_to("1", "restore")
+        assert opened.tasks.restore.target == "latest"
+
+
+# Whether it is the newest
+
+
+def _asks(
+    tmp_path: Path,
+    read: MadeUp | None = None,
+    task: OpenTask = "add_files",
+    check: Checker | None = None,
+    source: BackupSource = PAGES,
+) -> AbstractAsyncContextManager[OpenBackupDesk]:
+    read = read or MadeUp(open_snapshot())
+    return open_backup(tmp_path, task=task, read=read, check=check, source=source)
+
+
+@on_the_desk
+async def test_the_question_has_the_focus_and_enter_alone_answers_nothing(tmp_path: Path) -> None:
+    async with _asks(tmp_path) as opened:
+        await opened.wait_to_see(ASKS, "No, 02 is the last one", "Yes, load it")
+        await opened.press("enter")
+        await opened.desk.settle()
+        assert opened.sees(ASKS)
+        await opened.press("down", "enter")
+        await opened.wait_to_see("You said 02 is the last one.")
+        assert opened.tasks.add_files.allow_stale_head
+
+
+@on_the_desk
+async def test_the_answers_are_in_view_below_many_updates(tmp_path: Path) -> None:
+    read = MadeUp(open_snapshot(updates=9))
+    async with open_backup(
+        tmp_path, task="add_files", read=read, source=PAGES, size=(116, 34)
+    ) as opened:
+        await opened.wait_to_see("No, 09 is the last one", "Yes, load it", "Not sure")
+
+
+@on_the_desk
+async def test_the_answer_holds_for_every_task_and_can_be_changed(tmp_path: Path) -> None:
+    async with _asks(tmp_path) as opened:
+        await opened.wait_to_see(ASKS)
+        await opened.press("n")
+        await opened.wait_to_see("You said 02 is the last one.", "Change the answer")
+        await opened.go_to("4", "rebuild")
+        await opened.wait_to_see("You said 02 is the last one.")
+        await opened.press("n")
+        await opened.wait_to_see(ASKS)
+
+
+@on_the_desk
+async def test_restore_does_not_ask(tmp_path: Path) -> None:
+    async with _asks(tmp_path, task="restore") as opened:
+        await opened.wait_to_see("signed, unlocked", "newest you loaded")
+        assert not opened.sees(ASKS)
+
+
+@on_the_desk
+async def test_a_newer_update_is_loaded_with_the_pages_that_are_there(tmp_path: Path) -> None:
+    folder = tmp_path / "will"
+    folder.mkdir()
+    (tmp_path / "update-03").mkdir()
+    read = MadeUp(open_snapshot(), open_snapshot(updates=3))
+    source = BackupSource("folder", (folder,))
+    async with open_backup(tmp_path, task="add_files", read=read, source=source) as opened:
+        await opened.wait_to_see(ASKS)
+        await opened.press("y")
+        await opened.wait_to_see("Load the newer update", "loaded")
+        await opened.pick("Load the newer update", "update-03")
+        await opened.wait_to_see("Did you ever print an update 04?", "2 files")
+        assert read.readings[-1].source.paths == (folder, tmp_path / "update-03")
+
+
+@on_the_desk
+async def test_an_error_while_new_pages_are_looked_at_leaves_the_backup_open(
+    tmp_path: Path,
+) -> None:
+    def fail(_paths: Sequence[Path]) -> PagesToAdd:
+        raise KeyError("a line of the page")
+
+    (tmp_path / "update-03").mkdir()
+    source = _first(tmp_path)
+    async with _asks(tmp_path, source=source, check=fail) as opened:
+        await opened.wait_to_see(ASKS)
+        await opened.press("y")
+        await opened.pick("Load the newer update", "update-03")
+        await opened.wait_to_see("Something went wrong. Nothing is added.", ASKS)
+        assert not opened.sees("a line of the page")
+        assert opened.host.opened_backup.source == source
+
+
+@on_the_desk
+async def test_another_backup_can_be_opened_while_new_pages_are_looked_at(tmp_path: Path) -> None:
+    begun, end = Event(), Event()
+
+    def check(paths: Sequence[Path]) -> PagesToAdd:
+        begun.set()
+        end.wait(10)
+        return PagesToAdd(tuple(paths))
+
+    (tmp_path / "update-03").mkdir()
+    async with _asks(tmp_path, source=_first(tmp_path), check=check) as opened:
+        await opened.wait_to_see(ASKS)
+        await opened.press("y")
+        await opened.pick("Load the newer update", "update-03")
+        await opened.wait_to_see("Still reading it")
+        await asyncio.to_thread(begun.wait, 10)
+        await opened.open("second")
+        await opened.wait_to_see("second/", "signed, unlocked", ASKS)
+        end.set()
+        second = opened.host.opened_backup.source
+        assert second is not None and [path.name for path in second.paths] == ["second"]
+
+
+@on_the_desk
+async def test_the_right_fingerprint_answers_the_question(tmp_path: Path) -> None:
+    async with _asks(tmp_path) as opened:
+        await opened.wait_to_see(ASKS)
+        await opened.press("f")
+        await opened.wait_to_see("Is update 02 the last one you printed?", "Not checked yet.")
+        typed = fingerprint_of(2)
+        await opened.type(typed[:12])
+        await opened.wait_to_see("12 of 64")
+        # What is missing is not told, so that nobody copies it from the screen. The made-up
+        # fingerprints differ in their first character only, so look for the groups as they are
+        # shown: the folder of the update carries the same characters from the original's.
+        assert opened.sees(f"{typed[4:8]}  {typed[8:12]}")
+        assert not opened.sees(f"{typed[8:12]}  {typed[12:16]}")
+        await opened.type(typed[12:])
+        await opened.press("enter")
+        await opened.back()
+        await opened.wait_to_see("The fingerprint matches 02.")
+        assert opened.tasks.add_files.expected_head_doc_hash == typed
+
+
+@on_the_desk
+async def test_a_different_fingerprint_leads_to_loading_the_newer_update(tmp_path: Path) -> None:
+    async with _asks(tmp_path) as opened:
+        await opened.wait_to_see(ASKS)
+        await opened.press("f")
+        await opened.wait_to_see("Not checked yet.")
+        await opened.type("ab" * 10)
+        await opened.press("enter")
+        assert opened.sees("Is update 02 the last one you printed?")
+        await opened.type("ab" * 22)
+        await opened.press("enter")
+        await opened.wait_to_see("Load the newer update")
+
+
+# What is not lost, and what is not told
+
+
+@on_the_desk
+async def test_the_backup_is_held_once_wherever_the_user_was(tmp_path: Path) -> None:
+    async with open_backup(tmp_path, read=MadeUp(open_snapshot()), source=PAGES) as opened:
+        await opened.wait_to_see("signed, unlocked")
+        for key, task in (("2", "add_files"), ("3", "replace_recovery_docs"), ("4", "rebuild")):
+            await opened.go_to(key, task)  # type: ignore[arg-type]
+        await opened.press("ctrl+c")
+        await opened.wait_to_see("Quit and lose this?")
+        assert opened.desk.text.count("an opened backup") == 1
+
+
+@on_the_desk
+async def test_pasted_text_is_named_before_quitting(tmp_path: Path) -> None:
+    async with open_backup(tmp_path) as opened:
+        await opened.press("t")
+        await opened.wait_to_see("Type or paste the text")
+        await opened.type("ybnd")
+        await opened.press("ctrl+c")
+        await opened.wait_to_see("Quit and lose this?", "the text of a guide")
+
+
+def _never_opens(_reading: object) -> OpenBackupSnapshot:
+    raise RuntimeError("quokka 77 lantern")
+
+
+@on_the_desk
+async def test_an_error_while_reading_is_told_without_its_text(tmp_path: Path) -> None:
+    async with open_backup(tmp_path, read=_never_opens, source=PAGES) as opened:
+        await opened.wait_to_see("This backup can't be opened", "Choose something else")
+        assert not opened.sees("quokka")

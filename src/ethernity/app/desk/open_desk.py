@@ -1,0 +1,723 @@
+"""One opened backup, and the four tasks that work on it."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
+from pathlib import Path
+from typing import Literal, TypeVar
+
+from textual import on, work
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal
+from textual.reactive import reactive
+from textual.widget import Widget
+from textual.widgets import Button, ContentSwitcher, Footer, OptionList, Tab
+
+from ethernity.app.desk.add_panel import AddPanel
+from ethernity.app.desk.attempt import Attempt
+from ethernity.app.desk.controls import DocTabs
+from ethernity.app.desk.dialogs import DeskDialog, Masthead, PassphraseDialog, TaskScreen
+from ethernity.app.desk.fingerprint import FingerprintDialog
+from ethernity.app.desk.home import TASK_NAMES
+from ethernity.app.desk.paste import PasteDialog
+from ethernity.app.desk.picker import FolderLine, Picker
+from ethernity.app.desk.rebuild_panel import RebuildPanel
+from ethernity.app.desk.replace_panel import ReplacePanel
+from ethernity.app.desk.restore_panel import RestorePanel
+from ethernity.app.desk.source_panel import (
+    OpeningPanel,
+    ReadingPanel,
+    RefusedPanel,
+    SourcePanel,
+)
+from ethernity.app.desk.task_panel import BarFacts, DeskFacts, TaskBar, TaskPanel
+from ethernity.app.desk.unlock_panel import ProblemPanel, UnlockPanel, WrongPassphrase
+from ethernity.app.desk.versions_panel import VersionList
+from ethernity.app.desk.ways import KEYS, Way, WayKey, WayList
+from ethernity.core.execution_control import ExecutionControl
+from ethernity.tasks.backup_files import (
+    PagesToAdd,
+    check_pages,
+    describe_backup_files,
+    mark_backup_files,
+    source_from_files,
+)
+from ethernity.tasks.backup_reader import read_backup
+from ethernity.tasks.backup_snapshot import (
+    BackupReading,
+    BackupSource,
+    OpenBackupSnapshot,
+    OpenProblem,
+    OpenTask,
+    WayOn,
+)
+from ethernity.tasks.endings import StoryAct
+from ethernity.tasks.file_scan import FolderListing, list_folder
+from ethernity.tasks.fingerprint import FingerprintMatch
+from ethernity.tasks.open_backup import STILL_READING, OpenBackup
+from ethernity.tasks.readiness import Readiness
+from ethernity.tasks.restore import (
+    RestoreTaskState,
+    choose_version,
+    chosen_version,
+    follow_opened_backup,
+)
+from ethernity.tasks.run_ending import RunEnding
+from ethernity.tasks.shown_text import shown_text
+from ethernity.tasks.source_assessment import RecoveryTaskState
+from ethernity.tasks.task_types import TaskKey, TaskState, require_state
+
+_State = TypeVar("_State", bound=TaskState)
+_Answer = TypeVar("_Answer")
+
+# In the order of the tabs.
+OPEN_TASKS: tuple[OpenTask, ...] = ("restore", "add_files", "replace_recovery_docs", "rebuild")
+
+# What is at the right of the slab "Backup": a task, or what stands in its way.
+Stage = Literal[
+    "nothing",
+    "reading",
+    "problem",
+    "locked",
+    "refused",
+    "restore",
+    "add_files",
+    "replace_recovery_docs",
+    "rebuild",
+]
+
+# What each task shows. One that is a TaskPanel gets the backup and the bar.
+PANELS: Mapping[OpenTask, type[Widget]] = {
+    "restore": RestorePanel,
+    "add_files": AddPanel,
+    "replace_recovery_docs": ReplacePanel,
+    "rebuild": RebuildPanel,
+}
+
+_LETTERS = "".join(dict.fromkeys(KEYS.values()))
+_BUTTON_LETTERS = "rbx"
+_CHOOSE = Binding.Group("do what stands beside that letter", compact=True)
+_GO_ON = Binding.Group("the button with that letter", compact=True)
+
+_ANOTHER = Way("open_another", "Open another backup")
+_NOT_READ = OpenProblem(
+    "BACKUP_NOT_READ",
+    "This backup can't be opened",
+    "Something went wrong while its pages were read.",
+    (WayOn("choose_another", "Choose something else"),),
+)
+
+
+class TaskTab(Tab):
+    """A tab that is dim while its task can't be used. It says why, and can still be opened."""
+
+    reasons: reactive[Mapping[str, str]] = reactive[Mapping[str, str]](dict)
+
+    def watch_reasons(self, reasons: Mapping[str, str]) -> None:
+        reason = reasons.get(self.id or "", "")
+        self.set_class(bool(reason), "-off")
+        self.tooltip = shown_text(reason) or None
+
+
+class OpenDesk(TaskScreen):
+    """An opened backup. ``tab`` is the task on top. The app gives the one to start on.
+
+    ``show_backup`` works out everything on screen again: after each change, and when the screen
+    comes back to the top. Only the task in front has the backup in its state, so that nothing
+    counts it twice. ``read`` is what a worker calls to read the backup, and ``check`` what it calls
+    to look at more pages first.
+    """
+
+    CSS_PATH = [
+        "open_desk.tcss",
+        "restore_panel.tcss",
+        "add_panel.tcss",
+        "replace_panel.tcss",
+        "rebuild_panel.tcss",
+    ]
+    # The screen gives the focus itself. Textual would also give it to a list that isn't shown.
+    AUTO_FOCUS = ""
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (120, "-usual"), (150, "-wide")]
+    BINDINGS = [
+        Binding("1", "show_task('restore')", "task", key_display="1-4"),
+        Binding("2", "show_task('add_files')", "Add files", show=False),
+        Binding("3", "show_task('replace_recovery_docs')", "Replace sheets", show=False),
+        Binding("4", "show_task('rebuild')", "Rebuild", show=False),
+        Binding("tab", "app.focus_next", "next"),
+        *(
+            Binding(letter, f"take_way('{letter}')", letter, show=False, group=_CHOOSE)
+            for letter in _LETTERS
+        ),
+        *(
+            Binding(letter, f"press('{letter}')", letter, show=False, group=_GO_ON)
+            for letter in _BUTTON_LETTERS
+        ),
+        # The panels name this key, each in its own words, so it has none here.
+        Binding("a", "add", show=False),
+        Binding("w", "change_folder", "change folder"),
+        Binding("m", "more_options", "more options"),
+        Binding("escape", "dismiss", "home", key_display="esc"),
+        Binding("question_mark", "help", "help", key_display="?"),
+    ]
+
+    tab: reactive[OpenTask] = reactive[OpenTask]("restore", init=False)
+    here: reactive[str] = reactive("")
+    folder: reactive[Path] = reactive(Path)
+    facts: reactive[DeskFacts | None] = reactive(None)
+    snapshot: reactive[OpenBackupSnapshot | None] = reactive(None)
+    problem: reactive[OpenProblem | None] = reactive(None)
+    unlocking: reactive[bool] = reactive(False)
+    reasons: reactive[Mapping[str, str]] = reactive[Mapping[str, str]](dict)
+    reason: reactive[str] = reactive("")
+    stage: reactive[Stage] = reactive[Stage]("nothing")
+    bar: reactive[BarFacts] = reactive(BarFacts(), bindings=True)
+    # What the user can do about the backup, beside the versions and in place of a task.
+    answers: reactive[tuple[Way, ...]] = reactive((), bindings=True)
+    ways: reactive[tuple[Way, ...]] = reactive((), bindings=True)
+
+    def __init__(
+        self,
+        read_states: Callable[[], Mapping[TaskKey, TaskState]],
+        opened: OpenBackup,
+        task: OpenTask,
+        *,
+        read: Callable[[BackupReading], OpenBackupSnapshot] = read_backup,
+        check: Callable[[Sequence[Path]], PagesToAdd] = check_pages,
+        read_folder: Callable[[Path], FolderListing] = list_folder,
+        panels: Mapping[OpenTask, type[Widget]] = PANELS,
+    ) -> None:
+        super().__init__(read_states)
+        self.opened = opened
+        self._read = read
+        self._check = check
+        self._checking = False
+        self._read_folder = read_folder
+        self._panels = {key: panel(id=key) for key, panel in panels.items()}
+        self._bars: dict[str, BarFacts] = {}
+        self._being_read: BackupReading | None = None
+        self._asked_run: TaskKey | None = None
+        self._visit = 0
+        self.set_reactive(OpenDesk.tab, task)
+        self.set_reactive(OpenDesk.here, TASK_NAMES[task])
+
+    @property
+    def just_typed(self) -> str:
+        panels = (panel for panel in self._panels.values() if isinstance(panel, TaskPanel))
+        return " and ".join(panel.just_typed for panel in panels if panel.just_typed)
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(classes="head"):
+            yield Masthead().data_bind(OpenDesk.here)
+            tabs = (
+                TaskTab(TASK_NAMES[task], id=task).data_bind(OpenDesk.reasons)
+                for task in OPEN_TASKS
+            )
+            yield DocTabs(*tabs, active=self.tab).data_bind(active=OpenDesk.tab)
+        yield FolderLine(classes="where").data_bind(OpenDesk.folder)
+        with Horizontal(classes="panels"):
+            yield SourcePanel().data_bind(OpenDesk.facts, ways=OpenDesk.answers)
+            with ContentSwitcher(initial=self.stage).data_bind(current=OpenDesk.stage):
+                yield OpeningPanel(id="nothing").data_bind(OpenDesk.ways)
+                yield ReadingPanel(id="reading").data_bind(OpenDesk.ways, OpenDesk.unlocking)
+                yield ProblemPanel(id="problem").data_bind(OpenDesk.ways, OpenDesk.problem)
+                yield UnlockPanel(id="locked").data_bind(OpenDesk.ways, OpenDesk.snapshot)
+                yield RefusedPanel(id="refused").data_bind(OpenDesk.ways, OpenDesk.reason)
+                for panel in self._panels.values():
+                    is_ready = isinstance(panel, TaskPanel)
+                    yield panel.data_bind(OpenDesk.facts) if is_ready else panel
+        yield TaskBar(classes="bar").data_bind(OpenDesk.folder, facts=OpenDesk.bar)
+        yield Footer(show_command_palette=False)
+
+    # What is on screen
+
+    def on_screen_resume(self) -> None:
+        # The app can have put other tasks in place meanwhile.
+        self._visit += 1
+        self.show_backup()
+
+    def show_backup(self) -> None:
+        """Work out everything again, and read the backup if it changed."""
+
+        opened, task = self.opened, self.tab
+        self._fill_the_task_in_front()
+        snapshot, asks = opened.snapshot, opened.asks_newest(task)
+        version = None
+        if snapshot is not None:
+            version = chosen_version(self._state("restore", RestoreTaskState), snapshot)
+        backup_id = snapshot.backup_id if snapshot is not None else None
+        self.here = f"backup {backup_id[:8]}" if backup_id else TASK_NAMES[task]
+        self.folder = _folder_around(opened.source)
+        self.snapshot = snapshot
+        self.problem = snapshot.problem if snapshot is not None else None
+        self.unlocking = opened.has_passphrase or bool(opened.sheet_files)
+        self.reasons = {key: opened.why_not(key) or "" for key in OPEN_TASKS}
+        self.reason = STILL_READING if self._checking else self.reasons[task]
+        stage = self._stage_of(snapshot)
+        self.answers = self._answers(asks=asks)
+        self.ways = self._ways_at(stage)
+        self.facts = DeskFacts(
+            task=task,
+            opened=opened,
+            read_states=self.read_states,
+            phase=opened.phase,
+            source=opened.source,
+            snapshot=snapshot,
+            version=version.index if version is not None else None,
+            answer=opened.newest_answer,
+            asks_newest=asks,
+            here=self.here,
+            folder=self.folder,
+            visit=self._visit,
+        )
+        moved, self.stage = stage != self.stage, stage
+        self._show_bar()
+        if moved or self.focused is None:
+            self._light()
+        self._read_if_needed()
+
+    def _state(self, task: TaskKey, kind: type[_State]) -> _State:
+        return require_state(self.read_states()[task], kind)
+
+    def _fill_the_task_in_front(self) -> None:
+        if self.opened.source is None:
+            return
+        states, nothing = self.read_states(), OpenBackup()
+        for task in OPEN_TASKS:
+            state = require_state(states[task], RecoveryTaskState)
+            if task != self.tab:
+                nothing.fill(task, state)
+            elif isinstance(state, RestoreTaskState):
+                follow_opened_backup(state, self.opened)
+            else:
+                self.opened.fill(task, state)
+
+    def _stage_of(self, snapshot: OpenBackupSnapshot | None) -> Stage:
+        if snapshot is None or self._checking:
+            return "nothing" if self.opened.source is None else "reading"
+        if snapshot.problem is not None:
+            return "problem"
+        if snapshot.phase != "open":
+            return "locked"
+        return self.tab if snapshot.why_not(self.tab) is None else "refused"
+
+    def _answers(self, *, asks: bool) -> tuple[Way, ...]:
+        snapshot, task = self.opened.snapshot, self.tab
+        if snapshot is None or self._checking or snapshot.why_not(task) is not None:
+            return ()
+        question = snapshot.newest_question(task) if asks else None
+        if question is not None:
+            return (
+                Way("newest_last", question.said_last),
+                Way("load_newer", "Yes, load it"),
+                Way("check_fingerprint", "Not sure, help me check"),
+            )
+        if snapshot.needs_newest(task) and self.opened.answer_words:
+            return (Way("change_answer", "Change the answer"),)
+        return ()
+
+    def _ways_at(self, stage: Stage) -> tuple[Way, ...]:
+        """What the user can do in place of a task. A task brings its own."""
+
+        if stage == "nothing":
+            return (
+                Way("open_files", "Open a folder or files"),
+                Way("type_text", "Type or paste its text"),
+            )
+        if stage == "reading":
+            return (_ANOTHER,)
+        if stage == "locked":
+            return (
+                Way("add_sheets", "Load recovery sheets"),
+                Way("type_passphrase", "Type the passphrase"),
+                _ANOTHER,
+            )
+        if stage == "problem" and self.problem is not None:
+            ways = tuple(Way(way.key, way.label) for way in self.problem.ways)
+            return ways if any(way.letter == "o" for way in ways) else (*ways, _ANOTHER)
+        if stage == "refused" and (refusal := self.opened.refusal(self.tab)) is not None:
+            return (*(Way(way.key, way.label) for way in refusal.ways), _ANOTHER)
+        return ()
+
+    def _show_bar(self) -> None:
+        bar = self._bars.get(self.tab, BarFacts())
+        if self.stage == "problem" and self.problem is not None:
+            first = self.ways[0]
+            self.bar = BarFacts(
+                readiness=Readiness(self.problem.words, "wrong", blocks=True),
+                button=first.words,
+                letter=first.letter,
+                way_out=True,
+            )
+        elif self.reason:
+            self.bar = BarFacts(
+                readiness=Readiness(self.reason, "asks", blocks=True),
+                button=bar.button,
+                folder_name=bar.folder_name,
+                place=bar.place,
+            )
+        else:
+            self.bar = bar
+
+    @on(TaskPanel.BarChanged)
+    def take_bar(self, message: TaskPanel.BarChanged) -> None:
+        message.stop()
+        self._bars[message.task or ""] = message.bar
+        self._show_bar()
+
+    # The focus
+
+    def _light(self) -> None:
+        """Go to the question, if there is one, or to what is at the right."""
+
+        self.set_focus(None)
+        if len(self.answers) > 1 and self.focus_next("NewestPanel *") is not None:
+            return
+        if self.focus_next("ContentSwitcher *") is None:
+            self.focus_next()
+
+    @on(WayList.Shown)
+    def light_new_ways(self, message: WayList.Shown) -> None:
+        """While the screen opens, the lists get their lines after it. Then nothing is lit yet."""
+
+        message.stop()
+        if self.focused is None or (message.open_question and len(self.answers) > 1):
+            self._light()
+
+    # Going from one task to another
+
+    @on(DocTabs.TabActivated)
+    def follow_tab(self, event: DocTabs.TabActivated) -> None:
+        # The tabs also report what ``tab`` told them. An old report would turn a newer choice back.
+        if event.tab.id == event.tabs.active:
+            self.tab = next(task for task in OPEN_TASKS if task == event.tab.id)
+
+    def action_show_task(self, task: OpenTask) -> None:
+        self.tab = task
+
+    @on(TaskPanel.TaskAsked)
+    def open_asked_task(self, message: TaskPanel.TaskAsked) -> None:
+        message.stop()
+        self.tab = message.task
+
+    def watch_tab(self) -> None:
+        self.show_backup()
+
+    # Reading the backup
+
+    def _read_if_needed(self) -> None:
+        # Going from tab to tab changes nothing about a reading that has begun.
+        if self.opened.needs_reading and self.opened.reading() != self._being_read:
+            self._being_read = self.opened.reading()
+            self.read_pages(self._being_read)
+
+    @work(group="reading", exclusive=True, description="Read the opened backup")
+    async def read_pages(self, reading: BackupReading) -> None:
+        # Another reading ends first, also one of a screen that was closed.
+        async with self.opened.turn:
+            snapshot = OpenBackupSnapshot(
+                phase="failed", form=reading.source.form, problem=_NOT_READ
+            )
+            with Attempt():
+                snapshot = await ExecutionControl().run_in_thread(partial(self._read, reading))
+        self._being_read = None
+        words = self.opened.end_trial() if self.opened.store(reading, snapshot) else None
+        self.show_backup()
+        if words is not None:
+            self._tell(words)
+        self._ask_again_for_a_wrong_passphrase()
+
+    @on(TaskPanel.BackupChanged)
+    def take_change(self, message: TaskPanel.BackupChanged) -> None:
+        message.stop()
+        self.show_backup()
+
+    def _replace_backup(self, source: BackupSource | None) -> None:
+        """Open another backup, or none. Restore forgets the version that was chosen in this one."""
+
+        # New pages that are still being looked at were for the backup of before.
+        self._checking = False
+        restore = self._state("restore", RestoreTaskState)
+        self.opened.fill("restore", restore)
+        if source is None:
+            self.opened.close()
+        else:
+            self.opened.load(source)
+        follow_opened_backup(restore, self.opened)
+        self.show_backup()
+
+    # What the user can do
+
+    @on(OptionList.OptionSelected, "WayList")
+    def take_chosen_way(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self._take_way(next(way for way in self._offered if way.key == event.option.id))
+
+    @on(Button.Pressed, ".bar GoOnButton")
+    def press_button(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.action_press(self.bar.letter)
+
+    def action_press(self, letter: str) -> None:
+        if letter and letter == self.bar.letter:
+            if self.bar.way_out and letter in _LETTERS:
+                self.action_take_way(letter)
+            elif (panel := self._panel_in_front) is not None:
+                panel.go_on()
+
+    def action_take_way(self, letter: str) -> None:
+        way = next((way for way in self._offered if way.letter == letter), None)
+        self._take_way(way or _ANOTHER)
+
+    def action_change_folder(self) -> None:
+        if (panel := self._panel_in_front) is not None:
+            panel.change_folder()
+
+    def action_add(self) -> None:
+        if (panel := self._panel_in_front) is not None:
+            panel.add()
+
+    def action_more_options(self) -> None:
+        if (panel := self._panel_in_front) is not None:
+            panel.more_options()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        panel = self._panel_in_front
+        if action == "take_way" and parameters != ("o",):
+            offered = parameters[0] in {way.letter for way in self._offered}
+        elif action == "press":
+            offered = parameters == (self.bar.letter,)
+        elif action == "change_folder":
+            offered = bool(self.bar.folder_name) and panel is not None
+        elif action == "more_options":
+            offered = panel is not None and panel.offers_options
+        elif action == "add":
+            taken = "a" in {way.letter for way in self._offered}
+            is_shown = self.stage == self.tab
+            offered = panel is not None and is_shown and panel.offers_add and not taken
+        else:
+            offered = True
+        return offered and super().check_action(action, parameters)
+
+    @property
+    def _offered(self) -> tuple[Way, ...]:
+        return (*self.ways, *self.answers)
+
+    @property
+    def _panel_in_front(self) -> TaskPanel | None:
+        panel = self._panels[self.tab]
+        return panel if isinstance(panel, TaskPanel) else None
+
+    def _take_way(self, way: Way) -> None:
+        if not self.is_active:
+            return
+        acts: dict[WayKey, Callable[[], None]] = {
+            "open_files": self._ask_for_backup,
+            "open_another": self._ask_for_backup,
+            "choose_another": self._ask_for_backup,
+            "type_text": self._ask_for_text,
+            "add_sheets": partial(self._ask_for_sheets, signing_key=False),
+            "add_signing_sheets": partial(self._ask_for_sheets, signing_key=True),
+            "add_signing_pages": partial(self._ask_for_pages, way.words),
+            "add_files": partial(self._ask_for_pages, "Load more pages"),
+            "type_passphrase": self._ask_for_passphrase,
+            "change_passphrase": self._ask_for_passphrase,
+            "allow_unsigned": partial(
+                self._change, partial(self.opened.allow_unsigned_pages, True)
+            ),
+            "newest_last": partial(self._answer, self.opened.say_newest_is_last),
+            "load_newer": partial(self._ask_for_pages, "Load the newer update"),
+            "check_fingerprint": self._ask_for_fingerprint,
+            "change_answer": partial(self._answer, self.opened.forget_answer),
+        }
+        acts[way.key]()
+
+    def _change(self, change: Callable[[], None]) -> None:
+        change()
+        self.show_backup()
+
+    def _answer(self, answer: Callable[[], None]) -> None:
+        self._change(answer)
+        self._light()
+
+    # The dialogs. A second key can arrive before the first one has opened its own.
+
+    def _ask(self, dialog: DeskDialog[_Answer], take: Callable[[_Answer], None]) -> None:
+        def answered(answer: _Answer | None) -> None:
+            if answer is not None:
+                take(answer)
+
+        if self.is_active:
+            self.app.push_screen(dialog, answered)
+
+    def _tell(self, words: str) -> None:
+        self.notify(shown_text(words), severity="warning", markup=False)
+
+    def _ask_for_backup(self) -> None:
+        self._ask(
+            Picker(
+                "Open a backup",
+                several=True,
+                start=self.folder,
+                read_folder=partial(_list_backups, self._read_folder),
+                describe=describe_backup_files,
+            ),
+            self._open_files,
+        )
+
+    def _open_files(self, paths: tuple[Path, ...]) -> None:
+        self.look_at_files(paths)
+
+    @work(group="choosing", exclusive=True, description="Look at the chosen files")
+    async def look_at_files(self, paths: tuple[Path, ...]) -> None:
+        # Looks into a text file, which can be on a slow disk.
+        source = await asyncio.to_thread(source_from_files, paths)
+        self._replace_backup(source)
+
+    def _ask_for_text(self) -> None:
+        source = self.opened.source
+        before = source.text if source is not None else None
+        self._ask(PasteDialog(before or ""), self._open_text)
+
+    def _open_text(self, text: str) -> None:
+        self._replace_backup(BackupSource("text", text=text))
+
+    def _ask_for_pages(self, question: str) -> None:
+        source = self.opened.source
+        if source is None or not source.takes_files:
+            self._tell("This backup came as text. Open all its pages together, as files.")
+            return
+        self._ask(
+            Picker(
+                question,
+                several=True,
+                start=self.folder,
+                read_folder=partial(_list_pages, self._read_folder, source.paths),
+                describe=describe_backup_files,
+            ),
+            self._add_pages,
+        )
+
+    def _add_pages(self, paths: tuple[Path, ...]) -> None:
+        self.look_at_new_pages(paths)
+
+    @work(group="choosing", exclusive=True, description="Look at the new pages")
+    async def look_at_new_pages(self, paths: tuple[Path, ...]) -> None:
+        """Add what can be read. One bad file would close the whole backup."""
+
+        self._checking = True
+        self.show_backup()
+        pages = PagesToAdd((), "Something went wrong. Nothing is added.")
+        with Attempt():
+            pages = await ExecutionControl().run_in_thread(partial(self._check, paths))
+        self._checking = False
+        if pages.usable:
+            self.opened.add_pages(pages.usable)
+        self.show_backup()
+        if pages.words is not None:
+            self._tell(pages.words)
+
+    @on(TaskPanel.SheetsAsked)
+    def ask_for_asked_sheets(self, message: TaskPanel.SheetsAsked) -> None:
+        message.stop()
+        self._ask_for_sheets(signing_key=message.signing_key)
+
+    def _ask_for_sheets(self, *, signing_key: bool) -> None:
+        question = "Load signing-key sheets" if signing_key else "Load recovery sheets"
+        self._ask(
+            Picker(
+                question,
+                takes="files",
+                several=True,
+                start=self.folder,
+                read_folder=partial(_list_backups, self._read_folder),
+                describe=describe_backup_files,
+            ),
+            partial(self._add_sheets, signing_key=signing_key),
+        )
+
+    def _add_sheets(self, paths: tuple[Path, ...], *, signing_key: bool) -> None:
+        self._change(partial(self.opened.load_sheets, paths, signing_key=signing_key))
+
+    def _ask_for_passphrase(self) -> None:
+        if self.opened.has_passphrase and self.problem is not None:
+            self._ask(self._wrong_passphrase(self.problem), self._use_passphrase)
+            return
+        question = "Type the passphrase"
+        reason = "It is what you wrote down when you made the backup, or its recovery guide has it."
+        self._ask(PassphraseDialog(question, reason, twice=False), self._use_passphrase)
+
+    def _ask_again_for_a_wrong_passphrase(self) -> None:
+        problem = self.problem
+        if problem is not None and problem.code == "PASSPHRASE_DID_NOT_OPEN":
+            self._ask(self._wrong_passphrase(problem), self._use_passphrase)
+
+    def _wrong_passphrase(self, problem: OpenProblem) -> WrongPassphrase:
+        typed = require_state(self.read_states()[self.tab], RecoveryTaskState).passphrase or ""
+        return WrongPassphrase(problem, typed)
+
+    def _use_passphrase(self, passphrase: str) -> None:
+        self._change(partial(self.opened.use_passphrase, passphrase))
+
+    def _ask_for_fingerprint(self) -> None:
+        snapshot = self.opened.snapshot
+        if snapshot is not None and snapshot.newest is not None:
+            dialog = FingerprintDialog(snapshot.newest.name, snapshot.versions)
+            self._ask(dialog, self._take_fingerprint)
+
+    def _take_fingerprint(self, match: FingerprintMatch) -> None:
+        if self.opened.newest_matches(match):
+            self._answer(self.show_backup)
+        else:
+            self._ask_for_pages("Load the newer update")
+
+    @on(VersionList.Lit)
+    def take_version(self, message: VersionList.Lit) -> None:
+        message.stop()
+        if (snapshot := self.opened.snapshot) is None:
+            return
+        issue = choose_version(self._state("restore", RestoreTaskState), snapshot, message.index)
+        if issue is not None:
+            self._tell(issue.message)
+        self.show_backup()
+
+    # Runs
+
+    @on(TaskScreen.RunAsked)
+    def note_run(self, message: TaskScreen.RunAsked) -> None:
+        """The app takes it from here. What comes back is for the task that asked."""
+
+        self._asked_run = message.job.task
+
+    def go_on_after(self, ending: RunEnding, act: StoryAct | None) -> None:
+        if act is None:
+            if ending.task_is_over:
+                self._replace_backup(None)
+            super().go_on_after(ending, act)
+            return
+        task = next((task for task in OPEN_TASKS if task == self._asked_run), self.tab)
+        self.tab = task
+        self.show_backup()
+        if (panel := self._panel_in_front) is not None:
+            panel.go_on_after(ending, act)
+
+
+def _list_backups(read_folder: Callable[[Path], FolderListing], folder: Path) -> FolderListing:
+    return mark_backup_files(read_folder(folder))
+
+
+def _list_pages(
+    read_folder: Callable[[Path], FolderListing], loaded: tuple[Path, ...], folder: Path
+) -> FolderListing:
+    return mark_backup_files(read_folder(folder), loaded, only_scans=True)
+
+
+def _folder_around(source: BackupSource | None) -> Path:
+    if source is None or not source.paths:
+        return Path.cwd()
+    return source.paths[0].parent
+
+
+__all__ = ["OPEN_TASKS", "PANELS", "OpenDesk", "OpenTask", "TaskTab"]

@@ -1,0 +1,506 @@
+/* An opened backup. Each of its tasks has a stylesheet of its own. */
+
+OpenDesk {
+    .-none {
+        display: none;
+    }
+    Words {
+        width: auto;
+    }
+
+    /* The place in the app at the left, the tasks at the right */
+    .head {
+        height: 1;
+    }
+    .masthead {
+        width: 1fr;
+    }
+    DocTabs {
+        width: auto;
+
+        #tabs-scroll {
+            width: auto;
+        }
+        #tabs-list-bar,
+        #tabs-list {
+            min-width: 0;
+        }
+        TaskTab.-off {
+            color: $dim 60%;
+        }
+        TaskTab.-off.-active {
+            color: $foreground;
+        }
+    }
+
+    /* The slabs */
+    .panels {
+        height: 1fr;
+        margin: 0 1;
+    }
+    .slab {
+        padding: 1 0;
+    }
+    .slab-head {
+        padding: 0 2 0 1;
+    }
+    .fact {
+        width: 1fr;
+        color: $muted;
+        align-horizontal: right;
+    }
+    ContentSwitcher {
+        width: 1fr;
+        height: 1fr;
+    }
+
+    /* The page and the PDFs of a task that prints. Each panel gives the slab its width. */
+    .prints {
+        .arrow {
+            display: none;
+            width: auto;
+        }
+        .design {
+            margin: 0 1 0 0;
+        }
+        &:focus-within {
+            .arrow {
+                display: block;
+                margin: 0 1 0 0;
+            }
+            .design {
+                color: $accent;
+                text-style: bold;
+            }
+        }
+        PageView {
+            margin: 0 0 1 0;
+        }
+        DocumentList {
+            margin: 0 1 0 0;
+        }
+        /* It stands at the right also while there is no bar beside it. */
+        DocumentItem .count {
+            dock: right;
+        }
+    }
+
+    /* What can be done, each with its key */
+    WayList {
+        width: 100%;
+        height: auto;
+        max-height: 100%;
+        padding: 0;
+        background: transparent;
+        border: none;
+
+        &:focus {
+            background-tint: transparent 0%;
+        }
+        & > .way-list--key {
+            color: $ink;
+            background: $warning;
+            text-style: bold;
+        }
+        & > .option-list--option {
+            padding: 0;
+        }
+        & > .option-list--option-hover {
+            background: $raised-quiet;
+        }
+        & > .option-list--option-highlighted {
+            color: $foreground;
+            background: transparent;
+            text-style: none;
+        }
+        &:focus > .option-list--option-highlighted {
+            color: $foreground;
+            background: $raised;
+            text-style: bold;
+        }
+        & > .option-list--separator {
+            color: transparent;
+        }
+    }
+
+    /* Backup */
+    .source {
+        width: 39;
+        margin: 0 1 0 0;
+
+        History {
+            width: 100%;
+            height: 1fr;
+            scrollbar-size-vertical: 1;
+        }
+        .source-name,
+        NewestPanel {
+            margin: 0 2;
+        }
+        VersionList {
+            margin: 1 2 0 2;
+        }
+        &.-no-versions VersionList {
+            display: none;
+        }
+        .status {
+            color: $warning;
+        }
+        .source-name {
+            text-style: bold;
+        }
+        .found {
+            margin: 1 2 0 3;
+            color: $muted;
+        }
+        .left-out {
+            width: 100%;
+            margin: 1 2 0 2;
+            color: $warning;
+            text-style: bold;
+        }
+        .left-out-detail {
+            width: 100%;
+            color: $muted;
+        }
+        .note {
+            width: 100%;
+            margin: 1 2 0 2;
+            color: $muted;
+        }
+        &.-good .status {
+            color: $success;
+        }
+        &.-wrong .status {
+            color: $error;
+        }
+    }
+    VersionList {
+        height: auto;
+        background: transparent;
+
+        &:focus {
+            background-tint: transparent 0%;
+        }
+        &:disabled {
+            opacity: 100%;
+            text-opacity: 100%;
+        }
+        & > VersionItem {
+            layout: horizontal;
+            height: 2;
+            padding: 0 0 0 1;
+            background: transparent;
+            opacity: 100%;
+            text-opacity: 100%;
+
+            .rail {
+                width: 2;
+                height: 2;
+                color: $accent;
+            }
+            .link {
+                color: $accent 60%;
+            }
+            .version {
+                width: 1fr;
+                height: 2;
+            }
+            .name {
+                padding: 0 1;
+            }
+            .words {
+                padding: 0 1;
+                color: $muted;
+            }
+            &.-newest .name {
+                text-style: bold;
+            }
+            &.-gap {
+                .rail,
+                .name,
+                .words {
+                    color: $warning;
+                }
+            }
+            &.-making {
+                .rail,
+                .name {
+                    color: $success;
+                    text-style: bold;
+                }
+            }
+            /* The line parts here: the two ends stand right below each other. */
+            &.-making-if,
+            &.-maybe {
+                height: 1;
+
+                .rail {
+                    width: 4;
+                    color: $warning;
+                }
+                .version {
+                    layout: horizontal;
+                }
+                .name {
+                    width: 1fr;
+                    color: $foreground;
+                    text-style: bold;
+                }
+            }
+            &.-maybe {
+                .name,
+                .words {
+                    color: $warning;
+                    text-style: italic;
+                }
+            }
+        }
+        & > VersionItem.-highlight,
+        & > VersionItem.-hovered {
+            color: $foreground;
+            background: transparent;
+            text-style: none;
+        }
+        &.-choosing {
+            max-height: 100%;
+        }
+        &.-choosing > VersionItem.-highlight .name {
+            color: $ink;
+            background: $accent 60%;
+            text-style: bold;
+        }
+        &.-choosing:focus > VersionItem.-highlight .name {
+            background: $accent;
+        }
+    }
+    NewestPanel {
+        height: auto;
+
+        .question {
+            width: 100%;
+            margin: 1 0 0 0;
+            color: $warning;
+            text-style: bold;
+        }
+        .detail {
+            width: 100%;
+            color: $muted;
+        }
+        .answered {
+            width: 100%;
+            margin: 1 0 0 0;
+            color: $success;
+        }
+        .answers {
+            height: auto;
+        }
+        WayList {
+            margin: 1 0 0 0;
+        }
+    }
+
+    /* In place of a task */
+    .middle {
+        padding: 1 4;
+
+        .what {
+            width: 100%;
+            text-style: bold;
+        }
+        .why {
+            width: 100%;
+            max-width: 70;
+            color: $muted;
+        }
+        WayList {
+            width: 40;
+            margin: 2 0 0 0;
+        }
+        PageProgress {
+            width: 40;
+            margin: 2 0 0 0;
+        }
+    }
+    ProblemPanel {
+        .what {
+            color: $error;
+        }
+        .slab:focus-within {
+            border-left: wide $error;
+
+            .slab-title {
+                background: $error;
+            }
+        }
+    }
+
+    /* Unlock */
+    SheetRow {
+        height: 11;
+
+        .place {
+            width: 21;
+            height: 11;
+            margin: 0 1 0 0;
+        }
+        .paper {
+            width: 21;
+            height: 8;
+            color: $ink;
+            background: $paper;
+            border-top: outer $doc-sheet;
+            content-align: center middle;
+            text-style: bold;
+        }
+        .slot {
+            width: 21;
+            height: 8;
+            color: $warning;
+            border: dashed $warning;
+            content-align: center middle;
+            text-style: bold;
+        }
+        .caption {
+            height: auto;
+            max-height: 2;
+        }
+        .dot {
+            width: 2;
+            color: $doc-sheet;
+        }
+        .sheet-words {
+            width: 1fr;
+        }
+        .tick {
+            width: auto;
+            color: $success;
+        }
+        .unused {
+            padding: 0 0 0 2;
+            color: $muted;
+        }
+        .more {
+            margin: 4 2 0 0;
+            color: $muted;
+        }
+        .-wrong {
+            .paper {
+                tint: $error 30%;
+                border-top: outer $error;
+            }
+            .dot,
+            .sheet-words {
+                color: $error;
+                text-style: bold;
+            }
+        }
+    }
+
+    /* A notice stands above the bar, so that it does not cover what the notice is about. */
+    ToastRack {
+        margin: 0 0 6 0;
+    }
+
+    /* The bar */
+    .bar {
+        height: 3;
+        margin: 1 1;
+        background: $raised;
+        border-left: wide $raised;
+
+        &:focus-within {
+            border-left: wide $accent;
+        }
+        Label,
+        Words {
+            height: 1;
+            margin: 1 0;
+            padding: 0 0 0 1;
+        }
+        .sign {
+            color: $success;
+            text-style: bold;
+        }
+        .ready,
+        .folder-name {
+            text-style: bold;
+        }
+        .to {
+            margin: 1 0 1 3;
+            color: $accent;
+            text-style: bold;
+        }
+        .place {
+            width: 1fr;
+            height: 3;
+        }
+        SavePlace {
+            width: 1fr;
+            height: 1;
+            margin: 1 0;
+            padding: 0 1 0 2;
+            color: $muted;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
+        }
+        /* A long value gives way, so that the save place and the button keep their room. */
+        .changed {
+            max-width: 29;
+            margin: 1 1 1 0;
+            padding: 0 1;
+            color: $ink;
+            background: $warning;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        &.-asks {
+            .sign,
+            .ready {
+                color: $warning;
+            }
+        }
+        &.-wrong {
+            .sign,
+            .ready {
+                color: $error;
+            }
+        }
+        &.-refused {
+            border-left: wide $error;
+
+            SavePlace {
+                color: $error;
+            }
+        }
+        /* What helps can take more words than what a task does. */
+        &.-way-out LoudButton {
+            width: auto;
+            min-width: 24;
+            padding: 0 2;
+            background: $warning;
+        }
+        &.-no-folder SavePlace,
+        &.-no-button LoudButton {
+            display: none;
+        }
+    }
+    &.-narrow .bar .changed {
+        max-width: 24;
+    }
+    &.-wide .bar .changed {
+        max-width: 60;
+        margin: 1 2;
+    }
+}
+
+/* The passphrase did not open the backup. */
+WrongPassphrase {
+    .box {
+        border-left: outer $error;
+    }
+    .ask {
+        color: $error;
+    }
+}
