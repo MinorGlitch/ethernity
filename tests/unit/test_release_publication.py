@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from tooling.release import cli, github, homebrew, inventory, precheck, smoke
+from tooling.release import cli, github, inventory, precheck, smoke
 from tooling.release.publish import publish
 
 TAG = "v1.2.0"
@@ -208,6 +208,7 @@ def test_only_confirmed_not_found_can_create_a_release(monkeypatch, stderr, abse
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1, "", stderr)
     )
+    monkeypatch.setattr(github, "run", lambda *args: "[[]]")
     remote = github.GitHub("example/repo")
     if absent:
         assert remote.release(TAG) is None
@@ -216,107 +217,64 @@ def test_only_confirmed_not_found_can_create_a_release(monkeypatch, stderr, abse
             remote.release(TAG)
 
 
-@pytest.fixture
-def bottle_payload(tmp_path):
-    bottles = tmp_path / "bottles"
-    bottles.mkdir()
-    for platform in ("arm64_sonoma", "x86_64_linux"):
-        (bottles / f"ethernity--1.2.0.{platform}.bottle.tar.gz").write_bytes(platform.encode())
-    formula = tmp_path / "formula.rb"
-    formula.write_text(
-        'url "https://github.com/example/repo/releases/download/v1.2.0/source.tar.gz"\n'
-    )
-    directory = tmp_path / "publication"
-    homebrew.assemble(directory, formula, bottles, tag=TAG, source_sha=SHA, tap_base=SHA)
-    return directory
+def github_with_releases(monkeypatch, releases):
+    """Answer like GitHub: a lookup by tag never returns a draft."""
+
+    def gh(args, **_options):
+        assert args[:2] == ["gh", "api"]
+        path = args[-1].removeprefix("repos/example/repo/releases")
+        if path == "?per_page=100":
+            return subprocess.CompletedProcess(args, 0, json.dumps([releases[:1], releases[1:]]))
+        for release in releases:
+            published = f"/tags/{release['tag_name']}" == path and not release["draft"]
+            if published or path == f"/{release['id']}":
+                return subprocess.CompletedProcess(args, 0, json.dumps(release), "")
+        return subprocess.CompletedProcess(args, 1, "", "gh: Not Found (HTTP 404)")
+
+    monkeypatch.setattr(subprocess, "run", gh)
+    monkeypatch.setattr(github, "run", lambda *args: gh(list(args)).stdout)
+    return github.GitHub("example/repo")
 
 
-@pytest.mark.parametrize("invalid", ["missing", "extra", "duplicate"])
-def test_homebrew_assembly_requires_two_distinct_bottles(tmp_path, invalid):
-    names = ["arm64_sonoma", "x86_64_linux"]
-    if invalid == "missing":
-        names.pop()
-    elif invalid == "extra":
-        names.append("sequoia")
+def test_drafts_are_found_although_the_tag_lookup_hides_them(monkeypatch):
+    draft = {"id": 2, "tag_name": TAG, "draft": True, "assets": []}
+    other = {"id": 1, "tag_name": "v1.1.0", "draft": True, "assets": []}
+    assert github_with_releases(monkeypatch, [other, draft]).release(TAG) == draft
+    assert github_with_releases(monkeypatch, [other]).release(TAG) is None
+
+
+def test_published_release_wins_over_a_leftover_draft(monkeypatch):
+    draft = {"id": 1, "tag_name": TAG, "draft": True, "assets": []}
+    published = {"id": 2, "tag_name": TAG, "draft": False, "assets": []}
+    assert github_with_releases(monkeypatch, [draft, published]).release(TAG) == published
+
+
+def test_several_drafts_for_one_tag_are_rejected(monkeypatch):
+    drafts = [{"id": index, "tag_name": TAG, "draft": True, "assets": []} for index in (1, 2)]
+    with pytest.raises(ValueError, match="several draft"):
+        github_with_releases(monkeypatch, drafts).release(TAG)
+
+
+@pytest.mark.parametrize("lookups", [2, None])
+def test_new_draft_may_appear_late_but_must_appear(monkeypatch, files, lookups):
+    remote = FakeGitHub(exists=False)
+    calls = []
+
+    def late_release(tag):
+        calls.append(tag)
+        if lookups is None or len(calls) <= lookups:
+            return None
+        return FakeGitHub.release(remote, tag)
+
+    monkeypatch.setattr(remote, "release", late_release)
+    monkeypatch.setattr("time.sleep", lambda delay: None)
+    if lookups is None:
+        with pytest.raises(RuntimeError, match="did not appear"):
+            publish(remote, TAG, files, sha=SHA)
+        assert [command[0] for command in remote.commands] == ["create"]
     else:
-        names[1] = names[0]
-    bottles = tmp_path / "bottles"
-    for index, platform in enumerate(names):
-        directory = bottles / str(index)
-        directory.mkdir(parents=True)
-        (directory / f"ethernity--1.2.0.{platform}.bottle.tar.gz").write_bytes(b"bottle")
-    formula = tmp_path / "formula.rb"
-    formula.write_text("formula")
-    with pytest.raises(ValueError, match="two distinct bottle tarballs"):
-        homebrew.assemble(
-            tmp_path / "publication", formula, bottles, tag=TAG, source_sha=SHA, tap_base=SHA
-        )
-
-
-def test_fresh_homebrew_retry_keeps_bottle_origin_and_updates_current_tap_base(
-    monkeypatch, bottle_payload, tmp_path
-):
-    remote = FakeGitHub(
-        draft=False, assets={p.name: p.read_bytes() for p in bottle_payload.iterdir()}
-    )
-    new_base = "b" * 40
-    monkeypatch.setattr(homebrew, "run", lambda *a, **kw: f"{new_base}\trefs/heads/master")
-    directory = tmp_path / "download"
-    base, reuse = homebrew.prepare(remote, TAG, SHA, directory)
-    assert (base, reuse) == (new_base, True)
-    assert homebrew.validate_payload(directory, tag=TAG, source_sha=SHA)["tap_base"] == SHA
-    assert remote.commands == []
-
-
-@pytest.mark.parametrize("corruption", ["bytes", "source", "extra", "traversal", "extra_bottle"])
-def test_homebrew_reuse_rejects_corrupt_payload(bottle_payload, corruption):
-    manifest_path = bottle_payload / homebrew.MANIFEST
-    manifest = json.loads(manifest_path.read_text())
-    if corruption == "bytes":
-        (bottle_payload / homebrew.FORMULA).write_text("tampered")
-    elif corruption == "source":
-        manifest["source_sha"] = "b" * 40
-    elif corruption == "traversal":
-        manifest["files"]["../escape"] = "bad"
-    elif corruption == "extra_bottle":
-        bottle = bottle_payload / "ethernity--1.2.0.sequoia.bottle.tar.gz"
-        bottle.write_bytes(b"intel")
-        manifest["files"][bottle.name] = homebrew.digest(bottle)
-    else:
-        (bottle_payload / "extra").write_text("bad")
-    manifest_path.write_text(json.dumps(manifest))
-    with pytest.raises(ValueError):
-        homebrew.validate_payload(bottle_payload, tag=TAG, source_sha=SHA)
-
-
-def test_formula_update_and_fresh_retry_use_fast_forward_guard(tmp_path, bottle_payload):
-    remote = tmp_path / "tap.git"
-    github.run("git", "init", "--bare", "--initial-branch=master", str(remote))
-    checkout = tmp_path / "tap"
-    github.run("git", "clone", str(remote), str(checkout))
-    (checkout / "Formula").mkdir()
-    (checkout / "Formula/ethernity.rb").write_text("old formula")
-    github.run("git", "add", ".", cwd=checkout)
-    github.run(
-        "git",
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-m",
-        "initial",
-        cwd=checkout,
-    )
-    github.run("git", "push", "origin", "master", cwd=checkout)
-    base = github.run("git", "rev-parse", "HEAD", cwd=checkout)
-    homebrew.publish_formula(checkout, bottle_payload, base, TAG)
-    updated = github.run("git", "rev-parse", "HEAD", cwd=checkout)
-    assert updated != base
-    homebrew.publish_formula(checkout, bottle_payload, updated, TAG)
-    assert github.run("git", "rev-parse", "HEAD", cwd=checkout) == updated
-    with pytest.raises(ValueError, match="changed"):
-        homebrew.publish_formula(checkout, bottle_payload, base, TAG)
+        publish(remote, TAG, files, sha=SHA)
+        assert not remote.draft
 
 
 def test_linux_baseline_rejects_newer_native_library(monkeypatch, tmp_path):

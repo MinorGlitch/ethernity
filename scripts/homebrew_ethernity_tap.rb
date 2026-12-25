@@ -7,6 +7,11 @@ class Ethernity < Formula
   sha256 "9efc1b94b7c8736505359143dee5ffa0e4b641fadcbdc2d8f5a96c13d97457c5"
   license "GPL-3.0-or-later"
 
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
   depends_on "python@3.13"
 
   # @locked-python-resources@
@@ -16,16 +21,23 @@ class Ethernity < Formula
 
     wheels, sources = resources.partition { |resource| resource.url&.end_with?(".whl") }
     wheel_paths = wheels.map do |resource|
-      resource.fetch
-      wheel_path = buildpath/File.basename(resource.url)
-      cp resource.cached_download, wheel_path
-      wheel_path.to_s
+      # `fetch` takes a download lock, which Homebrew's macOS sandbox blocks during a build.
+      resource.stage(buildpath)
+      (buildpath/resource.downloader.basename).to_s
     end
     # A multiline requirements string installs all local wheels in one pip process.
     venv.pip_install wheel_paths.join("\n") unless wheel_paths.empty?
     sources.each do |resource|
       resource.stage do
         venv.pip_install Pathname.pwd
+      end
+    end
+
+    if OS.linux?
+      # Homebrew adds its library path only to files that have an RPATH. Pillow's libpng has none
+      # and would use the system zlib.
+      libexec.glob("lib/python*/site-packages/pillow.libs/libpng*.so*").each do |library|
+        system "patchelf", "--set-rpath", "$ORIGIN", library
       end
     end
 

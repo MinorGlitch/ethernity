@@ -127,37 +127,32 @@ does not complete it.
 
 ## Homebrew release requirements
 
-Homebrew publication consumes only an already-published stable `vX.Y.Z` source release. It stages
-one formula, validates that exact formula on Apple silicon macOS and Linux x64, and assembles
-the two bottles before updating the tap. Builders receive no tap credential. The
-`homebrew-production` environment is restricted to `master` and `v*` and is the only job allowed
-to read `HOMEBREW_TAP_TOKEN`. It has no required reviewers or self-approval restrictions.
+The [tap](https://github.com/MinorGlitch/homebrew-tap) uses the workflows that `brew tap-new`
+generates. This repository only proposes the formula:
+
+1. After a stable `vX.Y.Z` release is published, `pyinstaller.yml` starts `homebrew-tap.yml`. A
+   release event created with `GITHUB_TOKEN` does not start other workflows, so this is explicit.
+2. `homebrew-tap.yml` generates the formula and opens a pull request in the tap. Running it again
+   updates that pull request, or does nothing once the tap has the version.
+3. The tap runs `brew test-bot` on the pull request. It builds, installs, and tests bottles for
+   Apple silicon macOS and Linux x64.
+4. When that passes, run the tap's `brew pr-pull` workflow with the pull request number and head
+   commit SHA. It publishes the bottles as a GitHub release, adds them to the formula, and closes
+   the pull request. Do not use the merge button, which skips the bottles.
+
+The `homebrew-production` environment is restricted to `master` and `v*` and holds
+`HOMEBREW_TAP_TOKEN`. The token needs write access to contents and pull requests in the tap.
+`HOMEBREW_TAP_REPO` can name a different tap repository.
 
 The formula generator resolves Python resources from the release's `uv.lock`, including their
 SHA-256 checksums. It selects compatible wheels for each platform and uses the locked source
 archive when no matching wheel exists or a wheel cannot be relocated by Homebrew.
 On macOS, `cbor2` is built from source because its wheels lack space for Homebrew to rewrite
-the library path. Other compatible wheels remain in use. Selection checks the CPython version and ABI,
+the library path. On Linux, the formula links Pillow's bundled libpng to Homebrew's zlib, because
+`brew linkage` rejects the system one. Other compatible wheels remain in use. Selection checks the CPython version and ABI,
 architecture, and minimum platform version: macOS 13 or glibc 2.35. These wheel limits do not
-extend the operating systems covered by the bottle tests. Shared and universal wheels are reused
-where applicable; Apple silicon macOS and Linux x64 have separate bottles and tests.
-
-`HOMEBREW_TAP_REPO` is the configured GitHub repository name, for example
-`MinorGlitch/homebrew-tap`. The workflow derives the Homebrew tap name, `MinorGlitch/tap`, from
-it. Bottle releases start as drafts. The workflow checks that every expected file is present and
-there are no extras, then publishes the release before pushing the validated formula with a
-normal fast-forward update. Enable immutable releases on the tap repository as well as the source
-repository. Existing release files are reused only after a byte-for-byte match and are never
-replaced.
-
-The binary release explicitly dispatches the Homebrew workflow after stable publication.
-A GitHub release event created with `GITHUB_TOKEN` does not start another workflow. Dispatch uses
-`actions: write` in a separate job, without granting that permission to builders.
-
-Each bottle release also stores the validated formula and `publication.json`, which records the
-source commit, original tap base, and file checksums. A fresh retry reuses those files. The original
-bottle tag stays fixed while the formula push checks the current tap base separately. Retries can
-finish a failed formula push, but cannot downgrade a newer formula or overwrite changed assets.
+extend the operating systems covered by the bottle tests. Bottles are built on macOS 15 and also
+install on newer versions.
 
 ## CI and packaging rehearsal
 
@@ -181,8 +176,8 @@ runs the Node tests, and checks both kit variants in Chromium and WebKit. It doe
 browser dependencies through apt or raise the job's 20-minute limit.
 
 `native-packages.yml` builds the same four native archives for CI and releases. On pull requests,
-documentation-only changes skip native builds. `homebrew-build.yml` runs the same formula audit,
-source install, test, and bottle build on both Homebrew platforms. Pull requests run it when
+documentation-only changes skip native builds. `homebrew-rehearsal.yml` runs `brew test-bot` on
+both Homebrew platforms, as the tap does. Pull requests run it when
 packaging, dependency, workflow, script, or packaged-resource files change. Master push, scheduled,
 and manual CI runs perform the full packaging rehearsal. None of these CI builds publish files.
 
@@ -196,24 +191,13 @@ and rejection of install/uninstall while the app is running. macOS mounts both D
 replaces the complete app, verifies its ad-hoc signature, and launches through Launch Services.
 
 Homebrew installs locked wheels together and keeps the source-build toolchain only on targets
-that need source resources. macOS still builds `cbor2` from source for bottle relocation. Each
-platform checks source recovery, bottle installation and recovery, reinstall, and uninstall.
-An additional upgrade check installs a minimal version `0.0.1` fixture through Homebrew, upgrades
-it to the actual release bottle, verifies the active version and removal of its obsolete command,
-runs the release formula's recovery test, and uninstalls it. This exercises Homebrew's upgrade
-mechanism; it does not run a previous Ethernity release or replace format-compatibility tests.
-
-Only downloaded archives and Homebrew's Ruby tooling are cached. Ethernity's installed files and
-bottles are rebuilt on every run. Ruby cache keys include the platform, architecture, Homebrew
-revision, Ruby version and gem lockfile; download keys also track the locked resources. Cached
-archives still undergo Homebrew's checksum validation.
+that need source resources. macOS still builds `cbor2` from source for bottle relocation.
+`brew test-bot` builds the formula, installs the resulting bottle, and runs the recovery test.
 
 `python-packages.yml` builds the source archive and builds, checks, and installs a wheel from it
-for both CI and releases. CI stages the Homebrew formula in that same job, so bottle checks can
-start when the source is ready without waiting for native archives or WinGet. The rehearsal uses
-that exact source artifact with the formula's normal URL and checksum. Release signing waits for
-both Python and native package verification. This checks installation before the public release
-exists.
+for both CI and releases. The Homebrew rehearsal generates its formula from that archive, so it
+checks installation before a public release exists and does not wait for native archives or
+WinGet. Release signing waits for both Python and native package verification.
 
 Python commands use `UV_LOCKED=true`; setup rejects an outdated `uv.lock`. Source and wheel builds
 use the locked build dependencies without a second, unpinned build environment. Kit and packaging
@@ -222,7 +206,7 @@ Workflow syntax is checked with a pinned, checksum-verified actionlint binary.
 
 The native matrix and asset inventory live in `tooling/release/inventory.py`. Shared publication
 code validates exact file sets, handles draft retries, and refuses replacements. Its tests exercise
-failed uploads, moved tags, stale tap branches, prereleases, and completed-release retries.
+failed uploads, moved tags, draft lookups, prereleases, and completed-release retries.
 
 ## Linux binary baseline
 
@@ -237,8 +221,8 @@ installer retries atomic directory renames for up to ten seconds when Windows re
 or sharing conflicts. A failed replacement restores the previous installation and PATH. If
 rollback itself fails, the previous files are kept in the reported staging directory. Integration
 tests exercise both temporary and persistent directory locks with real Windows file handles.
-Homebrew's separate Apple silicon macOS and Linux x64 jobs install, reinstall, test, and remove their
-bottles after the existing source build and recovery test.
+Homebrew's separate Apple silicon macOS and Linux x64 jobs install and test their bottles after
+building them from source.
 
 ## Extension compatibility checks
 
