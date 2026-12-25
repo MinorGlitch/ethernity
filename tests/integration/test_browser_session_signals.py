@@ -20,7 +20,7 @@ from tests.support.environment import home_environment
 if sys.platform == "win32":
     pytest.skip("Windows does not send these signals", allow_module_level=True)
 
-SERVER = Path(__file__).parents[1] / "support" / "browser_write_server.py"
+SERVER = Path(__file__).parents[1] / "support" / "desk_browser_write_server.py"
 
 # A system shutdown or a service manager signals every process, not only the server.
 TARGETS = pytest.mark.parametrize("target", ["every-process", "sessions-only"])

@@ -46,15 +46,15 @@ async def check_session(url: str, process_id: int) -> None:
         for _ in range(2):
             # Windows virtualenv and frozen launchers may already own an interpreter child.
             existing = set(server.children(recursive=True))
-            async with client.ws_connect(origin + "/ws?width=112&height=36", origin=origin) as ws:
-                await expect_screen(ws, "Choose files")
+            async with client.ws_connect(origin + "/ws?width=120&height=36", origin=origin) as ws:
+                await expect_screen(ws, "Turn files into pages")
                 children = [
                     child for child in server.children(recursive=True) if child not in existing
                 ]
                 if not children:
                     raise RuntimeError("Browser mode did not launch a Textual process.")
                 await ws.send_json(["stdin", "\r"])
-                await expect_screen(ws, "Backup files")
+                await expect_screen(ws, "more options")
             _, alive = await asyncio.to_thread(psutil.wait_procs, children, timeout=10)
             if alive:
                 raise RuntimeError(f"Closing the browser tab left app processes running: {alive!r}")

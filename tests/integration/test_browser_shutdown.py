@@ -48,7 +48,8 @@ def write_app(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setattr(browser, "STOP_TIMEOUT", STOP_TIMEOUT)
     (tmp_path / "input.txt").write_text("test input")
-    command = [sys.executable, str(SUPPORT / "desktop_write_app.py"), str(tmp_path), "session"]
+    (tmp_path / "out").mkdir()
+    command = [sys.executable, str(SUPPORT / "desk_terminal_write_app.py"), str(tmp_path), "saving"]
     monkeypatch.setattr(browser, "app_command", lambda: command)
 
 
@@ -61,6 +62,8 @@ async def wait_for_file(path: Path) -> None:
 @pytest.mark.usefixtures("write_app")
 @pytest.mark.parametrize("ending", ["close-tab", "stop-server"])
 def test_leaving_browser_mode_finishes_the_write_first(tmp_path, ending) -> None:
+    saved = tmp_path / "out" / "backup-test" / "sheet.pdf"
+
     async def check() -> None:
         async with browser_mode() as (server, runner, client):
             ws = await client.ws_connect(f"{server.public_url}/ws", origin=server.public_url)
@@ -79,11 +82,11 @@ def test_leaving_browser_mode_finishes_the_write_first(tmp_path, ending) -> None
                 await asyncio.wait({ending_task}, timeout=STOP_TIMEOUT * 10)
                 assert not ending_task.done()
                 assert process.returncode is None
-                assert not (tmp_path / "saved.txt").exists()
+                assert not saved.exists()
                 (tmp_path / "release").touch()
                 await asyncio.wait_for(ending_task, 10)
                 assert process.returncode == 0
-                assert (tmp_path / "saved.txt").read_text() == "complete"
+                assert saved.read_text() == "recovery sheet"
                 assert not server.services
             finally:
                 (tmp_path / "release").touch()
@@ -104,8 +107,8 @@ def test_quit_key_closes_only_its_own_browser_session(monkeypatch, tmp_path) -> 
                 client.ws_connect(url, origin=server.public_url) as first,
                 client.ws_connect(url, origin=server.public_url) as second,
             ):
-                await expect_screen(first, "Choose files")
-                await expect_screen(second, "Choose files")
+                await expect_screen(first, "Turn files into pages")
+                await expect_screen(second, "Turn files into pages")
                 services = set(server.services)
                 await first.send_json(["stdin", "q"])
                 async with asyncio.timeout(10):

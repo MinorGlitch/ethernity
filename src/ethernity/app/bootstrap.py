@@ -6,13 +6,15 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from functools import partial
+from typing import Any
 
-from ethernity.app.application import EthernityApp
+from textual.app import App
+
 from ethernity.app.desktop_session import stop_app
 
 
 @contextmanager
-def _shutdown_signals(app: EthernityApp) -> Iterator[None]:
+def _shutdown_signals(app: App[Any]) -> Iterator[None]:
     """Clean up after an active write before a closed terminal or SIGTERM ends the app."""
     if sys.platform == "win32":
         yield
@@ -42,11 +44,16 @@ def _shutdown_signals(app: EthernityApp) -> Iterator[None]:
                 loop.remove_signal_handler(shutdown_signal)
 
 
-async def _run_app() -> None:
-    app = EthernityApp()
+async def _run_app(app: App[Any]) -> None:
     with _shutdown_signals(app):
         await app.run_async()
 
 
-def run_app() -> None:
-    asyncio.run(_run_app())
+def run_app(app: App[Any]) -> None:
+    """Run an app in this terminal until it exits, also when the terminal goes away.
+
+    A crash, which Textual has reported by then, ends the process with an error code.
+    """
+    asyncio.run(_run_app(app))
+    if app.return_code:
+        raise SystemExit(app.return_code)

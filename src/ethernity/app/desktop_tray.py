@@ -8,6 +8,7 @@ import socket
 import sys
 import webbrowser
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from aiohttp import web
@@ -36,7 +37,7 @@ class DesktopTray:
         self.status = DesktopStatus("Starting")
         self.server: LocalServer | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
-        self.error: Exception | None = None
+        self.serving: Future[None] | None = None
         with Image.open(ICON_PATH) as source:
             self.idle_icon = source.copy()
         with Image.open(ICON_PATH.with_name("activity.png")) as source:
@@ -139,18 +140,18 @@ class DesktopTray:
                 self.loop = None
 
     def run(self) -> None:
-        def setup(_icon: object) -> None:
-            _native_call(lambda: setattr(self.icon, "visible", True))
-            try:
-                asyncio.run(self.serve())
-            except Exception as error:
-                self.error = error
-            finally:
-                _native_call(self.icon.stop)
+        """Serve until quit. Any failure removes the icon and is raised here."""
+        with ThreadPoolExecutor(max_workers=1) as server_thread:
 
-        self.icon.run(setup=setup)
-        if self.error is not None:
-            raise RuntimeError(f"Ethernity could not run: {self.error}") from self.error
+            def setup(_icon: object) -> None:
+                _native_call(lambda: setattr(self.icon, "visible", True))
+                self.serving = server_thread.submit(asyncio.run, self.serve())
+                self.serving.add_done_callback(lambda _serving: _native_call(self.icon.stop))
+
+            self.icon.run(setup=setup)
+        error = self.serving.exception() if self.serving is not None else None
+        if error is not None:
+            raise RuntimeError(f"Ethernity could not run: {error}") from error
 
 
 def run_desktop() -> None:

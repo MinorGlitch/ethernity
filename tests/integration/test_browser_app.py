@@ -60,8 +60,8 @@ def test_desktop_stays_open_for_other_tabs_and_refreshes(
             await client.get(f"/?token={server.token}")
             first = await client.ws_connect("/ws", origin=server.public_url)
             second = await client.ws_connect("/ws", origin=server.public_url)
-            await expect_screen(first, "Choose files")
-            await expect_screen(second, "Choose files")
+            await expect_screen(first, "Turn files into pages")
+            await expect_screen(second, "Turn files into pages")
             services = tuple(server.services)
             await first.close()
             assert not second.closed
@@ -75,7 +75,7 @@ def test_desktop_stays_open_for_other_tabs_and_refreshes(
             assert not server.services
             assert not server.websockets
             async with client.ws_connect("/ws", origin=server.public_url) as refreshed:
-                await expect_screen(refreshed, "Choose files")
+                await expect_screen(refreshed, "Turn files into pages")
                 await refreshed.send_json(["stdin", "q"])
                 await asyncio.wait_for(server.quit_requested.wait(), 10)
                 await asyncio.wait_for(server.shutdown_desktop(), 10)
@@ -100,7 +100,7 @@ def test_browser_scroll_reports_move_one_cell_each(monkeypatch, tmp_path) -> Non
             server.port = client.server.port
             server.public_url = str(client.make_url("/")).rstrip("/")
             await client.get(f"/?token={server.token}")
-            async with client.ws_connect("/ws?width=100&height=35", origin=server.public_url) as ws:
+            async with client.ws_connect("/ws?width=120&height=36", origin=server.public_url) as ws:
                 await expect_screen(ws, "SCROLL=0")
                 await ws.send_json(["stdin", "\x1b[<65;40;15M" * 20])
                 await expect_screen(ws, "SCROLL=20")
@@ -161,7 +161,7 @@ def test_stopping_server_closes_active_app(monkeypatch, tmp_path, browser_comman
             server.public_url = str(client.make_url("/")).rstrip("/")
             await client.get(f"/?token={server.token}")
             async with client.ws_connect("/ws", origin=server.public_url) as ws:
-                await expect_screen(ws, "Choose files")
+                await expect_screen(ws, "Turn files into pages")
                 session_roots = set(parent.children()) - existing_roots
                 assert len(session_roots) == 1
                 session_processes = [
@@ -305,9 +305,14 @@ def test_desktop_shutdown_finishes_file_commit_and_reports_status(
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     (tmp_path / "input.txt").write_text("test input")
-    script = Path(__file__).parents[1] / "support" / "desktop_write_app.py"
+    (tmp_path / "out").mkdir()
+    saved = tmp_path / "out" / "backup-test" / "sheet.pdf"
+    name = (
+        "desktop_write_app.py" if input_reader == "windows-pipe" else "desk_terminal_write_app.py"
+    )
+    script = Path(__file__).parents[1] / "support" / name
     monkeypatch.setattr(
-        browser, "app_command", lambda: [sys.executable, str(script), str(tmp_path), input_reader]
+        browser, "app_command", lambda: [sys.executable, str(script), str(tmp_path), "saving"]
     )
 
     async def check() -> None:
@@ -336,16 +341,16 @@ def test_desktop_shutdown_finishes_file_commit_and_reports_status(
                 # Shutdown must not cross the commit boundary, even after the tab disconnects.
                 with pytest.raises(TimeoutError):
                     await asyncio.wait_for(asyncio.shield(shutdown), 0.2)
-                assert not (tmp_path / "saved.txt").exists()
+                assert not saved.exists()
                 assert not service.closed.is_set()
                 (tmp_path / "release").touch()
                 await asyncio.wait_for(shutdown, 10)
                 assert process.returncode == 0
-                assert (tmp_path / "saved.txt").read_text() == "complete"
+                assert saved.read_text() == "recovery sheet"
                 assert not server.services
-                assert (
-                    any(s.text == "Backup complete" and not s.busy for s in statuses) or quit_app
-                ), statuses
+                running = statuses.index(browser.DesktopStatus("Running", busy=True))
+                after = browser.DesktopStatus("Quitting", busy=True) if quit_app else None
+                assert (after or browser.DesktopStatus("Ready")) in statuses[running:], statuses
                 assert all(str(tmp_path) not in s.text for s in statuses)
             finally:
                 (tmp_path / "release").touch()

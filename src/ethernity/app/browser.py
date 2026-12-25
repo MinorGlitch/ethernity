@@ -1,4 +1,4 @@
-"""Local browser launcher for the existing Textual application."""
+"""Local browser launcher for the app that also runs in a terminal."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import signal
 import socket
 import sys
 import webbrowser
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
 import psutil
@@ -53,6 +53,7 @@ class LocalAppService(AppService):
         write_str: Callable[[str], Awaitable[None]],
         close: Callable[[], Awaitable[None]],
         download_manager: DownloadManager,
+        app_arguments: Sequence[str] | None = None,
         desktop: bool = False,
         changed: Callable[[], None] = lambda: None,
         quit_requested: Callable[[], None] = lambda: None,
@@ -64,6 +65,7 @@ class LocalAppService(AppService):
             close=close,
             download_manager=download_manager,
         )
+        self.app_arguments = app_arguments
         self.desktop = desktop
         self.changed = changed
         self.quit_requested = quit_requested
@@ -112,7 +114,7 @@ class LocalAppService(AppService):
         self, width: int = 80, height: int = 24
     ) -> asyncio.subprocess.Process:
         process = await asyncio.create_subprocess_exec(
-            *app_command(),
+            *(self.app_arguments or app_command()),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -169,7 +171,11 @@ class LocalServer(Server):
     """Keep the app on loopback and accept only the browser opened by this launch."""
 
     def __init__(
-        self, port: int, *, on_status: Callable[[DesktopStatus], None] | None = None
+        self,
+        port: int,
+        *,
+        on_status: Callable[[DesktopStatus], None] | None = None,
+        command: Sequence[str] | None = None,
     ) -> None:
         super().__init__(
             "ethernity",
@@ -179,6 +185,8 @@ class LocalServer(Server):
             templates_path=TEMPLATES,
             statics_path=TEMPLATES / "static",
         )
+        # Without a command, each session starts this installation's own app.
+        self.app_arguments = command
         self.token = secrets.token_urlsafe(32)
         self.cookie_name = f"ethernity-{port}"
         self.websockets: set[web.WebSocketResponse] = set()
@@ -281,8 +289,8 @@ class LocalServer(Server):
             raise web.HTTPServiceUnavailable(text="Ethernity is quitting.")
         websocket = web.WebSocketResponse(heartbeat=15)
         try:
-            width = max(20, min(500, int(request.query.get("width", "80"))))
-            height = max(10, min(200, int(request.query.get("height", "24"))))
+            width = max(20, min(500, int(request.query.get("width", "120"))))
+            height = max(10, min(200, int(request.query.get("height", "36"))))
         except ValueError as error:
             raise web.HTTPBadRequest(text="Invalid terminal size.") from error
 
@@ -309,6 +317,7 @@ class LocalServer(Server):
             write_str=write_str,
             close=close,
             download_manager=self.download_manager,
+            app_arguments=self.app_arguments,
             desktop=self.on_status is not None,
             changed=changed,
             quit_requested=self.quit_requested.set,
@@ -358,11 +367,12 @@ class _HangupHandler:
             raise web.GracefulExit
 
 
-def run_browser(*, open_browser: bool = True) -> None:
+def run_browser(*, open_browser: bool = True, command: Sequence[str] | None = None) -> None:
+    """Serve the app that ``command`` starts, or this installation's own app without one."""
     # Reserve an available port instead of racing another local server for a fixed one.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind((HOST, 0))
-        server = LocalServer(listener.getsockname()[1])
+        server = LocalServer(listener.getsockname()[1], command=command)
 
         async def make_app() -> web.Application:
             if sys.platform != "win32" and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:

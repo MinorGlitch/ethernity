@@ -146,7 +146,7 @@ TERMINAL_ENDINGS = pytest.mark.parametrize(
 
 @TERMINAL_ENDINGS
 def test_ending_the_session_cancels_the_write_and_removes_its_files(tmp_path, ending) -> None:
-    with terminal_session(tmp_path, "terminal_write_app.py", "rendering") as session:
+    with terminal_session(tmp_path, "desk_terminal_write_app.py", "rendering") as session:
         wait_until((tmp_path / "started").exists)
         assert list((tmp_path / "out").iterdir()) != []
         end_session(session, ending)
@@ -156,7 +156,7 @@ def test_ending_the_session_cancels_the_write_and_removes_its_files(tmp_path, en
 
 @TERMINAL_ENDINGS
 def test_ending_the_session_during_the_final_save_finishes_it(tmp_path, ending) -> None:
-    with terminal_session(tmp_path, "terminal_write_app.py", "saving") as session:
+    with terminal_session(tmp_path, "desk_terminal_write_app.py", "saving") as session:
         wait_until((tmp_path / "started").exists)
         end_session(session, ending)
         with pytest.raises(subprocess.TimeoutExpired):
@@ -168,7 +168,7 @@ def test_ending_the_session_during_the_final_save_finishes_it(tmp_path, ending) 
 
 @TERMINAL_ENDINGS
 def test_ending_an_idle_session_closes_the_app(tmp_path, ending) -> None:
-    with terminal_session(tmp_path, "terminal_write_app.py", "idle") as session:
+    with terminal_session(tmp_path, "desk_terminal_write_app.py", "idle") as session:
         wait_until((tmp_path / "started").exists)
         end_session(session, ending)
         check_exit(session, ending)
@@ -184,7 +184,7 @@ async def browser_session(
     directory: Path, phase: str, *, nohup: bool = False
 ) -> AsyncIterator[TerminalSession]:
     """Run ``--web`` in a terminal, with one browser tab in the middle of a write."""
-    with terminal_session(directory, "browser_write_server.py", phase, nohup=nohup) as session:
+    with terminal_session(directory, "desk_browser_write_server.py", phase, nohup=nohup) as session:
         link = re.compile(rb"(http://127\.0\.0\.1:\d+)/\?token=\S+\s")
         await asyncio.to_thread(wait_until, lambda: link.search(session.output))
         match = link.search(session.output)

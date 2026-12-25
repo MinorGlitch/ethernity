@@ -1,0 +1,93 @@
+"""The desk in a process of its own, in the middle of a write that ends when the test says so.
+
+``python desk_terminal_write_app.py <folder> <rendering | saving | idle>``. It backs up
+``input.txt`` of the folder to its ``out``, on the usual screens. It makes the file ``started``
+when it writes, and waits for the file ``release``.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from threading import Event
+
+from textual import events, on
+from textual.widgets import Tree
+
+from ethernity.app.bootstrap import run_app
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.backup import Backup
+from ethernity.app.desk.home import Home
+from ethernity.app.desk.run_screen import Answer
+from ethernity.core.execution_control import begin_final_write
+from ethernity.publication import (
+    create_sibling_staging_dir,
+    discard_staging_directory,
+    promote_staged_directory,
+)
+from ethernity.tasks.backup import BackupTaskState
+from ethernity.tasks.models import TaskExecutionResult
+from ethernity.workflows.shared.events import emit_phase
+
+_LOOKS_AGAIN_AFTER, _LONGEST_WAIT = 0.02, 30.0
+
+
+class StagedBackup(BackupTaskState):
+    """A backup that saves one file, the way the real one does."""
+
+    def execute(self) -> TaskExecutionResult:
+        place = DIRECTORY / "out" / "backup-test"
+        staging = create_sibling_staging_dir(place)
+        try:
+            (staging / "sheet.pdf").write_text("recovery sheet", encoding="utf-8")
+            if PHASE == "saving":
+                begin_final_write()
+            self._wait_for_release()
+            promote_staged_directory(staging, place)
+        finally:
+            # A saved backup has moved away from here, so there is nothing left to remove.
+            discard_staging_directory(staging)
+        return TaskExecutionResult(status="succeeded", message="Backup complete.")
+
+    def _wait_for_release(self) -> None:
+        (DIRECTORY / "started").touch()
+        release, never = DIRECTORY / "release", Event()
+        for _ in range(int(_LONGEST_WAIT / _LOOKS_AGAIN_AFTER)):
+            if release.exists():
+                return
+            # Each report redraws the screen and notices a cancelled run, as real work does.
+            for phase in ("render", "verify"):
+                emit_phase(phase=phase, label="")
+            never.wait(_LOOKS_AGAIN_AFTER)
+        raise TimeoutError("The test did not release the write")
+
+
+class WriteDesk(DeskApp):
+    """The desk. It goes from Home into the run by itself."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tasks.backup = StagedBackup(
+            input_paths=[DIRECTORY / "input.txt"], output_dir=DIRECTORY / "out"
+        )
+
+    def on_ready(self) -> None:
+        if PHASE == "idle":
+            (DIRECTORY / "started").touch()
+        else:
+            self.screen.post_message(Home.Opened("backup"))
+
+    @on(Tree.NodeHighlighted)
+    def review(self) -> None:
+        if isinstance(self.screen, Backup):
+            self.screen.action_review()
+
+    @on(events.DescendantFocus)
+    def start(self, event: events.DescendantFocus) -> None:
+        if isinstance(event.widget, Answer) and event.widget.act == "create":
+            event.widget.press()
+
+
+if __name__ == "__main__":
+    DIRECTORY, PHASE = Path(sys.argv[1]), sys.argv[2]
+    run_app(WriteDesk())

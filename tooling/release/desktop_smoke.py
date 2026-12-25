@@ -103,8 +103,8 @@ async def quit_from_browser(url: str) -> None:
     async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as client:
         response = await client.get(url)
         response.raise_for_status()
-        async with client.ws_connect(origin + "/ws", origin=origin) as ws:
-            await expect_screen(ws, "Choose files")
+        async with client.ws_connect(origin + "/ws?width=120&height=36", origin=origin) as ws:
+            await expect_screen(ws, "Turn files into pages")
             await ws.send_json(["stdin", "q"])
             async with asyncio.timeout(15):
                 async for _message in ws:

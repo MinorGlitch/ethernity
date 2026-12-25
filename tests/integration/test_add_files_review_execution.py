@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -10,14 +9,13 @@ from unittest import mock
 import pytest
 from click.testing import CliRunner
 
-from ethernity.app.application import EthernityApp
-from ethernity.app.execution import ReviewedTask
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.run.cli import cli
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.models import TaskExecutionResult, TaskResultDetail
+from ethernity.tasks.reviewed import ReviewedTask
 from ethernity.workflows.add_files.errors import AddFilesIssue
 from ethernity.workflows.add_files.execution import AssessedAddFilesRun
 from ethernity.workflows.add_files.request import AddFilesRequest
@@ -30,8 +28,6 @@ from ethernity.workflows.add_files.service import (
 from ethernity.workflows.recovery.keys import RecoveryTrust
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
-from tests.support.app import run_app_test
-from tests.support.pilot import wait_for_review_preparation
 
 
 def _valid_config(tmp_path: Path) -> Path:
@@ -438,6 +434,11 @@ def test_review_assessment_is_shared_and_exact_payload_is_executed(
         "Use Rebuild to combine the backup and updates into a new set of documents."
         in result.next_steps[1]
     )
+    assert result.next_steps[2:] == (
+        "Save the new fingerprint as the expected latest version before the next update.",
+        "Print every new PDF at 100% (actual size).",
+        "Test recovery from scans of the new pages with the reusable recovery kit.",
+    )
     assert (
         next(detail for detail in result.details if detail.key == "doc_hash").value
         == (b"A" * 32).hex()
@@ -592,9 +593,8 @@ def test_reviewed_task_reuses_assessment_and_ignores_later_mutation(
     assert reviewed_task.state_snapshot.input_paths == [tmp_path / "reviewed.txt"]
 
 
-@pytest.mark.parametrize("cached_picker", [False, True])
-def test_automatic_destination_is_shared_by_preview_plan_and_picker(
-    tmp_path: Path, monkeypatch, cached_picker: bool
+def test_automatic_destination_is_shared_by_preview_and_plan_until_the_source_changes(
+    tmp_path: Path, monkeypatch
 ) -> None:
     destination = tmp_path / "backup-2222222222222222-update-03"
     assessed = _fake_assessed()
@@ -623,25 +623,6 @@ def test_automatic_destination_is_shared_by_preview_plan_and_picker(
     assert next(section for section in state.sections() if section.key == "output").status == (
         "ready"
     )
-    if not cached_picker:
-        state.source_paths = [tmp_path / "different-backup.pdf"]
-        assert state.resolved_output_dir() is None
-
-    async def run() -> None:
-        app = EthernityApp(add_files_state=state)
-        async with run_app_test(app, size=(100, 30)) as pilot:
-            await pilot.press("3")
-            picked = []
-
-            async def capture_picker(**kwargs):
-                picked.append(kwargs)
-
-            monkeypatch.setattr(app, "_pick_paths", capture_picker)
-            await app.action_edit_output()
-            assert picked[0]["selected_paths"] == (destination.parent,)
-            assert picked[0]["save_name"] == destination.name
-
-    asyncio.run(run())
 
     state.source_paths = [tmp_path / "different-backup.pdf"]
     assert state.resolved_output_dir() is None
@@ -649,7 +630,7 @@ def test_automatic_destination_is_shared_by_preview_plan_and_picker(
     assert state.resolved_output_dir() == tmp_path / "custom"
 
 
-def test_run_task_and_textual_review_prime_add_files_assessment(monkeypatch) -> None:
+def test_run_preview_assesses_add_files_once(monkeypatch) -> None:
     run_calls: list[bool] = []
 
     def record_run_review(_self, *, force=False):
@@ -674,23 +655,6 @@ def test_run_task_and_textual_review_prime_add_files_assessment(monkeypatch) -> 
     )
     assert result.exit_code == 0
     assert run_calls == [True]
-
-    tui_calls: list[bool] = []
-
-    def record_tui_review(_self, *, force=False):
-        tui_calls.append(force)
-
-    monkeypatch.setattr(AddFilesTaskState, "prepare_review", record_tui_review)
-
-    async def run() -> None:
-        app = EthernityApp()
-        async with run_app_test(app, size=(100, 30)) as pilot:
-            await pilot.press("3")
-            await app.action_review()
-            await wait_for_review_preparation(pilot)
-
-    asyncio.run(run())
-    assert tui_calls == [True]
 
 
 def test_run_add_files_blocks_execution_when_assessment_fails(tmp_path: Path) -> None:

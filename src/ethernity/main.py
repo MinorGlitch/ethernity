@@ -23,8 +23,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ethernity import desktop
-from ethernity.app.bootstrap import run_app
+from ethernity.app import bootstrap
 from ethernity.app.browser import run_browser
+from ethernity.app.desk.app import DeskApp
 from ethernity.run.cli import cli as run_cli
 from ethernity.version import get_ethernity_version
 
@@ -54,6 +55,11 @@ Examples:
     --allow-stale-head --output-dir replacement-docs --preview
   ethernity run print-kit --output recovery_kit_qr.pdf --preview
 """
+
+
+def run_app() -> None:
+    """Open the app in this terminal."""
+    bootstrap.run_app(DeskApp())
 
 
 def main(argv: Sequence[str] | None = None) -> int:

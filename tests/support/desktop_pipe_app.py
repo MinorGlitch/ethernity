@@ -2,7 +2,8 @@
 
 from textual.drivers._input_reader_windows import InputReader
 
-from ethernity.app.application import EthernityApp
+from ethernity.app.bootstrap import run_app
+from ethernity.app.desk.app import DeskApp
 from ethernity.app.desktop_session import DesktopDriver
 
 
@@ -14,6 +15,6 @@ class WindowsPipeDriver(DesktopDriver):
 
 
 if __name__ == "__main__":
-    app = EthernityApp()
+    app = DeskApp()
     app.driver_class = WindowsPipeDriver
-    app.run()
+    run_app(app)

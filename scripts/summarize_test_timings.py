@@ -8,8 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 _GROUPS = (
-    ("tests.ui.components.", "UI components"),
-    ("tests.ui.workflows.", "UI workflows"),
+    ("tests.ui.desk.", "Terminal app"),
     ("tests.rendering.", "PDF rendering"),
     ("tests.integration.", "Integration"),
     ("tests.visual.", "Terminal visuals"),

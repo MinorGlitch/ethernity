@@ -84,7 +84,7 @@ ethernity = [
     "resources/designs/*/design.json",
     "resources/designs/*/style.json",
     "resources/designs/_shared/*.json",
-    "app/*.tcss",
+    "app/desk/*.tcss",
     "app/browser/*.html",
     "app/browser/static/*.js",
     "app/browser/static/*.css",

@@ -1,26 +1,31 @@
 """Synthetic scroll content for the real browser protocol regression test."""
 
+from textual.app import ComposeResult
+from textual.screen import Screen
 from textual.widgets import Static, TextArea
 
-from ethernity.app.application import EthernityApp
-from ethernity.app.screens.paste_text import PasteTextScreen
+from ethernity.app.bootstrap import run_app
+from ethernity.app.desk.app import DeskApp
 
 
-class ScrollTestApp(EthernityApp):
+class LongText(Screen[None]):
+    """A long text under a line that says how far it is scrolled."""
+
+    def compose(self) -> ComposeResult:
+        yield Static()
+        yield TextArea("\n".join(f"Line {i}" for i in range(300)))
+
     def on_mount(self) -> None:
-        self.call_after_refresh(self.open_editor)
+        self.watch(self.query_one(TextArea), "scroll_y", self.say_where)
 
-    async def open_editor(self) -> None:
-        screen = PasteTextScreen(
-            title="SCROLL=0",
-            prompt="Synthetic text",
-            value="\n".join(f"Line {i}" for i in range(300)),
-        )
-        await self.push_screen(screen)
-        field = screen.query_one(TextArea)
-        title = screen.query_one("#paste-text-title", Static)
-        self.watch(field, "scroll_y", lambda value: title.update(f"SCROLL={value:.0f}"))
+    def say_where(self, line: float) -> None:
+        self.query_one(Static).update(f"SCROLL={line:.0f}")
+
+
+class ScrollDesk(DeskApp):
+    def on_ready(self) -> None:
+        self.push_screen(LongText())
 
 
 if __name__ == "__main__":
-    ScrollTestApp().run()
+    run_app(ScrollDesk())

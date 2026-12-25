@@ -11,7 +11,9 @@ from PyInstaller.utils.hooks import (
 )
 
 hiddenimports = (
-    ["textual.widgets._markdown_viewer", "textual.widgets._tab_pane", "textual.drivers.web_driver"]
+    ["textual.drivers.web_driver"]
+    # Textual imports each widget by a name it makes when the app first asks for it.
+    + collect_submodules("textual.widgets")
     + collect_submodules("rich._unicode_data")
     + collect_submodules("zxingcpp")
 )

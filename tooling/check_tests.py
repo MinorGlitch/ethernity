@@ -36,7 +36,11 @@ SUITES = {
     ),
 }
 COVERAGE_SUITES = ("core", "rendering", "ui-1", "ui-2")
-COVERAGE_GATES = {"src/ethernity/*": 85, "tooling/document_inspector_app/*": 45}
+COVERAGE_GATES = {
+    "src/ethernity/*": 85,
+    "src/ethernity/app/desk/*": 85,
+    "tooling/document_inspector_app/*": 45,
+}
 
 
 def run_module(module: str, *args: str, env: dict[str, str] | None = None) -> int:

@@ -1,0 +1,112 @@
+$ ethernity run backup --input secret.txt --passphrase tiny-test-passphrase --yes
+┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section           ┃ Status   ┃ Summary                                            ┃
+┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Files to back up  │ ready    │ 1 file selected; 14 bytes; base folder: automatic  │
+│ Recovery method   │ ready    │ 3 recovery sheets; any 2 can restore (recommended) │
+│ Print setup       │ ready    │ A4, Sentinel                                       │
+│ Save documents to │ ready    │ backup-<id>                                        │
+│ Advanced          │ optional │ custom passphrase, Embedded in backup              │
+└───────────────────┴──────────┴────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Documents to create ┃ Detail                              ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup pages        │ Contain your encrypted files        │
+│ Recovery guide      │ Instructions and a full text backup │
+│ 3 recovery sheets   │ Any 2 unlock the backup             │
+│ Document inventory  │ Lists the printed kit               │
+│ Print setup         │ A4, Sentinel                        │
+└─────────────────────┴─────────────────────────────────────┘
+Backup documents created.
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result              ┃ Value                                                            ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Full fingerprint    │ backup-fingerprint.............................................. │
+│ Backup pages        │ 1                                                                │
+│ Total printed pages │ 7                                                                │
+│ PDF documents       │ 6                                                                │
+└─────────────────────┴──────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files                                             ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ backup-id............../qr_document.pdf                   │
+│ backup-id............../recovery_document.pdf             │
+│ backup-id............../shard-id..............-1-of-3.pdf │
+│ backup-id............../shard-id..............-2-of-3.pdf │
+│ backup-id............../shard-id..............-3-of-3.pdf │
+│ backup-id............../recovery_kit_index.pdf            │
+└───────────────────────────────────────────────────────────┘
+Print every PDF at 100% (actual size).
+Scan the printed pages, then use Restore files to test recovery.
+Store recovery sheets separately from the encrypted backup documents.
+--- errors
+--- exit 0
+$ ethernity run add-files --scan backup-id.............. --passphrase tiny-test-passphrase --input added.txt --output-dir update --allow-stale-head --preview
+┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                 ┃ Status   ┃ Summary                                           ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Current backup          │ ready    │ backup-id..............                           │
+│ Files to add or replace │ ready    │ 1 file selected; 15 bytes; base folder: automatic │
+│ Unlock backup           │ ready    │ Passphrase                                        │
+│ Backup version          │ ready    │ Newest loaded version accepted                    │
+│ Save update to          │ ready    │ update                                            │
+│ Advanced                │ optional │ No new recovery sheets, A4 sentinel               │
+└─────────────────────────┴──────────┴───────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Backup update to create ┃ Detail                                                                                     ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source           │ backup-id..............                                                                    │
+│ Files                   │ 1 file selected; 15 bytes; base folder: automatic                                          │
+│ Unlock                  │ Passphrase                                                                                 │
+│ Destination             │ update                                                                                     │
+│ Backup version          │ Newest loaded version accepted                                                             │
+│ Verification source     │ Loaded backup                                                                              │
+│ Recovery sheets         │ No new recovery sheets                                                                     │
+│ Update mode             │ Cumulative                                                                                 │
+│ New documents           │ Backup update and recovery guide                                                           │
+│ Next update             │ 01                                                                                         │
+│ Recovery chain          │ Keep the original backup and update 01, plus your recovery sheets and kit. Earlier updates │
+│                         │ are only needed to restore earlier versions.                                               │
+│ File changes            │ 0 changed, 1 new, 0 unchanged                                                              │
+│ Chunk reuse             │ 1 new, 0 reused                                                                            │
+│ Parent fingerprint      │ backup-fingerprint..............................................                           │
+│ New fingerprint         │ update-fingerprint..............................................                           │
+│ Update folder           │ update                                                                                     │
+│ Print layout            │ A4, sentinel, 512 bytes per QR                                                             │
+└─────────────────────────┴────────────────────────────────────────────────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+--- errors
+--- exit 0
+$ ethernity run restore --scan backup-id.............. --passphrase tiny-test-passphrase --output restored --yes
+┏━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section       ┃ Status ┃ Summary               ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source │ ready  │ 1 scanned page        │
+│ Unlock        │ ready  │ Passphrase            │
+│ Version       │ ready  │ Newest loaded version │
+│ Destination   │ ready  │ restored              │
+└───────────────┴────────┴───────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Files to restore    ┃ Detail                      ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source       │ 1 scanned page              │
+│ Latest fingerprint  │ Not provided                │
+│ Unlock              │ Passphrase                  │
+│ Version             │ Newest loaded version       │
+│ Signature check     │ Trusted signatures required │
+│ Verification source │ Loaded backup               │
+└─────────────────────┴─────────────────────────────┘
+Files restored.
+┏━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result       ┃ Value                                          ┃
+┡━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Verification │ Signatures valid; newer updates may be missing │
+└──────────────┴────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files       ┃
+┡━━━━━━━━━━━━━━━━━━━━━┩
+│ restored/secret.txt │
+└─────────────────────┘
+Check the restored files before deleting any scans or backups. Compare with your originals if available.
+--- errors
+--- exit 0
