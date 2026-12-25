@@ -3,7 +3,6 @@
   "template": {
     "styles": {
       "document-title": {"family": "Helvetica", "size_pt": 15, "style": "B", "color": "#111418"},
-      "classification-label": {"family": "Courier", "size_pt": 6, "style": "B", "color": "#ffffff", "char_spacing_pt": 0.12},
       "document-subtitle": {"family": "Courier", "size_pt": 6.8, "style": "B", "color": "#111418", "char_spacing_pt": 0.16},
       "metadata-label": {"family": "Courier", "size_pt": 6, "style": "B", "color": "#6b7280", "char_spacing_pt": 0.1},
       "metadata-value": {"family": "Courier", "size_pt": 6.4, "style": "B", "color": "#111418"},
@@ -21,7 +20,6 @@
       "fallback-body": {"family": "Courier", "size_pt": 7.5, "color": "#111418"},
       "recovery-guidance": {"family": "Helvetica", "size_pt": 6, "color": "#4b5563"},
       "sheet-classification": {"family": "Courier", "size_pt": 6, "style": "B", "color": "#ffffff", "char_spacing_pt": 0.1},
-      "confidential-label": {"family": "Courier", "size_pt": 6, "style": "B", "color": "#6b7280", "char_spacing_pt": 0.12},
       "sheet-id": {"family": "Courier", "size_pt": 6.2, "style": "B", "color": "#111418"},
       "passphrase-part": {"family": "Courier", "size_pt": 7.2, "style": "B", "color": "#1763cf"},
       "passphrase-instructions": {"family": "Helvetica", "size_pt": 7.8, "color": "#4b5563"},
@@ -258,9 +256,7 @@
       "main-header": [
         {"key": "page-border", "kind": "group", "box": [0, 0, 0, 0], "ref": "paper"},
         {"key": "title", "kind": "text", "box": [14, 14, 118, 7.5], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 12},
-        {"key": "mode-chip", "kind": "panel", "box": [14, 23, 9.7, 4.2], "fill": "#111418"},
-        {"key": "mode-chip-text", "kind": "text", "box": [14.6, 24.1, 8.5, 2.6], "text": "MODE", "style": "classification-label", "align": "center"},
-        {"key": "subtitle", "kind": "text", "box": [25, 23.4, 102, 4], "text": "{copy_subtitle_upper}", "style": "document-subtitle", "fit": "shrink"},
+        {"key": "subtitle", "kind": "text", "box": [14, 23.4, 113, 4], "text": "{copy_subtitle_upper}", "style": "document-subtitle", "fit": "shrink"},
         {"key": "meta-rule-0", "kind": "rule", "box": [147.8, 18.1, 48.2, 0.2], "fill": "#d1d5db"},
         {"key": "meta-label-0", "kind": "text", "box": [147.8, 14.5, 18, 3], "text": "PAGE", "style": "metadata-label"},
         {"key": "meta-value-0", "kind": "text", "box": [166, 14.5, 30, 3], "text": "Page {page_number} / {page_count}", "style": "metadata-value", "align": "right", "fit": "shrink"},
@@ -283,7 +279,6 @@
         {"key": "title", "kind": "text", "box": [14, 14, 126, 7], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 11},
         {"key": "badge", "kind": "panel", "box": [174, 14.3, 22, 4.8], "fill": "#111418"},
         {"key": "badge-text", "kind": "text", "box": [175, 15.5, 20, 2.7], "text": "SHARD {shard_index} / {shard_total}", "style": "sheet-classification", "align": "center", "fit": "shrink"},
-        {"key": "confidential", "kind": "text", "box": [168, 21, 28, 3], "text": "CONFIDENTIAL", "style": "confidential-label", "align": "right"},
         {"key": "meta-panel", "kind": "panel", "box": [14, 25, 182, 11], "stroke": "#d1d5db", "fill": "#f9fafb"}
       ],
       "handling-instructions": [
@@ -295,8 +290,6 @@
         {"key": "page-border", "kind": "group", "box": [0, 0, 0, 0], "ref": "paper"},
         {"key": "title", "kind": "text", "box": [14, 16, 112, 7], "text": "{copy_title_upper}", "style": "recovery-title", "fit": "shrink", "min_size": 12},
         {"key": "title-rule", "kind": "rule", "box": [14, 24.2, 90, 0.25], "fill": "#d1d5db"},
-        {"key": "badge", "kind": "panel", "box": [174, 14.3, 22, 4], "fill": "#1763cf"},
-        {"key": "badge-text", "kind": "text", "box": [175, 15.2, 20, 2.6], "text": "CONFIDENTIAL", "style": "classification-label", "align": "center", "fit": "shrink"},
         {"key": "subtitle", "kind": "text", "box": [145, 20.4, 51, 4], "text": "{copy_subtitle_upper}", "style": "recovery-subtitle", "align": "right", "fit": "shrink", "visible": "not_extension"},
         {"key": "footer", "kind": "group", "ref": "footer", "box": [0, 0, 0, 0]},
         {"key": "update-identity", "kind": "text", "box": [97, 21.5, 99, 4], "text": "{copy_subtitle_upper}", "style": "recovery-subtitle", "align": "right", "fit": "shrink", "visible": "extension"}
