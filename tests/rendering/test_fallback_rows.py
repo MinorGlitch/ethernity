@@ -400,6 +400,26 @@ def test_element_after_the_words_ends_each_row(tmp_path, monkeypatch):
     assert (name.rect.x_mm, name.rect.width_mm) == pytest.approx((ticks[0].x_mm, 10))
 
 
+def test_element_after_the_words_prints_the_words_of_its_document(tmp_path, monkeypatch):
+    mark = {"key": "mark", "kind": "text", "width": 30, "style": "mono", "text": "{doc_id}"}
+    template = plain(BOX, lines={"padding": [1, 3, 1, 0], "after": mark})
+
+    made = lay_out(tmp_path, monkeypatch, template, b"x" * 300)
+
+    marks = [plan for plan in made.page() if plan.component_id.endswith("-mark")]
+    assert len(marks) == len(lines_of(made.page())) > 3
+    assert {plan.lines[0].text for plan in marks} == {str(made.inputs.context["doc_id"])}
+
+
+def test_mistake_in_the_element_after_the_words_is_named_as_it_is(tmp_path, monkeypatch):
+    mark = {"key": "mark", "kind": "text", "width": 30, "style": "mono", "text": "{nope}"}
+    template = plain(BOX, lines={"padding": [1, 3, 1, 0], "after": mark})
+
+    with pytest.raises(ValueError, match=r"-mark: this document has no \{nope\}$") as refused:
+        lay_out(tmp_path, monkeypatch, template, b"x" * 300)
+    assert "no room" not in str(refused.value)
+
+
 def test_card_of_a_section_lies_behind_its_rows_and_no_others(tmp_path, monkeypatch):
     card = {"key": "card", "kind": "panel", "fill": "#eeeeee"}
     template = plain(BOX, gap=1, lines={"section": card})

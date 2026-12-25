@@ -25,6 +25,10 @@ _SLACK_MM = 1e-9
 _NO_EDGES: Edges = (0, 0, 0, 0)
 
 
+class NoRoom(ValueError):
+    """A child of a stack is left without width or height."""
+
+
 @dataclass(frozen=True)
 class Size:
     width_mm: float
@@ -107,7 +111,7 @@ class Stack:
         plans = [self.background(rect)] if self.background else []
         for child, (x, y, width, height) in zip(self.children, boxes, strict=True):
             if width <= 0 or height <= 0:
-                raise ValueError(f"{child.key} has no room in {self.key}")
+                raise NoRoom(f"{child.key} has no room in {self.key}")
             # Offsets are summed inside the stack; its own place is added last.
             plans.extend(child.place(PdfRect(rect.x_mm + x, rect.y_mm + y, width, height)))
         return plans
@@ -196,7 +200,7 @@ class Stack:
                 assert inner_width is not None
                 width = (inner_width - taken) * child.sizing.share / shares
                 if width <= 0:
-                    raise ValueError(f"{child.key} has no room left in {self.key}")
+                    raise NoRoom(f"{child.key} has no room left in {self.key}")
             sizes.append(Size(width, content_height(child, width)))
         return sizes
 
@@ -472,6 +476,7 @@ __all__ = [
     "Extent",
     "Leaf",
     "ListRows",
+    "NoRoom",
     "Node",
     "RowSource",
     "Size",

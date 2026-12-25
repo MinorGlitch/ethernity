@@ -16,7 +16,7 @@ from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.render.direct_pdf import flow
 from ethernity.render.direct_pdf.artwork import Artwork, RowsPlace, bound_text, text_style
 from ethernity.render.direct_pdf.surface import TextStyle
-from ethernity.render.direct_pdf.text_measure import measured_grouped_line_length
+from ethernity.render.direct_pdf.text_measure import NoGroupFits, measured_grouped_line_length
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.template import FallbackLines, LayoutElement, LineSize
 
@@ -127,10 +127,11 @@ class LineRows:
         holds no group is refused.
         """
         style = self._words_style
+        # A mistake of the design in a row is its own error: only too little room is caught.
+        row = self.line("measure", ZBASE32_ALPHABET[0], self.widest_number)
+        assert isinstance(row, flow.Stack)
+        rect = PdfRect(0.0, 0.0, self.cell_width_mm, self.row_height_mm)
         try:
-            row = self.line("measure", ZBASE32_ALPHABET[0], self.widest_number)
-            assert isinstance(row, flow.Stack)
-            rect = PdfRect(0.0, 0.0, self.cell_width_mm, self.row_height_mm)
             width = next(
                 place.width_mm for node, place in row.leaves(rect) if node.key == "measure-words"
             )
@@ -142,7 +143,7 @@ class LineRows:
                 max_width_mm=width,
                 safety_mm=self.layout.safety,
             )
-        except ValueError as exc:
+        except (flow.NoRoom, NoGroupFits) as exc:
             raise NoRoomForLine(
                 f"a row {self.cell_width_mm:.1f} mm wide has no room for one group of a"
                 f" fallback line at {style.size_pt:g} pt"
@@ -385,7 +386,7 @@ class LineRows:
         after = self.layout.after
         if after is None:
             return None
-        node = self.painter.element_node(after, {}, key, factors=self.place.factors)
+        node = self.painter.element_node(after, self.values, key, factors=self.place.factors)
         assert isinstance(node, (flow.Leaf, flow.Stack))
         return node
 
