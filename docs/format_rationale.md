@@ -208,6 +208,8 @@ step above it.
 The age library inside the desktop reader has a rule of its own: it refuses a factor more than
 4 above the one it would pick on the recovering computer. A backup made on a fast computer may
 therefore need the browser reader, or a faster computer, when recovered on a much slower one.
+The library decides by timing one short run, so a brief pause can make any computer look slow.
+The desktop reader measures up to five times before it reports that the computer is too slow.
 
 ### PDFs and images
 

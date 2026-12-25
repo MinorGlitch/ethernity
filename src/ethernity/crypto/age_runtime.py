@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import cast
 
@@ -26,7 +27,11 @@ from pyrage import passphrase as pyrage_passphrase
 
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES, MAX_DECOMPRESSED_PAYLOAD_BYTES
 from ethernity.core.failures import FailureStage
-from ethernity.crypto.age_policy import AgeScryptProfile, preflight_age_scrypt
+from ethernity.crypto.age_policy import (
+    AgeScryptProfile,
+    RecoveryResourceLimitError,
+    preflight_age_scrypt,
+)
 from ethernity.crypto.passphrases import (
     DEFAULT_PASSPHRASE_WORDS,
     generate_passphrase,
@@ -46,6 +51,12 @@ AGE_WORKER_WALL_SECONDS = 120.0
 AGE_WORKER_BASE_MEMORY_BYTES = 512 * 1024 * 1024
 # Room for the 4 GiB scrypt buffer of the highest accepted work factor plus the base.
 AGE_WORKER_MAX_MEMORY_BYTES = 5 * 1024 * 1024 * 1024
+# age times one short scrypt run before each decryption and refuses a work factor that looks too
+# slow for this computer. A brief pause during that run makes any computer look slow, so measure
+# again before believing it. A refusal costs almost nothing: the real scrypt run has not started.
+AGE_SPEED_CHECK_ATTEMPTS = 5
+AGE_SPEED_CHECK_RETRY_SECONDS = 0.1
+_AGE_WORK_REFUSAL = "excessive work parameter"
 
 
 @dataclass
@@ -95,18 +106,25 @@ def _decrypt_with_pyrage(data: bytes, passphrase: str) -> bytes:
         raise ValueError(f"ciphertext exceeds the hard limit ({MAX_AGE_CIPHERTEXT_BYTES} bytes)")
     profile = preflight_age_scrypt(data)
     try:
-        return _decrypt_with_pyrage_worker(data, passphrase, profile)
+        plaintext = _decrypt_with_pyrage_worker(data, passphrase, profile)
     except DisposableWorkerError as exc:
         raise AgeError(backend="pyrage-worker", detail=str(exc)) from exc
     except (ValueError, TypeError, RuntimeError, OSError, _PYRAGE_DECRYPT_ERROR) as exc:
         raise _wrap_pyrage_error(exc) from exc
+    if plaintext is None:
+        raise RecoveryResourceLimitError(
+            "this computer looks too slow to decrypt this backup "
+            f"(age refused scrypt logN={profile.log_n}); close other programs and try again, "
+            "or use the browser recovery kit or a faster computer"
+        )
+    return plaintext
 
 
 def _decrypt_with_pyrage_worker(
     data: bytes,
     passphrase: str,
     profile: AgeScryptProfile,
-) -> bytes:
+) -> bytes | None:
     memory_limit = min(
         AGE_WORKER_MAX_MEMORY_BYTES,
         max(AGE_WORKER_BASE_MEMORY_BYTES, profile.memory_bytes + AGE_WORKER_BASE_MEMORY_BYTES),
@@ -124,12 +142,19 @@ def _decrypt_with_pyrage_worker(
     )
 
 
-def _pyrage_decrypt_worker(data: bytes, passphrase: str) -> bytes:
-    try:
-        return pyrage_passphrase.decrypt(data, passphrase)
-    except (ValueError, TypeError, RuntimeError, OSError, _PYRAGE_DECRYPT_ERROR) as exc:
-        detail = str(exc).strip() or exc.__class__.__name__
-        raise RuntimeError(detail) from exc
+def _pyrage_decrypt_worker(data: bytes, passphrase: str) -> bytes | None:
+    """Decrypt inside the worker, or return None if age keeps refusing the work factor."""
+
+    for attempt in range(AGE_SPEED_CHECK_ATTEMPTS):
+        if attempt:
+            time.sleep(AGE_SPEED_CHECK_RETRY_SECONDS)
+        try:
+            return pyrage_passphrase.decrypt(data, passphrase)
+        except (ValueError, TypeError, RuntimeError, OSError, _PYRAGE_DECRYPT_ERROR) as exc:
+            detail = str(exc).strip() or exc.__class__.__name__
+            if not detail.casefold().startswith(_AGE_WORK_REFUSAL):
+                raise RuntimeError(detail) from exc
+    return None
 
 
 def _is_passphrase_authentication_error(exc: AgeError) -> bool:

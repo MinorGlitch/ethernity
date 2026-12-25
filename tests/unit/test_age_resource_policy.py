@@ -4,6 +4,7 @@ import base64
 import re
 from pathlib import Path
 
+import pyrage
 import pytest
 
 from ethernity.crypto import age_runtime
@@ -18,6 +19,7 @@ from ethernity.crypto.age_policy import (
 )
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.encoding.framing import VERSION, Frame, FrameType
+from ethernity.security.resource_worker import DisposableWorkerError
 from ethernity.workflows.execution import execute_recovery
 from ethernity.workflows.shared.requests import RecoveryRequest
 
@@ -161,6 +163,94 @@ def test_decryption_enforces_limits_before_starting_a_worker(monkeypatch) -> Non
             _synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N + 1), passphrase="secret"
         )
     assert calls == [MAX_RECOVERY_SCRYPT_LOG_N] * 8
+
+
+class _FakeAge:
+    """Stand in for pyrage's decrypt, raising or returning each outcome in turn."""
+
+    def __init__(self, *outcomes: bytes | Exception) -> None:
+        self._outcomes = list(outcomes)
+        self.calls = 0
+
+    def decrypt(self, data: bytes, passphrase: str) -> bytes:
+        self.calls += 1
+        outcome = self._outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _work_refusal() -> Exception:
+    return pyrage.DecryptError(
+        "Excessive work parameter for passphrase.\nDecryption would take around 32 seconds."
+    )
+
+
+@pytest.fixture
+def in_process_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the decryption worker here, where pyrage can be replaced, and without real waits."""
+
+    def run(operation, target, args, *, limits):
+        try:
+            return target(*args)
+        except RuntimeError as exc:
+            raise DisposableWorkerError(f"{operation} worker failed: {exc}") from exc
+
+    monkeypatch.setattr(age_runtime, "run_disposable_worker", run)
+    monkeypatch.setattr(age_runtime, "AGE_SPEED_CHECK_RETRY_SECONDS", 0)
+
+
+def test_age_library_still_reports_refused_work_as_expected() -> None:
+    # logN 63 is above any limit the library can choose, so it refuses without running scrypt.
+    document = _synthetic_age_document(63) + b"p" * 32
+
+    with pytest.raises(pyrage.DecryptError) as refused:
+        age_runtime.pyrage_passphrase.decrypt(document, "secret")
+
+    assert str(refused.value).casefold().startswith(age_runtime._AGE_WORK_REFUSAL)
+
+
+@pytest.mark.usefixtures("in_process_worker")
+def test_decryption_measures_again_after_a_brief_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    refusals = [_work_refusal() for _ in range(age_runtime.AGE_SPEED_CHECK_ATTEMPTS - 1)]
+    fake_age = _FakeAge(*refusals, b"plaintext")
+    monkeypatch.setattr(age_runtime, "pyrage_passphrase", fake_age)
+
+    with recovery_kdf_budget() as budget:
+        plaintext = age_runtime.decrypt_bytes(_synthetic_age_document(20), passphrase="secret")
+
+    assert plaintext == b"plaintext"
+    assert fake_age.calls == age_runtime.AGE_SPEED_CHECK_ATTEMPTS
+    assert budget.consumed_work == 2**20
+
+
+@pytest.mark.usefixtures("in_process_worker")
+@pytest.mark.parametrize("debug", (False, True))
+def test_decryption_explains_when_the_computer_is_too_slow(
+    monkeypatch: pytest.MonkeyPatch, debug: bool
+) -> None:
+    fake_age = _FakeAge(*(_work_refusal() for _ in range(age_runtime.AGE_SPEED_CHECK_ATTEMPTS)))
+    monkeypatch.setattr(age_runtime, "pyrage_passphrase", fake_age)
+
+    with pytest.raises(RecoveryResourceLimitError, match="too slow.*logN=20") as refused:
+        age_runtime.decrypt_bytes(_synthetic_age_document(20), passphrase="secret", debug=debug)
+
+    assert fake_age.calls == age_runtime.AGE_SPEED_CHECK_ATTEMPTS
+    assert "secret" not in str(refused.value)
+
+
+@pytest.mark.usefixtures("in_process_worker")
+@pytest.mark.parametrize("detail", ("Decryption failed", "failed to fill whole buffer"))
+def test_other_decryption_failures_are_not_retried(
+    monkeypatch: pytest.MonkeyPatch, detail: str
+) -> None:
+    fake_age = _FakeAge(pyrage.DecryptError(detail))
+    monkeypatch.setattr(age_runtime, "pyrage_passphrase", fake_age)
+
+    with pytest.raises(ValueError, match="^decryption failed$"):
+        age_runtime.decrypt_bytes(_synthetic_age_document(20), passphrase="secret")
+
+    assert fake_age.calls == 1
 
 
 @pytest.mark.parametrize("document_count", (1, 2))
