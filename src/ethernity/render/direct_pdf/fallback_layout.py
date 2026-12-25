@@ -6,14 +6,15 @@ it is numbered. The layout decides how long a line of a page is and which page t
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import TypeVar
 
 from ethernity.core.bounds import MAX_FALLBACK_LINES
 from ethernity.encoding.framing import Frame, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.render.checks import frame_digest
-from ethernity.render.fallback_text import fallback_section_title, format_zbase32_lines
+from ethernity.render.fallback_text import fallback_section_title
 from ethernity.render.types import (
     FallbackSection,
     FallbackSummary,
@@ -143,6 +144,19 @@ class FallbackCursor:
             return entry, following
         return entry, replace(self, offset=offset, line_number=entry.line_number, started=True)
 
+    def rest(self, line_length: int) -> tuple[FallbackEntry, ...]:
+        """Return all that is left, each title and each line, with lines of one length."""
+        text = self
+        entries: list[FallbackEntry] = []
+        while not text.done:
+            title = text.title
+            if title is not None:
+                entries.append(title)
+                text = text.after_title()
+            line, text = text.line(line_length)
+            entries.append(line)
+        return tuple(entries)
+
 
 def fallback_text(sections: Sequence[FallbackSection], *, group_size: int) -> FallbackCursor:
     """Return the start of the fallback text of a document."""
@@ -197,6 +211,39 @@ def largest_line_number(pages: Sequence[FallbackPage]) -> int:
         ),
         default=0,
     )
+
+
+Cut = TypeVar("Cut")
+
+
+def cut_until_numbers_fit(
+    cut: Callable[[Mapping[int, int]], Cut],
+    printed: Callable[[Cut], Sequence[FallbackPage]],
+) -> Cut:
+    """Cut the text again and again until every page has room for its longest number.
+
+    The column of numbers of a page is as wide as its longest number, and its words take
+    the rest: a page with longer numbers has shorter lines. Shorter lines are more lines,
+    so ``cut`` is asked again with the longest number known of each page, counted from
+    zero, until ``printed`` shows no page with a number of more digits. The number of a
+    page is never made shorter again, which ends the cutting.
+    """
+    longest: dict[int, int] = {}
+    while True:
+        made = cut(dict(longest))
+        grown = {
+            page: number
+            for page, shown in enumerate(printed(made))
+            if _digits(number := largest_line_number((shown,))) > _digits(longest.get(page, 0))
+        }
+        if not grown:
+            return made
+        longest.update(grown)
+
+
+def _digits(number: int) -> int:
+    """Return how many digits a number has: what the width of its column depends on."""
+    return len(str(number))
 
 
 def _encoded_chars_per_grouped_line(*, group_size: int, line_length: int) -> int:
@@ -316,34 +363,6 @@ def _validate_fallback_section_fidelity(
             )
 
 
-def fallback_sections(
-    sections: Sequence[FallbackSection],
-    *,
-    group_size: int,
-    line_length: int,
-) -> tuple[FallbackSectionLines, ...]:
-    """Encode fallback sections into grouped z-base-32 text lines."""
-
-    resolved: list[FallbackSectionLines] = []
-    for index, section in enumerate(sections):
-        encoded = encode_zbase32(encode_frame(section.frame))
-        lines = format_zbase32_lines(
-            encoded,
-            group_size=group_size,
-            line_length=line_length,
-            line_count=MAX_FALLBACK_LINES,
-        )
-        resolved.append(
-            FallbackSectionLines(
-                section_index=index,
-                title=fallback_section_title(section.label),
-                lines=tuple(lines),
-                frame=section.frame,
-            )
-        )
-    return tuple(resolved)
-
-
 __all__ = [
     "FallbackCursor",
     "FallbackEntry",
@@ -353,8 +372,8 @@ __all__ = [
     "FallbackSectionLines",
     "FallbackTitleEntry",
     "build_fallback_summary",
+    "cut_until_numbers_fit",
     "fallback_entries",
-    "fallback_sections",
     "fallback_text",
     "largest_line_number",
     "printed_sections",

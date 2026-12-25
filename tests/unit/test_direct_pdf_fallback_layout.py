@@ -14,6 +14,7 @@ from ethernity.render.direct_pdf.fallback_layout import (
     FallbackPageEntry,
     FallbackSectionLines,
     build_fallback_summary,
+    cut_until_numbers_fit,
     fallback_text,
     largest_line_number,
     printed_sections,
@@ -103,6 +104,51 @@ class TestFallbackText(unittest.TestCase):
         assert title is not None
         self.assertEqual((title.section_index, title.title), (1, "AUTH FRAME"))
         self.assertIsNone(text.after_title().title)
+
+    def test_rest_of_the_text_is_what_its_lines_give_one_by_one(self) -> None:
+        unlabeled = (replace(self.sections[0], label=None), self.sections[1])
+        for sections in (self.sections, unlabeled):
+            text = fallback_text(sections, group_size=4)
+
+            for length in (19, 22, 39):
+                with self.subTest(titled=sections is self.sections, length=length):
+                    one_by_one = tuple(
+                        placed.entry for placed in _one_page(text, (length,)).entries
+                    )
+                    self.assertEqual(text.rest(length), one_by_one)
+
+        _, started = text.line(19)
+        self.assertEqual(started.rest(19), text.rest(19)[1:])
+        with self.assertRaisesRegex(ValueError, "cannot fit one encoded group"):
+            text.rest(3)
+
+    def test_text_is_cut_again_until_no_page_has_a_number_of_more_digits(self) -> None:
+        text = fallback_text(self.sections, group_size=4)
+        asked: list[dict[int, int]] = []
+
+        def cut(longest):
+            asked.append(dict(longest))
+            # A page that knows of a number with two digits has shorter lines.
+            return _one_page(text, (4 if longest.get(0, 0) >= 10 else 19,))
+
+        page = cut_until_numbers_fit(cut, lambda made: (made,))
+
+        long, short = (largest_line_number((_one_page(text, (n,)),)) for n in (19, 4))
+        self.assertEqual((len(str(long)), len(str(short))), (2, 3))
+        self.assertEqual(asked, [{}, {0: long}, {0: short}])
+        self.assertEqual(page, _one_page(text, (4,)))
+
+    def test_text_whose_numbers_have_room_is_cut_once(self) -> None:
+        text = fallback_text(self.sections[1:], group_size=4)
+        asked: list[dict[int, int]] = []
+
+        def cut(longest):
+            asked.append(dict(longest))
+            return _one_page(text, (79,))
+
+        cut_until_numbers_fit(cut, lambda made: (made,))
+
+        self.assertEqual(asked, [{}])
 
     def test_text_refuses_more_lines_than_the_format_allows(self) -> None:
         text = fallback_text(self.sections, group_size=4).after_title()

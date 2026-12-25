@@ -250,31 +250,16 @@ def _page_rows(
 def _fallback_pages(source: _FallbackRows) -> tuple[list[list[_Row]], _FallbackRows]:
     """Cut the fallback text into pages, with lines as long as each page prints them.
 
-    The column of numbers of a page is as wide as its longest number, and its words take
-    the rest: a page with longer numbers has shorter lines. Shorter lines are more lines, so
-    the text is cut again until every page has the column that its numbers need. A column
-    is never made narrower again, which ends the cutting.
+    A page with longer numbers has shorter lines, so the text is cut until the column of
+    numbers of every page holds.
     """
-    longest: dict[int, int] = {}
-    while True:
-        cut = replace(source, longest=dict(longest))
-        pages = flow.break_rows(
-            cut, lambda page, cut=cut: cut.page_rows(page).rows.room, "fallback"
-        )
-        grown = {
-            page: number
-            for page, printed in enumerate(_printed_pages(pages))
-            if _digits(number := fallback_layout.largest_line_number((printed,)))
-            > _digits(longest.get(page, 0))
-        }
-        if not grown:
-            return pages, cut
-        longest.update(grown)
 
+    def cut(longest: Mapping[int, int]) -> tuple[list[list[_Row]], _FallbackRows]:
+        sized = replace(source, longest=dict(longest))
+        pages = flow.break_rows(sized, lambda page: sized.page_rows(page).rows.room, "fallback")
+        return pages, sized
 
-def _digits(number: int) -> int:
-    """Return how many digits a number has: what the width of its column depends on."""
-    return len(str(number))
+    return fallback_layout.cut_until_numbers_fit(cut, lambda made: _printed_pages(made[0]))
 
 
 def _printed_pages(pages: Sequence[Sequence[_Row]]) -> tuple[fallback_layout.FallbackPage, ...]:

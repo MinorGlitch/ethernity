@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from ethernity.qr.codec import QrConfig
@@ -20,7 +21,6 @@ class _MeasuredSheet:
     """The fallback text at the size that fits, as lines and as columns of rows."""
 
     rows: LineRows
-    sections: tuple[fallback_layout.FallbackSectionLines, ...]
     entries: tuple[fallback_layout.FallbackEntry, ...]
     columns: list[list[flow.Node]]
 
@@ -48,32 +48,22 @@ def sheet_document(
     stack = place.element.stack
     if stack is None or stack.lines is None:
         raise ValueError(f"{place.key}: a sheet prints its text in a stack with lines")
-    measured = _sheet_content(painter, inputs, place, values, where)
+    text = fallback_layout.fallback_text(sections, group_size=GROUP_SIZE)
+    measured = _sheet_content(painter, text, place, values, where)
     rows: list[flow.Node] = []
     head = measured.rows.head("p1-fallback-head")
     if head is not None:
         rows.append(head)
     rows.append(measured.rows.in_columns("p1-fallback", measured.columns))
     plans = painter.paint_plans(document.first, values, prefix="p1", items=items, rows=rows)
-    page = fallback_layout.FallbackPage(
-        1,
-        tuple(
-            fallback_layout.FallbackPageEntry(
-                entry,
-                index,
-                None
-                if isinstance(entry, fallback_layout.FallbackTitleEntry)
-                else entry.line_number,
-            )
-            for index, entry in enumerate(measured.entries)
-        ),
-    )
-    return [plans], fallback_layout.build_fallback_summary(inputs, measured.sections, (page,))
+    printed = (_printed(measured.entries),)
+    printed_sections = fallback_layout.printed_sections(text, printed)
+    return [plans], fallback_layout.build_fallback_summary(inputs, printed_sections, printed)
 
 
 def _sheet_content(
     painter: Artwork,
-    inputs: RenderInputs,
+    text: fallback_layout.FallbackCursor,
     place: RowsPlace,
     values: dict[str, str | int],
     where: str,
@@ -84,7 +74,7 @@ def _sheet_content(
     refusal: NoRoomForLine | None = None
     for size in stack.lines.sizes:
         try:
-            measured = _at_size(LineRows(painter, place, size, values=values), inputs)
+            measured = _at_size(LineRows(painter, place, size, values=values), text)
         except NoRoomForLine as exc:
             refusal = exc
             continue
@@ -99,37 +89,43 @@ def _sheet_content(
     )
 
 
-def _at_size(rows: LineRows, inputs: RenderInputs) -> _MeasuredSheet | None:
+def _at_size(rows: LineRows, text: fallback_layout.FallbackCursor) -> _MeasuredSheet | None:
     """Return the text cut into lines and columns at one size, or nothing if it does not fit.
 
-    The column of numbers is as wide as the last number; a longer number makes shorter
-    lines, so the text is cut again until the width holds.
+    A longer last number makes shorter lines, so the text is cut until its numbers hold.
     """
-    while True:
-        sections = fallback_layout.fallback_sections(
-            inputs.fallback_sections or (),
-            group_size=GROUP_SIZE,
-            line_length=rows.line_length(),
-        )
-        entries = fallback_layout.fallback_entries(sections)
-        last = max(
-            (
-                entry.line_number
-                for entry in entries
-                if isinstance(entry, fallback_layout.FallbackLineEntry)
-            ),
-            default=0,
-        )
-        if len(str(last)) <= len(str(rows.widest_number)) or not rows.numbered:
-            break
-        rows = rows.with_numbers_to(last)
+
+    def cut(
+        longest: Mapping[int, int],
+    ) -> tuple[LineRows, tuple[fallback_layout.FallbackEntry, ...]]:
+        sized = rows.with_numbers_to(longest.get(0, 0))
+        return sized, text.rest(sized.line_length())
+
+    rows, entries = fallback_layout.cut_until_numbers_fit(cut, lambda made: (_printed(made[1]),))
     titled = entries
-    if not sections[0].title:
+    if not isinstance(entries[0], fallback_layout.FallbackTitleEntry):
         titled = (fallback_layout.FallbackTitleEntry(0, _UNTITLED), *entries)
     built = [_row(rows, entry, index) for index, entry in enumerate(titled)]
     room = flow.Size(rows.cell_width_mm, rows.room.height_mm)
     columns = flow.in_columns(built, rows.columns, room, rows.layout.balanced_columns)
-    return _MeasuredSheet(rows, sections, entries, columns) if columns else None
+    return _MeasuredSheet(rows, entries, columns) if columns else None
+
+
+def _printed(entries: Sequence[fallback_layout.FallbackEntry]) -> fallback_layout.FallbackPage:
+    """Return what the one page of a sheet prints, for the check that none of it is lost."""
+    return fallback_layout.FallbackPage(
+        1,
+        tuple(
+            fallback_layout.FallbackPageEntry(
+                entry,
+                index,
+                None
+                if isinstance(entry, fallback_layout.FallbackTitleEntry)
+                else entry.line_number,
+            )
+            for index, entry in enumerate(entries)
+        ),
+    )
 
 
 def _row(rows: LineRows, entry: fallback_layout.FallbackEntry, index: int) -> flow.Node:
