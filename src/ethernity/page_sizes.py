@@ -6,7 +6,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, TypeAlias
+from typing import Final, Literal, TypeAlias
 
 PaperSizeName: TypeAlias = str
 
@@ -26,6 +26,8 @@ class PaperSize:
     display_name: str
     width_mm: float
     height_mm: float
+    # The unit that it is sold by.
+    unit: Literal["mm", "in"] = "mm"
 
     def __post_init__(self) -> None:
         normalized = self.name.strip().upper()
@@ -60,6 +62,7 @@ _REGISTERED_PAPER_SIZES: Final[tuple[PaperSize, ...]] = (
         display_name="Letter",
         width_mm=LETTER_WIDTH_MM,
         height_mm=LETTER_HEIGHT_MM,
+        unit="in",
     ),
     PaperSize(name="A5", display_name="A5", width_mm=A5_WIDTH_MM, height_mm=A5_HEIGHT_MM),
 )
@@ -89,6 +92,18 @@ def paper_size_display_name(value: str) -> str:
     """Return the human-facing label for a registered paper size."""
 
     return resolve_paper_size(value).display_name
+
+
+def written_paper_size(value: str) -> tuple[str, str, str]:
+    """Return the width and the height as people know them, and the unit of both."""
+
+    paper = resolve_paper_size(value)
+    millimetres = 25.4 if paper.unit == "in" else 1
+    return (
+        f"{paper.width_mm / millimetres:.4g}",
+        f"{paper.height_mm / millimetres:.4g}",
+        paper.unit,
+    )
 
 
 def resolve_paper_size(value: str) -> PaperSize:
@@ -124,4 +139,5 @@ __all__ = [
     "paper_size_display_name",
     "paper_size_names",
     "resolve_paper_size",
+    "written_paper_size",
 ]

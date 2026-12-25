@@ -22,6 +22,8 @@ class SheetQuorum:
 
 
 RECOMMENDED_RECOVERY = SheetQuorum(required=2, total=3)
+# What the first setup offers. Settings and every new backup take other numbers too.
+SUGGESTED_RECOVERY = (RECOMMENDED_RECOVERY, SheetQuorum(required=3, total=5))
 
 
 @dataclass(frozen=True, slots=True)

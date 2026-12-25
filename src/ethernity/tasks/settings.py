@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -377,6 +377,9 @@ class SettingsTaskState(BaseModel):
     options: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     save_status: str = "Saved"
     save_pending: bool = False
+    # The questions of the first setup that these settings answer, by the names that its file uses.
+    # Saving them then also says that the setup is done. None while there is nothing to say.
+    setup_answers: frozenset[str] | None = None
 
     @classmethod
     def from_current(cls, config_path: Path | None = None) -> SettingsTaskState:
@@ -408,6 +411,11 @@ class SettingsTaskState(BaseModel):
     @property
     def available_designs(self) -> tuple[str, ...]:
         return self.options.get("render_styles", ())
+
+    def designs_for(self, paper: str) -> tuple[str, ...]:
+        """The designs that can be printed on this paper."""
+
+        return tuple(design for design in self.available_designs if _can_print(design, paper))
 
     def descriptor(self, key: str) -> SettingDescriptor | None:
         return next(
@@ -580,6 +588,16 @@ class SettingsTaskState(BaseModel):
         steps = changed._choice_steps().get(key)
         issue = CANNOT_STEP if steps is None else steps.go(step)
         return issue or changed._if_usable()
+
+    def with_words(self, words: Mapping[str, str]) -> Self | TaskIssue:
+        """Take values that are chosen from a list, all of them together."""
+
+        changed = self.model_copy(deep=True)
+        for key, word in words.items():
+            if word not in self.options.get(_CHOSEN_FROM[key], ()):
+                return _refused(f"{shown_text(word)} is not one of the choices.", key)
+            changed.set_setting_value(key, word)
+        return changed._if_usable()
 
     def with_number(self, key: str, typed: str) -> Self | TaskIssue:
         """Take a number that the user typed."""
@@ -795,7 +813,13 @@ class SettingsTaskState(BaseModel):
         return ChoiceSteps(values, current, partial(self._set_number, key))
 
     def _config_patch(self) -> dict[str, object]:
-        return {"values": copy.deepcopy(self.values)}
+        patch: dict[str, object] = {"values": copy.deepcopy(self.values)}
+        if self.setup_answers is not None:
+            patch["onboarding"] = {
+                "mark_complete": True,
+                "configured_fields": sorted(self.setup_answers),
+            }
+        return patch
 
     def _config_summary(self) -> str:
         if self.config_path is not None:
@@ -873,7 +897,7 @@ def save_settings(settings: SettingsTaskState) -> SavedSettings:
     except (OSError, RuntimeError, ValueError) as error:
         problem = _refused(f"The settings could not be saved: {_reason(error)}.", "config")
         return SavedSettings(settings.not_saved_yet(), problem=problem)
-    saved = {"save_pending": False, "save_status": "Saved"}
+    saved = {"save_pending": False, "save_status": "Saved", "setup_answers": None}
     return SavedSettings(
         settings.model_copy(deep=True, update=saved), notes=tuple(result.next_steps)
     )

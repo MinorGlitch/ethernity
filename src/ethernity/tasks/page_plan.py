@@ -9,8 +9,15 @@ import stat
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from random import Random
+from tempfile import TemporaryDirectory
 
-from ethernity.config import AppConfig, apply_render_style, load_app_config
+from ethernity.config import (
+    AppConfig,
+    apply_render_style,
+    load_app_config,
+    resolve_config_snapshot_path,
+)
 from ethernity.core.bounds import (
     MAX_CIPHERTEXT_BYTES,
     MAX_DECOMPRESSED_PAYLOAD_BYTES,
@@ -43,6 +50,9 @@ from ethernity.tasks.file_scan import (
 )
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.models import DocumentKind, TaskIssue
+
+# How large the files are that the first setup counts pages for.
+EXAMPLE_KB = 10
 
 # Makes a key useless outside this process, so it can't be used to try passphrases.
 _KEY_SECRET = secrets.token_bytes(32)
@@ -263,6 +273,27 @@ def count_backup(state: BackupTaskState) -> BackupCount:
     except (OSError, RuntimeError, ValueError):
         return BackupCount(key=key, measure=measure, estimate=estimate, problem=_COUNT_PROBLEM)
     return BackupCount(key=key, measure=measure, estimate=estimate, plan=plan)
+
+
+def count_example_backup(state: BackupTaskState) -> int | None:
+    """Count all the pages that ``EXAMPLE_KB`` of files take, with everything else as in ``state``.
+
+    The files don't get smaller when they are packed, as photos and most documents don't. None when
+    the pages can't be counted. Call it from a worker. It only reads the settings: a user who has
+    no settings file yet gets none from this.
+    """
+
+    try:
+        config_path = resolve_config_snapshot_path(state.config_path)
+        with TemporaryDirectory() as folder:
+            example = Path(folder).resolve() / "example"
+            example.write_bytes(Random(EXAMPLE_KB).randbytes(EXAMPLE_KB * 1000))
+            files = {"input_paths": [example], "input_dirs": [], "base_dir": None}
+            backup = state.model_copy(update={**files, "config_path": config_path})
+            plan = count_backup(backup).plan
+    except OSError:
+        return None
+    return None if plan is None else plan.pages
 
 
 def document_rows(plan: PagePlan, *, counting: bool = False) -> tuple[DocumentRow, ...]:
@@ -591,6 +622,7 @@ def _base_dir_issue(reason: str, words: str) -> TaskIssue:
 
 
 __all__ = [
+    "EXAMPLE_KB",
     "BackupCount",
     "DocumentPages",
     "DocumentRow",
@@ -599,6 +631,7 @@ __all__ = [
     "PagesDoNotFit",
     "backup_count_key",
     "count_backup",
+    "count_example_backup",
     "document_rows",
     "documents_to_make",
     "plan_backup_pages",

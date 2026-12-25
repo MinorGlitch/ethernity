@@ -9,6 +9,7 @@ from ethernity.page_sizes import (
     paper_size_display_name,
     paper_size_names,
     resolve_paper_size,
+    written_paper_size,
 )
 
 
@@ -19,6 +20,11 @@ class TestPageSizes(unittest.TestCase):
         self.assertEqual(resolve_paper_size(" letter ").name, "LETTER")
         self.assertEqual(paper_size_display_name("letter"), "Letter")
         self.assertTrue(is_registered_paper_size("a4"))
+
+    def test_each_size_is_written_in_the_unit_it_is_sold_by(self) -> None:
+        self.assertEqual(written_paper_size("A4"), ("210", "297", "mm"))
+        self.assertEqual(written_paper_size("letter"), ("8.5", "11", "in"))
+        self.assertEqual(written_paper_size("A5"), ("148", "210", "mm"))
 
     def test_unknown_size_reports_the_registry(self) -> None:
         with self.assertRaisesRegex(ValueError, "registered paper sizes: A4, LETTER"):
