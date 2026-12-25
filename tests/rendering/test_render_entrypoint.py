@@ -95,7 +95,7 @@ class TestRenderEntrypoint(unittest.TestCase):
                     reader = validate_pdf_has_pages(output_path)
                     text = " ".join(extract_pdf_text(reader).lower().split())
                     required = (
-                        "original backup and this update; earlier updates are not required"
+                        "original backup and this update. you need no earlier update"
                         if mode == UpdateMode.CUMULATIVE
                         else "original backup and every update through this one"
                     )

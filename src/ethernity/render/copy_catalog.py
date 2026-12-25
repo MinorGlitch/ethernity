@@ -36,9 +36,7 @@ __all__ = ["InstructionCopy", "build_copy_bundle", "build_instruction_copy"]
 
 _SCAN_ALL = "Scan every QR code, in any order. Check that no segment number is missing."
 # Typed text holds the whole backup, so it replaces the scanned codes and cannot complete them.
-_TYPE_INSTEAD = (
-    "If a code will not scan, start again and type all the text from the recovery document."
-)
+_TYPE_INSTEAD = "If a code will not scan, start again and type the whole recovery document."
 # A main document and an update are printed without knowing whether shards exist.
 _PASSPHRASE_SOURCE = "The recovery document says how to get it."
 _SIGNING_KEY_PURPOSE = "The signing key signs new shards and updates. It cannot open your files."
@@ -213,7 +211,7 @@ def _extension_dependencies(context: Mapping[str, object], *, compact: bool = Fa
     if _origin_mapping(context).get("update_mode") == "cumulative":
         if compact:
             return "Keep original + this update"
-        return "Keep the original backup and this update; earlier updates are not required."
+        return "Keep the original backup and this update. You need no earlier update."
     if compact:
         return "Keep original + all updates through this one"
     return "Keep the original backup and every update through this one."

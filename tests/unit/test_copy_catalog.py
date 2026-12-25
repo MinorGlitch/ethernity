@@ -26,8 +26,7 @@ class TestCopyCatalog(unittest.TestCase):
             "main": (
                 "Scan every QR code, in any order.",
                 "Check that no segment number is missing.",
-                "If a code will not scan, start again and type all the text from the recovery "
-                "document.",
+                "If a code will not scan, start again and type the whole recovery document.",
                 "Then enter the passphrase. The recovery document says how to get it.",
             ),
             "recovery": (

@@ -111,7 +111,7 @@ def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
         assert _snapshot_tree(original) == root_snapshot
         assert _snapshot_tree(first_output) == first_snapshot
         expected_guidance = (
-            "earlier updates are not required"
+            "you need no earlier update"
             if mode == UpdateMode.CUMULATIVE
             else "every update through this one"
         )

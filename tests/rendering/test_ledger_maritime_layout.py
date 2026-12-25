@@ -62,7 +62,7 @@ def test_qr_pages_keep_large_sequential_slots_and_first_page_instructions(docume
                 assert slot.y_mm - actual[0].y_mm == pytest.approx(original.y_mm - first[0].y_mm)
         if kind == "main":
             assert "Scan every QR code" in texts[0]
-            assert "type all the text from the recovery document" in texts[0]
+            assert "type the whole recovery document" in texts[0]
             assert all("Scan every QR code" not in text for text in texts[1:])
 
 
@@ -227,7 +227,7 @@ def test_update_identity_and_dependencies_survive_compact_instructions(
     assert (
         "every update through this one" in text.lower()
         if mode == UpdateMode.INCREMENTAL
-        else "earlier updates are not required" in text.lower()
+        else "you need no earlier update" in text.lower()
     )
 
 

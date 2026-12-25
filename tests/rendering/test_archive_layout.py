@@ -67,7 +67,7 @@ def test_archive_partial_pages_keep_full_grid_positions(
         assert_instructions_above_divider(result.layout_report.pages[0])
         pages = [(p.extract_text() or "") for p in PdfReader(inputs.output_path).pages]
         assert "Scan every QR code" in pages[0]
-        assert "type all the text from the recovery document" in pages[0]
+        assert "type the whole recovery document" in pages[0]
         assert all("Scan every QR code" not in text for text in pages[1:])
 
 
@@ -218,7 +218,7 @@ def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mo
     assert_instructions_above_divider(result.layout_report.pages[0])
     text = " ".join((PdfReader(inputs.output_path).pages[0].extract_text() or "").split())
     expected = (
-        "Keep the original backup and this update; earlier updates are not required."
+        "Keep the original backup and this update. You need no earlier update."
         if mode is UpdateMode.CUMULATIVE
         else "Keep the original backup and every update through this one."
     )
