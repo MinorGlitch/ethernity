@@ -53,9 +53,6 @@ def test_backup_essentials_fit_80_by_24_with_many_selected_files(tmp_path: Path)
                     await pilot.pause()
                     assert control.region.height > 0
                     assert workspace.contains_region(control.region)
-            assert "Store recovery sheets separately from backup pages." in str(
-                app.query_one("#backup-recovery-help", Static).content
-            )
             assert "About" in str(app.query_one("#backup-output-summary", Static).content)
 
     asyncio.run(run())

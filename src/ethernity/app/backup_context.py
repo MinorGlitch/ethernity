@@ -102,7 +102,4 @@ class LoadedBackupContext:
             state.allow_stale_head = self.allow_stale_head
         if isinstance(state, RestoreTaskState):
             state.allow_unsigned = request.allow_unsigned
-        target_request = state.source_assessment_request()
-        if target_request is not None and target_request.key == request.key:
-            state.store_source_assessment(target_request, self.assessment)
         return True

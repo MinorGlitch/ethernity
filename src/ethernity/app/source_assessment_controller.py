@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Protocol, cast
 
 from textual.app import App
@@ -18,6 +19,7 @@ from ethernity.tasks.source_assessment import (
     SourceAssessableTaskState,
     SourceAssessment,
     SourceAssessmentRequest,
+    SourceSelection,
 )
 from ethernity.tasks.task_types import TaskKey
 
@@ -34,20 +36,20 @@ class _SourceAssessmentHost(Protocol):
 
 @dataclass
 class _AssessmentRun:
-    request: SourceAssessmentRequest
+    selection: SourceSelection
     control: ExecutionControl = field(default_factory=ExecutionControl)
     completion: asyncio.Event = field(default_factory=asyncio.Event)
 
-    def assess(self) -> SourceAssessment:
+    def assess(self, request: SourceAssessmentRequest) -> SourceAssessment:
         with execution_session(self.control):
             cancellation_point()
-            result = source_assessment_module.assess_source_request(self.request)
+            result = source_assessment_module.assess_source_request(request)
             cancellation_point()
             return result
 
 
 class SourceAssessmentController:
-    """Own the asynchronous lifecycle for read-only guided-source inspection."""
+    """Own the asynchronous lifecycle for read-only source inspection."""
 
     def __init__(self, app: _SourceAssessmentHost) -> None:
         self._app = app
@@ -70,7 +72,7 @@ class SourceAssessmentController:
         ui_state = self._app.workflow_ui_states.get(task)
         if ui_state is not None:
             ui_state.source_assessment_loading = task in self._runs
-        if self._app.is_running:
+        if self._app.is_running and self._app.active_task == task:
             self._app.refresh_task_view()
 
     def request(self, task: TaskKey) -> None:
@@ -82,24 +84,25 @@ class SourceAssessmentController:
         ui_state = self._app.workflow_ui_states.get(task)
         if state is None or ui_state is None:
             self._cancel(task)
-            self._app.refresh_task_view()
             return
 
-        request = state.source_assessment_request()
+        selection = state.source_selection()
+        if selection is None:
+            self._cancel(task)
+            return
         previous = self._runs.get(task)
-        if request is not None and previous is not None and previous.request.key == request.key:
-            return
-        self._cancel(task)
-        if request is None:
-            return
-
-        run = _AssessmentRun(request)
+        if previous is not None:
+            previous.control.request_cancel()
+            previous.completion.set()
+        run = _AssessmentRun(selection)
         self._runs[task] = run
         self._refresh(task)
         app = cast(App[object], self._app)
         app.run_worker(
-            self._assess(task, run),
+            partial(self._assess, task, run),
             name=f"assess-{task}-source",
+            # Textual otherwise logs the arguments, which include pasted recovery text.
+            description=f"Inspect the {task} source",
             group=f"assess-{task}-source",
             exclusive=True,
         )
@@ -111,18 +114,19 @@ class SourceAssessmentController:
             state = self._state(task)
             if state is None:
                 return None
-            request = state.source_assessment_request()
-            if request is None:
-                return None
-            current = state.current_source_assessment()
-            if current is not None:
-                return current
-            run = self._runs.get(task)
-            if run is None or run.request.key != request.key:
-                self.request(task)
             run = self._runs.get(task)
             if run is None:
-                return None
+                request = await state.read_source_request()
+                if request is None or self._closed:
+                    return None
+                with state.presentation_snapshot(request):
+                    current = state.current_source_assessment()
+                if current is not None:
+                    return current
+                self.request(task)
+                run = self._runs.get(task)
+                if run is None:
+                    return None
             await run.completion.wait()
         return None
 
@@ -136,9 +140,10 @@ class SourceAssessmentController:
             self._finish(task, run)
             return
         try:
-            assessment = await asyncio.to_thread(run.assess)
+            request = await asyncio.to_thread(run.selection.snapshot)
+            assessment = await asyncio.to_thread(run.assess, request)
             if self._runs.get(task) is run:
-                state.store_source_assessment(run.request, assessment)
+                await state.store_current_assessment(request, assessment)
         except asyncio.CancelledError:
             run.control.request_cancel()
             raise

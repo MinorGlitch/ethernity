@@ -44,14 +44,12 @@ def test_workflow_presentation_enforces_typed_step_invariants() -> None:
             StepPresentation(
                 "source",
                 "Backup source",
-                "complete",
                 "4 scanned pages",
                 sample_source_body(selected="scans"),
             ),
             StepPresentation(
                 "unlock",
                 "Unlock backup",
-                "current",
                 "Passphrase required",
                 UnlockBodyPresentation(),
                 InlineNoticePresentation("Enter the backup passphrase.", tone="error"),
@@ -60,18 +58,12 @@ def test_workflow_presentation_enforces_typed_step_invariants() -> None:
         ),
     )
 
-    assert workflow.progress_label == "Step 2 of 2"
+    assert workflow.active_step == "unlock"
 
-    with pytest.raises(ValueError, match="exactly active_step"):
-        replace(
-            workflow,
-            steps=(workflow.steps[0], replace(workflow.steps[1], state="available")),
-        )
-    with pytest.raises(ValueError, match="exactly active_step"):
-        replace(
-            workflow,
-            steps=(replace(workflow.steps[0], state="current"), workflow.steps[1]),
-        )
+    with pytest.raises(ValueError, match="must identify"):
+        replace(workflow, active_step="missing")
+    with pytest.raises(ValueError, match="must be visible"):
+        replace(workflow, steps=(workflow.steps[0], replace(workflow.steps[1], visible=False)))
 
 
 def test_select_and_composite_presentations_enforce_keyed_structure() -> None:
@@ -114,7 +106,6 @@ def test_workflow_ui_state_keeps_interaction_lifecycle_out_of_task_models() -> N
     state.activate("unlock")
     state.touch("unlock.method", "unlock.passphrase")
     state.mark_review_attempted()
-    state.advanced_expanded = True
     state.set_invalid_draft(
         "unlock",
         {"threshold": "6", "count": "3"},
@@ -124,7 +115,6 @@ def test_workflow_ui_state_keeps_interaction_lifecycle_out_of_task_models() -> N
     assert state.active_step == "unlock"
     assert state.is_touched("unlock.passphrase")
     assert state.attempted_review
-    assert state.advanced_expanded
     assert state.has_invalid_draft()
     assert state.has_invalid_draft("unlock")
     assert state.draft_values["unlock"] == {"threshold": "6", "count": "3"}

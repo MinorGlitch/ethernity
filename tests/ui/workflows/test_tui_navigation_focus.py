@@ -291,13 +291,17 @@ def test_arrows_reach_step_rail_open_sections_and_bottom_actions() -> None:
                 ("down", "#workspace-restore-auth-policy"),
                 ("down", "#workspace-restore-signature-source"),
                 ("down", "#workspace-restore-expected-head"),
+                ("down", "#workflow-restore-destination-body-value"),
+                ("down", "#workflow-restore-destination-body-action"),
+                ("down", "#toggle-preview"),
                 ("down", "#canvas-primary"),
-                ("up", "#workspace-restore-expected-head"),
+                ("up", "#toggle-preview"),
             ):
                 await pilot.press(key)
                 expected = app.query_one(selector)
                 await wait_for_focus(pilot, expected)
                 assert app.screen.focused is expected
+            assert steps.button_for("destination").has_class("active-step")
 
     asyncio.run(run())
 
@@ -366,7 +370,7 @@ def test_returning_to_settings_focuses_the_active_category() -> None:
             assert form.active_group == "Backup defaults"
             assert form.active_pane in app.screen.focused.ancestors
 
-            form.show_group("Advanced")
+            await form.show_group("Advanced")
             await pilot.pause()
             pane = form.active_pane
             control = app.query_one("#setting-control-qr_error", Select)

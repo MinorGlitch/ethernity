@@ -30,6 +30,7 @@ from tests.support.pilot import (
     click_when_ready,
     wait_for_condition as _wait_for_condition,
     wait_for_focus,
+    wait_for_review_preparation,
     wait_for_widget,
 )
 
@@ -42,6 +43,7 @@ def test_textual_app_unlock_recovery_documents_are_real_picker() -> None:
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("2")
             await pilot.click("#canvas-primary")
+            await wait_for_review_preparation(pilot)
             unlock_methods = app.query_one(
                 "#workflow-restore-unlock-body-methods",
                 RadioSet,
@@ -99,7 +101,7 @@ def test_textual_app_unlock_input_lists_show_selected_recovery_inputs() -> None:
 
                 editor = app.query_one(editor_selector, UnlockEditor)
                 assert editor.selected_method == expected_method
-                assert expected_text in str(editor.query_one(".guided-detail", Static).content)
+                assert expected_text in str(editor.query_one(".workflow-detail", Static).content)
 
         restore_app = EthernityApp(
             restore_state=RestoreTaskState(
@@ -110,7 +112,7 @@ def test_textual_app_unlock_input_lists_show_selected_recovery_inputs() -> None:
         async with run_app_test(restore_app, size=(120, 48)) as pilot:
             await pilot.press("2")
             await pilot.click("#canvas-primary")
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
 
             assert "restore-payloads.txt" in workflow_support.workspace_text(restore_app)
 
@@ -202,6 +204,7 @@ def test_textual_app_expected_fingerprint_is_real_freshness_path(
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("3")
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
             assert app.add_files_state.expected_head_doc_hash is None
 
             app.query_one("#workspace-add-files-fingerprint", Button).focus()

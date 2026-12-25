@@ -39,51 +39,47 @@ def test_each_flow_step_has_bounded_rows_and_reachable_controls(case, size) -> N
                 if step.key == "review":
                     continue
                 await app._select_workbench_step(step.key)
-                # Step entry queues focus and scroll reset after the next layout.
+                # Each link moves focus within the same mounted form.
                 await app.wait_for_refresh()
                 workspace = app.query_one("#canvas-task-workspaces")
                 assert_scrollbar_gaps(app.screen)
-                rows = [
-                    row
-                    for row in app.query(FormRow)
-                    if row.display and all(parent.display for parent in row.ancestors)
-                ]
-                sections = [
-                    section
-                    for section in app.query(FormSection)
-                    if section.display and all(parent.display for parent in section.ancestors)
-                ]
-                assert (
-                    sections
-                    and sum(section.has_class("first-section") for section in sections) == 1
-                )
-                title = sections[0].query_one(".form-section-title")
-                await wait_for_visible(pilot, title, within=workspace)
-                viewport = workspace.region
-                assert viewport.contains_region(title.region), (case, size, step.key)
-                for row in rows:
-                    for control in row.query("Button, Select, Input"):
-                        if not control.display or control.disabled:
-                            continue
-                        control.focus(scroll_visible=False)
-                        control.scroll_visible(animate=False, immediate=True)
-                        await wait_for_focus(pilot, control)
-                        await wait_for_visible(pilot, control, within=workspace)
-                        assert viewport.contains_region(control.region), (
-                            case,
-                            size,
-                            step.key,
-                            control.id,
-                        )
-                        if isinstance(control, Button):
-                            text = control.render_line(control.content_size.height // 2).text
-                            assert str(control.label) in text
-                    _assert_row_values_are_aligned(row)
-                    for select in row.query(Select):
-                        assert (
-                            select.region.width
-                            == row.query_one(".form-controls").content_size.width
-                        )
+                assert app.focused is not None
+                await wait_for_visible(pilot, app.focused, within=workspace)
+
+            # Rows persist across jumps, so traverse each control once per form.
+            rows = [
+                row
+                for row in app.query(FormRow)
+                if row.display and all(parent.display for parent in row.ancestors)
+            ]
+            sections = [
+                section
+                for section in app.query(FormSection)
+                if section.display and all(parent.display for parent in section.ancestors)
+            ]
+            assert sections and sum(section.has_class("first-section") for section in sections) == 1
+            viewport = workspace.region
+            assert len(sections) >= 3
+            for row in rows:
+                for control in row.query("Button, Select, Input"):
+                    if not control.display or control.disabled:
+                        continue
+                    control.focus(scroll_visible=False)
+                    control.scroll_visible(animate=False, immediate=True)
+                    await wait_for_focus(pilot, control)
+                    await wait_for_visible(pilot, control, within=workspace)
+                    assert viewport.contains_region(control.region), (
+                        case,
+                        size,
+                        step.key,
+                        control.id,
+                    )
+                    if isinstance(control, Button):
+                        text = control.render_line(control.content_size.height // 2).text
+                        assert str(control.label) in text
+                _assert_row_values_are_aligned(row)
+                for select in row.query(Select):
+                    assert select.region.width == row.query_one(".form-controls").content_size.width
 
     asyncio.run(run())
 

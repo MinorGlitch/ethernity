@@ -24,7 +24,7 @@ from ethernity.app.widgets.workflow.controls import KeyedRadioSet
 from ethernity.app.widgets.workflow.options import OptionsEditor
 from ethernity.app.widgets.workflow.paths import DestinationEditor, PathSelectionEditor
 from ethernity.app.widgets.workflow.source import SourceChooser
-from ethernity.app.widgets.workflow.steps import WorkflowStep, WorkflowStepStack
+from ethernity.app.widgets.workflow.steps import WorkflowSection
 from ethernity.app.widgets.workflow.unlock import UnlockEditor
 from ethernity.app.workspaces.workspace_controls import WorkspacePathList
 from ethernity.tasks.backup import BackupTaskState
@@ -33,6 +33,7 @@ from tests.support import workflows as workflow_support
 from tests.support.app import run_app_test
 from tests.support.pilot import (
     wait_for_condition as _wait_for_condition,
+    wait_for_review_preparation,
 )
 
 pytestmark = pytest.mark.usefixtures("isolated_app_settings")
@@ -93,9 +94,9 @@ def test_textual_app_workspace_shows_real_flow_controls() -> None:
             assert (
                 workflow_support.button_label(app, "#workspace-backup-files") == "Choose files..."
             )
-            assert workflow_support.button_label(app, "#canvas-primary") == "Continue >"
+            assert workflow_support.button_label(app, "#canvas-primary") == "Review backup"
             assert not app.query_one("#canvas-primary", Button).disabled
-            assert app.query_one("#canvas-primary", Button).region.height == 3
+            assert app.query_one("#canvas-primary", Button).region.height == 1
             assert app.query_one("#canvas-primary").region.width <= 32
             assert not app.query_one("#workspace-backup-clear-files", Button).display
 
@@ -118,6 +119,7 @@ def test_textual_app_workspace_shows_real_flow_controls() -> None:
             assert app.query_one("#setting-control-page_size", Select).value == (
                 app.settings_state.paper_size
             )
+            await app.query_one(SettingsForm).show_group("Config file")
             assert "config.toml" in workflow_support.static_text(app, "#setting-value-config")
             assert not app.query_one("#task-action-bar").display
 
@@ -129,12 +131,13 @@ def test_textual_app_workspace_shows_real_flow_controls() -> None:
             assert workflow_support.button_label(app, "#workflow-add_files-source-body-load") == (
                 "Load backup documents..."
             )
-            assert not app.query_one(WorkbenchSteps).query(".workbench-step-summary.completed")
             assert app.query_one(
                 "#workflow-add_files-source-body",
                 SourceChooser,
             ).display
-            assert workflow_support.button_label(app, "#canvas-primary") == "Continue >"
+            assert workflow_support.button_label(app, "#canvas-primary") == review_label(
+                "add_files"
+            )
 
     asyncio.run(run())
 
@@ -172,12 +175,18 @@ def _assert_workspace_sections(app: EthernityApp) -> None:
     scroll = workspace.query_one(".task-workspace")
     sections = list(scroll.query(FormSection))
     if app.active_task in expected_steps:
-        stack = scroll.query_one(WorkflowStepStack)
-        steps = list(stack.query(WorkflowStep))
-        assert len(steps) == expected_steps[app.active_task]
-        assert sum(step.display for step in steps) == 1
-        assert not stack.query(".workflow-step-heading")
-        assert sum(body.display for body in stack.query(".guided-step-body")) >= 1
+        panels = list(scroll.query(WorkflowSection))
+        assert len(panels) == expected_steps[app.active_task]
+        visible = {panel.step_key for panel in panels if panel.display}
+        assert (
+            visible
+            == {
+                "restore": {"source", "destination"},
+                "add_files": {"source", "files", "output"},
+                "rebuild": {"source", "output"},
+                "replace_recovery_docs": {"source", "output"},
+            }[app.active_task]
+        )
     else:
         assert sections
         visible_sections = [section for section in sections if section.region.height]
@@ -307,6 +316,7 @@ def test_textual_app_modal_action_rows_keep_visible_gaps() -> None:
             app.backup_state.output_dir = Path("backup-out")
             app.refresh_task_view()
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
             workflow_support.assert_modal_action_buttons_are_spaced(app)
 
     asyncio.run(run())
@@ -334,7 +344,7 @@ def test_textual_app_field_controls_use_available_wide_space() -> None:
             await pilot.press("7")
             form = app.query_one(SettingsForm)
             for group in ("Printing", "Advanced"):
-                form.show_group(group)
+                await form.show_group(group)
                 await pilot.pause()
                 for control in form.active_pane.query(".setting-select, .setting-input"):
                     if isinstance(control, Select):
@@ -406,10 +416,13 @@ def test_textual_app_empty_path_lists_use_empty_states_instead_of_placeholder_ro
             await pilot.press("3")
             editor = app.query_one("#workflow-add_files-files-body", PathSelectionEditor)
             path_list = editor.query_one(SelectionList)
-            empty = editor.query_one(".guided-empty", Static)
+            empty = editor.query_one(".workflow-empty", Static)
 
             assert not path_list.display
             assert empty.display
+            assert not editor.query_one(".workflow-summary").display
+            assert not editor.query_one("#workspace-add-files-remove-selected").display
+            assert not editor.query_one("#workspace-add-files-clear-files").display
             assert not path_list.options
             assert "No files or folders selected" in str(empty.content)
 
@@ -423,11 +436,11 @@ def test_textual_app_common_terminal_sizes_keep_workspaces_readable() -> None:
             async with run_app_test(app, size=size) as pilot:
                 workspace = app.query_one("#workspace").region
 
-                assert workspace.width == min(size[0], 140)
-                assert workspace.x == (size[0] - workspace.width) // 2
+                assert workspace.width == size[0] - app.query_one("#task-sidebar").region.width
+                assert workspace.right == size[0]
                 assert workspace.width >= (24 if size[0] <= 80 else 36)
                 assert workspace.x + workspace.width <= size[0]
-                assert not list(app.screen.query("#preview"))
+                assert app.query_one("#workspace-preview").display is (size[0] >= 110)
 
                 for task_key in ("1", "2", "3", "4", "5", "6"):
                     await pilot.press(task_key)
@@ -465,10 +478,8 @@ def test_textual_app_canvas_rows_edit_secondary_choices() -> None:
     async def run() -> None:
         app = EthernityApp()
         async with run_app_test(app, size=(120, 32)) as pilot:
-            assert "Store recovery sheets separately" in workflow_support.static_text(
-                app,
-                "#backup-recovery-help",
-            )
+            notice = app.query_one("#backup-recovery-notice")
+            assert not notice.display
 
             recovery = app.query_one(
                 "#workspace-backup-recovery-method",
@@ -483,9 +494,10 @@ def test_textual_app_canvas_rows_edit_secondary_choices() -> None:
                 app,
                 "#backup-recovery-status",
             )
-            assert "Keep the recovery phrase separate" in workflow_support.static_text(
-                app,
-                "#backup-recovery-help",
+            assert notice.display
+            assert (
+                workflow_support.static_text(app, "#backup-recovery-notice")
+                == "Warning: Keep this phrase safe. There are no recovery sheets if you lose it."
             )
             assert "There are no recovery sheets if you lose it" in workflow_support.preview_text(
                 app
@@ -499,10 +511,7 @@ def test_textual_app_canvas_rows_edit_secondary_choices() -> None:
                 app,
                 "#backup-recovery-status",
             )
-            assert "Store recovery sheets separately" in workflow_support.static_text(
-                app,
-                "#backup-recovery-help",
-            )
+            assert not notice.display
             assert "Keep at least 3 of the 5 recovery sheets." in workflow_support.preview_text(app)
 
             await pilot.press("6")

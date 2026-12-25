@@ -16,10 +16,12 @@
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, PrivateAttr
 
 from ethernity.tasks.common_sections import unlock_section
 from ethernity.tasks.file_summary import display_path, format_count
@@ -44,13 +46,24 @@ from ethernity.tasks.recovery_inputs import (
 )
 from ethernity.tasks.source_assessment import (
     ContentRecoveryTaskState,
-    SourceAssessmentRequest,
+    SourceSelection,
 )
 from ethernity.workflows.execution import execute_recovery
+from ethernity.workflows.recovery.service import RestoreInventory, inspect_restore_inventory
 from ethernity.workflows.shared.outputs import validate_recovery_directory
 from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.workflows.shared.source_files import source_files_version
 
 RestoreTarget = Literal["latest", "original", "specific_update"]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class InspectionKey:
+    """Separate immediate input changes from disk revisions read by a worker."""
+
+    inputs: tuple[object, ...]
+    source_version: str | None
+    sheet_version: str | None
 
 
 class RestoreTaskState(ContentRecoveryTaskState):
@@ -63,6 +76,46 @@ class RestoreTaskState(ContentRecoveryTaskState):
     extension_doc_hash: str | None = None
     output_path: Path | None = None
     allow_unsigned: bool = False
+
+    _credential_revision: object = PrivateAttr(default_factory=object)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        changed = name in {"passphrase", "recovery_text"} and value != getattr(self, name)
+        super().__setattr__(name, value)
+        if changed:
+            self._credential_revision = object()
+
+    def inspection_inputs(self) -> tuple[object, ...]:
+        """Invalidate a displayed inventory immediately without storing secrets in the view."""
+        return (
+            self._credential_revision,
+            tuple(self.source_paths),
+            self.config_path,
+            self.recovery_text_file,
+            self.payloads_file,
+            self.auth_text_file,
+            self.auth_payloads_file,
+            self.allow_unsigned,
+            tuple(self.recovery_documents),
+            tuple(self.recovery_payload_files),
+            self.target,
+            self.extension_index,
+            self.extension_doc_hash,
+            self.expected_head_doc_hash,
+        )
+
+    async def read_sheet_version(self) -> str | None:
+        carriers = (*self.recovery_documents, *self.recovery_payload_files)
+        return await asyncio.to_thread(source_files_version, carriers) if carriers else None
+
+    def inspection_key(self, *, sheet_version: str | None = None) -> InspectionKey:
+        source = self.source_assessment_request()
+        carriers = (*self.recovery_documents, *self.recovery_payload_files)
+        if carriers and sheet_version is None:
+            sheet_version = source_files_version(carriers)
+        return InspectionKey(
+            self.inspection_inputs(), source.key if source else None, sheet_version
+        )
 
     def sections(self) -> tuple[TaskSection, ...]:
         destination_issue = self._destination_issue()
@@ -157,8 +210,8 @@ class RestoreTaskState(ContentRecoveryTaskState):
             )
         return self.validation_with_source_issues(issues)
 
-    def _build_source_assessment_request(self) -> SourceAssessmentRequest | None:
-        return self.content_source_request(
+    def source_selection(self) -> SourceSelection | None:
+        return self.content_source_selection(
             auth_text_file=self.auth_text_file,
             auth_payloads_file=self.auth_payloads_file,
             allow_unsigned=self.allow_unsigned,
@@ -207,6 +260,13 @@ class RestoreTaskState(ContentRecoveryTaskState):
             ),
             recovery_notes=(f"Unlock: {unlock_input_summary(self)}",),
         )
+
+    def inspect_files(self) -> RestoreInventory:
+        """Read the selected version independently of the destination and execution session."""
+        for issue in self.validate_task().issues:
+            if issue.severity == "error" and issue.section != "output":
+                raise ValueError(issue.message)
+        return inspect_restore_inventory(replace(self.to_recovery_request(), output_path=None))
 
     def execute(self) -> TaskExecutionResult:
         validation = self.validate_task()

@@ -9,17 +9,17 @@ from textual.widgets import Input, RadioSet
 from ethernity.app.application import EthernityApp
 from ethernity.app.screens.edit_field import EditFieldScreen
 from ethernity.app.screens.file_picker import FilePickerScreen
+from ethernity.app.widgets.task_canvas import TaskCanvas
 from ethernity.app.widgets.workbench import WorkbenchSteps
 from ethernity.app.widgets.workflow.controls import InlineNotice
-from ethernity.app.widgets.workflow.steps import WorkflowStepStack
 from ethernity.app.widgets.workflow.unlock import UnlockEditor
-from ethernity.app.workflow_registry import build_guided_workflow
+from ethernity.app.workflow_registry import build_document_workflow
 from ethernity.app.workflow_state import WorkflowUiState
 from ethernity.tasks.presentation.models import SourceBodyPresentation, SummaryPresentation
 from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.source_assessment import SourceAssessment
 from tests.support.app import run_app_test
-from tests.support.pilot import wait_for_widget
+from tests.support.pilot import wait_for_review_preparation, wait_for_widget
 
 
 def test_restore_discloses_dependent_sections_and_shows_errors_after_editing() -> None:
@@ -27,7 +27,7 @@ def test_restore_discloses_dependent_sections_and_shows_errors_after_editing() -
     validation = state.validate_task()
     ui_state = WorkflowUiState.start("source", "unlock", "target", "destination")
 
-    initial = build_guided_workflow(
+    initial = build_document_workflow(
         task="restore",
         state=state,
         validation=validation,
@@ -37,9 +37,9 @@ def test_restore_discloses_dependent_sections_and_shows_errors_after_editing() -
     )
 
     assert initial is not None
-    assert initial.steps[0].state == "current"
+    assert initial.active_step == initial.steps[0].key
     assert initial.steps[0].issue is None
-    assert initial.steps[1].state == "available"
+    assert initial.active_step != initial.steps[1].key
     assert not initial.steps[1].visible
     assert not initial.steps[2].visible
     assert initial.steps[-1].visible
@@ -48,7 +48,7 @@ def test_restore_discloses_dependent_sections_and_shows_errors_after_editing() -
     assert any(choice.key == "latest" and choice.selected for choice in target.choices)
 
     ui_state.touch("source")
-    attempted = build_guided_workflow(
+    attempted = build_document_workflow(
         task="restore",
         state=state,
         validation=validation,
@@ -58,7 +58,7 @@ def test_restore_discloses_dependent_sections_and_shows_errors_after_editing() -
     )
 
     assert attempted is not None
-    assert attempted.steps[0].state == "current"
+    assert attempted.active_step == attempted.steps[0].key
     assert attempted.steps[0].severity == "error"
     assert attempted.steps[0].issue is not None
     assert attempted.steps[0].issue.message == "Choose backup documents."
@@ -77,14 +77,14 @@ def test_restore_review_step_opens_review_from_any_editor() -> None:
         async with run_app_test(app, size=(120, 36)) as pilot:
             await pilot.press("2")
 
-            stack = app.query_one(WorkflowStepStack)
-            assert stack.active_step == "source"
+            canvas = app.query_one(TaskCanvas)
+            assert canvas.active_step == "source"
 
             await pilot.click(app.query_one(WorkbenchSteps).button_for("review"))
             await wait_for_widget(pilot, "#review-close")
 
             assert app.screen.query_one("#review-document")
-            assert stack.active_step == "source"
+            assert canvas.active_step == "source"
 
     asyncio.run(run())
 
@@ -107,7 +107,7 @@ def test_restore_document_action_opens_picker_and_returns_focus() -> None:
             source_issue = app.query_one("#workflow-restore-source").query_one(InlineNotice)
             assert not source_issue.display
             await pilot.click("#canvas-primary")
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
             assert source_issue.display
             assert "Choose backup documents" in str(source_issue.content)
 
@@ -154,7 +154,7 @@ def test_restore_source_changes_do_not_collapse_destination_editing() -> None:
     ui_state.activate("destination")
     state.source_paths = []
 
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="restore",
         state=state,
         validation=state.validate_task(),
@@ -165,9 +165,9 @@ def test_restore_source_changes_do_not_collapse_destination_editing() -> None:
 
     assert workflow is not None
     assert workflow.active_step == "destination"
-    assert workflow.steps[-1].state == "current"
+    assert workflow.active_step == workflow.steps[-1].key
     assert workflow.steps[-1].visible
-    assert workflow.steps[0].state == "available"
+    assert workflow.active_step != workflow.steps[0].key
 
 
 def test_restore_version_is_hidden_for_inspected_backup_without_updates() -> None:
@@ -183,7 +183,7 @@ def test_restore_version_is_hidden_for_inspected_backup_without_updates() -> Non
             has_updates=False,
         ),
     )
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="restore",
         state=state,
         validation=state.validate_task(),
@@ -219,7 +219,7 @@ def test_restore_inline_path_and_passphrase_edits_update_state_without_modals() 
             unlock = app.query_one("#workflow-restore-unlock-body", UnlockEditor)
             methods = unlock.query_one(RadioSet)
             methods.focus()
-            await pilot.press("space")
+            await pilot.press("up", "space")
             passphrase = unlock.query_one(Input)
             assert app.screen is app.screen_stack[0]
             assert passphrase.password
@@ -237,7 +237,7 @@ def test_restore_explicit_version_remains_editable_when_source_changes() -> None
     ui_state = WorkflowUiState.start("source", "unlock", "target", "destination")
     ui_state.activate("target")
     ui_state.mark_review_attempted()
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="restore",
         state=state,
         validation=state.validate_task(),
@@ -265,7 +265,7 @@ def test_restore_source_assessment_does_not_ask_for_already_supplied_passphrase(
             unlock_summary="Passphrase required",
         ),
     )
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="restore",
         state=state,
         validation=state.validate_task(),

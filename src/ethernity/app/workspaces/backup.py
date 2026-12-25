@@ -2,24 +2,23 @@ from __future__ import annotations
 
 from textual.app import ComposeResult
 from textual.containers import HorizontalGroup, VerticalGroup
-from textual.widgets import Button, Collapsible, Select, Static
+from textual.reactive import var
+from textual.widgets import Button, Collapsible, Static
 
 from ethernity.app.widgets.collapsible import AppCollapsible, sync_collapsible_panel
-from ethernity.app.widgets.design_preview import DesignPreview
-from ethernity.app.widgets.form import FormRow, FormScroll, FormSection, FormSelect
+from ethernity.app.widgets.form import FormRow, FormScroll, FormSection
 from ethernity.app.widgets.passphrase_input import PassphraseInput
 from ethernity.app.widgets.static_text import update_static_text
 from ethernity.app.widgets.workflow.controls import InlineNotice, KeyedRadioSet
 from ethernity.app.widgets.workflow.paths import DestinationEditor
+from ethernity.app.workflow_presenter import DESIGN_OPTIONS
 from ethernity.app.workspaces.workspace_controls import (
     BACKUP_PASSPHRASE_WORD_OPTIONS,
     BACKUP_SIGNING_KEY_OPTIONS,
-    DESIGN_OPTIONS,
     PAPER_OPTIONS,
     QR_DENSITY_HELP,
     BaseWorkspace,
     WorkspacePathList,
-    button_row,
     choice_group,
     control_value,
     field_row,
@@ -28,7 +27,6 @@ from ethernity.app.workspaces.workspace_controls import (
     path_selection_list,
     select_row,
     selected_choice,
-    set_select,
     status_note,
     update_buttons,
     update_issue_note,
@@ -36,19 +34,24 @@ from ethernity.app.workspaces.workspace_controls import (
     update_status_note,
     value,
 )
-from ethernity.page_sizes import paper_size_display_name
-from ethernity.render.designs import load_design_definition_by_name, supported_paper_size_names
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.page_layout import BACKUP_RENDER_DOC_TYPES
 from ethernity.tasks.presentation.models import (
     DestinationBodyPresentation,
     TaskPresentation,
     WorkspaceAction,
+    WorkspaceGroup,
 )
 
 
 class BackupWorkspace(BaseWorkspace):
     task_key = "backup"
+    files: var[WorkspaceGroup | None] = var(None, init=False)
+    recovery: var[WorkspaceGroup | None] = var(None, init=False)
+    print_setup: var[WorkspaceGroup | None] = var(None, init=False)
+    documents: var[WorkspaceGroup | None] = var(None, init=False)
+    destination: var[WorkspaceGroup | None] = var(None, init=False)
+    advanced: var[WorkspaceGroup | None] = var(None, init=False)
     _files_expanded = True
     step_sections = {
         "files": ("backup-files-section", "backup-paths-section"),
@@ -62,17 +65,21 @@ class BackupWorkspace(BaseWorkspace):
 
     def compose(self) -> ComposeResult:
         with FormScroll(classes="task-workspace"):
-            with FormSection("Files", id="backup-files-section"):
+            with FormSection("Source files", id="backup-files-section", first=True):
                 with HorizontalGroup(classes="workspace-button-row"):
                     yield Button(
                         "Choose files...",
                         id="workspace-backup-files",
-                        variant="primary",
                         classes="workspace-control",
                     )
                     yield Static("", classes="action-gap")
                     yield Static(
                         "", id="backup-files-value", classes="field-text detail-label", markup=False
+                    )
+                    yield Button(
+                        "Clear files",
+                        id="workspace-backup-clear-files",
+                        classes="workspace-control",
                     )
                 with AppCollapsible(
                     id="backup-files-panel",
@@ -80,7 +87,7 @@ class BackupWorkspace(BaseWorkspace):
                     collapsed=False,
                 ):
                     yield path_selection_list("backup-files-list")
-                    yield button_row(WorkspaceAction("workspace-backup-clear-files", "Clear files"))
+
             with VerticalGroup(id="backup-paths-section", classes="workspace-options"):
                 with AppCollapsible(
                     title="File paths",
@@ -106,9 +113,7 @@ class BackupWorkspace(BaseWorkspace):
                     WorkspaceAction("workspace-backup-recovery-quorum", "Change..."),
                     row_id="backup-custom-quorum-row",
                 )
-                yield Static(
-                    "", id="backup-recovery-help", classes="workspace-field-note", markup=False
-                )
+                yield InlineNotice(id="backup-recovery-notice")
             with VerticalGroup(id="backup-passphrase-section", classes="workspace-options"):
                 with AppCollapsible(
                     title="Passphrase options",
@@ -142,7 +147,10 @@ class BackupWorkspace(BaseWorkspace):
                         row_id="backup-key-sheets-row",
                     )
                 yield InlineNotice(id="backup-signing-notice")
-            with FormSection("Destination", id="backup-output-section"):
+            with FormSection("Print setup", id="backup-print-section"):
+                yield select_row("Paper size", "workspace-backup-paper-size", PAPER_OPTIONS)
+                yield select_row("Print design", "workspace-backup-design", DESIGN_OPTIONS)
+            with VerticalGroup(id="backup-output-section"):
                 yield DestinationEditor(
                     DestinationBodyPresentation(
                         label="Parent folder",
@@ -162,10 +170,6 @@ class BackupWorkspace(BaseWorkspace):
                     classes="backup-output-summary workspace-field-note",
                     markup=False,
                 )
-            with FormSection("Page layout", id="backup-print-section"):
-                yield select_row("Paper size", "workspace-backup-paper-size", PAPER_OPTIONS)
-                yield select_row("Print design", "workspace-backup-design", DESIGN_OPTIONS)
-                yield FormRow("Sample PDF", DesignPreview(id="backup-design-preview"))
             with VerticalGroup(id="backup-qr-section", classes="workspace-options"):
                 with AppCollapsible(
                     title="QR density",
@@ -186,8 +190,25 @@ class BackupWorkspace(BaseWorkspace):
                 )
 
     def update_presentation(self, presentation: TaskPresentation) -> None:
-        super().update_presentation(presentation)
-        files = group(presentation, "files")
+        self.files = group(presentation, "files")
+        self.recovery = group(presentation, "recovery")
+        self.print_setup = group(presentation, "print")
+        self.documents = group(presentation, "documents")
+        self.destination = group(presentation, "destination")
+        self.advanced = group(presentation, "advanced")
+        update_issue_note(self, "backup-qr-notice", presentation, "BACKUP_CUSTOM_QR_DENSITY")
+        update_issue_note(
+            self, "backup-recovery-notice", presentation, "BACKUP_SINGLE_RECOVERY_PHRASE"
+        )
+        update_issue_note(
+            self,
+            "backup-signing-notice",
+            presentation,
+            "BACKUP_SIGNING_KEY_QUORUM_INCOMPLETE",
+            "BACKUP_SIGNING_KEY_QUORUM_MODE_REQUIRED",
+        )
+
+    def watch_files(self, files: WorkspaceGroup) -> None:
         files_summary = self.query_one("#backup-files-value", Static)
         update_static_text(files_summary, files.status_summary if files.values else "")
         files_summary.display = bool(files.values)
@@ -203,7 +224,8 @@ class BackupWorkspace(BaseWorkspace):
             expanded=self._files_expanded,
             title="Selected files",
         )
-        recovery = group(presentation, "recovery")
+
+    def watch_recovery(self, recovery: WorkspaceGroup) -> None:
         update_status_note(self, "backup-recovery-status", recovery)
         self.query_one("#backup-recovery-status").display = recovery.status == "blocked"
         self.query_one("#workspace-backup-recovery-method", KeyedRadioSet).sync_choices(
@@ -213,22 +235,16 @@ class BackupWorkspace(BaseWorkspace):
         self.query_one("#backup-custom-quorum-row").display = custom_quorum
         update_static_text(self.query_one("#backup-quorum-value", Static), recovery.status_summary)
         update_buttons(self, recovery.actions)
-        update_static_text(
-            self.query_one("#backup-recovery-help", Static),
-            value(recovery, "storage-note"),
+
+    def watch_print_setup(self, print_setup: WorkspaceGroup) -> None:
+        self.sync_page_layout(
+            print_setup,
+            "#workspace-backup-paper-size",
+            "#workspace-backup-design",
+            BACKUP_RENDER_DOC_TYPES,
         )
-        print_setup = group(presentation, "print")
-        paper_select = self.query_one("#workspace-backup-paper-size", FormSelect)
-        design = value(print_setup, "design")
-        self.query_one(DesignPreview).set_layout(design, value(print_setup, "paper"))
-        definition = load_design_definition_by_name(design)
-        names = supported_paper_size_names(
-            design, doc_types=definition.documents & BACKUP_RENDER_DOC_TYPES
-        )
-        paper_select.sync_options([(paper_size_display_name(name), name) for name in names])
-        set_select(paper_select, value(print_setup, "paper"))
-        set_select(self.query_one("#workspace-backup-design", Select), design)
-        documents = group(presentation, "documents")
+
+    def watch_documents(self, documents: WorkspaceGroup) -> None:
         update_static_text(
             self.query_one("#backup-output-summary", Static),
             f"Estimated print set: {value(documents, 'inventory')}",
@@ -237,7 +253,8 @@ class BackupWorkspace(BaseWorkspace):
         estimate_note = self.query_one("#backup-estimate-error", Static)
         estimate_note.display = bool(error)
         update_static_text(estimate_note, f"Print estimate unavailable: {error}" if error else "")
-        destination = group(presentation, "destination")
+
+    def watch_destination(self, destination: WorkspaceGroup) -> None:
         update_status_note(self, "backup-destination-status", destination)
         self.query_one("#backup-destination-status").display = destination.status in {
             "warning",
@@ -254,10 +271,8 @@ class BackupWorkspace(BaseWorkspace):
         update_static_text(
             self.query_one("#backup-output-value", Static), value(destination, "output")
         )
-        self._update_options(presentation)
 
-    def _update_options(self, presentation: TaskPresentation) -> None:
-        advanced = group(presentation, "advanced")
+    def watch_advanced(self, advanced: WorkspaceGroup) -> None:
         self.query_one("#backup-paths-options", AppCollapsible).set_heading(
             "File paths", value(advanced, "base-dir")
         )
@@ -270,7 +285,6 @@ class BackupWorkspace(BaseWorkspace):
         self.query_one("#backup-qr-options", AppCollapsible).set_heading(
             "QR density", value(advanced, "qr-chunk-size")
         )
-        update_issue_note(self, "backup-qr-notice", presentation, "BACKUP_CUSTOM_QR_DENSITY")
 
         self.sync_values(
             advanced,
@@ -288,17 +302,10 @@ class BackupWorkspace(BaseWorkspace):
             },
         )
 
-        update_issue_note(
-            self,
-            "backup-signing-notice",
-            presentation,
-            "BACKUP_SIGNING_KEY_QUORUM_INCOMPLETE",
-            "BACKUP_SIGNING_KEY_QUORUM_MODE_REQUIRED",
-        )
         update_buttons(self, advanced.actions)
         custom_phrase = control_value(advanced, "passphrase") == "custom"
         self.query_one("#backup-passphrase", PassphraseInput).placeholder = (
-            "Passphrase set; enter to replace" if custom_phrase else "Enter to use your own"
+            "Passphrase set. Type to replace it." if custom_phrase else "Enter to use your own"
         )
         self.query_one("#workspace-backup-generate-passphrase").display = custom_phrase
         self.query_one("#backup-words-row").display = (

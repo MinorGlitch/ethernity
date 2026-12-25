@@ -57,8 +57,8 @@ from ethernity.tasks.presentation.recovery import signature_source_summary, unlo
 from ethernity.tasks.recovery_inputs import has_unlock_inputs
 from ethernity.tasks.source_assessment import (
     RecoveryTaskState,
-    SourceAssessmentRequest,
-    folder_or_scans_source_request,
+    SourceSelection,
+    folder_or_scans_source_selection,
 )
 from ethernity.workflows.execution import execute_rebuild
 from ethernity.workflows.shared.requests import RebuildRequest
@@ -145,8 +145,8 @@ class RebuildTaskState(RecoveryTaskState):
         issues.extend(backup_destination_issues(self.output_dir))
         return self.validation_with_source_issues(issues)
 
-    def _build_source_assessment_request(self) -> SourceAssessmentRequest | None:
-        return folder_or_scans_source_request(
+    def source_selection(self) -> SourceSelection | None:
+        return folder_or_scans_source_selection(
             session=self.recovery_session,
             issue_section="source",
             backup_folder=self.backup_folder,

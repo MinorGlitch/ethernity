@@ -25,7 +25,7 @@ def add_files_auxiliary_groups(
     state: AddFilesTaskState,
     advanced_section: TaskSection,
 ) -> tuple[WorkspaceGroup, ...]:
-    """Build the add-files controls that live outside the typed guided workflow."""
+    """Build the add-files controls for optional settings."""
 
     mode = state.resolved_update_mode()
     source = state.current_source_assessment()

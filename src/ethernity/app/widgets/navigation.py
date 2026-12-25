@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from textual.containers import Grid
+from textual.containers import Grid, VerticalScroll
 from textual.widgets import Button
+
+
+class SidebarItems(VerticalScroll, can_focus=False, inherit_bindings=False):
+    """Leave arrow keys to the task buttons, scrolling as focus moves."""
 
 
 class NavigationBar(Grid):

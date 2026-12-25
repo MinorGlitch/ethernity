@@ -347,6 +347,8 @@ class TaskSpecificEditingActions(PrimaryEditingActions):
                 ),
                 self._editor_callbacks._apply_replace_recovery_set,
             )
+        elif self.active_task == "add_files":
+            await self._edit_add_files_recovery_sheets()
 
     async def _edit_replace_signing_key_recovery(self) -> None:
         state = self.replace_recovery_docs_state

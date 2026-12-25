@@ -105,12 +105,21 @@ For the same interface in a browser, run `ethernity --web`. It runs on your comp
 offline, using your usual settings and local files. Keep the launching terminal open; press
 Ctrl+C there to stop it. This is separate from the standalone HTML recovery kit.
 
-1. Choose **Backup** and add a test file.
+On wide screens, choose a task in the sidebar. **Ctrl+B** moves focus to task navigation.
+Create backup and Restore files have a side pane; **F4** moves between the current field and
+that pane. In Create backup, **Open sample PDF** shows the selected paper and design with test
+data. In Restore files, **Inspect files** lists the selected version without writing any files.
+Edit any visible section in place.
+**Ctrl+R** opens review or takes you to the first issue.
+
+1. Choose **Create backup** (**Backup** on smaller screens) and add a test file.
 2. Keep the default recovery setting: three sheets, any two needed.
 3. Choose a paper size and destination, review the backup, and create it. Ethernity saves the PDFs
    in a new `backup-<id>` folder inside that destination.
 4. Print the PDFs at actual size.
-5. Choose **Restore**. Load scans of the backup pages and any two recovery sheets.
+5. Choose **Restore files** (**Restore** on smaller screens). Load scans of the backup pages
+   and any two recovery sheets. Use **Inspect files** in the side pane to decrypt the selected
+   version in memory and check file names and sizes before writing anything.
 6. Restore to a new destination and compare the result with your test file.
 
 While a task runs, the app shows its current stage, elapsed time, and file or PDF page counts.
@@ -125,7 +134,7 @@ The kit contains the recovery software, works across backups, and can also be pr
 
 ## Update a backup
 
-Choose **Manage > Add files** to add new files or replace existing ones without reprinting the
+Choose **Add files** (under **Manage** on smaller screens) to add or replace files without reprinting the
 whole backup.
 
 Updates are cumulative by default. To restore a version, keep the original backup, that update,

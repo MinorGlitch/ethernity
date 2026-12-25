@@ -5,15 +5,14 @@ from textual.widget import Widget
 from textual.widgets import ContentSwitcher
 
 from ethernity.app.workflow_registry import workflow_definition
-from ethernity.app.workspaces.add_files import AddFilesWorkspace
 from ethernity.app.workspaces.backup import BackupWorkspace
+from ethernity.app.workspaces.document import DocumentWorkspace
 from ethernity.app.workspaces.kit import KitWorkspace
-from ethernity.app.workspaces.rebuild import RebuildWorkspace
+from ethernity.app.workspaces.maintenance import AddFilesWorkspace, RebuildWorkspace
 from ethernity.app.workspaces.replace_recovery import ReplaceRecoveryWorkspace
 from ethernity.app.workspaces.restore import RestoreWorkspace
 from ethernity.app.workspaces.workspace_controls import BaseWorkspace
 from ethernity.tasks.presentation.models import TaskPresentation
-from ethernity.tasks.task_types import TaskKey
 
 _WORKSPACES = {
     workspace.task_key: workspace
@@ -32,16 +31,26 @@ class TaskWorkspaces(Widget):
     """Task-specific center workspaces."""
 
     def compose(self) -> ComposeResult:
-        with ContentSwitcher(initial="backup-workspace", id="task-workspace-switcher"):
-            yield BackupWorkspace(id="backup-workspace")
+        backup = BackupWorkspace(id="backup-workspace")
+        self._workspaces: dict[str, BaseWorkspace] = {"backup-workspace": backup}
+        self._switcher = ContentSwitcher(initial="backup-workspace", id="task-workspace-switcher")
+        with self._switcher:
+            yield backup
 
-    async def prepare(self, task: TaskKey) -> None:
+    async def prepare(self, presentation: TaskPresentation) -> None:
         """Mount a workspace once, retaining its controls when switching away."""
+        task = presentation.task_key
         workspace_id = workflow_definition(task).workspace_id
-        if workspace_id is None or self.query(f"#{workspace_id}"):
+        if workspace_id is None or workspace_id in self._workspaces:
             return
-        switcher = self.query_one(ContentSwitcher)
-        await switcher.add_content(_WORKSPACES[task](id=workspace_id))
+        workspace_type = _WORKSPACES[task]
+        if issubclass(workspace_type, DocumentWorkspace):
+            assert presentation.workflow is not None
+            workspace = workspace_type(presentation.workflow, id=workspace_id)
+        else:
+            workspace = workspace_type(id=workspace_id)
+        await self._switcher.add_content(workspace)
+        self._workspaces[workspace_id] = workspace
 
     def update_presentation(self, presentation: TaskPresentation) -> None:
         if presentation.task_key == "settings":
@@ -49,7 +58,5 @@ class TaskWorkspaces(Widget):
         definition = workflow_definition(presentation.task_key)
         if definition.workspace_id is None:
             return
-        switcher = self.query_one("#task-workspace-switcher", ContentSwitcher)
-        switcher.current = definition.workspace_id
-        workspace = self.query_one(f"#{definition.workspace_id}", BaseWorkspace)
-        workspace.update_presentation(presentation)
+        self._switcher.current = definition.workspace_id
+        self._workspaces[definition.workspace_id].update_presentation(presentation)

@@ -29,9 +29,11 @@ They do not invoke format parsing, cryptography, filesystem discovery, or workfl
 The production suite renders the real `EthernityApp` shell and workflow widgets at `220x48`, `160x48`,
 `120x32`, and `80x24`. It covers empty and configured tasks, expanded file lists, Unlock and Version
 sections, a dense Replacement configuration, and Settings at all three sizes.
-Backup Files, Recovery, and Print setup are captured separately. The workbench rail becomes a
-horizontal step strip below 110 columns, and the live summary is hidden at that size. Final review
-and results fill the workspace, with their actions kept at the bottom.
+The 160x48 and 220x48 captures include the task sidebar. Below 150 columns the top menu
+returns. For each task, check the continuous form and independently scrolling
+preview at 110 columns and above. Smaller screens use a Preview button and F4.
+Files, Recovery and Print setup capture different focus positions in one form. Review and
+results fill the workspace, with their actions kept at the bottom.
 
 Additional snapshots cover themes, reviews, and results:
 

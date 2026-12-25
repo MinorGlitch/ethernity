@@ -164,14 +164,6 @@ def test_workspace_copy_can_change_without_changing_control_behavior() -> None:
 
     assert control_value(advanced, "qr-chunk-size") == "default"
     assert control_value(advanced, "signing-key") == "embedded"
-    assert (
-        "Keep the recovery phrase separate"
-        in BackupTaskState(recovery_method="single_phrase").facts().storage_note
-    )
-    assert (
-        "Store recovery sheets separately"
-        in BackupTaskState(recovery_method="custom_shards").facts().storage_note
-    )
 
 
 def test_workflow_registry_is_the_single_metadata_source() -> None:

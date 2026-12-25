@@ -29,7 +29,7 @@ class PrimaryEditingActions(BaseEditingActions):
     async def action_edit_output(self) -> None:
         editor = workflow_definition(self.active_task).output_editor
         if isinstance(editor, str):
-            await self.settings_controller.edit(editor)
+            await self.settings_controller.edit_path(editor)
         elif editor is not None:
             root, name = save_picker_parts(await editor.current_path(self))
             await self._pick_paths(
@@ -74,7 +74,7 @@ class PrimaryEditingActions(BaseEditingActions):
     async def _edit_current_unlock(self) -> None:
         choice = self._selected_unlock_choice()
         if choice is None:
-            if (selector := self._guided_unlock_editor_selector()) is not None:
+            if (selector := self._unlock_editor_selector()) is not None:
                 self.query_one(f"{selector}-methods").focus()
             self.notify("Choose an unlock method first.", severity="warning")
             return
@@ -110,7 +110,7 @@ class PrimaryEditingActions(BaseEditingActions):
     def _selected_unlock_choice(
         self,
     ) -> Literal["passphrase", "recovery_documents", "recovery_payloads"] | None:
-        if (selector := self._guided_unlock_editor_selector()) is not None:
+        if (selector := self._unlock_editor_selector()) is not None:
             choice = self.query_one(
                 selector,
                 UnlockEditor,
@@ -123,10 +123,10 @@ class PrimaryEditingActions(BaseEditingActions):
             return None
         return None
 
-    def _guided_unlock_editor_selector(self) -> str | None:
+    def _unlock_editor_selector(self) -> str | None:
         return workflow_definition(self.active_task).unlock_selector
 
     def _unlock_state(self) -> UnlockTaskState | None:
-        if self._guided_unlock_editor_selector() is None:
+        if self._unlock_editor_selector() is None:
             return None
         return cast(UnlockTaskState, self._current_state())

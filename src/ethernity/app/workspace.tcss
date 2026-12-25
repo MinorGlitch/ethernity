@@ -1,0 +1,277 @@
+/* A permanent task list on wide terminals, the compact task menu below 150 columns. */
+#task-sidebar, #workspace-keys, #toggle-preview, #close-preview {
+    display: none;
+}
+
+Screen.-ethernity-wide #app-header,
+Screen.-ethernity-wide #workbench-navigation {
+    display: none;
+}
+
+Screen.-ethernity-wide #task-sidebar {
+    display: block;
+    width: 18%;
+    min-width: 26;
+    max-width: 32;
+    height: 1fr;
+    border-right: solid $border-blurred;
+    background: $surface;
+}
+
+#task-sidebar .pane-heading, WorkspacePreview .pane-heading {
+    width: 100%;
+    height: 4;
+    padding: 1 3;
+    text-style: bold;
+    border-bottom: solid $border-blurred;
+}
+
+#sidebar-items {
+    width: 100%;
+    padding: 0 1;
+}
+
+.sidebar-group {
+    color: $text-muted;
+    margin: 2 0 1 1;
+    text-style: bold;
+}
+
+#sidebar-items Button {
+    width: 100%;
+    height: 1;
+    min-height: 1;
+    margin-bottom: 1;
+    padding: 0 2;
+    content-align: left middle;
+    text-align: left;
+    background: transparent;
+}
+
+#sidebar-items Button.active-task {
+    color: $text-primary;
+    background: $primary 15%;
+    text-style: bold;
+    border-left: thick $primary;
+    padding-left: 1;
+}
+
+#sidebar-items Button:hover, #sidebar-items Button:focus {
+    background: $primary 25%;
+}
+
+#sidebar-version {
+    color: $text-muted;
+    margin: 1 3;
+}
+
+/* Backup and restore use one continuous form. The strip jumps to fields on smaller screens. */
+.print-workspace #workbench-body {
+    layout: vertical;
+    width: 1fr;
+}
+
+.print-workspace #workbench-steps {
+    layout: horizontal;
+    width: 1fr;
+    height: auto;
+    border: none;
+    border-bottom: solid $border-blurred;
+    padding: 0 1;
+    overflow: auto hidden;
+}
+
+.print-workspace #workbench-steps Button {
+    width: auto;
+    height: 1;
+    min-height: 1;
+    margin-right: 1;
+}
+Screen.-ethernity-wide .print-workspace #workbench-steps {
+    display: none;
+}
+.print-workspace #workbench-editor {
+    padding: 0;
+}
+.print-workspace #canvas-hero {
+    height: auto;
+    padding: 1 3;
+    border-bottom: solid $border-blurred;
+    margin: 0;
+}
+.print-workspace #canvas-task-workspaces {
+    padding: 0 1 0 3;
+}
+.print-workspace #task-action-bar {
+    padding: 1 2;
+}
+.print-workspace #workspace-keys {
+    display: block;
+    color: $text-muted;
+    width: 1fr;
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+.print-workspace .canvas-action-spacer {
+    display: none;
+}
+.print-workspace #canvas-primary {
+    min-width: 19;
+    text-style: bold;
+}
+/* Shared editing controls stay one line tall, including Settings. */
+FormScroll Button, FormScroll Input, FormScroll RadioButton, FormScroll Switch,
+FormScroll .field-text, FormScroll Select, FormScroll Select > SelectCurrent,
+#settings-heading Button, #settings-title, #settings-categories Button,
+.print-workspace TaskActionBar Button, WorkspacePreview Button {
+    height: 1;
+    min-height: 1;
+    padding: 0 1;
+}
+FormScroll Select > SelectCurrent {
+    padding: 0 2;
+}
+FormScroll Select, FormScroll .field-text, #settings-title {
+    padding: 0;
+}
+FormScroll RadioButton {
+    margin-bottom: 0;
+}
+FormScroll Button, FormScroll Button.-primary, #settings-heading Button {
+    color: $text-primary;
+    background: $surface;
+}
+FormScroll Button:hover, FormScroll Button:focus,
+FormScroll Button.-primary:hover, FormScroll Button.-primary:focus,
+#settings-heading Button:hover, #settings-heading Button:focus {
+    color: $text;
+    background: $primary 32%;
+}
+.print-workspace .task-workspace .form-label {
+    width: 15;
+    margin-right: 1;
+}
+.print-workspace .workspace-options {
+    margin: 0 0 1 0;
+}
+.print-workspace .form-section-title {
+    margin: 1 0;
+}
+.print-workspace #backup-files-list {
+    height: auto;
+    max-height: 5;
+}
+.print-workspace #backup-output-summary {
+    display: none;
+}
+.print-workspace .workflow-summary {
+    margin-bottom: 1;
+}
+
+.print-workspace SourceChooser, .print-workspace UnlockEditor, .print-workspace PathSelectionEditor {
+    margin-bottom: 1;
+}
+
+/* Keep the print plan and restore inventory independently scrollable. */
+.print-workspace WorkspacePreview {
+    display: block;
+    width: 45%;
+    max-width: 72;
+    height: 1fr;
+    border-left: solid $border-blurred;
+}
+#preview-title {
+    width: 1fr;
+    height: 1;
+}
+PrintPreview, #restore-preview {
+    width: 1fr;
+    height: 1fr;
+    padding: 1 3;
+    overflow: hidden auto;
+}
+#backup-design-preview {
+    margin-top: 1;
+    width: auto;
+    color: $text-primary;
+}
+.preview-heading {
+    width: 1fr;
+    text-style: bold;
+    margin: 1 0;
+    border-top: solid $border-blurred;
+    padding-top: 1;
+}
+.preview-heading:first-child {
+    border-top: none;
+    padding-top: 0;
+}
+#inspect-files {
+    margin-top: 1;
+    width: auto;
+    color: $text-primary;
+}
+#inspect-files:disabled {
+    color: $text-disabled;
+}
+Screen.-ethernity-narrow .print-workspace #workspace-keys {
+    display: none;
+}
+Screen.-ethernity-narrow .print-workspace WorkspacePreview {
+    display: none;
+    width: 1fr;
+    max-width: 100%;
+    border-left: none;
+}
+Screen.-ethernity-narrow .print-workspace .canvas-action-spacer,
+Screen.-ethernity-narrow .print-workspace #toggle-preview,
+Screen.-ethernity-narrow .print-workspace #close-preview {
+    display: block;
+    min-width: 7;
+}
+Screen.-ethernity-narrow .print-workspace #canvas-task-workspaces {
+    padding: 0 1;
+}
+Screen.-ethernity-short .print-workspace .first-section > .form-section-title {
+    margin-top: 0;
+}
+Screen.-ethernity-short .print-workspace #canvas-hero,
+Screen.-ethernity-short .print-workspace #task-action-bar {
+    padding: 0 1;
+}
+Screen.-ethernity-short .print-workspace .pane-heading {
+    padding: 0 1;
+    height: 2;
+}
+Screen.-ethernity-short .print-workspace .form-section-title {
+    margin-bottom: 1;
+}
+.print-workspace #backup-print-section, .print-workspace #backup-output-section {
+    margin-bottom: 0;
+}
+.print-workspace #backup-output-section {
+    height: auto;
+}
+.print-workspace #backup-files-panel {
+    margin-bottom: 1;
+}
+.print-workspace #backup-files-panel Contents {
+    padding-top: 0;
+}
+.print-workspace #workspace-backup-clear-files {
+    width: auto;
+}
+Screen.-ethernity-narrow .print-workspace #backup-output-summary {
+    display: block;
+}
+.print-workspace .task-workspace FormRow.stacked .form-label {
+    width: 1fr;
+    margin-right: 0;
+}
+Screen.-ethernity-short .print-workspace #canvas-task-workspaces {
+    padding: 0 1;
+}
+Screen.-ethernity-short #sidebar-items Button {
+    margin-bottom: 0;
+}

@@ -20,7 +20,7 @@ from ethernity.tasks.task_types import TaskKey, TaskState
 from ethernity.workflows.shared import issue_codes
 
 TaskStateFactory = Callable[[Path | None], BaseModel]
-GuidedBuilder = Callable[
+DocumentBuilder = Callable[
     [TaskState, TaskValidation, WorkflowUiState, SummaryPresentation, str], WorkflowPresentation
 ]
 
@@ -28,12 +28,12 @@ GuidedBuilder = Callable[
 State = TypeVar("State", bound=BaseModel)
 
 
-def _guided_builder(
+def _document_builder(
     model: type[State],
     build: Callable[
         [State, TaskValidation, WorkflowUiState, SummaryPresentation, str], WorkflowPresentation
     ],
-) -> GuidedBuilder:
+) -> DocumentBuilder:
     return lambda state, validation, ui, summary, label: build(
         task_types.require_state(state, model), validation, ui, summary, label
     )
@@ -64,7 +64,7 @@ class WorkflowDefinition:
     workspace_prefix: str | None = None
     unlock_selector: str | None = None
     qr_size_attribute: Literal["qr_chunk_size", "chunk_size"] | None = None
-    guided_builder: GuidedBuilder | None = None
+    document_builder: DocumentBuilder | None = None
     section_focus: tuple[tuple[str, str], ...] = ()
     issue_focus: tuple[tuple[str, str], ...] = ()
 
@@ -169,7 +169,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         ),
         workspace_prefix="workspace-restore-",
         unlock_selector="#workflow-restore-unlock-body",
-        guided_builder=_guided_builder(
+        document_builder=_document_builder(
             task_types.RestoreTaskState, workflow_presenter.restore_workflow
         ),
         section_focus=(
@@ -221,7 +221,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         ),
         workspace_prefix="workspace-add-files-",
         unlock_selector="#workflow-add_files-unlock-body-unlock",
-        guided_builder=_guided_builder(
+        document_builder=_document_builder(
             task_types.AddFilesTaskState, workflow_presenter.add_files_workflow
         ),
         section_focus=(
@@ -229,7 +229,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
             ("files", "#workspace-add-files-add-files"),
             ("unlock", "#workflow-add_files-unlock-body-unlock-methods"),
             ("freshness", "#workspace-add-files-fingerprint"),
-            ("output", "#workspace-add-files-output"),
+            ("output", "#workflow-add_files-output-body-action"),
             ("advanced", "#workspace-add-files-base-dir"),
         ),
         issue_focus=(
@@ -271,7 +271,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         ),
         workspace_prefix="workspace-rebuild-",
         unlock_selector="#workflow-rebuild-unlock-body-unlock",
-        guided_builder=_guided_builder(
+        document_builder=_document_builder(
             task_types.RebuildTaskState, workflow_presenter.rebuild_workflow
         ),
         section_focus=(
@@ -294,7 +294,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         state_attribute="replace_recovery_docs_state",
         workspace_id="replace_recovery_docs-workspace",
         initial_focus="#workflow-replace_recovery_docs-source-body-source-load",
-        review_label="Review replacement sheets",
+        review_label="Review sheets",
         execute_label="Create replacement sheets",
         state_factory=_default_state("replace_recovery_docs"),
         primary_editor=editors.PathEditorDefinition(
@@ -318,7 +318,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         ),
         workspace_prefix="workspace-replace-",
         unlock_selector="#workflow-replace_recovery_docs-unlock-body",
-        guided_builder=_guided_builder(
+        document_builder=_document_builder(
             task_types.ReplaceRecoveryDocsTaskState, workflow_presenter.replace_recovery_workflow
         ),
         section_focus=(
@@ -349,7 +349,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
             ),
             (
                 "REPLACE_RECOVERY_PASSPHRASE_REPLACEMENT_INPUT_REQUIRED",
-                "#workspace-replace-unlock",
+                "#workflow-replace_recovery_docs-unlock-body-methods",
             ),
             (
                 "REPLACE_RECOVERY_SIGNING_KEY_REPLACEMENT_INPUT_REQUIRED",
@@ -410,7 +410,7 @@ def workflow_definition(task: TaskKey) -> WorkflowDefinition:
     return WORKFLOW_BY_KEY[task]
 
 
-def build_guided_workflow(
+def build_document_workflow(
     *,
     task: TaskKey,
     state: TaskState,
@@ -420,6 +420,6 @@ def build_guided_workflow(
     review_label: str,
 ) -> WorkflowPresentation | None:
     definition = workflow_definition(task)
-    if definition.guided_builder is None:
+    if definition.document_builder is None:
         return None
-    return definition.guided_builder(state, validation, ui_state, review_summary, review_label)
+    return definition.document_builder(state, validation, ui_state, review_summary, review_label)

@@ -13,7 +13,7 @@ from ethernity.app.widgets.workflow.unlock import UnlockEditor
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.restore import RestoreTaskState
 from tests.support.app import run_app_test
-from tests.support.pilot import wait_for_condition
+from tests.support.pilot import wait_for_condition, wait_for_review_preparation
 
 
 def test_late_field_commit_keeps_the_task_where_the_field_was_edited() -> None:
@@ -96,7 +96,7 @@ def test_backup_review_drains_latest_phrase_without_replaying_queued_commits() -
             phrase.on_input_submitted(Input.Submitted(phrase, phrase.value))
             phrase.value = "latest secret"
             await app.action_review()
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
             assert app.backup_state.passphrase == "latest secret"
             assert app.restore_state.passphrase == "unrelated secret"
             assert phrase.value == ""

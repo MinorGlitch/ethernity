@@ -28,14 +28,14 @@ def test_restore_resource_limit_is_a_failure_without_override(
                 output_path=tmp_path / "output",
             )
             reviewed = ReviewedTask.capture("restore", state)
-            error = RecoveryResourceLimitError("age scrypt logN=22 exceeds the hard limit 21")
+            error = RecoveryResourceLimitError("age scrypt logN=23 exceeds the hard limit 22")
             app._present_execution_outcome(
                 reviewed, normalize_execution_outcome(WorkerState.ERROR, error=error)
             )
             await pilot.pause()
             assert not app.screen.query("#result-retry-resources")
             status = app.screen.query_one("#result-status", Static)
-            assert "hard limit 21" in str(status.content)
+            assert "hard limit 22" in str(status.content)
             assert status.has_class("failure")
             assert app.screen.query_one("#result-return").has_focus
             await pilot.press("escape")

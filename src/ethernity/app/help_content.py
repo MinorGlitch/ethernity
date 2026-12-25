@@ -17,6 +17,7 @@ COMMON_SHORTCUTS = (
     HelpShortcut(("?",), "Help"),
     HelpShortcut(("q",), "Quit"),
 )
+WORKSPACE_SHORTCUTS = (*COMMON_SHORTCUTS, HelpShortcut(("F4",), "Preview"))
 SETTINGS_SHORTCUTS = (
     HelpShortcut(("Esc",), "Close"),
     HelpShortcut(("Tab", "Shift+Tab"), "Focus"),
@@ -52,6 +53,10 @@ HELP_MODES: tuple[HelpMode, ...] = (
                     "If none is selected, it uses the current folder."
                 ),
                 "Recommended recovery creates three sheets; any two can restore.",
+                (
+                    "Backup pages hold your encrypted files. The recovery guide has instructions "
+                    "and a full text backup. The inventory lists the printed kit."
+                ),
             ),
             _section(
                 "Printing and storage",
@@ -63,7 +68,7 @@ HELP_MODES: tuple[HelpMode, ...] = (
                 ("Higher QR density uses fewer pages but can make codes harder to scan."),
             ),
         ),
-        shortcuts=COMMON_SHORTCUTS,
+        shortcuts=WORKSPACE_SHORTCUTS,
     ),
     HelpMode(
         key="restore",
@@ -99,7 +104,7 @@ HELP_MODES: tuple[HelpMode, ...] = (
                 ),
             ),
         ),
-        shortcuts=COMMON_SHORTCUTS,
+        shortcuts=WORKSPACE_SHORTCUTS,
     ),
     HelpMode(
         key="add_files",

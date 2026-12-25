@@ -24,14 +24,16 @@ DIRECT_NAV_TASKS: dict[str, TaskKey] = {
     "nav-kit": "kit",
     "nav-settings": "settings",
 }
+SIDEBAR_TASKS: dict[str, TaskKey] = {f"side-{workflow.key}": workflow.key for workflow in WORKFLOWS}
+TASK_BUTTONS = DIRECT_NAV_TASKS | SIDEBAR_TASKS
 NAV_NUMBERS: dict[TaskKey, str] = {workflow.key: workflow.shortcut for workflow in WORKFLOWS}
 NAV_LABELS: dict[TaskKey, str] = {
-    "backup": "Backup",
-    "restore": "Restore",
+    "backup": "Create backup",
+    "restore": "Restore files",
     "add_files": "Add files",
     "rebuild": "Rebuild backup",
     "replace_recovery_docs": "Replace sheets",
-    "kit": "Recovery Kit",
+    "kit": "Recovery kit",
     "settings": "Settings",
 }
 

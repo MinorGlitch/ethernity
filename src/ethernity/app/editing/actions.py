@@ -271,7 +271,10 @@ class TaskEditingActions(TaskSpecificEditingActions):
         )
 
     async def _set_update_mode(self, value: str) -> bool:
-        source = self.add_files_state.current_source_assessment()
+        state = self.add_files_state
+        request = await state.read_source_request()
+        with state.presentation_snapshot(request):
+            source = state.current_source_assessment()
         if source is not None and source.has_updates:
             return False
         mode = UpdateMode(value)

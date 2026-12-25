@@ -572,7 +572,7 @@ async def _prepare_advanced_settings_capture(
     pilot: Pilot[object],
 ) -> None:
     form = app.query_one(SettingsForm)
-    form.show_group("Advanced")
+    await form.show_group("Advanced")
     await pilot.pause()
     app.screen.refresh(layout=True)
     await pilot.pause()
@@ -589,7 +589,7 @@ async def _prepare_scrolled_advanced_settings_capture(
     pilot: Pilot[object],
 ) -> None:
     form = app.query_one(SettingsForm)
-    form.show_group("Advanced")
+    await form.show_group("Advanced")
     await pilot.pause()
 
     heading = app.query_one("#settings-heading")
@@ -624,6 +624,8 @@ async def _open_command_palette(
     assert isinstance(screen, CommandPalette)
     viewport = Region(0, 0, *COMMAND_PALETTE_SIZE)
     command_input = screen.query_one("#--input")
+    # Capture the caret consistently even when command discovery takes a blink cycle.
+    command_input.query_one(Input).cursor_blink = False
     results = screen.query_one("#--results")
     for widget in (command_input, results):
         assert _inside(viewport, widget.region)
@@ -632,14 +634,20 @@ async def _open_command_palette(
 def _assert_step_rail_geometry(app: ProductionVisualApp, width: int) -> None:
     assert not app.query("#canvas-progress, #workbench-summary")
     rail = app.query_one(WorkbenchSteps)
-    for summary in rail.query(".workbench-step-summary"):
-        assert summary.display is (width >= 110 and summary.has_class("completed"))
-    assert rail.region.width > 0
-    if width >= 110:
-        assert (
-            app.query_one("#canvas-task-workspaces").region.width
-            >= app.query_one("#workbench-frame").region.width - 26
-        )
+    sidebar = app.query_one("#task-sidebar")
+    assert sidebar.display is (width >= 150)
+    if sidebar.display:
+        for button in sidebar.query(Button):
+            assert len(str(button.label)) <= button.content_size.width
+        assert sidebar.region.right <= app.query_one("#workspace").region.x
+    preview = app.query_one("#workspace-preview")
+    has_pane = app.active_task in {"backup", "restore"}
+    assert preview.display is (has_pane and width >= 110)
+    assert rail.display is (width < 150)
+    if preview.display:
+        assert preview.region.width >= 45
+        assert preview.region.x >= app.query_one("#workbench-editor").region.right
+        assert preview.region.right == width
 
 
 def _assert_production_geometry(
@@ -712,7 +720,7 @@ def _assert_editor_alignment(app: ProductionVisualApp, body: Widget, actions: Wi
     heading = app.query_one("#canvas-title").region
     assert body.region.width == app.query_one("#workbench-editor").content_size.width
     assert (body.region.x, body.region.width) == (actions.region.x, actions.region.width)
-    assert (heading.x, heading.width) == (body.region.x, body.region.width)
+    assert body.region.x <= heading.x < heading.right <= body.region.right
 
 
 def _assert_case_geometry(
@@ -730,7 +738,7 @@ def _assert_case_geometry(
         assert not workspace.query_one("#backup-recovery-status").display
         assert not workspace.query_one("#backup-destination-status").display
         assert not primary.disabled
-        assert str(primary.label) == "Continue >"
+        assert str(primary.label) == "Review backup"
 
     if case.task == "backup" and terminal_size == (80, 24):
         step = app.query_one(TaskCanvas).active_step
@@ -887,7 +895,7 @@ def _assert_document_geometry(
 ) -> tuple[VerticalScroll, Widget]:
     width, height = terminal_size
     assert len(app.screen_stack) == 1
-    assert app.query_one("#workbench-navigation").is_on_screen
+    assert app.query_one("#task-sidebar" if width >= 150 else "#workbench-navigation").is_on_screen
     assert not app.query_one("#canvas-task-workspaces").display
     screen = app.query_one(TaskCanvas).document
     assert screen is not None

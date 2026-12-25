@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 from textual.app import ComposeResult
+from textual.reactive import var
 from textual.widgets import Select, Static
 
-from ethernity.app.widgets.form import FormScroll, FormSection
+from ethernity.app.widgets.form import FormSection
 from ethernity.app.widgets.static_text import update_static_text
 from ethernity.app.widgets.workflow.controls import InlineNotice
-from ethernity.app.widgets.workflow.steps import WorkflowStepStack
-from ethernity.app.workflow_presenter import replace_recovery_workflow_placeholder
+from ethernity.app.workspaces.document import DocumentWorkspace
 from ethernity.app.workspaces.workspace_controls import (
     SIGNING_KEY_RECOVERY_OPTIONS,
-    BaseWorkspace,
     field_row,
     group,
     labeled_select_row,
@@ -23,19 +22,16 @@ from ethernity.app.workspaces.workspace_controls import (
 from ethernity.tasks.presentation.models import (
     TaskPresentation,
     WorkspaceAction,
+    WorkspaceGroup,
 )
 
 
-class ReplaceRecoveryWorkspace(BaseWorkspace):
+class ReplaceRecoveryWorkspace(DocumentWorkspace):
+    signing_key: var[WorkspaceGroup | None] = var(None, init=False)
     task_key = "replace_recovery_docs"
 
-    step_sections = {"recovery": ("replace-signing-section",)}
-
-    def compose(self) -> ComposeResult:
-        with FormScroll(classes="task-workspace"):
-            yield WorkflowStepStack(
-                replace_recovery_workflow_placeholder(), id="replace-recovery-step-stack"
-            )
+    def section_options(self, key: str) -> ComposeResult:
+        if key == "recovery":
             with FormSection("Signing-key recovery", id="replace-signing-section"):
                 yield labeled_select_row(
                     "Key sheets",
@@ -55,7 +51,7 @@ class ReplaceRecoveryWorkspace(BaseWorkspace):
                     row_id="replace-signing-key-count-row",
                 )
                 yield field_row(
-                    "Exported key data",
+                    "Exported key",
                     "replace-signing-key-payloads-value",
                     WorkspaceAction("workspace-replace-signing-key-payloads", "Choose files..."),
                     row_id="replace-signing-key-payloads-row",
@@ -64,13 +60,7 @@ class ReplaceRecoveryWorkspace(BaseWorkspace):
 
     def update_presentation(self, presentation: TaskPresentation) -> None:
         super().update_presentation(presentation)
-        if presentation.workflow is None:
-            raise ValueError("replacement workspace requires a guided workflow presentation")
-        self.query_one("#replace-recovery-step-stack", WorkflowStepStack).sync_presentation(
-            presentation.workflow
-        )
-
-        signing_key = group(presentation, "signing-key-recovery")
+        self.signing_key = group(presentation, "signing-key-recovery")
         update_issue_note(
             self,
             "replace-signing-notice",
@@ -79,6 +69,8 @@ class ReplaceRecoveryWorkspace(BaseWorkspace):
             "REPLACE_RECOVERY_SIGNING_KEY_REPLACEMENT_INPUT_REQUIRED",
             "REPLACE_RECOVERY_SIGNING_KEY_RECOVERY_OFF",
         )
+
+    def watch_signing_key(self, signing_key: WorkspaceGroup) -> None:
         mode = selected_choice(signing_key.choices)
         set_select(
             self.query_one("#workspace-replace-signing-key-select", Select),

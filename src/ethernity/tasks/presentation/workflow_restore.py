@@ -16,7 +16,7 @@ from ethernity.tasks.restore import RestoreTaskState
 
 
 def restore_auxiliary_groups(state: RestoreTaskState) -> tuple[WorkspaceGroup, ...]:
-    """Build the restore controls that live outside the typed guided workflow."""
+    """Build the restore controls for optional settings."""
 
     return (
         WorkspaceGroup(

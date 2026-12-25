@@ -13,6 +13,7 @@ APP_BINDINGS: list[BindingType] = [
     Binding("?", "help", "Help"),
     Binding("ctrl+b", "open_navigation", "Navigation"),
     Binding("ctrl+r", "review", "Review", show=False),
+    Binding("f4", "toggle_preview", "Preview", show=False),
     Binding("ctrl+p", "command_palette", "Actions"),
     Binding("j", "move_down", "Down", show=False),
     Binding("down", "move_down", "Down", show=False),

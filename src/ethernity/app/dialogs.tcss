@@ -212,6 +212,12 @@ ConfirmActionScreen {
     display: block;
 }
 
+#file-picker-error.selection-hint {
+    display: block;
+    color: $text-muted;
+    text-style: none;
+}
+
 #file-picker-hint {
     height: 1;
     width: 1fr;
@@ -466,7 +472,7 @@ ConfirmActionScreen {
     margin: 0;
 }
 
-Collapsible.result-details-panel {
+AppCollapsible.result-details-panel {
     margin: 1 0 0 0;
 }
 

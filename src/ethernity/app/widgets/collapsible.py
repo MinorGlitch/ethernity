@@ -11,7 +11,7 @@ ADVANCED_EXPANDED_SYMBOL = "-"
 COLLAPSIBLE_TITLE_SELECTOR = "CollapsibleTitle"
 
 
-class AppCollapsible(Collapsible):
+class AppCollapsible(Collapsible, inherit_css=False):
     """Project-styled collapsible that focuses its actual toggle control."""
 
     def __init__(
@@ -41,6 +41,10 @@ class AppCollapsible(Collapsible):
         self.title = (
             f"{self._label} - {self._summary}" if self.collapsed and self._summary else self._label
         )
+
+    def _watch_title(self, title: str) -> None:
+        # A path in the summary may contain brackets, so show the title literally.
+        self._title.label = Content.from_text(title, markup=False)
 
     def on_collapsible_expanded(self, event: Collapsible.Expanded) -> None:
         if event.collapsible is self:

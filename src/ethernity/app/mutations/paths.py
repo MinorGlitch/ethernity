@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ethernity.app.mutations.state import TaskStateMutationActions
 from ethernity.app.path_selection import split_file_dir_paths
+from ethernity.app.widgets.form import FormSelect
 from ethernity.tasks.task_types import TaskKey
 
 
@@ -13,6 +14,11 @@ class TaskPathMutationActions(TaskStateMutationActions):
         if ui_state is not None:
             ui_state.touch("source")
         self.source_assessment_controller.request(task)
+
+    def _restore_dropdown(self, selector: str) -> None:
+        """Show the saved choice again when its dialog closed without a value."""
+        for select in self.query(selector).results(FormSelect):
+            select.restore_value()
 
     def _apply_backup_files_picked(self, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
@@ -50,12 +56,16 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self._source_changed("restore")
 
     def _apply_restore_auth_text_picked(self, paths: tuple[Path, ...] | None) -> None:
+        if not paths:
+            self._restore_dropdown("#workspace-restore-signature-source")
         if paths is not None:
             self.restore_state.auth_text_file = paths[0] if paths else None
             self.restore_state.auth_payloads_file = None
             self._source_changed("restore")
 
     def _apply_restore_auth_payloads_picked(self, paths: tuple[Path, ...] | None) -> None:
+        if not paths:
+            self._restore_dropdown("#workspace-restore-signature-source")
         if paths is not None:
             self.restore_state.auth_payloads_file = paths[0] if paths else None
             self.restore_state.auth_text_file = None
@@ -115,12 +125,16 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self._source_changed("add_files")
 
     def _apply_add_files_auth_text_picked(self, paths: tuple[Path, ...] | None) -> None:
+        if not paths:
+            self._restore_dropdown("#workspace-add-files-signature-source")
         if paths is not None:
             self.add_files_state.auth_text_file = paths[0] if paths else None
             self.add_files_state.auth_payloads_file = None
             self._source_changed("add_files")
 
     def _apply_add_files_auth_payloads_picked(self, paths: tuple[Path, ...] | None) -> None:
+        if not paths:
+            self._restore_dropdown("#workspace-add-files-signature-source")
         if paths is not None:
             self.add_files_state.auth_payloads_file = paths[0] if paths else None
             self.add_files_state.auth_text_file = None
@@ -209,12 +223,16 @@ class TaskPathMutationActions(TaskStateMutationActions):
             self.refresh_task_view()
 
     def _apply_rebuild_auth_text_picked(self, paths: tuple[Path, ...] | None) -> None:
+        if not paths:
+            self._restore_dropdown("#workspace-rebuild-signature-source")
         if paths is not None:
             self.rebuild_state.auth_text_file = paths[0] if paths else None
             self.rebuild_state.auth_payloads_file = None
             self._source_changed("rebuild")
 
     def _apply_rebuild_auth_payloads_picked(self, paths: tuple[Path, ...] | None) -> None:
+        if not paths:
+            self._restore_dropdown("#workspace-rebuild-signature-source")
         if paths is not None:
             self.rebuild_state.auth_payloads_file = paths[0] if paths else None
             self.rebuild_state.auth_text_file = None

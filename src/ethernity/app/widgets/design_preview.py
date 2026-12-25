@@ -14,12 +14,13 @@ from ethernity.tasks.design_preview import create_design_preview
 
 class DesignPreview(Button):
     def __init__(self, *, id: str) -> None:
-        super().__init__("Preview design", id=id, tooltip="Open a sample PDF in your PDF viewer")
-        self._design = "sentinel"
-        self._paper = "A4"
+        super().__init__("Open sample PDF", id=id)
+        self.set_layout("sentinel", "A4")
 
     def set_layout(self, design: str, paper: str) -> None:
         self._design, self._paper = design, paper
+        size = resolve_paper_size(paper).display_name
+        self.tooltip = f"Open a {design.title()} {size} sample in your PDF viewer. Uses test data."
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button is self:
@@ -35,13 +36,14 @@ class DesignPreview(Button):
             )
             if (
                 self.is_attached
+                and (design, paper) == (self._design, resolve_paper_size(self._paper))
                 and self.is_on_screen
                 and self.visible
                 and all(node.display for node in self.ancestors_with_self)
             ):
-                open_documents((path,))
+                await asyncio.to_thread(open_documents, (path,))
         except (OSError, ValueError, RuntimeError) as error:
-            self.notify(f"Could not open design preview: {error}", severity="error")
+            self.notify(f"Could not open design preview: {error}", severity="error", markup=False)
         finally:
             if self.is_attached:
                 self.disabled = False

@@ -62,7 +62,7 @@ def test_controls_render_text_in_middle_row_and_keep_horizontal_padding(size) ->
                     assert str(widget.label) in lines[middle].text
                 if isinstance(widget, Input):
                     if widget.has_focus:
-                        assert widget.styles.outline_left[0] == "tall"
+                        assert widget.styles.outline_left[0] == ""
                         assert widget.value in lines[middle].crop(1, widget.region.width - 1).text
                     else:
                         assert lines[middle].text.startswith(" ")
@@ -112,7 +112,7 @@ def test_settings_help_is_contextual_and_warnings_keep_their_own_role(
         async with run_app_test(app, size=(120, 40)) as pilot:
             await pilot.press("7")
             form = app.query_one(SettingsForm)
-            form.show_group("Advanced")
+            await form.show_group("Advanced")
             form.focus_active()
             await wait_for_condition(
                 pilot,
@@ -169,7 +169,7 @@ def test_positive_switch_labels_preserve_persisted_negative_flags(tmp_path: Path
         app = EthernityApp(settings_state=SettingsTaskState.from_current(config))
         async with run_app_test(app, size=(120, 40)) as pilot:
             await pilot.press("7")
-            app.query_one(SettingsForm).show_group("Advanced")
+            await app.query_one(SettingsForm).show_group("Advanced")
             await pilot.pause()
             for key in ("ui_no_color", "ui_no_animations"):
                 switch = app.query_one(f"#setting-control-{key}", Switch)
@@ -192,7 +192,7 @@ def test_long_settings_page_scrolls_focused_controls_above_the_footer(size) -> N
         async with run_app_test(app, size=size) as pilot:
             await pilot.press("7")
             form = app.query_one(SettingsForm)
-            form.show_group("Advanced")
+            await form.show_group("Advanced")
             await pilot.pause()
             pane = form.active_pane
             for control in pane.query(".settings-control"):
@@ -202,5 +202,23 @@ def test_long_settings_page_scrolls_focused_controls_above_the_footer(size) -> N
                 assert pane.content_region.contains_region(control.region), control.id
                 assert control.region.bottom <= form.query_one("#settings-save-row").region.y
             assert pane.scroll_offset.y > 0
+
+    asyncio.run(run())
+
+
+def test_settings_only_mount_visited_categories_and_reuse_editors() -> None:
+    async def run() -> None:
+        app = EthernityApp()
+        async with run_app_test(app, size=(160, 48)) as pilot:
+            await pilot.press("7")
+            form = app.query_one(SettingsForm)
+            assert len(form.query(".settings-page")) == 1
+            assert not form.query("#setting-control-qr_chunk_size")
+            await form.show_group("Advanced")
+            field = form.query_one("#setting-control-qr_chunk_size")
+            await form.show_group("Printing")
+            await form.show_group("Advanced")
+            assert form.query_one("#setting-control-qr_chunk_size") is field
+            assert len(form.query(".settings-page")) == 2
 
     asyncio.run(run())

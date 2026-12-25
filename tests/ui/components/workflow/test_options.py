@@ -28,7 +28,7 @@ def test_quorum_editor_has_live_sentence_and_specific_inline_error() -> None:
         )
         app = WorkflowWidgetHarness(editor)
         async with run_app_test(app, size=(80, 24)) as pilot:
-            summary = editor.query_one(".guided-summary", Static)
+            summary = editor.query_one(".workflow-summary", Static)
             notice = editor.query_one(InlineNotice)
             threshold = editor.query_one("#quorum-threshold", Input)
             count = editor.query_one("#quorum-count", Input)
@@ -78,13 +78,13 @@ def test_options_editor_uses_native_keyed_selects_and_suppresses_sync_messages()
         app = WorkflowWidgetHarness(editor)
         async with run_app_test(app, size=(80, 24)) as pilot:
             select = editor.query_one("#workspace-rebuild-paper", Select)
-            values = list(editor.query(".guided-detail"))
+            values = list(editor.query(".workflow-detail"))
 
             assert select.value == "A4"
             assert app.option_selects == []
             assert not values[0].display
             assert "[bold]A4[/bold]" in str(values[1].content)
-            assert not editor.query_one(".guided-actions").display
+            assert not editor.query_one(".workflow-actions").display
             assert "[bold]A4[/bold]" in str(select._options[0][0])
             assert "[bold]A4[/bold]" in str(
                 select.query_one("SelectCurrent > #label", Static).content
@@ -147,8 +147,8 @@ def test_optional_options_part_hides_empty_chrome_but_keeps_structural_controls(
         app = WorkflowWidgetHarness(editor)
         async with run_app_test(app, size=(80, 24)) as pilot:
             assert not editor.display
-            assert not editor.query_one(".guided-detail").display
-            assert not editor.query_one(".guided-actions").display
+            assert not editor.query_one(".workflow-detail").display
+            assert not editor.query_one(".workflow-actions").display
 
             editor.sync_presentation(
                 replace(
@@ -160,8 +160,8 @@ def test_optional_options_part_hides_empty_chrome_but_keeps_structural_controls(
             await pilot.pause()
 
             assert editor.display
-            assert editor.query_one(".guided-detail").display
-            assert editor.query_one(".guided-actions").display
+            assert editor.query_one(".workflow-detail").display
+            assert editor.query_one(".workflow-actions").display
 
             await pilot.click("#accept")
             await pilot.pause()

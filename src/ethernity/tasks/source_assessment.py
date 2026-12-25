@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TypedDict
 
@@ -52,8 +53,8 @@ def source_freshness_status(
 
 
 @dataclass(frozen=True, slots=True)
-class SourceAssessmentRequest:
-    """A source-only, read-only assessment request owned by the task layer."""
+class SourceSelection:
+    """Immutable user selections. Capturing these performs no filesystem reads."""
 
     source_kind: SourceKind
     source_label: str
@@ -70,6 +71,18 @@ class SourceAssessmentRequest:
     allow_unsigned: bool = False
     parsed_text: ParsedRecoveryText | None = field(default=None, repr=False)
     session: RecoverySession = field(default_factory=RecoverySession, repr=False, compare=False)
+
+    def snapshot(self) -> SourceAssessmentRequest:
+        """Resolve the current disk revision on the calling thread."""
+        return SourceAssessmentRequest(
+            **{f.name: getattr(self, f.name) for f in fields(SourceSelection)}
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SourceAssessmentRequest(SourceSelection):
+    """A source selection pinned to file and configuration revisions."""
+
     files_version: str = field(init=False)
     config_version: str = field(init=False)
     key: str = field(init=False)
@@ -141,12 +154,14 @@ class SourceAssessableTaskState(BaseModel):
     _presentation_request: tuple[SourceAssessmentRequest | None] | None = PrivateAttr(default=None)
 
     @contextmanager
-    def presentation_snapshot(self) -> Iterator[None]:
+    def presentation_snapshot(
+        self, request: SourceAssessmentRequest | None = None
+    ) -> Iterator[None]:
         """Read the source revision once while synchronously building one view."""
         if self._presentation_request is not None:
             yield
             return
-        self._presentation_request = (self._build_source_assessment_request(),)
+        self._presentation_request = (request or self._build_source_assessment_request(),)
         try:
             yield
         finally:
@@ -164,8 +179,26 @@ class SourceAssessableTaskState(BaseModel):
             return self._presentation_request[0]
         return self._build_source_assessment_request()
 
-    def _build_source_assessment_request(self) -> SourceAssessmentRequest | None:
+    def source_selection(self) -> SourceSelection | None:
         raise NotImplementedError
+
+    def _build_source_assessment_request(self) -> SourceAssessmentRequest | None:
+        selection = self.source_selection()
+        return selection.snapshot() if selection is not None else None
+
+    async def read_source_request(self) -> SourceAssessmentRequest | None:
+        """Resolve immutable inputs off the event loop, retrying if the selection changed."""
+        while (selection := self.source_selection()) is not None:
+            request = await asyncio.to_thread(selection.snapshot)
+            if selection == self.source_selection() and selection.session is self.recovery_session:
+                return request
+        return None
+
+    async def store_current_assessment(
+        self, request: SourceAssessmentRequest, assessment: SourceAssessment
+    ) -> bool:
+        """Recheck the disk revision before updating the cache on the owning thread."""
+        return self._publish_assessment(request, assessment, await self.read_source_request())
 
     def current_source_assessment(self) -> SourceAssessment | None:
         request = self.source_assessment_request()
@@ -192,7 +225,16 @@ class SourceAssessableTaskState(BaseModel):
     ) -> bool:
         """Store an assessment only while its exact source request remains current."""
 
-        current_request = self._build_source_assessment_request()
+        return self._publish_assessment(
+            request, assessment, self._build_source_assessment_request()
+        )
+
+    def _publish_assessment(
+        self,
+        request: SourceAssessmentRequest,
+        assessment: SourceAssessment,
+        current_request: SourceAssessmentRequest | None,
+    ) -> bool:
         if current_request is not None and current_request.key == request.key:
             self._source_assessment_cache = _SourceAssessmentCache(
                 key=request.key,
@@ -337,14 +379,14 @@ class ContentRecoveryTaskState(RecoveryTaskState):
             ),
         )
 
-    def content_source_request(
+    def content_source_selection(
         self,
         *,
         auth_text_file: Path | None = None,
         auth_payloads_file: Path | None = None,
         allow_unsigned: bool = False,
-    ) -> SourceAssessmentRequest | None:
-        return recovery_source_request(
+    ) -> SourceSelection | None:
+        return recovery_source_selection(
             issue_section="source",
             scan_paths=self.source_paths,
             recovery_text=self.recovery_text,
@@ -359,7 +401,7 @@ class ContentRecoveryTaskState(RecoveryTaskState):
         )
 
 
-def recovery_source_request(
+def recovery_source_selection(
     *,
     issue_section: str,
     scan_paths: list[Path] | tuple[Path, ...] = (),
@@ -372,7 +414,7 @@ def recovery_source_request(
     allow_unsigned: bool = False,
     parsed_text: ParsedRecoveryText | None = None,
     session: RecoverySession | None = None,
-) -> SourceAssessmentRequest | None:
+) -> SourceSelection | None:
     """Describe selected backup documents, payloads, and fallback text."""
 
     paths = tuple(scan_paths)
@@ -392,7 +434,7 @@ def recovery_source_request(
         source_kind = "recovery_inputs"
         source_label = "Backup documents"
         source_summary = "; ".join(source[2] for source in sources)
-    return SourceAssessmentRequest(
+    return SourceSelection(
         source_kind=source_kind,
         source_label=source_label,
         source_summary=source_summary,
@@ -410,7 +452,7 @@ def recovery_source_request(
     )
 
 
-def folder_or_scans_source_request(
+def folder_or_scans_source_selection(
     *,
     issue_section: str,
     backup_folder: Path | None,
@@ -419,14 +461,14 @@ def folder_or_scans_source_request(
     auth_text_file: Path | None = None,
     auth_payloads_file: Path | None = None,
     session: RecoverySession | None = None,
-) -> SourceAssessmentRequest | None:
+) -> SourceSelection | None:
     """Normalize the folder-or-scans source shape used by maintenance tasks."""
 
     paths = tuple(scan_paths)
     if (backup_folder is not None) == bool(paths):
         return None
     if backup_folder is not None:
-        return SourceAssessmentRequest(
+        return SourceSelection(
             source_kind="backup_folder",
             source_label="Backup folder",
             source_summary=display_path(backup_folder),
@@ -437,7 +479,7 @@ def folder_or_scans_source_request(
             config_path=config_path,
             session=session or RecoverySession(),
         )
-    return SourceAssessmentRequest(
+    return SourceSelection(
         source_kind="scanned_pages",
         source_label="Backup documents",
         source_summary=_paths_source_summary(paths),

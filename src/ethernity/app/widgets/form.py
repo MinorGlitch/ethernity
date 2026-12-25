@@ -2,32 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import TypeVar
-
-from rich.console import RenderableType
 from textual import events
-from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import HorizontalGroup, VerticalGroup, VerticalScroll
-from textual.visual import Padding, Visual
 from textual.widget import Widget
-from textual.widgets import Button, Label, Select
-from textual.widgets._select import NoSelection, SelectCurrent, SelectOverlay
-from textual.widgets.option_list import Option
+from textual.widgets import Button, Label
 
 from ethernity.app.widgets.actions import button_min_width
-
-SelectValue = TypeVar("SelectValue")
+from ethernity.app.widgets.form_select import FormSelect as FormSelect
 
 
 class FormSection(VerticalGroup):
     """An open group of related fields with one heading and a section divider."""
 
-    def __init__(self, title: str | Label, *children: Widget, id: str | None = None) -> None:
+    def __init__(
+        self, title: str | Label, *children: Widget, id: str | None = None, first: bool = False
+    ) -> None:
         heading = Label(title) if isinstance(title, str) else title
         heading.add_class("form-section-title")
-        super().__init__(heading, *children, id=id)
+        super().__init__(heading, *children, id=id, classes="first-section" if first else None)
 
 
 class _FormControls(HorizontalGroup):
@@ -66,10 +59,11 @@ class FormRow(HorizontalGroup):
 class FormScroll(VerticalScroll, can_focus=False):
     """Let fields handle editing keys, then use arrows to move between controls."""
 
-    def focus_start(self, control: Widget) -> None:
-        """Enter a step with its heading visible, without centering its first control."""
-        control.focus(scroll_visible=False)
-        self.scroll_home(animate=False, immediate=True)
+    def on_resize(self) -> None:
+        # The form viewport settles after the shell and responsive rows resize.
+        focused = self.screen.focused
+        if focused is not None and self in focused.ancestors:
+            self.call_after_refresh(focused.scroll_visible, animate=False, immediate=True)
 
     BINDINGS = [
         Binding("up", "app.move_up", "Previous control", show=False),
@@ -77,62 +71,3 @@ class FormScroll(VerticalScroll, can_focus=False):
         Binding("left", "app.move_left", "Navigation", show=False),
         Binding("right", "app.move_right", "Workspace", show=False),
     ]
-
-
-class FormSelectOverlay(SelectOverlay):
-    """Include choice padding in native option measurement, painting and hit testing."""
-
-    COMPONENT_CLASSES = {"popup-choice"}
-
-    def _get_visual(self, option: Option) -> Visual:
-        # Textual 8 measures the prompt but omits vertical option component padding.
-        # Pad the visual instead, preserving the original prompt for type-to-search.
-        return Padding(
-            super()._get_visual(option), self.get_component_styles("popup-choice").padding
-        )
-
-
-class FormSelect(Select[SelectValue], inherit_bindings=False):
-    """Padded native choices; open explicitly and leave the whole field with Tab."""
-
-    BINDINGS = [
-        Binding("enter,space", "show_overlay", "Choose", show=False),
-        Binding("tab", "leave(1)", "Next control", show=False),
-        Binding("shift+tab", "leave(-1)", "Previous control", show=False),
-    ]
-
-    _presented_value: object = object()
-    _presented_options: tuple[tuple[RenderableType, SelectValue], ...] | None = None
-
-    def sync_value(self, value: SelectValue | NoSelection) -> None:
-        """Apply model changes without overwriting an unprocessed user selection."""
-        if value == self._presented_value:
-            return
-        self._presented_value = value
-        with self.prevent(Select.Changed):
-            self.value = value
-            self.mutate_reactive(Select.value)
-
-    def sync_options(self, options: Iterable[tuple[RenderableType, SelectValue]]) -> None:
-        options = tuple(options)
-        if options == self._presented_options:
-            return
-        self._presented_options = options
-        self._presented_value = object()
-        with self.prevent(Select.Changed):
-            self.set_options(options)
-
-    def compose(self) -> ComposeResult:
-        yield SelectCurrent(self.prompt)
-        yield FormSelectOverlay(type_to_search=self._type_to_search).data_bind(
-            compact=Select.compact
-        )
-
-    def action_leave(self, direction: int) -> None:
-        self.expanded = False
-        # Anchor traversal on the field, not its temporary option-list child.
-        self.screen.set_focus(self, scroll_visible=False)
-        if direction > 0:
-            self.screen.focus_next()
-        else:
-            self.screen.focus_previous()

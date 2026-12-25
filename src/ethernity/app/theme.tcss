@@ -93,10 +93,8 @@ Input:focus,
 Select:focus > SelectCurrent,
 Switch:focus,
 Checkbox:focus {
-    background: $primary 15%;
+    background: $primary 32%;
     background-tint: transparent;
-    outline-left: tall $text-primary;
-    outline-right: tall $text-primary;
 }
 
 Button:focus {
@@ -115,8 +113,8 @@ Button.-primary {
 }
 
 Button.-primary:focus {
-    outline-left: tall $background;
-    outline-right: tall $background;
+    background: $foreground;
+    text-style: bold;
 }
 
 Button.-success {
@@ -277,11 +275,15 @@ RadioButton.-on {
 }
 
 RadioButton > .toggle--button {
-    background: $surface;
+    background: transparent;
     color: $text-disabled;
 }
 
-RadioButton.-on > .toggle--button,
+RadioButton.-on > .toggle--button {
+    background: transparent;
+    color: $text-primary;
+}
+
 Checkbox.-on > .toggle--button {
     background: $surface;
     color: $text-primary;
@@ -294,10 +296,8 @@ Checkbox > .toggle--label {
 }
 
 RadioSet:focus > RadioButton.-selected {
-    background: $primary 30%;
+    background: $primary 32%;
     text-style: bold;
-    outline-left: tall $text-primary;
-    outline-right: tall $text-primary;
 }
 
 RadioSet:focus > RadioButton.-selected > .toggle--label,
@@ -325,13 +325,20 @@ TextArea:focus {
     border: solid $border;
 }
 
-Collapsible {
+/* Focus only changes the title. Keep hidden form controls out of focus restyles. */
+AppCollapsible.-collapsed > Contents {
+    display: none;
+}
+
+AppCollapsible {
+    width: 1fr;
+    height: auto;
     padding: 0;
     border: none;
     background: transparent;
 }
 
-Collapsible > CollapsibleTitle {
+AppCollapsible > CollapsibleTitle {
     height: 1;
     width: 1fr;
     padding: 0;
@@ -341,13 +348,13 @@ Collapsible > CollapsibleTitle {
     text-overflow: ellipsis;
 }
 
-Collapsible > CollapsibleTitle:focus {
+AppCollapsible > CollapsibleTitle:focus {
     background: $primary 15%;
     color: $text-primary;
     text-style: bold;
 }
 
-Collapsible > Contents {
+AppCollapsible > Contents {
     padding: 1 0 0 2;
     background: transparent;
 }

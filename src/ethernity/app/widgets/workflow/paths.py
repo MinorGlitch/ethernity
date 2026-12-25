@@ -1,4 +1,4 @@
-"""Path-selection and destination editors for guided workflows."""
+"""Path-selection and destination editors for document workflows."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from ethernity.app.widgets.workflow.controls import (
     EditorValueChanged,
     InlineNotice,
     child_id,
-    merge_classes,
     post_workspace_action,
     sync_action,
     sync_static,
@@ -21,6 +20,7 @@ from ethernity.app.widgets.workflow.controls import (
 )
 from ethernity.tasks.presentation.models import (
     DestinationBodyPresentation,
+    PathItemPresentation,
     PathSelectionBodyPresentation,
 )
 
@@ -47,13 +47,14 @@ class PathSelectionEditor(ActionEditor[PathSelectionBodyPresentation]):
         id: str | None = None,
         classes: str | None = None,
     ) -> None:
-        self._summary = Static("", classes="guided-summary", markup=False)
+        self._items: tuple[PathItemPresentation, ...] | None = None
+        self._summary = Static("", classes="workflow-summary", markup=False)
         self._paths: SelectionList[str] = SelectionList(
             id=child_id(id, "paths"),
-            classes="guided-path-list workspace-control",
+            classes="workflow-path-list workspace-control",
             compact=True,
         )
-        self._empty = Static("", classes="guided-empty", markup=False)
+        self._empty = Static("", classes="workflow-empty", markup=False)
         super().__init__(
             presentation,
             self._summary,
@@ -73,24 +74,26 @@ class PathSelectionEditor(ActionEditor[PathSelectionBodyPresentation]):
         ):
             raise ValueError("path action keys cannot change after composition")
         self._presentation = presentation
-        sync_static(self._summary, presentation.count_summary)
-        options = tuple(
-            (
-                Content.from_text(
-                    f"{item.label}: {item.display_path}",
-                    markup=False,
-                ),
-                item.key,
-                item.selected,
+        sync_static(self._summary, presentation.count_summary if presentation.items else "")
+        if presentation.items != self._items:
+            self._items = presentation.items
+            options = tuple(
+                (
+                    Content.from_text(
+                        f"{item.label}: {item.display_path}",
+                        markup=False,
+                    ),
+                    item.key,
+                    item.selected,
+                )
+                for item in presentation.items
             )
-            for item in presentation.items
-        )
-        with self._paths.prevent(SelectionList.SelectedChanged):
-            self._paths.clear_options()
-            self._paths.add_options(options)
-        self._paths.display = bool(options)
-        self._empty.display = not options
-        self._empty.update(presentation.empty_label if not options else "")
+            with self._paths.prevent(SelectionList.SelectedChanged):
+                self._paths.clear_options()
+                self._paths.add_options(options)
+            self._paths.display = bool(options)
+            self._empty.display = not options
+            self._empty.update(presentation.empty_label if not options else "")
         for button, action in zip(self._action_buttons, presentation.actions, strict=True):
             sync_action(button, action)
         self._actions.display = any(action.visible for action in presentation.actions)
@@ -147,7 +150,7 @@ class DestinationEditor(VerticalGroup):
             row,
             self._notice,
             id=id,
-            classes=merge_classes("guided-step-body", classes),
+            classes=classes,
         )
         self.sync_presentation(presentation)
 
@@ -170,7 +173,11 @@ class DestinationEditor(VerticalGroup):
                 self._value.value = presentation.display_path
                 self._value.cursor_position = len(presentation.display_path)
         self._value.placeholder = presentation.empty_label
-        self._value.tooltip = presentation.display_path or None
+        self._value.tooltip = (
+            Content.from_text(presentation.display_path, markup=False)
+            if presentation.display_path
+            else None
+        )
         sync_action(self._action, presentation.action)
         self._notice.sync_presentation(presentation.notice)
 

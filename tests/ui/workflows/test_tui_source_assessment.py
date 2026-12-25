@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from ethernity.app.application import EthernityApp
-from ethernity.app.workflow_registry import build_guided_workflow
+from ethernity.app.workflow_registry import build_document_workflow
 from ethernity.app.workflow_state import WorkflowUiState
 from ethernity.encoding.framing import Frame, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
@@ -19,7 +19,7 @@ from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.source_assessment import (
     SourceAssessment,
     assess_source_request,
-    recovery_source_request,
+    recovery_source_selection,
     source_freshness_status,
 )
 from ethernity.workflows.recovery.models import RecoveryUnlockStatus
@@ -60,7 +60,7 @@ def test_source_freshness_status_preserves_scan_policy() -> None:
 
 
 def test_recovery_source_assessment_exposes_identity_and_document_count(monkeypatch) -> None:
-    request = recovery_source_request(
+    request = recovery_source_selection(
         issue_section="source",
         scan_paths=[Path("backup.pdf")],
     )
@@ -86,7 +86,7 @@ def test_recovery_source_assessment_exposes_identity_and_document_count(monkeypa
         lambda _request, **_kwargs: inspection,
     )
 
-    assessment = assess_source_request(request)
+    assessment = assess_source_request(request.snapshot())
 
     assert assessment.backup_identity == "12" * 8
     assert assessment.version_summary == "1 backup document found"
@@ -102,7 +102,7 @@ def test_mixed_source_assessment_preserves_every_document_carrier(monkeypatch) -
         total=1,
         data=b"payload",
     )
-    request = recovery_source_request(
+    request = recovery_source_selection(
         issue_section="source",
         scan_paths=[Path("renamed.pdf")],
         recovery_text=encode_zbase32(encode_frame(frame)),
@@ -127,7 +127,7 @@ def test_mixed_source_assessment_preserves_every_document_carrier(monkeypatch) -
     monkeypatch.setattr("ethernity.tasks.source_assessment.inspect_recovery", inspect_recovery)
     assert request is not None
 
-    assessment = assess_source_request(request)
+    assessment = assess_source_request(request.snapshot())
 
     assert request.source_kind == "recovery_inputs"
     assert assessment.source_label == "Backup documents"
@@ -206,7 +206,7 @@ def test_source_presentation_shows_document_details_errors_and_loading(monkeypat
     ui_state.touch("source")
     validation = state.validate_task()
 
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="restore",
         state=state,
         validation=validation,
@@ -223,7 +223,7 @@ def test_source_presentation_shows_document_details_errors_and_loading(monkeypat
     assert body.assessment.version_summary == "2 backup documents found"
     assert body.notice is not None
     assert body.notice.tone == "error"
-    assert workflow.steps[0].state == "current"
+    assert workflow.active_step == workflow.steps[0].key
     assert workflow.steps[0].severity == "error"
     assessment_message = "The selected pages do not form one recoverable backup."
     presented_messages = (
@@ -233,7 +233,7 @@ def test_source_presentation_shows_document_details_errors_and_loading(monkeypat
     assert presented_messages.count(assessment_message) == 1
 
     ui_state.source_assessment_loading = True
-    loading_workflow = build_guided_workflow(
+    loading_workflow = build_document_workflow(
         task="restore",
         state=state,
         validation=validation,
@@ -340,7 +340,7 @@ def test_destination_remains_editable_while_source_is_loading() -> None:
     ui_state.activate("destination")
     ui_state.source_assessment_loading = True
 
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="restore",
         state=state,
         validation=state.validate_task(),
@@ -352,7 +352,7 @@ def test_destination_remains_editable_while_source_is_loading() -> None:
     assert workflow is not None
     assert workflow.active_step == "destination"
     assert ui_state.active_step == "destination"
-    assert all(step.state != "locked" for step in workflow.steps)
+    assert next(step for step in workflow.steps if step.key == "destination").visible
     assert isinstance(workflow.steps[0].body, SourceBodyPresentation)
     assert workflow.steps[0].body.loading
 
@@ -418,14 +418,24 @@ def test_refresh_reads_each_source_revision_once(tmp_path) -> None:
         async with run_app_test(app, size=(120, 36)) as pilot:
             await pilot.press("2")
             app.restore_state = RestoreTaskState(source_paths=[source], config_path=config)
+            ui_thread = threading.get_ident()
+            walk_threads = []
+            original_walk = os.walk
+
+            def track_walk(*args, **kwargs):
+                walk_threads.append(threading.get_ident())
+                return original_walk(*args, **kwargs)
+
             with (
-                mock.patch("os.walk", wraps=os.walk) as walk,
+                mock.patch("os.walk", side_effect=track_walk) as walk,
                 mock.patch.object(
                     Path, "read_bytes", autospec=True, return_value=b"config"
                 ) as read,
             ):
                 app.refresh_task_view()
+                await pilot.pause()
             assert walk.call_count == 1
+            assert ui_thread not in walk_threads
             assert read.call_count == 1, read.call_args_list
 
     asyncio.run(run())

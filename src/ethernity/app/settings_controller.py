@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from asyncio import Future
 from collections.abc import Awaitable, Sequence
 from pathlib import Path
-from typing import Any, Literal, Protocol, overload
+from typing import Literal, Protocol
 
 from textual.app import AwaitMount, ScreenResultCallbackType
 from textual.screen import Screen
@@ -12,7 +11,6 @@ from ethernity.app.app_types import PathSelectionCallback
 from ethernity.app.input_parsers import parse_setting_value
 from ethernity.app.path_selection import save_picker_parts
 from ethernity.app.screens.confirm_action import ConfirmActionScreen
-from ethernity.app.screens.edit_field import EditFieldScreen
 from ethernity.app.screens.file_picker import FilePickerMode
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.settings import SettingsTaskState
@@ -28,9 +26,6 @@ class SettingsControllerApp(Protocol):
     @property
     def running_task(self) -> TaskKey | None: ...
 
-    @property
-    def screen(self) -> Screen[object]: ...
-
     def notify(
         self,
         message: str,
@@ -45,7 +40,6 @@ class SettingsControllerApp(Protocol):
 
     def _rehydrate_workflow_defaults(self) -> None: ...
 
-    @overload
     def push_screen(
         self,
         screen: Screen[bool],
@@ -54,26 +48,6 @@ class SettingsControllerApp(Protocol):
         *,
         mode: str | None = None,
     ) -> AwaitMount: ...
-
-    @overload
-    def push_screen(
-        self,
-        screen: Screen[str | None] | str,
-        callback: ScreenResultCallbackType[str | None] | None = None,
-        wait_for_dismiss: Literal[False] = False,
-        *,
-        mode: str | None = None,
-    ) -> AwaitMount: ...
-
-    @overload
-    def push_screen(
-        self,
-        screen: Screen[str | None] | str,
-        callback: ScreenResultCallbackType[str | None] | None = None,
-        wait_for_dismiss: Literal[True] = True,
-        *,
-        mode: str | None = None,
-    ) -> Future[str | None]: ...
 
     def _pick_paths(
         self,
@@ -95,27 +69,6 @@ class SettingsController:
 
     def __init__(self, app: SettingsControllerApp) -> None:
         self._app = app
-
-    async def edit_selected(self) -> None:
-        key = self.selected_key()
-        if key is None:
-            self._app.notify("Focus a setting first.", severity="warning")
-            return
-        await self.edit(key)
-
-    def clear_selected(self) -> None:
-        key = self.selected_key()
-        if key is None:
-            self._app.notify("Focus a setting first.", severity="warning")
-            return
-        if self._settings_write_locked():
-            return
-        descriptor = self._app.settings_state.descriptor(key)
-        if descriptor is None:
-            self._app.notify("This setting is read-only.", severity="warning")
-            return
-        self._app.settings_state.clear_setting(key)
-        self.save_after_change()
 
     def reset_group(self, group: str) -> None:
         if self._settings_write_locked():
@@ -147,27 +100,12 @@ class SettingsController:
         if confirmed is True:
             self.reset_all()
 
-    def selected_key(self) -> str | None:
-        focused = self._app.screen.focused
-        current: Any = focused
-        while current is not None:
-            current_id = getattr(current, "id", None)
-            if isinstance(current_id, str) and current_id.startswith("setting-control-"):
-                return current_id.removeprefix("setting-control-")
-            current = getattr(current, "parent", None)
-        return None
-
-    async def edit(self, key: str) -> None:
+    async def edit_path(self, key: str) -> None:
         if self._settings_write_locked():
             return
         descriptor = self._app.settings_state.descriptor(key)
-        if descriptor is None:
+        if descriptor is None or descriptor.kind not in {"path", "save_path"}:
             self._app.notify("This setting is read-only.", severity="warning")
-            return
-        if descriptor.kind == "bool":
-            value = self._app.settings_state.setting_value(key)
-            self._app.settings_state.set_setting_value(key, not bool(value))
-            self.save_after_change()
             return
         if descriptor.kind == "path":
             selected = self._app.settings_state.path_value(key)
@@ -179,8 +117,7 @@ class SettingsController:
                 mode=FilePickerMode.OPEN_DIRECTORY,
                 multiple=False,
             )
-            return
-        if descriptor.kind == "save_path":
+        else:
             root, name = save_picker_parts(self._app.settings_state.path_value(key))
             await self._app._pick_paths(
                 title=descriptor.title,
@@ -192,25 +129,6 @@ class SettingsController:
                 save_name=name,
                 save_placeholder=descriptor.placeholder,
             )
-            return
-
-        text_options = self._app.settings_state.options.get(descriptor.option_key or "", ())
-        prompt = descriptor.prompt
-        if text_options:
-            prompt = f"{prompt}: {', '.join(text_options)}"
-
-        def apply_value(value: str | None, setting_key: str = key) -> None:
-            self.apply_text(setting_key, value)
-
-        await self._app.push_screen(
-            EditFieldScreen(
-                title=descriptor.title,
-                prompt=prompt,
-                value=self._app.settings_state.edit_value(key),
-                placeholder=descriptor.placeholder,
-            ),
-            apply_value,
-        )
 
     def apply_select(self, key: str, value: object) -> None:
         if self._settings_write_locked():
@@ -243,7 +161,7 @@ class SettingsController:
         except ValueError as exc:
             self._app.settings_state.save_status = "Not saved"
             self._app._last_execution_result = None
-            self._app.notify(f"{descriptor.title}: {exc}", severity="error")
+            self._app.notify(f"{descriptor.title}: {exc}", severity="error", markup=False)
             self._app.refresh_task_view()
             return False
         if parsed == self._app.settings_state.setting_value(key):
@@ -265,19 +183,18 @@ class SettingsController:
             self._app.refresh_task_view()
             return False
         try:
-            self._app.settings_state.save_status = "Saving..."
             result = self._app.settings_state.execute()
         except Exception as exc:
             self._app.settings_state.save_status = "Save failed"
             self._app._last_execution_result = None
-            self._app.notify(str(exc), severity="error")
+            self._app.notify(str(exc), severity="error", markup=False)
             self._app.refresh_task_view()
             return False
 
         self._app._last_execution_result = result
         if not result.ok:
             self._app.settings_state.save_status = "Save failed"
-            self._app.notify(result.message, severity="error")
+            self._app.notify(result.message, severity="error", markup=False)
             self._app.refresh_task_view()
             return False
 
@@ -285,7 +202,7 @@ class SettingsController:
         self._app.settings_state.save_status = "Saved"
         self._app.settings_state.save_pending = False
         for note in result.next_steps:
-            self._app.notify(note, severity="warning", timeout=20)
+            self._app.notify(note, severity="warning", timeout=20, markup=False)
         self._app.refresh_task_view()
         return True
 

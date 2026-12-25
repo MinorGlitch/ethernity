@@ -17,13 +17,16 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.reactive import var
 from textual.widget import Widget
-from textual.widgets import Button, Static
+from textual.widgets import Static
 
 from ethernity.app.widgets.action_bar import TaskActionBar
+from ethernity.app.widgets.preview import WorkspacePreview
 from ethernity.app.widgets.review_task import TaskReview
 from ethernity.app.widgets.settings_form import SettingsForm
 from ethernity.app.widgets.static_text import update_static_text
@@ -31,48 +34,70 @@ from ethernity.app.widgets.task_progress import TaskProgress
 from ethernity.app.widgets.task_result import TaskResult
 from ethernity.app.widgets.workbench import WorkbenchSteps, workbench_steps
 from ethernity.app.widgets.workflow.controls import InlineNotice
-from ethernity.app.workflow_registry import workflow_definition
 from ethernity.app.workspaces.shell import TaskWorkspaces
 from ethernity.app.workspaces.workspace_controls import BaseWorkspace
 from ethernity.tasks.models import TaskValidation
 from ethernity.tasks.presentation.models import InlineNoticePresentation, TaskPresentation
 from ethernity.tasks.settings import SettingsTaskState
-from ethernity.tasks.task_types import TaskKey
+
+# The second press of a double Enter on Review can arrive just after the review is drawn.
+_REVIEW_KEY_DELAY = 0.25
 
 
 class TaskCanvas(Widget):
-    """Workbench with step navigation and a focused editor."""
+    """Coordinate the editor, independent preview and explicit review lifecycle."""
+
+    active_step = var("files", init=False)
 
     def __init__(self, *, id: str | None = None) -> None:
-        super().__init__(id=id)
+        super().__init__(id=id, classes="print-workspace")
+        self._locked = False
         self._presentation: TaskPresentation | None = None
-        self._local_steps = {"backup": "files", "kit": "kit"}
+        self._rendered: tuple[object, ...] | None = None
+        self._settings_form: SettingsForm | None = None
+        self._last_editor: dict[str, Widget] = {}
+        self._preview_origin: Widget | None = None
         self._issue: tuple[str, str, str] | None = None
         self.document: TaskReview | TaskProgress | TaskResult | None = None
+        self._opened_review: TaskReview | None = None
 
     @property
-    def active_step(self) -> str:
-        presentation = self._presentation
-        if presentation is None:
-            return "files"
-        if presentation.workflow is not None:
-            return presentation.workflow.active_step
-        return self._local_steps.get(presentation.task_key, "")
+    def editing_task(self) -> bool:
+        return (
+            self._presentation is not None
+            and self._presentation.task_key != "settings"
+            and self.document is None
+        )
+
+    @property
+    def has_preview(self) -> bool:
+        """Whether the task being edited has a result pane beside its form."""
+        return (
+            self.editing_task
+            and self._presentation is not None
+            and WorkspacePreview.supports(self._presentation.task_key)
+        )
+
+    @property
+    def preview_open(self) -> bool:
+        """Whether the preview has replaced the editor on a compact screen."""
+        return not self.query_one("#workbench-body").display
+
+    @property
+    def review_opening(self) -> bool:
+        """Whether the selected review appeared too recently to have been seen."""
+        return isinstance(self.document, TaskReview) and self.document is not self._opened_review
 
     def select_step(self, key: str) -> None:
         if self._presentation is not None:
             keys = {step.key for step in workbench_steps(self._presentation)}
             if key in keys and key != "review":
-                self._local_steps[self._presentation.task_key] = key
+                self.active_step = key
 
-    def adjacent_step(self, offset: int) -> str | None:
-        if self._presentation is None:
-            return None
-        keys = [step.key for step in workbench_steps(self._presentation)]
-        if self.active_step not in keys:
-            return None
-        index = keys.index(self.active_step) + offset
-        return keys[index] if 0 <= index < len(keys) else None
+    def watch_active_step(self, section: str) -> None:
+        strip = self.query_one("#workbench-steps", WorkbenchSteps)
+        if strip.display:
+            strip.highlight_section(section)
 
     def show_issue(self, message: str) -> None:
         self._issue = (
@@ -90,7 +115,7 @@ class TaskCanvas(Widget):
         )
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="task-canvas-shell"):
+        with Horizontal(id="task-canvas-shell"):
             with Horizontal(id="workbench-body"):
                 yield WorkbenchSteps(id="workbench-steps")
                 with Vertical(id="workbench-editor"):
@@ -102,6 +127,81 @@ class TaskCanvas(Widget):
                     yield Vertical(id="canvas-settings-workspace")
                     yield TaskActionBar(id="task-action-bar")
                     yield Vertical(id="workbench-document")
+            yield WorkspacePreview(id="workspace-preview")
+
+    def track_focus(self, control: Widget) -> str | None:
+        """Resolve the editor once for both the section strip and the task draft."""
+        if not self.editing_task or self._presentation is None:
+            return None
+        workspace = next(
+            (node for node in control.ancestors if isinstance(node, BaseWorkspace)), None
+        )
+        if workspace is None or workspace.task_key != self._presentation.task_key:
+            return None
+        section = workspace.step_for_control(control)
+        if section:
+            self.active_step = section
+            self._last_editor[workspace.task_key] = control
+        return section
+
+    def return_to_editor(self, *, origin: Widget | None = None) -> None:
+        if self._presentation is None or self.document is not None:
+            return
+        previous = self._last_editor.get(self._presentation.task_key)
+        for candidate in (origin, previous, self.query_one("#canvas-primary")):
+            if (
+                candidate is not None
+                and candidate.is_attached
+                and candidate.focusable
+                and all(node.display for node in candidate.ancestors_with_self)
+            ):
+                candidate.focus()
+                return
+
+    def keep_focus_visible(self) -> None:
+        focused = self.screen.focused
+        if focused is not None and self in focused.ancestors:
+            if not all(node.display for node in focused.ancestors_with_self):
+                if self.editing_task:
+                    self.return_to_editor()
+            elif self.document is None:
+                focused.scroll_visible(animate=False, immediate=True)
+
+    def toggle_preview(self) -> None:
+        if not self.has_preview:
+            return
+        preview = self.query_one(WorkspacePreview)
+        if self.preview_open or preview.has_focus_within:
+            self.close_preview()
+            self.call_after_refresh(self.return_to_editor, origin=self._preview_origin)
+            self._preview_origin = None
+            return
+        focused = self.screen.focused
+        self._preview_origin = (
+            focused
+            if focused and self in focused.ancestors and focused.id != "toggle-preview"
+            else None
+        )
+        if self.screen.has_class("-ethernity-narrow"):
+            self.query_one("#workbench-body").display = False
+            preview.display = True
+        preview.focus_content()
+
+    def close_preview(self) -> None:
+        if self.preview_open:
+            self.query_one("#workbench-body").display = True
+            self.query_one(WorkspacePreview).styles.display = None
+
+    def sync_viewport(self) -> None:
+        if not self.screen.has_class("-ethernity-narrow"):
+            self.close_preview()
+        if self.editing_task and self._presentation is not None:
+            self._sync_steps()
+
+    def _sync_steps(self) -> None:
+        strip = self.query_one("#workbench-steps", WorkbenchSteps)
+        if strip.display and self._presentation is not None:
+            strip.sync(workbench_steps(self._presentation), self.active_step, locked=self._locked)
 
     def present_document(self, document: TaskReview | TaskProgress | TaskResult) -> None:
         """Select the live view immediately; mount it on this widget's message queue."""
@@ -122,7 +222,9 @@ class TaskCanvas(Widget):
 
     def action_back(self) -> None:
         """Escape also works when focus has moved to the top navigation."""
-        if isinstance(self.document, TaskReview):
+        if self.preview_open:
+            self.toggle_preview()
+        elif isinstance(self.document, TaskReview):
             self.document.action_cancel()
         elif isinstance(self.document, TaskProgress):
             self.document.action_request_cancel()
@@ -146,34 +248,42 @@ class TaskCanvas(Widget):
                 await host.mount(document)
                 if self.document is document and not self.screen.disabled:
                     document.focus_default()
+                if isinstance(document, TaskReview):
+                    self.call_after_refresh(
+                        self.set_timer, _REVIEW_KEY_DELAY, partial(self._finish_opening, document)
+                    )
         finally:
             if completed is not None:
                 completed.set()
 
-    def _sync_document_layout(self) -> None:
-        is_settings = self._presentation is not None and self._presentation.task_key == "settings"
-        editing = self.document is None
-        self.query_one("#workbench-document").display = not editing
-        self.query_one("#canvas-hero").display = editing and not is_settings
-        self.query_one("#canvas-task-workspaces").display = editing and not is_settings
-        self.query_one("#canvas-settings-workspace").display = editing and is_settings
-        self.query_one(TaskActionBar).display = editing and not is_settings
-        if self._presentation is not None and not is_settings:
-            self.query_one(WorkbenchSteps).sync(
-                workbench_steps(self._presentation),
-                "review" if not editing else self.active_step,
-                locked=isinstance(self.document, TaskProgress),
-            )
+    def _finish_opening(self, review: TaskReview) -> None:
+        if self.document is review:
+            self._opened_review = review
 
-    async def prepare_task(self, task: TaskKey) -> None:
+    def _sync_document_layout(self) -> None:
+        """Change only pane visibility. A canvas class change restyles every cached form."""
+        self.close_preview()
+        task = self.editing_task
+        settings = not task and self.document is None
+        self.query_one("#workbench-editor").styles.padding = 0 if settings else None
+        self.query_one("#workbench-document").display = self.document is not None
+        self.query_one("#canvas-hero").display = task
+        self.query_one("#canvas-task-workspaces").display = task
+        self.query_one("#canvas-settings-workspace").display = settings
+        self.query_one(TaskActionBar).display = task
+        self.query_one(WorkspacePreview).styles.display = None if self.has_preview else "none"
+        self.query_one("#workbench-steps").styles.display = None if task else "none"
+        if task:
+            self._sync_steps()
+
+    async def prepare_task(self, presentation: TaskPresentation) -> None:
         """Finish mounting controls before applying state or moving focus."""
-        if task == "settings":
-            if not self.query(SettingsForm):
-                await self.query_one("#canvas-settings-workspace").mount(
-                    SettingsForm(id="settings-form-widget")
-                )
+        if presentation.task_key == "settings":
+            if self._settings_form is None:
+                self._settings_form = SettingsForm(id="settings-form-widget")
+                await self.query_one("#canvas-settings-workspace").mount(self._settings_form)
         else:
-            await self.query_one(TaskWorkspaces).prepare(task)
+            await self.query_one(TaskWorkspaces).prepare(presentation)
 
     def update_task(
         self,
@@ -182,12 +292,32 @@ class TaskCanvas(Widget):
         title: str,
         validation: TaskValidation,
         presentation: TaskPresentation,
-        primary_label: str,
         internals_visible: bool,
         running: bool,
         running_label: str | None,
         preparing: bool = False,
     ) -> None:
+        frame = (
+            presentation,
+            validation,
+            internals_visible,
+            running,
+            running_label,
+            preparing,
+            self.document,
+        )
+        if frame == self._rendered:
+            return
+        self._rendered = frame
+        switched = self._presentation is None or self._presentation.task_key != task_key
+        if switched:
+            self.close_preview()
+            self._preview_origin = None
+        is_settings = task_key == "settings"
+        if presentation.workflow is not None:
+            self.active_step = presentation.workflow.active_step
+        elif switched:
+            self.active_step = "files" if task_key == "backup" else task_key
         self._presentation = presentation
         issue = self._issue
         self.show_issue(
@@ -197,61 +327,33 @@ class TaskCanvas(Widget):
             and any(item.message == issue[2] for item in validation.issues)
             else ""
         )
-        is_settings = task_key == "settings"
-        locked = running or preparing
-        # Padding affects only the editor, so avoid restyling every descendant form.
-        self.query_one("#workbench-editor").styles.padding = 0 if is_settings else None
-        self.query_one("#workbench-steps").set_class(is_settings, "settings-mode")
-        self.query_one("#canvas-hero").display = not is_settings
+        self._locked = running or preparing
         action_bar = self.query_one(TaskActionBar)
-        action_bar.display = not is_settings or running
         action_bar.update_actions(
-            primary_label=(
-                presentation.primary_action.label
-                if preparing or self.adjacent_step(1) in {None, "review"}
-                else "Continue >"
-            ),
-            primary_enabled=not locked,
+            primary_label=presentation.primary_action.label,
+            # Review also explains missing fields. Only locks and invalid drafts prevent it.
+            primary_enabled=not preparing
+            and (presentation.workflow is None or presentation.primary_action.enabled),
             compact=is_settings,
             internals_visible=internals_visible and presentation.diagnostics_available,
+            preview=WorkspacePreview.supports(task_key),
             running=running,
             running_label=running_label,
         )
-        heading = title
-        if task_key == "backup":
-            heading = {
-                "files": "Choose files to back up",
-                "recovery": "Choose how to recover your files",
-                "print": "Set up your printed backup",
-            }[self.active_step]
-        update_static_text(self.query_one("#canvas-title", Static), "" if is_settings else heading)
-        self.query_one("#canvas-task-workspaces", Vertical).display = not is_settings
-        self.query_one("#canvas-settings-workspace", Vertical).display = is_settings
-        for settings_form in self.query(SettingsForm):
-            settings_form.disabled = running
-        self._settings_write_locked = running
-
-        if not is_settings:
-            self.query_one(TaskWorkspaces).update_presentation(presentation)
-            definition = workflow_definition(presentation.task_key)
-            if definition.workspace_id is not None:
-                self.query_one(f"#{definition.workspace_id}", BaseWorkspace).show_step(
-                    self.active_step
-                )
-            steps = workbench_steps(presentation)
-            self.query_one(WorkbenchSteps).sync(steps, self.active_step, locked=locked)
-            self.query_one("#canvas-back", Button).disabled = (
-                locked or self.adjacent_step(-1) is None
-            )
+        update_static_text(self.query_one("#canvas-title", Static), "" if is_settings else title)
+        if switched:
+            self._sync_document_layout()
+        if self._settings_form is not None:
+            self._settings_form.disabled = running
         if is_settings:
             self.query_one(SettingsForm).update_statuses(validation)
-        if self.document is not None:
-            self._sync_document_layout()
         else:
-            self.query_one("#workbench-document").display = False
+            self.query_one(TaskWorkspaces).update_presentation(presentation)
+            if not switched and self.editing_task:
+                self._sync_steps()
 
     def update_settings_values(self, settings: SettingsTaskState) -> None:
         self.query_one(SettingsForm).update_values(
             settings,
-            write_locked=getattr(self, "_settings_write_locked", False),
+            write_locked=self._locked,
         )

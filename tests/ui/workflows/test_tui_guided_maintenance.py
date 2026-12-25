@@ -8,9 +8,9 @@ from textual.widgets import Select, SelectionList
 
 from ethernity.app.application import EthernityApp
 from ethernity.app.screens.file_picker import FilePickerMode, FilePickerScreen
+from ethernity.app.widgets.task_canvas import TaskCanvas
 from ethernity.app.widgets.workbench import WorkbenchSteps
-from ethernity.app.widgets.workflow.steps import WorkflowStepStack
-from ethernity.app.workflow_registry import build_guided_workflow
+from ethernity.app.workflow_registry import build_document_workflow
 from ethernity.app.workflow_state import WorkflowUiState
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.presentation.models import (
@@ -34,7 +34,7 @@ def test_add_files_output_step_accepts_automatic_and_custom_destinations(
         passphrase="secret",
         output_dir=output_dir,
     )
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="add_files",
         state=state,
         validation=state.validate_task(),
@@ -44,12 +44,8 @@ def test_add_files_output_step_accepts_automatic_and_custom_destinations(
     )
 
     assert workflow is not None
-    assert [step.state for step in workflow.steps] == [
-        "current",
-        "complete",
-        "complete",
-        "complete",
-    ]
+    assert workflow.active_step == "source"
+    assert [step.key for step in workflow.steps] == ["source", "files", "unlock", "output"]
     assert state.validate_task().ready
     assert state.to_add_files_request().output_dir == (
         str(output_dir) if output_dir is not None else None
@@ -69,7 +65,7 @@ def test_rebuild_output_uses_typed_native_layout_selects() -> None:
         paper_size="LETTER",
         design="forge",
     )
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="rebuild",
         state=state,
         validation=state.validate_task(),
@@ -107,6 +103,9 @@ def test_add_files_path_selection_can_remove_one_item_without_reopening_picker()
 
             paths = app.query_one("#workflow-add_files-files-body-paths", SelectionList)
             paths.select("file-0")
+            app.refresh_task_view()
+            assert paths.selected == ["file-0"]
+            assert not app.query_one("#workspace-preview").display
             await click_when_ready(pilot, "#workspace-add-files-remove-selected")
             await wait_for_condition(
                 pilot,
@@ -150,7 +149,8 @@ def test_rebuild_output_selects_update_task_state_through_typed_events() -> None
 
             assert app.rebuild_state.paper_size == "LETTER"
             assert app.rebuild_state.design == "forge"
-            assert app.query_one("#rebuild-step-stack", WorkflowStepStack).active_step == "output"
+            assert not app.query_one("#workspace-preview").display
+            assert app.query_one(TaskCanvas).active_step == "output"
             assert app.workflow_ui_states["rebuild"].is_touched("output")
             assert not app.workflow_ui_states["rebuild"].is_touched("source")
 

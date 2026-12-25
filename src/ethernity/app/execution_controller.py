@@ -49,6 +49,7 @@ class ExecutionControllerApp(Protocol):
         *,
         name: str | None = "",
         group: str = "default",
+        description: str = "",
         exit_on_error: bool = True,
         exclusive: bool = False,
         thread: bool = False,
@@ -112,6 +113,8 @@ class ExecutionController:
                 partial(self._execute_in_thread, reviewed_task, execution_token),
                 name=reviewed_task.task,
                 group="task-execution",
+                # Textual logs the description, and its default is the text of the arguments.
+                description=f"Run the {reviewed_task.task} task",
                 exit_on_error=False,
                 exclusive=True,
                 thread=True,

@@ -9,7 +9,9 @@ from ethernity.app.workflow_registry import workflow_definition
 
 class TaskStateMutationActions(EthernityAppContext):
     async def action_back(self) -> None:
-        if self._nav_menu_open:
+        if self._preparing_review_task is not None:
+            self._cancel_review_preparation()
+        elif self._nav_menu_open:
             self._close_nav_menu()
         else:
             self.query_one(TaskCanvas).action_back()

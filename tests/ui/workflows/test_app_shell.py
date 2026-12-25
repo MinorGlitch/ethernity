@@ -24,7 +24,6 @@ from ethernity.app.help_content import HELP_MODES
 from ethernity.app.screens.file_picker import FilePickerScreen
 from ethernity.app.screens.help import HelpScreen
 from ethernity.app.task_catalog import review_label
-from ethernity.app.widgets.workbench import WorkbenchSteps
 from ethernity.app.widgets.workflow.options import OptionsEditor, QuorumEditor
 from ethernity.app.widgets.workflow.source import SourceChooser
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -38,6 +37,8 @@ from tests.support import workflows as workflow_support
 from tests.support.app import run_app_test
 from tests.support.pilot import (
     wait_for_condition as _wait_for_condition,
+    wait_for_review_preparation,
+    wait_for_widget,
 )
 
 pytestmark = pytest.mark.usefixtures("isolated_app_settings")
@@ -58,7 +59,7 @@ def test_textual_app_switches_between_backup_and_restore() -> None:
             assert not list(app.query("#nav-drawer, #nav-strip"))
             assert app.query_one("#nav-create", Button).has_class("active-task")
             assert not app.query_one("#nav-restore", Button).has_class("active-task")
-            assert "Choose files to back up" in workflow_support.static_text(app, "#canvas-title")
+            assert "Create backup" in workflow_support.static_text(app, "#canvas-title")
 
             await pilot.press("2")
 
@@ -75,10 +76,10 @@ def test_textual_app_nav_highlight_does_not_switch_workflow() -> None:
     async def run() -> None:
         app = EthernityApp()
         async with run_app_test(app, size=(160, 48)) as pilot:
-            await pilot.press("ctrl+b", "right")
+            await pilot.press("ctrl+b", "down")
 
             assert app.active_task == "backup"
-            assert "Choose files to back up" in workflow_support.static_text(app, "#canvas-title")
+            assert "Create backup" in workflow_support.static_text(app, "#canvas-title")
 
             await pilot.press("enter")
 
@@ -153,12 +154,13 @@ def test_textual_app_blocked_workflows_show_inline_summary_and_fix_action() -> N
                 await pilot.press(key)
 
                 assert app.active_task == active_task
-                assert workflow_support.button_label(app, "#canvas-primary") == "Continue >"
+                assert workflow_support.button_label(app, "#canvas-primary") == _review_label
                 assert not list(app.screen.query("#canvas-footer-hints"))
                 assert blocker in workflow_support.preview_text(app)
                 assert not list(app.screen.query("#preview-issues"))
 
                 await pilot.press("ctrl+r")
+                await wait_for_review_preparation(pilot)
 
                 assert not list(app.screen.query("#review-document"))
                 assert app.screen.focused is app.query_one(focus_selector)
@@ -307,8 +309,9 @@ def test_textual_app_keeps_pristine_backup_neutral_then_shows_selected_file_summ
             assert "About" in workflow_support.static_text(app, "#backup-output-summary")
             assert not app.query_one("#backup-destination-status").display
             assert workflow_support.static_text(app, "#backup-output-value") == ("backup-<id>")
-            assert workflow_support.button_label(app, "#canvas-primary") == "Continue >"
+            assert workflow_support.button_label(app, "#canvas-primary") == "Review backup"
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
             review_text = workflow_support.read_review_text(app)
             assert "Create backup documents in backup-<id>" in review_text
             assert "backup-<id>" in review_text
@@ -324,7 +327,7 @@ def test_textual_app_keeps_pristine_backup_neutral_then_shows_selected_file_summ
                 "#backup-files-value",
             )
             assert not app.query_one("#backup-destination-status").display
-            assert workflow_support.button_label(app, "#canvas-primary") == "Continue >"
+            assert workflow_support.button_label(app, "#canvas-primary") == "Review backup"
             assert not list(app.screen.query("#canvas-footer-hints"))
 
     asyncio.run(run())
@@ -342,18 +345,21 @@ def test_textual_app_restore_loaded_without_destination_stays_blocked_inline() -
             await pilot.press("2")
 
             assert app.query_one("#workflow-restore-source-body", SourceChooser).display
-            assert "Passphrase set" in workflow_support.workspace_text(app)
+            field = app.query_one("#workflow-restore-unlock-body-passphrase", Input)
+            assert field.display and field.password
+            assert "Passphrase set" in field.placeholder
+            assert "Passphrase set" not in workflow_support.workspace_text(app)
             assert app.query_one("#workflow-restore-destination-body-action", Button).label == (
                 "Choose restore folder..."
             )
-            assert not app.query_one(WorkbenchSteps).query(".workbench-step-summary.completed")
-            assert workflow_support.button_label(app, "#canvas-primary") == "Continue >"
+            assert workflow_support.button_label(app, "#canvas-primary") == "Review restore"
             assert "Choose where recovered files will be written." in workflow_support.preview_text(
                 app
             )
             assert not list(app.screen.query("#preview"))
 
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             assert not list(app.screen.query("#review-document"))
             assert (
@@ -540,7 +546,7 @@ def test_textual_app_diagnostics_are_on_demand_and_redacted(tmp_path) -> None:
             assert workflow_support.button_label(app, "#canvas-internals") == "Diagnostics"
 
             await pilot.click("#canvas-internals")
-            await pilot.pause()
+            await wait_for_widget(pilot, "#diagnostics-title")
 
             assert workflow_support.static_text(app, "#diagnostics-title") == "Backup diagnostics"
             tabs = app.screen.query_one("#diagnostics-tabs", TabbedContent)
@@ -646,20 +652,20 @@ def test_textual_app_supports_hjkl_and_arrow_navigation() -> None:
         app = EthernityApp()
         async with run_app_test(app, size=(160, 32)) as pilot:
             await pilot.pause()
-            await pilot.press("h", "l")
+            await pilot.press("h", "j")
             assert app.active_task == "backup"
-            assert app.screen.focused is app.query_one("#nav-restore", Button)
+            assert app.screen.focused is app.query_one("#side-restore", Button)
             await pilot.press("enter")
             assert app.active_task == "restore"
             assert app.screen.focused is app.query_one("#workflow-restore-source-body-load", Button)
-            await pilot.press("h", "right", "down")
-            assert app._nav_menu_open
-            await pilot.press("j", "k", "enter")
+            await pilot.press("h", "down")
+            assert app.screen.focused is app.query_one("#side-add_files")
+            await pilot.press("enter")
             assert app.active_task == "add_files"
-            await pilot.press("h", "left", "enter")
+            await pilot.press("h", "up", "enter")
             assert app.active_task == "restore"
             assert app.screen.focused is app.query_one("#workflow-restore-source-body-load", Button)
-            await pilot.press("h", "left", "enter")
+            await pilot.press("h", "up", "enter")
             assert app.active_task == "backup"
             assert app.screen.focused is app.query_one("#workspace-backup-files", Button)
 

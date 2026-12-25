@@ -11,7 +11,8 @@ class StyledApp(App[None]):
     """Apply the same control skins to mounted widgets and native scrollbars."""
 
     CSS_PATH = [
-        Path(__file__).with_name(name) for name in ("theme.tcss", "workbench.tcss", "dialogs.tcss")
+        Path(__file__).with_name(name)
+        for name in ("theme.tcss", "workbench.tcss", "dialogs.tcss", "workspace.tcss")
     ]
 
     def _start_widget(self, parent: Widget, widget: Widget) -> None:

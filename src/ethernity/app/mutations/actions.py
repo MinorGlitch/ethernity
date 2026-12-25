@@ -11,6 +11,7 @@ from ethernity.app.input_parsers import (
 )
 from ethernity.app.mutations.paths import TaskPathMutationActions
 from ethernity.app.path_selection import split_file_dir_paths
+from ethernity.app.widgets.workflow.unlock import UnlockEditor
 from ethernity.app.workflow_registry import workflow_definition
 from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.page_sizes import resolve_paper_size
@@ -90,6 +91,12 @@ class TaskMutationActions(TaskPathMutationActions):
             self.replace_recovery_docs_state.recovery_payload_files = []
         self.refresh_task_view()
 
+    def _restore_unlock_method(self) -> None:
+        """Show the saved unlock method again when no files were chosen for another one."""
+        selector = workflow_definition(self.active_task).unlock_selector
+        if selector is not None:
+            self.query_one(selector, UnlockEditor).restore_method()
+
     def _apply_unlock_recovery_documents_picked(
         self,
         paths: tuple[Path, ...] | None,
@@ -97,6 +104,8 @@ class TaskMutationActions(TaskPathMutationActions):
         state = self._unlock_state()
         if state is None:
             return
+        if not paths:
+            self._restore_unlock_method()
         if paths is None:
             self.refresh_task_view()
             return
@@ -110,6 +119,8 @@ class TaskMutationActions(TaskPathMutationActions):
         state = self._unlock_state()
         if state is None:
             return
+        if not paths:
+            self._restore_unlock_method()
         if paths is None:
             self.refresh_task_view()
             return
@@ -222,6 +233,8 @@ class TaskMutationActions(TaskPathMutationActions):
 
     def _apply_replace_signing_key_recovery(self, value: str | None) -> None:
         if value is None:
+            self._restore_dropdown("#workspace-replace-signing-key-select")
+        if value is None:
             return
         counts = parse_threshold_count(value.strip().lower())
         if counts is None:
@@ -237,6 +250,8 @@ class TaskMutationActions(TaskPathMutationActions):
         self.refresh_task_view()
 
     def _apply_replace_passphrase_replacement_count(self, value: str | None) -> None:
+        if value is None or not value.strip():
+            self._restore_dropdown("#workspace-replace-passphrase-select")
         if value is None:
             return
         normalized = value.strip()
@@ -257,6 +272,8 @@ class TaskMutationActions(TaskPathMutationActions):
         self.refresh_task_view()
 
     def _apply_replace_signing_key_replacement_count(self, value: str | None) -> None:
+        if value is None or not value.strip():
+            self._restore_dropdown("#workspace-replace-signing-key-select")
         if value is None:
             return
         normalized = value.strip()

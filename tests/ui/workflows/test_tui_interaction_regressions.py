@@ -282,7 +282,7 @@ def test_settings_advanced_tab_exposes_direct_traversable_controls() -> None:
         app = EthernityApp()
         async with run_app_test(app, size=(100, 30)) as pilot:
             await pilot.press("7")
-            app.query_one(SettingsForm).show_group("Advanced")
+            await app.query_one(SettingsForm).show_group("Advanced")
             await pilot.pause()
 
             assert not list(app.query("#settings-advanced-panel"))

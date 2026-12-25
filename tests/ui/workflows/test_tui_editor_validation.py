@@ -15,7 +15,7 @@ from ethernity.tasks.page_layout import BACKUP_RENDER_DOC_TYPES
 from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.task_types import TaskKey
 from tests.support.app import run_app_test
-from tests.support.pilot import wait_for_condition
+from tests.support.pilot import wait_for_condition, wait_for_review_preparation
 
 
 @pytest.mark.parametrize("value", ["", "2/0", "0/2", "3/2", "2/256", "two/three"])
@@ -162,6 +162,7 @@ def test_review_shortcut_commits_focused_inline_destination_and_phrase() -> None
             destination.focus()
             destination.value = "new-destination"
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
             assert app.screen.query_one("#review-document")
             assert app.restore_state.output_path == Path("new-destination")
             await pilot.click("#review-close")
@@ -173,6 +174,7 @@ def test_review_shortcut_commits_focused_inline_destination_and_phrase() -> None
             phrase.focus()
             phrase.value = "new phrase"
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
             assert app.screen.query_one("#review-document")
             assert app.restore_state.passphrase == "new phrase"
             assert phrase.value == ""

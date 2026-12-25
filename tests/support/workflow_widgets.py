@@ -16,7 +16,6 @@ from ethernity.app.widgets.workflow.unlock import UnlockEditor
 from ethernity.tasks.presentation.models import (
     SourceBodyPresentation,
     StepPresentation,
-    SummaryPresentation,
     WorkflowPresentation,
     WorkspaceAction,
 )
@@ -98,11 +97,5 @@ def sample_restore_workflow(
         title="Restore files",
         active_step=active_step,
         steps=steps,
-        primary_action=WorkspaceAction("continue", "Continue"),
-        review_summary=SummaryPresentation(
-            title="Review restore",
-            items=(),
-            blockers=(),
-            warnings=(),
-        ),
+        primary_action=WorkspaceAction("primary", "Review restore"),
     )

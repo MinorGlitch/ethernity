@@ -186,3 +186,14 @@ def test_presentation_snapshot_cannot_authorize_a_stale_completion(tmp_path):
         source.write_text("changed")
         assert not state.store_source_assessment(request, assessment)
     assert state.current_source_assessment() is None
+
+
+def test_inventory_key_tracks_replaced_recovery_sheets_but_ignores_output(tmp_path):
+    sheet = tmp_path / "sheet.pdf"
+    sheet.write_bytes(b"first")
+    state = RestoreTaskState(source_paths=[tmp_path / "backup.pdf"], recovery_documents=[sheet])
+    key = state.inspection_key()
+    state.output_path = tmp_path / "restored"
+    assert state.inspection_key() == key
+    sheet.write_bytes(b"replacement")
+    assert state.inspection_key() != key

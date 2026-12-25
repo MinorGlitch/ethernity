@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Literal, cast
 
 from ethernity.app.application import EthernityApp
-from ethernity.app.workflow_presenter import is_guided_task
 from ethernity.app.workflow_registry import workflow_definition
 from ethernity.page_sizes import paper_size_names
 from ethernity.tasks.backup import BackupTaskState
@@ -465,10 +464,7 @@ class ProductionVisualApp(EthernityApp):
             ui_state = self.workflow_ui_states[case.task]
             ui_state.activate(case.active_step)
         await self._show_task(case.task)
-        if is_guided_task(case.task):
-            self.call_after_refresh(self._focus_guided_active_step)
-        else:
-            self.call_after_refresh(self._focus_active_task, case.task)
+        self.call_after_refresh(self._focus_active_task, case.task)
 
 
 class SettingsVisualApp(EthernityApp):

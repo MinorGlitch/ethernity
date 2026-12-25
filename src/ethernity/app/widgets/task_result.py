@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Literal
@@ -203,7 +204,8 @@ class TaskResult(Widget):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         if event.button.id == "result-open-documents":
-            self._open_documents()
+            # The app owns these workers, so a failure is still reported after Done.
+            self.app.run_worker(self._open_documents(), name="open-documents", group="viewer")
             return
         context_actions: dict[str, ResultContextAction] = {
             "result-test-recovery": "test_recovery",
@@ -219,7 +221,7 @@ class TaskResult(Widget):
             self._copy_paths()
             return
         if event.button.id == "result-open-folder":
-            self._open_folder()
+            self.app.run_worker(self._open_folder(), name="open-folder", group="viewer")
             return
         if event.button.id == "result-return":
             self.post_message(self.CloseRequested(self, return_to_form=True))
@@ -495,11 +497,13 @@ class TaskResult(Widget):
                 and (self._result is None or not self._result.recovery_check_paths)
             )
 
-    def _open_documents(self) -> None:
+    async def _open_documents(self) -> None:
         try:
-            open_documents(self._document_paths())
+            await asyncio.to_thread(open_documents, self._document_paths())
         except OSError as exc:
-            self.app.notify(f"Ethernity could not open the documents: {exc}", severity="error")
+            self.app.notify(
+                f"Ethernity could not open the documents: {exc}", severity="error", markup=False
+            )
             return
         self.app.notify("Opening generated documents.")
 
@@ -573,14 +577,16 @@ class TaskResult(Widget):
         message = "Output paths copied." if self._reported_output_paths() else "Destination copied."
         self.app.notify(message)
 
-    def _open_folder(self) -> None:
+    async def _open_folder(self) -> None:
         folder = self._open_folder_path()
         if folder is None:
             return
         try:
-            open_folder(folder)
+            await asyncio.to_thread(open_folder, folder)
         except OSError as exc:
-            self.app.notify(f"Ethernity could not open the folder: {exc}", severity="error")
+            self.app.notify(
+                f"Ethernity could not open the folder: {exc}", severity="error", markup=False
+            )
             return
         self.app.notify("Opening output folder.")
 

@@ -11,10 +11,11 @@ from ethernity.app.app_context import EthernityAppContext
 from ethernity.app.app_types import UnlockTaskState
 from ethernity.app.editing.definitions import OutputEditorDefinition
 from ethernity.app.help_content import build_help_content
-from ethernity.app.navigation import DIRECT_NAV_TASKS
+from ethernity.app.navigation import TASK_BUTTONS
 from ethernity.app.recovery_check_requests import generated_recovery_request
 from ethernity.app.screens.help import HelpScreen
 from ethernity.app.widgets.passphrase_input import PassphraseInput
+from ethernity.app.widgets.preview import WorkspacePreview
 from ethernity.app.widgets.task_canvas import TaskCanvas
 from ethernity.app.widgets.task_result import TaskResult
 from ethernity.app.widgets.workbench import WorkbenchSteps
@@ -24,7 +25,7 @@ from ethernity.app.widgets.workflow.controls import (
 )
 from ethernity.app.widgets.workflow.options import OptionsEditor, QuorumEditor
 from ethernity.app.widgets.workflow.paths import DestinationEditor, PathSelectionEditor
-from ethernity.app.widgets.workflow.steps import WorkflowStep
+from ethernity.app.widgets.workflow.steps import WorkflowSection
 from ethernity.app.widgets.workflow.unlock import UnlockEditor
 from ethernity.app.workflow_presenter import step_for_section
 from ethernity.app.workflow_registry import WORKFLOWS, workflow_definition
@@ -34,6 +35,27 @@ from ethernity.tasks.task_types import TaskKey
 
 class AppEventHandlers(EthernityAppContext):
     """Textual lifecycle and event routing for the app shell."""
+
+    _mouse_press_dropped: bool = False
+
+    async def on_event(self, event: events.Event) -> None:
+        """Drop keys and mouse presses made before the requested review could be seen."""
+        # A forwarded press can bubble back here late, so judge each press only as it arrives.
+        if isinstance(event, (events.MouseDown, events.MouseUp)) and not event.is_forwarded:
+            if isinstance(event, events.MouseDown):
+                self._mouse_press_dropped = self._review_pending()
+            # Without its press, the release could count as a click on the last control pressed.
+            if self._mouse_press_dropped:
+                return
+        if isinstance(event, events.Key) and self._review_pending():
+            # Escape cancels, and quitting stays possible. Asking for the review again while
+            # it is being prepared only says so.
+            allowed = {"escape", "ctrl+q"}
+            if self._preparing_review_task is not None:
+                allowed.add("ctrl+r")
+            if event.key not in allowed:
+                return
+        await super().on_event(event)
 
     def on_mount(self) -> None:
         if self.is_web:
@@ -46,6 +68,47 @@ class AppEventHandlers(EthernityAppContext):
         event.stop()
         if self._nav_menu_open:
             self._close_nav_menu()
+        self.call_after_refresh(self._restore_visible_focus)
+
+    def _restore_visible_focus(self) -> None:
+        if self.screen is not self.screen_stack[0]:
+            return
+        canvas = self.query_one(TaskCanvas)
+        canvas.sync_viewport()
+        if not self._redirect_hidden_navigation():
+            canvas.keep_focus_visible()
+
+    def _redirect_hidden_navigation(self) -> bool:
+        focused = self.screen.focused
+        if focused is not None and any(
+            node.id in {"task-sidebar", "workbench-navigation"} and not node.display
+            for node in focused.ancestors
+        ):
+            self.action_open_navigation()
+            return True
+        return False
+
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        if self.screen is not self.screen_stack[0] or self._redirect_hidden_navigation():
+            return
+        self._close_nav_menu_on_focus_change()
+        section = self.query_one(TaskCanvas).track_focus(event.widget)
+        ui_state = self.workflow_ui_states.get(self.active_task)
+        if section is not None and ui_state is not None:
+            ui_state.activate(section)
+
+    def _close_nav_menu_on_focus_change(self) -> None:
+        """Dismiss the menu for controls that handle their own clicks and for keyboard jumps."""
+        # Focus events can arrive late, so check where focus is now. The Manage button
+        # toggles the menu itself when its press arrives.
+        focused = self.screen.focused
+        if (
+            self._nav_menu_open
+            and focused is not None
+            and focused.id != "nav-manage"
+            and self.query_one("#nav-menu") not in focused.ancestors
+        ):
+            self._close_nav_menu(restore_focus=False)
 
     def on_click(self, event: events.Click) -> None:
         if not self._nav_menu_open or self.screen is not self.screen_stack[0]:
@@ -60,6 +123,11 @@ class AppEventHandlers(EthernityAppContext):
     async def action_help(self) -> None:
         self._close_nav_menu(restore_focus=False)
         await self.push_screen(HelpScreen(build_help_content(task=self.active_task)))
+
+    def action_command_palette(self) -> None:
+        if self._nav_menu_open and self.screen is self.screen_stack[0]:
+            self._close_nav_menu()
+        super().action_command_palette()
 
     def on_task_result_closed(self, event: TaskResult.Closed) -> None:
         event.stop()
@@ -89,19 +157,26 @@ class AppEventHandlers(EthernityAppContext):
         button_id = event.button.id
         if self._nav_menu_open and button_id != "nav-manage":
             self._close_nav_menu(restore_focus=False)
-        if button_id in DIRECT_NAV_TASKS:
+        if button_id in TASK_BUTTONS:
             event.stop()
-            await self._show_task(DIRECT_NAV_TASKS[button_id])
+            await self._show_task(TASK_BUTTONS[button_id])
             self.call_after_refresh(self._focus_active_task, self.active_task)
         elif button_id == "nav-manage":
             event.stop()
             self._toggle_navigation_menu()
-        elif button_id == "canvas-back":
+        elif button_id in {"toggle-preview", "close-preview"}:
             event.stop()
-            key = self.query_one(TaskCanvas).adjacent_step(-1)
-            if key is not None:
-                await self._select_workbench_step(key)
-        elif button_id == "canvas-primary":
+            self.query_one(TaskCanvas).toggle_preview()
+        elif button_id == "inspect-files" and self.active_task == "restore":
+            event.stop()
+            self._commit_form_inputs()
+            self.query_one(WorkspacePreview).inspect_files(self.restore_state)
+        else:
+            await self._handle_form_button(event)
+
+    async def _handle_form_button(self, event: Button.Pressed) -> None:
+        button_id = event.button.id
+        if button_id == "canvas-primary":
             event.stop()
             await self.action_primary()
         elif button_id == "canvas-internals":
@@ -109,7 +184,7 @@ class AppEventHandlers(EthernityAppContext):
             await self.action_diagnostics()
         elif button_id is not None and button_id.startswith("setting-control-"):
             event.stop()
-            await self.settings_controller.edit(button_id.removeprefix("setting-control-"))
+            await self.settings_controller.edit_path(button_id.removeprefix("setting-control-"))
         elif button_id is not None and button_id.startswith("workspace-"):
             event.stop()
             await self._handle_workspace_button(button_id)
@@ -218,11 +293,14 @@ class AppEventHandlers(EthernityAppContext):
 
     def _commit_form_inputs(self) -> None:
         """Drain field drafts before a keyboard shortcut captures a review."""
-        for field in self.screen.query(PassphraseInput):
-            if _owning_task(field) == self.active_task:
-                self.on_passphrase_input_committed(PassphraseInput.Committed(field))
-        for editor in self.screen.query(DestinationEditor).results(DestinationEditor):
-            if editor.region.width > 0 and _owning_task(editor) == self.active_task:
+        workspace_id = workflow_definition(self.active_task).workspace_id
+        if workspace_id is None:
+            return
+        workspace = self.screen.query_one(f"#{workspace_id}")
+        for field in workspace.query(PassphraseInput):
+            self.on_passphrase_input_committed(PassphraseInput.Committed(field))
+        for editor in workspace.query(DestinationEditor).results(DestinationEditor):
+            if editor.region.width > 0:
                 change = editor.take_pending_change()
                 if change is not None:
                     self.on_destination_editor_value_changed(change)
@@ -377,7 +455,11 @@ def _owning_task(editor: Widget) -> TaskKey | None:
 
 def _owning_workflow_section(editor: Widget) -> str | None:
     return next(
-        (ancestor.step_key for ancestor in editor.ancestors if isinstance(ancestor, WorkflowStep)),
+        (
+            ancestor.step_key
+            for ancestor in editor.ancestors
+            if isinstance(ancestor, WorkflowSection)
+        ),
         None,
     )
 

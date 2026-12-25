@@ -65,12 +65,6 @@ class BackupFacts:
         return self.recovery.summary
 
     @property
-    def storage_note(self) -> str:
-        if self.recovery is None:
-            return "Keep the recovery phrase separate from backup pages."
-        return "Store recovery sheets separately from backup pages."
-
-    @property
     def recovery_options(self) -> tuple[RecoveryOption, ...]:
         recommended = RECOMMENDED_RECOVERY
         labels = (

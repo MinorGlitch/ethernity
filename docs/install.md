@@ -10,7 +10,10 @@ uses your usual settings, and reads and writes your local files. Fonts and scrip
 an internet connection is not needed. No additional installation is required.
 
 When launched with `ethernity --web`, keep the terminal open; Ctrl+C stops the server and its
-sessions. Finish or cancel running operations before stopping this terminal command.
+sessions. It cancels a running operation, or waits if files are already being saved. On Windows
+it always waits for the operation to finish. Pressing Ctrl+C again stops within a few seconds
+without waiting for the save, and can leave temporary files behind. Closing a browser tab lets its
+operation finish before that session ends.
 
 Desktop launches add an Ethernity icon to the macOS menu bar or Windows notification area.
 Its menu shows task progress and the most recent result. Use **Open Ethernity** to reopen the

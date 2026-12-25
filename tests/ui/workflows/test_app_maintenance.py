@@ -332,7 +332,7 @@ def test_textual_app_replace_recovery_passphrase_replacement_count_is_real() -> 
                 OptionsEditor,
             )
             assert "Sheets to replace: 2 sheets" in str(
-                replacement.query_one(".guided-detail", Static).content
+                replacement.query_one(".workflow-detail", Static).content
             )
 
     asyncio.run(run())

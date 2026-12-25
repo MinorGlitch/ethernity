@@ -197,6 +197,7 @@ def list_design_definitions(root: Path = DESIGNS_RESOURCE_ROOT) -> dict[str, Des
     return definitions
 
 
+@lru_cache(maxsize=32)
 def load_design_definition_by_name(name: str) -> DesignDefinition:
     """Load a packaged direct-render design definition by design name."""
 

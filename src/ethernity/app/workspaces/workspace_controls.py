@@ -14,20 +14,21 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option
 
-from ethernity.app.widgets.form import FormRow, FormSection, FormSelect
+from ethernity.app.widgets.form import FormRow, FormSelect
 from ethernity.app.widgets.static_text import update_static_text
 from ethernity.app.widgets.workflow.controls import (
     InlineNotice,
     KeyedRadioSet,
     WorkspaceActionGroup,
 )
-from ethernity.app.widgets.workflow.steps import WorkflowStep
+from ethernity.app.widgets.workflow.steps import WorkflowSection
 from ethernity.crypto.passphrases import MNEMONIC_WORD_COUNTS
 from ethernity.page_sizes import (
     is_registered_paper_size,
     paper_size_display_name,
     paper_size_names,
 )
+from ethernity.render.designs import load_design_definition_by_name, supported_paper_size_names
 from ethernity.tasks.presentation.models import (
     ChoicePresentation,
     InlineNoticePresentation,
@@ -42,7 +43,6 @@ QR_DENSITY_HELP = (
     "Leave blank to use the default."
 )
 
-DESIGN_OPTIONS = ("archive", "forge", "ledger", "maritime", "sentinel")
 PAPER_OPTIONS = paper_size_names()
 BACKUP_PASSPHRASE_WORD_OPTIONS = (
     ("From settings", "default"),
@@ -81,6 +81,17 @@ class BaseWorkspace(Widget):
     def update_presentation(self, presentation: TaskPresentation) -> None:
         return
 
+    def sync_page_layout(
+        self, layout: WorkspaceGroup, paper_id: str, design_id: str, doc_types: frozenset[str]
+    ) -> None:
+        design = value(layout, "design")
+        definition = load_design_definition_by_name(design)
+        names = supported_paper_size_names(design, doc_types=definition.documents & doc_types)
+        paper = self.query_one(paper_id, FormSelect)
+        paper.sync_options([(paper_size_display_name(name), name) for name in names])
+        set_select(paper, value(layout, "paper"))
+        set_select(self.query_one(design_id, Select), design)
+
     def sync_values(self, source: WorkspaceGroup, bindings: dict[str, str]) -> None:
         for key, selector in bindings.items():
             update_static_text(self.query_one(selector, Static), value(source, key))
@@ -89,30 +100,17 @@ class BaseWorkspace(Widget):
         for key, selector in bindings.items():
             set_select(self.query_one(selector, Select), control_value(source, key))
 
-    def show_step(self, key: str) -> None:
-        """Select form sections without changing task values or validation."""
-        visible = self.step_sections.get(key, ())
-        for section_id in {item for items in self.step_sections.values() for item in items}:
-            self.query_one(f"#{section_id}").display = section_id in visible
-        first = True
-        for section_widget in self.query(FormSection):
-            if section_widget.display and all(
-                parent.display for parent in section_widget.ancestors
-            ):
-                section_widget.set_class(first, "first-section")
-                first = False
-
     def step_for_target(self, selector: str) -> str | None:
-        target = self.query_one(selector)
-        for key, section_ids in self.step_sections.items():
-            for section_id in section_ids:
-                section_widget = self.query_one(f"#{section_id}")
-                if target is section_widget or section_widget in target.ancestors:
+        return self.step_for_control(self.query_one(selector))
+
+    def step_for_control(self, target: Widget) -> str | None:
+        for node in target.ancestors_with_self:
+            if isinstance(node, WorkflowSection):
+                return node.step_key
+            for key, section_ids in self.step_sections.items():
+                if node.id in section_ids:
                     return key
-        return next(
-            (parent.step_key for parent in target.ancestors if isinstance(parent, WorkflowStep)),
-            None,
-        )
+        return None
 
 
 class WorkspacePathList(OptionList):
@@ -275,14 +273,6 @@ def update_path_selection_list(path_list: WorkspacePathList, group: WorkspaceGro
         [Option(f"{item.label}: {item.value}", id=item.key) for item in group.values]
     )
     path_list._workspace_items = items
-
-
-def update_choice_list(
-    widget: Widget,
-    prefix: str,
-    choices: tuple[ChoicePresentation, ...],
-) -> None:
-    widget.query_one(f"#{prefix}-method", KeyedRadioSet).sync_choices(choices)
 
 
 def selected_choice(choices: tuple[ChoicePresentation, ...]) -> str:

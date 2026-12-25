@@ -77,6 +77,31 @@ def prepare_recover_plan(
         return plan
 
 
+@dataclass(frozen=True, slots=True)
+class RestoreInventory:
+    """Only the selected version and file metadata can leave the preview session."""
+
+    files: tuple[tuple[str, int], ...]
+    update: int | None
+    authenticated: bool
+    matched_head: bool
+
+
+def inspect_restore_inventory(request: RecoveryRequest) -> RestoreInventory:
+    """Run strict selection and decryption without entering the output writer."""
+    session = RecoverySession()
+    plan = prepare_recover_plan(request, session=session)
+    with recovery_kdf_budget():
+        selection = decrypt_manifest_extract_selection(plan, session=session)
+    authenticated = plan.auth_status == "verified" and plan.auth_payload is not None
+    return RestoreInventory(
+        files=tuple((item.path, len(data)) for item, data in selection.extracted),
+        update=selection.selected_extension_index,
+        authenticated=authenticated,
+        matched_head=authenticated and plan.expected_head_doc_hash is not None,
+    )
+
+
 def execute_recover_plan(
     plan: RecoveryPlan,
     *,
@@ -190,6 +215,8 @@ def execute_recover_plan(
 
 __all__ = [
     "RecoverExecutionResult",
+    "RestoreInventory",
     "execute_recover_plan",
+    "inspect_restore_inventory",
     "prepare_recover_plan",
 ]

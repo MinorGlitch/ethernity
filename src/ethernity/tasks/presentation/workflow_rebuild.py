@@ -25,7 +25,7 @@ def rebuild_auxiliary_groups(
     state: RebuildTaskState,
     advanced_section: TaskSection,
 ) -> tuple[WorkspaceGroup, ...]:
-    """Build the rebuild controls that live outside the typed guided workflow."""
+    """Build the rebuild controls for optional settings."""
 
     source_loaded = state.backup_folder is not None or bool(state.source_paths)
     return (

@@ -7,7 +7,6 @@
 
 #workbench-frame {
     width: 1fr;
-    max-width: 140;
     height: 1fr;
 }
 
@@ -99,7 +98,7 @@
     max-width: 100%;
 }
 
-.guided-loading-label {
+.workflow-loading-label {
     width: 1fr;
     height: 1;
     color: $text-muted;
@@ -184,8 +183,8 @@ WorkbenchSteps Button:focus {
 .workspace-field-note,
 .workspace-button-row,
 .workspace-choice-set,
-.guided-choice-set,
-.guided-quorum-notice {
+.workflow-choice-set,
+.workflow-quorum-notice {
     margin-bottom: 1;
 }
 
@@ -201,11 +200,6 @@ InlineNotice.notice-success {
     background: $success 10%;
     padding: 0 1;
     text-style: bold;
-}
-
-#canvas-action-row #canvas-back {
-    min-width: 8;
-    background: $background;
 }
 
 .canvas-action-spacer {
@@ -280,8 +274,7 @@ WorkbenchSteps Button.step-warning {
 }
 
 .workspace-choice-empty,
-.guided-choice-empty,
-#workbench-steps.settings-mode {
+.workflow-choice-empty {
     display: none;
 }
 
@@ -315,23 +308,6 @@ WorkbenchSteps Button.step-error,
     color: $text-error;
 }
 
-.workbench-step {
-    width: 1fr;
-    height: auto;
-}
-
-.workbench-step-summary {
-    display: none;
-    color: $text-muted;
-    padding: 0 1;
-    max-height: 3;
-    margin-bottom: 1;
-    text-overflow: ellipsis;
-}
-
-.workbench-step-summary.completed {
-    display: block;
-}
 
 /* Open sections and a single field layout for every workflow. */
 FormSection {
@@ -397,6 +373,10 @@ FormRow {
     margin-left: 1;
 }
 
+.form-controls Button:first-child {
+    margin-left: 0;
+}
+
 .form-path-value {
     width: 1fr;
 }
@@ -408,15 +388,15 @@ FormRow {
     text-overflow: ellipsis;
 }
 
-.guided-summary,
-.guided-empty,
-.guided-detail,
+.workflow-summary,
+.workflow-empty,
+.workflow-detail,
 .setting-value {
     width: 1fr;
     color: $text-muted;
 }
 
-.guided-loading LoadingIndicator {
+.workflow-loading LoadingIndicator {
     width: 4;
     height: 1;
     color: $text-primary;
@@ -432,7 +412,7 @@ UnlockEditor Input {
     max-width: 56;
 }
 
-.guided-path-list {
+.workflow-path-list {
     height: auto;
     max-height: 8;
     width: 1fr;
@@ -528,7 +508,6 @@ QuorumEditor Input {
 
 .settings-row {
     width: 1fr;
-    margin-bottom: 1;
 }
 
 .settings-row .form-label {
@@ -566,8 +545,7 @@ Screen.-ethernity-short #settings-focus-help {
     content-align: left top;
 }
 
-Screen.-ethernity-narrow #workbench-step-title,
-Screen.-ethernity-narrow .workbench-step-summary {
+Screen.-ethernity-narrow #workbench-step-title {
     display: none;
 }
 
@@ -589,8 +567,8 @@ FormRow.stacked .form-label,
     margin: 0;
 }
 
-Screen.-ethernity-narrow .guided-path-list,
-Screen.-ethernity-short .guided-path-list {
+Screen.-ethernity-narrow .workflow-path-list,
+Screen.-ethernity-short .workflow-path-list {
     max-height: 4;
 }
 
@@ -632,11 +610,9 @@ Screen.-ethernity-narrow #workbench-editor {
     padding: 1;
 }
 
-Screen.-ethernity-narrow .workbench-step {
-    width: auto;
-}
 
 Screen.-ethernity-narrow WorkbenchSteps Button {
+    min-width: 0;
     width: auto;
     margin: 0;
     margin-right: 1;

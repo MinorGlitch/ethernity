@@ -135,7 +135,7 @@ def _assert_file_picker_geometry(
         assert not remove.display
         assert choose.disabled
         assert str(feedback.content) == (
-            "Click a file to add it. For a folder, highlight it and choose Add folder."
+            "Click a file to add it, or highlight a folder and choose Add folder."
         )
 
 

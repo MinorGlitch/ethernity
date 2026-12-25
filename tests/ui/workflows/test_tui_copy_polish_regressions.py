@@ -6,6 +6,7 @@ from ethernity.app.application import EthernityApp
 from ethernity.app.bindings import APP_BINDINGS
 from ethernity.tasks.backup import BackupTaskState
 from tests.support.app import run_app_test
+from tests.support.pilot import wait_for_review_preparation
 
 
 def test_global_navigation_and_help_shortcuts_remain_available() -> None:
@@ -34,12 +35,12 @@ def test_backup_review_opens_recovery_for_invalid_signing_mode(tmp_path) -> None
             app.refresh_task_view()
             await pilot.pause()
 
-            assert not app.query_one("#backup-signing-section").display
+            assert app.query_one("#backup-signing-options").collapsed
 
             await app.action_review()
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
 
-            assert app.query_one("#backup-signing-section").display
+            assert not app.query_one("#backup-signing-options").collapsed
             assert app.screen.focused is not None
             assert app.screen.focused.id == "workspace-backup-signing-key-mode"
 

@@ -35,6 +35,13 @@ def test_shell_breakpoints_drive_navigation_and_header_priority() -> None:
 
                 assert app.screen.has_class(width_class)
                 assert app.screen.has_class(height_class)
+                sidebar = app.query_one("#task-sidebar")
+                if width_class == "-ethernity-wide":
+                    assert sidebar.display and not app.query_one("#app-header").display
+                    assert not app.query_one("#workbench-navigation").display
+                    assert app.query_one("#side-backup", Button).has_class("active-task")
+                    continue
+                assert not sidebar.display
                 nav_button = app.query_one("#nav-settings", Button)
                 header_brand = app.query_one("#app-header-brand", Label)
                 header_status = app.query_one("#app-header-status", Label)
@@ -63,15 +70,21 @@ def test_shell_fills_editor_width_and_reserves_the_action_row() -> None:
                 action_bar = app.query_one("#task-action-bar").region
                 primary = app.query_one("#canvas-primary", Button).region
 
-                assert frame.width <= 140
-                assert abs(frame.x - (size[0] - frame.width) / 2) <= 1
-                for selector in ("#app-header", "#workbench-navigation", "#shell"):
-                    region = app.query_one(selector).region
-                    assert (region.x, region.width) == (frame.x, frame.width)
-                navigation = app.query_one("#workbench-navigation").region
-                for button in app.query("#workbench-navigation Button"):
-                    assert navigation.contains_region(button.region)
+                assert frame.width == size[0]
+                wide = size[0] >= 150
+                nav = app.query_one("#task-sidebar" if wide else "#workbench-navigation")
+                assert nav.display
+                for button in nav.query(Button):
                     assert len(str(button.label)) <= button.content_size.width
+                if wide:
+                    assert nav.region.right == workspace.x
+                else:
+                    assert nav.region.bottom <= workspace.y
+                preview = app.query_one("#workspace-preview")
+                assert preview.display == (size[0] >= 110)
+                if preview.display:
+                    assert preview.region.x >= scroll_viewport.right
+                    assert preview.region.right == frame.right
                 assert canvas.x == workspace.x
                 assert canvas.width == workspace.width
                 assert (
@@ -82,7 +95,7 @@ def test_shell_fills_editor_width_and_reserves_the_action_row() -> None:
                     scroll_viewport.width,
                 )
                 title = app.query_one("#canvas-title").region
-                assert (title.x, title.width) == (action_bar.x, action_bar.width)
+                assert action_bar.x <= title.x < title.right <= action_bar.right
                 assert scroll_viewport.bottom <= action_bar.y
                 assert action_bar.x <= primary.x
                 assert primary.right <= action_bar.right
@@ -96,7 +109,7 @@ def test_manage_menu_fits_below_navigation_and_closes_on_resize() -> None:
     async def run() -> None:
         app = EthernityApp()
         async with run_app_test(app, size=(160, 48)) as pilot:
-            for width, rows in ((160, 48), (120, 32), (80, 24), (60, 20)):
+            for width, rows in ((149, 48), (120, 32), (80, 24), (60, 20)):
                 await pilot.resize_terminal(width, rows)
                 await pilot.pause()
                 assert not app._nav_menu_open
@@ -142,8 +155,8 @@ def test_action_bar_keeps_its_label_and_uses_screen_breakpoints() -> None:
             primary = app.query_one("#canvas-primary", Button)
             full_label = str(primary.label)
 
-            assert full_label == "Continue >"
-            assert primary.region.height == 3
+            assert full_label == "Review backup"
+            assert primary.region.height == 1
             assert not action_row.has_class("narrow-mode")
 
             await pilot.resize_terminal(80, 24)
@@ -163,7 +176,7 @@ def test_action_bar_keeps_its_label_and_uses_screen_breakpoints() -> None:
 
             assert app.screen.has_class("-ethernity-standard")
             assert str(primary.label) == full_label
-            assert primary.region.height == 3
+            assert primary.region.height == 1
 
     asyncio.run(run())
 
@@ -174,7 +187,7 @@ def test_ethernity_theme_preserves_light_and_no_color_modes(monkeypatch) -> None
         app = EthernityApp()
         async with run_app_test(app, size=(80, 24)) as pilot:
             assert app.theme == "ethernity-dark"
-            assert app.current_theme.primary == "#E0B56D"
+            assert app.current_theme.primary == "#ACD0E6"
             assert app.no_color
 
             app.theme = "ethernity-light"

@@ -6,6 +6,8 @@ from time import monotonic
 from textual.pilot import Pilot
 from textual.widget import Widget
 
+from ethernity.app.widgets.task_canvas import TaskCanvas
+
 
 async def wait_for_condition(
     pilot: Pilot,
@@ -60,6 +62,20 @@ async def wait_for_focus(pilot: Pilot, widget: Widget) -> None:
         lambda: pilot.app.focused is widget and _fully_visible(widget),
         f"{widget.id or type(widget).__name__} to receive focus and scroll into view",
     )
+
+
+async def wait_for_review_preparation(pilot: Pilot) -> None:
+    """Wait until a requested review accepts keys, or its problem is shown on the form."""
+    await wait_for_condition(
+        pilot,
+        lambda: (
+            all(worker.group != "review-preparation" for worker in pilot.app.workers)
+            and not pilot.app.query_one(TaskCanvas).review_opening
+        ),
+        "review preparation to finish",
+    )
+    # The preparation can end between the last pause and the check above.
+    await pilot.pause()
 
 
 async def click_when_ready(pilot: Pilot, selector: str) -> None:

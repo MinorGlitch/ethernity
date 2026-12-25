@@ -21,7 +21,7 @@ def replace_recovery_auxiliary_groups(
     state: ReplaceRecoveryDocsTaskState,
     signature_section: TaskSection,
 ) -> tuple[WorkspaceGroup, ...]:
-    """Build replacement controls that live outside the typed guided workflow."""
+    """Build replacement controls for optional settings."""
 
     return (
         WorkspaceGroup(

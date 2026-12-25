@@ -55,7 +55,7 @@ from ethernity.tasks.recovery_inputs import (
 )
 from ethernity.tasks.source_assessment import (
     ContentRecoveryTaskState,
-    SourceAssessmentRequest,
+    SourceSelection,
     source_freshness_status,
 )
 from ethernity.workflows.execution import execute_replacement_recovery
@@ -288,8 +288,8 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             )
         return issues
 
-    def _build_source_assessment_request(self) -> SourceAssessmentRequest | None:
-        return self.content_source_request()
+    def source_selection(self) -> SourceSelection | None:
+        return self.content_source_selection()
 
     def preview(self) -> TaskPreview:
         items = [

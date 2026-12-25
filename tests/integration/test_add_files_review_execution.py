@@ -31,6 +31,7 @@ from ethernity.workflows.recovery.keys import RecoveryTrust
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
 from tests.support.app import run_app_test
+from tests.support.pilot import wait_for_review_preparation
 
 
 def _valid_config(tmp_path: Path) -> Path:
@@ -686,7 +687,7 @@ def test_run_task_and_textual_review_prime_add_files_assessment(monkeypatch) -> 
         async with run_app_test(app, size=(100, 30)) as pilot:
             await pilot.press("3")
             await app.action_review()
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
 
     asyncio.run(run())
     assert tui_calls == [True]

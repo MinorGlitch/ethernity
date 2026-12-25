@@ -1,4 +1,4 @@
-"""Unlock-method editor for guided workflows."""
+"""Unlock-method editor for document workflows."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from ethernity.app.widgets.workflow.controls import (
     KeyedRadioSet,
     WorkspaceActionRequested,
     child_id,
-    merge_classes,
     sync_action,
     sync_static,
     workspace_action_button,
@@ -47,7 +46,7 @@ class UnlockEditor(VerticalGroup):
             presentation.methods,
             id=child_id(id, "methods"),
         )
-        self._input_summary = Static("", classes="guided-detail", markup=False)
+        self._input_summary = Static("", classes="workflow-detail", markup=False)
         self._passphrase = PassphraseInput(
             placeholder="Enter backup passphrase",
             id=child_id(id, "passphrase"),
@@ -61,7 +60,7 @@ class UnlockEditor(VerticalGroup):
             self._action,
             self._notice,
             id=id,
-            classes=merge_classes("guided-step-body", classes),
+            classes=classes,
         )
         self.sync_presentation(presentation)
 
@@ -72,15 +71,25 @@ class UnlockEditor(VerticalGroup):
     def sync_presentation(self, presentation: UnlockBodyPresentation) -> None:
         self._presentation = presentation
         self._methods.sync_choices(presentation.methods)
-        sync_static(self._input_summary, presentation.input_summary)
-        self._passphrase.display = self.selected_method == "passphrase"
+        # The masked field already explains whether a passphrase is set.
+        sync_static(
+            self._input_summary, "" if presentation.passphrase_set else presentation.input_summary
+        )
+        # The radio set settles through messages, so its own choice can still be the old one.
+        self._passphrase.display = any(
+            method.selected and method.key == "passphrase" for method in presentation.methods
+        )
         self._passphrase.placeholder = (
-            "Passphrase set; enter to replace"
+            "Passphrase set. Type to replace it."
             if presentation.passphrase_set
             else "Enter backup passphrase"
         )
         sync_action(self._action, presentation.method_action)
         self._notice.sync_presentation(presentation.notice)
+
+    def restore_method(self) -> None:
+        """Return to the saved method after its files were not chosen."""
+        self.sync_presentation(self._presentation)
 
     def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
         if event.radio_set is not self._methods:

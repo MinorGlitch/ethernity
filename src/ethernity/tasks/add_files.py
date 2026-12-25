@@ -64,6 +64,7 @@ from ethernity.tasks.recovery_inputs import (
 from ethernity.tasks.source_assessment import (
     ContentRecoveryTaskState,
     SourceAssessmentRequest,
+    SourceSelection,
 )
 from ethernity.workflows.add_files.errors import AddFilesWorkflowError
 from ethernity.workflows.add_files.request import (
@@ -112,9 +113,11 @@ class AddFilesTaskState(ContentRecoveryTaskState):
     _presentation_assessment_key: bytes | None = PrivateAttr(default=None)
 
     @contextmanager
-    def presentation_snapshot(self) -> Iterator[None]:
+    def presentation_snapshot(
+        self, request: SourceAssessmentRequest | None = None
+    ) -> Iterator[None]:
         previous_key = self._presentation_assessment_key
-        with super().presentation_snapshot():
+        with super().presentation_snapshot(request):
             if self._assessment_cache is not None:
                 self._presentation_assessment_key = self._assessment_key()
             try:
@@ -185,8 +188,8 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             issues.append(cache.issue)
         return self.validation_with_source_issues(issues)
 
-    def _build_source_assessment_request(self) -> SourceAssessmentRequest | None:
-        return self.content_source_request(
+    def source_selection(self) -> SourceSelection | None:
+        return self.content_source_selection(
             auth_text_file=self.auth_text_file,
             auth_payloads_file=self.auth_payloads_file,
         )

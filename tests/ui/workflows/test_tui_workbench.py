@@ -4,9 +4,10 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from textual.widgets import Button, Collapsible, Input, ListItem, Static
+from textual.widgets import Button, Input, ListItem, Static
 
 from ethernity.app.application import EthernityApp
+from ethernity.app.widgets.collapsible import AppCollapsible
 from ethernity.app.widgets.review_task import TaskReview
 from ethernity.app.widgets.task_canvas import TaskCanvas
 from ethernity.app.widgets.workbench import WorkbenchSteps
@@ -15,7 +16,7 @@ from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.kit import PrintKitTaskState
 from ethernity.tasks.restore import RestoreTaskState
 from tests.support.app import run_app_test
-from tests.support.pilot import wait_for_condition, wait_for_focus
+from tests.support.pilot import wait_for_condition, wait_for_focus, wait_for_review_preparation
 
 
 def test_backup_steps_review_current_values_without_writing(tmp_path: Path) -> None:
@@ -29,29 +30,22 @@ def test_backup_steps_review_current_values_without_writing(tmp_path: Path) -> N
             canvas = app.query_one(TaskCanvas)
             rail = app.query_one(WorkbenchSteps)
             assert canvas.active_step == "files"
-            assert not rail.query(".workbench-step-summary.completed")
             assert app.query_one("#backup-files-section").display
-            assert not app.query_one("#backup-recovery-section").display
-            await pilot.click("#canvas-primary")
-            await wait_for_condition(
-                pilot,
-                lambda: app.screen.focused is app.query_one("#workspace-backup-recovery-method"),
-                "recovery controls to receive focus",
-            )
+            assert app.query_one("#backup-recovery-section").display
+            assert app.query_one("#backup-print-section").display
+            assert not app.query("#canvas-back")
+            await pilot.click(rail.button_for("recovery"))
+            await wait_for_focus(pilot, app.query_one("#workspace-backup-recovery-method"))
             assert canvas.active_step == "recovery"
-            summaries = list(rail.query(".workbench-step-summary.completed"))
-            assert len(summaries) == 1
-            assert summaries[0].parent is rail.button_for("files").parent
-            assert summaries[0].display
-            assert str(summaries[0].content)
-            assert app.screen.focused is app.query_one("#workspace-backup-recovery-method")
-            await pilot.click("#canvas-primary")
-            await wait_for_condition(pilot, lambda: canvas.active_step == "print", "print step")
+            assert app.query_one("#backup-files-section").display
+            assert app.query_one("#workspace-preview").display
+            await pilot.click(rail.button_for("print"))
+            await wait_for_focus(pilot, app.query_one("#backup-destination-value"))
             assert canvas.active_step == "print"
             await pilot.click(rail.button_for("files"))
             await wait_for_condition(pilot, lambda: canvas.active_step == "files", "files step")
             assert canvas.active_step == "files"
-            await pilot.click(rail.button_for("review"))
+            await pilot.click("#canvas-primary")
             await wait_for_condition(
                 pilot,
                 lambda: isinstance(app.query_one(TaskCanvas).document, TaskReview),
@@ -73,9 +67,8 @@ def test_restore_has_one_page_heading_and_named_verification_options() -> None:
             await pilot.press("2")
             assert str(app.query_one("#canvas-title", Static).content) == "Restore files"
             assert not app.query(".workflow-step-heading, #canvas-instruction")
-            assert not app.query_one(WorkbenchSteps).query(".workbench-step-summary.completed")
             section = app.query_one("#restore-verification-section")
-            options = section.query_one(Collapsible)
+            options = section.query_one(AppCollapsible)
             assert options.title == "Verification - Trusted signatures required"
             assert options.collapsed
             assert not app.query("#restore-authentication-help, #restore-authentication-status")
@@ -83,7 +76,7 @@ def test_restore_has_one_page_heading_and_named_verification_options() -> None:
     asyncio.run(run())
 
 
-def test_continue_keeps_missing_input_visible() -> None:
+def test_review_keeps_missing_input_visible() -> None:
     async def run() -> None:
         app = EthernityApp()
         async with run_app_test(app, size=(80, 24)) as pilot:
@@ -121,9 +114,10 @@ def test_warnings_and_errors_are_distinct_from_actions_and_appear_once(theme: st
 
             await pilot.press("2")
             await pilot.click("#canvas-primary")
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
             errors = [notice for notice in app.query("InlineNotice.notice-error") if notice.region]
-            assert len(errors) == 1
+            assert len(errors) == 2
+            assert len({str(error.content) for error in errors}) == len(errors)
             error = errors[0]
             assert str(error.content) == "Error: Choose backup documents."
             assert error.styles.color not in {warning_color, action_color}
@@ -133,7 +127,7 @@ def test_warnings_and_errors_are_distinct_from_actions_and_appear_once(theme: st
     asyncio.run(run())
 
 
-def test_workbench_summary_is_redacted_and_collapses_at_80_columns() -> None:
+def test_restore_preview_is_redacted_and_collapses_at_80_columns() -> None:
     async def run() -> None:
         app = EthernityApp(
             restore_state=RestoreTaskState(
@@ -155,22 +149,21 @@ def test_workbench_summary_is_redacted_and_collapses_at_80_columns() -> None:
                 "unlock step to open",
             )
             rail = app.query_one(WorkbenchSteps)
-            summaries = list(rail.query(".workbench-step-summary.completed"))
-            assert summaries
-            assert all(summary.display for summary in summaries)
+            preview = app.query_one("#workspace-preview")
+            assert preview.display
             assert "never-display-this-secret" not in "\n".join(
-                str(item.content) for item in rail.query(Static)
+                str(item.content) for item in preview.query(Static)
             )
             assert app.query_one("#workflow-restore-unlock-body").region.width > 0
-            assert not app.query_one("#workflow-restore-source").display
+            assert app.query_one("#workflow-restore-source").display
             await pilot.resize_terminal(80, 24)
             await pilot.pause()
-            assert all(not summary.display for summary in summaries)
+            assert not preview.display
             assert rail.region.height == 2
             assert app.query_one("#canvas-primary").region.bottom <= app.size.height - 1
             await pilot.resize_terminal(160, 48)
             await pilot.pause()
-            assert all(summary.display for summary in summaries)
+            assert preview.display and not rail.display
             assert app.query_one(TaskCanvas).active_step == "unlock"
 
     asyncio.run(run())

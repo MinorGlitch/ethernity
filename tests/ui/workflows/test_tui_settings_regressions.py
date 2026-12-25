@@ -208,7 +208,7 @@ def test_settings_numeric_input_saves_when_focus_leaves_and_reverts_invalid_draf
         async with run_app_test(app, size=(120, 72)) as pilot:
             await pilot.press("7")
             form = app.query_one(SettingsForm)
-            form.show_group("Advanced")
+            await form.show_group("Advanced")
             await pilot.pause()
 
             field = app.query_one("#setting-control-qr_chunk_size", Input)
@@ -263,7 +263,7 @@ def test_settings_path_picker_saves_and_clears_the_selected_setting(tmp_path: Pa
         async with run_app_test(app, size=(100, 40)) as pilot:
             await pilot.press("7")
             form = app.query_one(SettingsForm)
-            form.show_group("Backup defaults")
+            await form.show_group("Backup defaults")
             await pilot.pause()
 
             control = app.query_one("#setting-control-backup_output_dir", Button)
@@ -281,9 +281,9 @@ def test_settings_path_picker_saves_and_clears_the_selected_setting(tmp_path: Pa
             assert saved.setting_value("backup_output_dir") == new_output
 
             control.focus()
-            await pilot.pause()
-            assert app.settings_controller.selected_key() == "backup_output_dir"
-            app.settings_controller.clear_selected()
+            await pilot.press("enter")
+            assert isinstance(app.screen, FilePickerScreen)
+            await pilot.click("#file-picker-clear")
             await pilot.pause()
 
             assert app.settings_state.setting_value("backup_output_dir") is None
@@ -306,7 +306,7 @@ def test_settings_header_and_save_status_stay_fixed_while_active_pane_scrolls() 
         async with run_app_test(app, size=(80, 24)) as pilot:
             await pilot.press("7")
             form = app.query_one(SettingsForm)
-            form.show_group("Advanced")
+            await form.show_group("Advanced")
             await pilot.pause()
 
             form = app.query_one("#settings-form", Vertical)

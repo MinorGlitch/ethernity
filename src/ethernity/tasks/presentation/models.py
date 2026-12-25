@@ -8,7 +8,6 @@ from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.source_types import SourceDescription
 from ethernity.tasks.task_types import TaskKey
 
-StepState = Literal["available", "current", "complete"]
 StepSeverity = Literal["none", "warning", "error"]
 NoticeTone = Literal["info", "warning", "error", "success"]
 
@@ -256,7 +255,6 @@ StepBodyPresentation: TypeAlias = ControlBodyPresentation | CompositeBodyPresent
 class StepPresentation:
     key: str
     title: str
-    state: StepState
     summary: str
     body: StepBodyPresentation
     issue: InlineNoticePresentation | None = None
@@ -274,36 +272,24 @@ class SummaryPresentation:
 
 @dataclass(frozen=True, slots=True)
 class WorkflowPresentation:
-    """The steps, current selection, and review summary for a guided task."""
+    """The sections and current selection for a document form."""
 
     task_key: TaskKey
     title: str
     active_step: str
     steps: tuple[StepPresentation, ...]
     primary_action: WorkspaceAction
-    review_summary: SummaryPresentation
 
     def __post_init__(self) -> None:
         if not self.steps:
-            raise ValueError("a guided workflow must contain at least one step")
+            raise ValueError("a document workflow must contain at least one step")
         step_keys = tuple(step.key for step in self.steps)
         if len(step_keys) != len(set(step_keys)):
-            raise ValueError("guided workflow step keys must be unique")
+            raise ValueError("document workflow step keys must be unique")
         if self.active_step not in step_keys:
             raise ValueError("active_step must identify a workflow step")
-        current_steps = tuple(step.key for step in self.steps if step.state == "current")
-        if current_steps != (self.active_step,):
-            raise ValueError("exactly active_step must have the current state")
-
-    @property
-    def active_step_number(self) -> int:
-        return next(
-            index for index, step in enumerate(self.steps, start=1) if step.key == self.active_step
-        )
-
-    @property
-    def progress_label(self) -> str:
-        return f"Step {self.active_step_number} of {len(self.steps)}"
+        if not any(step.key == self.active_step and step.visible for step in self.steps):
+            raise ValueError("active_step must be visible")
 
 
 @dataclass(frozen=True)

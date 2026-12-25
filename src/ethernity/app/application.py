@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
@@ -27,7 +28,7 @@ from ethernity.app.mutations.actions import TaskMutationActions
 from ethernity.app.output_paths import open_folder, single_output_folder
 from ethernity.app.recovery_check_controller import RecoveryCheckController
 from ethernity.app.settings_controller import SettingsController
-from ethernity.app.shell import compose_app_shell
+from ethernity.app.shell import WorkspaceScreen, compose_app_shell
 from ethernity.app.source_assessment_controller import SourceAssessmentController
 from ethernity.app.task_catalog import review_label
 from ethernity.app.task_view import TaskViewActions
@@ -58,32 +59,32 @@ _TASK_COMMAND_DESCRIPTIONS: dict[TaskKey, str] = {
 
 ETHERNITY_DARK_THEME = Theme(
     name="ethernity-dark",
-    primary="#E0B56D",
-    secondary="#C9BA93",
-    accent="#E8D7AE",
-    foreground="#EAE6DA",
-    background="#171918",
-    surface="#20231F",
-    panel="#2A2E26",
+    primary="#ACD0E6",
+    secondary="#A7BCCA",
+    accent="#B4D3E5",
+    foreground="#E6E8E9",
+    background="#131517",
+    surface="#191C1F",
+    panel="#25343E",
     warning="#F0A06A",
     error="#EB879B",
     success="#8CCBAD",
     variables={
-        "text": "#EAE6DA",
-        "text-muted": "#A7AA99",
-        "text-disabled": "#74796B",
-        "text-primary": "#E0B56D",
+        "text": "#E6E8E9",
+        "text-muted": "#A4AEB7",
+        "text-disabled": "#828B94",
+        "text-primary": "#ACD0E6",
         "text-warning": "#F0A06A",
         "text-error": "#EB879B",
         "text-success": "#8CCBAD",
-        "button-foreground": "#EAE6DA",
-        "block-cursor-foreground": "#1C211A",
+        "button-foreground": "#E6E8E9",
+        "block-cursor-foreground": "#141B20",
         "block-cursor-text-style": "none",
-        "border": "#777B69",
-        "border-blurred": "#3B3E34",
-        "button-color-foreground": "#1C211A",
+        "border": "#778692",
+        "border-blurred": "#343A40",
+        "button-color-foreground": "#141B20",
         "button-focus-text-style": "bold",
-        "input-selection-background": "#E0B56D 35%",
+        "input-selection-background": "#ACD0E6 35%",
     },
 )
 
@@ -176,6 +177,7 @@ class EthernityApp(
         self._default_animation_level = self.animation_level
         self._apply_interface_settings()
         self._initial_task_payloads = self._task_payloads()
+        self._last_validation = {}
         self.execution_controller = ExecutionController(self)
         self.settings_controller = SettingsController(self)
         self._last_execution_result: TaskExecutionResult | None = None
@@ -200,6 +202,9 @@ class EthernityApp(
     def running_task(self) -> TaskKey | None:
         """Task whose reviewed snapshot currently owns the execution worker."""
         return self.execution_controller.running_task
+
+    def get_default_screen(self) -> WorkspaceScreen:
+        return WorkspaceScreen(id="_default")
 
     def compose(self) -> ComposeResult:
         yield from compose_app_shell()
@@ -251,12 +256,23 @@ class EthernityApp(
         }:
             return False
         if action == "back":
-            return self._nav_menu_open or any(
-                canvas.document is not None for canvas in self.query(TaskCanvas)
+            return (
+                self._preparing_review_task is not None
+                or self._nav_menu_open
+                or any(
+                    canvas.preview_open or canvas.document is not None
+                    for canvas in self.query(TaskCanvas)
+                )
             )
+        if action == "toggle_preview":
+            return any(canvas.has_preview for canvas in self.query(TaskCanvas))
         if action == "open_navigation":
             return True if self.screen is self.screen_stack[0] else None
         return super().check_action(action, parameters)
+
+    def action_toggle_preview(self) -> None:
+        if self.screen is self.screen_stack[0] and self.running_task is None:
+            self.query_one(TaskCanvas).toggle_preview()
 
     def action_open_navigation(self) -> None:
         if self.screen is not self.screen_stack[0]:
@@ -266,7 +282,12 @@ class EthernityApp(
 
     def _focus_top_navigation(self) -> None:
         if not self._nav_menu_open and self.screen is self.screen_stack[0]:
-            self.screen.set_focus(self.query_one("#workbench-navigation Button.active-task"))
+            nav = (
+                "#task-sidebar"
+                if self.query_one("#task-sidebar").display
+                else "#workbench-navigation"
+            )
+            self.screen.set_focus(self.query_one(f"{nav} Button.active-task"))
 
     def action_focus_next(self) -> None:
         """Keep Tab from moving focus underneath an open menu."""
@@ -311,7 +332,7 @@ class EthernityApp(
                 "Open the folder from the last completed task",
                 self.action_open_output_folder,
             )
-        if self._internals_button_enabled() and self._diagnostics_available():
+        if self._internals_button_enabled() and self._diagnostics_available(self._current_state()):
             yield SystemCommand(
                 "Show backup diagnostics",
                 "View redacted details for the current backup",
@@ -322,8 +343,9 @@ class EthernityApp(
         if self.active_task == "settings":
             yield from self._settings_system_commands()
             return
-        validation = self._current_state().validate_task()
-        if validation.ready:
+        # The palette asks again on every keystroke; validating here would read source files.
+        validation = self._last_validation.get(self.active_task)
+        if validation is not None and validation.ready:
             yield SystemCommand(
                 review_label(self.active_task),
                 "Review changes before files are written",
@@ -476,10 +498,13 @@ class EthernityApp(
         if folder is None:
             self.notify("No output folder is available.", severity="warning")
             return
+        self.run_worker(self._open_output_folder(folder), name="open-folder", group="viewer")
+
+    async def _open_output_folder(self, folder: Path) -> None:
         try:
-            open_folder(folder)
+            await asyncio.to_thread(open_folder, folder)
         except OSError as exc:
-            self.notify(f"Could not open folder: {exc}", severity="error")
+            self.notify(f"Could not open folder: {exc}", severity="error", markup=False)
             return
         self.notify("Opening output folder.")
 
@@ -514,3 +539,17 @@ class EthernityApp(
                 )
             )
         )
+        # Compare every task with an empty one under the current defaults. A baseline kept from
+        # older defaults would mark a cleared task as started.
+        empty = build_initial_task_states(
+            backup_state=None,
+            restore_state=None,
+            add_files_state=None,
+            rebuild_state=None,
+            replace_recovery_docs_state=None,
+            kit_state=None,
+            settings_state=self.settings_state,
+        )
+        self._initial_task_payloads = {
+            workflow.key: getattr(empty, workflow.key).model_dump_json() for workflow in WORKFLOWS
+        }

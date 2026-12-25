@@ -98,8 +98,20 @@ def test_textual_app_backup_and_restore_round_trip(tmp_path: Path) -> None:
                     passphrase=passphrase,
                 )
             )
-            async with run_app_test(restore_app, size=(140, 40)) as pilot:
+            async with run_app_test(restore_app, size=(160, 48)) as pilot:
                 await pilot.press("2")
+                await click_when_ready(pilot, "#inspect-files")
+                inventory = restore_app.query_one("#restore-inventory", Static)
+                await wait_for_condition(
+                    pilot,
+                    lambda: input_path.name in str(inventory.content),
+                    "file metadata from generated PDFs",
+                    timeout=60,
+                )
+                assert f"{len(payload)} bytes" in str(inventory.content)
+                assert payload.strip() not in str(inventory.content)
+                assert passphrase not in restore_app.export_screenshot()
+                assert not restored_dir.exists()
                 await _run_final_review(restore_app, pilot)
 
         assert (backup_dir / "qr_document.pdf").read_bytes().startswith(b"%PDF")

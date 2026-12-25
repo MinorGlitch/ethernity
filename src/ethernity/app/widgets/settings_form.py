@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import cast
 
@@ -139,7 +140,7 @@ class SettingsForm(Widget):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="settings-body"):
-            yield WorkbenchSteps(id="settings-categories", title="SETTINGS", numbered=False)
+            yield WorkbenchSteps(id="settings-categories", title="SETTINGS")
             with Vertical(id="settings-form"):
                 with HorizontalGroup(id="settings-save-row"):
                     yield Static("", id="settings-focus-help", markup=False)
@@ -151,38 +152,10 @@ class SettingsForm(Widget):
                 with ContentSwitcher(
                     initial=_settings_pane_id(SETTINGS_GROUP_ORDER[0]), id="settings-pages"
                 ):
-                    for group, sections in SETTINGS_SECTIONS.items():
-                        with FormScroll(id=_settings_pane_id(group), classes="settings-page"):
-                            if group == "Recovery defaults":
-                                yield Static("", id="settings-recovery-summary", markup=False)
-                            for title, rows in sections:
-                                with VerticalGroup(classes="settings-section"):
-                                    yield Static(title, classes="settings-section-title")
-                                    for keys in rows:
-                                        for key in keys:
-                                            yield SettingField(DESCRIPTORS[key])
-                    with FormScroll(id=SETTINGS_CONFIG_PANE_ID, classes="settings-page"):
-                        with VerticalGroup(id="setting-row-config", classes="settings-section"):
-                            yield Static("Settings file", classes="settings-section-title")
-                            yield Static("", id="setting-value-config", markup=False)
-                            yield inline_action_group(
-                                ActionButton(
-                                    "Copy path", "settings-copy-config", classes="settings-control"
-                                ),
-                                ActionButton(
-                                    "Open folder",
-                                    "settings-open-config",
-                                    classes="settings-control",
-                                ),
-                            )
-                        yield Button(
-                            "Reset all settings",
-                            id="settings-reset-all",
-                            classes="settings-control",
-                        )
+                    yield SettingsPage(SETTINGS_GROUP_ORDER[0])
 
     def on_mount(self) -> None:
-        self.show_group(SETTINGS_GROUP_ORDER[0])
+        self._select_group(SETTINGS_GROUP_ORDER[0])
 
     @property
     def active_group(self) -> str:
@@ -196,12 +169,20 @@ class SettingsForm(Widget):
     def active_pane(self) -> FormScroll:
         return self.query_one(f"#{self.query_one(ContentSwitcher).current}", FormScroll)
 
-    def show_group(self, group: str) -> None:
+    async def show_group(self, group: str) -> None:
         if group not in (*SETTINGS_GROUP_ORDER, "Config file"):
             raise ValueError(f"Unknown settings group: {group}")
-        self.query_one(ContentSwitcher).current = (
-            SETTINGS_CONFIG_PANE_ID if group == "Config file" else _settings_pane_id(group)
-        )
+        pages = self.query_one(ContentSwitcher)
+        with self.app.batch_update():
+            if not pages.query(f"#{_settings_pane_id(group)}"):
+                await pages.add_content(SettingsPage(group))
+            self._select_group(group)
+        settings = self._settings_app().settings_state
+        self.update_statuses(settings.validate_task())
+        self.update_values(settings, write_locked=self.disabled)
+
+    def _select_group(self, group: str) -> None:
+        self.query_one(ContentSwitcher).current = _settings_pane_id(group)
         update_static_text(
             self.query_one("#settings-title", Static), SETTINGS_LABELS.get(group, group)
         )
@@ -216,9 +197,9 @@ class SettingsForm(Widget):
         )
         update_static_text(self.query_one("#settings-focus-help", Static), "")
 
-    def on_workbench_steps_selected(self, event: WorkbenchSteps.Selected) -> None:
+    async def on_workbench_steps_selected(self, event: WorkbenchSteps.Selected) -> None:
         event.stop()
-        self.show_group(event.key)
+        await self.show_group(event.key)
         self.call_after_refresh(self.focus_active)
 
     def focus_active(self) -> None:
@@ -244,14 +225,8 @@ class SettingsForm(Widget):
             current = issues_by_section.get(issue.section)
             if current is None or issue.severity == "error":
                 issues_by_section[issue.section] = issue
-        for field in self.query(SettingField):
+        for field in self.active_pane.query(SettingField):
             field.show_issue(issues_by_section.get(field.descriptor.key))
-        config = next((section for section in validation.sections if section.key == "config"), None)
-        if config is not None:
-            update_static_text(
-                self.query_one("#setting-value-config", Static),
-                middle_truncate_path(config.summary),
-            )
 
     def update_values(
         self,
@@ -259,42 +234,14 @@ class SettingsForm(Widget):
         *,
         write_locked: bool = False,
     ) -> None:
-        for descriptor in SETTING_DESCRIPTORS:
-            control_id = f"#setting-control-{descriptor.key}"
-            if descriptor.kind == "enum":
-                select = self.query_one(control_id, FormSelect)
-                options = _select_options(settings, descriptor)
-                select.sync_options(options)
-                select.sync_value(_select_value(settings, descriptor, options))
-                select.disabled = not bool(options)
-            elif descriptor.kind == "bool":
-                switch = self.query_one(control_id, Switch)
-                with switch.prevent(Switch.Changed):
-                    value = bool(settings.setting_value(descriptor.key))
-                    switch.value = not value if descriptor.key in INVERTED_SWITCHES else value
-            elif descriptor.kind in {"path", "save_path"}:
-                self.query_one(control_id, Button).tooltip = descriptor.action_label
-                update_static_text(
-                    self.query_one(f"#setting-value-{descriptor.key}", Static),
-                    settings.display_value(descriptor.key),
-                )
-            else:
-                field = self.query_one(control_id, Input)
-                if not field.has_focus or write_locked:
-                    with field.prevent(Input.Changed):
-                        field.value = settings.edit_value(descriptor.key)
-            marker = self.query_one(f"#setting-marker-{descriptor.key}", Static)
-            if settings.setting_is_default(descriptor.key):
-                marker_text = ""
-            else:
-                marker_text = "Custom"
-            update_static_text(marker, marker_text)
-            marker.display = bool(marker_text)
-        self._config_full_path = str(settings.execution_plan().output_paths[0])
-        update_static_text(
-            self.query_one("#setting-value-config", Static),
-            middle_truncate_path(self._config_full_path),
-        )
+        for row in self.active_pane.query(SettingField):
+            row.sync_value(settings, write_locked=write_locked)
+        if self.active_group == "Config file":
+            self._config_full_path = str(settings.execution_plan().output_paths[0])
+            update_static_text(
+                self.query_one("#setting-value-config", Static),
+                middle_truncate_path(self._config_full_path),
+            )
         save_status = "Locked while task runs" if write_locked else settings.save_status
         status = self.query_one("#settings-save-status", Static)
         update_static_text(status, save_status)
@@ -307,10 +254,11 @@ class SettingsForm(Widget):
         retry = self.query_one("#settings-retry-save", Button)
         retry.display = settings.save_pending and not write_locked
         retry.disabled = write_locked
-        update_static_text(
-            self.query_one("#settings-recovery-summary", Static),
-            _recovery_summary(settings),
-        )
+        if self.active_group == "Recovery defaults":
+            update_static_text(
+                self.query_one("#settings-recovery-summary", Static),
+                _recovery_summary(settings),
+            )
 
     def on_switch_changed(self, event: Switch.Changed) -> None:
         # Present positive labels while preserving the stored no_color/no_animations flags.
@@ -340,13 +288,13 @@ class SettingsForm(Widget):
             return
         if button_id == "settings-open-config":
             event.stop()
-            self._open_config_folder()
+            self.app.run_worker(self._open_config_folder(), name="open-folder", group="viewer")
 
-    def _open_config_folder(self) -> None:
+    async def _open_config_folder(self) -> None:
         try:
-            open_folder(Path(self._config_full_path).parent)
+            await asyncio.to_thread(open_folder, Path(self._config_full_path).parent)
         except OSError as exc:
-            self.app.notify(f"Could not open folder: {exc}", severity="error")
+            self.app.notify(f"Could not open folder: {exc}", severity="error", markup=False)
             return
         self.app.notify("Opening settings folder.")
 
@@ -355,7 +303,45 @@ class SettingsForm(Widget):
 
 
 def _settings_pane_id(group: str) -> str:
+    if group == "Config file":
+        return SETTINGS_CONFIG_PANE_ID
     return "settings-pane-" + group.lower().replace(" ", "-")
+
+
+class SettingsPage(FormScroll):
+    """Only build editors for categories the user opens."""
+
+    def __init__(self, group: str) -> None:
+        super().__init__(id=_settings_pane_id(group), classes="settings-page")
+        self.group = group
+
+    def compose(self) -> ComposeResult:
+        if self.group == "Config file":
+            with VerticalGroup(id="setting-row-config", classes="settings-section"):
+                yield Static("Settings file", classes="settings-section-title")
+                yield Static("", id="setting-value-config", markup=False)
+                yield inline_action_group(
+                    ActionButton("Copy path", "settings-copy-config", classes="settings-control"),
+                    ActionButton(
+                        "Open folder",
+                        "settings-open-config",
+                        classes="settings-control",
+                    ),
+                )
+            yield Button(
+                "Reset all settings",
+                id="settings-reset-all",
+                classes="settings-control",
+            )
+            return
+        if self.group == "Recovery defaults":
+            yield Static("", id="settings-recovery-summary", markup=False)
+        for title, rows in SETTINGS_SECTIONS[self.group]:
+            with VerticalGroup(classes="settings-section"):
+                yield Static(title, classes="settings-section-title")
+                for keys in rows:
+                    for key in keys:
+                        yield SettingField(DESCRIPTORS[key])
 
 
 class SettingField(VerticalGroup):
@@ -379,6 +365,39 @@ class SettingField(VerticalGroup):
             ),
             notice=InlineNotice(id=f"setting-help-{descriptor.key}", classes="setting-help"),
         )
+
+    def sync_value(self, settings: SettingsTaskState, *, write_locked: bool) -> None:
+        descriptor = self.descriptor
+        control_id = f"#setting-control-{descriptor.key}"
+        if descriptor.kind == "enum":
+            select = self.query_one(control_id, FormSelect)
+            options = _select_options(settings, descriptor)
+            select.sync_options(options)
+            select.sync_value(_select_value(settings, descriptor, options))
+            select.disabled = not bool(options)
+        elif descriptor.kind == "bool":
+            switch = self.query_one(control_id, Switch)
+            with switch.prevent(Switch.Changed):
+                value = bool(settings.setting_value(descriptor.key))
+                switch.value = not value if descriptor.key in INVERTED_SWITCHES else value
+        elif descriptor.kind in {"path", "save_path"}:
+            self.query_one(control_id, Button).tooltip = descriptor.action_label
+            update_static_text(
+                self.query_one(f"#setting-value-{descriptor.key}", Static),
+                settings.display_value(descriptor.key),
+            )
+        else:
+            field = self.query_one(control_id, Input)
+            if not field.has_focus or write_locked:
+                with field.prevent(Input.Changed):
+                    field.value = settings.edit_value(descriptor.key)
+        marker = self.query_one(f"#setting-marker-{descriptor.key}", Static)
+        if settings.setting_is_default(descriptor.key):
+            marker_text = ""
+        else:
+            marker_text = "Custom"
+        update_static_text(marker, marker_text)
+        marker.display = bool(marker_text)
 
     def show_issue(self, issue: TaskIssue | None) -> None:
         self.query_one(InlineNotice).sync_presentation(

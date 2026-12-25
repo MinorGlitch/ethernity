@@ -1,7 +1,8 @@
-"""Quorum and option editors for guided workflows."""
+"""Quorum and option editors for document workflows."""
 
 from __future__ import annotations
 
+from rich.text import Text
 from textual.containers import VerticalGroup
 from textual.content import Content
 from textual.message import Message
@@ -14,7 +15,6 @@ from ethernity.app.widgets.workflow.controls import (
     KeyedRadioSet,
     WorkflowIntegerInput,
     child_id,
-    merge_classes,
     sync_action,
     sync_static,
 )
@@ -67,7 +67,7 @@ class QuorumEditor(VerticalGroup):
         self._draft_dirty = False
         self._threshold_label = Label(
             Content.from_text(presentation.threshold_label, markup=False),
-            classes="field-text guided-quorum-label",
+            classes="field-text",
         )
         self._threshold = WorkflowIntegerInput(
             "",
@@ -77,7 +77,7 @@ class QuorumEditor(VerticalGroup):
         )
         self._count_label = Label(
             Content.from_text(presentation.count_label, markup=False),
-            classes="field-text guided-quorum-label",
+            classes="field-text",
         )
         self._count = WorkflowIntegerInput(
             "",
@@ -85,8 +85,8 @@ class QuorumEditor(VerticalGroup):
             id=child_id(id, "count"),
             classes="workspace-control",
         )
-        self._summary = Static("", classes="guided-summary", markup=False)
-        self._notice = InlineNotice(presentation.notice, classes="guided-quorum-notice")
+        self._summary = Static("", classes="workflow-summary", markup=False)
+        self._notice = InlineNotice(presentation.notice, classes="workflow-quorum-notice")
         threshold_field = FormRow(
             self._threshold_label,
             self._threshold,
@@ -98,14 +98,13 @@ class QuorumEditor(VerticalGroup):
         fields = VerticalGroup(
             threshold_field,
             count_field,
-            classes="guided-quorum-fields",
         )
         super().__init__(
             fields,
             self._summary,
             self._notice,
             id=id,
-            classes=merge_classes("guided-step-body", classes),
+            classes=classes,
         )
         self.sync_presentation(presentation)
 
@@ -223,7 +222,7 @@ class OptionsEditor(ActionEditor[OptionsBodyPresentation]):
         classes: str | None = None,
     ) -> None:
         self._values = tuple(
-            Static("", classes="guided-detail", markup=False) for _ in presentation.values
+            Static("", classes="workflow-detail", markup=False) for _ in presentation.values
         )
         self._choice_set = KeyedRadioSet(
             presentation.choices,
@@ -263,7 +262,7 @@ class OptionsEditor(ActionEditor[OptionsBodyPresentation]):
                 strict=True,
             )
         )
-        self._selects = VerticalGroup(*self._select_rows, classes="guided-selects")
+        self._selects = VerticalGroup(*self._select_rows)
         super().__init__(
             presentation,
             *self._values,
@@ -356,10 +355,9 @@ class OptionsEditor(ActionEditor[OptionsBodyPresentation]):
 
 def _select_options(
     field: SelectFieldPresentation,
-) -> tuple[tuple[Content, str], ...]:
-    return tuple(
-        (Content.from_text(option.label, markup=False), option.key) for option in field.options
-    )
+) -> tuple[tuple[Text, str], ...]:
+    # Type-to-search reads Rich Text and str prompts, not Content. Text keeps labels literal.
+    return tuple((Text(option.label), option.key) for option in field.options)
 
 
 def _options_have_visible_content(presentation: OptionsBodyPresentation) -> bool:

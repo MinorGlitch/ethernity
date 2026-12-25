@@ -36,7 +36,7 @@ def test_grouped_settings_snapshot(group, size, theme, update_tui_snapshots) -> 
 
     async def prepare(app, pilot):
         form = app.query_one(SettingsForm)
-        form.show_group(group)
+        await form.show_group(group)
         await pilot.pause()
         form.focus_active()
         await pilot.pause()

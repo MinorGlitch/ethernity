@@ -9,29 +9,28 @@ class WorkflowUiState:
     """Session-only editing and disclosure state for one task page.
 
     Task models continue to own domain values and validation. This object owns only what the
-    presentation needs to know about the currently expanded section and unfinished edits.
+    presentation needs to know about the currently focused section and unfinished edits.
     """
 
     step_keys: tuple[str, ...]
     active_step: str
     touched_fields: set[str] = field(default_factory=set)
     attempted_review: bool = False
-    advanced_expanded: bool = False
     source_assessment_loading: bool = False
     draft_values: dict[str, dict[str, str]] = field(default_factory=dict)
     draft_errors: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.step_keys:
-            raise ValueError("a guided workflow must define at least one step")
+            raise ValueError("a document workflow must define at least one step")
         if len(self.step_keys) != len(set(self.step_keys)):
-            raise ValueError("guided workflow step keys must be unique")
+            raise ValueError("document workflow step keys must be unique")
         self.activate(self.active_step)
 
     @classmethod
     def start(cls, *step_keys: str) -> WorkflowUiState:
         if not step_keys:
-            raise ValueError("a guided workflow must define at least one step")
+            raise ValueError("a document workflow must define at least one step")
         return cls(step_keys=step_keys, active_step=step_keys[0])
 
     def activate(self, step_key: str) -> None:

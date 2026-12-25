@@ -21,6 +21,7 @@ from tests.support import workflows as workflow_support
 from tests.support.app import run_app_test
 from tests.support.pilot import (
     wait_for_condition as _wait_for_condition,
+    wait_for_review_preparation,
 )
 
 pytestmark = pytest.mark.usefixtures("isolated_app_settings")
@@ -102,7 +103,7 @@ def test_textual_app_edit_settings_state(tmp_path) -> None:
             await pilot.pause()
             await app.action_edit_output()
             await workflow_support.save_picker_name(app, pilot, "backup-out")
-            app.query_one(SettingsForm).show_group("Advanced")
+            await app.query_one(SettingsForm).show_group("Advanced")
             await pilot.pause()
             qr_chunk = app.query_one("#setting-control-qr_chunk_size", Input)
             assert isinstance(qr_chunk, MaskedInput)
@@ -140,9 +141,6 @@ def test_textual_app_settings_categories_show_advanced_and_config_actions(tmp_pa
             await pilot.press("7")
 
             assert workflow_support.button_label(app, "#settings-reset-section") == "Reset section"
-            assert workflow_support.button_label(app, "#settings-reset-all") == "Reset all settings"
-            assert workflow_support.button_label(app, "#settings-copy-config") == "Copy path"
-            assert workflow_support.button_label(app, "#settings-open-config") == "Open folder"
             settings_form = app.query_one(SettingsForm)
             assert settings_form.active_group == "Printing"
             save_status = app.query_one("#settings-save-status", Static)
@@ -152,7 +150,10 @@ def test_textual_app_settings_categories_show_advanced_and_config_actions(tmp_pa
             assert settings_form.query_one("#settings-heading").region.y < save_status.region.y
             assert save_status.region.x > settings_form.region.x + settings_form.region.width // 2
 
-            settings_form.show_group("Config file")
+            await settings_form.show_group("Config file")
+            assert workflow_support.button_label(app, "#settings-reset-all") == "Reset all settings"
+            assert workflow_support.button_label(app, "#settings-copy-config") == "Copy path"
+            assert workflow_support.button_label(app, "#settings-open-config") == "Open folder"
             await pilot.pause()
             app.query_one("#settings-copy-config", Button).focus()
             await _wait_for_condition(
@@ -167,22 +168,25 @@ def test_textual_app_settings_categories_show_advanced_and_config_actions(tmp_pa
 
             assert settings_form.active_group == "Config file"
             workflow_support.assert_buttons_are_spaced(
-                app.query_one("#setting-row-config .inline-action-group")
+                app.query_one("#setting-row-config .inline-action-group"), compact=True
             )
             copy_path = app.query_one("#settings-copy-config", Button).region
             open_folder = app.query_one("#settings-open-config", Button).region
             assert copy_path.x + copy_path.width < open_folder.x
             assert workflow_support.static_text(app, "#settings-save-status") == "Saved"
+            await settings_form.show_group("Recovery defaults")
             assert (
                 workflow_support.static_text(app, "#settings-recovery-summary")
                 == "3 sheets; any 2 can restore"
             )
+            await settings_form.show_group("Security defaults")
             assert not app.query_one("#setting-help-backup_signing_key_mode").display
             signing_key_options = app.query_one(
                 "#setting-control-backup_signing_key_mode",
                 Select,
             )._options
             assert ("Default: embedded in backup", "__none__") in signing_key_options
+            await settings_form.show_group("Advanced")
             compression_options = app.query_one(
                 "#setting-control-backup_payload_codec",
                 Select,
@@ -194,7 +198,6 @@ def test_textual_app_settings_categories_show_advanced_and_config_actions(tmp_pa
             assert ("Automatic (recommended)", "auto") in compression_options
             assert ("Raw (recommended)", "raw") in qr_encoding_options
 
-            app.query_one(SettingsForm).show_group("Advanced")
             await pilot.pause()
             app.query_one("#setting-control-qr_chunk_size", Input).focus()
             await _wait_for_condition(
@@ -227,6 +230,7 @@ def test_textual_app_settings_middle_truncates_long_config_path(tmp_path) -> Non
         async with run_app_test(app, size=(96, 40)) as pilot:
             await pilot.press("7")
 
+            await app.query_one(SettingsForm).show_group("Config file")
             rendered_path = workflow_support.static_text(app, "#setting-value-config")
 
             assert "..." in rendered_path
@@ -275,7 +279,7 @@ def test_textual_app_settings_restores_section_and_all_defaults(tmp_path) -> Non
 
             app.query_one("#setting-control-render_style", Select).value = "forge"
             await pilot.pause()
-            app.query_one(SettingsForm).show_group("Advanced")
+            await app.query_one(SettingsForm).show_group("Advanced")
             await pilot.pause()
             qr_chunk = app.query_one("#setting-control-qr_chunk_size", Input)
             qr_chunk.value = ""
@@ -304,7 +308,7 @@ def test_textual_app_settings_restores_section_and_all_defaults(tmp_path) -> Non
             await pilot.click("#confirm-action-confirm")
             await pilot.pause()
 
-            workflow_support.assert_default_settings_saved(app, config_path)
+            await workflow_support.assert_default_settings_saved(app, config_path)
 
     asyncio.run(run())
 
@@ -345,6 +349,7 @@ def test_textual_app_settings_restores_focused_section_from_command_action(tmp_p
             assert app.settings_state.paper_size == "A4"
             assert app.settings_state.setting_value("qr_chunk_size") == 1024
             assert workflow_support.static_text(app, "#setting-marker-render_style") == ""
+            await app.query_one(SettingsForm).show_group("Advanced")
             assert workflow_support.static_text(app, "#setting-marker-qr_chunk_size") == "Custom"
 
     asyncio.run(run())
@@ -365,6 +370,7 @@ def test_textual_app_print_kit_warns_before_replacing_existing_pdf(tmp_path) -> 
             assert "Selected PDF file already exists" in workflow_support.preview_text(app)
 
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             review_text = workflow_support.read_review_text(app)
             assert "Warning" in review_text

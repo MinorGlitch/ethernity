@@ -63,10 +63,7 @@ def backup_groups(
             key="recovery",
             title="Recovery method",
             kind="radio",
-            values=(
-                section_value(sections["recovery"]),
-                WorkspaceValue("storage-note", "Storage", facts.storage_note),
-            ),
+            values=(section_value(sections["recovery"]),),
             choices=tuple(
                 ChoicePresentation(option.key, option.label, option.selected)
                 for option in facts.recovery_options

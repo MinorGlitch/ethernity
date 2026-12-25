@@ -9,7 +9,7 @@ from ethernity.app.application import EthernityApp
 from ethernity.app.widgets.workbench import WorkbenchSteps
 from ethernity.app.widgets.workflow.controls import InlineNotice
 from ethernity.app.widgets.workflow.options import QuorumEditor
-from ethernity.app.workflow_registry import build_guided_workflow
+from ethernity.app.workflow_registry import build_document_workflow
 from ethernity.app.workflow_state import WorkflowUiState
 from ethernity.tasks.presentation.models import (
     CompositeBodyPresentation,
@@ -19,13 +19,13 @@ from ethernity.tasks.presentation.models import (
 )
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from tests.support.app import run_app_test
-from tests.support.pilot import wait_for_condition
+from tests.support.pilot import wait_for_condition, wait_for_review_preparation
 
 
 def test_replacement_recovery_default_is_visible_and_custom_quorum_stays_collapsed() -> None:
     state = ReplaceRecoveryDocsTaskState()
     ui_state = WorkflowUiState.start("source", "unlock", "recovery", "output")
-    workflow = build_guided_workflow(
+    workflow = build_document_workflow(
         task="replace_recovery_docs",
         state=state,
         validation=state.validate_task(),
@@ -184,7 +184,7 @@ def test_replacement_invalid_quorum_blocks_review_and_stays_visible_at_80x24() -
             assert app.replace_recovery_docs_state.recovery_document_count == 7
 
             await pilot.click(app.query_one(WorkbenchSteps).button_for("review"))
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
 
             assert app.screen.query_one("#review-document")
             assert ui_state.active_step == "recovery"
@@ -206,12 +206,12 @@ def test_existing_replacement_destination_blocks_review_and_focuses_output(tmp_p
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("5")
             await pilot.click(app.query_one(WorkbenchSteps).button_for("review"))
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
 
             assert not app.screen.query("#review-document")
             assert app.workflow_ui_states["replace_recovery_docs"].active_step == "output"
             await app.action_primary()
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
             assert app.workflow_ui_states["replace_recovery_docs"].active_step == "output"
             assert any(
                 "choose a new folder" in str(notice.content) for notice in app.query(InlineNotice)
@@ -225,7 +225,7 @@ def test_existing_replacement_destination_blocks_review_and_focuses_output(tmp_p
             app._apply_replace_recovery_output_picked((output / "new-sheets",))
             await pilot.pause()
             await pilot.click(app.query_one(WorkbenchSteps).button_for("review"))
-            await pilot.pause()
+            await wait_for_review_preparation(pilot)
 
             assert app.screen.query_one("#review-execute", Button).disabled is False
             assert app.replace_recovery_docs_state.output_dir == output / "new-sheets"
@@ -288,6 +288,30 @@ def test_replacement_quorum_domain_update_avoids_invalid_intermediate_state() ->
 
     assert state.recovery_threshold == 2
     assert state.recovery_document_count == 3
+
+
+def test_replacement_form_leaves_the_custom_sheet_count_reminder_to_review() -> None:
+    state = ReplaceRecoveryDocsTaskState()
+    state.set_recovery_quorum(3, 5)
+    warnings = state.preview().warnings
+    assert [issue.message for issue in warnings if issue.section == "recovery"] == [
+        "Keep at least 3 of the 5 recovery sheets."
+    ]
+
+    workflow = build_document_workflow(
+        task="replace_recovery_docs",
+        state=state,
+        validation=state.validate_task(),
+        ui_state=WorkflowUiState.start("source", "unlock", "recovery", "output"),
+        review_summary=SummaryPresentation(title="", items=(), blockers=(), warnings=warnings),
+        review_label="Review replacement sheets",
+    )
+
+    assert workflow is not None
+    recovery = workflow.steps[2]
+    assert recovery.key == "recovery"
+    assert recovery.issue is None
+    assert recovery.severity == "none"
 
 
 def _empty_summary() -> SummaryPresentation:

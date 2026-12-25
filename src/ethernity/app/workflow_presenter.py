@@ -28,7 +28,6 @@ from ethernity.tasks.presentation.models import (
     StepBodyPresentation,
     StepPresentation,
     StepSeverity,
-    StepState,
     SummaryPresentation,
     UnlockBodyPresentation,
     WorkflowPresentation,
@@ -42,7 +41,11 @@ from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.source_assessment import SourceAssessableTaskState
 from ethernity.tasks.task_types import TaskKey
 
-GUIDED_WORKFLOW_SECTIONS: dict[TaskKey, tuple[tuple[str, tuple[str, ...]], ...]] = {
+DESIGN_OPTIONS = ("archive", "forge", "ledger", "maritime", "sentinel")
+# These warnings repeat a value shown on the same form. Review and command output keep them.
+_RESTATED_WARNINGS = frozenset({"REPLACE_RECOVERY_CUSTOM_QUORUM"})
+
+DOCUMENT_SECTIONS: dict[TaskKey, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "restore": (
         ("source", ("source",)),
         ("unlock", ("unlock",)),
@@ -72,12 +75,12 @@ GUIDED_WORKFLOW_SECTIONS: dict[TaskKey, tuple[tuple[str, tuple[str, ...]], ...]]
 def initial_workflow_ui_states() -> dict[TaskKey, WorkflowUiState]:
     return {
         task: WorkflowUiState.start(*(step for step, _sections in steps))
-        for task, steps in GUIDED_WORKFLOW_SECTIONS.items()
+        for task, steps in DOCUMENT_SECTIONS.items()
     }
 
 
-def is_guided_task(task: TaskKey) -> bool:
-    return task in GUIDED_WORKFLOW_SECTIONS
+def is_document_task(task: TaskKey) -> bool:
+    return task in DOCUMENT_SECTIONS
 
 
 def step_for_section(task: TaskKey, section: str | None) -> str | None:
@@ -86,60 +89,10 @@ def step_for_section(task: TaskKey, section: str | None) -> str | None:
     return next(
         (
             step_key
-            for step_key, section_keys in GUIDED_WORKFLOW_SECTIONS.get(task, ())
+            for step_key, section_keys in DOCUMENT_SECTIONS.get(task, ())
             if section in section_keys
         ),
         None,
-    )
-
-
-def restore_workflow_placeholder() -> WorkflowPresentation:
-    state = RestoreTaskState()
-    validation = state.validate_task()
-    return restore_workflow(
-        state=state,
-        validation=validation,
-        ui_state=WorkflowUiState.start("source", "unlock", "target", "destination"),
-        review_summary=SummaryPresentation(
-            title="",
-            items=(),
-            blockers=(),
-            warnings=(),
-        ),
-        review_label="Review restore",
-    )
-
-
-def add_files_workflow_placeholder() -> WorkflowPresentation:
-    state = AddFilesTaskState()
-    return add_files_workflow(
-        state=state,
-        validation=state.validate_task(),
-        ui_state=WorkflowUiState.start("source", "files", "unlock", "output"),
-        review_summary=_empty_summary(),
-        review_label="Review update",
-    )
-
-
-def rebuild_workflow_placeholder() -> WorkflowPresentation:
-    state = RebuildTaskState()
-    return rebuild_workflow(
-        state=state,
-        validation=state.validate_task(),
-        ui_state=WorkflowUiState.start("source", "unlock", "output"),
-        review_summary=_empty_summary(),
-        review_label="Review rebuild",
-    )
-
-
-def replace_recovery_workflow_placeholder() -> WorkflowPresentation:
-    state = ReplaceRecoveryDocsTaskState()
-    return replace_recovery_workflow(
-        state=state,
-        validation=state.validate_task(),
-        ui_state=WorkflowUiState.start("source", "unlock", "recovery", "output"),
-        review_summary=_empty_summary(),
-        review_label="Review replacement sheets",
     )
 
 
@@ -156,7 +109,7 @@ def restore_workflow(
             "source",
             "Backup source",
             _source_summary(state, sections["source"]),
-            _restore_source_body(state, ui_state),
+            _document_source_body(state, ui_state, "restore"),
         ),
         (
             "unlock",
@@ -201,7 +154,7 @@ def add_files_workflow(
             "source",
             "Backup source",
             _add_files_source_summary(state),
-            _add_files_source_body(state, ui_state),
+            _document_source_body(state, ui_state, "add-files"),
         ),
         (
             "files",
@@ -213,7 +166,7 @@ def add_files_workflow(
             "unlock",
             "Unlock and verify",
             f"{_unlock_summary(state, sections['unlock'])}; {sections['freshness'].summary}",
-            _add_files_unlock_body(state, sections, ui_state),
+            _maintenance_unlock_body(state, sections, ui_state, "add-files", show_version=True),
         ),
         (
             "output",
@@ -257,13 +210,19 @@ def rebuild_workflow(
             "unlock",
             "Unlock and verify",
             _rebuild_unlock_summary(state, sections),
-            _rebuild_unlock_body(state, sections, ui_state),
+            _maintenance_unlock_body(
+                state,
+                sections,
+                ui_state,
+                "rebuild",
+                show_version=state.backup_folder is not None or bool(state.source_paths),
+            ),
         ),
         (
             "output",
             "Rebuilt backup",
             sections["output"].summary,
-            _rebuild_output_body(state),
+            _print_output_body(state, "rebuild", "Choose output folder..."),
         ),
     )
     return _workflow_presentation(
@@ -308,7 +267,7 @@ def replace_recovery_workflow(
             "output",
             "Save sheets",
             sections["output"].summary,
-            _replacement_output_body(state),
+            _print_output_body(state, "replace", "Choose folder..."),
         ),
     )
     return _workflow_presentation(
@@ -355,24 +314,16 @@ def _workflow_presentation(
             else issue
         )
         visible_issue = None if _body_owns_notice(body, issue) else issue
-        complete = (
-            _step_complete(validation, section_keys)
-            and not (step_key == "source" and ui_state.source_assessment_loading)
-            and not ui_state.has_invalid_draft(step_key)
-        )
         steps.append(
             StepPresentation(
                 key=step_key,
                 title=step_title,
-                state=_step_state(
-                    active=step_key == ui_state.active_step,
-                    complete=complete,
-                ),
                 summary=summary,
                 body=body,
                 issue=visible_issue,
                 severity=_step_severity(
-                    warning=any(sections[key].status == "warning" for key in section_keys),
+                    warning=any(sections[key].status == "warning" for key in section_keys)
+                    and not _only_restates_form(review_summary, section_keys),
                     issue=state_issue,
                 ),
                 visible=step_key in visible_steps,
@@ -389,7 +340,6 @@ def _workflow_presentation(
             review_label,
             enabled=not ui_state.has_invalid_draft(),
         ),
-        review_summary=review_summary,
     )
 
 
@@ -421,19 +371,20 @@ def _visible_steps(
     return visible
 
 
-def _restore_source_body(
-    state: RestoreTaskState,
+def _document_source_body(
+    state: RestoreTaskState | AddFilesTaskState | ReplaceRecoveryDocsTaskState,
     ui_state: WorkflowUiState,
+    prefix: str,
 ) -> SourceBodyPresentation:
     assessment = _resolved_source_assessment(state, _recovery_source_assessment(state))
     return SourceBodyPresentation(
         primary_action=WorkspaceAction(
-            "workspace-restore-source",
+            f"workspace-{prefix}-source",
             "Change documents..." if assessment is not None else "Load backup documents...",
         ),
         secondary_actions=(
-            WorkspaceAction("workspace-restore-recovery-text", "Paste printed text..."),
-            WorkspaceAction("workspace-restore-payloads", "Load exported data..."),
+            WorkspaceAction(f"workspace-{prefix}-recovery-text", "Paste printed text..."),
+            WorkspaceAction(f"workspace-{prefix}-payloads", "Load exported data..."),
         ),
         assessment=assessment,
         loading=ui_state.source_assessment_loading,
@@ -599,26 +550,6 @@ def _destination_summary(state: RestoreTaskState) -> str:
     return display_path(state.output_path)
 
 
-def _add_files_source_body(
-    state: AddFilesTaskState,
-    ui_state: WorkflowUiState,
-) -> SourceBodyPresentation:
-    assessment = _resolved_source_assessment(state, _recovery_source_assessment(state))
-    return SourceBodyPresentation(
-        primary_action=WorkspaceAction(
-            "workspace-add-files-source",
-            "Change documents..." if assessment is not None else "Load backup documents...",
-        ),
-        secondary_actions=(
-            WorkspaceAction("workspace-add-files-recovery-text", "Paste printed text..."),
-            WorkspaceAction("workspace-add-files-payloads", "Load exported data..."),
-        ),
-        assessment=assessment,
-        loading=ui_state.source_assessment_loading,
-        notice=_source_assessment_notice(state),
-    )
-
-
 def _add_files_source_summary(
     state: AddFilesTaskState,
 ) -> str:
@@ -626,37 +557,44 @@ def _add_files_source_summary(
     return request.source_summary if request is not None else "Choose backup documents"
 
 
-def _add_files_unlock_body(
-    state: AddFilesTaskState,
+def _version_controls(
+    prefix: str, section: TaskSection, *, visible: bool, label: str = "Backup version"
+) -> CompositeBodyPartPresentation:
+    return CompositeBodyPartPresentation(
+        "trust",
+        OptionsBodyPresentation(
+            values=(WorkspaceValue("freshness", label, section.summary if visible else ""),),
+            actions=(
+                WorkspaceAction(
+                    f"workspace-{prefix}-freshness", "Use newest loaded version", visible=visible
+                ),
+                WorkspaceAction(
+                    f"workspace-{prefix}-fingerprint",
+                    "Enter expected fingerprint...",
+                    visible=visible,
+                ),
+            ),
+        ),
+        title="Backup version",
+    )
+
+
+def _maintenance_unlock_body(
+    state: AddFilesTaskState | RebuildTaskState,
     sections: Mapping[str, TaskSection],
     ui_state: WorkflowUiState,
+    prefix: str,
+    *,
+    show_version: bool,
 ) -> CompositeBodyPresentation:
     return CompositeBodyPresentation(
         parts=(
             CompositeBodyPartPresentation(
                 "unlock",
-                _unlock_body(state, action_key="workspace-add-files-unlock", ui_state=ui_state),
+                _unlock_body(state, action_key=f"workspace-{prefix}-unlock", ui_state=ui_state),
                 title="Unlock backup",
             ),
-            CompositeBodyPartPresentation(
-                "trust",
-                OptionsBodyPresentation(
-                    values=(
-                        WorkspaceValue(
-                            "freshness", "Backup version", sections["freshness"].summary
-                        ),
-                    ),
-                    actions=(
-                        WorkspaceAction(
-                            "workspace-add-files-freshness", "Use newest loaded version"
-                        ),
-                        WorkspaceAction(
-                            "workspace-add-files-fingerprint", "Enter expected fingerprint..."
-                        ),
-                    ),
-                ),
-                title="Backup version",
-            ),
+            _version_controls(prefix, sections["freshness"], visible=show_version),
         )
     )
 
@@ -692,11 +630,13 @@ def _add_files_paths_body(state: AddFilesTaskState) -> PathSelectionBodyPresenta
             WorkspaceAction(
                 "workspace-add-files-remove-selected",
                 "Remove selected",
+                visible=bool(items),
                 requires_selection=True,
             ),
             WorkspaceAction(
                 "workspace-add-files-clear-files",
                 "Clear all",
+                visible=bool(items),
                 enabled=bool(items),
             ),
         ),
@@ -726,48 +666,6 @@ def _rebuild_source_body(
     )
 
 
-def _rebuild_unlock_body(
-    state: RebuildTaskState,
-    sections: Mapping[str, TaskSection],
-    ui_state: WorkflowUiState,
-) -> CompositeBodyPresentation:
-    has_source = state.backup_folder is not None or bool(state.source_paths)
-    return CompositeBodyPresentation(
-        parts=(
-            CompositeBodyPartPresentation(
-                "unlock",
-                _unlock_body(state, action_key="workspace-rebuild-unlock", ui_state=ui_state),
-                title="Unlock backup",
-            ),
-            CompositeBodyPartPresentation(
-                "trust",
-                OptionsBodyPresentation(
-                    values=(
-                        WorkspaceValue(
-                            "freshness",
-                            "Backup version",
-                            sections["freshness"].summary if has_source else "",
-                        ),
-                    ),
-                    actions=(
-                        WorkspaceAction(
-                            "workspace-rebuild-freshness",
-                            "Use newest loaded version",
-                            visible=has_source,
-                        ),
-                        WorkspaceAction(
-                            "workspace-rebuild-fingerprint",
-                            "Enter expected fingerprint...",
-                            visible=has_source,
-                        ),
-                    ),
-                ),
-                title="Backup version",
-            ),
-        )
-    )
-
-
 def _rebuild_unlock_summary(
     state: RebuildTaskState,
     sections: Mapping[str, TaskSection],
@@ -778,7 +676,9 @@ def _rebuild_unlock_summary(
     return f"{unlock}; {sections['freshness'].summary}"
 
 
-def _rebuild_output_body(state: RebuildTaskState) -> CompositeBodyPresentation:
+def _print_output_body(
+    state: RebuildTaskState | ReplaceRecoveryDocsTaskState, prefix: str, action_label: str
+) -> CompositeBodyPresentation:
     return CompositeBodyPresentation(
         parts=(
             CompositeBodyPartPresentation(
@@ -788,8 +688,8 @@ def _rebuild_output_body(state: RebuildTaskState) -> CompositeBodyPresentation:
                     display_path=(str(state.output_dir) if state.output_dir is not None else ""),
                     empty_label="No output folder selected",
                     action=WorkspaceAction(
-                        "workspace-rebuild-output",
-                        "Choose output folder...",
+                        f"workspace-{prefix}-output",
+                        action_label,
                     ),
                 ),
                 title="Destination",
@@ -799,18 +699,17 @@ def _rebuild_output_body(state: RebuildTaskState) -> CompositeBodyPresentation:
                 OptionsBodyPresentation(
                     selects=(
                         SelectFieldPresentation(
-                            key="workspace-rebuild-paper",
+                            key=f"workspace-{prefix}-paper",
                             label="Paper size",
                             options=_paper_size_options(state.design),
                             value=state.paper_size,
                             allow_blank=False,
                         ),
                         SelectFieldPresentation(
-                            key="workspace-rebuild-design",
+                            key=f"workspace-{prefix}-design",
                             label="Print design",
                             options=tuple(
-                                SelectOptionPresentation(key, key.title())
-                                for key in ("archive", "forge", "ledger", "maritime", "sentinel")
+                                SelectOptionPresentation(key, key.title()) for key in DESIGN_OPTIONS
                             ),
                             value=state.design,
                             allow_blank=False,
@@ -828,56 +727,18 @@ def _replace_source_body(
     sections: Mapping[str, TaskSection],
     ui_state: WorkflowUiState,
 ) -> CompositeBodyPresentation:
-    selected = _recovery_source_method(state)
-    assessment = _resolved_source_assessment(state, _recovery_source_assessment(state))
-    scanned = selected == "scanned_pages"
     return CompositeBodyPresentation(
         parts=(
             CompositeBodyPartPresentation(
                 "source",
-                SourceBodyPresentation(
-                    primary_action=WorkspaceAction(
-                        "workspace-replace-source",
-                        (
-                            "Change documents..."
-                            if assessment is not None
-                            else "Load backup documents..."
-                        ),
-                    ),
-                    secondary_actions=(
-                        WorkspaceAction("workspace-replace-recovery-text", "Paste printed text..."),
-                        WorkspaceAction("workspace-replace-payloads", "Load exported data..."),
-                    ),
-                    assessment=assessment,
-                    loading=ui_state.source_assessment_loading,
-                    notice=_source_assessment_notice(state),
-                ),
+                _document_source_body(state, ui_state, "replace"),
                 title="Backup documents",
             ),
-            CompositeBodyPartPresentation(
-                "trust",
-                OptionsBodyPresentation(
-                    values=(
-                        WorkspaceValue(
-                            "freshness",
-                            "Scan version",
-                            sections["freshness"].summary if scanned else "",
-                        ),
-                    ),
-                    actions=(
-                        WorkspaceAction(
-                            "workspace-replace-freshness",
-                            "Use newest loaded version",
-                            visible=scanned,
-                        ),
-                        WorkspaceAction(
-                            "workspace-replace-fingerprint",
-                            "Enter expected fingerprint...",
-                            visible=scanned,
-                        ),
-                    ),
-                ),
-                title="Backup version",
+            _version_controls(
+                "replace",
+                sections["freshness"],
+                visible=_recovery_source_method(state) == "scanned_pages",
+                label="Scan version",
             ),
         )
     )
@@ -963,53 +824,6 @@ def _replacement_recovery_body(
                     ),
                 ),
                 title="Passphrase sheets",
-            ),
-        )
-    )
-
-
-def _replacement_output_body(
-    state: ReplaceRecoveryDocsTaskState,
-) -> CompositeBodyPresentation:
-    return CompositeBodyPresentation(
-        parts=(
-            CompositeBodyPartPresentation(
-                "destination",
-                DestinationBodyPresentation(
-                    label="Save to",
-                    display_path=(str(state.output_dir) if state.output_dir is not None else ""),
-                    empty_label="No output folder selected",
-                    action=WorkspaceAction(
-                        "workspace-replace-output",
-                        "Choose folder...",
-                    ),
-                ),
-                title="Destination",
-            ),
-            CompositeBodyPartPresentation(
-                "layout",
-                OptionsBodyPresentation(
-                    selects=(
-                        SelectFieldPresentation(
-                            key="workspace-replace-paper",
-                            label="Paper size",
-                            options=_paper_size_options(state.design),
-                            value=state.paper_size,
-                            allow_blank=False,
-                        ),
-                        SelectFieldPresentation(
-                            key="workspace-replace-design",
-                            label="Print design",
-                            options=tuple(
-                                SelectOptionPresentation(key, key.title())
-                                for key in ("archive", "forge", "ledger", "maritime", "sentinel")
-                            ),
-                            value=state.design,
-                            allow_blank=False,
-                        ),
-                    ),
-                ),
-                title="Page layout",
             ),
         )
     )
@@ -1127,22 +941,6 @@ def _paths_source_summary(paths: Sequence[Path]) -> str:
     return f"{format_count(len(paths), 'item')}: {first_path} and {len(paths) - 1} more"
 
 
-def _empty_summary() -> SummaryPresentation:
-    return SummaryPresentation(title="", items=(), blockers=(), warnings=())
-
-
-def _step_state(
-    *,
-    active: bool,
-    complete: bool,
-) -> StepState:
-    if active:
-        return "current"
-    if complete:
-        return "complete"
-    return "available"
-
-
 def _step_severity(
     *,
     warning: bool,
@@ -1174,7 +972,11 @@ def _step_issue(
         if error is not None:
             return InlineNoticePresentation(error.message, tone="error")
     warning = next(
-        (issue for issue in review_summary.warnings if issue.section in section_keys),
+        (
+            issue
+            for issue in review_summary.warnings
+            if issue.section in section_keys and issue.code not in _RESTATED_WARNINGS
+        ),
         None,
     )
     if warning is not None:
@@ -1182,19 +984,10 @@ def _step_issue(
     return None
 
 
+def _only_restates_form(review_summary: SummaryPresentation, section_keys: tuple[str, ...]) -> bool:
+    codes = {issue.code for issue in review_summary.warnings if issue.section in section_keys}
+    return bool(codes) and codes <= _RESTATED_WARNINGS
+
+
 def _sections_for_step(task: TaskKey, step_key: str) -> tuple[str, ...]:
-    return dict(GUIDED_WORKFLOW_SECTIONS.get(task, ())).get(step_key, ())
-
-
-def _step_complete(validation: TaskValidation, section_keys: tuple[str, ...]) -> bool:
-    return all(_section_complete(validation, section_key) for section_key in section_keys)
-
-
-def _section_complete(validation: TaskValidation, section_key: str) -> bool:
-    sections: Mapping[str, TaskSection] = {section.key: section for section in validation.sections}
-    section = sections.get(section_key)
-    if section is None or section.status not in {"ready", "warning", "optional"}:
-        return False
-    return not any(
-        issue.severity == "error" and issue.section == section_key for issue in validation.issues
-    )
+    return dict(DOCUMENT_SECTIONS.get(task, ())).get(step_key, ())

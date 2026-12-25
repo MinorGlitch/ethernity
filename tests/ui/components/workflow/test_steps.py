@@ -4,14 +4,14 @@ import asyncio
 from dataclasses import replace
 
 import pytest
+from textual.containers import VerticalGroup
 from textual.widgets import Button, Input, RadioSet, Static
 
 from ethernity.app.widgets.workflow.options import OptionsEditor
 from ethernity.app.widgets.workflow.source import SourceChooser
 from ethernity.app.widgets.workflow.steps import (
     CompositeStepBody,
-    WorkflowStep,
-    WorkflowStepStack,
+    WorkflowSection,
 )
 from ethernity.tasks.presentation.models import (
     ChoicePresentation,
@@ -33,7 +33,7 @@ from tests.support.workflow_widgets import (
 
 
 @pytest.mark.parametrize("focus_before_layout", [False, True])
-def test_step_stack_shows_active_editor_and_focuses_its_first_control(
+def test_workflow_sections_preserve_editors_and_focus_their_first_control(
     focus_before_layout: bool,
 ) -> None:
     async def run() -> None:
@@ -43,14 +43,12 @@ def test_step_stack_shows_active_editor_and_focuses_its_first_control(
                 StepPresentation(
                     "source",
                     "Backup source",
-                    "current",
                     "Choose a source",
                     sample_source_body(),
                 ),
                 StepPresentation(
                     "unlock",
                     "Unlock backup",
-                    "available",
                     "Waiting for source",
                     UnlockBodyPresentation(
                         methods=(ChoicePresentation("passphrase", "Passphrase", selected=True),)
@@ -59,36 +57,36 @@ def test_step_stack_shows_active_editor_and_focuses_its_first_control(
                 StepPresentation(
                     "destination",
                     "Destination",
-                    "available",
                     "Waiting for unlock",
                     DestinationBodyPresentation(),
                 ),
             ),
         )
-        stack = WorkflowStepStack(workflow, id="steps")
+        stack = VerticalGroup(
+            *(WorkflowSection(workflow.task_key, item) for item in workflow.steps)
+        )
         app = WorkflowWidgetHarness(stack)
         async with run_app_test(app, size=(80, 24)) as pilot:
-            steps = list(stack.query(WorkflowStep))
-            bodies = list(stack.query(".guided-step-body"))
+            steps = list(stack.query(WorkflowSection))
+            bodies = [step.editor for step in steps]
 
-            assert [body.display for body in bodies] == [True, False, False]
+            assert [body.display for body in bodies] == [True, True, True]
             assert steps[0].region.height > 0
-            assert steps[1].region.height == 0
+            assert steps[1].region.height > 0
             assert all(not step.can_focus for step in steps)
 
-            stack.focus_active()
+            steps[0].focus_editor()
             await pilot.pause()
             assert app.focused is stack.query_one("#workflow-restore-source-body-load", Button)
-            assert not steps[2].display
+            assert steps[2].display
 
             updated = replace(
                 workflow,
                 active_step="unlock",
                 steps=(
-                    replace(workflow.steps[0], state="complete", summary="4 scanned pages"),
+                    replace(workflow.steps[0], summary="4 scanned pages"),
                     replace(
                         workflow.steps[1],
-                        state="current",
                         summary="Passphrase required",
                         issue=InlineNoticePresentation(
                             "Enter the backup passphrase.",
@@ -99,15 +97,15 @@ def test_step_stack_shows_active_editor_and_focuses_its_first_control(
                     workflow.steps[2],
                 ),
             )
-            stack.sync_presentation(updated)
-            if focus_before_layout:
-                assert stack.query_one("#workflow-restore-unlock-body RadioSet").region.area == 0
-            else:
+            for panel, item in zip(steps, updated.steps, strict=True):
+                panel.section = item
+            if not focus_before_layout:
                 await pilot.pause()
-            stack.focus_active()
+            steps[1].focus_editor()
             await pilot.pause()
 
-            assert [body.display for body in bodies] == [False, True, False]
+            assert all(step.display for step in steps)
+            assert [step.editor for step in steps] == bodies
             assert not stack.query(".workflow-step-heading")
             assert app.focused is stack.query_one(
                 "#workflow-restore-unlock-body RadioSet", RadioSet
@@ -115,9 +113,9 @@ def test_step_stack_shows_active_editor_and_focuses_its_first_control(
             await pilot.press("tab")
             assert app.focused is stack.query_one("#workflow-restore-unlock-body Input", Input)
             assert "Enter the backup passphrase" in str(
-                steps[1].query_one(".guided-step-issue", Static).content
+                steps[1].query_one(".workflow-step-issue", Static).content
             )
-            assert all(body.region.bottom <= 24 for body in bodies if body.display)
+            assert app.focused.region.bottom <= 24
 
     asyncio.run(run())
 
@@ -189,11 +187,10 @@ def test_hidden_optional_section_stays_mounted_and_can_be_disclosed() -> None:
         workflow = sample_restore_workflow(
             active_step="source",
             steps=(
-                StepPresentation("source", "Backup", "current", "Loaded", sample_source_body()),
+                StepPresentation("source", "Backup", "Loaded", sample_source_body()),
                 StepPresentation(
                     "target",
                     "Version",
-                    "complete",
                     "Newest supplied version",
                     OptionsBodyPresentation(),
                     visible=False,
@@ -201,29 +198,20 @@ def test_hidden_optional_section_stays_mounted_and_can_be_disclosed() -> None:
                 StepPresentation(
                     "destination",
                     "Save to",
-                    "available",
                     "Choose folder",
                     DestinationBodyPresentation(),
                 ),
             ),
         )
-        stack = WorkflowStepStack(workflow)
+        stack = VerticalGroup(
+            *(WorkflowSection(workflow.task_key, item) for item in workflow.steps)
+        )
         app = WorkflowWidgetHarness(stack)
         async with run_app_test(app, size=(80, 24)) as pilot:
-            target = stack.query_one("#workflow-restore-target")
+            target = stack.query_one("#workflow-restore-target", WorkflowSection)
             assert target is not None and not target.display
             assert not stack.query_one("#workflow-restore-destination").disabled
-            stack.sync_presentation(
-                replace(
-                    workflow,
-                    active_step="target",
-                    steps=(
-                        replace(workflow.steps[0], state="complete"),
-                        replace(workflow.steps[1], visible=True, state="current"),
-                        workflow.steps[2],
-                    ),
-                )
-            )
+            target.section = replace(workflow.steps[1], visible=True)
             await pilot.pause()
             assert target.display
 

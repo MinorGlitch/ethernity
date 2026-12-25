@@ -503,7 +503,7 @@ class FilePickerScreen(ModalScreen[tuple[Path, ...] | None]):
             return "Select at least one file."
         if self._mode == FilePickerMode.OPEN_DIRECTORY:
             return "Highlight a folder, then choose Use folder."
-        return "Click a file to add it. For a folder, highlight it and choose Add folder."
+        return "Click a file to add it, or highlight a folder and choose Add folder."
 
     def _show_error(self, message: str | None) -> None:
         error = self.query_one("#file-picker-error", Static)

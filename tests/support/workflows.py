@@ -23,7 +23,6 @@ from ethernity.app.application import EthernityApp
 from ethernity.app.screens.file_picker import FilePickerScreen
 from ethernity.app.screens.paste_text import PasteTextScreen
 from ethernity.app.widgets.settings_form import SettingsForm
-from ethernity.app.widgets.workbench import WorkbenchSteps
 from ethernity.app.workspaces.workspace_controls import WorkspacePathList
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.rebuild import RebuildTaskState
@@ -35,6 +34,7 @@ from tests.support.pilot import (
     click_when_ready,
     wait_for_condition as _wait_for_condition,
     wait_for_focus,
+    wait_for_review_preparation,
     wait_for_widget,
 )
 
@@ -143,10 +143,6 @@ def workspace_text(app: EthernityApp) -> str:
     lines: list[str] = []
     for static in workspace.query(Static):
         lines.append(str(static.content))
-    # Completed choices stay beside their navigation steps.
-    if app.active_task != "settings":
-        for summary in app.query_one(WorkbenchSteps).query(".workbench-step-summary.completed"):
-            lines.append(str(summary.content))
     for path_list in workspace.query(SelectionList):
         lines.append(selection_list_text(path_list))
     for path_list in workspace.query(WorkspacePathList):
@@ -232,13 +228,13 @@ def button_label(app: EthernityApp, selector: str) -> str:
     return str(app.screen.query_one(selector, Button).label)
 
 
-def assert_buttons_are_spaced(container) -> None:
+def assert_buttons_are_spaced(container, *, compact: bool = False) -> None:
     buttons = [
         button for button in container.query(Button) if button.display and button.region.width > 0
     ]
     assert buttons
     for button in buttons:
-        assert button.region.height == (1 if button.screen.size.height < 28 else 3)
+        assert button.region.height == (1 if compact or button.screen.size.height < 28 else 3)
         assert len(str(button.label)) <= button.region.width
     for previous, current in zip(buttons, buttons[1:], strict=False):
         assert current.region.y == previous.region.y
@@ -249,10 +245,12 @@ def assert_modal_action_buttons_are_spaced(app: EthernityApp) -> None:
     assert_buttons_are_spaced(app.screen.query_one(".modal-action-row"))
 
 
-def assert_default_settings_saved(app: EthernityApp, config_path: Path) -> None:
+async def assert_default_settings_saved(app: EthernityApp, config_path: Path) -> None:
     assert app.settings_state.design == "sentinel"
     assert app.settings_state.setting_value("qr_chunk_size") == 512
+    await app.query_one(SettingsForm).show_group("Printing")
     assert static_text(app, "#setting-marker-render_style") == ""
+    await app.query_one(SettingsForm).show_group("Advanced")
     assert static_text(app, "#setting-marker-qr_chunk_size") == ""
     assert app.settings_state.validate_task().ready
     saved = SettingsTaskState.from_current(config_path)
@@ -273,6 +271,7 @@ async def exercise_add_files_review() -> None:
     async with run_app_test(add_app, size=(120, 32)) as pilot:
         await pilot.press("3")
         await pilot.press("ctrl+r")
+        await wait_for_review_preparation(pilot)
 
         review_text = read_review_text(add_app)
         assert "Add files to update-out" in review_text
@@ -308,6 +307,7 @@ async def exercise_rebuild_review() -> None:
     async with run_app_test(rebuild_app, size=(120, 32)) as pilot:
         await pilot.press("4")
         await pilot.press("ctrl+r")
+        await wait_for_review_preparation(pilot)
 
         review_text = read_review_text(rebuild_app)
         assert "Rebuild backup into rebuilt" in review_text
@@ -345,6 +345,7 @@ async def exercise_replacement_review() -> None:
     async with run_app_test(replace_app, size=(120, 32)) as pilot:
         await pilot.press("5")
         await pilot.press("ctrl+r")
+        await wait_for_review_preparation(pilot)
 
         review_text = read_review_text(replace_app)
         assert "Create replacement recovery sheets in replacement-docs" in review_text
@@ -403,7 +404,7 @@ async def enter_edit_field(
 
 
 async def open_reset_all(app: EthernityApp, pilot: Pilot) -> None:
-    app.query_one(SettingsForm).show_group("Config file")
+    await app.query_one(SettingsForm).show_group("Config file")
     await pilot.pause()
     app.query_one("#settings-reset-all", Button).focus()
     await pilot.press("enter")

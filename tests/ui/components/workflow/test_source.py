@@ -53,7 +53,7 @@ def test_source_chooser_keeps_decoded_details_visible_when_changing_documents() 
         chooser = SourceChooser(body, id="source")
         app = WorkflowWidgetHarness(chooser)
         async with run_app_test(app, size=(80, 24)) as pilot:
-            assessment = chooser.query_one(".guided-summary")
+            assessment = chooser.query_one(".workflow-summary")
             assert assessment.display
             details = [str(widget.content) for widget in assessment.query(Static)]
             assert "Backup 1234abcd" in details
@@ -72,10 +72,10 @@ def test_source_chooser_loading_state_explains_what_is_happening() -> None:
         chooser = SourceChooser(replace(sample_source_body(), loading=True), id="source")
         app = WorkflowWidgetHarness(chooser)
         async with run_app_test(app, size=(80, 24)) as pilot:
-            assert chooser.query_one(".guided-loading").display
-            label = chooser.query_one(".guided-loading-label", Static)
+            assert chooser.query_one(".workflow-loading").display
+            label = chooser.query_one(".workflow-loading-label", Static)
             assert str(label.content) == "Reading backup documents..."
-            assert chooser.query_one(".guided-source-actions").disabled
+            assert chooser.query_one(".workflow-source-actions").disabled
             await pilot.click("#source-load")
             await pilot.pause()
             assert app.source_actions == []
@@ -90,7 +90,7 @@ def test_source_actions_reflow_on_resize_and_remain_clickable() -> None:
         async with run_app_test(app, size=(120, 40)) as pilot:
             for width, columns in ((120, 3), (60, 2), (36, 1), (120, 3)):
                 await pilot.resize_terminal(width, 40)
-                actions = chooser.query_one(".guided-source-actions")
+                actions = chooser.query_one(".workflow-source-actions")
                 buttons = list(actions.query(Button))
                 assert actions.styles.grid_size_columns == columns
                 for button in buttons:
@@ -122,7 +122,7 @@ def test_hidden_source_actions_release_their_columns() -> None:
         async with run_app_test(app, size=(120, 40)) as pilot:
             chooser.sync_presentation(replace(body, secondary_actions=()))
             await pilot.pause()
-            actions = chooser.query_one(".guided-source-actions")
+            actions = chooser.query_one(".workflow-source-actions")
             primary = chooser.query_one("#source-load", Button)
             assert actions.styles.grid_size_columns == 1
             assert primary.region.width <= 34

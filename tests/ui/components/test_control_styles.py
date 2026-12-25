@@ -82,8 +82,8 @@ def test_radio_focus_highlights_candidate_without_changing_committed_choice(them
             height = 1 if size[1] < 28 else 3
             assert candidate.region.height == height
             lines = candidate.render_lines(Region(0, 0, candidate.region.width, height))
-            assert candidate.styles.outline_left[0] == "tall"
-            assert candidate.styles.outline_right[0] == "tall"
+            assert candidate.styles.outline_left[0] == ""
+            assert candidate.styles.outline_right[0] == ""
             assert [
                 i
                 for i, line in enumerate(lines)

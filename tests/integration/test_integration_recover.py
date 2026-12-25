@@ -19,6 +19,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 import segno
 
 from ethernity.config.install import DEFAULT_CONFIG_PATH
@@ -425,6 +426,15 @@ def test_restore_task_creates_a_folder_for_a_single_file_backup(tmp_path: Path) 
     destination = tmp_path / "recovered"
     state = RestoreTaskState(payloads_file=source, passphrase=phrase, output_path=destination)
     assert state.validate_task().ready
+    wrong_phrase = RestoreTaskState(payloads_file=source, passphrase="incorrect test phrase")
+    with pytest.raises(ValueError):
+        wrong_phrase.inspect_files()
+    assert not destination.exists()
+    inventory = state.inspect_files()
+    assert inventory.authenticated
+    assert inventory.files == (("note.txt", len(payload)),)
+    assert not destination.exists()
+    assert payload not in repr(inventory).encode()
     result = state.execute()
     assert result.ok
     assert result.output_paths == (destination / "note.txt",)

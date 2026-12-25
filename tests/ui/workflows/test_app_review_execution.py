@@ -33,6 +33,7 @@ from tests.support.pilot import (
     click_when_ready,
     wait_for_condition as _wait_for_condition,
     wait_for_focus,
+    wait_for_review_preparation,
     wait_for_widget,
 )
 
@@ -61,6 +62,7 @@ def test_textual_app_passphrase_is_inline_picker_is_modal_and_review_is_in_workb
             app.backup_state.output_dir = Path("backup-out")
             app.refresh_task_view()
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
             review_region = app.screen.query_one("#review-document").region
             assert review_region == app.query_one("#workbench-document").region
             assert review_region.width == app.query_one("#workbench-editor").content_size.width
@@ -76,6 +78,7 @@ def test_textual_app_blocked_review_focuses_first_requirement() -> None:
         app = EthernityApp()
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             assert not list(app.screen.query("#review-document"))
             assert app.screen.focused is app.query_one("#workspace-backup-files", Button)
@@ -168,6 +171,7 @@ def test_textual_app_review_can_execute_ready_backup(monkeypatch) -> None:
         )
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             assert workflow_support.static_text(app, "#review-title") == "Review backup"
             assert not list(app.screen.query("#review-status"))
@@ -229,6 +233,7 @@ def test_textual_app_backup_review_shows_risky_recovery_warning() -> None:
         )
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             review_text = workflow_support.read_review_text(app)
             assert "Warning" in review_text
@@ -250,6 +255,7 @@ def test_textual_app_backup_review_shows_custom_qr_warning() -> None:
         )
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             review_text = workflow_support.read_review_text(app)
             assert "Warning" in review_text
@@ -282,6 +288,7 @@ def test_textual_app_review_can_execute_print_kit(monkeypatch) -> None:
             assert "kit.pdf (current folder)" in workflow_support.checklist_text(app)
 
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             assert not list(app.screen.query("#review-status"))
             assert not list(app.screen.query("#review-summary"))
@@ -325,6 +332,7 @@ def test_textual_app_print_kit_review_shows_custom_qr_warning() -> None:
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("6")
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             review_text = workflow_support.read_review_text(app)
             assert "Warning" in review_text
@@ -353,6 +361,7 @@ def test_textual_app_review_shows_new_backup_inside_existing_parent(tmp_path) ->
             assert "Selected output folder already exists" not in workflow_support.preview_text(app)
 
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             review_text = workflow_support.read_review_text(app)
             assert str(output_dir / "backup-<id>") in review_text
@@ -438,6 +447,7 @@ def test_textual_app_restore_rejects_nonempty_destination_before_review(tmp_path
             assert any(issue.code == "RESTORE_DESTINATION_INVALID" for issue in issues)
             assert "not empty" in state.execution_plan().safety_notes[0]
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
             assert not list(app.screen.query("#review-document"))
             assert existing.read_text() == "keep me"
 
@@ -454,6 +464,7 @@ def test_textual_app_review_cancel_returns_without_losing_inputs() -> None:
         )
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             assert not list(app.screen.query("#review-status"))
 
@@ -463,7 +474,7 @@ def test_textual_app_review_cancel_returns_without_losing_inputs() -> None:
             assert not list(app.screen.query("#review-document"))
             assert [str(path) for path in app.backup_state.input_paths] == ["secrets.txt"]
             assert app.backup_state.output_dir == Path("backup-out")
-            assert workflow_support.button_label(app, "#canvas-primary") == "Continue >"
+            assert workflow_support.button_label(app, "#canvas-primary") == "Review backup"
 
     asyncio.run(run())
 
@@ -496,6 +507,7 @@ def test_textual_app_review_can_execute_ready_restore(monkeypatch) -> None:
         async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.press("2")
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             review_text = workflow_support.read_review_text(app)
             assert "Recover files into recovered" in review_text
@@ -540,6 +552,7 @@ def test_textual_app_rebuild_review_shows_stale_source_warning() -> None:
         async with run_app_test(app, size=(120, 40)) as pilot:
             await pilot.press("4")
             await pilot.press("ctrl+r")
+            await wait_for_review_preparation(pilot)
 
             review_text = workflow_support.read_review_text(app)
             assert "Warning" in review_text

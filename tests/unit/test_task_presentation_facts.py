@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.workflow_registry import WORKFLOWS, WorkflowDefinition, build_guided_workflow
+from ethernity.app.workflow_registry import WORKFLOWS, WorkflowDefinition, build_document_workflow
 from ethernity.app.workflow_state import WorkflowUiState
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_estimate import BackupEstimate
@@ -153,7 +153,7 @@ def test_mismatched_task_state_is_rejected_by_all_presenters() -> None:
     with pytest.raises(TypeError, match="Expected BackupTaskState"):
         build_review_details("backup", state, TaskExecutionPlan(summary="Backup"))
     with pytest.raises(TypeError, match="Expected RestoreTaskState"):
-        build_guided_workflow(
+        build_document_workflow(
             task="restore",
             state=BackupTaskState(),
             validation=TaskValidation(sections=()),

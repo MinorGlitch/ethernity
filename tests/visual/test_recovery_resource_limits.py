@@ -19,7 +19,7 @@ def test_restore_resource_limit_snapshot(size, update_tui_snapshots: bool) -> No
             task="restore",
             title="Restore files",
             result=TaskExecutionResult(status="failed", message="Restore failed."),
-            error="age scrypt logN=22 exceeds the hard limit 21",
+            error="age scrypt logN=23 exceeds the hard limit 22",
         )
         app.query_one(TaskCanvas).present_document(screen)
         await pilot.pause()

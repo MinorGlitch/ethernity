@@ -51,7 +51,7 @@ def test_textual_app_custom_quorum_updates_do_not_trip_assignment_validation() -
                 QuorumEditor,
             )
             assert quorum.values == (4, 5)
-            assert str(quorum.query_one(".guided-summary", Static).content) == (
+            assert str(quorum.query_one(".workflow-summary", Static).content) == (
                 "Create 5 sheets; any 4 can restore"
             )
             assert "Keep at least 4 of the 5 recovery sheets." in workflow_support.preview_text(app)
@@ -70,7 +70,7 @@ def test_textual_app_backup_advanced_controls_are_real(tmp_path) -> None:
     async def run() -> None:
         app = EthernityApp()
         async with run_app_test(app, size=(140, 72)) as pilot:
-            assert workflow_support.button_label(app, "#canvas-primary") == "Continue >"
+            assert workflow_support.button_label(app, "#canvas-primary") == "Review backup"
 
             await pilot.click(app.query_one(WorkbenchSteps).button_for("recovery"))
 
@@ -261,7 +261,7 @@ def test_textual_app_selected_file_sections_show_size_and_base_folder(tmp_path) 
                 "#workflow-add_files-files-body",
                 PathSelectionEditor,
             )
-            status = str(editor.query_one(".guided-summary", Static).content)
+            status = str(editor.query_one(".workflow-summary", Static).content)
 
             assert status == "1 file"
             assert "12 bytes" in workflow_support.preview_text(add_app)

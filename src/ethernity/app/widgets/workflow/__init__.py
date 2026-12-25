@@ -1,1 +1,1 @@
-"""Guided workflow widgets, organized by editing responsibility."""
+"""Workflow widgets, organized by editing responsibility."""

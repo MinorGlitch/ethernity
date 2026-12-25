@@ -2,18 +2,17 @@ from __future__ import annotations
 
 from textual.app import ComposeResult
 from textual.containers import VerticalGroup
+from textual.reactive import var
 from textual.widgets import Static
 
 from ethernity.app.widgets.collapsible import AppCollapsible
-from ethernity.app.widgets.form import FormRow, FormScroll, FormSection
+from ethernity.app.widgets.form import FormRow, FormSection
 from ethernity.app.widgets.static_text import update_static_text
 from ethernity.app.widgets.workflow.controls import InlineNotice
-from ethernity.app.widgets.workflow.steps import WorkflowStepStack
-from ethernity.app.workflow_presenter import add_files_workflow_placeholder
+from ethernity.app.workspaces.document import DocumentWorkspace
 from ethernity.app.workspaces.workspace_controls import (
     QR_DENSITY_HELP,
     SIGNATURE_SOURCE_OPTIONS,
-    BaseWorkspace,
     control_value,
     field_row,
     group,
@@ -22,32 +21,73 @@ from ethernity.app.workspaces.workspace_controls import (
     update_issue_note,
     value,
 )
-from ethernity.tasks.presentation.models import TaskPresentation, WorkspaceAction
+from ethernity.tasks.presentation.models import TaskPresentation, WorkspaceAction, WorkspaceGroup
 
 
-class AddFilesWorkspace(BaseWorkspace):
-    task_key = "add_files"
+class MaintenanceWorkspace(DocumentWorkspace):
+    """Update and rebuild share the same verification and density controls."""
 
-    step_sections = {
-        "source": ("add-files-verification-section",),
-        "files": ("add-files-series-section", "add-files-paths-section"),
-        "output": ("add-files-qr-section", "add-files-recovery-section"),
-    }
+    advanced: var[WorkspaceGroup | None] = var(None, init=False)
 
-    def compose(self) -> ComposeResult:
-        with FormScroll(classes="task-workspace"):
-            yield WorkflowStepStack(add_files_workflow_placeholder(), id="add-files-step-stack")
-            with VerticalGroup(id="add-files-verification-section", classes="workspace-options"):
-                with AppCollapsible(
-                    title="Verification",
-                    id="add-files-verification-options",
-                ):
+    def section_options(self, key: str) -> ComposeResult:
+        prefix = self.task_key.replace("_", "-")
+        if key == "source":
+            with VerticalGroup(id=f"{prefix}-verification-section", classes="workspace-options"):
+                with AppCollapsible(title="Verification", id=f"{prefix}-verification-options"):
                     yield labeled_select_row(
                         "Signatures from",
-                        "workspace-add-files-signature-source",
+                        f"workspace-{prefix}-signature-source",
                         SIGNATURE_SOURCE_OPTIONS,
                     )
-                yield InlineNotice(id="add-files-verification-notice")
+                yield InlineNotice(id=f"{prefix}-verification-notice")
+        elif key == "output":
+            with VerticalGroup(id=f"{prefix}-qr-section", classes="workspace-options"):
+                with AppCollapsible(title="QR density", id=f"{prefix}-qr-options"):
+                    yield field_row(
+                        "Density",
+                        f"{prefix}-qr-chunk-size-value",
+                        WorkspaceAction(f"workspace-{prefix}-qr-chunk-size", "Set QR density..."),
+                        tooltip=QR_DENSITY_HELP,
+                    )
+                yield InlineNotice(id=f"{prefix}-qr-notice")
+
+    def update_presentation(self, presentation: TaskPresentation) -> None:
+        super().update_presentation(presentation)
+        self.advanced = group(presentation, "advanced")
+        prefix = self.task_key.replace("_", "-")
+        update_issue_note(
+            self, f"{prefix}-qr-notice", presentation, f"{self.task_key.upper()}_CUSTOM_QR_DENSITY"
+        )
+        update_issue_note(
+            self,
+            f"{prefix}-verification-notice",
+            presentation,
+            f"{self.task_key.upper()}_SIGNATURE_SOURCE_CONFLICT",
+        )
+
+    def watch_advanced(self, advanced: WorkspaceGroup) -> None:
+        prefix = self.task_key.replace("_", "-")
+        self.query_one(f"#{prefix}-verification-options", AppCollapsible).set_heading(
+            "Verification", value(advanced, "signature-source")
+        )
+        self.query_one(f"#{prefix}-qr-options", AppCollapsible).set_heading(
+            "QR density", value(advanced, "qr-chunk-size")
+        )
+        self.sync_selects(advanced, {"signature-source": f"#workspace-{prefix}-signature-source"})
+        self.sync_values(advanced, {"qr-chunk-size": f"#{prefix}-qr-chunk-size-value"})
+        update_buttons(self, advanced.actions)
+
+
+class RebuildWorkspace(MaintenanceWorkspace):
+    task_key = "rebuild"
+
+
+class AddFilesWorkspace(MaintenanceWorkspace):
+    task_key = "add_files"
+
+    def section_options(self, key: str) -> ComposeResult:
+        yield from super().section_options(key)
+        if key == "files":
             with VerticalGroup(id="add-files-paths-section", classes="workspace-options"):
                 with AppCollapsible(
                     title="File paths",
@@ -83,18 +123,7 @@ class AddFilesWorkspace(BaseWorkspace):
                     ),
                     id="add-files-update-mode-summary",
                 )
-            with VerticalGroup(id="add-files-qr-section", classes="workspace-options"):
-                with AppCollapsible(
-                    title="QR density",
-                    id="add-files-qr-options",
-                ):
-                    yield field_row(
-                        "Density",
-                        "add-files-qr-chunk-size-value",
-                        WorkspaceAction("workspace-add-files-qr-chunk-size", "Set QR density..."),
-                        tooltip=QR_DENSITY_HELP,
-                    )
-                yield InlineNotice(id="add-files-qr-notice")
+        elif key == "output":
             with FormSection("Recovery sheets", id="add-files-recovery-section"):
                 yield field_row(
                     "New sheets",
@@ -104,22 +133,10 @@ class AddFilesWorkspace(BaseWorkspace):
                     ),
                 )
 
-    def update_presentation(self, presentation: TaskPresentation) -> None:
-        super().update_presentation(presentation)
-        if presentation.workflow is None:
-            raise ValueError("add-files workspace requires a guided workflow presentation")
-        self.query_one("#add-files-step-stack", WorkflowStepStack).sync_presentation(
-            presentation.workflow
-        )
-        advanced = group(presentation, "advanced")
+    def watch_advanced(self, advanced: WorkspaceGroup) -> None:
+        super().watch_advanced(advanced)
         self.query_one("#add-files-paths-options", AppCollapsible).set_heading(
             "File paths", value(advanced, "base-dir")
-        )
-        self.query_one("#add-files-verification-options", AppCollapsible).set_heading(
-            "Verification", value(advanced, "signature-source")
-        )
-        self.query_one("#add-files-qr-options", AppCollapsible).set_heading(
-            "QR density", value(advanced, "qr-chunk-size")
         )
         locked = control_value(advanced, "update-mode-locked") == "locked"
         self.query_one("#add-files-update-mode-choice").display = not locked
@@ -130,24 +147,12 @@ class AddFilesWorkspace(BaseWorkspace):
             advanced,
             {
                 "update-mode": "#workspace-add-files-update-mode",
-                "signature-source": "#workspace-add-files-signature-source",
             },
         )
-        update_issue_note(self, "add-files-qr-notice", presentation, "ADD_FILES_CUSTOM_QR_DENSITY")
-
         self.sync_values(
             advanced,
             {
                 "base-dir": "#add-files-base-dir-value",
-                "qr-chunk-size": "#add-files-qr-chunk-size-value",
                 "recovery-sheets": "#add-files-recovery-sheets-value",
             },
         )
-
-        update_issue_note(
-            self,
-            "add-files-verification-notice",
-            presentation,
-            "ADD_FILES_SIGNATURE_SOURCE_CONFLICT",
-        )
-        update_buttons(self, advanced.actions)

@@ -55,7 +55,7 @@ def test_focused_buttons_do_not_underline_labels_or_blank_padding(theme, size) -
             await wait_for_focus(
                 pilot, await wait_for_widget(pilot, "#setting-control-render_style")
             )
-            app.query_one(SettingsForm).show_group("Config file")
+            await app.query_one(SettingsForm).show_group("Config file")
             copy = app.query_one("#settings-copy-config", Button)
             copy.focus()
             await wait_for_focus(pilot, copy)
@@ -64,12 +64,17 @@ def test_focused_buttons_do_not_underline_labels_or_blank_padding(theme, size) -
             assert rail.content_region.contains_region(rail.button_for("Config file").region)
 
     def assert_clean_button(button: Button) -> None:
-        height = 1 if size[1] < 28 else 3
+        compact = button.id in {
+            "workbench-step-0",
+            "workspace-backup-files",
+            "settings-copy-config",
+        }
+        height = 1 if compact or size[1] < 28 else 3
         assert button.has_focus
         assert button.region.height == height
         lines = button.render_lines(Region(0, 0, button.region.width, height))
-        assert button.styles.outline_left[0] == "tall"
-        assert button.styles.outline_right[0] == "tall"
+        assert button.styles.outline_left[0] == ""
+        assert button.styles.outline_right[0] == ""
         contents = [line.crop(1, button.region.width - 1) for line in lines]
         assert [i for i, line in enumerate(contents) if line.text.strip()] == [height // 2]
         assert str(button.label) in lines[height // 2].text
@@ -107,7 +112,7 @@ def test_open_directory_current_folder_confirms_immediately(tmp_path: Path) -> N
 def test_navigation_uses_compact_readable_state_cues() -> None:
     async def run() -> None:
         app = EthernityApp()
-        async with run_app_test(app, size=(160, 32)) as pilot:
+        async with run_app_test(app, size=(120, 32)) as pilot:
             await pilot.click("#nav-manage")
             await pilot.pause()
             nav = app.query_one("#nav-list", ListView)

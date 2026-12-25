@@ -10,7 +10,6 @@ from ethernity.app.widgets.workflow.controls import (
     InlineNotice,
     WorkspaceActionRequested,
     child_id,
-    merge_classes,
     sync_action,
     sync_static,
 )
@@ -43,25 +42,25 @@ class SourceChooser(VerticalGroup):
         self._actions = ResponsiveActions(
             self._primary,
             *self._secondary,
-            classes="guided-source-actions",
+            classes="workflow-source-actions",
         )
         self._loading_status = HorizontalGroup(
             LoadingIndicator(id=child_id(id, "loading")),
-            Static("Reading backup documents...", classes="guided-loading-label", markup=False),
-            classes="guided-loading",
+            Static("Reading backup documents...", classes="workflow-loading-label", markup=False),
+            classes="workflow-loading",
         )
-        self._source_summary = Static("", classes="guided-detail", markup=False)
-        self._identity = Static("", classes="guided-detail", markup=False)
-        self._version = Static("", classes="guided-detail", markup=False)
-        self._documents = Static("", classes="guided-detail", markup=False)
-        self._unlock = Static("", classes="guided-detail", markup=False)
+        self._source_summary = Static("", classes="workflow-detail", markup=False)
+        self._identity = Static("", classes="workflow-detail", markup=False)
+        self._version = Static("", classes="workflow-detail", markup=False)
+        self._documents = Static("", classes="workflow-detail", markup=False)
+        self._unlock = Static("", classes="workflow-detail", markup=False)
         self._assessment = VerticalGroup(
             self._source_summary,
             self._identity,
             self._version,
             self._documents,
             self._unlock,
-            classes="guided-summary",
+            classes="workflow-summary",
         )
         self._notice = InlineNotice(presentation.notice)
         super().__init__(
@@ -70,7 +69,7 @@ class SourceChooser(VerticalGroup):
             self._loading_status,
             self._notice,
             id=id,
-            classes=merge_classes("guided-step-body", classes),
+            classes=classes,
         )
         self.sync_presentation(presentation)
 
