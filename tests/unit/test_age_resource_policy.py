@@ -128,18 +128,65 @@ def test_decryption_worker_has_room_for_the_highest_accepted_work_factor() -> No
     )
 
 
-def test_encryption_keeps_whatever_work_factor_the_age_library_selects(monkeypatch) -> None:
+def _choose_work_factors(monkeypatch, *factors: int) -> list[tuple[bytes, str]]:
+    """Make age choose each factor in turn, and return the list its calls are recorded in."""
+    calls: list[tuple[bytes, str]] = []
+
+    def encrypt(data: bytes, passphrase: str) -> bytes:
+        calls.append((data, passphrase))
+        return _synthetic_age_document(factors[len(calls) - 1])
+
+    monkeypatch.setattr(age_runtime.pyrage_passphrase, "encrypt", encrypt)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "factor",
+    (
+        age_runtime.AGE_RETRY_BELOW_SCRYPT_LOG_N,
+        MAX_RECOVERY_SCRYPT_LOG_N,
+        MAX_RECOVERY_SCRYPT_LOG_N + 3,
+    ),
+)
+def test_encryption_keeps_a_high_enough_work_factor_without_a_cap(monkeypatch, factor) -> None:
+    calls = _choose_work_factors(monkeypatch, factor)
+
+    ciphertext, _ = age_runtime.encrypt_bytes_with_passphrase(b"data", passphrase="secret")
+
+    assert ciphertext == _synthetic_age_document(factor)
+    assert calls == [(b"data", "secret")]
+
+
+@pytest.mark.parametrize(
+    ("factors", "kept"),
+    (
+        ((15, 19), 19),
+        ((17, 13, 18), 18),
+        ((13, 16, 14), 16),
+        ((16, 15, 13), 16),
+    ),
+)
+def test_encryption_tries_again_after_a_low_work_factor(monkeypatch, factors, kept) -> None:
+    calls = _choose_work_factors(monkeypatch, *factors)
+
+    ciphertext, passphrase = age_runtime.encrypt_bytes_with_passphrase(b"data")
+
+    assert ciphertext == _synthetic_age_document(kept)
+    assert calls == [(b"data", passphrase)] * len(factors)
+
+
+def test_encryption_error_is_not_tried_again(monkeypatch) -> None:
     calls = []
 
     def encrypt(data: bytes, passphrase: str) -> bytes:
         calls.append(data)
-        return _synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N + 3)
+        raise ValueError("boom")
 
     monkeypatch.setattr(age_runtime.pyrage_passphrase, "encrypt", encrypt)
 
-    ciphertext, _ = age_runtime.encrypt_bytes_with_passphrase(b"data", passphrase="secret")
+    with pytest.raises(age_runtime.AgeError, match="boom"):
+        age_runtime.encrypt_bytes_with_passphrase(b"data", passphrase="secret")
 
-    assert ciphertext == _synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N + 3)
     assert calls == [b"data"]
 
 

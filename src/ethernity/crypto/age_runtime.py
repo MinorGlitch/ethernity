@@ -28,8 +28,10 @@ from pyrage import passphrase as pyrage_passphrase
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES, MAX_DECOMPRESSED_PAYLOAD_BYTES
 from ethernity.core.failures import FailureStage
 from ethernity.crypto.age_policy import (
+    MAX_RECOVERY_SCRYPT_LOG_N,
     AgeScryptProfile,
     RecoveryResourceLimitError,
+    inspect_age_scrypt_stanza,
     preflight_age_scrypt,
 )
 from ethernity.crypto.passphrases import (
@@ -57,6 +59,11 @@ AGE_WORKER_MAX_MEMORY_BYTES = 5 * 1024 * 1024 * 1024
 AGE_SPEED_CHECK_ATTEMPTS = 5
 AGE_SPEED_CHECK_RETRY_SECONDS = 0.1
 _AGE_WORK_REFUSAL = "excessive work parameter"
+# age picks the work factor for a new backup from the same kind of short run, so a brief pause can
+# make it choose far too little work. Below this factor, encrypt again and keep the strongest
+# result. A computer that really is this slow still gets the best factor it reached.
+AGE_RETRY_BELOW_SCRYPT_LOG_N = 18
+AGE_ENCRYPTION_ATTEMPTS = 3
 
 
 @dataclass
@@ -90,8 +97,31 @@ def _wrap_pyrage_error(exc: Exception) -> AgeError:
 
 
 def _encrypt_with_pyrage(data: bytes, passphrase: str) -> bytes:
-    """Encrypt bytes with pyrage passphrase mode."""
+    """Encrypt bytes, trying again while age picks a low work factor."""
 
+    strongest = b""
+    strongest_log_n = 0
+    for _attempt in range(AGE_ENCRYPTION_ATTEMPTS):
+        ciphertext = _encrypt_once_with_pyrage(data, passphrase)
+        log_n = _selected_scrypt_log_n(ciphertext)
+        if log_n > strongest_log_n:
+            strongest, strongest_log_n = ciphertext, log_n
+        if strongest_log_n >= AGE_RETRY_BELOW_SCRYPT_LOG_N:
+            break
+    return strongest
+
+
+def _selected_scrypt_log_n(ciphertext: bytes) -> int:
+    """Return the factor age chose, counting any above the readers' limit as just over it."""
+
+    try:
+        return inspect_age_scrypt_stanza(ciphertext).log_n
+    except RecoveryResourceLimitError:
+        # Reading the new backup back reports this; it is not a reason to encrypt again.
+        return MAX_RECOVERY_SCRYPT_LOG_N + 1
+
+
+def _encrypt_once_with_pyrage(data: bytes, passphrase: str) -> bytes:
     try:
         return pyrage_passphrase.encrypt(data, passphrase)
     except (ValueError, TypeError, RuntimeError, OSError) as exc:

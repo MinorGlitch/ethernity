@@ -198,7 +198,12 @@ memory limits. Work must not continue in the application process after a worker 
 
 The age library picks the work factor by timing the computer that creates the backup: it aims
 for about one second of work and has no upper limit of its own. The writer does not set or
-cap the factor. Both readers accept up to 22 because that is the most a browser can run:
+cap the factor. A brief pause during that timing can make age choose far too little work, so when
+the factor is below 18 the writer encrypts again, up to three times in total, and keeps the
+strongest result. A computer that really is that slow keeps its best factor and spends about two
+more seconds on each encryption.
+
+Both readers accept up to 22 because that is the most a browser can run:
 factor 22 needs one 4 GiB buffer, which Chrome, Firefox and Safari allocate, and factor 23
 needs 8 GiB, which Safari refuses. A new backup is read back through the desktop reader
 before it is saved, so a factor above 22 stops backup creation.
