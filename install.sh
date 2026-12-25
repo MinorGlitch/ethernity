@@ -98,6 +98,12 @@ case "$(uname -m)" in
     aarch64|arm64) arch=arm64 ;;
     *) fail 'Supported Linux architectures are x86_64 and arm64' ;;
 esac
+missing=''
+for tool in awk grep gzip mktemp sha256sum tar; do
+    command -v "$tool" >/dev/null || missing="$missing $tool"
+done
+[ -n "$archive" ] || command -v curl >/dev/null || missing="$missing curl"
+[ -z "$missing" ] || fail "Install these tools first, then retry:$missing"
 glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || fail 'This build requires glibc 2.35 or newer; musl/Alpine is not supported'
 glibc=${glibc#glibc }
 awk -v v="$glibc" 'BEGIN { split(v,a,"."); exit !(a[1]>2 || (a[1]==2 && a[2]>=35)) }' || fail 'This build requires glibc 2.35 or newer'

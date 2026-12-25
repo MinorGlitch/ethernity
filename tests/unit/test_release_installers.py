@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 import subprocess
+import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 from scripts import package_pyinstaller
@@ -123,3 +126,28 @@ def test_pypi_stops_on_bad_signature(tmp_path, monkeypatch, python_release):
     with pytest.raises(subprocess.CalledProcessError):
         python_package.prepare("MinorGlitch/ethernity", "v1.2.0", tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="install.sh is for Linux")
+@pytest.mark.parametrize("missing", ["awk", "curl", "tar"])
+def test_linux_installer_names_a_missing_tool(tmp_path, missing):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("mkdir", "rm", "rmdir"):
+        (tools / name).symlink_to(shutil.which(name))
+    stubs = dict.fromkeys(("awk", "curl", "grep", "gzip", "mktemp", "sha256sum", "tar"), "exit 0")
+    stubs["uname"] = 'if [ "$1" = -s ]; then echo Linux; else echo x86_64; fi'
+    del stubs[missing]
+    for name, body in stubs.items():
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    script = Path(__file__).parents[2] / "install.sh"
+    result = subprocess.run(
+        ["/bin/sh", script, "--install-root", tmp_path / "app", "--bin-dir", tmp_path / "bin"],
+        env={"HOME": str(tmp_path), "PATH": str(tools)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stderr == f"Error: Install these tools first, then retry: {missing}\n"
