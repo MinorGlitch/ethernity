@@ -12,6 +12,7 @@ import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from itertools import count
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -46,6 +47,14 @@ _SVG_TEXT = re.compile(
 )
 _SVG_COLOUR = re.compile(r"fill(?:=\"|: )(#[0-9a-f]{6})")
 _LOOK_AGAIN = 0.2  # seconds a waiting test trusts "nothing changed" before it looks again
+# Seconds a test waits for an outcome before it fails. A passing test never waits this long. On a
+# machine with every core taken, opening one screen took nine seconds, so ten was too few.
+PATIENCE = 60
+
+
+def quick_clock() -> Callable[[], float]:
+    """A clock that is a second further at each look, so that no press comes too early."""
+    return count().__next__
 
 
 class Desk:
@@ -185,7 +194,9 @@ class Desk:
             before = now
             await self._pilot.pause()
 
-    async def until(self, condition: Callable[[], bool], what: str, *, timeout: float = 10) -> None:
+    async def until(
+        self, condition: Callable[[], bool], what: str, *, timeout: float = PATIENCE
+    ) -> None:
         """Wait for a condition, looking again each time the app has handled a message."""
         try:
             async with asyncio.timeout(timeout):
@@ -197,6 +208,9 @@ class Desk:
                         break
                     await self._next_look()
         except TimeoutError:
+            # The time can end while the app is still at work, between two looks.
+            if condition():
+                return
             raise AssertionError(f"Timed out waiting for {what}. Screen:\n{self.text}") from None
         raise AssertionError(f"The desk closed while a test waited for {what}.")
 
@@ -349,5 +363,6 @@ async def desk(
         if settings_file is None:
             settings_file = Path(folder) / "config.toml"
             copyfile(DEFAULT_CONFIG_PATH, settings_file)
-        async with open_desk(DeskApp(tasks, settings_file=settings_file), size=size) as opened:
+        app = DeskApp(tasks, settings_file=settings_file, clock=quick_clock())
+        async with open_desk(app, size=size) as opened:
             yield opened

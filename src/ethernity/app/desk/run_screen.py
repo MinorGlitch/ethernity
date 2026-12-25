@@ -7,11 +7,12 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import Literal, Protocol
+from time import monotonic
+from typing import Literal, Protocol, Self
 
 from rich.cells import cell_len, chop_cells
 from textual import on, work
-from textual.app import ComposeResult
+from textual.app import ComposeResult, RenderResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
@@ -67,6 +68,9 @@ Mode = Literal["look", "running", "stopping", "ended", "left"]
 Look = Literal["looking", "ready", "refused"]
 
 _CHOOSE = Binding.Group("choose", compact=True)
+
+# So many seconds the button that starts the run is on screen before it takes a press.
+_TIME_TO_SEE = 0.25
 
 # With more PDFs than this, one bar stands for all of them.
 _BLOCKS = 12
@@ -361,7 +365,11 @@ def _hint_line(line: str) -> Content:
 
 
 class Answer(LoudButton, inherit_bindings=False):
-    """One of the buttons. The one with the focus is the loud one."""
+    """One of the buttons. The one with the focus is the loud one.
+
+    The one that starts the run comes on by itself. A press that was meant for what was there
+    before does nothing: nobody can have seen the button yet.
+    """
 
     BINDINGS = [
         Binding("up", "screen.next_answer(-1)", "up", group=_CHOOSE),
@@ -369,14 +377,39 @@ class Answer(LoudButton, inherit_bindings=False):
         Binding("enter", "press", "go", key_display="enter"),
     ]
 
-    def __init__(self, button: StoryButton, *, first: bool, risky: bool, disabled: bool) -> None:
+    def __init__(
+        self,
+        button: StoryButton,
+        *,
+        first: bool,
+        risky: bool,
+        disabled: bool,
+        clock: Callable[[], float],
+    ) -> None:
         super().__init__(button.label, classes="-risky" if risky else None, disabled=disabled)
         self.act: StoryAct = button.act
         self._first = first
+        self._clock = clock
+        self._on_since: float | None = None
 
     def on_mount(self) -> None:
         if self._first:
             self.focus()
+
+    def render(self) -> RenderResult:
+        if self._on_since is None and self.act == "create" and not self.disabled:
+            self._on_since = self._clock()
+        return super().render()
+
+    def press(self) -> Self:
+        """Enter and a click both come here."""
+
+        return self if self._comes_too_early() else super().press()
+
+    def _comes_too_early(self) -> bool:
+        if self.act != "create":
+            return False
+        return self._on_since is None or self._clock() - self._on_since < _TIME_TO_SEE
 
 
 class Answers(StoryPart):
@@ -384,6 +417,10 @@ class Answers(StoryPart):
 
     look: reactive[Look] = reactive("looking", recompose=True)
     mode: reactive[Mode] = reactive("look", recompose=True)
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        super().__init__()
+        self._clock = clock
 
     def compose(self) -> ComposeResult:
         if self.mode not in ("look", "ended"):
@@ -397,6 +434,7 @@ class Answers(StoryPart):
                 first=self.look != "looking" and button.act == first,
                 risky=starts and self.story.risky,
                 disabled=starts and not ready,
+                clock=self._clock,
             )
 
 
@@ -525,6 +563,8 @@ class RunScreen(DeskScreen[RunEnding | None]):
 
     What an ending says and offers is in its story. This screen only knows how to do it. What it
     can't do itself it tells the app with ``Left``.
+
+    ``clock`` tells the seconds for the button that starts, which takes no press right away.
     """
 
     # The button that comes first takes the focus itself, once it can be pressed.
@@ -550,11 +590,17 @@ class RunScreen(DeskScreen[RunEnding | None]):
         """The user wants the help."""
 
     class Progressed(Message):
-        """The run is further. It comes from the thread of the run, and the app sees it too."""
+        """The run is further. It comes from the thread of the run, and the app sees it too.
+
+        A report holds the whole state, so one that waits is left out when the next is there.
+        """
 
         def __init__(self, progress: RunProgress) -> None:
             super().__init__()
             self.progress = progress
+
+        def can_replace(self, message: Message) -> bool:
+            return isinstance(message, RunScreen.Progressed)
 
     class Ended(Message):
         """The run has ended and has cleaned up. Nothing of it is still at work."""
@@ -603,11 +649,12 @@ class RunScreen(DeskScreen[RunEnding | None]):
     )
     ticked: reactive[frozenset[StoryAct]] = reactive(frozenset[StoryAct]())
 
-    def __init__(self, job: RunJob, runs: Runs) -> None:
+    def __init__(self, job: RunJob, runs: Runs, *, clock: Callable[[], float] = monotonic) -> None:
         super().__init__()
         # A choice that changes from here on belongs to the next look.
         self.job = replace(job, state=job.state.model_copy(deep=True))
         self._runs = runs
+        self._clock = clock
         self._reviewed: ReviewedTask | None = None
         # What the system is opening now. A second key does not open it twice.
         self._opening: set[StoryAct] = set()
@@ -643,7 +690,9 @@ class RunScreen(DeskScreen[RunEnding | None]):
                     yield Notes().data_bind(RunScreen.story, RunScreen.warnings)
                     yield Refusal().data_bind(RunScreen.refusal)
                 yield Hint().data_bind(RunScreen.story)
-                yield Answers().data_bind(RunScreen.story, RunScreen.look, RunScreen.mode)
+                yield Answers(self._clock).data_bind(
+                    RunScreen.story, RunScreen.look, RunScreen.mode
+                )
                 yield NextSteps().data_bind(RunScreen.story, RunScreen.ticked)
                 yield Fingerprint().data_bind(RunScreen.story)
         yield Footer(show_command_palette=False)

@@ -26,7 +26,7 @@ from ethernity.tasks.replace_recovery_docs import (
 )
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_finalizing, emit_phase
-from tests.support.desk_open import MadeUp, OpenBackupDesk, open_backup, open_snapshot
+from tests.support.desk_open import MadeUp, OpenBackupDesk, Pages, open_backup, open_snapshot
 
 FOLDER = "replacement-recovery-docs"
 
@@ -71,6 +71,8 @@ def refused_at_the_end(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResu
 
 class ReplaceDesk(OpenBackupDesk):
     """An opened backup with Replace sheets in front."""
+
+    pages: Pages
 
     @property
     def state(self) -> ReplaceRecoveryDocsTaskState:
@@ -120,9 +122,9 @@ async def open_replace(
 
     given = {"check_folder": check_folder, "count": count}
     panel = type("Panel", (_Panel,), {"options": given})
-    state = ReplaceRecoveryDocsTaskState
+    state, pages = ReplaceRecoveryDocsTaskState, Pages()
     with (
-        mock.patch.object(state, "assess_source", lambda _state: None),
+        mock.patch.object(state, "assess_source", lambda _state: pages.look()),
         mock.patch.object(state, "prepare_review", lambda _state: None, create=True),
         mock.patch.object(state, "validate_task", lambda _state: TaskValidation(sections=())),
         mock.patch.object(state, "execute", run),
@@ -136,7 +138,7 @@ async def open_replace(
             **options,
         ) as opened:
             desk = ReplaceDesk(opened.desk, opened.host)
-            desk.screen = opened.screen
+            desk.screen, desk.pages = opened.screen, pages
             if answered:
                 await desk.wait_to_see("Did you ever print")
                 await desk.press("n")

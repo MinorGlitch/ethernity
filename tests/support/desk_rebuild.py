@@ -32,7 +32,14 @@ from ethernity.tasks.rebuild import (
 from ethernity.tasks.run_ending import RunEnding, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk_dialogs import Host
-from tests.support.desk_open import MadeUp, OpenBackupDesk, open_backup, open_snapshot, sheet
+from tests.support.desk_open import (
+    MadeUp,
+    OpenBackupDesk,
+    Pages,
+    open_backup,
+    open_snapshot,
+    sheet,
+)
 from tests.support.desk_pictures import ARCHIVE, NEW_FOLDER, Size
 from tests.support.desk_run import HeldRun
 
@@ -64,17 +71,23 @@ class HeldRebuild(RebuildTaskState):
 
     _run: HeldRun = PrivateAttr(default_factory=HeldRun)
     _issues: tuple[TaskIssue, ...] = PrivateAttr(default=())
+    _pages: Pages = PrivateAttr(default_factory=Pages)
 
     @property
     def run(self) -> HeldRun:
         return self._run
+
+    @property
+    def pages(self) -> Pages:
+        return self._pages
 
     def destination(self) -> Path:
         assert self.output_dir is not None
         return self.output_dir / "backup-new"
 
     def assess_source(self) -> Any:
-        """There are no pages to look at."""
+        """There are no pages to look at, but the look can fail."""
+        self._pages.look()
 
     def prepare_review(self) -> None:
         """There is nothing to look at."""
@@ -150,6 +163,11 @@ class RebuildDesk(OpenBackupDesk):
     @property
     def state(self) -> RebuildTaskState:
         return self.host.tasks.rebuild
+
+    @property
+    def pages(self) -> Pages:
+        assert isinstance(self.state, HeldRebuild)
+        return self.state.pages
 
     @property
     def ending(self) -> RunEnding | None:

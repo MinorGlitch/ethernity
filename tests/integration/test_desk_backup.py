@@ -16,7 +16,7 @@ from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.run.cli import cli
-from tests.support.desk import desk, open_desk
+from tests.support.desk import desk, open_desk, quick_clock
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import some_records
 
@@ -87,7 +87,7 @@ class Told:
 async def make_backup_with_own_passphrase(records: Path, said: dict[str, str]) -> None:
     """Without sheets, and with a first try that fails. ``said`` gets all that the app told."""
     notes = records / "notes.txt"
-    app = DeskApp(settings_file=DEFAULT_CONFIG_PATH)
+    app = DeskApp(settings_file=DEFAULT_CONFIG_PATH, clock=quick_clock())
     told = Told(app)
     with chdir(records):
         async with open_desk(app, watch=told.note) as opened:

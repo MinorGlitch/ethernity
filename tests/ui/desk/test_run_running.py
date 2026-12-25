@@ -128,6 +128,31 @@ async def test_a_report_on_its_way_does_not_undo_stopping(tmp_path: Path) -> Non
         assert run.sees("Stopping", "Nothing will be saved.")
 
 
+@on_the_desk
+async def test_the_end_does_not_wait_until_every_report_is_drawn(tmp_path: Path) -> None:
+    async with open_run(held_backup(some_records(tmp_path))) as run:
+        await run.start()
+        await run.go_on_to("begin 1", "Backup PDF, preparing")
+        handled = len(run.host.said)
+        run.report_many_files(1000)
+        await run.go_to_the_end()
+        assert run.sees("Your backup is ready")
+        assert len(run.host.said) - handled < 100
+
+
+@on_the_desk
+async def test_escape_does_not_wait_until_every_report_is_drawn(tmp_path: Path) -> None:
+    async with open_run(held_backup(some_records(tmp_path))) as run:
+        await run.start()
+        await run.go_on_to("begin 1", "Backup PDF, preparing")
+        handled = len(run.host.said)
+        run.report_many_files(1000)
+        await run.desk.press_at_once("escape")
+        await run.wait_to_see("Stopping", "Nothing will be saved.")
+        assert run.host.said_when_stopped is not None
+        assert run.host.said_when_stopped - handled < 100
+
+
 @pytest.mark.parametrize("report_was_late", [False, True])
 @on_the_desk
 async def test_stop_is_off_while_saving_and_says_so(tmp_path: Path, report_was_late: bool) -> None:

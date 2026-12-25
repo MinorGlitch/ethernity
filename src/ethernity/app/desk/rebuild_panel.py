@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable, Hashable, Mapping
 from functools import partial
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from textual import on, work
 from textual.app import ComposeResult
@@ -129,6 +129,8 @@ class RebuildPanel(PrintingPanel):
         self._count: RebuildCount | None = None
         self._looking_at: Hashable = None
         self._folder_issue: TaskIssue | None = None
+        self._visit = 0
+        self._review: Literal["no", "asked", "passed on"] = "no"
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="contents"):
@@ -181,6 +183,10 @@ class RebuildPanel(PrintingPanel):
         facts, state = self.facts, self._state
         if facts is None:
             return
+        if facts.visit != self._visit:
+            self._visit = facts.visit
+            if self._review == "passed on":
+                self._review = "no"
         snapshot = facts.snapshot
         self.design_words = state.design.title()
         self.paper_words = paper_size_display_name(state.paper_size)
@@ -200,6 +206,9 @@ class RebuildPanel(PrintingPanel):
         self._look_at_the_folder_again()
         self._show_documents()
         self._show_bar()
+        if self._review == "asked":
+            # The look that has begun is at what was here before.
+            self._ask_for_review()
 
     @property
     def _usable(self) -> OpenBackupSnapshot | None:
@@ -426,13 +435,22 @@ class RebuildPanel(PrintingPanel):
     # The run
 
     def go_on(self) -> None:
-        facts, snapshot = self.facts, self._usable
         if self.bar.way_out:
             self.change_folder()
         elif self._counts_again:
             self.show_task()
-        elif facts is not None and snapshot is not None and self.bar.letter:
-            self.approve(self._state.model_copy(), snapshot, self._plan, facts)
+        elif self._review == "no":
+            self._review = "asked"
+            self._ask_for_review()
+
+    def _ask_for_review(self) -> None:
+        facts, snapshot = self.facts, self._usable
+        if facts is None or snapshot is None or self.bar.letter != "r" or self._counts_again:
+            # The bar says what has to be done first.
+            self.workers.cancel_group(self, "approve")
+            self._review = "no"
+            return
+        self.approve(self._state.model_copy(), snapshot, self._plan, facts)
 
     @work(group="approve", exclusive=True, description="Look once more before the last look")
     async def approve(
@@ -448,11 +466,15 @@ class RebuildPanel(PrintingPanel):
         self._folder_issue = await asyncio.to_thread(self._check_folder, state, folder)
         self._show_bar()
         if self.bar.way_out:
+            self._review = "no"
             return
-        async with facts.opened.turn:
-            run = await asyncio.to_thread(rebuild_to_run, state, folder)
-        if self.facts is facts:
+        run = await self.look_once_more(facts, partial(rebuild_to_run, state, folder))
+        if run is None or self.facts is not facts:
+            self._review = "no"
+        elif self.screen.is_active:
+            self._review = "passed on"
             self.post_message(TaskScreen.RunAsked(rebuild_job(run, snapshot, plan, facts)))
+        # Else a dialog lies over the desk. It is still asked for, and looked at again after that.
 
     def go_on_after(self, ending: RunEnding, act: StoryAct) -> None:
         if act == "choose_folder":

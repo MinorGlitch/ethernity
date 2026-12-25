@@ -382,9 +382,10 @@ class ReplacePanel(PrintingPanel):
         if readiness.blocks:
             self.tell(readiness.detail or readiness.words)
             return
-        async with facts.opened.turn:
-            run = await asyncio.to_thread(replace_to_run, state, snapshot, facts.folder)
-        if self.facts is facts:
+        run = await self.look_once_more(
+            facts, partial(replace_to_run, state, snapshot, facts.folder)
+        )
+        if run is not None and self.facts is facts:
             self._passed_on = True
             self.post_message(TaskScreen.RunAsked(replace_job(run, sheets, counted, facts)))
 

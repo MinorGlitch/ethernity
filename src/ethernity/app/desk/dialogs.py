@@ -59,6 +59,8 @@ class TooSmall(ModalScreen[None]):
     ``just_typed`` is that of the screen it covers.
     """
 
+    # As on DeskScreen: each change of the window writes the lines in here anew.
+    ALLOW_SELECT = False
     BINDINGS = [Binding("ctrl+c", "app.quit", "Quit", show=False)]
 
     window: reactive[Size] = reactive(Size(0, 0), recompose=True)
@@ -94,6 +96,9 @@ class TooSmall(ModalScreen[None]):
 
 class DeskScreen(Screen[_Answer]):
     """A full screen of the desk. It asks for a larger window when it does not fit."""
+
+    # Textual fails when a press of the mouse selects text in a widget that was just removed.
+    ALLOW_SELECT = False
 
     def __init__(
         self, name: str | None = None, id: str | None = None, classes: str | None = None

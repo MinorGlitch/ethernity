@@ -202,6 +202,52 @@ async def test_up_and_down_choose_the_version_to_restore(tmp_path: Path) -> None
 
 
 @on_the_desk
+async def test_the_lit_version_is_the_chosen_one_when_a_key_comes_early(tmp_path: Path) -> None:
+    async with open_backup(tmp_path, read=MadeUp(open_snapshot()), source=PAGES) as opened:
+        await opened.wait_to_see("newest you loaded")
+        await opened.go_to("2", "add_files")
+        await opened.press_while_versions_come("1", "up")
+        await opened.desk.until(lambda: opened.lit_version == "update 01", "update 01")
+        await opened.desk.settle()
+        assert opened.lit_version == "update 01"
+        assert opened.tasks.restore.extension_index == 1
+
+
+@pytest.mark.parametrize(
+    "keys, version, target",
+    [
+        (("up", "up"), "original", "original"),
+        (("up", "down", "up"), "update 01", "specific_update"),
+        (("2", "1", "up", "up"), "original", "original"),
+    ],
+)
+@on_the_desk
+async def test_quick_keys_end_on_the_version_they_lead_to(
+    tmp_path: Path, keys: tuple[str, ...], version: str, target: str
+) -> None:
+    async with open_backup(tmp_path, read=MadeUp(open_snapshot()), source=PAGES) as opened:
+        await opened.wait_to_see("newest you loaded")
+        await opened.desk.press_at_once(*keys)
+        await opened.desk.until(lambda: opened.lit_version == version, version)
+        await opened.desk.settle()
+        assert opened.lit_version == version
+        assert opened.tasks.restore.target == target
+
+
+@on_the_desk
+async def test_the_line_of_keys_is_of_the_lit_option_when_a_key_comes_early(tmp_path: Path) -> None:
+    unsigned = open_snapshot(signatures="missing", unsigned=True)
+    async with open_backup(tmp_path, read=MadeUp(unsigned), source=PAGES) as opened:
+        await opened.wait_to_see("newest you loaded")
+        await opened.press("m")
+        await opened.wait_to_see("More options", "Unsigned pages", "change")
+        # Unsigned pages are allowed, so the backup is read again behind the options.
+        await opened.press_while_versions_come("right", "down")
+        await opened.wait_to_see("More options", "allow", "enter choose")
+        assert not opened.sees("←→ change")
+
+
+@on_the_desk
 async def test_the_chosen_one_of_many_versions_is_in_view(tmp_path: Path) -> None:
     read = MadeUp(open_snapshot(updates=15))
     async with open_backup(tmp_path, read=read, source=PAGES, size=(116, 34)) as opened:
@@ -254,6 +300,28 @@ async def test_the_question_has_the_focus_and_enter_alone_answers_nothing(tmp_pa
         await opened.press("down", "enter")
         await opened.wait_to_see("You said 02 is the last one.")
         assert opened.tasks.add_files.allow_stale_head
+
+
+@on_the_desk
+async def test_an_answer_that_is_chosen_twice_at_once_is_taken_once(tmp_path: Path) -> None:
+    async with _asks(tmp_path) as opened:
+        await opened.wait_to_see(ASKS, "No, 02 is the last one")
+        await opened.press("down")
+        await opened.desk.press_at_once("enter", "enter")
+        await opened.wait_to_see("You said 02 is the last one.")
+        await opened.desk.settle()
+        assert opened.sees("You said 02 is the last one.")
+
+
+@on_the_desk
+async def test_a_double_click_on_an_answer_gives_it_once(tmp_path: Path) -> None:
+    answer = "No, 02 is the last one"
+    async with _asks(tmp_path) as opened:
+        await opened.wait_to_see(ASKS, answer)
+        await opened.desk.click_at_once(answer, answer)
+        await opened.wait_to_see("You said 02 is the last one.")
+        await opened.desk.settle()
+        assert opened.sees("You said 02 is the last one.")
 
 
 @on_the_desk

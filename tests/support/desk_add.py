@@ -46,6 +46,7 @@ from tests.support.desk_open import (
     ID,
     MadeUp,
     OpenBackupDesk,
+    Pages,
     fingerprint_of,
     open_backup,
     open_snapshot,
@@ -205,6 +206,8 @@ class AddHost(Host):
 class AddDesk(OpenBackupDesk):
     """An opened backup with Add files in front."""
 
+    pages: Pages
+
     @property
     def state(self) -> AddFilesTaskState:
         return self.host.tasks.add_files
@@ -283,9 +286,9 @@ async def open_add(
     if not animated:
         host.animation_level = "none"
     panel = partial(AddPanel, measure=measure, count=count, check_folder=check_folder)
-    state = AddFilesTaskState
+    state, pages = AddFilesTaskState, Pages()
     with (
-        mock.patch.object(state, "assess_source", lambda _state: None),
+        mock.patch.object(state, "assess_source", lambda _state: pages.look()),
         mock.patch.object(state, "prepare_review", lambda _state: None),
         mock.patch.object(state, "validate_task", lambda _state: TaskValidation(sections=())),
         mock.patch.object(state, "execute", lambda state: run(state)),
@@ -302,7 +305,7 @@ async def open_add(
             # What comes after a run starts with nothing.
             host.added = ()
             desk = AddDesk(opened.desk, host)
-            desk.screen = opened.screen
+            desk.screen, desk.pages = opened.screen, pages
             yield desk
 
 

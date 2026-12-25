@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
 from pathlib import Path
 
@@ -48,6 +49,20 @@ async def test_a_folder_can_be_opened_during_the_run(tmp_path: Path) -> None:
         assert not desk.sees(inside.rpartition("/")[2])
         await desk.press("right")
         await desk.wait_to_see(inside.rpartition("/")[2])
+
+
+@on_the_desk
+async def test_clicks_on_the_words_of_the_run_leave_it_alone(tmp_path: Path) -> None:
+    stage = "Prepare files"
+    async with open_restore(tmp_path, with_files(MANY_FILES)) as desk:
+        await desk.start()
+        await desk.wait_to_see("Restoring your files", stage)
+        place = desk.place_of(stage)
+        # Each report writes the line anew, so a click can meet one that was just removed.
+        for number in range(1, len(MANY_FILES) + 1):
+            await asyncio.to_thread(desk.run.wait_before, f"written {number}")
+            desk.click_place(place)
+        await desk.end("Your files are back")
 
 
 @on_the_desk

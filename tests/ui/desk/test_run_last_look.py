@@ -125,6 +125,45 @@ async def test_nothing_starts_before_the_snapshot_is_there(tmp_path: Path) -> No
         assert not last_look.host.controls
 
 
+@pytest.mark.parametrize("way", ["enter", "click"])
+@on_the_desk
+async def test_a_press_before_the_button_can_be_seen_starts_nothing(
+    tmp_path: Path, way: str
+) -> None:
+    async with open_run(held_backup(some_records(tmp_path))) as last_look:
+
+        async def press() -> None:
+            await (last_look.press(way) if way == "enter" else last_look.click("Create 6 PDFs"))
+
+        await last_look.wait_for_button()
+        await press()
+        last_look.clock.now += 0.24
+        await press()
+        await last_look.desk.settle()
+        assert not last_look.host.controls
+        assert last_look.sees("Create this backup?")
+        last_look.clock.now += 0.01
+        await press()
+        await last_look.wait_to_see("Making your backup")
+        assert len(last_look.host.controls) == 1
+
+
+@on_the_desk
+async def test_enter_at_the_moment_the_button_gets_the_focus_starts_nothing(tmp_path: Path) -> None:
+    state = held_backup(some_records(tmp_path))
+    state.run.look.clear()
+    async with open_run(state) as last_look:
+        await last_look.wait_to_see("Create 6 PDFs")
+        last_look.press_enter_with_the_focus()
+        state.run.look.set()
+        await last_look.desk.until(lambda: last_look.enters == 1, "the enter")
+        await last_look.desk.settle()
+        assert not last_look.host.controls
+        last_look.clock.now += 0.25
+        await last_look.press("enter")
+        await last_look.wait_to_see("Making your backup")
+
+
 @pytest.mark.parametrize("way", ["go back", "escape", "before the snapshot"])
 @on_the_desk
 async def test_going_back_keeps_every_choice(tmp_path: Path, way: str) -> None:

@@ -14,16 +14,18 @@ from ethernity.tasks.add_files import (
     check_update_folder,
     update_problem,
 )
+from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot
 from tests.support.desk_add import (
     FOLDER,
+    AddDesk,
     backup_with_updates,
     files_to_add,
     open_add,
     quick_count,
 )
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import locked_snapshot
+from tests.support.desk_open import HeldLook, held_sources, locked_snapshot
 
 
 @on_the_desk
@@ -260,6 +262,98 @@ async def test_the_backup_and_its_signatures_can_be_read_from_other_files(tmp_pa
         assert desk.state.new_files == (records / "keys.txt",)
 
 
+async def _begin_to_load_pages(desk: AddDesk, look: HeldLook[PagesToAdd]) -> None:
+    """Load more pages, and open the options while they are still being looked at."""
+
+    await desk.wait_to_see("Did you ever print")
+    await desk.press("y")
+    await desk.pick("Load the newer update", "update-03")
+    await desk.wait_to_see("Still reading it")
+    await look.begin()
+    await desk.options()
+
+
+def _two_backups(folder: Path) -> BackupSource:
+    for name in ("first", "update-03"):
+        (folder / name).mkdir()
+    (folder / "second.pdf").write_bytes(b"%PDF")
+    return BackupSource("folder", (folder / "first",))
+
+
+@on_the_desk
+async def test_pages_that_were_looked_at_for_one_backup_do_not_join_the_next_one(
+    tmp_path: Path,
+) -> None:
+    look = HeldLook(lambda paths: PagesToAdd(tuple(paths)))
+    async with open_add(tmp_path, source=_two_backups(tmp_path), check=look) as desk:
+        try:
+            await _begin_to_load_pages(desk, look)
+            await desk.press("enter")
+            await desk.choose("Read the backup from", "second.pdf", several=True)
+            await desk.wait_to_see("More options", "second.pdf")
+            await desk.press("escape")
+            await desk.back()
+        finally:
+            look.end.set()
+        await desk.nothing_at_work()
+        source = desk.host.opened_backup.source
+        assert source is not None and source.paths == (tmp_path / "second.pdf",)
+        await desk.wait_to_see("second.pdf", "signed, unlocked", "Did you ever print")
+
+
+@on_the_desk
+async def test_pages_that_were_looked_at_for_one_backup_do_not_join_typed_text(
+    tmp_path: Path,
+) -> None:
+    look = HeldLook(lambda paths: PagesToAdd(tuple(paths)))
+    async with open_add(tmp_path, source=_two_backups(tmp_path), check=look) as desk:
+        try:
+            await _begin_to_load_pages(desk, look)
+            await desk.read_from_text("words")
+            await desk.press("escape")
+            await desk.back()
+        finally:
+            look.end.set()
+        await desk.nothing_at_work()
+        await desk.wait_to_see("signed, unlocked", "Did you ever print")
+        assert desk.host.opened_backup.source == BackupSource("text", text="words")
+
+
+@on_the_desk
+async def test_files_that_were_looked_at_do_not_take_the_place_of_a_later_backup(
+    tmp_path: Path,
+) -> None:
+    with held_sources() as look:
+        async with open_add(tmp_path, source=_two_backups(tmp_path)) as desk:
+            await desk.wait_to_see("Did you ever print")
+            await desk.options()
+            await desk.press("enter")
+            await desk.choose("Read the backup from", "second.pdf", several=True)
+            await look.begin()
+            await desk.wait_to_see("More options", "Read from")
+            await desk.read_from_text("words")
+            look.end.set()
+            await desk.nothing_at_work()
+            assert desk.host.opened_backup.source == BackupSource("text", text="words")
+
+
+@on_the_desk
+async def test_a_backup_from_the_options_does_not_wait_for_pages_of_the_one_before(
+    tmp_path: Path,
+) -> None:
+    look = HeldLook(lambda paths: PagesToAdd(tuple(paths)))
+    async with open_add(tmp_path, source=_two_backups(tmp_path), check=look) as desk:
+        try:
+            await _begin_to_load_pages(desk, look)
+            await desk.read_from_text("words")
+            await desk.press("escape")
+            await desk.back()
+            await desk.wait_to_see("signed, unlocked", "Did you ever print")
+            assert not desk.sees("Still reading it")
+        finally:
+            look.end.set()
+
+
 @on_the_desk
 async def test_the_first_update_chooses_what_updates_hold(tmp_path: Path) -> None:
     async with open_add(files_to_add(tmp_path), backup_with_updates(0)) as desk:
@@ -291,6 +385,15 @@ async def test_the_design_and_the_paper_can_be_changed(tmp_path: Path) -> None:
         await desk.wait_until_gone("Sentinel")
         await desk.press("s")
         await desk.wait_until_gone("A4")
+
+
+@on_the_desk
+async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
+    records = files_to_add(tmp_path)
+    async with open_add(records, added=[records / "keys.txt"]) as desk:
+        await desk.say_newest()
+        await desk.wait_to_see("Review pages  r")
+        await desk.refuse_unreadable_pages(desk.pages, "Create update 03?")
 
 
 @on_the_desk

@@ -33,7 +33,7 @@ from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_event
 from tests.support.desk_dialogs import Host
-from tests.support.desk_open import MadeUp, OpenBackupDesk, open_backup, open_snapshot
+from tests.support.desk_open import MadeUp, OpenBackupDesk, Pages, open_backup, open_snapshot
 from tests.support.desk_pictures import ARCHIVE, CHOSEN, FILES, Size, photograph
 from tests.support.desk_run import HeldRun, Told
 
@@ -137,13 +137,19 @@ class HeldRestore(RestoreTaskState):
     """What the user entered to restore a backup, which then runs as ``run`` says."""
 
     _run: HeldFiles = PrivateAttr(default_factory=HeldFiles)
+    _pages: Pages = PrivateAttr(default_factory=Pages)
 
     @property
     def run(self) -> HeldFiles:
         return self._run
 
+    @property
+    def pages(self) -> Pages:
+        return self._pages
+
     def assess_source(self) -> Any:
-        """There are no pages to look at."""
+        """There are no pages to look at, but the look can fail."""
+        self._pages.look()
 
     def prepare_review(self) -> None:
         """There is nothing to look at."""
@@ -202,6 +208,11 @@ class RestoreDesk(OpenBackupDesk):
     @property
     def state(self) -> RestoreTaskState:
         return self.host.tasks.restore
+
+    @property
+    def pages(self) -> Pages:
+        assert isinstance(self.state, HeldRestore)
+        return self.state.pages
 
     @property
     def ending(self) -> RunEnding | None:

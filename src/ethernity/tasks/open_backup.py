@@ -78,6 +78,15 @@ class OpenBackup:
         self._trial: SheetTrial | PagesTrial | None = None
 
     @property
+    def number(self) -> int | None:
+        """New each time a backup is opened or closed, and the same while that one is changed.
+
+        For work that takes time: what it found is only for the backup with the number of before.
+        """
+
+        return self._number
+
+    @property
     def source(self) -> BackupSource | None:
         return self._source
 

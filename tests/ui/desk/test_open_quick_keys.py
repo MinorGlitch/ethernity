@@ -1,0 +1,58 @@
+"""Keys that come while the desk is still at work with the one before."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ethernity.tasks.backup_snapshot import BackupSource
+from tests.support.desk_backup import on_the_desk
+from tests.support.desk_open import MadeUp, OpenBackupDesk, open_backup, open_snapshot
+
+PAGES = BackupSource("folder", (Path("backup-8d44f129"),))
+
+
+async def _expect(opened: OpenBackupDesk, version: str, moment: object) -> None:
+    """The version is lit and is the one that Restore restores. Then go back to the newest."""
+
+    await opened.desk.settle()
+    assert (opened.lit_version, opened.chosen_version) == (version, version), moment
+    while opened.lit_version != "update 04":
+        before = opened.lit_version
+        await opened.press("down")
+        await opened.desk.until(
+            lambda before=before: opened.lit_version == opened.chosen_version != before,
+            f"the version below {before}",
+        )
+
+
+# The numbers in these tests say how many messages the app handles before the next key comes. Going
+# to another task takes some hundreds of them, so the keys come at different moments of that.
+
+
+@on_the_desk
+async def test_a_key_counts_whenever_it_comes_after_a_change_of_the_task(tmp_path: Path) -> None:
+    read = MadeUp(open_snapshot(updates=4))
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+        await opened.wait_to_see("newest you loaded")
+        for before_1 in (0, 180, 300):
+            for before_up in (0, 150, 400):
+                await opened.press_in_between("2", (before_1, "1"), (before_up, "up"))
+                await _expect(opened, "update 03", (before_1, before_up))
+
+
+@pytest.mark.parametrize(
+    "keys, version", [(("up", "up"), "update 02"), (("up", "down", "up"), "update 03")]
+)
+@on_the_desk
+async def test_a_key_counts_whenever_it_comes_after_another(
+    tmp_path: Path, keys: tuple[str, ...], version: str
+) -> None:
+    read = MadeUp(open_snapshot(updates=4))
+    first, *others = keys
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+        await opened.wait_to_see("newest you loaded")
+        for between in (0, 4, 6, 14, 20):
+            await opened.press_in_between(first, *((between, key) for key in others))
+            await _expect(opened, version, between)

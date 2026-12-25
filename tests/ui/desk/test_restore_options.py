@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.open_backup import OpenBackup
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import open_snapshot
+from tests.support.desk_open import held_signatures, open_snapshot
 from tests.support.desk_restore import RestoreDesk, open_restore
 
 UNSIGNED = open_snapshot(signatures="missing", unsigned=True)
@@ -66,6 +67,26 @@ async def test_a_file_that_can_not_hold_signatures_is_refused_and_changes_nothin
         await desk.press("enter")
         await desk.wait_to_see("More options", "Signatures come as a text file.")
         assert opened.source == before
+
+
+@on_the_desk
+async def test_signatures_that_were_looked_at_for_one_backup_do_not_go_to_the_next_one(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "signatures.txt").write_text("=== AUTH FRAME ===\n", encoding="utf-8")
+    with held_signatures() as look:
+        async with open_restore(tmp_path) as desk:
+            opened = await open_options(desk)
+            await desk.press("down", "enter")
+            await desk.wait_to_light("signatures.txt")
+            await desk.press("enter")
+            await look.begin()
+            await desk.wait_to_see("More options", "Read from")
+            await desk.press("down")
+            await desk.read_from_text("words")
+            look.end.set()
+            await desk.nothing_at_work()
+            assert opened.source == BackupSource("text", text="words")
 
 
 @on_the_desk

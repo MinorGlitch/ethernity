@@ -499,20 +499,28 @@ def _depth(node: TreeNode[FileRow]) -> int:
 async def _refill(view: ListView, items: Sequence[ListItem], index: int) -> None:
     """Replace the rows of a list that may have the focus, and light one of them.
 
-    The index is for the nearest row above or below that is not disabled. The screen isn't told that
-    nothing is lit in between.
+    The index is for the nearest row above or below that is not disabled.
     """
 
     usable = [place for place, item in enumerate(items) if not item.disabled]
     nearest = min(usable, key=lambda place: abs(place - index), default=None)
     async with view.batch():
-        if nearest is None:
-            await view.clear()
-        else:
-            with view.prevent(ListView.Highlighted):
-                await view.clear()
+        await view.clear()
+        # A key can have lit a row while the old ones were on their way out.
+        view.index = None
         await view.extend(items)
         view.index = nearest
+
+
+def _keep_late_news(view: ListView, event: ListView.Highlighted) -> None:
+    """Tell the screen only about the row that is lit now, not about one before it.
+
+    While the rows are replaced, for a moment nothing is lit. ``prevent`` is no way to keep that
+    quiet: Textual hands it on with other messages, and so to the keys of the user.
+    """
+
+    if event.item is not view.highlighted_child:
+        event.stop()
 
 
 def _new_index(old: Sequence[Hashable], new: Sequence[Hashable], index: int | None) -> int:
@@ -622,7 +630,8 @@ class ValueList(ListView, inherit_bindings=False):
             self.post_message(ValueRow.Changed(row, step))
 
     @on(ListView.Highlighted)
-    def _other_row_lit(self) -> None:
+    def _other_row_lit(self, event: ListView.Highlighted) -> None:
+        _keep_late_news(self, event)
         self.refresh_bindings()
 
     @on(ListView.Selected)
@@ -708,6 +717,10 @@ class DocumentList(ListView):
         else:
             items = [DocumentItem(row, all_pages) for row in documents]
             await _refill(self, items, _new_index(before, after, self.index))
+
+    @on(ListView.Highlighted)
+    def _other_document_lit(self, event: ListView.Highlighted) -> None:
+        _keep_late_news(self, event)
 
     def action_step_design(self, step: int) -> None:
         self.post_message(self.DesignStepped(self, step))

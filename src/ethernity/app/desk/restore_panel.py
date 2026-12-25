@@ -272,16 +272,15 @@ class RestorePanel(TaskPanel):
         path = state.output_path or facts.folder
         check = await asyncio.to_thread(self._check_folder, path)
         readiness = restore_readiness(state, facts.opened, check)
-        job = None
+        run = None
         if not readiness.blocks:
-            async with facts.opened.turn:
-                job = await asyncio.to_thread(restore_job, state, snapshot, facts)
+            run = await self.look_once_more(facts, partial(restore_to_run, state, snapshot))
         if self.facts is not facts:
             # Another task came to the front meanwhile.
             self._review = "no"
-        elif job is not None:
+        elif run is not None:
             self._review = "passed on"
-            self.post_message(TaskScreen.RunAsked(job))
+            self.post_message(TaskScreen.RunAsked(restore_job(run, state, snapshot, facts)))
         else:
             self._review = "no"
             self._folder_check = (path, check)
@@ -427,10 +426,12 @@ class RestorePanel(TaskPanel):
         return None
 
 
-def restore_job(state: RestoreTaskState, snapshot: OpenBackupSnapshot, facts: DeskFacts) -> RunJob:
-    """What the run screen needs to restore these files. It reads the pages for sheets."""
+def restore_job(
+    run: RestoreTaskState, state: RestoreTaskState, snapshot: OpenBackupSnapshot, facts: DeskFacts
+) -> RunJob:
+    """What the run screen needs to restore these files. ``run`` is what ``restore_to_run`` made."""
 
-    run, version = restore_to_run(state, snapshot), chosen_version(state, snapshot)
+    version = chosen_version(state, snapshot)
     return RunJob(
         task="restore",
         folder=facts.folder,

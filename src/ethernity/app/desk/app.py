@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from time import monotonic
 
 import rich
 from rich.traceback import Traceback
@@ -98,7 +99,7 @@ class DeskApp(App[None]):
     Prepared ``tasks`` bring their own settings, so ``settings_file`` is then not read.
     Offers ``tasks``, ``result``, ``busy``, ``progress`` and ``request_cancel()`` to the terminal,
     desktop and browser shells and to tests. A screen that writes files brackets its worker with
-    ``begin_run()`` and ``end_run()``.
+    ``begin_run()`` and ``end_run()``. ``clock`` is for the button there that starts the run.
     """
 
     TITLE = "ethernity"
@@ -118,13 +119,18 @@ class DeskApp(App[None]):
     SUSPENDED_SCREEN_CLASS = "-covered"
 
     def __init__(
-        self, tasks: TaskModels | None = None, *, settings_file: Path | None = None
+        self,
+        tasks: TaskModels | None = None,
+        *,
+        settings_file: Path | None = None,
+        clock: Callable[[], float] = monotonic,
     ) -> None:
         # A task runs part of its work in child processes. Without this none of them starts.
         prepare_disposable_worker_runtime()
         super().__init__()
         self.register_theme(DESK_THEME)
         self.theme = DESK_THEME.name
+        self._clock = clock
 
         self._settings_problem: TaskIssue | None = None
         if tasks is None:
@@ -202,7 +208,7 @@ class DeskApp(App[None]):
         screen = self.screen
         if isinstance(screen, TaskScreen):
             self._asked_from = screen
-            self.push_screen(RunScreen(message.job, self))
+            self.push_screen(RunScreen(message.job, self, clock=self._clock))
 
     @on(RunScreen.Left)
     def go_on_after_result(self, message: RunScreen.Left) -> None:

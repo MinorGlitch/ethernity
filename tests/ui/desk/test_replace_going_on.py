@@ -57,6 +57,13 @@ async def test_a_folder_that_came_meanwhile_is_seen_when_the_button_is_pressed(
 
 
 @on_the_desk
+async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
+    async with open_replace(tmp_path) as desk:
+        await desk.wait_to_see("Review pages  r")
+        await desk.refuse_unreadable_pages(desk.pages, "Create 3 new sheets?")
+
+
+@on_the_desk
 async def test_a_number_that_was_changed_just_before_is_in_the_last_look(tmp_path: Path) -> None:
     async with open_replace(tmp_path) as desk:
         await desk.wait_to_see("Review pages  r")

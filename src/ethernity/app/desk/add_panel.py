@@ -590,8 +590,9 @@ class AddPanel(PrintingPanel):
         self._show_bar()
         if self.bar.way_out:
             return
-        async with facts.opened.turn:
-            run = await asyncio.to_thread(update_to_run, state, snapshot, folder)
+        run = await self.look_once_more(facts, partial(update_to_run, state, snapshot, folder))
+        if run is None:
+            return
         if self.facts is facts and count.is_of(self._state) and not self._passed_on:
             self._passed_on = True
             job = add_files_job(run, snapshot, folder, count, facts, self._settings)

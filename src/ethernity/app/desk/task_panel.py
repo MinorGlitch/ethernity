@@ -16,6 +16,7 @@ from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import ListView
 
+from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.controls import DocumentItem, DocumentList
 from ethernity.app.desk.dialogs import DeskDialog
 from ethernity.app.desk.parts import (
@@ -193,6 +194,20 @@ class TaskPanel(Vertical):
     def tell(self, words: str) -> None:
         self.notify(shown_text(words), severity="warning", markup=False)
 
+    async def look_once_more(self, facts: DeskFacts, look: Callable[[], _Answer]) -> _Answer | None:
+        """The last look at the pages, in a thread, before a run is asked for.
+
+        None when it fails, for example because their drive was unplugged. The user is told.
+        """
+
+        found = None
+        with Attempt() as attempt:
+            async with facts.opened.turn:
+                found = await asyncio.to_thread(look)
+        if attempt.error is not None and self.facts is facts:
+            self.tell("The pages can't be read. Is their drive still connected?")
+        return found
+
     def take_source(self, opened: OpenBackup, paths: tuple[Path, ...]) -> None:
         """Open what the user chose in the options instead. Without files it is typed as text."""
 
@@ -209,14 +224,23 @@ class TaskPanel(Vertical):
 
     @work(group="option", exclusive=True, description="Look at the chosen files")
     async def read_from(self, opened: OpenBackup, paths: tuple[Path, ...]) -> None:
-        opened.load(await asyncio.to_thread(source_from_files, paths))
+        number = opened.number
+        source = await asyncio.to_thread(source_from_files, paths)
+        if opened.number != number:
+            # Another backup was opened meanwhile. That was the later choice.
+            return
+        opened.load(source)
         self.post_message(self.BackupChanged())
 
     @work(group="option", exclusive=True, description="Look at the file with the signatures")
     async def take_signatures(self, opened: OpenBackup, paths: tuple[Path, ...]) -> None:
         """Read the signatures from these files, or without any from the backup itself."""
 
+        number = opened.number
         found = await asyncio.to_thread(signatures_in, paths)
+        if opened.number != number:
+            # Another backup was opened meanwhile. They are not for that one.
+            return
         if found.issue is not None:
             self.tell(found.issue.message)
             return

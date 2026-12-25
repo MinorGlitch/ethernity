@@ -12,7 +12,7 @@ from pypdf import PdfReader
 from ethernity.app.desk.app import DeskApp
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.run.cli import cli
-from tests.support.desk import open_desk
+from tests.support.desk import open_desk, quick_clock
 from tests.support.desk_backup import on_the_desk
 
 pytestmark = pytest.mark.portability
@@ -24,7 +24,8 @@ NAME = "recovery_kit_qr.pdf"
 async def make_kit(folder: Path, pages: int) -> None:
     """Take the kit that scans, on Letter paper, and replace the old one."""
     with chdir(folder):
-        async with open_desk(DeskApp(settings_file=DEFAULT_CONFIG_PATH)) as opened:
+        app = DeskApp(settings_file=DEFAULT_CONFIG_PATH, clock=quick_clock())
+        async with open_desk(app) as opened:
             await opened.press("k")
             await opened.until(lambda: opened.open_task == "kit", "Recovery kit")
             await opened.press("shift+tab", "s", "shift+tab", "down")

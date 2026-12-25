@@ -106,33 +106,57 @@ class VersionList(ListView):
     class Lit(Message):
         """The user went to this version."""
 
-        def __init__(self, index: int) -> None:
+        def __init__(self, versions: VersionList, index: int) -> None:
             super().__init__()
+            self.versions = versions
             self.index = index
+
+        @property
+        def control(self) -> VersionList:
+            return self.versions
+
+        @property
+        def is_late(self) -> bool:
+            """Whether the user went on to another version meanwhile, which has its own message."""
+
+            return self.versions.lit_version not in (None, self.index)
 
     rows: reactive[tuple[VersionRow, ...]] = reactive(())
     chosen: reactive[int | None] = reactive(None)
     choosing: reactive[bool] = reactive(False)
 
+    @property
+    def lit_version(self) -> int | None:
+        return self._version_of(self.highlighted_child)
+
     async def watch_rows(self, rows: tuple[VersionRow, ...]) -> None:
-        # Nobody chose a version by loading a backup, so the new rows are lit without a word.
-        with self.prevent(ListView.Highlighted):
-            async with self.batch():
-                await self.clear()
-                await self.extend(VersionItem(row) for row in rows)
-                self.index = self._place_of(self.chosen)
+        # The user can be further than ``chosen``, which only follows when ``Lit`` was heard.
+        lit, chosen = self.lit_version, self.chosen
+        async with self.batch():
+            await self.clear()
+            # A key can have lit a row while the old ones were on their way out.
+            self.index = None
+            await self.extend(VersionItem(row) for row in rows)
+            self._light(lit if self.chosen == chosen else None)
+            if self.index is None:
+                self._light(self.chosen)
 
     def watch_chosen(self, chosen: int | None) -> None:
-        with self.prevent(ListView.Highlighted):
-            self.index = self._place_of(chosen)
+        self._light(chosen)
+
+    def _light(self, version: int | None) -> None:
+        # The rows of now, which are not the new ones yet while those are on their way.
+        versions = [self._version_of(item) for item in self.query_children(VersionItem)]
+        has_it = version is not None and version in versions
+        self.index = versions.index(version) if has_it else None
+
+    @staticmethod
+    def _version_of(item: ListItem | None) -> int | None:
+        return item.row.index if isinstance(item, VersionItem) else None
 
     def watch_choosing(self, choosing: bool) -> None:
         self.disabled = not choosing
         self.set_class(choosing, "-choosing")
-
-    def _place_of(self, version: int | None) -> int | None:
-        places = (place for place, row in enumerate(self.rows) if row.index == version)
-        return None if version is None else next(places, None)
 
     @on(events.Resize)
     def show_lit_version(self) -> None:
@@ -142,9 +166,18 @@ class VersionList(ListView):
 
     @on(ListView.Highlighted)
     def tell_version(self, event: ListView.Highlighted) -> None:
+        """Say which version the user went to.
+
+        The list lights the chosen version itself, and tells that too. ``prevent`` is no way to
+        keep that quiet: Textual hands it on with other messages, and so to the keys of the user.
+        """
+
         event.stop()
-        if isinstance(event.item, VersionItem) and event.item.row.index is not None:
-            self.post_message(self.Lit(event.item.row.index))
+        version = self._version_of(event.item)
+        # Another row can be lit by now, which has a message of its own.
+        is_late = event.item is not self.highlighted_child
+        if version is not None and version != self.chosen and not is_late:
+            self.post_message(self.Lit(self, version))
 
 
 class NewestPanel(Vertical):

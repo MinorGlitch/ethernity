@@ -149,6 +149,13 @@ async def test_a_folder_that_was_filled_meanwhile_is_noticed_before_the_last_loo
 
 
 @on_the_desk
+async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
+    async with open_restore(tmp_path) as desk:
+        await desk.wait_to_see("Restore files  r")
+        await desk.refuse_unreadable_pages(desk.pages, "Restore these files?")
+
+
+@on_the_desk
 async def test_the_last_look_says_that_pages_of_another_backup_are_left_out(
     tmp_path: Path,
 ) -> None:

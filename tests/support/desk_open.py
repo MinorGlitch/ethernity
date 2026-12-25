@@ -2,20 +2,31 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager, chdir
+import asyncio
+import errno
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, chdir, contextmanager
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, Generic, TypeVar
+from unittest import mock
 
 from textual import events
+from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import OptionList
 
 from ethernity.app.desk.app import TaskModels
 from ethernity.app.desk.open_desk import PANELS, OpenDesk
+from ethernity.app.desk.versions_panel import VersionItem, VersionList
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.backup_files import PagesToAdd, check_pages
+from ethernity.tasks.backup_files import (
+    PagesToAdd,
+    SignatureFile,
+    check_pages,
+    signatures_in,
+    source_from_files,
+)
 from ethernity.tasks.backup_reader import read_backup
 from ethernity.tasks.backup_snapshot import (
     BackupReading,
@@ -28,8 +39,9 @@ from ethernity.tasks.backup_snapshot import (
 )
 from ethernity.tasks.file_scan import FolderListing, list_folder
 from ethernity.tasks.recovery_inputs import CheckedSheet
+from ethernity.tasks.restore import chosen_version
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.desk import open_desk
+from tests.support.desk import PATIENCE, open_desk
 from tests.support.desk_dialogs import Host, OpenDialog
 from tests.unit.small_backups import PASSPHRASE
 
@@ -44,8 +56,13 @@ WRONG_PASSPHRASE = OpenProblem(
     (WayOn("change_passphrase", "Change the passphrase"), WayOn("add_files", "Add the pages")),
 )
 
+# Seconds that work waits at most for the test to let it end. The driver must give up before that,
+# or the work would end by itself in the middle of a slow test.
+HOLD = 2 * PATIENCE
+
 Reader = Callable[[BackupReading], OpenBackupSnapshot]
 Checker = Callable[[Sequence[Path]], PagesToAdd]
+_Found = TypeVar("_Found")
 
 
 def fingerprint_of(index: int) -> str:
@@ -121,10 +138,105 @@ class MadeUp:
         return self.found.pop(0) if len(self.found) > 1 else self.found[0]
 
 
+class HeldLook(Generic[_Found]):
+    """A look at chosen files that ends only when the test says so."""
+
+    def __init__(self, look: Callable[[Sequence[Path]], _Found]) -> None:
+        self._look = look
+        self.begun, self.end = Event(), Event()
+
+    def __call__(self, paths: Sequence[Path]) -> _Found:
+        self.begun.set()
+        self.end.wait(HOLD)
+        return self._look(paths)
+
+    async def begin(self) -> None:
+        """Wait until the look has begun."""
+        if not await asyncio.to_thread(self.begun.wait, PATIENCE):
+            raise TimeoutError("Nothing was looked at")
+
+
+@contextmanager
+def held_signatures() -> Iterator[HeldLook[SignatureFile]]:
+    """Hold back what a panel finds out about a chosen file with signatures."""
+    with _held("signatures_in", HeldLook(signatures_in)) as look:
+        yield look
+
+
+@contextmanager
+def held_sources() -> Iterator[HeldLook[BackupSource]]:
+    """Hold back what a panel finds out about files that are to be opened instead."""
+    with _held("source_from_files", HeldLook(source_from_files)) as look:
+        yield look
+
+
+@contextmanager
+def _held(name: str, look: HeldLook[_Found]) -> Iterator[HeldLook[_Found]]:
+    with mock.patch(f"ethernity.app.desk.task_panel.{name}", look):
+        try:
+            yield look
+        finally:
+            look.end.set()
+
+
+class Pages:
+    """The pages on the disk, which are looked at once more before a run.
+
+    ``error`` is what that raises, like a drive that was unplugged.
+    """
+
+    def __init__(self) -> None:
+        self.error: OSError | None = None
+
+    def look(self) -> None:
+        if self.error is not None:
+            raise self.error
+
+
+class LateKeys:
+    """Keys that come at a moment which is too short for a test to wait for."""
+
+    def __init__(self, host: Host) -> None:
+        self._host = host
+        self._when: Callable[[], bool] | None = None
+        self._keys: tuple[str, ...] = ()
+        self._in_turn: list[tuple[int, str]] = []
+
+    @property
+    def came(self) -> bool:
+        return self._when is None and not self._in_turn
+
+    def press(self, *keys: str, when: Callable[[], bool]) -> None:
+        """Press the keys, all at once, as soon as ``when`` is true."""
+        self._keys, self._when = keys, when
+
+    def press_in_turn(self, *keys: tuple[int, str]) -> None:
+        """Press each key after the app handled so many messages since the one before."""
+        self._in_turn = list(keys)
+
+    def look(self, _message: Message) -> None:
+        """Called for every message in the app."""
+        if self._in_turn:
+            (wait, key), *rest = self._in_turn
+            self._in_turn = [(wait - 1, key), *rest] if wait else rest
+            if not wait:
+                self._send(key)
+        if self._when is not None and self._when():
+            self._when = None
+            for key in self._keys:
+                self._send(key)
+
+    def _send(self, key: str) -> None:
+        event = events.Key(key, None)
+        # It is made in the middle of the work of some widget, which would else count as its sender.
+        self._host.post_message(event.set_sender(self._host))
+
+
 class OpenBackupDesk(OpenDialog):
     """An opened backup on screen."""
 
     screen: OpenDesk
+    late: LateKeys
 
     @property
     def tasks(self) -> TaskModels:
@@ -160,6 +272,33 @@ class OpenBackupDesk(OpenDialog):
         await self.press("o")
         await self.pick("Open a backup", *names)
 
+    async def read_from_text(self, text: str) -> None:
+        """Open typed text instead, from the options that are on screen with that row lit."""
+        await self.press("enter")
+        await self.wait_to_see("Read the backup from", "Type its text")
+        await self.click("Type its text")
+        await self.wait_to_see("Type or paste the text", "ctrl+s open it")
+        await self.type(text)
+        await self.press("ctrl+s")
+        await self.wait_to_see("More options", "typed text")
+
+    async def nothing_at_work(self) -> None:
+        """Wait until all work beside the UI has ended, for work that changes nothing in view."""
+        await self.desk.until(
+            lambda: all(worker.is_finished for worker in self.host.workers), "the end of the work"
+        )
+
+    async def refuse_unreadable_pages(self, pages: Pages, last_look: str) -> None:
+        """Go on while the pages can't be read, and once more when they can be."""
+        pages.error = TimeoutError(errno.ETIMEDOUT, "quokka lantern")
+        await self.press("r")
+        await self.wait_to_see("The pages can't be read")
+        assert not self.sees("quokka")
+        assert self.task is not None
+        pages.error = None
+        await self.press("r")
+        await self.wait_to_see(last_look, "enter go")
+
     async def type_passphrase(self, words: str = PASSPHRASE) -> None:
         await self.press("p")
         await self.wait_to_see("Type the passphrase", "enter go on")
@@ -171,6 +310,36 @@ class OpenBackupDesk(OpenDialog):
     async def paste(self, text: str) -> None:
         """Paste, as a terminal does it."""
         self.host.post_message(events.Paste(text))
+
+    @property
+    def lit_version(self) -> str:
+        """The name of the lit version. Empty when none is."""
+        item = self.screen.query_one(VersionList).highlighted_child
+        return item.row.name if isinstance(item, VersionItem) else ""
+
+    @property
+    def chosen_version(self) -> str:
+        """The name of the version that Restore restores."""
+        snapshot = self.host.opened_backup.snapshot
+        version = chosen_version(self.tasks.restore, snapshot) if snapshot is not None else None
+        return version.name if version is not None else ""
+
+    @property
+    def _versions_come(self) -> bool:
+        """Whether the list is about to have versions to choose from, and none is lit yet."""
+        return self.screen.query_one(VersionList).choosing and not self.lit_version
+
+    async def press_while_versions_come(self, first: str, *keys: str) -> None:
+        """Press a key that fills the list of versions again, and the others while it does so."""
+        self.late.press(*keys, when=lambda: self._versions_come)
+        await self.press(first)
+        await self.desk.until(lambda: self.late.came, "the list of versions to be filled again")
+
+    async def press_in_between(self, first: str, *keys: tuple[int, str]) -> None:
+        """Press a key, and the others while the app is still at work with the ones before."""
+        self.late.press_in_turn(*keys)
+        await self.press(first)
+        await self.desk.until(lambda: self.late.came, "the other keys")
 
     async def go_to(self, key: str, task: OpenTask) -> None:
         await self.press(key)
@@ -214,12 +383,14 @@ async def open_backup(
     """
     made_up = _all_can_join if isinstance(read, MadeUp) else check_pages
     host = host or Host()
+    late = LateKeys(host)
     host.tasks = TaskModels.fresh(SettingsTaskState.from_current(DEFAULT_CONFIG_PATH))
     if source is not None:
         host.opened_backup.load(source)
     with chdir(folder):
-        async with open_desk(host, size=size) as desk:
+        async with open_desk(host, size=size, watch=late.look) as desk:
             opened = OpenBackupDesk(desk, host)
+            opened.late = late
             opened.screen = OpenDesk(
                 host.task_states,
                 host.opened_backup,
@@ -237,12 +408,17 @@ async def open_backup(
 
 __all__ = [
     "FILES",
+    "HOLD",
     "ID",
     "WRONG_PASSPHRASE",
     "Checker",
+    "HeldLook",
     "MadeUp",
     "OpenBackupDesk",
+    "Pages",
     "fingerprint_of",
+    "held_signatures",
+    "held_sources",
     "locked_snapshot",
     "open_backup",
     "open_snapshot",

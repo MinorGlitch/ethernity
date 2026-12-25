@@ -12,7 +12,7 @@ from threading import Event
 from typing import Any
 
 from pydantic import PrivateAttr
-from textual import on
+from textual import events, on
 from textual.widget import Widget
 from textual.widgets import Button, Digits, Label
 
@@ -254,6 +254,18 @@ def backup_job(
     return replace(job, stories=stories, **changes)
 
 
+class HeldClock:
+    """A clock that stands still until the test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+        self.looks = 0
+
+    def __call__(self) -> float:
+        self.looks += 1
+        return self.now
+
+
 class RunHost(DeskApp):
     """The desk. It keeps what the run screen asks of the app and what it tells."""
 
@@ -265,6 +277,8 @@ class RunHost(DeskApp):
         self.controls: list[ExecutionControl] = []
         self.descriptions: set[str] = set()
         self.said: list[str] = []
+        # How many messages of the run the desk had handled when the user stopped it.
+        self.said_when_stopped: int | None = None
         self.left: list[RunScreen.Left] = []
 
     def begin_run(self) -> ExecutionControl | None:
@@ -272,6 +286,10 @@ class RunHost(DeskApp):
         if control is not None:
             self.controls.append(control)
         return control
+
+    def request_cancel(self) -> bool:
+        self.said_when_stopped = len(self.said)
+        return super().request_cancel()
 
     @on(RunScreen.HelpAsked)
     def note_help(self, message: RunScreen.HelpAsked) -> None:
@@ -299,6 +317,8 @@ class OpenRun(OpenDialog):
         super().__init__(desk, host)
         self.state = state
         self.run = state.run
+        self.clock = HeldClock()
+        self.enters = 0
 
     @property
     def number(self) -> list[str]:
@@ -372,8 +392,29 @@ class OpenRun(OpenDialog):
         shown = [active.binding for active in self.host.screen.active_bindings.values()]
         return [binding.description for binding in shown if binding.show]
 
+    async def wait_for_button(self) -> None:
+        """Wait until the button that starts is on, and drawn. It takes no press yet."""
+        await self.desk.until(
+            lambda: "go" in self.footer and self.clock.looks > 0, "the button that starts"
+        )
+
+    def press_enter_with_the_focus(self) -> None:
+        """Press enter at the moment when a button gets the focus, before it is drawn."""
+        # Textual stops a key that was made while a screen handles something of its own.
+        key = events.Key("enter", None)
+
+        def enter(focused: Widget | None) -> None:
+            if isinstance(focused, Answer):
+                self.enters += 1
+                self.host.post_message(key)
+
+        screen = self.host.screen
+        screen.watch(screen, "focused", enter, init=False)
+
     async def wait_for_look(self) -> None:
-        await self.desk.until(lambda: "go" in self.footer, "the button that starts")
+        """Wait until the run can be started."""
+        await self.wait_for_button()
+        self.clock.now += 0.25
 
     async def start(self) -> None:
         await self.wait_for_look()
@@ -413,6 +454,13 @@ class OpenRun(OpenDialog):
         """Send a report the way the thread of the run does."""
         self.host.screen.post_message(RunScreen.Progressed(progress))
 
+    def report_many_files(self, count: int) -> None:
+        """Send a report for each of so many files, all before the screen can draw the first."""
+        progress = self.host.progress
+        assert progress is not None
+        for number in range(1, count + 1):
+            self.report_again(replace(progress, files_done=number, files_total=count))
+
     async def go_on_to(self, point: str, *words: str) -> None:
         """Let the run go on, and wait for words that the screen shows then."""
         self.run.go_on_to(point)
@@ -441,7 +489,7 @@ async def open_run(
     state.run.prepare(run_job.plan.documents)
     async with open_desk(host, size=size) as desk:
         opened = OpenRun(desk, host, state)
-        screen = RunScreen(run_job, host)
+        screen = RunScreen(run_job, host, clock=opened.clock)
         host.call_later(host.push_screen, screen, opened.answers.append)
         try:
             await desk.until(lambda: host.screen is screen, "the last look")

@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+from textual import events
 from textual.message import Message
 from textual.widgets import Footer, Input
 
@@ -14,14 +15,14 @@ from ethernity.app.desk.app import DeskApp, TaskModels
 from ethernity.app.desk.controls import FileTree
 from ethernity.app.desk.dialogs import DeskDialog
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.desk import Desk, open_desk
+from tests.support.desk import Desk, open_desk, quick_clock
 
 
 class Host(DeskApp):
     """The desk. It keeps what an entry field tells it, which should be nothing."""
 
     def __init__(self) -> None:
-        super().__init__(TaskModels.fresh(SettingsTaskState()))
+        super().__init__(TaskModels.fresh(SettingsTaskState()), clock=quick_clock())
         self.overheard: list[Message] = []
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -50,6 +51,16 @@ class OpenDialog:
 
     async def click(self, words: str) -> None:
         await self.desk.click(words)
+
+    def place_of(self, words: str) -> tuple[int, int]:
+        """The column and the line where these words begin."""
+        lines = enumerate(self.desk.text.splitlines())
+        return next((line.index(words), at) for at, line in lines if words in line)
+
+    def click_place(self, place: tuple[int, int]) -> None:
+        """Click there now, whatever is there by the time the app takes the click."""
+        for kind in (events.MouseDown, events.MouseUp):
+            self.host.post_message(kind(None, *place, 0, 0, 1, False, False, False, *place))
 
     def sees(self, *words: str) -> bool:
         return self.desk.sees(*words)
@@ -85,11 +96,17 @@ class OpenDialog:
 
 @asynccontextmanager
 async def open_dialog(
-    make: Callable[[], DeskDialog[Any]], *, size: tuple[int, int] = (120, 36)
+    make: Callable[[], DeskDialog[Any]],
+    *,
+    size: tuple[int, int] = (120, 36),
+    watch: Callable[[Message], None] = lambda _message: None,
 ) -> AsyncIterator[OpenDialog]:
-    """Show the dialog that ``make`` gives. It is made while the app runs, as on a real screen."""
+    """Show the dialog that ``make`` gives. It is made while the app runs, as on a real screen.
+
+    ``watch`` gets every message in the app.
+    """
     host = Host()
-    async with open_desk(host, size=size) as desk:
+    async with open_desk(host, size=size, watch=watch) as desk:
         opened = OpenDialog(desk, host)
         dialog = make()
         # The app opens it. Opened from here, its messages would not wake up a waiting test.

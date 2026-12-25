@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Event
 
 from textual import events, on
-from textual.widgets import Tree
+from textual.widgets import Button, Tree
 
 from ethernity.app.bootstrap import run_app
 from ethernity.app.desk.app import DeskApp
@@ -85,7 +85,8 @@ class WriteDesk(DeskApp):
     @on(events.DescendantFocus)
     def start(self, event: events.DescendantFocus) -> None:
         if isinstance(event.widget, Answer) and event.widget.act == "create":
-            event.widget.press()
+            # The button takes no press so soon. This is what a later one sends.
+            self.screen.post_message(Button.Pressed(event.widget))
 
 
 if __name__ == "__main__":

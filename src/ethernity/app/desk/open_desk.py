@@ -193,7 +193,8 @@ class OpenDesk(TaskScreen):
         self.opened = opened
         self._read = read
         self._check = check
-        self._checking = False
+        # The number of the backup that the pages are for which are being looked at.
+        self._pages_for: int | None = None
         self._read_folder = read_folder
         self._panels = {key: panel(id=key) for key, panel in panels.items()}
         self._bars: dict[str, BarFacts] = {}
@@ -277,6 +278,12 @@ class OpenDesk(TaskScreen):
         if moved or self.focused is None:
             self._light()
         self._read_if_needed()
+
+    @property
+    def _checking(self) -> bool:
+        """Whether new pages for this backup are still being looked at, not for one before it."""
+
+        return self._pages_for is not None and self._pages_for == self.opened.number
 
     def _state(self, task: TaskKey, kind: type[_State]) -> _State:
         return require_state(self.read_states()[task], kind)
@@ -437,8 +444,6 @@ class OpenDesk(TaskScreen):
     def _replace_backup(self, source: BackupSource | None) -> None:
         """Open another backup, or none. Restore forgets the version that was chosen in this one."""
 
-        # New pages that are still being looked at were for the backup of before.
-        self._checking = False
         restore = self._state("restore", RestoreTaskState)
         self.opened.fill("restore", restore)
         if source is None:
@@ -453,7 +458,10 @@ class OpenDesk(TaskScreen):
     @on(OptionList.OptionSelected, "WayList")
     def take_chosen_way(self, event: OptionList.OptionSelected) -> None:
         event.stop()
-        self._take_way(next(way for way in self._offered if way.key == event.option.id))
+        # The press before this one can have changed what is offered.
+        way = next((way for way in self._offered if way.key == event.option.id), None)
+        if way is not None:
+            self._take_way(way)
 
     @on(Button.Pressed, ".bar GoOnButton")
     def press_button(self, event: Button.Pressed) -> None:
@@ -607,16 +615,17 @@ class OpenDesk(TaskScreen):
     async def look_at_new_pages(self, paths: tuple[Path, ...]) -> None:
         """Add what can be read. One bad file would close the whole backup."""
 
-        self._checking = True
+        self._pages_for = number = self.opened.number
         self.show_backup()
         pages = PagesToAdd((), "Something went wrong. Nothing is added.")
         with Attempt():
             pages = await ExecutionControl().run_in_thread(partial(self._check, paths))
-        self._checking = False
-        if pages.usable:
+        self._pages_for = None
+        is_the_same = self.opened.number == number
+        if is_the_same and pages.usable:
             self.opened.add_pages(pages.usable)
         self.show_backup()
-        if pages.words is not None:
+        if is_the_same and pages.words is not None:
             self._tell(pages.words)
 
     @on(TaskPanel.SheetsAsked)
@@ -676,7 +685,7 @@ class OpenDesk(TaskScreen):
     @on(VersionList.Lit)
     def take_version(self, message: VersionList.Lit) -> None:
         message.stop()
-        if (snapshot := self.opened.snapshot) is None:
+        if message.is_late or (snapshot := self.opened.snapshot) is None:
             return
         issue = choose_version(self._state("restore", RestoreTaskState), snapshot, message.index)
         if issue is not None:

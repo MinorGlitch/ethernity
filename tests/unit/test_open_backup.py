@@ -556,6 +556,22 @@ def test_a_late_answer_is_not_taken_over(tmp_path: Path) -> None:
     assert backup.phase == "reading"
 
 
+def test_the_number_is_new_for_each_backup_and_not_for_a_change_of_it(tmp_path: Path) -> None:
+    opened, source = OpenBackup(), BackupSource("files", (tmp_path / "page.pdf",))
+    assert opened.number is None
+    opened.load(source)
+    first = opened.number
+    opened.use_signatures(text=tmp_path / "signatures.txt")
+    opened.use_passphrase("words")
+    opened.add_pages((tmp_path / "other.pdf",))
+    assert opened.number == first is not None
+    # The same pages once more are another opening.
+    opened.load(source)
+    second = opened.number
+    opened.close()
+    assert len({first, second, opened.number, None}) == 4
+
+
 def test_an_answer_for_a_closed_backup_is_not_taken_over(tmp_path: Path) -> None:
     source = export(tmp_path, *small_backup().signed)
     backup = OpenBackup()

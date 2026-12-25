@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from threading import Event
 
 import pytest
 
 from ethernity.tasks.backup_snapshot import BackupSource
+from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.rebuild import DOES_NOT_FIT, RebuildCount
+from tests.support.desk import PATIENCE
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import locked_snapshot, open_snapshot, sheet
+from tests.support.desk_open import HOLD, locked_snapshot, open_snapshot, sheet
 from tests.support.desk_rebuild import BARE, WITH_SHEETS, open_rebuild, quick_count
 
 FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
@@ -175,7 +178,7 @@ async def test_the_user_need_not_wait_for_the_count(tmp_path: Path) -> None:
     end = Event()
 
     def wait(state, snapshot, contents) -> RebuildCount:
-        end.wait(10)
+        end.wait(HOLD)
         return quick_count(state, snapshot)
 
     try:
@@ -259,6 +262,114 @@ async def test_two_presses_open_one_last_look(tmp_path: Path) -> None:
         await desk.press("escape")
         await desk.back()
         await desk.look()
+
+
+@on_the_desk
+async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Path) -> None:
+    end = Event()
+
+    def read(_run) -> None:
+        end.wait(HOLD)
+
+    try:
+        async with open_rebuild(tmp_path, read_contents=read) as desk:
+            await desk.say_newest()
+            await desk.click("Recovery guide")
+            await desk.wait_to_see("Counting pages", "s paper size", "Review pages  r")
+            # The look waits, because the pages are still being read to count the new ones.
+            await desk.press("r", "s")
+            await desk.desk.until(lambda: desk.state.paper_size == "LETTER", "the other paper")
+            end.set()
+            await desk.wait_to_see("Create this new backup?", "enter go")
+            await desk.press("enter")
+            await desk.desk.until(lambda: bool(desk.run.states), "the run")
+            (made,) = desk.run.states
+            assert made.paper_size == "LETTER"
+    finally:
+        end.set()
+
+
+@on_the_desk
+async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: Path) -> None:
+    closed = TaskIssue(code="CLOSED", message="This folder is read-only.", section="output")
+    records, elsewhere = tmp_path / "records", tmp_path / "elsewhere"
+    records.mkdir()
+    elsewhere.mkdir()
+    begun, end, turned_bad = Event(), Event(), Event()
+
+    def check(_state, folder: Path) -> TaskIssue | None:
+        if folder != records or not turned_bad.is_set():
+            return None
+        begun.set()
+        end.wait(HOLD)
+        return closed
+
+    source = BackupSource("folder", (records / "backup-8d44f129",))
+    try:
+        async with open_rebuild(records, source=source, check_folder=check) as desk:
+            await desk.say_newest()
+            await desk.wait_to_see("About 12 pages and new sheets", "Review pages  r")
+            turned_bad.set()
+            await desk.press("r")
+            assert await asyncio.to_thread(begun.wait, PATIENCE)
+            await desk.press("w")
+            await desk.wait_to_see("Save the backup in", "elsewhere", "enter choose")
+            await desk.wait_to_light("records")
+            await desk.press("up", "enter")
+            # The r still counts, for the folder that was chosen after it.
+            await desk.wait_to_see("Create this new backup?", "enter go")
+            end.set()
+            await desk.nothing_at_work()
+            await desk.press("escape")
+            await desk.back()
+            await desk.wait_to_see("elsewhere/", "Review pages  r")
+            assert not desk.sees("Can't save here")
+            assert desk.state.output_dir == elsewhere
+    finally:
+        end.set()
+
+
+@on_the_desk
+async def test_a_look_that_ends_behind_a_dialog_opens_when_that_is_closed(tmp_path: Path) -> None:
+    end = Event()
+
+    def read(_run) -> None:
+        end.wait(HOLD)
+
+    try:
+        async with open_rebuild(tmp_path, read_contents=read) as desk:
+            await desk.say_newest()
+            await desk.wait_to_see("Counting pages", "Review pages  r")
+            await desk.press("r", "m")
+            await desk.wait_to_see("More options", "esc close")
+            end.set()
+            await desk.nothing_at_work()
+            await desk.press("escape")
+            await desk.wait_to_see("Create this new backup?", "enter go")
+    finally:
+        end.set()
+
+
+@on_the_desk
+async def test_after_the_last_look_nothing_opens_it_again(tmp_path: Path) -> None:
+    async with open_rebuild(tmp_path) as desk:
+        await desk.say_newest()
+        await desk.click("Recovery guide")
+        await desk.look()
+        await desk.press("escape")
+        await desk.back()
+        await desk.press("s")
+        await desk.wait_to_see("Letter", "Review pages  r")
+        await desk.nothing_at_work()
+        assert desk.task == "rebuild"
+
+
+@on_the_desk
+async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
+    async with open_rebuild(tmp_path) as desk:
+        await desk.say_newest()
+        await desk.wait_to_see("About 12 pages and new sheets", "Review pages  r")
+        await desk.refuse_unreadable_pages(desk.pages, "Create this new backup?")
 
 
 @on_the_desk
