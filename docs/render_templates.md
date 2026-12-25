@@ -96,7 +96,7 @@ Check any coordinate changes against the original-design fixtures.
 
 For text that follows a variable-length heading, `after` names an earlier element in the same
 component and `gap_after` sets the minimum gap in millimeters. The original position is retained
-when the heading fits. `max_lines` keeps encoded payload rows on one line; `scale_height` lets
+when the heading fits. `max_lines` is the most lines a text may take; `scale_height` lets
 instruction boxes fit within their allotted space on smaller paper.
 
 Document layouts declare the content areas they need. A recovery page is laid out by
@@ -108,33 +108,18 @@ bind `{passphrase}`, `{quorum}`, `{signing_public_key}` and `{signing_public_key
 labels `{passphrase_label}` and `{quorum_label}`, and `{passphrase_guidance}`; a value that is
 not printed is empty, so `visible` hides its field. A continuation page that shows the facts
 again has them among its own elements; a passphrase that has pages of its own is left out
-there. `recovery` says how the lines are counted. `first` and `continuation` give, for the
-first page and for those after it, the `row_height`, the `body_style` a line is measured in,
-the `safety` width kept free at the end of a line, the number of `columns`, and `fill_rows`
-when the rows share out the whole height of their stack. `passphrase` gives the `width` and
-`height` a passphrase has among the facts, and the `page` that one too long for them
-continues on: its room there is the text that prints `{continuation_text}`. Recovery sheets
-have readable density profiles for fitting their payload on one page. Inventory tables measure
-each row and paginate without truncating descriptions. Templates choose appearance; the engine
-owns encoding, content measurement, pagination, and payload accounting.
+there. The stack that takes the fallback text has `lines` in place of children, on the first
+page and on the pages after it; see [Fallback lines](#fallback-lines). `recovery.passphrase`
+gives the `width` and `height` a passphrase has among the facts, and the `page` that one too
+long for them continues on: its room there is the text that prints `{continuation_text}`.
+Inventory tables measure each row and paginate without truncating descriptions. Templates
+choose appearance; the engine owns encoding, content measurement, pagination, and payload
+accounting.
 A sheet is one [stack](#stacks) among the elements of its page that holds the QR code and the
-fallback text. The stack that takes the text has `rows` in place of children. The QR code
+fallback text. The stack that takes the text has `lines` in place of children. The QR code
 fills what the text leaves, down to its `min_height`, so the text of a large payload takes
 room from the code and not the other way round. QR frames and corner marks belong in the same
-`qr_slot` group. `sheet` lists the `profiles`, the densities the text may be printed at: the
-engine takes the first at which all lines fit the room of the rows, and refuses a sheet whose
-text fits at none of them. `safety` is the width kept free at the end of a line, and
-`balanced_columns` fills the columns of a density evenly.
-Fallback line numbers continue within each frame across page breaks and restart for a new
-frame. A number printed in the text of its line takes its width from the line, however many
-digits it has. A number in a text of its own keeps the box its row gives it: give that text
-`fit: "shrink"` so that a number with more digits than the box was drawn for still prints,
-and keep its minimum font size readable.
-Recovery `section_gap_rows` reserves blank rows between frame cards on the same page.
-The gap is included in pagination and is omitted at the start of a page.
-A sheet density can set `title_height` when its heading font needs more height than the
-payload rows. The shared fitter reserves that space in the card and moves subsequent rows;
-payload font size and line spacing stay unchanged.
+`qr_slot` group.
 
 `src/ethernity/render/template.py` defines the settings. Unknown fields, invalid colors,
 non-finite dimensions, missing styles, and cyclic component references are rejected before
@@ -218,8 +203,8 @@ The runs of a line share a baseline, and the line is as high as its tallest run 
 in any run, but not where two runs meet inside a word. With `fit: "shrink"`, all runs keep their
 relative sizes until the smallest reaches `min_size`. A run of spaces only does not count.
 
-Recovery values with `metadata` and the `{payload}` and `{number}` of fallback lines take plain
-`text`, because the engine measures and checks them.
+Recovery values with `metadata` take plain `text`, because the engine measures and checks
+them. Fallback lines are not text of the design at all: see [Fallback lines](#fallback-lines).
 
 ## Turned text
 
@@ -245,7 +230,7 @@ takes the space from 50 to 250 mm down the page and from 8 to 14 mm across.
 The angle stays the same on every paper size. The pivot moves with the page, and the box is
 scaled in the direction that it is read. A stack that gives the text another size changes the
 box before it is turned, and the pivot keeps its place within it. It cannot follow another
-element with `after`, or print `{payload}` or `{number}`.
+element with `after`.
 
 The renderer compares each letter of turned text with the other text and the QR codes on the page
 and rejects a page where they overlap. Free space beside a tilted line can be used.
@@ -279,8 +264,8 @@ side, two texts in opposite directions fill the same band.
 
 All letters must stay inside the box. `fit` is `fail` or `shrink`: a line cannot wrap, contain a
 line break, or have `runs`. On another paper size and in a stack that gives it another size,
-an arc behaves like a `proportional` path. The rules for turned text about `after`, fallback
-lines, and overlaps also apply here. A QR code or other text can stand inside a ring of text.
+an arc behaves like a `proportional` path. The rules for turned text about `after` and
+overlaps also apply here. A QR code or other text can stand inside a ring of text.
 
 ## Stacks
 
@@ -351,34 +336,16 @@ height is then the most it may grow. A box with a height is an error when the co
 more.
 
 A stack with `rows` in place of `children` is filled by the document: `rows` names an element
-for each kind of row, `title` and `row`, and the engine makes one from it for each line it
-prints: on a sheet at the size and row height of the density, on a recovery page at the
-`row_height` of its class of page. `{title}`, `{payload}` and `{number}` are the bindings of a
-row. A line is as long as the text with `{payload}` has room for, after what that text prints
-before it and beside a number in a text of its own. `column_gap` lies between columns when
-there is more than one. A page has one stack with rows, and its height is the room the rest
-of the page leaves it.
+for each kind of row, and the engine makes one from it for each row it prints. A page has one
+such stack, and its height is the room the rest of the page leaves it.
 
-A recovery page may name two more kinds of row. `section` lies behind the rows of one frame,
-from its title to its last line on the page, and makes them a card. `empty` is printed in
-every row of the page that holds no line, so that a ruled page is ruled to its end.
-
-An inventory page has the same kind of stack, with a `box` that is the room of its table. The
+An inventory page has this kind of stack, with a `box` that is the room of its table. The
 engine makes a `row` for each component, with the bindings `{identifier}`, `{detail}` and
 `{status}`. A row is as high as its content, so give it the `min_height` of a row of the
 table; text that wraps makes its row higher and moves the rows after it. When the next row
 has no room, it starts the next page. `empty`, when the stack names it, is printed in each
 place for a row that the page has left. A rule between rows belongs to the row, so that it
 moves with it.
-
-```json
-{"key": "lines", "kind": "stack", "stack": {"padding": [1, 0, 1, 0], "column_gap": 4, "rows": {
-  "title": {"key": "title", "kind": "text", "height": 4, "margin": [0, 3, 0, 3],
-            "text": "{title}", "style": "fallback-title"},
-  "row": {"key": "line", "kind": "text", "height": 3.8, "margin": [0, 3, 0, 3],
-          "text": "{number:02d}. {payload}", "style": "fallback-body", "max_lines": 1}
-}}}
-```
 
 A stack with a `grid` in place of `children` shows the QR codes of a backup or kit page as
 cards, in the room the rest of its stack leaves it. The design says what a card is and how
@@ -430,6 +397,92 @@ A backup or kit page without a slot and without a grid is refused in the same wa
 rendering: the codes each page holds, the pages of a document with a given number of codes,
 and the square of each code on a page. The renderer cuts the pages with the same function,
 so a count taken from it is the count that is printed.
+
+### Fallback lines
+
+A stack with `lines` in place of `children` prints the fallback text of a recovery document
+or of a sheet. One component makes every row of it, in every design and on every paper. A
+design says how the rows look. It has nowhere to say where the number or the words stand, how
+many groups a line has, or how many lines a page holds: those are measured.
+
+```json
+{"key": "fallback", "kind": "stack", "box": [14, 80, 182, 190],
+ "stack": {"scale": "page", "column_gap": 4, "lines": {
+  "style": "fallback-body",
+  "number_style": "fallback-number",
+  "title_style": "fallback-title",
+  "padding": [0.85, 3, 0.85, 3],
+  "gap": 2,
+  "rule": "#e5e7eb",
+  "sizes": [{"font_size": 8.5}, {"columns": 2, "font_size": 6.5}]
+}}}
+```
+
+A row is a stack across: the number of the line, `gap`, the words, and the element `after`
+them if the design has one.
+
+- The number starts the row, after its left `padding`, in a column of its own. The column is
+  as wide as the longest number that the page prints, measured in `number_style` with the
+  widest digit, and never narrower than two digits; numbers end at one edge. A text with
+  10,000 lines needs no setting for it: the column is wider and the lines are shorter.
+  Without `number_style` the lines are not numbered and the words start the row.
+- The words take the rest of the row. A line holds as many groups of four letters as fit the
+  measured width of the words at the printed size, less `safety` (0.2 mm unless set). A
+  wider paper prints longer lines, a narrower one shorter lines; nothing is made smaller to
+  fit, and nothing is left out.
+- A row is as high as its text and its `padding` over and under it. There is no row height
+  to set. Number and words stand on one baseline, and the line stands in the middle of the
+  padded row whatever letters it has.
+- `padding` and `words_padding` are top, right, bottom, left. Lengths across follow the scale
+  of the stack. Lengths down are printed millimeters, so a row is as high on every paper.
+  With `scale_height` a row is lower on paper that is lower than the drawing, by as much as
+  the paper: the text keeps its size and the padding around it gives way. A row is never
+  made higher.
+
+The other settings are the look of the rows:
+
+- `style` is the style of the words, `title_style` that of the heading of a frame.
+  `title_align` is `left`, `words` (the heading starts where the words do) or `center`.
+  `title_fill` and `title_stroke` draw a panel behind the heading. A heading row is as high
+  as a line row, or as its own text if that is higher.
+- `rule` is the color of a rule under each row, `rule_width` its thickness.
+- `words_fill` and `words_stroke` draw a panel behind the words, `words_padding` lies between
+  that panel and the words, and `line_width` is the stroke of the panels.
+- `after` is an element that ends each row, such as a box to tick: a stack child with a
+  `width` in millimeters.
+- `head` is a row over the lines of each page that names the columns: `number`, `words` and
+  `after` are its texts, `style` their style, `padding` the room over and under them. Its
+  height is taken from the room of the rows, and the column of numbers is at least as wide
+  as its name.
+- `section` is an element drawn behind the rows of one frame on a page, from its heading to
+  its last line there, which makes them a card. `section_gap_rows` keeps that many empty
+  rows between two frames on a page; the gap counts in pagination and is left out at the
+  start of a page.
+- `fill_rows` shares the room that is left on a page among its rows. `empty_rows` prints the
+  rule of a row in every place of the page that holds no line, so that a ruled page is
+  ruled to its end.
+- `sizes` lists the sizes the text may be printed at, each with `font_size` and `title_size`
+  in points (not under 6), `columns` (1 or 2), its own `padding`, and `row_gap` under each
+  row. Without `sizes` the text has the size of its styles in one column. A set `font_size`
+  scales the numbers with the words, but not under 6.5 pt. `column_gap` of the stack lies
+  between two columns. `balanced_columns` fills the columns of a sheet evenly.
+
+A sheet prints its text on one page: the engine takes the first of the `sizes` at which all
+lines fit the room of the stack, and refuses a sheet whose text fits at none of them. A
+recovery document continues on further pages: it takes the first size at which a line holds
+one group. Each page has lines as long as its own stack and its own numbers leave room for:
+a continuation page with a wider stack prints longer lines, and a page whose numbers have
+three digits prints shorter lines than one before it whose numbers have two. Line numbers
+continue within each frame across page breaks and restart for a new frame.
+
+A stack too narrow for one group at its smallest size is refused with the names of the
+design, the document and the paper. A text of the design cannot print `{payload}` or
+`{number}`, and a recovery page or a sheet whose stack has `rows` or children in place of
+`lines` is refused: there is no second way to print a fallback line.
+
+Recovery from typed text does not depend on how a line is cut: `docs/format.md` has spaces,
+dashes and line breaks ignored and one leading number removed from each line. The lines of a
+page can therefore be any length that fits.
 
 An element with `after` can follow a stack: it then follows the measured bottom of the stack.
 Children are named by their own `key`, so keys are unique within a component, stacks included.
@@ -489,8 +542,8 @@ as the rows it holds.
 
 The compact layout uses fewer QR codes per page, a single fallback column, and measured metadata
 stacks. Ordinary recovery sheets start at 8pt fallback text; unusually large sheet payloads can
-use the existing 6pt floor to keep one QR and its complete fallback on one sheet. Separate number
-labels remain at least 6.5pt; inline numbers use the payload font. Passphrases and recovery-document
+use the smaller `sizes` of their lines, down to the 6pt floor, to keep one QR and its complete
+fallback on one sheet. Line numbers remain at least 6.5pt. Passphrases and recovery-document
 fallback continue onto extra pages without dropping content. Keep passphrase pagination and
 text-box line heights equal.
 
@@ -506,9 +559,10 @@ content and instructions. Missing and cyclic references fail validation.
   the rows its stack has room for, and a row that keeps with the next one never ends a page.
 - `artwork_codes.py` measures how many QR codes the pages of a backup or kit hold and cuts
   the codes into pages; `responsive_layout.py` sizes the grid of a page in its room.
-- `artwork_recovery.py` and `artwork_sheet.py` make the rows of fallback lines for the stack
-  of a page that takes them; `artwork_inventory.py` makes a row for each component of an
-  inventory.
+- `fallback_rows.py` makes every row of fallback text: the number, the gap and the words,
+  and how many groups a line holds. `artwork_recovery.py` cuts those rows into the pages of
+  a recovery document and `artwork_sheet.py` fits them on a sheet; neither draws a row of
+  its own. `artwork_inventory.py` makes a row for each component of an inventory.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.
 - `fallback_layout.py` encodes fallback data and hands it out as numbered lines of the length
   each page asks for, and checks the printed lines against the data.
