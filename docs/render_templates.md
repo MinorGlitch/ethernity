@@ -484,6 +484,14 @@ Recovery from typed text does not depend on how a line is cut: `docs/format.md` 
 dashes and line breaks ignored and one leading number removed from each line. The lines of a
 page can therefore be any length that fits.
 
+With two columns the lines go down the first column and then down the second, and each
+column is painted whole before the next. On a recovery page this holds for the lines of each
+frame: its second column starts beside its first line. Two lines that follow each other
+never stand in one row, so two lines of a frame stand under each other, not side by side.
+Text copied from a row of a page arrives as one line, and recovery takes one numbered line
+from each line of text: a row with lines 21 and 22 would be copied as one line that no
+reader takes.
+
 An element with `after` can follow a stack: it then follows the measured bottom of the stack.
 Children are named by their own `key`, so keys are unique within a component, stacks included.
 
