@@ -372,23 +372,23 @@
         {"key": "heading", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-document-heading"},
         {"key": "meta-rule-0", "kind": "panel", "box": [89, 10, 49, 4.5], "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.25},
         {"key": "meta-label-0", "kind": "text", "box": [89.8, 10.5, 18, 3], "text": "PAGE", "style": "compact-info-label", "fit": "shrink"},
-        {"key": "meta-value-0", "kind": "text", "box": [108, 10.5, 30, 3], "text": "Page {page_number} / {page_count}", "style": "metadata-value", "align": "right", "fit": "shrink"},
+        {"key": "meta-value-0", "kind": "text", "box": [108, 10.5, 29.2, 3], "text": "Page {page_number} / {page_count}", "style": "metadata-value", "align": "right", "fit": "shrink"},
         {"key": "identity", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-identity"}
       ],
       "compact-sheet-header": [
         {"key": "title", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-title"},
         {"key": "meta-rule-0", "kind": "panel", "box": [89, 10, 49, 4.5], "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.25},
         {"key": "meta-label-0", "kind": "text", "box": [89.8, 10.5, 18, 3], "text": "SHARD", "style": "compact-info-label", "fit": "shrink"},
-        {"key": "meta-value-0", "kind": "text", "box": [108, 10.5, 30, 3], "text": "{shard_index} / {shard_total}", "style": "metadata-value", "align": "right", "fit": "shrink"},
+        {"key": "meta-value-0", "kind": "text", "box": [108, 10.5, 29.2, 3], "text": "{shard_index} / {shard_total}", "style": "metadata-value", "align": "right", "fit": "shrink"},
         {"key": "identity", "kind": "group", "box": [0, 0, 0, 0], "ref": "compact-identity"}
       ],
       "compact-identity": [
         {"key": "meta-rule-1", "kind": "panel", "box": [89, 14.7, 49, 4.5], "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.25},
         {"key": "meta-label-1", "kind": "text", "box": [89.8, 15.2, 18, 3], "text": "{short_id_label}", "style": "compact-info-label", "fit": "shrink"},
-        {"key": "meta-value-1", "kind": "text", "box": [108, 15.2, 30, 3], "text": "{doc_id}", "style": "metadata-value", "align": "right", "fit": "shrink"},
+        {"key": "meta-value-1", "kind": "text", "box": [108, 15.2, 29.2, 3], "text": "{doc_id}", "style": "metadata-value", "align": "right", "fit": "shrink"},
         {"key": "meta-rule-2", "kind": "panel", "box": [89, 19.4, 49, 4.5], "fill": "#f7fbfc", "stroke": "#869aa3", "line_width": 0.25},
         {"key": "meta-label-2", "kind": "text", "box": [89.8, 19.9, 18, 3], "text": "CREATED (UTC)", "style": "compact-info-label", "fit": "shrink"},
-        {"key": "meta-value-2", "kind": "text", "box": [108, 19.9, 30, 3], "text": "{created_timestamp}", "style": "metadata-value", "align": "right", "fit": "shrink"}
+        {"key": "meta-value-2", "kind": "text", "box": [108, 19.9, 29.2, 3], "text": "{created_timestamp}", "style": "metadata-value", "align": "right", "fit": "shrink"}
       ],
       "compact-header-decoration": [],
       "compact-shell": [

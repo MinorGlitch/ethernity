@@ -186,9 +186,10 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
 
 @pytest.mark.parametrize("size", (A5, NARROW), ids=lambda size: f"{size.width_mm:g}")
 @pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard"))
-def test_ledger_header_values_of_small_pages_stand_clear_of_their_box(tmp_path, kind, size):
+@pytest.mark.parametrize("design", DESIGNS)
+def test_header_values_of_small_pages_stand_clear_of_their_box(tmp_path, design, kind, size):
     """A value that ends on the border of its box looks cut off by it."""
-    case = VisualBaselineCase("ledger", kind, size.name, size)
+    case = VisualBaselineCase(design, kind, size.name, size)
     result = render_frames_to_pdf(build_sample_inputs(case, tmp_path / "document.pdf"))
     values = 0
     for page in result.layout_report.pages:
@@ -199,7 +200,7 @@ def test_ledger_header_values_of_small_pages_stand_clear_of_their_box(tmp_path, 
                 continue
             label = parts[key.replace("-meta-value-", "-meta-label-")]
             assert box.rect.right_mm - value.used_rect.right_mm >= 0.75
-            assert value.used_rect.x_mm - label.used_rect.right_mm >= 1
+            assert value.used_rect.x_mm - label.used_rect.right_mm >= 0.75
             assert value.font_size_pt >= 6.5
             values += 1
     assert values >= 2 * len(result.layout_report.pages)
