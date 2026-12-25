@@ -1,179 +1,219 @@
-<p align="left">
-  <a href="https://github.com/MinorGlitch/ethernity/actions/workflows/ci.yml">
-    <img src="https://github.com/MinorGlitch/ethernity/actions/workflows/ci.yml/badge.svg" alt="CI status">
-  </a>
-  <a href="https://pypi.org/project/ethernity-paper/">
-    <img src="https://img.shields.io/pypi/v/ethernity-paper" alt="PyPI version">
-  </a>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/readme/logo-dark.png">
+    <img src="images/readme/logo-light.png" alt="Ethernity's pixel-art infinity logo, with squares streaming off its open side" width="324" height="138">
+  </picture>
+</p>
+
+<h1 align="center">Ethernity</h1>
+
+<p align="center"><strong>Backups that live on paper.</strong></p>
+
+<p align="center">
+  Ethernity encrypts your files and turns them into pages of QR codes to print.<br>
+  It splits the key over separate sheets. The pages plus any two of the three sheets bring the files back.
 </p>
 
 <p align="center">
-  <a href="images/ethernity-logo.svg">
-    <img src="images/ethernity-animated.png" alt="Paper unfolding into Ethernity's infinity logo" width="320" height="169">
-  </a>
+  <a href="#install">Install</a> ·
+  <a href="#make-your-first-backup">First backup</a> ·
+  <a href="#how-much-fits-on-paper">How much fits</a> ·
+  <a href="#compared-with-paperage-and-paperback">Alternatives</a> ·
+  <a href="SECURITY.md">Security</a>
 </p>
-
-Ethernity encrypts small files and turns them into PDFs you can print. Recover your files offline
-from QR codes or printed text, using the terminal app, command line, or browser recovery kit.
-No account or online service is required.
-
-Use it for seed phrases, private keys, certificates, and configuration files.
 
 <p align="center">
-  <a href="images/readme/backup_flow.gif">
-    <img src="images/readme/backup_flow.gif" alt="Selecting files, creating paper backup PDFs, and checking recovery with two recovery sheets" width="900">
-  </a>
+  <a href="https://github.com/MinorGlitch/ethernity/releases"><img src="https://img.shields.io/github/v/release/MinorGlitch/ethernity" alt="Latest release"></a>
+  <a href="https://github.com/MinorGlitch/ethernity/actions/workflows/ci.yml"><img src="https://github.com/MinorGlitch/ethernity/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/MinorGlitch/ethernity" alt="License"></a>
 </p>
 
-Backup and PDF recovery check with demo files. Processing waits are shortened.
-[Static preview](images/readme/terminal_app_preview.png).
+<p align="center">
+  <img src="images/readme/backup_flow.gif" alt="Choosing files and a page design, creating the PDFs, and testing that they open the backup" width="900">
+</p>
 
-## What you keep
+<p align="center"><sub>The real app with demo files. Waits are shortened. <a href="images/readme/terminal_app_preview.png">Still picture</a></sub></p>
 
-Ethernity creates two kinds of pages:
+Use it for the small files you can't afford to lose: seed phrases, password databases, recovery codes,
+SSH keys, certificates. It runs on macOS, Windows and Linux, in the terminal or in your browser. It
+works offline and needs no account.
 
-- **Backup pages** contain your encrypted files as QR codes and text.
-- **Recovery sheets** hold pieces of the passphrase that unlocks those files. By default, Ethernity
-  creates three sheets; any two can reconstruct the passphrase.
+## What you print
 
-To restore, you need the backup pages and enough recovery sheets, or the passphrase itself.
-Keep the recovery sheets in separate places, apart from the backup pages.
+<table>
+  <tr>
+    <td width="33%"><a href="images/readme/page_backup.png"><img src="images/readme/page_backup.png" alt="A backup page with numbered QR codes"></a></td>
+    <td width="33%"><a href="images/readme/page_guide.png"><img src="images/readme/page_guide.png" alt="A recovery guide page with numbered lines of text"></a></td>
+    <td width="33%"><a href="images/readme/page_sheet.png"><img src="images/readme/page_sheet.png" alt="Recovery sheet 1 of 3 with one QR code"></a></td>
+  </tr>
+  <tr>
+    <td valign="top"><strong>Backup pages</strong><br>Your files, encrypted, as QR codes.</td>
+    <td valign="top"><strong>Recovery guide</strong><br>The same data as text, to type if a code won't scan.</td>
+    <td valign="top"><strong>Recovery sheets</strong><br>Each one is a part of the key. One sheet alone opens nothing.</td>
+  </tr>
+</table>
+
+Three sheets with any two needed is the default. You can choose other numbers, or skip the sheets
+and keep the passphrase yourself.
+
+<details>
+<summary>The five page designs: Archive, Forge, Ledger, Maritime and Sentinel</summary>
+<br>
+<table>
+  <tr>
+    <td><img src="images/readme/design_archive.png" alt="A backup page in the Archive design"></td>
+    <td><img src="images/readme/design_forge.png" alt="A backup page in the Forge design"></td>
+    <td><img src="images/readme/design_ledger.png" alt="A backup page in the Ledger design"></td>
+    <td><img src="images/readme/design_maritime.png" alt="A backup page in the Maritime design"></td>
+    <td><img src="images/readme/design_sentinel.png" alt="A backup page in the Sentinel design"></td>
+  </tr>
+  <tr>
+    <td align="center">Archive</td>
+    <td align="center">Forge</td>
+    <td align="center">Ledger</td>
+    <td align="center">Maritime</td>
+    <td align="center">Sentinel</td>
+  </tr>
+</table>
+
+All five print on A4, A5 and Letter paper.
+</details>
+
+## Lose a sheet and still get your files back
+
+Open scans or PDFs of the backup pages, then load any two sheets. Here sheet 2 is missing. The wait
+while it unlocks is shortened.
+
+<p align="center">
+  <img src="images/readme/restore.gif" alt="Opening the backup pages, loading sheets 1 and 3, and restoring four files" width="900">
+</p>
+
+## Add files without printing everything again
+
+Changed a password file? Print an update of a few pages and put it with the old ones. The sheets you
+already have open it too.
+
+<p align="center">
+  <img src="images/readme/add_files.png" alt="Adding two files to an existing backup, which prints three new pages" width="900">
+</p>
+
+To restore, keep the original backup and the newest update. Rebuild combines them into one new backup
+when you want a single set of pages.
+
+## Restore without Ethernity
+
+The recovery kit is a web page that opens your backups offline, in any modern browser. You can print the kit
+itself on five A4 pages. Scan those pages later to get the web page back, even if this app is gone.
+
+<p align="center">
+  <img src="images/readme/recovery_kit.png" alt="The recovery kit in a browser, showing four recovered files ready to download" width="760">
+</p>
+
+## Install
+
+> [!NOTE]
+> This page describes version 1.2, which is not released yet. Until it is on
+> [GitHub Releases](https://github.com/MinorGlitch/ethernity/releases), Homebrew and PyPI install an
+> older version that looks different.
+
+| System | How to install |
+| --- | --- |
+| macOS, Apple silicon | `brew install minorglitch/tap/ethernity` |
+| Windows, x64 | Download and run `-setup.exe` from the release |
+| Linux, x64 and ARM64 | Download `install.sh` from the release and run `sh install.sh` |
+| Any, with Python 3.11 or newer | `uv tool install --python 3.13 ethernity-paper` or `pipx install ethernity-paper` |
+
+Then run `ethernity` in a terminal of at least 116 by 34 characters. On Windows, open Ethernity from
+Start. To use the same app in your browser, run `ethernity --web`. It stays on your computer.
+
+The [installation guide](docs/install.md) covers the macOS desktop app, the Windows terminal version,
+updates, removal and older systems. The apps are not signed by Apple or Microsoft, so your system may
+warn you. The guide shows how to verify a download first.
+
+## Make your first backup
+
+Try it with a file that doesn't matter.
+
+1. Run `ethernity` and press `n` for a new backup. Mark files with `space`.
+2. Press `r` to review the pages, then create the PDFs.
+3. Press `o` to open the PDFs. Print them at 100% size. With "fit to page", codes may not scan.
+4. Press `t`, choose the printed page, and pick a scan of it to test that it reads.
+5. Go home with `esc` and press `r`. Open your scans, load two sheets, and restore into a new folder.
+6. Keep the sheets in different places, away from the backup pages.
+
+Press `?` anywhere for help. Paper is an extra copy, so keep another backup of files that matter.
 
 ## How much fits on paper?
 
-A recovery phrase or short note is usually well under 1 KB. A collection of keys, certificates,
-or configuration files can take several pages. Photos and large archives quickly become
-impractical to print and scan.
+A recovery phrase or a short note fits on one page of codes. Photos and archives quickly need too many
+pages. These counts are for one file that doesn't compress, in the default design on A4.
 
-For a single file that does not shrink with compression, the default Sentinel design on A4 gives
-these examples:
-
-| File size | QR backup pages | Pages if you print the complete set |
-| --- | --- | --- |
+| File size | Pages of QR codes | All pages, with the guide and sheets |
+| ---: | ---: | ---: |
 | 1 KB | 1 | 8 |
 | 10 KB | 3 | 19 |
 | 100 KB | 23 | 121 |
 
-The complete set includes the text fallback, three recovery sheets, and an inventory. A printed
-browser recovery kit is extra. Text often compresses well, so your files may need fewer pages;
-the paper size and design also affect the count. The app estimates QR pages before you create
-the backup and reports the total page count afterwards.
+Text usually compresses well and needs fewer. The app shows the count before you print. A backup holds
+up to 1 MiB of encrypted data and 2,048 files. The
+[capacity page](https://github.com/MinorGlitch/ethernity/wiki/Capacity-and-page-counts) has more examples.
 
-A standalone backup supports up to 2,048 files and 1 MiB of encrypted data, roughly 1 MB after
-compression and encryption. That is a size ceiling, not a recommended amount to print.
-See [capacity and page counts](https://github.com/MinorGlitch/ethernity/wiki/Capacity-and-page-counts)
-for compression examples, other paper sizes, and how to check your own files.
+## Use it from a script
 
-## Install
-
-The desktop app opens in your browser, with a menu-bar or notification-area icon for status and Quit.
-The `ethernity` command opens in your terminal.
-Both use the same interface and work offline. Packaged downloads include Python and everything
-needed to create and restore backups.
-
-This guide describes Ethernity 1.2. See the [release notes](docs/releases/1.2.0.md) for changes
-and publication status, and [GitHub Releases](https://github.com/MinorGlitch/ethernity/releases)
-for available downloads. For an older version, follow the README at its release tag.
-
-| Platform | Installation | Start |
-| --- | --- | --- |
-| macOS, Apple silicon (desktop) | Open the release's `.dmg` and drag Ethernity to Applications | Open Ethernity |
-| Windows x64 (desktop) | Run the release's `-setup.exe` | Open Ethernity from Start |
-| macOS, Apple silicon | `brew install minorglitch/tap/ethernity` with [Homebrew](https://brew.sh/) | `ethernity` |
-| Windows x64 | Download the release's `install.ps1`, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` | Open a new terminal, run `ethernity` |
-| Linux x64 / ARM64 | Download the release's `install.sh`, then run `sh install.sh` | `ethernity` |
-
-Run `ethernity --version` to check the installed version. Linux native builds require glibc 2.35
-or newer; Ubuntu 22.04 is the tested minimum. WinGet support is being prepared and is not yet
-available in the community repository.
-
-Intel Mac users can use the [Python installation route](docs/install.md#python-users).
-Starting with 1.2, we no longer build native Intel Mac archives or Homebrew bottles.
-
-See the [installation guide](docs/install.md) for prerequisites, updates, uninstall, portable
-downloads, verification, and Python installation with uv or pipx.
-
-## Make a backup and try restoring it
-
-Open the desktop app, or start it from a terminal:
+The same tasks are also commands.
 
 ```sh
-ethernity
-```
-
-For the same interface in a browser, run `ethernity --web`. It runs on your computer and works
-offline, using your usual settings and local files. Keep the launching terminal open; press
-Ctrl+C there to stop it. This is separate from the standalone HTML recovery kit.
-
-On wide screens, choose a task in the sidebar. **Ctrl+B** moves focus to task navigation.
-Create backup and Restore files have a side pane; **F4** moves between the current field and
-that pane. In Create backup, **Open sample PDF** shows the selected paper and design with test
-data. In Restore files, **Inspect files** lists the selected version without writing any files.
-Edit any visible section in place.
-**Ctrl+R** opens review or takes you to the first issue.
-
-1. Choose **Create backup** (**Backup** on smaller screens) and add a test file.
-2. Keep the default recovery setting: three sheets, any two needed.
-3. Choose a paper size and destination, review the backup, and create it. Ethernity saves the PDFs
-   in a new `backup-<id>` folder inside that destination.
-4. Print the PDFs at actual size.
-5. Choose **Restore files** (**Restore** on smaller screens). Load scans of the backup pages
-   and any two recovery sheets. Use **Inspect files** in the side pane to decrypt the selected
-   version in memory and check file names and sizes before writing anything.
-6. Restore to a new destination and compare the result with your test file.
-
-While a task runs, the app shows its current stage, elapsed time, and file or PDF page counts.
-Cancel waits for the current operation to stop and removes temporary output. Once the final save
-begins, cancellation is disabled. A failed or cancelled task lets you return to your form choices.
-
-Test the printed copies you plan to store. Keep another backup of important files.
-
-For recovery in a browser, keep a copy of the
-[offline recovery kit](docs/advanced_operations.md#create-a-reusable-offline-browser-recovery-kit).
-The kit contains the recovery software, works across backups, and can also be printed.
-
-## Update a backup
-
-Choose **Add files** (under **Manage** on smaller screens) to add or replace files without reprinting the
-whole backup.
-
-Updates are cumulative by default. To restore a version, keep the original backup, that update,
-and your recovery sheets. Earlier updates are only needed if you want their earlier versions.
-
-Incremental updates can reduce printing further, but recovery needs every update through the
-version you want. Choose the mode when you start an update series.
-
-Use **Rebuild backup** to make a new standalone backup from the current files. See
-[updates and rebuilds](docs/advanced_operations.md) for examples and recovery requirements.
-
-## Use from a script
-
-`ethernity run` provides the same operations as commands. For example, back up a folder:
-
-```sh
+# Back up a folder. Add --preview instead of --yes to see the plan and write nothing.
 ethernity run backup --input ./documents --output-dir ./paper-backup --yes
+
+# Restore from a folder of scans and two sheets.
+ethernity run restore --scan ./scans \
+  --recovery-document sheet-1.pdf --recovery-document sheet-3.pdf \
+  --output ./restored --yes
 ```
 
-This creates `./paper-backup/backup-<id>/` with the backup documents and default recovery sheets.
-The destination is always a parent folder; Ethernity creates it if needed. Without `--output-dir`,
-the parent is the backup folder saved in Settings, or the current folder if none is saved. Other
-options you leave out, such as paper size, style, and recovery-sheet counts, also use your saved
-settings. Replace `--yes` with `--preview` to check the operation without creating files.
+`ethernity run --help` lists the other commands. [Advanced operations](docs/advanced_operations.md)
+explains updates, older versions and replacement sheets.
 
-Run `ethernity run --help` to list commands, or `ethernity run restore --help` for restore options.
+## Compared with PaperAge and Paperback
 
-## Documentation and development
+[PaperAge](https://github.com/matiaskorhonen/paper-age) and
+[Paperback](https://github.com/cyphar/paperback) are good tools for the same worry.
 
-- [Security](SECURITY.md): what Ethernity protects against and how to report a vulnerability.
-- [Format specification](docs/format.md) and [design rationale](docs/format_rationale.md).
-- [Update format and recovery rules](docs/extension_publication_rules.md).
-- [Format compatibility](docs/format_history.md), including support for older backups.
-- [Contributing](CONTRIBUTING.md): development setup and tests.
+| | Ethernity | PaperAge | Paperback |
+| --- | --- | --- | --- |
+| Backs up | Files and folders, up to 1 MiB encrypted | One input, up to about 1.9 KiB | One input |
+| Opens with | A passphrase, or some of the sheets | A passphrase | Some of the sheets |
+| Reads the paper | From scans, PDFs or typed text | With any QR scanner and any age tool | From codes you scan yourself and paste in |
+| Later changes | Prints an update | Print a new page | Print a new backup |
+| Used through | Terminal app, browser or commands | Commands, or a web app | Commands |
 
-## License and credits
+Choose PaperAge for one short secret and a passphrase you will remember. It is simpler, and it doesn't
+need PaperAge to restore. Choose Ethernity for several files, for a key shared between people or places,
+or for a backup that changes.
 
-Ethernity is licensed under the [GNU General Public License v3.0 or later](LICENSE).
+## Security
 
-[Paperback](https://github.com/cyphar/paperback) inspired the project.
-[Rememory](https://github.com/eljojo/rememory) takes a related approach; Ethernity uses no Rememory
+Ethernity encrypts with [age](https://age-encryption.org/) and splits the key with Shamir secret sharing.
+Signatures show whether pages and sheets belong together. The
+[security page](SECURITY.md) says what this protects against and what it doesn't. It makes no claim of an
+independent security audit.
+
+- Anyone with the backup pages and enough sheets can open the backup. Store them apart.
+- New sheets don't cancel old ones. If someone has your sheets, make a new backup and destroy the old pages.
+- Make and restore backups on a computer you trust.
+
+Ethernity 1.2 still opens backups made with 1.0 and 1.1. The [format](docs/format.md) is documented, so
+others can write a reader for it.
+
+## More
+
+- [Installation guide](docs/install.md)
+- [Advanced operations](docs/advanced_operations.md)
+- [Format specification](docs/format.md), its [rationale](docs/format_rationale.md) and
+  [compatibility with older backups](docs/format_history.md)
+- [Contributing](CONTRIBUTING.md)
+
+Ethernity is free software under the [GPL, version 3 or later](LICENSE). Paperback inspired it.
+[Rememory](https://github.com/eljojo/rememory) takes a related approach, and Ethernity uses none of its
 code or assets.
