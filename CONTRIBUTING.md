@@ -118,16 +118,13 @@ Choose the smallest suite that exercises the change:
 | Directory | What it tests |
 | --- | --- |
 | `tests/unit` | Core rules, parsers, crypto and individual services |
-| `tests/ui/components` | Controls and dialogs using production styles |
-| `tests/ui/workflows` | Navigation, editing, review and execution wiring in the full app |
+| `tests/ui/desk` | The terminal app: screens, controls and dialogs |
 | `tests/rendering` | PDF generation, layout, printed content and scan validation |
 | `tests/integration` | Backup/recovery workflows and Python/browser integration |
 | `tests/e2e` | Command-line round trips and frozen released-backup compatibility |
 | `tests/visual` | Terminal screenshots and responsive layout checks |
 
-Keep a control's behavior matrix in a small component app. Use `WidgetApp` from
-`tests/support/widgets.py` when it needs Ethernity's themes, styles and breakpoints. Full workflow
-tests should cover the control's connection to task state. Shared render cases must retain their
+Shared render cases must retain their
 content, geometry, decoding and appearance checks; tests that damage a PDF need private copies.
 
 Tests should fail when the behavior they protect breaks. Check output content, state changes,
@@ -146,20 +143,7 @@ version there. Windows and macOS run these tests as part of their full Python 3.
 Mark a test `portability` when it covers a platform boundary or an asynchronous UI regression and
 is fast enough for this check.
 
-UI tests use `run_app_test` from `tests/support/app.py`. It drains event chains, waits for layout
-and animations, and finishes each key before sending the next. This avoids relying on CPU-idle
-timing, which differs between platforms. Ordinary keys use Textual's public `simulate_key()` API;
-keys that need character normalization and explicit `wait:` commands use the native Pilot.
-Both paths finish through the same message and render checks. Tests for rapid input should send
-actions without an intervening pause, as the navigation regression does.
-`press()` already settles each key, so an immediate extra `pause()` is unnecessary. The helper
-waits for in-flight handlers and deferred layout callbacks, and interrupts its wait when the app
-fails. It tracks handler dispatch and completion through Textual's test hook and message signals.
-Only new or active message queues receive synchronization callbacks; hidden widgets with unfinished
-work still participate. Resizing waits for the screen's resize handler and the child updates it
-produces, since the requested size changes before layout catches up. Timer-driven resize and button feedback
-waits resume on UI activity and recheck timer state without repeatedly draining every widget.
-Do not replace these guarantees with fixed sleeps.
+UI tests use the driver in `tests/support/desk.py`. Do not replace its waits with fixed sleeps.
 
 CI divides the UI suite into two jobs on each platform using `pytest-split`. Every test runs
 once per platform; both Linux jobs contribute to the same coverage gates. The timings in
@@ -179,11 +163,9 @@ uv run pytest tests/ui --store-durations --clean-durations \
   --durations-path tests/ui/durations.json
 ```
 
-For background workers and future timers, use the bounded waits in `tests/support/pilot.py`.
+For background workers, use the bounded wait `Desk.until` in `tests/support/desk.py`.
 Wait for the state change the test needs, such as a completed worker. Use the `set_home` fixture
 for home-directory overrides; unittest-based tests use `tests.support.environment.home_environment`.
-Navigation awaits workspace mounting. Widgets are created on first use and retained when switching
-tasks, so tests must open a workspace before querying its controls.
 
 Layout suites can opt into `reuse_qr_images` to reuse identical payload/configuration images.
 `rendered_sample` supplies a private copy of a shared sample PDF for output-validation tests.

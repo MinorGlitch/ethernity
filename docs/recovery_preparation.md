@@ -63,18 +63,13 @@ frames, so valid QR payloads are decoded once. Explicit format selection uses th
 
 ## State and cancellation
 
-`SourceAssessmentController` owns each background assessment's request, cancellation control,
-and completion signal. UI loading indicators reflect those runs. A completed assessment can
-update a task only if its source request is still current. Closing the controller cancels its
-work and prevents new assessments. Generated-document checks are owned by their result
-screen; dismissing that screen cancels the check. Print estimates cancel obsolete work when
-inputs change or are explicitly reselected, then process the latest request. Both controllers
+`OpenBackup` holds the pages, credentials, and recovery sessions of the backup that is open.
+The app reads it in a worker, one reading at a time, and each reading has its own cancellation
+control. A completed reading is stored only if the same pages and credentials are still
+selected. A newer reading cancels the one before and waits for its cleanup. Generated-document
+checks are owned by their dialog; stopping the test there cancels the check. Page counts
+cancel obsolete work when inputs change, then process the latest request. All of these
 use the existing operation control and keep work off the UI thread.
-
-A synchronous UI refresh captures each task's source request once. Validation, summaries,
-navigation, and the workflow presenter use that request until the refresh ends. The scope is
-cleared even if rendering fails; the next refresh checks file metadata and configuration again.
-Background assessment completion and execution do not rely on a presentation snapshot.
 
 `core/execution_control.py` owns cancellation for one operation. Bounded subprocess workers
 check that operation's control while waiting for results and clean up their own process.
@@ -83,7 +78,7 @@ The final-write boundary still refuses pending cancellation before publication a
 cancellation after publication begins.
 
 The regression tests in `test_recover_plan_auth.py`, `test_recovery_preparation_state.py`,
-`test_resource_worker.py`, and `test_tui_source_assessment.py` cover reuse, invalidation,
+`test_resource_worker.py`, and `tests/unit/test_open_backup.py` cover reuse, invalidation,
 authentication policy changes, cancellation isolation, and stale completion handling.
 
 ## Browser collection
