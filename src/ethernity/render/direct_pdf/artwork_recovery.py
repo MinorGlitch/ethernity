@@ -155,8 +155,9 @@ class _FallbackRows:
             self.following = text, rows.layout.section_gap_rows, 0
         else:
             self.following = text, 0, block_row + 1
-        # The row is as high as any row of lines: where its lines stand is dealt later.
-        node = _blank_row(page_rows, f"{prefix}-{section}", position)
+        # A row of the height of any row of lines, named like the first line of this one:
+        # where the lines stand is dealt when the page is cut.
+        node = rows.blank(f"{prefix}-{section}-{position}-0", height_mm=page_rows.row_height_mm)
         return _Row(node, section, tuple(lines))
 
 
