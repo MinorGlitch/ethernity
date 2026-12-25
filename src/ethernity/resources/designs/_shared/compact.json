@@ -45,7 +45,7 @@
     ],
     "compact-sheet-heading": [
       {"key": "instructions", "kind": "text", "box": [10, 48, 70, 33], "text": "{instruction_0}\n{instruction_1}\n{instruction_2}", "style": "compact-small", "fit": "wrap", "scale_height": true},
-      {"key": "replacement-warning", "kind": "text", "box": [10, 48, 70, 14], "after": "instructions", "gap_after": 1, "visible": "copy_replacement_warning", "text": "{copy_replacement_warning}", "style": "compact-small", "fit": "wrap", "scale_height": true},
+      {"key": "replacement-warning", "kind": "text", "box": [10, 48, 70, 14], "after": "instructions", "gap_after": 1, "visible": "copy_replacement_warning", "text": "{copy_replacement_warning}", "style": "compact-warning", "fit": "wrap", "scale_height": true},
       {"key": "sheet-qr-image", "kind": "image", "box": [88, 30, 50, 50], "qr_slot": 0},
       {"key": "id", "kind": "text", "box": [10, 34, 75, 5], "text": "{short_id_label}: {doc_id}", "style": "compact-mono", "scale_height": true},
       {"key": "created", "kind": "text", "box": [10, 41, 75, 4], "text": "{created_date}", "style": "compact-mono", "scale_height": true}

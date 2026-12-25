@@ -652,6 +652,7 @@
       "compact-title": {"source": "document-title", "size_pt": 23},
       "compact-body": {"source": "directive-body", "size_pt": 8.5},
       "compact-small": {"source": "footer-caption", "size_pt": 7.5},
+      "compact-warning": {"source": "directive-body", "size_pt": 7.5},
       "compact-mono": {"source": "recovery-value", "size_pt": 7.3},
       "compact-label": {"source": "recovery-label", "size_pt": 7},
       "compact-heading": {"source": "document-title", "size_pt": 10},

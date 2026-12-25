@@ -12,7 +12,7 @@ from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inp
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.types import DocumentOrigin
+from ethernity.render.types import DocumentOrigin, ShardPosition
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -32,10 +32,14 @@ ORIGINS = {
 MAIN_ORIGINS = tuple(origin for origin in ORIGINS if origin != "replacement")
 
 
-def _first_page(tmp_path, design, doc_type, paper, **changes):
+def _pages(tmp_path, design, doc_type, paper, **changes):
     case = VisualBaselineCase(design, doc_type, paper)
     inputs = replace(build_sample_inputs(case, tmp_path / "sheet.pdf"), **changes)
-    return render_frames_to_pdf(inputs).layout_report.pages[0]
+    return render_frames_to_pdf(inputs).layout_report.pages
+
+
+def _first_page(*args, **changes):
+    return _pages(*args, **changes)[0]
 
 
 def _printed_text(tmp_path):
@@ -82,6 +86,30 @@ def test_checklists_of_a_sentinel_recovery_document_are_evenly_spaced(tmp_path, 
         assert not any(line.overflow for line in lines)
         sizes.update(line.font_size_pt for line in lines)
     assert len(sizes) == 1
+
+
+@pytest.mark.parametrize("paper", ("A4", "LETTER"))
+@pytest.mark.parametrize("design", ("archive", "forge", "sentinel"))
+def test_cards_beside_the_kit_steps_have_one_text_size(tmp_path, design, paper):
+    pages = _pages(tmp_path, design, "kit", paper)
+    cards = [
+        part
+        for part in pages[-1].components
+        if re.search(r"-(info|summary)-body-\d-\d$", part.component_id)
+    ]
+    assert len(cards) == 6
+    assert len({part.font_size_pt for part in cards}) == 1
+    assert not any(part.overflow for part in cards)
+
+
+def test_warning_on_a_small_forge_sheet_stands_clear_of_the_typed_lines(tmp_path):
+    shard = ShardPosition(index=200, total=255, threshold=128)
+    page = _first_page(tmp_path, "forge", "shard", "A5", origin=ORIGINS["replacement"], shard=shard)
+    parts = {part.component_id.split("-0-")[-1]: part for part in page.components}
+    warning, code = parts["replacement-warning"], parts["sheet-qr-image"]
+    height = len(warning.text_lines) * warning.font_size_pt * 25.4 / 72 * 1.2
+    # The typed lines can start right below the code.
+    assert warning.rect.y_mm + height <= code.rect.bottom_mm - 1
 
 
 @pytest.mark.parametrize("paper", PAPERS)
