@@ -618,7 +618,7 @@
       ],
       "inventory-continuation": [
         {"key": "inventory-header", "kind": "group", "ref": "inventory-header", "box": [0, 0, 0, 0]},
-        {"key": "continuation-panel", "kind": "panel", "box": [15, 63.5097041667, 180, 9], "stroke": "#e2e8f0", "fill": "#f8fafc", "line_width": 0.18},
+        {"key": "continuation-panel", "kind": "panel", "box": [15, 63.5097041667, 180, 10], "stroke": "#e2e8f0", "fill": "#f8fafc", "line_width": 0.18},
         {"key": "continuation-text", "kind": "text", "box": [19, 66.0097041667, 172, 4.5], "text": "Inventory continued", "style": "kit-footer-kind", "align": "center", "fit": "shrink"},
         {"key": "inventory-icon", "kind": "text", "box": [15, 67.2097041667, 8, 7], "text": "\ue1a1", "style": "index-section-icon"},
         {"key": "inventory-title", "kind": "text", "box": [24, 65.7097041667, 100, 7.5], "text": "{copy_hardware_inventory_label_upper}", "style": "index-section-title"},

@@ -8,7 +8,6 @@ names and paths of this matrix are inventory rows that another caller could pass
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import replace
 from functools import cache
 from itertools import combinations
@@ -46,6 +45,8 @@ TYPED = ("recovery", *SHARDS)
 CODES = ("one", "a-page", "a-page-and-one", "120")
 # Patterns that a design draws behind its text on purpose.
 BACKGROUNDS = ("-grid-x-", "-grid-y-", "-sheet-hatch-")
+# What is drawn with a fill or a stroke and has no text of its own.
+SHAPES = ("rule", "line", "panel", "ellipse", "path")
 SLACK_MM = 0.05
 
 LONG_NAME = "Family archive of the household accounts and letters, second copy for the safe"
@@ -69,6 +70,10 @@ FREE_TEXT = {
     ),
     "no-break": ({"component_id": "K" * 60, "detail": "x" * 400, "status": "S" * 40},),
 }
+# Rows with a name or a status too long for its one line in the table of the larger papers:
+# they are refused there. The papers with the compact layout print every row.
+ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
+COMPACT = (SIZES[1], SIZES[3])
 
 
 def _cases(kinds=KINDS, sizes=SIZES):
@@ -187,21 +192,38 @@ def _page_faults(page):
 
 
 def _printed_over(parts):
-    """Yield each text that lies over another text, an image or a rule."""
-    printed, rules = [], []
-    for part in parts:
+    """Yield each text that lies over another text, an image or a rule or across a border.
+
+    A panel has a border, drawn or not: a text or a QR code is inside it or outside it. The
+    parts are in the order they are painted, so a shape that follows a QR code and reaches
+    into it is painted over the code.
+    """
+    printed, shapes = [], []
+    for order, part in enumerate(parts):
         name, kind = part["component_id"], part["component_type"]
         if kind == "image" or part.get("used_rect"):
-            printed.append((name, kind == "image", part.get("used_rect", part["rect"])))
-        elif kind in ("rule", "line") and not any(mark in name for mark in BACKGROUNDS):
-            rules.append((name, part["rect"]))
+            printed.append((name, kind == "image", part.get("used_rect", part["rect"]), order))
+        elif kind in SHAPES and not any(mark in name for mark in BACKGROUNDS):
+            shapes.append((name, kind, part["rect"], order))
 
-    for index, (name, is_image, rect) in enumerate(printed):
-        for other, other_is_image, other_rect in printed[index + 1 :]:
+    for index, (name, is_image, rect, order) in enumerate(printed):
+        for other, other_is_image, other_rect, _ in printed[index + 1 :]:
             if not (is_image and other_is_image) and _overlap(rect, other_rect):
                 yield f"{name} lies over {other}"
-        if not is_image:
-            yield from (f"{name} crosses {rule}" for rule, place in rules if _overlap(rect, place))
+        for shape in shapes:
+            if _overlap(rect, shape[2]):
+                yield from _over_shape(name, is_image, rect, order, shape)
+
+
+def _over_shape(name, is_image, rect, order, shape):
+    """Yield what is wrong with a text or a QR code that a shape reaches into."""
+    other, kind, place, painted = shape
+    if kind in ("rule", "line") and not is_image:
+        yield f"{name} crosses {other}"
+    if kind == "panel" and not _inside(rect, place):
+        yield f"{name} crosses the border of {other}"
+    if is_image and painted > order:
+        yield f"{other} is painted over {name}"
 
 
 def _whole(tmp_path, inputs):
@@ -264,16 +286,16 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
 
 
 @pytest.mark.parametrize("rows", tuple(FREE_TEXT))
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(("kit_index",))))
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(("kit_index",), (*SIZES, LARGE))))
 def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, size, rows):
     made = _sample(tmp_path, design, kind, size)
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
-    try:
-        layout = _layout(tmp_path, inputs)
-    except ValueError as error:
-        assert re.search(r"p\d+-inventory-\d+", str(error))
-    else:
-        assert _faults(layout) == []
+    if rows in ONE_LINE_NAMES and size not in COMPACT:
+        with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-(component|status)-0"):
+            _layout(tmp_path, inputs)
+        return
+
+    assert _faults(_layout(tmp_path, inputs)) == []
 
 
 def test_faults_are_found_in_a_layout_report():
@@ -296,6 +318,13 @@ def test_faults_are_found_in_a_layout_report():
             part("p1-row-rule", "rule", (0, 13, 100, 0.2)),
             part("p1-grid-x-0", "line", (0, 11, 100, 0.2)),
             part("p1-edge", "text", (90, 90, 20, 5), (90, 90, 20, 5)),
+            part("p1-card", "panel", (5, 40, 40, 20)),
+            part("p1-in-card", "text", (10, 42, 30, 5), (10, 42, 20, 5)),
+            part("p1-out-of-card", "text", (10, 56, 30, 5), (10, 56, 20, 5)),
+            part("p1-under-code", "panel", (50, 40, 30, 30)),
+            part("p1-code-2", "image", (55, 45, 20, 20)),
+            part("p1-strike", "rule", (50, 55, 30, 0.3)),
+            part("p1-cover", "panel", (60, 50, 30, 30)),
         ],
     }
 
@@ -309,6 +338,10 @@ def test_faults_are_found_in_a_layout_report():
         "page 1: p1-name crosses p1-row-rule",
         "page 1: p1-note lies over p1-code",
         "page 1: p1-note crosses p1-row-rule",
+        "page 1: p1-out-of-card crosses the border of p1-card",
+        "page 1: p1-strike is painted over p1-code-2",
+        "page 1: p1-code-2 crosses the border of p1-cover",
+        "page 1: p1-cover is painted over p1-code-2",
     ]
 
 
