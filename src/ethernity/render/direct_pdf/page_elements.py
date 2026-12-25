@@ -95,7 +95,9 @@ def page_elements(
         numbers["page_count"] = page_count
     given = {**numbers, **values}
     filled = {**_stand_ins(painter.definition), **given}
-    shown = 0 if role == "trailing" else _codes_shown(painter, doc_type, filled, page_number, codes)
+    shown = 0
+    if role != "trailing":
+        shown = _codes_shown(painter, doc_type, filled, page_number, codes, where)
     try:
         parts = painter.placed_parts(page, filled, prefix=f"p{page_number}", codes=shown)
     except ValueError as exc:
@@ -124,13 +126,14 @@ def _codes_shown(
     values: Mapping[str, str | int],
     page_number: int,
     codes: int | None,
+    where: str,
 ) -> int:
     """Return how many codes a page shows: all it holds while the document has no count."""
     if doc_type in SHARD_DOC_TYPES:
         return 1
     if doc_type not in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
         return 0
-    pages = qr_pages(painter, painter.definition.document(doc_type), values, where=doc_type)
+    pages = qr_pages(painter, painter.definition.document(doc_type), values, where=where)
     if codes is None:
         return (pages.first if page_number == 1 else pages.later).capacity
     counts = pages.split(codes)

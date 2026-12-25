@@ -87,9 +87,9 @@ def plan_page_elements(
     """Return where a design puts the elements of one page: its texts, panels, rules and codes.
 
     Nothing is rendered and no document is needed. The page is laid out by the engine that
-    prints it, so a stack, a group or a grid has its elements where they are printed. A page
-    counts as one of the last pages of its document, which show no codes, only when
-    ``page_count`` says so.
+    prints it, so a stack, a group or a grid has its elements where they are printed, but
+    for what follows from the rows, below. A page counts as one of the last pages of its
+    document, which show no codes, only when ``page_count`` says so.
 
     ``values`` are the words of the document that are known, by their names in the design.
     A word that is not given prints as a dash, an element that is shown only with that word
@@ -98,8 +98,11 @@ def plan_page_elements(
 
     ``codes`` is how many QR codes the whole backup or kit has. While it is None each of its
     pages shows all the codes it holds. A sheet shows its one code. The rows of a document,
-    which are its fallback text and the lines of its table, are not on the page, and a
-    stack that only holds rows is left out with its panel.
+    which are its fallback text and the lines of its table, are not on the page. The stack
+    that takes them is there with its panel, as high as it is when the rows fill it. So what
+    a design places by the height of its rows is where it stands beside the longest text:
+    some designs print the code of a sheet lower, or larger, above a shorter text than it
+    is returned here.
 
     A design that does not print the document on the paper is refused as it is when the
     document is rendered, and every refusal is a ValueError.

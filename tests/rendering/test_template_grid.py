@@ -9,7 +9,11 @@ import pytest
 from scripts import render_visual_baselines as baselines
 
 from ethernity.page_sizes import PaperSize
-from ethernity.render.backend_dispatch import plan_qr_pages, render_frames_to_pdf
+from ethernity.render.backend_dispatch import (
+    plan_page_elements,
+    plan_qr_pages,
+    render_frames_to_pdf,
+)
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
@@ -156,6 +160,8 @@ def test_page_with_no_room_for_one_card_is_refused_by_design_document_and_paper(
         planned(tmp_path, body(wide), codes=1, size=size)
     with pytest.raises(ValueError, match=message):
         plan_qr_pages(design, size, "main")
+    with pytest.raises(ValueError, match=message):
+        plan_page_elements(design, size, "main")
 
 
 def test_page_whose_other_children_leave_the_grid_no_room_is_refused(tmp_path):
