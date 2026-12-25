@@ -459,11 +459,23 @@ def _render_build_dependencies(
         for target in _HOMEBREW_TARGETS
         if any(_choose_wheel(lock_packages[name], target) is None for name in required[target])
     ]
+    # Pillow's Linux wheels use the system zlib. The formula links them to Homebrew's instead.
+    needs_zlib = any(
+        "pillow" in required[target] and _choose_wheel(lock_packages["pillow"], target) is not None
+        for target in _HOMEBREW_TARGETS
+        if target.system == "linux"
+    )
+    zlib = (
+        '  on_linux do\n    depends_on "patchelf" => :build\n    depends_on "zlib-ng-compat"\n'
+        "  end\n\n"
+        if needs_zlib
+        else ""
+    )
     if not source_targets:
-        return ""
+        return zlib
     dependencies = ['depends_on "pkgconf" => :build', 'depends_on "rust" => :build']
     if len(source_targets) == len(_HOMEBREW_TARGETS):
-        return "".join(f"  {line}\n" for line in dependencies) + "\n"
+        return "".join(f"  {line}\n" for line in dependencies) + "\n" + zlib
     blocks = []
     for system, block in (("darwin", "on_macos"), ("linux", "on_linux")):
         targets = [target for target in source_targets if target.system == system]
@@ -480,7 +492,7 @@ def _render_build_dependencies(
             lines.append("    end")
         lines.append("  end\n\n")
         blocks.append("\n".join(lines))
-    return "".join(blocks)
+    return "".join(blocks) + zlib
 
 
 def _parse_args() -> argparse.Namespace:
@@ -492,7 +504,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--template", required=True, help="Path to formula template file.")
     parser.add_argument("--output", required=True, help="Output formula file path.")
     parser.add_argument("--lock", default="uv.lock", help="Path to uv.lock dependency lockfile.")
-    parser.add_argument("--source-archive", type=Path, help="Hash a local CI source archive.")
+    parser.add_argument(
+        "--source-archive",
+        type=Path,
+        help="Install from this local archive instead of the release.",
+    )
     return parser.parse_args()
 
 
@@ -506,6 +522,7 @@ def main() -> int:
         f"https://github.com/{args.repo}/releases/download/{tag}/ethernity-source-{tag}.tar.gz"
     )
     if args.source_archive:
+        source_url = args.source_archive.resolve().as_uri()
         with args.source_archive.open("rb") as stream:
             source_sha = hashlib.file_digest(stream, "sha256").hexdigest()
     else:

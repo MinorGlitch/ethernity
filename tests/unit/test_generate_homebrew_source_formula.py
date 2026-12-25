@@ -1,8 +1,10 @@
 import hashlib
 import importlib.util
 import re
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SCRIPT_PATH = (
     Path(__file__).resolve().parents[2] / "scripts" / "generate_homebrew_source_formula.py"
@@ -277,6 +279,18 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
             "",
         )
 
+    def test_only_pillow_wheels_for_linux_need_homebrew_zlib(self) -> None:
+        for tag, expected in (
+            ("cp313-cp313-manylinux_2_28_x86_64", True),
+            ("cp313-cp313-macosx_10_13_universal2", False),
+        ):
+            packages = {"pillow": {"wheels": [_wheel(tag)]}}
+            rendered = _MODULE._render_build_dependencies(
+                packages, {target: {"pillow"} for target in _MODULE._HOMEBREW_TARGETS}
+            )
+            with self.subTest(tag=tag):
+                self.assertEqual('depends_on "zlib-ng-compat"' in rendered, expected)
+
     def test_source_fallback_retains_build_tools_on_the_affected_target(self) -> None:
         packages = {
             "example": {
@@ -304,6 +318,27 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
         self.assertNotIn(" do", rendered)
         self.assertIn('depends_on "rust" => :build', rendered)
 
+    def test_local_source_archive_replaces_the_release_url(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "ethernity-source-v1.2.3.tar.gz"
+            archive.write_bytes(b"source")
+            output = Path(temporary) / "ethernity.rb"
+            arguments = {
+                "--repo": "MinorGlitch/ethernity",
+                "--tag": "v1.2.3",
+                "--template": root / "scripts/homebrew_ethernity_tap.rb",
+                "--lock": root / "uv.lock",
+                "--source-archive": archive,
+                "--output": output,
+            }
+            argv = ["generate", *(str(value) for pair in arguments.items() for value in pair)]
+            with mock.patch("sys.argv", argv):
+                _MODULE.main()
+            formula = output.read_text(encoding="utf-8")
+            self.assertIn(f'  url "{archive.resolve().as_uri()}"\n', formula)
+            self.assertIn(f'  sha256 "{hashlib.sha256(b"source").hexdigest()}"\n', formula)
+
     def test_real_formula_matches_real_lockfile(self) -> None:
         root = Path(__file__).resolve().parents[2]
         formula = (root / "scripts" / "homebrew_ethernity_tap.rb").read_text(encoding="utf-8")
@@ -325,10 +360,14 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
             },
         )
         self.assertIn("on_macos do", build_dependencies)
-        self.assertNotIn("on_linux", build_dependencies)
+        macos, linux = build_dependencies.split("  on_linux do\n")
+        self.assertIn('depends_on "rust" => :build', macos)
+        self.assertEqual(
+            linux.split("  end\n")[0],
+            '    depends_on "patchelf" => :build\n    depends_on "zlib-ng-compat"\n',
+        )
         self.assertNotIn("on_arm", build_dependencies)
         self.assertNotIn("on_intel", build_dependencies)
-        self.assertIn('depends_on "rust" => :build', build_dependencies)
 
         for target in _MODULE._HOMEBREW_TARGETS:
             required = _MODULE._required_runtime_resource_names(lock_packages, targets=(target,))

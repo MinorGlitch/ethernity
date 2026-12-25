@@ -1,0 +1,102 @@
+name: Rehearse Homebrew formula
+
+# Runs Homebrew's own checks on the formula before a release exists. The tap repeats them, with
+# online checks, on the pull request for each release.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      source_artifact:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+
+jobs:
+  test-bot:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep these systems the same as in the tap's tests.yml.
+        os: [macos-15]
+        include:
+          - os: ubuntu-latest
+            container:
+              image: ghcr.io/homebrew/brew:main
+              options: --privileged
+    runs-on: ${{ matrix.os }}
+    container: ${{ fromJSON(toJSON(matrix.container)) }}
+    timeout-minutes: 90
+    env:
+      TAP: minorglitch/rehearsal
+    steps:
+      - name: Set up Homebrew
+        id: set-up-homebrew
+        uses: Homebrew/actions/setup-homebrew@0b16b605ebbe8881267b416ec353d8c56db035f2 # 2026.12.16.1
+        # No token: it would persist and clash with the one that checkout sets.
+        with:
+          # Taps get the latest Homebrew by default. Match that here.
+          stable: false
+
+      - name: Cache Homebrew Bundler RubyGems
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.set-up-homebrew.outputs.gems-path }}
+          key: ${{ matrix.os }}-rubygems-${{ steps.set-up-homebrew.outputs.gems-hash }}
+          restore-keys: ${{ matrix.os }}-rubygems-
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download source archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.source_artifact }}
+          path: source
+
+      # Homebrew's Linux image has no Python. Run this before test-bot, which may remove the
+      # formula's Python again.
+      - name: Generate formula for this source archive
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          brew install python@3.13
+          "$(brew --prefix python@3.13)/bin/python3.13" scripts/generate_homebrew_source_formula.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --source-archive "source/ethernity-source-$RELEASE_TAG.tar.gz" \
+            --template scripts/homebrew_ethernity_tap.rb \
+            --lock uv.lock \
+            --output ethernity.rb
+
+      - run: brew test-bot --only-cleanup-before
+
+      - run: brew test-bot --only-setup
+
+      - name: Create tap
+        run: |
+          git config --global user.name rehearsal
+          git config --global user.email rehearsal@localhost
+          brew tap-new "$TAP"
+          brew trust "$TAP"
+          tap_path="$(brew --repository "$TAP")"
+          cp ethernity.rb "$tap_path/Formula/"
+          git -C "$tap_path" add Formula/ethernity.rb
+          git -C "$tap_path" commit --message "ethernity"
+
+      - run: brew test-bot --tap="$TAP" --only-tap-syntax
+
+      # Treating the formula as new makes test-bot fail on every error. It ignores build and test
+      # failures for existing formulae that have no bottle for the current system.
+      - run: |
+          brew test-bot --tap="$TAP" --only-formulae --skip-online-checks \
+            --testing-formulae="$TAP/ethernity" --added-formulae="$TAP/ethernity"

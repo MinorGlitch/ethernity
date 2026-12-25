@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,16 @@ def missing_files(
     return missing
 
 
+def created_draft(github: GitHub, tag: str) -> dict[str, Any]:
+    # A new draft can take a few seconds to appear in the release list.
+    for delay in (0, 1, 2, 4, 8):
+        time.sleep(delay)
+        release = github.release(tag)
+        if release is not None:
+            return release
+    raise RuntimeError(f"the new draft release for {tag} did not appear")
+
+
 def publish(
     github: GitHub,
     tag: str,
@@ -60,9 +71,7 @@ def publish(
     release = github.release(tag)
     if release is None:
         github.command("create", tag, "--draft", "--verify-tag", "--title", tag, "--generate-notes")
-        release = github.release(tag)
-    if release is None:
-        raise RuntimeError("release creation did not return a draft")
+        release = created_draft(github, tag)
     if not release["draft"] and (draft or release["prerelease"] != prerelease):
         raise ValueError("refusing to change published release metadata")
     missing = missing_files(github, tag, files, release)
