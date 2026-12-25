@@ -171,7 +171,7 @@ actually run, including any omissions. UI text changes can affect task and integ
 - PDF rendering tests: `uv run pytest tests/rendering -v`
 - Integration tests: `uv run pytest tests/integration -v`
 - E2E tests: `uv run pytest tests/e2e -v`
-- Full local Python check, including integration, E2E, terminal visuals and both coverage gates:
+- Full local Python check, including integration, E2E, terminal visuals and the coverage gates:
   `uv run --locked --extra dev python -m tooling.check_tests`
 - Individual CI group: `uv run --locked --extra dev python -m tooling.check_tests core`
   (also `rendering`, `ui-1`, `ui-2`, `e2e`, `visual`, `portability`).

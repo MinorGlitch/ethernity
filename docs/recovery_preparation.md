@@ -6,8 +6,9 @@ This does not change the document format or supported older backups.
 
 ## Input and verification boundaries
 
-`RecoverySession` belongs to a task. When the app transfers a loaded backup to an untouched
-task, it transfers the session too. Reviewed tasks retain an isolated snapshot.
+`OpenBackup` in `tasks/open_backup.py` holds the `RecoverySession` objects of the backup that
+is open: one for normal reading and one for reading with unsigned pages allowed. Each task it
+fills borrows the one that fits. Reviewed tasks retain an isolated snapshot.
 There is no process-wide cache of backups or secrets.
 
 1. `RecoverySession.load()` reads carriers and imports MAIN documents into

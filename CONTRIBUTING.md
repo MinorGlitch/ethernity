@@ -63,8 +63,9 @@ uv run --locked --extra dev python -m tooling.check_tests
 ```
 
 The last command runs every Python test, including integration, E2E and terminal visuals, and
-enforces the application (85%) and document-inspector (45%) branch coverage thresholds. It needs
-the generated kit bundles and npm dependencies from setup, Node.js, and Poppler's `pdftoppm` and
+enforces the application (85%), terminal app (85%) and document-inspector (45%) branch coverage
+thresholds. It needs the generated kit bundles and npm dependencies from setup, Node.js, and
+Poppler's `pdftoppm` and
 `pdfinfo` commands. Install Poppler with `brew install poppler` on macOS or your system package
 manager. Missing prerequisites fail the full check instead of silently skipping those tests.
 
@@ -104,7 +105,8 @@ vulnerability. The Python audit reads a fully resolved, hashed uv export without
 again. Dependabot updates `uv.lock` and groups security fixes separately from routine updates.
 The full unit, UI, rendering and integration suites run on macOS and Windows with Python 3.11,
 and on Linux with Python 3.14. The Linux run collects application and document-inspector coverage
-together, then checks them separately against the 85% and 45% thresholds. Python 3.14 lets coverage
+together, then checks the application, the terminal app and the document inspector separately
+against their thresholds (85%, 85% and 45%). Python 3.14 lets coverage
 use `sys.monitoring` for both lines and branches. Reporting does not rerun tests.
 Python lint, formatting, type checking, and spelling share one CI job with separate result steps.
 Each platform, E2E, and terminal snapshot run reports its 30 slowest tests and uploads JUnit
