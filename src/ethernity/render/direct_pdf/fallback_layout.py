@@ -328,14 +328,13 @@ def _paginate_profiled_sections(
             line_length=line_length,
         )
         page_entries: list[FallbackPageEntry] = []
-        slot = 0
+        row = 0
 
-        while slot < capacity * columns and section_index < len(sections):
+        while row < capacity and section_index < len(sections):
             if not section_started:
                 title = sections[section_index].title
                 if title:
-                    slot = math.ceil(slot / columns) * columns
-                    if capacity * columns - slot < columns + 1:
+                    if capacity - row < 2:
                         break
                     page_entries.append(
                         FallbackPageEntry(
@@ -343,38 +342,42 @@ def _paginate_profiled_sections(
                                 section_index=section_index,
                                 title=title,
                             ),
-                            row_index=slot // columns,
+                            row_index=row,
                             display_line_number=None,
                         )
                     )
-                    slot += columns
+                    row += 1
                 section_started = True
 
             encoded = sections[section_index].encoded
-            chunk = encoded[section_offset : section_offset + encoded_chars_per_line]
-            text = _grouped_payload_line(chunk, group_size, section_line_number)
-            section_line_number += 1
-            emitted_lines[section_index].append(text)
-            page_entries.append(
-                FallbackPageEntry(
-                    entry=FallbackLineEntry(
-                        section_index=section_index,
-                        line_number=section_line_number,
-                        text=text,
-                    ),
-                    row_index=slot // columns,
-                    display_line_number=section_line_number,
-                    column_index=slot % columns,
+            texts = _section_block_lines(
+                encoded,
+                offset=section_offset,
+                encoded_chars_per_line=encoded_chars_per_line,
+                group_size=group_size,
+                line_count=section_line_number,
+                maximum=_block_line_capacity(capacity - row, columns),
+            )
+            emitted_lines[section_index].extend(texts)
+            block_rows = _block_row_count(len(texts), columns)
+            page_entries.extend(
+                _block_entries(
+                    texts,
+                    section_index=section_index,
+                    line_count=section_line_number,
+                    first_row=row,
+                    block_rows=block_rows,
                 )
             )
-            slot += 1
-            section_offset += len(chunk)
+            row += block_rows
+            section_line_number += len(texts)
+            section_offset += len(texts) * encoded_chars_per_line
             if section_offset >= len(encoded):
                 section_index += 1
                 section_offset = 0
                 section_line_number = 0
                 section_started = False
-                slot = _after_section_gap(slot, columns, section_gap_rows)
+                row += section_gap_rows
                 if first_page_single_section and page_number == 1:
                     break
 
@@ -396,10 +399,62 @@ def _paginate_profiled_sections(
     return resolved_sections, tuple(pages)
 
 
-def _after_section_gap(slot: int, columns: int, gap_rows: int) -> int:
-    if gap_rows == 0:
-        return slot
-    return (math.ceil(slot / columns) + gap_rows) * columns
+def _block_line_capacity(rows: int, columns: int) -> int:
+    """Return how many consecutive lines fit without sharing one row."""
+    return 1 if rows == 1 else rows * columns
+
+
+def _block_row_count(line_count: int, columns: int) -> int:
+    """Return the rows for lines numbered down each column.
+
+    Two consecutive lines never share a row: text copied from the PDF would join them, and
+    fallback decoders accept only one numbered line per text line.
+    """
+    return max(min(line_count, 2), math.ceil(line_count / columns))
+
+
+def _section_block_lines(
+    encoded: str,
+    *,
+    offset: int,
+    encoded_chars_per_line: int,
+    group_size: int,
+    line_count: int,
+    maximum: int,
+) -> tuple[str, ...]:
+    # An empty section still reaches the payload check through one empty chunk.
+    starts = range(offset, max(len(encoded), 1), encoded_chars_per_line)[:maximum]
+    return tuple(
+        _grouped_payload_line(
+            encoded[start : start + encoded_chars_per_line], group_size, line_count + index
+        )
+        for index, start in enumerate(starts)
+    )
+
+
+def _block_entries(
+    texts: Sequence[str],
+    *,
+    section_index: int,
+    line_count: int,
+    first_row: int,
+    block_rows: int,
+) -> tuple[FallbackPageEntry, ...]:
+    entries = []
+    for index, text in enumerate(texts):
+        column, row = divmod(index, block_rows)
+        line_number = line_count + index + 1
+        entries.append(
+            FallbackPageEntry(
+                entry=FallbackLineEntry(
+                    section_index=section_index, line_number=line_number, text=text
+                ),
+                row_index=first_row + row,
+                display_line_number=line_number,
+                column_index=column,
+            )
+        )
+    return tuple(entries)
 
 
 def _grouped_payload_line(chunk: str, group_size: int, section_line_number: int) -> str:

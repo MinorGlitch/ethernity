@@ -165,6 +165,12 @@ recovery documents and both kinds of shard on every paper size.
 Separate number columns grow to fit the displayed line number. The payload text and its
 enclosing panel give up the same width, matching the paginator's measurement.
 
+Multi-column fallback text is numbered down each column, then across. Two consecutive lines never
+share a row, because viewers join text on the same baseline and recovery accepts one numbered line
+per text line. The surface also tags every text draw in paint order, so copied text and screen
+readers follow the order in which a design's elements are painted. List elements in reading order,
+with a row's number before its payload.
+
 The compact layout uses fewer QR codes per page, a single fallback column, and measured metadata
 stacks. Ordinary recovery sheets start at 8pt fallback text; unusually large sheet payloads can
 use the existing 6pt floor to keep one QR and its complete fallback on one sheet. Separate number

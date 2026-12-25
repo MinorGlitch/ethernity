@@ -44,6 +44,31 @@ class TestDirectPdfSurface(unittest.TestCase):
             surface.output(path)
             self.assertIn(b"1.00 Tc", PdfReader(path).pages[0].get_contents().get_data())
 
+    def test_text_is_tagged_in_paint_order(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tagged.pdf"
+            surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
+            style = TextStyle("Helvetica", 10)
+            for count in (3, 2):
+                surface.add_page()
+                for index in range(count):
+                    surface.draw_text(10 + 20 * index, 20, f"text {index}", style)
+            surface.output(path)
+
+            reader = PdfReader(path)
+            root = reader.root_object
+            self.assertTrue(root["/MarkInfo"]["/Marked"])
+            elements = [kid.get_object() for kid in root["/StructTreeRoot"]["/K"][0]["/K"]]
+            pages = [reader.get_page_number(element["/Pg"]) for element in elements]
+            self.assertEqual(pages, [0, 1])
+            self.assertEqual([list(element["/K"]) for element in elements], [[0, 1, 2], [0, 1]])
+            parents = root["/StructTreeRoot"]["/ParentTree"]["/Nums"]
+            self.assertEqual([len(parents[index]) for index in (1, 3)], [3, 2])
+            for page, count in zip(reader.pages, (3, 2), strict=True):
+                content = page.get_contents().get_data()
+                self.assertEqual(content.count(b"BDC"), count)
+                self.assertEqual(content.count(b"EMC"), count)
+
 
 if __name__ == "__main__":
     unittest.main()

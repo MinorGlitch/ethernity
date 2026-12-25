@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import unittest
 from dataclasses import replace
-from itertools import pairwise
+from itertools import pairwise, product
 from unittest import mock
 
 import ethernity.render.direct_pdf.fallback_layout as fallback_layout_module
@@ -80,6 +80,37 @@ class TestResponsiveFallbackPagination(unittest.TestCase):
                                     current.row_index - previous.row_index, gap + 1
                                 )
                         self.assertIsInstance(page.entries[-1].entry, FallbackLineEntry)
+
+    def test_columns_number_downwards_without_joining_consecutive_lines(self) -> None:
+        for columns, title, size in product((1, 2), ("FRAME", None), (*range(1, 90, 6), 700)):
+            with self.subTest(columns=columns, title=title, size=size):
+                section = FallbackSection(
+                    label=title, frame=replace(self.sections[0].frame, data=b"x" * size)
+                )
+                profile = ResponsiveFallbackPageProfile(
+                    PdfRect(10, 40, 200, 24),
+                    ResponsiveFallbackSpec(
+                        4, 4, self.style, self.style, 3, 3, 0, 2, 7, columns=columns
+                    ),
+                )
+                result = resolve_responsive_fallback_pagination(
+                    self.surface,
+                    (section, section),
+                    first_profile=profile,
+                    continuation_profile=profile,
+                )
+                encoded = encode_zbase32(encode_frame(section.frame))
+                for resolved in result.sections:
+                    self.assertEqual("".join(resolved.lines).replace(" ", ""), encoded)
+                for page in result.pages:
+                    cells = [(entry.row_index, entry.column_index) for entry in page.entries]
+                    self.assertEqual(len(cells), len(set(cells)))
+                    self.assertLess(max(row for row, _ in cells), result.first_capacity)
+                    for previous, current in pairwise(page.entries):
+                        # PDF text copied from one row becomes one line, which decoders reject.
+                        self.assertNotEqual(previous.row_index, current.row_index)
+                        if current.row_index < previous.row_index:
+                            self.assertEqual(current.column_index, previous.column_index + 1)
 
     def test_small_pages_continue_numbers_and_keep_section_titles_with_data(self) -> None:
         spec = ResponsiveFallbackSpec(

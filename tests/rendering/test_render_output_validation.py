@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
+import pypdfium2 as pdfium
 import pytest
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
@@ -14,6 +16,7 @@ from scripts import render_visual_baselines as baselines
 
 from ethernity.crypto import sharding
 from ethernity.crypto.signing import generate_signing_keypair
+from ethernity.encoding.fallback_text import split_fallback_line_label
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import encode_qr_payload
 from ethernity.qr.codec import QrConfig, qr_bytes
@@ -88,6 +91,25 @@ def test_faint_composed_qrs_are_rejected(tmp_path: Path, design: str, dark: obje
     result = render_frames_to_pdf(inputs)
     with pytest.raises(RenderValidationError, match="no usable QR"):
         _validate(inputs, result)
+
+
+@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("role", ("recovery", "shard", "signing_key_shard"))
+def test_copied_fallback_text_keeps_one_ordered_line_per_row(
+    rendered_sample, design: str, role: str
+) -> None:
+    inputs, result = rendered_sample(design, role)
+    expected = [
+        line.replace(" ", "")
+        for line in result.document_summary.fallback_summary.emitted_fallback_lines
+    ]
+    with pdfium.PdfDocument(str(inputs.output_path)) as pdf:
+        copied = [
+            line for page in pdf for line in page.get_textpage().get_text_range().splitlines()
+        ]
+    payloads = [split_fallback_line_label(line)[1] for line in copied]
+    normalized = [re.sub(r"[\s\ue000-\uf8ff]", "", payload) for payload in payloads]
+    assert [line for line in normalized if line in set(expected)] == expected
 
 
 @pytest.mark.parametrize("design", _DESIGNS)

@@ -11,6 +11,7 @@ from typing import Protocol, cast
 from fontTools.pens.boundsPen import BoundsPen
 from fpdf import FPDF
 from fpdf.fonts import TTFFont
+from fpdf.structure_tree import StructElem
 
 from ethernity.render.direct_pdf.types import (
     FontStyle,
@@ -117,9 +118,14 @@ class FpdfSurface:
         self._registered_fonts: set[tuple[str, FontStyle]] = set()
         self._pending_fonts: dict[tuple[str, FontStyle], Path] = {}
         self._glyph_bounds: dict[tuple[str, str], tuple[float, float]] = {}
+        self._page_text: StructElem | None = None
+        self._page_text_parent = 0
+        self._page_text_count = 0
 
     def add_page(self) -> None:
         self._pdf.add_page()
+        self._page_text = None
+        self._page_text_count = 0
 
     def set_creation_date(self, value: datetime) -> None:
         self._pdf.set_creation_date(value)
@@ -178,7 +184,30 @@ class FpdfSurface:
     def draw_text(self, x_mm: float, baseline_y_mm: float, text: str, style: TextStyle) -> None:
         self._set_text_style(style)
         self._set_text_color(style.color)
+        self._begin_reading_order_text()
         self._pdf.text(x=x_mm, y=baseline_y_mm, text=text)
+        cast(_PdfContentStream, self._pdf)._out("EMC")
+
+    def _begin_reading_order_text(self) -> None:
+        """Tag text in paint order, so copied text does not depend on a viewer's guess.
+
+        Without tags, some viewers read a separate number column before its payload lines.
+        Each page has one structure element listing its text, which keeps long guides small.
+        """
+        content_id = self._page_text_count
+        self._page_text_count += 1
+        builder = self._pdf.struct_builder
+        page = self._pdf.page
+        if self._page_text is None:
+            self._page_text, self._page_text_parent = builder.add_marked_content(
+                page, "/P", content_id
+            )
+            self._pdf.pages[page].struct_parents = self._page_text_parent
+        else:
+            self._page_text.k.append(content_id)
+            parents = builder.struct_tree_root.parent_tree.nums[self._page_text_parent]
+            parents.append(self._page_text)
+        cast(_PdfContentStream, self._pdf)._out(f"/P <</MCID {content_id}>> BDC")
 
     def begin_text_metadata(self, metadata: RenderTextMetadata) -> None:
         # Marked-content tags carry structure without changing page appearance.
