@@ -28,7 +28,9 @@ else:
 
 HOST = "127.0.0.1"
 TEMPLATES = Path(__file__).with_suffix("")
-ICON_PATH = Path(__file__).parents[1] / "resources" / "icons" / "app.png"
+ICONS = Path(__file__).parents[1] / "resources" / "icons"
+# Drawn for browser tabs and the tray, where the full logo is too fine to read.
+SMALL_ICON_PATH = ICONS / "small.png"
 STOP_TIMEOUT = 3
 
 
@@ -274,7 +276,7 @@ class LocalServer(Server):
         return app
 
     async def handle_icon(self, _request: web.Request) -> web.FileResponse:
-        return web.FileResponse(ICON_PATH)
+        return web.FileResponse(SMALL_ICON_PATH)
 
     async def on_startup(self, app: web.Application) -> None:
         # Announce the URL only after the listening socket is ready.

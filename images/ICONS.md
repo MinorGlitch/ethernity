@@ -1,31 +1,28 @@
 # Ethernity icons
 
-`ethernity-mark.svg` is the folded-paper infinity mark. `ethernity-app.svg` places it on a
-rounded charcoal tile for desktop icons. Both are editable vector artwork.
+The icons and the README logo use the Home screen's pixel-art infinity loop.
+`scripts/build_icons.py` holds the drawing and exports every file:
 
-`scripts/build_icons.py` exports these files:
-
-- `src/ethernity/resources/icons/app.png`: 1024-pixel desktop icon and browser favicon.
-- `src/ethernity/resources/icons/activity.png`: 60 frames at 64 pixels, for the active-task icon.
+- `ethernity-app.svg`: vector copy of the desktop icon, a cream loop on a blue to purple tile.
+- `src/ethernity/resources/icons/app.png`: 1024-pixel desktop icon.
+- `src/ethernity/resources/icons/small.png`: 32-pixel icon for browser tabs and the idle tray.
+- `src/ethernity/resources/icons/activity.png`: 22 frames at 88 pixels, for the active-task icon.
 - `ethernity.ico`: Windows Setup icon, with sizes from 16 through 256 pixels.
+- `readme/logo-dark.png` and `readme/logo-light.png`: animated README logos.
 
-The tray animation uses flat vector panels. Two folds travel around the paper loop, narrowing the
-strip and exposing its charcoal reverse. The diagonal crossing stays in front. The tray uses
-every second frame at 80 milliseconds.
-The animation runs only during an active task in the desktop app; otherwise it shows `app.png`.
+The logo's squares blur together below 48 pixels, so smaller icons use a simpler 14 by 7 loop.
+
+The tray animation is the README animation on the app tile: swells run along the loop and squares
+stream off its open side. It shows a new frame every 80 milliseconds, and only during an active
+task in the desktop app; otherwise the tray shows `small.png`.
 
 Run from the repository root:
 
 ```sh
-uv run --with cairosvg python scripts/build_icons.py
+uv run python scripts/build_icons.py
 ```
 
-CairoSVG needs the system Cairo library. On macOS with Homebrew, set
-`DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` if the exporter cannot find it.
-Neither CairoSVG nor Cairo is an application dependency. PyInstaller converts `app.png` to
-native icon formats while packaging.
+PyInstaller converts `app.png` to native icon formats while packaging.
 
-The README uses a separate animated PNG, `ethernity-animated.png`: a 640 by 338 pixel,
-ten-second loop in which the paper unfolds into the infinity mark and folds away.
-`ethernity-logo.svg` is its static counterpart. See the
-[README media guide](../tooling/demos/README.md#logo) for the source and rebuild command.
+`ethernity-mark.svg`, `ethernity-logo.svg` and `ethernity-animated.png` are the earlier folded-paper
+logo and are no longer used. See the [README media guide](../tooling/demos/README.md#logo).

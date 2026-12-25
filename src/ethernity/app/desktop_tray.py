@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from aiohttp import web
 from PIL import Image
 
-from ethernity.app.browser import HOST, ICON_PATH, LocalServer
+from ethernity.app.browser import HOST, ICONS, SMALL_ICON_PATH, LocalServer
 from ethernity.app.desktop_session import DesktopStatus
 
 if TYPE_CHECKING or sys.platform in {"darwin", "win32"}:
@@ -38,9 +38,9 @@ class DesktopTray:
         self.server: LocalServer | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
         self.serving: Future[None] | None = None
-        with Image.open(ICON_PATH) as source:
+        with Image.open(SMALL_ICON_PATH) as source:
             self.idle_icon = source.copy()
-        with Image.open(ICON_PATH.with_name("activity.png")) as source:
+        with Image.open(ICONS / "activity.png") as source:
             size = source.height
             self.frames = tuple(
                 source.crop((x, 0, x + size, size)) for x in range(0, source.width, size)
