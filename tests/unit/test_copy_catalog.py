@@ -89,6 +89,60 @@ class TestCopyCatalog(unittest.TestCase):
                 self.assertIn(f"you need {needed} and the backup pages", lines[1])
                 self.assertEqual("the other shards" in lines[2], total > 1)
 
+    def test_single_shard_is_named_in_words(self) -> None:
+        rebuilt = {"origin": {"kind": "rebuilt_backup"}}
+        replacement = {"origin": {"kind": "replacement_recovery"}}
+        shard = ShardPosition(index=1, total=1, threshold=1)
+        for doc_type, context, subtitle, strip in (
+            ("shard", {}, "The only shard", "passphrase"),
+            ("shard", rebuilt, "The only shard of the rebuilt backup", "passphrase"),
+            ("shard", replacement, "The only shard of the replacement set", "passphrase"),
+            ("signing_key_shard", {}, "The only signing key shard", "signing key"),
+            (
+                "signing_key_shard",
+                rebuilt,
+                "The only signing key shard of the rebuilt backup",
+                "signing key",
+            ),
+            (
+                "signing_key_shard",
+                replacement,
+                "The only signing key shard of the replacement set",
+                "signing key",
+            ),
+        ):
+            with self.subTest(doc_type=doc_type, context=context):
+                copy = build_copy_bundle(doc_type=doc_type, context=context, shard=shard)
+                lines = build_instruction_copy(
+                    doc_type=doc_type, context=context, shard=shard
+                ).lines
+                self.assertEqual(copy["subtitle"], subtitle)
+                self.assertEqual(
+                    copy["strip_notice"],
+                    f"The only {strip} shard: it recovers the {strip} by itself",
+                )
+                self.assertEqual(copy["qr_caption"], "The only shard")
+                self.assertEqual(copy["shard_heading"], "The only shard")
+                self.assertEqual(copy["shards_needed"], "Needed: only this shard")
+                self.assertNotIn("1 of 1", " ".join(map(str, (*copy.values(), *lines))))
+        copy = build_copy_bundle(doc_type="shard", context={}, shard=shard)
+        self.assertIn("This is the only shard. ", str(copy["warning_body"]))
+
+        meta = _recovery_meta(threshold=1, shares=1)
+        recovery = build_copy_bundle(doc_type="recovery", context={}, recovery_meta=meta)
+        lines = build_instruction_copy(doc_type="recovery", context={}, recovery_meta=meta).lines
+        self.assertIn("the passphrase, or the only shard", lines[-1])
+        self.assertNotIn("1 of 1", " ".join(map(str, (*recovery.values(), *lines))))
+
+    def test_shard_sheet_counts_the_shards_of_a_larger_set(self) -> None:
+        for index, total, threshold in ((1, 3, 1), (2, 3, 2), (255, 255, 255)):
+            with self.subTest(index=index, total=total):
+                shard = ShardPosition(index=index, total=total, threshold=threshold)
+                copy = build_copy_bundle(doc_type="signing_key_shard", context={}, shard=shard)
+                self.assertEqual(copy["qr_caption"], f"Shard {index} of {total}")
+                self.assertEqual(copy["shard_heading"], f"Shard {index:02d}")
+                self.assertEqual(copy["shards_needed"], f"Needed: {threshold} of {total} shards")
+
     def test_recovery_copy_says_what_else_the_holder_needs(self) -> None:
         extension = {"origin": {"kind": "extension", "extension_index": 2}}
         printed = _recovery_meta(passphrase="one two three")

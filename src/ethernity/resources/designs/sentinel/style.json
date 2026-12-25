@@ -484,7 +484,7 @@
         {"key": "warning-icon", "kind": "text", "box": [20, 39.5, 8, 8], "text": "\ue002", "style": "recovery-warning-icon", "line_height": 1},
         {"key": "warning-title", "kind": "text", "box": [30, 37, 118, 4.5], "text": "{copy_warning_title_upper}", "style": "sheet-warning-title", "fit": "shrink", "min_size": 8, "line_height": 1},
         {"key": "warning-body", "kind": "text", "box": [30, 43.9, 162, 12], "text": "{copy_warning_body}", "style": "callout-body", "fit": "wrap", "line_height": 1.12},
-        {"key": "shard-label", "kind": "text", "box": [52, 61.5, 106, 10], "text": "SHARD {shard_index:02d}", "style": "shard-label", "align": "center", "line_height": 1},
+        {"key": "shard-label", "kind": "text", "box": [52, 61.5, 106, 10], "text": "{copy_shard_heading_upper}", "style": "shard-label", "align": "center", "line_height": 1},
         {"key": "qr-frame", "kind": "panel", "box": [68.6, 80, 72.7, 72.7], "stroke": "#e5e7eb", "fill": "#ffffff"}
       ],
       "sheet-signoff": [
@@ -514,7 +514,7 @@
         {"key": "warning-title", "kind": "text", "box": [33, 43, 140, 7], "text": "{copy_warning_title_upper}", "style": "signing-warning-title", "fit": "shrink", "min_size": 9, "line_height": 1},
         {"key": "warning-body", "kind": "text", "box": [33, 51.7, 158, 13.2], "text": "{copy_warning_body}", "style": "signing-warning-body", "fit": "wrap", "line_height": 1.1},
         {"key": "warning-threshold-icon", "kind": "text", "box": [33, 68.6, 4, 4], "text": "\ue886", "style": "signing-field-icon", "line_height": 1},
-        {"key": "warning-threshold", "kind": "text", "box": [38, 68, 52, 4.5], "text": "NEEDED: {shard_threshold} OF {shard_total} SHARDS", "style": "signing-field-label", "fit": "shrink", "min_size": 6.5},
+        {"key": "warning-threshold", "kind": "text", "box": [38, 68, 52, 4.5], "text": "{copy_shards_needed_upper}", "style": "signing-field-label", "fit": "shrink", "min_size": 6.5},
         {"key": "warning-doc-icon", "kind": "text", "box": [90, 68.6, 4, 4], "text": "\ue90d", "style": "signing-field-icon", "line_height": 1},
         {"key": "warning-doc", "kind": "text", "box": [95, 68, 55, 4.5], "text": "DOC: {doc_id_short}", "style": "signing-field-label", "fit": "shrink", "min_size": 6.5},
         {"key": "payload-icon-0", "kind": "panel", "box": [11.1, 86.2, 1.25, 1.25], "fill": "#000000"},

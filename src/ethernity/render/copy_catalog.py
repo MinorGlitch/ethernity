@@ -235,7 +235,8 @@ def _passphrase_or_shards(meta: RecoveryMeta | None) -> str:
     """Name both ways to open a backup, because either one is enough."""
 
     if meta is not None and meta.quorum_value:
-        return f"the passphrase, or {meta.quorum_value} shards"
+        only = meta.quorum_value == "1 of 1"
+        return f"the passphrase, or {'the only shard' if only else f'{meta.quorum_value} shards'}"
     return "the passphrase or enough shards"
 
 
@@ -472,6 +473,15 @@ def _shard_set_prefix(context: Mapping[str, object]) -> str:
     }.get(_origin_kind(context), "")
 
 
+def _only_shard(context: Mapping[str, object], name: str = "shard") -> str:
+    """Name the shard of a set of one. Counting it as 1 of 1 tells the holder nothing."""
+
+    return f"The only {name}" + {
+        "rebuilt_backup": " of the rebuilt backup",
+        "replacement_recovery": " of the replacement set",
+    }.get(_origin_kind(context), "")
+
+
 def _shard_sheet_copy(
     *,
     context: Mapping[str, object],
@@ -487,10 +497,17 @@ def _shard_sheet_copy(
         if shard.threshold == 1
         else "keep it apart from the other shards"
     )
+    only = shard.total == 1
+    position = f"{shard.index} of {shard.total}"
+    name = f"The only {secret} shard" if only else f"{secret.capitalize()} shard {position}"
     copy: dict[str, object] = {
         # A number with a full stop starts a line of recovery text, so a colon stands here.
-        "strip_notice": f"{secret.capitalize()} shard {shard.index} of {shard.total}: {handling}",
-        "qr_caption": f"Shard {shard.index} of {shard.total}",
+        "strip_notice": f"{name}: {handling}",
+        "qr_caption": "The only shard" if only else f"Shard {position}",
+        "shard_heading": "The only shard" if only else f"Shard {shard.index:02d}",
+        "shards_needed": "Needed: only this shard"
+        if only
+        else f"Needed: {shard.threshold} of {shard.total} shards",
         **_guidance(guidance),
         "warning_title": "Keep this shard safe",
         "warning_body": warning,
@@ -514,12 +531,15 @@ def _shard_document_copy(
 ) -> dict[str, object]:
     shard_index, shard_total, threshold = shard.index, shard.total, shard.threshold
     prefix = _shard_set_prefix(context)
-    # A replacement needs this room for its warning, and its subtitle says the same.
-    position = (
-        ""
-        if _origin_kind(context) == "replacement_recovery"
-        else f"This is {prefix.lower()}shard {shard_index} of {shard_total}. "
-    )
+    if shard_total == 1:
+        subtitle = _only_shard(context)
+        position = f"This is {subtitle.replace('The', 'the', 1)}. "
+    else:
+        subtitle = f"{prefix}Shard {shard_index} of {shard_total}"
+        position = f"This is {prefix.lower()}shard {shard_index} of {shard_total}. "
+    if _origin_kind(context) == "replacement_recovery":
+        # A replacement needs this room for its warning, and its subtitle says the same.
+        position = ""
     return {
         **_shard_sheet_copy(
             context=context,
@@ -537,7 +557,7 @@ def _shard_document_copy(
             ),
         ),
         "title": f"{prefix}Shard Document",
-        "subtitle": f"{prefix}Shard {shard_index} of {shard_total}",
+        "subtitle": subtitle,
         "manual_transcription_label": "Type this if the code will not scan",
     }
 
@@ -545,8 +565,13 @@ def _shard_document_copy(
 def _signing_key_shard_document_copy(
     *, context: Mapping[str, object], shard: ShardPosition
 ) -> dict[str, object]:
-    shard_index, shard_total, threshold = shard.index, shard.total, shard.threshold
+    threshold = shard.threshold
     prefix = _shard_set_prefix(context)
+    if shard.total == 1:
+        subtitle = _only_shard(context, "signing key shard")
+    else:
+        origin = f"{prefix.rstrip()} - " if prefix else ""
+        subtitle = f"{origin}Signing key shard {shard.index} of {shard.total}"
     return {
         **_shard_sheet_copy(
             context=context,
@@ -562,9 +587,7 @@ def _signing_key_shard_document_copy(
             ),
         ),
         "title": f"{prefix}Signing Key Shard",
-        "subtitle": f"{prefix.rstrip()} - Signing key shard {shard_index} of {shard_total}"
-        if prefix
-        else f"Signing key shard {shard_index} of {shard_total}",
+        "subtitle": subtitle,
         "key_share_label": "Shard",
         "document_id_label": "Document ID",
     }
