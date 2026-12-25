@@ -484,6 +484,9 @@ The other settings are the look of the rows:
 - `fill_rows` shares the room that is left on a page among its rows. `empty_rows` prints the
   rule of a row in every place of the page that holds no line, so that a ruled page is
   ruled to its end.
+- `section`, `section_gap_rows`, `fill_rows` and `empty_rows` are for the pages of a recovery
+  document. A sheet takes them and prints the same without them. `row_gap` of a size is for a
+  sheet: a recovery document prints the same with any.
 - `sizes` lists the sizes the text may be printed at, each with `font_size` and `title_size`
   in points (not under 6), `columns` (1 or 2), its own `padding`, and `row_gap` under each
   row. Without `sizes` the text has the size of its styles in one column. A set `font_size`
@@ -530,7 +533,8 @@ component, apart from nested groups and lines. In a stack, a `group` child lays 
 out as layers: an element without a box fills the stack inside its margin, an element with a
 box keeps it, and an element with only a `width` or a `height` is placed by `align` and
 `justify`. A footer holds a rule and a page number this way, and a card holds a panel that
-fills it:
+fills it. A component of panels alone has no height of its own, so the child takes one from
+`height`:
 
 ```json
 "components": {
@@ -541,7 +545,7 @@ fills it:
 },
 "elements": [
   {"key": "note", "kind": "stack", "box": [10, 40, 128, 30], "stack": {"scale": "page", "children": [
-    {"key": "card", "kind": "group", "ref": "card"}
+    {"key": "card", "kind": "group", "ref": "card", "height": "fill"}
   ]}}
 ]
 ```
@@ -601,6 +605,8 @@ content and instructions. Missing and cyclic references fail validation.
   and how many groups a line holds. `artwork_recovery.py` cuts those rows into the pages of
   a recovery document and `artwork_sheet.py` fits them on a sheet; neither draws a row of
   its own. `artwork_inventory.py` makes a row for each component of an inventory.
+- `page_elements.py` returns the elements of one page and where the design puts them, laid
+  out by the code that prints the page, for a picture of a page before a document exists.
 - `document_inputs.py` builds metadata, document copy, and QR payloads.
 - `fallback_layout.py` encodes fallback data and hands it out as numbered lines of the length
   each page asks for, and checks the printed lines against the data.
@@ -617,7 +623,7 @@ per-design builders, branches on design names, or another renderer alongside thi
 Run the template and output contracts:
 
 ```sh
-uv run pytest tests/unit/test_design_style.py tests/rendering/test_template_engine.py tests/rendering/test_render_output_validation.py
+uv run pytest tests/unit/test_design_style.py tests/rendering/test_template_documents.py tests/rendering/test_template_recovery.py tests/rendering/test_template_shards.py tests/rendering/test_render_output_validation.py
 ```
 
 These cover all built-in document types, supported page geometries, maximum-size sheets, long
