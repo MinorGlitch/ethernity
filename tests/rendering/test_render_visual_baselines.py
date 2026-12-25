@@ -590,25 +590,34 @@ class TestRenderVisualBaselines(unittest.TestCase):
                     renderer=_fake_pdf_renderer,
                 )
 
-    def test_every_design_and_document_says_whether_its_fallback_lines_are_numbered(self) -> None:
+    def test_every_design_and_document_numbers_its_fallback_lines(self) -> None:
         """The check of the number size is skipped where this answers False: hold every answer."""
-        sheets_without = {"forge", "sentinel"}
-        full_size = ("A4", "LETTER")
         for design in ("archive", "forge", "ledger", "maritime", "sentinel"):
             for doc_type in (DOC_TYPE_RECOVERY, DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
                 for paper in ("A4", "A5", "LETTER"):
                     case = _MODULE.VisualBaselineCase(design, doc_type, paper)
-                    recovery = doc_type == DOC_TYPE_RECOVERY
-                    plain = not recovery and design in sheets_without and paper in full_size
                     with self.subTest(case=case.case_id):
                         self.assertEqual(
                             len(_MODULE._fallback_holders(case)),
-                            2 if recovery else 1,
+                            2 if doc_type == DOC_TYPE_RECOVERY else 1,
                             "a page whose rows are not found is not checked",
                         )
-                        self.assertIs(
-                            _MODULE.requires_manual_fallback_line_numbers(case), not plain
-                        )
+                        self.assertTrue(_MODULE.requires_manual_fallback_line_numbers(case))
+
+    def test_lines_without_a_number_style_are_not_taken_for_numbered(self) -> None:
+        case = _MODULE.VisualBaselineCase("forge", DOC_TYPE_SHARD, "LETTER")
+        numbered = _MODULE.load_page_template(
+            case.design, _MODULE.resolve_paper_size(case.paper_size)
+        )
+        plain = type(numbered).model_validate(_without_number_styles(numbered.model_dump()))
+        _MODULE._fallback_holders.cache_clear()
+        self.addCleanup(_MODULE._fallback_holders.cache_clear)
+
+        with mock.patch.object(_MODULE, "load_page_template", return_value=plain):
+            self.assertFalse(_MODULE.requires_manual_fallback_line_numbers(case))
+            self.assertFalse(
+                _MODULE.is_manual_fallback_line_number_component(case, "p1-fallback-3-number")
+            )
 
     def test_manual_fallback_line_number_detection_uses_shared_components(self) -> None:
         archive_shard = _MODULE.VisualBaselineCase(
@@ -619,10 +628,6 @@ class TestRenderVisualBaselines(unittest.TestCase):
             design="forge",
             doc_type=DOC_TYPE_RECOVERY,
         )
-        forge_shard = _MODULE.VisualBaselineCase(
-            design="forge",
-            doc_type=DOC_TYPE_SHARD,
-        )
         sentinel_recovery = _MODULE.VisualBaselineCase(
             design="sentinel",
             doc_type=DOC_TYPE_RECOVERY,
@@ -631,7 +636,6 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertTrue(_MODULE.requires_manual_fallback_line_numbers(archive_shard))
         self.assertTrue(_MODULE.requires_manual_fallback_line_numbers(forge_recovery))
         self.assertTrue(_MODULE.requires_manual_fallback_line_numbers(sentinel_recovery))
-        self.assertFalse(_MODULE.requires_manual_fallback_line_numbers(forge_shard))
         self.assertTrue(
             _MODULE.is_manual_fallback_line_number_component(
                 archive_shard,
@@ -642,12 +646,6 @@ class TestRenderVisualBaselines(unittest.TestCase):
             _MODULE.is_manual_fallback_line_number_component(
                 forge_recovery,
                 "p2-fallback-0-3-0-number",
-            )
-        )
-        self.assertFalse(
-            _MODULE.is_manual_fallback_line_number_component(
-                forge_shard,
-                "p1-fallback-3-number",
             )
         )
         self.assertTrue(
@@ -1185,6 +1183,18 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertEqual(diagnostic.height_px, 2)
         self.assertEqual(diagnostic.max_abs_delta, 0)
         self.assertEqual(diagnostic.regions[-1].bbox_px, (0, 1, 2, 2))
+
+
+def _without_number_styles(node):
+    """Return template data whose fallback lines are not numbered."""
+    if isinstance(node, dict):
+        return {
+            key: None if key == "number_style" else _without_number_styles(value)
+            for key, value in node.items()
+        }
+    if isinstance(node, (list, tuple)):
+        return type(node)(_without_number_styles(value) for value in node)
+    return node
 
 
 def _fake_pdf_renderer(inputs: RenderInputs) -> RenderResult:

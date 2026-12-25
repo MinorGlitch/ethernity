@@ -64,6 +64,7 @@
       "sheet-fallback-label": {"family": "Public Sans", "size_pt": 9, "style": "B", "color": "#1c170d", "char_spacing_pt": 0.3},
       "sheet-fallback-title": {"family": "Public Sans", "size_pt": 7, "style": "B", "color": "#1c170d", "char_spacing_pt": 0.18},
       "sheet-fallback-body": {"family": "Roboto Mono", "size_pt": 6, "color": "#000000"},
+      "sheet-fallback-number": {"family": "Roboto Mono", "size_pt": 6.5, "color": "#000000"},
       "signing-warning-icon": {"family": "Material Symbols Outlined", "size_pt": 19, "color": "#000000"},
       "signing-warning-title": {"family": "Public Sans", "size_pt": 15, "style": "B", "color": "#000000"},
       "signing-warning-body": {"family": "Public Sans", "size_pt": 9.8, "color": "#1c170d"},
@@ -220,6 +221,7 @@
               {"key": "sheet-fallback-label", "kind": "text", "box": [10, 5, 70, 5], "text": "{copy_manual_transcription_label_upper}", "style": "sheet-fallback-label", "fit": "shrink", "min_size": 7.2},
               {"key": "lines", "kind": "stack", "stack": {"padding": [13, 4.5, 0.65, 4.5], "column_gap": 4, "lines": {
                 "style": "sheet-fallback-body",
+                "number_style": "sheet-fallback-number",
                 "title_style": "sheet-fallback-title",
                 "padding": [0.1917, 0, 0.1917, 0],
                 "safety": 0.5,
@@ -240,6 +242,7 @@
               {"key": "sheet-payload-panel", "kind": "panel", "stroke": "#e5e7eb", "fill": "#f8f7f5"},
               {"key": "lines", "kind": "stack", "stack": {"padding": [6, 4.5, 0.65, 4.5], "column_gap": 4, "lines": {
                 "style": "sheet-fallback-body",
+                "number_style": "sheet-fallback-number",
                 "title_style": "signing-fallback-title",
                 "padding": [0.1917, 0, 0.1917, 0],
                 "safety": 0.5,

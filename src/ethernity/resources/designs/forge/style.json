@@ -58,6 +58,7 @@
       "sheet-fallback-label": {"family": "Helvetica", "size_pt": 6, "style": "B", "color": "#475569"},
       "sheet-fallback-title": {"family": "Helvetica", "size_pt": 6, "style": "B", "color": "#64748b"},
       "sheet-fallback-body": {"family": "Courier", "size_pt": 6, "color": "#0f172a"},
+      "sheet-fallback-number": {"family": "Courier", "size_pt": 6.5, "color": "#64748b"},
       "signing-warning-icon": {"family": "Material Symbols Outlined", "size_pt": 10, "color": "#1976d2"},
       "signing-warning-body": {"family": "Helvetica", "size_pt": 7, "color": "#1e293b"},
       "signing-warning-instructions": {"family": "Helvetica", "size_pt": 6.2, "color": "#334155"},
@@ -225,6 +226,7 @@
               {"key": "sheet-fallback-label", "kind": "text", "box": [3, 1.5, 174, 4.5], "text": "{copy_manual_transcription_label_upper}", "style": "sheet-fallback-label", "fit": "shrink"},
               {"key": "lines", "kind": "stack", "stack": {"padding": [7, 4, 0, 4], "column_gap": 4, "lines": {
                 "style": "sheet-fallback-body",
+                "number_style": "sheet-fallback-number",
                 "title_style": "sheet-fallback-title",
                 "padding": [0.5085, 0, 0.5085, 0],
                 "safety": 0,
@@ -242,6 +244,7 @@
             {"key": "artwork-2", "kind": "group", "box": [0, 0, 0, 0], "ref": "signing-sheet-reference"},
             {"key": "sheet", "kind": "stack", "box": [15, 127, 180, 128], "stack": {"scale": "page", "padding": [7, 4, 0, 4], "column_gap": 4, "lines": {
               "style": "sheet-fallback-body",
+              "number_style": "sheet-fallback-number",
               "title_style": "payload-label",
               "padding": [0.3835, 0, 0.3835, 0],
               "safety": 0,
