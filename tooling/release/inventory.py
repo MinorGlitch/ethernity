@@ -27,6 +27,7 @@ TARGETS = (
     Target("macos-15", "macos", "arm64"),
     Target("windows-2022", "windows", "x64", "zip"),
 )
+LINUX_PACKAGES = ("deb", "rpm")
 
 
 def matrix() -> dict[str, list[dict[str, str]]]:
@@ -44,6 +45,12 @@ def release_files(tag: str, *, signed: bool = True) -> tuple[str, ...]:
     archives.append((f"ethernity-source-{tag}", "tar.gz"))
     files = tuple(
         name for stem, ext in archives for name in (f"{stem}.{ext}", f"{stem}.sbom.cdx.json")
+    )
+    files += tuple(
+        f"{target.stem(tag)}.{packager}"
+        for target in TARGETS
+        if target.target_os == "linux"
+        for packager in LINUX_PACKAGES
     )
     files += (
         f"ethernity-{tag}-windows-x64-setup.exe",

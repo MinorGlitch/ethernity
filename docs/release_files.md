@@ -37,6 +37,12 @@ platform's PyInstaller analysis and runtime; a windowless launcher opens the loc
 The corresponding archive SBOM describes their shared runtime dependencies. It does not inventory
 the Inno Setup installer engine. Its compiler is pinned and checksum-verified in the native build job.
 
+Linux releases also include a `.deb` and an `.rpm` for x64 and ARM64, each with a Sigstore bundle
+and checksum. They contain the same PyInstaller files as the archive, whose SBOM describes them.
+`packaging/linux/nfpm.yaml` defines both; [nFPM](https://nfpm.goreleaser.com/) builds them and is
+pinned and checksum-verified in the native build job. They require only glibc 2.35 and recommend
+`xdg-utils`. The packages carry no GPG signature and add no package repository.
+
 Verify each Sigstore bundle before using its archive.
 
 Packages include the template fonts and their license notices. PDFs embed subsets of those fonts;
@@ -189,6 +195,12 @@ the installed browser app and restore the frozen root/update fixture with its bu
 Windows also checks shortcuts, uninstall registration, unchanged PATH, preserved unrelated files,
 and rejection of install/uninstall while the app is running. macOS mounts both DMGs, copies and
 replaces the complete app, verifies its ad-hoc signature, and launches through Launch Services.
+
+The Linux native jobs install a small `0.0.1` package in Ubuntu 22.04 and Fedora containers without
+network access, upgrade it to the built `.deb` or `.rpm`, restore the frozen root/update fixture,
+and remove it. They check that the upgrade deletes obsolete files and that removal deletes the
+program and its command. Pre-release versions use a tilde, such as `1.2.0~rc1`, so that apt and rpm sort them
+before the final release.
 
 Homebrew installs locked wheels together and keeps the source-build toolchain only on targets
 that need source resources. macOS still builds `cbor2` from source for bottle relocation.

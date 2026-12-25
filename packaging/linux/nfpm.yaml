@@ -1,0 +1,50 @@
+# Builds the .deb and .rpm from the PyInstaller output. See tooling/release/linux_packages.py.
+name: ethernity
+arch: ${PACKAGE_ARCH}
+version: ${PACKAGE_VERSION}
+version_schema: none
+release: 1
+section: utils
+priority: optional
+maintainer: MinorGlitch <MinorGlitch@users.noreply.github.com>
+vendor: MinorGlitch
+homepage: https://github.com/MinorGlitch/ethernity
+license: GPL-3.0-or-later
+description: |-
+  Encrypted paper backups that you can restore offline
+  Ethernity encrypts files and prints them as QR codes and text on paper.
+  Restore them from scans, with this program or with the printed recovery kit.
+umask: 0o022
+disable_globbing: true
+
+# Everything else is bundled. Opening a folder or a browser uses xdg-open.
+recommends:
+  - xdg-utils
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+  rpm:
+    depends:
+      - glibc >= 2.35
+
+contents:
+  - src: ${PACKAGE_SOURCE}
+    dst: /usr/lib/ethernity
+    type: tree
+    expand: true
+  - src: /usr/lib/ethernity/ethernity
+    dst: /usr/bin/ethernity
+    type: symlink
+  - src: LICENSE
+    dst: /usr/share/doc/ethernity/copyright
+    packager: deb
+  - src: LICENSE
+    dst: /usr/share/licenses/ethernity/LICENSE
+    type: license
+    packager: rpm
+
+deb:
+  compression: xz
+rpm:
+  compression: zstd

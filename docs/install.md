@@ -137,10 +137,37 @@ and remove it through WinGet rather than mixing installation methods.
 
 ## Linux
 
-The installer supports x86_64 and ARM64 with glibc 2.35 or newer. Ubuntu 22.04 is the tested
-minimum. Alpine and other musl-based distributions cannot use these native archives. Other
-Linux distributions may need additional system libraries; the executable check stops an install
-that cannot run.
+The Linux downloads support x86_64 and ARM64 with glibc 2.35 or newer. Ubuntu 22.04 is the tested
+minimum. Alpine and other musl-based distributions cannot use them.
+
+### Deb and rpm packages
+
+Use these on Debian 12, Ubuntu 22.04, and newer versions of either, and on Fedora and openSUSE
+Tumbleweed. Download the file for your system and processor from the release:
+`ethernity-vX.Y.Z-linux-x64` or `ethernity-vX.Y.Z-linux-arm64`, ending in `.deb` for Debian and
+Ubuntu or `.rpm` for Fedora and openSUSE. The packages are not signed, so
+[verify the download](release_files.md#verification-example) first.
+
+Then run the command for your system in the download directory. The `./` is needed.
+
+| System | Install or update | Remove |
+| --- | --- | --- |
+| Debian, Ubuntu | `sudo apt install ./ethernity-v1.2.0-linux-x64.deb` | `sudo apt remove ethernity` |
+| Fedora | `sudo dnf install ./ethernity-v1.2.0-linux-x64.rpm` | `sudo dnf remove ethernity` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./ethernity-v1.2.0-linux-x64.rpm` | `sudo zypper remove ethernity` |
+
+The package installs the `ethernity` command for all users and includes Python and every library
+it needs. It does not add a repository, so your system will not update it by itself. To update,
+download the new release's package and run the same command. Settings and backups are kept when
+you update or remove it.
+
+If you used `install.sh` before, remove that copy with `sh install.sh --uninstall`. Your terminal
+may otherwise keep finding it first.
+
+### Install script
+
+The script works on any supported distribution and needs no root access. Some distributions may
+need additional system libraries; the executable check stops an install that cannot run.
 
 Download `install.sh` from the release you want and run:
 
@@ -152,7 +179,7 @@ ethernity
 
 The installer needs `curl`, `tar`, and the usual system tools, including `sha256sum`.
 It installs under `${XDG_DATA_HOME:-$HOME/.local/share}/ethernity/app` and adds a command link
-at `~/.local/bin/ethernity`. No root access is needed. If `~/.local/bin` is not on your PATH,
+at `~/.local/bin/ethernity`. If `~/.local/bin` is not on your PATH,
 add this line to your shell startup file, then open a new terminal:
 
 ```sh
