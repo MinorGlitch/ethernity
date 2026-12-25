@@ -72,6 +72,19 @@ def test_open_viewer_is_not_waited_for_or_allowed_to_write_to_the_terminal(
     assert capfd.readouterr() == ("", "")
 
 
+def test_a_web_page_goes_to_the_same_launcher(monkeypatch) -> None:
+    commands = []
+
+    def start(command, **_kwargs):
+        commands.append(command)
+        return _Launcher(0)
+
+    monkeypatch.setattr(output_paths.sys, "platform", "linux")
+    monkeypatch.setattr(output_paths.subprocess, "Popen", start)
+    output_paths.open_page("https://example.org/page")
+    assert commands == [["xdg-open", "https://example.org/page"]]
+
+
 def test_missing_viewer_is_named(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(output_paths.sys, "platform", "linux")
 

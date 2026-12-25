@@ -481,6 +481,9 @@ no_color = true
 no_animations = true
 show_internals = true
 
+[updates]
+check = true
+
 [debug]
 max_bytes = 4096
 """
@@ -505,6 +508,7 @@ max_bytes = 4096
         self.assertTrue(config.cli_defaults.ui.no_color)
         self.assertTrue(config.cli_defaults.ui.no_animations)
         self.assertTrue(config.cli_defaults.ui.show_internals)
+        self.assertTrue(config.cli_defaults.updates.check)
         self.assertEqual(config.cli_defaults.debug.max_bytes, 4096)
 
     def test_load_cli_defaults_parses_unset_sentinels(self) -> None:

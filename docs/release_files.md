@@ -125,6 +125,12 @@ replacement. Submit the manifest to `microsoft/winget-pkgs` after the correspond
 archive is public. Community acceptance is a separate step; do not advertise the WinGet command
 before acceptance. No additional Windows executable build or signing certificate is required.
 
+The text of the GitHub release starts with the `## Highlights` section of
+`docs/releases/X.Y.Z.md`, followed by GitHub's own list of changes. The app reads that section for
+its **What's new** panel. Write at most six lines like `- **Name**: What it does`, with up to 15
+characters for the name and 47 for the rest; the app leaves out longer ones. Without the section
+the app still shows the new version, and **What's new** opens the release page.
+
 Before announcing a stable release, check that GitHub, PyPI, and Homebrew all offer that version,
 then update its publication status in the release notes. Keep installation guidance in the README
 and wiki consistent with the available channels. WinGet may lag while its submission is reviewed;

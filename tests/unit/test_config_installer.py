@@ -427,6 +427,62 @@ qr_payload_codec = "raw"
             backup_path = path.with_name("config.toml.bak")
             self.assertTrue(backup_path.is_file())
 
+    def test_add_missing_update_check_keeps_the_rest(self) -> None:
+        cases = {
+            "missing": "[ui]\nquiet = true # mine\n",
+            "no key": "[updates]\n# mine\n\n[ui]\nquiet = true\n",
+            "dotted": "updates.other = 1\n",
+            "empty": "",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                migrated = installer._add_missing_update_check(text) or ""
+                data = tomllib.loads(migrated)
+                self.assertIs(data["updates"].pop("check"), False)
+                before = tomllib.loads(text)
+                self.assertEqual(data, {**before, "updates": before.get("updates", {})})
+                self.assertEqual("# mine" in migrated, "# mine" in text)
+                self.assertIsNone(installer._add_missing_update_check(migrated))
+
+    def test_add_missing_update_check_leaves_other_files_alone(self) -> None:
+        for text in (
+            "[updates]\ncheck = true\n",
+            "updates.check = true\n",
+            "updates = { other = 1 }\n",
+            "updates = 3\n",
+            "[ui\n",
+        ):
+            with self.subTest(text):
+                self.assertIsNone(installer._add_missing_update_check(text))
+
+    def test_the_new_table_is_the_one_in_the_shipped_config(self) -> None:
+        shipped = installer.DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
+        self.assertIn("\n".join(installer._UPDATES_TABLE) + "\n", shipped)
+        self.assertEqual(
+            installer._apply_config_migrations(shipped, installer._CONFIG_MIGRATIONS), (shipped, ())
+        )
+
+    def test_migrate_existing_user_config_changes_only_a_file_that_is_there(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmpdir}):
+                path = Path(tmpdir) / "ethernity" / "config.toml"
+                installer.migrate_existing_user_config()
+                self.assertFalse(path.parent.exists())
+
+                path.parent.mkdir()
+                path.write_bytes(b"\xff")
+                installer.migrate_existing_user_config()
+                self.assertEqual(path.read_bytes(), b"\xff")
+
+                original = '[page]\nsize = "LETTER"\n'
+                path.write_text(original, encoding="utf-8")
+                installer.migrate_existing_user_config()
+                migrated = tomllib.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(migrated["page"], {"size": "LETTER"})
+                self.assertEqual(migrated["updates"], {"check": False})
+                kept = path.with_name("config.toml.bak")
+                self.assertEqual(kept.read_text(encoding="utf-8"), original)
+
     def test_apply_config_migrations_runs_in_order(self) -> None:
         steps = (
             installer.ConfigMigrationStep(

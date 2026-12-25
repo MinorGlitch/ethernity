@@ -67,6 +67,10 @@ no_color = false
 no_animations = false
 show_internals = false
 
+[updates]
+# true: the app asks GitHub once a day whether a new version is out. "ethernity run" never does.
+check = false
+
 [debug]
 # Set to 0 to unset and fall back to the CLI default (1024).
 max_bytes = 1024

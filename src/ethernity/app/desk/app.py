@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
+from threading import Thread
 from time import monotonic
+from typing import Literal
 
 import rich
 from rich.traceback import Traceback
 from textual import on
 from textual.app import App, SystemCommand
 from textual.binding import Binding
+from textual.message import Message
 from textual.screen import Screen
 
 from ethernity.app.desk.backup import Backup
@@ -24,6 +29,7 @@ from ethernity.app.desk.look import DESK_THEME, OWN_COLOURS
 from ethernity.app.desk.open_desk import OpenDesk
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.app.desk.settings import Settings, SettingsSaves
+from ethernity.app.desk.updates import LookDialog, UpdateDialog, UpdateNews
 from ethernity.app.desktop_session import (
     DesktopShutdownRequested,
     publish_activity,
@@ -48,6 +54,8 @@ from ethernity.tasks.saved_defaults import (
 )
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.tasks.task_types import TaskKey, TaskState
+from ethernity.tasks.update_check import Release, UpdateCheck
+from ethernity.tasks.update_ways import Installed
 
 
 @dataclass(slots=True)
@@ -100,7 +108,16 @@ class DeskApp(App[None]):
     Offers ``tasks``, ``result``, ``busy``, ``progress`` and ``request_cancel()`` to the terminal,
     desktop and browser shells and to tests. A screen that writes files brackets its worker with
     ``begin_run()`` and ``end_run()``. ``clock`` is for the button there that starts the run.
+    Without ``updates`` the app neither looks for new versions nor asks whether it may.
     """
+
+    class UpdateStep(Message):
+        """What to show about new versions. ``wanted`` is whether the app could look for them."""
+
+        def __init__(self, step: Literal["question"] | Release | None, *, wanted: bool) -> None:
+            super().__init__()
+            self.step = step
+            self.wanted = wanted
 
     TITLE = "ethernity"
     CSS_PATH = [
@@ -124,6 +141,7 @@ class DeskApp(App[None]):
         *,
         settings_file: Path | None = None,
         clock: Callable[[], float] = monotonic,
+        updates: UpdateCheck | None = None,
     ) -> None:
         # A task runs part of its work in child processes. Without this none of them starts.
         prepare_disposable_worker_runtime()
@@ -137,6 +155,12 @@ class DeskApp(App[None]):
             settings, self._settings_problem = load_saved_settings_or_problem(settings_file)
             tasks = TaskModels.fresh(settings)
         self.tasks = tasks
+        # With a settings file that can't be read, nobody knows whether to look for new versions.
+        self._updates = updates if self._settings_problem is None else None
+        self._finding_step = False
+        self._asked_to_look = False
+        # What was found while the user was elsewhere. It waits for Home.
+        self._update_step: Literal["question"] | Release | None = None
         # What the four tasks on an opened backup share. It outlives their screen.
         self.opened_backup = OpenBackup()
         # A save of the settings goes on when their screen is left.
@@ -243,9 +267,87 @@ class DeskApp(App[None]):
     @on(TaskScreen.SettingsChanged)
     def take_settings(self, message: TaskScreen.SettingsChanged) -> None:
         self.apply_defaults(message.settings)
+        self._note_saved_answer()
         # The user may be back on Home before the settings are saved.
         if isinstance(self.screen, Home):
             self.screen.read_tasks()
+
+    # New versions. Nothing about them shows over a task, only on Home.
+
+    @property
+    def _looks_for_updates(self) -> bool:
+        return self.tasks.settings.setting_value("check_for_updates") is True
+
+    def _note_saved_answer(self) -> None:
+        """Once it is saved that the app may look, the question is answered."""
+
+        saved = not self.tasks.settings.save_pending
+        if self._updates is not None and self._looks_for_updates and saved:
+            self._updates.note_answered()
+
+    @on(Home.Shown)
+    def think_of_updates(self) -> None:
+        if self._update_step is not None:
+            self._show_update_step()
+        elif self._updates is not None and not self._finding_step:
+            self._finding_step = True
+            self._note_saved_answer()
+            # The app must be able to close while this waits for the network.
+            Thread(
+                target=self._find_update_step,
+                args=(self._updates, self._looks_for_updates),
+                name="new versions",
+                daemon=True,
+            ).start()
+
+    def _find_update_step(self, updates: UpdateCheck, wanted: bool) -> None:
+        step = updates.next_step(wanted=wanted)
+        with suppress(RuntimeError):
+            # The app may have closed its loop by now.
+            self.post_message(self.UpdateStep(step, wanted=wanted))
+
+    @on(UpdateStep)
+    def take_update_step(self, message: UpdateStep) -> None:
+        self._finding_step = False
+        if message.wanted == self._looks_for_updates:
+            self._update_step = message.step
+            self._show_update_step()
+        else:
+            # The user changed it meanwhile.
+            self.think_of_updates()
+
+    def _show_update_step(self) -> None:
+        step, updates = self._update_step, self._updates
+        if step is None or updates is None or self._leaving or not isinstance(self.screen, Home):
+            return
+        self._update_step = None
+        if step == "question":
+            if not (self._asked_to_look or self._looks_for_updates):
+                self._asked_to_look = True
+                self.push_screen(LookDialog(), self._take_look_answer)
+        elif self._looks_for_updates:
+            updates.note_shown()
+            way = Installed.here().way_to(step.version)
+            skip = partial(updates.skip, step)
+            self.push_screen(UpdateDialog(UpdateNews(step, updates.installed, way, skip)))
+
+    def _take_look_answer(self, look: bool | None) -> None:
+        if look is None or self._updates is None:
+            return
+        if not look:
+            self._updates.note_answered()
+            self.notify("Ethernity stays offline. Settings can change that.")
+            return
+        changed = self.tasks.settings.stepped("check_for_updates", 1)
+        if isinstance(changed, TaskIssue):
+            self.notify(changed.message, severity="warning", markup=False)
+            return
+        asked = changed.not_saved_yet()
+        self.settings_saves.last = asked
+        self.apply_defaults(asked.model_copy(deep=True))
+        self.run_worker(partial(self.settings_saves.write, self, asked), group="save", thread=True)
+        self.notify("Ethernity looks once a day. Settings can change that.")
+        self.think_of_updates()
 
     # Running a task
 

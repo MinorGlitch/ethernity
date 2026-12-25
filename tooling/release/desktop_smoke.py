@@ -51,6 +51,7 @@ async def check_desktop(
             os.environ,
             BROWSER=shlex.join([sys.executable, str(probe), "%s"]),
             ETHERNITY_BROWSER_PROBE=str(result),
+            ETHERNITY_NO_UPDATE_CHECK="1",
             XDG_CONFIG_HOME=str(directory / "config"),
         )
         environment.pop("TEXTUAL_DRIVER", None)
@@ -58,7 +59,12 @@ async def check_desktop(
         if len(command) == 1 and command[0].endswith(".app"):
             # Launch Services does not inherit the caller's environment without --env.
             command = ["/usr/bin/open", "-W", "-n", command[0]]
-            for name in ("BROWSER", "ETHERNITY_BROWSER_PROBE", "XDG_CONFIG_HOME"):
+            for name in (
+                "BROWSER",
+                "ETHERNITY_BROWSER_PROBE",
+                "ETHERNITY_NO_UPDATE_CHECK",
+                "XDG_CONFIG_HOME",
+            ):
                 command.extend(["--env", f"{name}={environment[name]}"])
         process = await asyncio.create_subprocess_exec(
             *command,

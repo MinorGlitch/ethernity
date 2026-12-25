@@ -133,6 +133,7 @@ def _snapshot_values_from_loaded(config: AppConfig) -> dict[str, object]:
             "no_animations": cli_defaults.ui.no_animations,
             "show_internals": cli_defaults.ui.show_internals,
         },
+        "updates": {"check": cli_defaults.updates.check},
         "debug": {"max_bytes": cli_defaults.debug.max_bytes},
     }
 

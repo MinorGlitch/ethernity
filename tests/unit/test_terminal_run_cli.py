@@ -15,6 +15,7 @@ from ethernity.main import main
 from ethernity.run.cli import cli
 from ethernity.run.command_registry import RUN_COMMANDS
 from ethernity.tasks.models import TaskExecutionResult
+from ethernity.tasks.update_check import NO_UPDATE_CHECK_ENV
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +48,30 @@ def test_the_terminal_app_is_the_desk(monkeypatch) -> None:
     assert main([]) == 0
     (app,) = started
     assert isinstance(app, DeskApp)
+
+
+@pytest.mark.parametrize("switched_off", [False, True])
+def test_the_app_looks_for_updates_unless_that_is_switched_off(
+    monkeypatch, tmp_path, switched_off
+) -> None:
+    started = []
+    monkeypatch.setattr(
+        root_entrypoint, "DeskApp", lambda *, updates: started.append(updates is not None)
+    )
+    monkeypatch.setattr(root_entrypoint.bootstrap, "run_app", lambda _app: None)
+    if switched_off:
+        monkeypatch.setenv(NO_UPDATE_CHECK_ENV, "1")
+    else:
+        monkeypatch.delenv(NO_UPDATE_CHECK_ENV)
+    config = tmp_path / "xdg" / "ethernity" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('[page]\nsize = "A5"\n', encoding="utf-8")
+
+    assert main([]) == 0
+
+    assert started == [not switched_off]
+    # The option is in the file from the first start of the new version on.
+    assert "[updates]" in config.read_text(encoding="utf-8")
 
 
 def test_nothing_the_command_starts_loads_the_old_app() -> None:

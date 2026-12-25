@@ -1,0 +1,66 @@
+/* The panels about new versions. They have more air than other dialogs, and fewer words. */
+
+LookDialog,
+UpdateDialog,
+NewsDialog {
+    .box {
+        width: 74;
+        padding: 2 5;
+    }
+    .reason {
+        color: $muted;
+    }
+    .note {
+        margin-top: 1;
+    }
+    .top {
+        height: 1;
+
+        .ask {
+            width: 1fr;
+        }
+    }
+    .big {
+        height: 5;
+        margin-top: 2;
+    }
+    .command {
+        width: 100%;
+        margin-top: 2;
+        padding: 1 2;
+        color: $success;
+        background: $background;
+    }
+    .answers {
+        height: 3;
+        margin-top: 1;
+
+        &.-apart {
+            margin-top: 2;
+        }
+    }
+    Footer {
+        margin-top: 1;
+    }
+}
+
+LookDialog .answers {
+    margin-top: 2;
+}
+
+NewsDialog {
+    .news {
+        height: 6;
+        margin-top: 2;
+    }
+    .point {
+        height: 1;
+    }
+    .name {
+        width: 16;
+        text-style: bold;
+    }
+    Footer {
+        margin-top: 2;
+    }
+}

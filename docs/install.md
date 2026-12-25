@@ -7,7 +7,8 @@ Packaged downloads include Python, PDF fonts, browser assets, and the recovery k
 
 Run `ethernity --web` to open the same app in your default browser. The app runs on your computer,
 uses your usual settings, and reads and writes your local files. Fonts and scripts are local too;
-an internet connection is not needed. No additional installation is required.
+an internet connection is not needed. No additional installation is required. The app can
+[look for new versions](#new-versions) if you turn that on.
 
 When launched with `ethernity --web`, keep the terminal open; Ctrl+C stops the server and its
 sessions. It cancels a running operation, or waits if files are already being saved. On Windows
@@ -257,6 +258,29 @@ pipx install ethernity-backup
 
 Use `pipx upgrade ethernity-backup` to update and `pipx uninstall ethernity-backup` to remove it.
 The package name is `ethernity-backup`; the installed command is `ethernity`.
+
+## New versions
+
+The first time you open the app, it asks if it may look for new versions once a day. Until you
+say yes, it does not go online. When a new version is out, a panel shows what is new and the
+command that updates your copy, or a button that opens the download page. The app never downloads
+or installs anything itself. **Skip this version** hides the panel until the version after it.
+
+Looking for a new version asks GitHub for the latest release and sends nothing about your backups
+or files. As with any web page, GitHub sees your IP address. Without a connection, the app works
+as usual.
+
+You can change your answer under **Settings**, in the row **New versions**, or in the settings
+file:
+
+```toml
+[updates]
+check = true
+```
+
+Settings files from older versions get this option, turned off, the next time the app opens. With
+the environment variable `ETHERNITY_NO_UPDATE_CHECK=1` the app neither asks nor looks, whatever the
+settings say. `ethernity run` commands never look for new versions.
 
 ## After installing or upgrading
 

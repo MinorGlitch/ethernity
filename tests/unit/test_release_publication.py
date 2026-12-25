@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from tooling.release import cli, github, inventory, precheck, smoke
-from tooling.release.publish import publish
+from tooling.release.publish import highlights, publish
 
 TAG = "v1.2.0"
 SHA = "a" * 40
@@ -70,6 +70,27 @@ def test_new_release_is_completed_before_publication(files):
     assert [cmd[0] for cmd in remote.commands] == ["create", "upload", "edit"]
     assert remote.assets == {path.name: path.read_bytes() for path in files}
     assert not remote.draft
+
+
+def test_the_highlights_come_before_the_notes_of_github(files):
+    remote = FakeGitHub(exists=False)
+    publish(remote, TAG, files, sha=SHA)
+    create = remote.commands[0]
+    assert "--generate-notes" in create
+    assert create[create.index("--notes") + 1].startswith("## Highlights\n\n- **")
+
+
+def test_a_release_without_highlights_has_only_the_notes_of_github(files):
+    remote = FakeGitHub(exists=False)
+    publish(remote, "v0.0.1", files, sha=SHA)
+    assert "--notes" not in remote.commands[0]
+
+
+def test_highlights_end_at_the_next_heading(tmp_path):
+    (tmp_path / "1.0.0.md").write_text("# 1\n\n## Highlights\n\n- **A**: b\n\n## More\n\nc\n")
+    (tmp_path / "1.0.1.md").write_text("# 1\n\n## More\n\nc\n")
+    assert highlights("v1.0.0", tmp_path) == "## Highlights\n\n- **A**: b"
+    assert highlights("v1.0.1", tmp_path) == highlights("v1.0.2", tmp_path) == ""
 
 
 def test_partial_draft_uploads_only_missing_files(files):

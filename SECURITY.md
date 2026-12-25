@@ -18,6 +18,8 @@ security certification. Support for older backup formats is documented in the
 
 Ethernity encrypts file contents with age before writing them to backup pages. Reading those pages
 alone does not reveal the files without the passphrase. Backup and recovery work offline.
+The only thing the app itself asks the internet for is the latest release of Ethernity, from GitHub,
+and only if you turn that on. See [new versions](docs/install.md#new-versions).
 
 Recovery sheets use Shamir secret sharing to divide a passphrase or signing seed. Fewer than the
 required number of shares do not reveal the shared secret. If the threshold is one, each sheet

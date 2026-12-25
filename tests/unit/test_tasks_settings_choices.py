@@ -76,7 +76,10 @@ def test_the_rows_say_the_values_in_words() -> None:
     assert values["extension_chunk_min"] == "4 KB"
     # Stored the other way round.
     assert values["ui_no_animations"] == values["ui_no_color"] == "on"
+    assert values["check_for_updates"] == "don't look"
     assert not any(row.changed for row in _rows(_built_in()).values())
+    looking = _rows(_changed(_built_in().stepped("check_for_updates", 1)))
+    assert looking["check_for_updates"].value == "look once a day"
 
 
 def test_a_step_leaves_the_settings_it_started_from_as_they_were() -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import tempfile
 import time
 from collections.abc import Callable
@@ -10,6 +11,16 @@ from pathlib import Path
 from typing import Any
 
 from tooling.release.github import GitHub
+
+RELEASE_NOTES = Path(__file__).resolve().parents[2] / "docs/releases"
+_HIGHLIGHTS = re.compile(r"^## Highlights\n.*?(?=^##? |\Z)", re.MULTILINE | re.DOTALL)
+
+
+def highlights(tag: str, folder: Path = RELEASE_NOTES) -> str:
+    """The main points of a version, which the app shows. Empty when its notes have none."""
+    notes = folder / f"{tag.removeprefix('v')}.md"
+    found = _HIGHLIGHTS.search(notes.read_text(encoding="utf-8")) if notes.is_file() else None
+    return found[0].strip() if found else ""
 
 
 def digest(path: Path) -> str:
@@ -70,7 +81,11 @@ def publish(
         recheck()
     release = github.release(tag)
     if release is None:
-        github.command("create", tag, "--draft", "--verify-tag", "--title", tag, "--generate-notes")
+        create = ["create", tag, "--draft", "--verify-tag", "--title", tag, "--generate-notes"]
+        if points := highlights(tag):
+            # GitHub puts these before the notes that it writes itself.
+            create += ["--notes", points]
+        github.command(*create)
         release = created_draft(github, tag)
     if not release["draft"] and (draft or release["prerelease"] != prerelease):
         raise ValueError("refusing to change published release metadata")

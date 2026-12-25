@@ -48,6 +48,7 @@ from ethernity.app.desk.settings import (
     Settings,
     SettingsList,
 )
+from ethernity.app.desk.updates import LookDialog, NewsDialog, PanelButton, UpdateDialog
 from ethernity.app.desk.versions_panel import VersionList
 from ethernity.app.desk.ways import WayList
 from ethernity.tasks.task_story import task_story
@@ -141,6 +142,10 @@ _PLACES: Sequence[tuple[str, Sequence[Sequence[BindingType]]]] = (
             Confirm.BINDINGS,
             QuitDialog.BINDINGS,
         ),
+    ),
+    (
+        "A new version",
+        (PanelButton.BINDINGS, LookDialog.BINDINGS, UpdateDialog.BINDINGS, NewsDialog.BINDINGS),
     ),
     ("Help and diagnostics", (ReadingPage.BINDINGS, Diagnostics.BINDINGS)),
     ("Settings", (SettingsList.BINDINGS, Settings.BINDINGS)),

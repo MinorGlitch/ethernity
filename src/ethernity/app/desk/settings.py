@@ -89,6 +89,34 @@ class SettingsSaves:
         self.last: SettingsTaskState | None = None
         self.screen: Settings | None = None
 
+    def write(self, app: App[object], asked: SettingsTaskState) -> None:
+        """Save ``asked`` if it is still what was asked for last. Call it from a thread."""
+
+        with self.one_at_a_time:
+            if asked is not self.last:
+                return
+            saved = save_settings(asked)
+        # Not as a message: a screen takes none once it is left.
+        app.call_from_thread(self._take_saved, app, asked, saved)
+
+    def _take_saved(self, app: App[object], asked: SettingsTaskState, saved: SavedSettings) -> None:
+        """Tell how saving ``asked`` went, also when the screen was left meanwhile.
+
+        A later change is unsaved until its own save ends, whatever became of this one.
+        """
+
+        for note in saved.notes:
+            _tell(app, note)
+        if asked is not self.last:
+            return
+        if saved.problem is None:
+            app.post_message(TaskScreen.SettingsChanged(saved.settings.model_copy(deep=True)))
+        # The user may have left, and may be back in Settings by now.
+        if self.screen is not None and self.screen.is_running:
+            self.screen.show_saved(saved)
+        elif saved.problem is not None:
+            _tell(app, saved.problem.message)
+
 
 def _tell(app: App[object], words: str) -> None:
     app.notify(shown_text(words), severity="warning", markup=False)
@@ -298,32 +326,7 @@ class Settings(TaskScreen):
     def write_file(self, asked: SettingsTaskState) -> None:
         """Save what was asked for last. It goes on when the screen is left."""
 
-        app = self.app
-        with self.saves.one_at_a_time:
-            if asked is not self.saves.last:
-                return
-            saved = save_settings(asked)
-        # Not as a message: this screen takes none once it is left.
-        app.call_from_thread(self._take_saved, app, asked, saved)
-
-    def _take_saved(self, app: App[object], asked: SettingsTaskState, saved: SavedSettings) -> None:
-        """Tell how saving ``asked`` went, also when this screen was left meanwhile.
-
-        A later change is unsaved until its own save ends, whatever became of this one.
-        """
-
-        for note in saved.notes:
-            _tell(app, note)
-        if asked is not self.saves.last:
-            return
-        if saved.problem is None:
-            app.post_message(TaskScreen.SettingsChanged(saved.settings.model_copy(deep=True)))
-        # The user may have left, and may be back in Settings by now.
-        screen = self.saves.screen
-        if screen is not None and screen.is_running:
-            screen.show_saved(saved)
-        elif saved.problem is not None:
-            _tell(app, saved.problem.message)
+        self.saves.write(self.app, asked)
 
     def show_saved(self, saved: SavedSettings) -> None:
         self.settings = saved.settings

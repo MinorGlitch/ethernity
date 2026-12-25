@@ -82,6 +82,7 @@ _VALUE_RULES = {
         f"ui.{name}": _ValueRule("bool")
         for name in ("quiet", "no_color", "no_animations", "show_internals")
     },
+    "updates.check": _ValueRule("bool"),
     "debug.max_bytes": _ValueRule("int", optional=True),
 }
 

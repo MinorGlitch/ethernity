@@ -238,6 +238,13 @@ SETTING_DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         False,
     ),
     SettingDescriptor(
+        "check_for_updates",
+        ("updates", "check"),
+        "Look for new versions",
+        "bool",
+        False,
+    ),
+    SettingDescriptor(
         "debug_max_bytes",
         ("debug", "max_bytes"),
         "Payload preview limit",
@@ -274,6 +281,7 @@ _ROW_GROUPS: dict[str, dict[str, str]] = {
     "This app": {
         "recover_output": "Restore to",
         "ui_no_animations": "Animations",
+        "check_for_updates": "New versions",
     },
     "Rarely changed": {
         "backup_base_dir": "Keep paths from",
@@ -307,6 +315,7 @@ _ROW_HINTS = {
     "extension_chunk_target": "For the first update of a backup",
     "extension_chunk_max": "For the first update of a backup",
     "ui_show_internals": "On: ctrl+p shows what a new backup holds",
+    "check_for_updates": "Asks GitHub for the version number",
     "debug_max_bytes": "How much a command shows of what it packs",
 }
 _NO_FOLDER = {
@@ -337,7 +346,9 @@ _SWITCHES = {
     "ui_no_color": True,
     "ui_quiet": False,
     "ui_show_internals": False,
+    "check_for_updates": False,
 }
+_SWITCH_WORDS = {"check_for_updates": ("don't look", "look once a day")}
 _DEFAULTS = {descriptor.key: descriptor.default for descriptor in SETTING_DESCRIPTORS}
 _SHEETS = ("backup_shard_threshold", "backup_shard_count")
 _KEY_SHEETS = ("backup_signing_key_shard_threshold", "backup_signing_key_shard_count")
@@ -646,7 +657,7 @@ class SettingsTaskState(BaseModel):
             folder = self.path_value(key)
             return _NO_FOLDER[key] if folder is None else shown_text(display_path(folder))
         if key in _SWITCHES:
-            return "on" if self._is_on(key) else "off"
+            return _SWITCH_WORDS.get(key, ("off", "on"))[self._is_on(key)]
         if key == "render_style":
             return self.design.title()
         if key == "page_size":

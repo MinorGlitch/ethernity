@@ -36,7 +36,7 @@
 
 Use it for the small files you can't afford to lose: seed phrases, password databases, recovery codes,
 SSH keys, certificates. It runs on macOS, Windows and Linux, in the terminal or in your browser. It
-works offline and needs no account.
+works offline and needs no account. It can look for new versions once a day, if you turn that on.
 
 ## What you print
 

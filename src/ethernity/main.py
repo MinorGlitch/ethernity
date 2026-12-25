@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import multiprocessing
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -26,7 +27,9 @@ from ethernity import desktop
 from ethernity.app import bootstrap
 from ethernity.app.browser import run_browser
 from ethernity.app.desk.app import DeskApp
+from ethernity.config import migrate_existing_user_config
 from ethernity.run.cli import cli as run_cli
+from ethernity.tasks.update_check import NO_UPDATE_CHECK_ENV, UpdateCheck
 from ethernity.version import get_ethernity_version
 
 ROOT_HELP = """Usage: ethernity [run] [OPTIONS] COMMAND [ARGS]...
@@ -59,7 +62,9 @@ Examples:
 
 def run_app() -> None:
     """Open the app in this terminal."""
-    bootstrap.run_app(DeskApp())
+    migrate_existing_user_config()
+    looks = not os.environ.get(NO_UPDATE_CHECK_ENV)
+    bootstrap.run_app(DeskApp(updates=UpdateCheck() if looks else None))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

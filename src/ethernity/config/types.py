@@ -66,6 +66,13 @@ class UiDefaults:
 
 
 @dataclass(frozen=True)
+class UpdateDefaults:
+    """Whether the app looks for new versions."""
+
+    check: bool = False
+
+
+@dataclass(frozen=True)
 class DebugDefaults:
     """Default debug output settings."""
 
@@ -80,6 +87,7 @@ class CliDefaults:
     recover: RecoverDefaults = field(default_factory=RecoverDefaults)
     add_files: AddFilesDefaults = field(default_factory=AddFilesDefaults)
     ui: UiDefaults = field(default_factory=UiDefaults)
+    updates: UpdateDefaults = field(default_factory=UpdateDefaults)
     debug: DebugDefaults = field(default_factory=DebugDefaults)
 
 

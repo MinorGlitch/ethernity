@@ -1,11 +1,15 @@
 """Shared, opt-in fixtures for native filesystem tests."""
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from tests.support.environment import home_environment
+
+# For the real app in other processes. The question about new versions would cover its Home.
+os.environ["ETHERNITY_NO_UPDATE_CHECK"] = "1"
 
 pytest_plugins = ("tests.support.rendering",)
 

@@ -46,6 +46,7 @@ def prepare(directory: Path) -> dict[str, str]:
     env.pop("TEXTUAL_THEME", None)
     env.pop("TEXTUAL_DRIVER", None)
     env["COLORTERM"] = "truecolor"
+    env["ETHERNITY_NO_UPDATE_CHECK"] = "1"
     env["XDG_CONFIG_HOME"] = str(config.parent.parent)
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     return env

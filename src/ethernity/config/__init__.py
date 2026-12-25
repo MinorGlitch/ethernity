@@ -41,6 +41,7 @@ from ethernity.config.install import (
     init_user_config,
     list_render_styles,
     mark_first_run_onboarding_complete,
+    migrate_existing_user_config,
     resolve_config_path,
     resolve_config_snapshot_path,
     resolve_render_style_path,
@@ -70,6 +71,7 @@ from ethernity.config.types import (
     RecoverDefaults,
     SigningKeyMode,
     UiDefaults,
+    UpdateDefaults,
 )
 
 __all__ = [
@@ -87,6 +89,7 @@ __all__ = [
     "RecoverDefaults",
     "SigningKeyMode",
     "UiDefaults",
+    "UpdateDefaults",
     "DEFAULT_PAPER_SIZE",
     "DEFAULT_RENDER_STYLE",
     "resolve_config_snapshot_path",
@@ -110,6 +113,7 @@ __all__ = [
     "init_user_config",
     "list_render_styles",
     "mark_first_run_onboarding_complete",
+    "migrate_existing_user_config",
     "user_config_needs_init",
     "apply_config_patch",
     "apply_render_style",

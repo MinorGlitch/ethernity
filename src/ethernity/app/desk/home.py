@@ -136,6 +136,9 @@ class Home(DeskScreen[None]):
             super().__init__()
             self.what = what
 
+    class Shown(Message):
+        """Home came to the top, at the start or when something above it closed."""
+
     chosen: reactive[TaskKey] = reactive[TaskKey]("backup")
     held: reactive[tuple[HeldWork, ...]] = reactive(())
     settings: reactive[SettingsTaskState | None] = reactive(None, always_update=True)
@@ -166,6 +169,7 @@ class Home(DeskScreen[None]):
     # Textual also calls the method of this name in DeskScreen.
     def on_screen_resume(self) -> None:
         self.read_tasks()
+        self.post_message(self.Shown())
 
     def read_tasks(self) -> None:
         """Show the tasks and the settings as they are now."""
