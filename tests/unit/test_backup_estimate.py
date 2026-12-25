@@ -1,18 +1,21 @@
 from __future__ import annotations
 
-import asyncio
-import threading
+from dataclasses import replace
 from pathlib import Path
 from random import Random
 
 import pytest
 from pypdf import PdfReader
 
-from ethernity.app.backup_estimate_controller import BackupEstimateController
-from ethernity.core.execution_control import OperationCancelled, cancellation_point
+from ethernity.config import load_app_config
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
+from ethernity.render.backend_dispatch import plan_document_summary
+from ethernity.render.designs import list_design_definitions, supported_paper_size_names
+from ethernity.render.service import RenderService
+from ethernity.render.types import RenderedDocumentSummary, RenderInputs
 from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.backup_estimate import BackupEstimate, estimate_backup
-from ethernity.workflows.shared.requests import BackupRequest
+from ethernity.tasks.backup_estimate import BackupEstimate, BackupTooLarge, estimate_backup
 
 
 def test_backup_estimate_counts_nested_files_and_uses_compression_without_encryption(
@@ -41,6 +44,83 @@ def test_backup_estimate_counts_nested_files_and_uses_compression_without_encryp
     assert estimate.backup_pages == 1
     assert estimate.qr_count == 2
     assert sorted(path.name for path in nested.iterdir()) == ["a.txt", "b.txt"]
+
+
+def _design_and_paper() -> list[tuple[str, str]]:
+    return [
+        (name, paper)
+        for name, definition in list_design_definitions().items()
+        for paper in supported_paper_size_names(name, doc_types=definition.documents)
+    ]
+
+
+@pytest.mark.parametrize(("design", "paper"), _design_and_paper())
+def test_estimate_has_the_pages_that_the_real_codes_need(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, design: str, paper: str
+) -> None:
+    path = tmp_path / "data.bin"
+    path.write_bytes(Random(5).randbytes(9000))
+    planned: list[RenderInputs] = []
+
+    def plan(inputs: RenderInputs) -> RenderedDocumentSummary:
+        planned.append(inputs)
+        return plan_document_summary(inputs)
+
+    monkeypatch.setattr("ethernity.tasks.backup_estimate.plan_document_summary", plan)
+    request = BackupTaskState(
+        input_paths=[path], design=design, paper_size=paper, qr_chunk_size=200
+    ).estimate_request()
+    assert request is not None
+
+    estimate = estimate_backup(request)
+
+    (inputs,) = planned
+    codes = RenderService(load_app_config(DEFAULT_CONFIG_PATH)).build_qr_payloads(inputs.frames)
+    real = plan_document_summary(replace(inputs, qr_payloads=codes))
+    assert estimate.backup_pages == real.page_count > 1
+    assert estimate.qr_count == len(codes)
+
+
+def test_estimate_makes_no_real_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("Counting pages must not build every code")
+
+    path = tmp_path / "note.txt"
+    path.write_text("note")
+    monkeypatch.setattr(RenderService, "build_qr_payloads", forbidden)
+    request = BackupTaskState(input_paths=[path]).estimate_request()
+    assert request is not None
+
+    assert estimate_backup(request).backup_pages == 1
+
+
+def test_too_much_for_paper_says_how_much_in_the_same_words_as_before(tmp_path: Path) -> None:
+    path = tmp_path / "photo.raw"
+    path.write_bytes(Random(3).randbytes(1_200_000))
+    request = BackupTaskState(input_paths=[path]).estimate_request()
+    assert request is not None
+
+    with pytest.raises(BackupTooLarge) as caught:
+        estimate_backup(request)
+
+    assert caught.value.limit == MAX_CIPHERTEXT_BYTES
+    assert 1_200_000 < caught.value.size < 1_202_000
+    assert str(caught.value) == (
+        "Estimated backup exceeds the encrypted size limit (1048576 bytes)."
+    )
+
+
+def test_estimate_tells_the_size_after_encryption(tmp_path: Path) -> None:
+    path = tmp_path / "note.txt"
+    path.write_text("note")
+    request = BackupTaskState(input_paths=[path]).estimate_request()
+    assert request is not None
+
+    estimate = estimate_backup(request)
+
+    assert estimate.encrypted_bytes is not None
+    assert estimate.encrypted_bytes > estimate.document_bytes
+    assert BackupEstimate(1, 32, 240, 1, 2).encrypted_bytes is None
 
 
 def test_print_choices_change_estimated_pagination_and_execution_request(tmp_path: Path) -> None:
@@ -106,209 +186,3 @@ def test_estimate_matches_generated_main_pages_and_result_reports_final_counts(
     assert page_counts[main_path] == estimate.backup_pages == details["backup_pages"]
     assert details["printed_pages"] == sum(page_counts.values())
     assert details["documents"] == len(result.output_paths)
-
-
-class _EstimateHost:
-    active_task = "backup"
-    is_running = True
-
-    def __init__(self) -> None:
-        self.backup_state = BackupTaskState(input_paths=[Path("first.txt")])
-        self.tasks: list[asyncio.Task[None]] = []
-        self.refreshes = 0
-        self.controller = BackupEstimateController(self)
-
-    def run_worker(self, work, **kwargs: object) -> None:
-        self.tasks.append(asyncio.create_task(work))
-
-    def refresh_task_view(self) -> None:
-        self.refreshes += 1
-        self.controller.refresh()
-
-
-def test_estimate_controller_coalesces_edits_and_keeps_stale_results_out_of_ui(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    started = threading.Event()
-    release = threading.Event()
-    calls: list[BackupRequest] = []
-
-    def fake_estimate(request: BackupRequest) -> BackupEstimate:
-        calls.append(request)
-        if len(calls) == 1:
-            started.set()
-            assert release.wait(3)
-        return BackupEstimate(1, 10 * len(calls), 200, 1, 2)
-
-    monkeypatch.setattr("ethernity.app.backup_estimate_controller.estimate_backup", fake_estimate)
-
-    async def run() -> None:
-        host = _EstimateHost()
-        host.controller.refresh()
-        try:
-            assert await asyncio.to_thread(started.wait, 3)
-            host.backup_state.input_paths = [Path("second.txt")]
-            host.controller.refresh()
-            host.backup_state.input_paths = [Path("third.txt")]
-            host.controller.refresh()
-        finally:
-            release.set()
-        await asyncio.wait_for(asyncio.gather(*host.tasks), 3)
-
-        assert [request.input_paths for request in calls] == [
-            (Path("first.txt"),),
-            (Path("third.txt"),),
-        ]
-        assert host.refreshes == 1
-        assert host.backup_state.current_estimate() == BackupEstimate(1, 20, 200, 1, 2)
-        host.controller.refresh()
-        assert len(host.tasks) == 1
-
-    asyncio.run(run())
-
-
-def test_estimate_controller_reports_read_errors_without_repeating_failed_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = 0
-
-    def fake_estimate(request: BackupRequest) -> BackupEstimate:
-        nonlocal calls
-        calls += 1
-        raise OSError("The selected file is unreadable")
-
-    monkeypatch.setattr("ethernity.app.backup_estimate_controller.estimate_backup", fake_estimate)
-
-    async def run() -> None:
-        host = _EstimateHost()
-        host.controller.refresh()
-        await asyncio.wait_for(asyncio.gather(*host.tasks), 3)
-        assert host.backup_state.estimate_error() == "The selected file is unreadable"
-        assert host.backup_state.current_estimate() is None
-        host.controller.refresh()
-        assert calls == 1
-        assert host.refreshes == 1
-
-    asyncio.run(run())
-
-
-def test_estimate_controller_does_not_refresh_during_app_shutdown(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    started = threading.Event()
-    release = threading.Event()
-
-    def fake_estimate(request: BackupRequest) -> BackupEstimate:
-        started.set()
-        assert release.wait(3)
-        return BackupEstimate(1, 10, 200, 1, 2)
-
-    monkeypatch.setattr("ethernity.app.backup_estimate_controller.estimate_backup", fake_estimate)
-
-    async def run() -> None:
-        host = _EstimateHost()
-        host.controller.refresh()
-        try:
-            assert await asyncio.to_thread(started.wait, 3)
-            host.is_running = False
-        finally:
-            release.set()
-        await asyncio.wait_for(asyncio.gather(*host.tasks), 3)
-
-        assert host.refreshes == 0
-        assert host.backup_state.current_estimate() is None
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("operation", ["edit", "invalidate", "close"])
-def test_estimate_controller_cancels_obsolete_work_before_starting_another(
-    monkeypatch: pytest.MonkeyPatch,
-    operation: str,
-) -> None:
-    started = threading.Event()
-    cancelled = threading.Event()
-    escape = threading.Event()
-    calls = []
-
-    def estimate(request: BackupRequest) -> BackupEstimate:
-        calls.append(request)
-        if len(calls) == 1:
-            started.set()
-            try:
-                while not escape.wait(0.01):
-                    cancellation_point()
-            except OperationCancelled:
-                cancelled.set()
-                raise
-        else:
-            assert cancelled.is_set()
-        return BackupEstimate(1, 10, 200, 1, 2)
-
-    monkeypatch.setattr("ethernity.app.backup_estimate_controller.estimate_backup", estimate)
-
-    async def run() -> None:
-        host = _EstimateHost()
-        host.controller.refresh()
-        try:
-            assert await asyncio.to_thread(started.wait, 3)
-            if operation == "edit":
-                host.backup_state.paper_size = "LETTER"
-                host.controller.refresh()
-            elif operation == "invalidate":
-                host.controller.invalidate()
-                host.controller.refresh()
-            else:
-                host.controller.close()
-            assert await asyncio.to_thread(cancelled.wait, 3)
-            await asyncio.wait_for(asyncio.gather(*host.tasks), 3)
-            assert len(calls) == (1 if operation == "close" else 2)
-            assert host.refreshes == (0 if operation == "close" else 1)
-        finally:
-            escape.set()
-            host.controller.close()
-
-    asyncio.run(run())
-
-
-def test_cancelled_ui_worker_waits_for_estimate_cleanup_before_releasing_ownership(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    started = threading.Event()
-    cleaning = threading.Event()
-    release_cleanup = threading.Event()
-
-    def estimate(request: BackupRequest) -> BackupEstimate:
-        started.set()
-        try:
-            while not release_cleanup.wait(0.01):
-                cancellation_point()
-            raise AssertionError("The estimate should have been cancelled")
-        finally:
-            cleaning.set()
-            assert release_cleanup.wait(3)
-
-    monkeypatch.setattr("ethernity.app.backup_estimate_controller.estimate_backup", estimate)
-
-    async def run() -> None:
-        host = _EstimateHost()
-        host.controller.refresh()
-        worker = host.tasks[0]
-        try:
-            assert await asyncio.to_thread(started.wait, 3)
-            worker.cancel()
-            assert await asyncio.to_thread(cleaning.wait, 3)
-            worker.cancel()
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
-            host.controller.refresh()
-            assert len(host.tasks) == 1
-            assert not worker.done()
-        finally:
-            release_cleanup.set()
-        with pytest.raises(asyncio.CancelledError):
-            await worker
-        assert host.refreshes == 0
-        assert host.backup_state.current_estimate() is None
-
-    asyncio.run(run())

@@ -64,7 +64,7 @@ class TestReleaseResources(unittest.TestCase):
             (package_root / "resources" / "config" / "defaults.toml").write_text(
                 "name='x'\n", encoding="utf-8"
             )
-            (package_root / "STYLING.md").write_text("internal guide", encoding="utf-8")
+            (package_root / "NOTES.md").write_text("internal guide", encoding="utf-8")
 
             self.assertEqual(
                 _MODULE.expected_source_entries(package_root),

@@ -1,0 +1,248 @@
+"""Small real backups, made with the core: signed or not, sealed or not, with updates and sheets.
+
+Reading one takes as long as a real one, because the key is as slow to compute. So the backups are
+made once and shared, and nothing changes them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
+from functools import cache
+from pathlib import Path
+
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.crypto import encrypt_bytes_with_passphrase
+from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
+from ethernity.crypto.sharding import (
+    ShardPayload,
+    decode_shard_payload,
+    encode_shard_payload,
+    split_passphrase,
+    split_signing_seed,
+)
+from ethernity.crypto.signing import (
+    AuthPayload,
+    derive_public_key,
+    encode_auth_payload,
+    sign_auth,
+)
+from ethernity.encoding.chunking import chunk_payload
+from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.qr_payloads import encode_qr_payload
+from ethernity.encoding.zbase32 import encode_zbase32
+from ethernity.extensions.build import build_extension
+from ethernity.extensions.chain import AuthenticatedExtensionChainLink, replay_authenticated_chain
+from ethernity.formats.document_codec import (
+    build_manifest_and_payload,
+    encode_backup_document,
+    encode_extension_document,
+)
+from ethernity.formats.extension_document import ExtensionChunkingProfile
+from ethernity.formats.extension_mode import UpdateMode
+from ethernity.formats.manifest import BackupFile
+from ethernity.qr.codec import qr_bytes
+from ethernity.workflows.shared.input_scope import SelectedInputScope
+from ethernity.workflows.shared.operation_types import InputFile
+
+PASSPHRASE = "zulu marmalade 4471"
+SETTINGS = DEFAULT_CONFIG_PATH
+FILES = {"legal/will.txt": b"To my sister", "legal/deed.txt": b"A house", "notes.txt": b"Notes"}
+UPDATES = ({"photos/a.jpg": b"one"}, {"photos/b.jpg": b"two two"}, {"keys.txt": b"three"})
+_CHUNKING = ExtensionChunkingProfile(1, 16384, 4096, 65536)
+_ONE_CODE = 200
+
+
+@dataclass(frozen=True)
+class SmallDocument:
+    """The original or one update, as it is printed: its codes and its signature."""
+
+    pages: tuple[Frame, ...]
+    signature: Frame
+    ciphertext: bytes
+    doc_hash: bytes
+    signer: bytes
+
+    @property
+    def fingerprint(self) -> str:
+        return self.doc_hash.hex()
+
+    @property
+    def signed(self) -> tuple[Frame, ...]:
+        return (*self.pages, self.signature)
+
+    @property
+    def text(self) -> str:
+        """The recovery text of the guide."""
+
+        whole = Frame(VERSION, FrameType.MAIN_DOCUMENT, self.doc_hash[:8], 0, 1, self.ciphertext)
+        parts = (("MAIN FRAME", whole), ("AUTH FRAME", self.signature))
+        return "\n".join(
+            f"=== {title} ===\n{encode_zbase32(encode_frame(frame))}" for title, frame in parts
+        )
+
+
+@dataclass(frozen=True)
+class SmallBackup:
+    original: SmallDocument
+    updates: tuple[SmallDocument, ...]
+    seed: bytes
+
+    @property
+    def documents(self) -> tuple[SmallDocument, ...]:
+        return (self.original, *self.updates)
+
+    @property
+    def signed(self) -> tuple[Frame, ...]:
+        return tuple(frame for document in self.documents for frame in document.signed)
+
+    def sheets(self, *, needed: int = 2, total: int = 3, of: int = 0) -> tuple[Frame, ...]:
+        """Recovery sheets for the passphrase. Each call makes another set."""
+
+        document = self.documents[of]
+        return _sheet_frames(
+            document,
+            split_passphrase(
+                PASSPHRASE,
+                threshold=needed,
+                shares=total,
+                doc_hash=document.doc_hash,
+                sign_priv=self.seed,
+                sign_pub=derive_public_key(self.seed),
+            ),
+        )
+
+    def changed_sheet(self) -> Frame:
+        """Sheet 1, with something else on it than what was signed."""
+
+        frame = self.sheets()[0]
+        sheet = decode_shard_payload(frame.data)
+        share = bytes(byte ^ 1 for byte in sheet.share)
+        return replace(frame, data=encode_shard_payload(replace(sheet, share=share)))
+
+    def signing_sheets(self, *, needed: int = 2, total: int = 2) -> tuple[Frame, ...]:
+        return _sheet_frames(
+            self.original,
+            split_signing_seed(
+                self.seed,
+                threshold=needed,
+                shares=total,
+                doc_hash=self.original.doc_hash,
+                sign_priv=self.seed,
+                sign_pub=derive_public_key(self.seed),
+            ),
+        )
+
+
+@cache
+def small_backup(
+    *,
+    updates: int = 0,
+    mode: UpdateMode = UpdateMode.CUMULATIVE,
+    sealed: bool = False,
+    seed: bytes = b"s" * 32,
+    twice: bool = False,
+) -> SmallBackup:
+    """Make an original with three files, and up to three updates that add one file each.
+
+    ``twice`` makes the last update a second time with another file, so two have the same number.
+    """
+
+    manifest, payload = build_manifest_and_payload(
+        tuple(BackupFile(path, data, 1) for path, data in FILES.items()),
+        sealed=sealed,
+        signing_seed=None if sealed else seed,
+        input_origin="directory",
+        input_roots=("papers",),
+    )
+    original = _document(encode_backup_document(payload, manifest), seed)
+    made: list[SmallDocument] = []
+    links: list[AuthenticatedExtensionChainLink] = []
+    for number, files in enumerate(UPDATES[: updates + twice], start=1):
+        if number > updates:
+            links.pop()
+        chain = replay_authenticated_chain(
+            manifest,
+            payload,
+            root_doc_hash=original.doc_hash,
+            root_auth_payload=_auth(original.doc_hash, seed),
+            expected_sign_pub=derive_public_key(seed),
+            extensions=tuple(links),
+            root_chunking=_CHUNKING,
+        )
+        plain = build_extension(chain, _scope(files), update_mode=mode).document
+        document = _document(encode_extension_document(plain), seed)
+        made.append(document)
+        links.append(
+            AuthenticatedExtensionChainLink(
+                document.doc_hash, plain, _auth(document.doc_hash, seed), derive_public_key(seed)
+            )
+        )
+    return SmallBackup(original, tuple(made), seed)
+
+
+def write_codes(path: Path, frames: Iterable[Frame]) -> Path:
+    """Write what the codes hold as text, as an export does."""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(_code_text(frame) for frame in frames) + "\n", encoding="utf-8")
+    return path
+
+
+def write_scans(folder: Path, **pages: Iterable[Frame]) -> Path:
+    """Write a picture for every code, in a folder: ``will=frames`` makes will-1.png and so on."""
+
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, frames in pages.items():
+        for number, frame in enumerate(frames, start=1):
+            (folder / f"{name}-{number}.png").write_bytes(qr_bytes(_code_text(frame), scale=4))
+    return folder
+
+
+def _code_text(frame: Frame) -> str:
+    text = encode_qr_payload(encode_frame(frame))
+    return text if isinstance(text, str) else text.decode("ascii")
+
+
+def _document(plain: bytes, seed: bytes) -> SmallDocument:
+    ciphertext, _ = encrypt_bytes_with_passphrase(plain, passphrase=PASSPHRASE)
+    doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
+    pages = chunk_payload(
+        ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT, chunk_size=_ONE_CODE
+    )
+    signature = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, _auth_bytes(_auth(doc_hash, seed)))
+    return SmallDocument(tuple(pages), signature, ciphertext, doc_hash, derive_public_key(seed))
+
+
+def _auth(doc_hash: bytes, seed: bytes) -> AuthPayload:
+    public = derive_public_key(seed)
+    return AuthPayload(1, doc_hash, public, sign_auth(doc_hash, sign_pub=public, sign_priv=seed))
+
+
+def _auth_bytes(auth: AuthPayload) -> bytes:
+    return encode_auth_payload(auth.doc_hash, sign_pub=auth.sign_pub, signature=auth.signature)
+
+
+def _sheet_frames(document: SmallDocument, sheets: list[ShardPayload]) -> tuple[Frame, ...]:
+    return tuple(
+        Frame(
+            VERSION,
+            FrameType.KEY_DOCUMENT,
+            document.doc_hash[:8],
+            0,
+            1,
+            encode_shard_payload(sheet),
+        )
+        for sheet in sheets
+    )
+
+
+def _scope(files: Mapping[str, bytes]) -> SelectedInputScope:
+    return SelectedInputScope(
+        base_dir_arg=None,
+        input_files=tuple(InputFile(None, path, data, 1) for path, data in files.items()),
+        input_origin="file",
+        input_roots=(),
+        exact_paths=tuple(files),
+        directory_prefixes=(),
+    )

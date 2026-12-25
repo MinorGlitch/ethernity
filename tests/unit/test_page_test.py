@@ -1,0 +1,330 @@
+"""Test one scanned page: what it is, whether it is of this backup, and whether all codes read."""
+
+from __future__ import annotations
+
+import os
+import shutil
+from collections.abc import Iterator, Sequence
+from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from PIL import Image
+from pypdf import PdfReader, PdfWriter
+
+from ethernity.core.execution_control import ExecutionControl, OperationCancelled, execution_session
+from ethernity.crypto.sharding import decode_shard_payload, encode_shard_payload
+from ethernity.encoding.framing import encode_frame
+from ethernity.qr.codec import qr_bytes
+from ethernity.tasks.page_test import PageTest, check_page
+from ethernity.tasks.recovery_check import (
+    GeneratedRecoveryCheckError,
+    GeneratedRecoveryCheckRequest,
+    GeneratedRecoveryPassphraseRefused,
+    check_generated_recovery,
+    explain_failed_check,
+)
+from ethernity.workflows.recovery.frame_inputs import frames_from_scan
+from ethernity.workflows.shared.requests import RecoveryRequest
+
+_FIXTURES = Path(__file__).parents[1] / "fixtures"
+_GOLDEN = _FIXTURES / "v1_0/golden/base64"
+_SMALL = _GOLDEN / "sharded_embedded/backup"
+_CHAIN = _FIXTURES / "v1_2/extension_golden/raw/large_raw_two_extension_chain/chain"
+# Its ten pages have 6, 9, 9, 9, 9, 9, 9, 9, 9 and 4 codes. The last one is the signature.
+_LONG = _CHAIN / "qr_document.pdf"
+_UPDATE = _CHAIN / "extensions/01/qr_document-01-67281d951145f2e5.pdf"
+
+
+def _sheets(folder: Path) -> tuple[Path, ...]:
+    return tuple(sorted(folder.glob("shard-*.pdf")))
+
+
+def _request(folder: Path = _CHAIN) -> GeneratedRecoveryCheckRequest:
+    """What the result of a backup gives to the test."""
+
+    return GeneratedRecoveryCheckRequest((folder / "qr_document.pdf", *_sheets(folder)))
+
+
+def _scan(folder: Path, *pages: tuple[Path, int]) -> Path:
+    """A scan of these pages, each a PDF and a number that counts from 1."""
+
+    writer = PdfWriter()
+    for source, number in pages:
+        writer.add_page(PdfReader(source).pages[number - 1])
+    path = folder / "scan.pdf"
+    writer.write(path)
+    return path
+
+
+def _photo(folder: Path, number: int, codes: slice, source: Path = _LONG) -> Path:
+    """A photo of a page on which only these codes are sharp."""
+
+    pictures = [picture.data for picture in PdfReader(source).pages[number - 1].images][codes]
+    return _picture(folder / "photo.png", pictures)
+
+
+def _picture(path: Path, codes: Sequence[bytes]) -> Path:
+    images = [Image.open(BytesIO(code)).convert("RGB") for code in codes]
+    side = max(max(image.size) for image in images) + 40
+    photo = Image.new("RGB", (side * len(images), side), "white")
+    for place, image in enumerate(images):
+        photo.paste(image, (place * side + 20, 20))
+    photo.save(path)
+    return path
+
+
+@pytest.fixture
+def closed(tmp_path: Path) -> Iterator[Path]:
+    """A backup in a folder that nobody can look into."""
+
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    backup = Path(shutil.copy(_LONG, folder / "backup.pdf"))
+    folder.chmod(0)
+    try:
+        if os.access(folder, os.R_OK):
+            pytest.skip("nothing is closed to this user")
+        yield backup
+    finally:
+        folder.chmod(0o700)
+
+
+def _lines(test: PageTest) -> list[tuple[str, str, str | None]]:
+    return [(line.text, line.detail, line.state) for line in test.pages]
+
+
+@pytest.mark.parametrize(("number", "codes"), [(1, 6), (2, 9), (10, 4)])
+def test_a_page_of_the_backup_is_named_and_has_all_its_codes(
+    tmp_path: Path, number: int, codes: int
+) -> None:
+    answer = check_page(_scan(tmp_path, (_LONG, number)), _request())
+    assert (answer.passed, answer.title) == (True, "This page is good")
+    assert "belongs to this backup" in answer.detail
+    assert _lines(answer) == [
+        (f"Backup, page {number} of 10", f"All {codes} codes read", "done"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("number", "codes", "words"),
+    [
+        (2, slice(0, 8), "8 of 9 codes read"),
+        (2, slice(1, 9), "8 of 9 codes read"),
+        (10, slice(3, 4), "1 of 4 codes read"),
+    ],
+)
+def test_a_code_that_does_not_read_is_missed_also_at_the_edge_of_a_page(
+    tmp_path: Path, number: int, codes: slice, words: str
+) -> None:
+    answer = check_page(_photo(tmp_path, number, codes), _request())
+    assert (answer.passed, answer.title) == (False, "This page is not good yet")
+    assert "Scan it again" in answer.detail
+    assert _lines(answer) == [(f"Backup, page {number} of 10", words, "failed")]
+
+
+def test_a_sheet_says_which_one_it_is(tmp_path: Path) -> None:
+    answer = check_page(_scan(tmp_path, (_sheets(_SMALL)[1], 1)), _request(_SMALL))
+    assert (answer.passed, answer.title) == (True, "This sheet is good")
+    assert _lines(answer) == [("Recovery sheet 2 of 3", "Its code reads", "done")]
+
+
+def test_a_sheet_for_the_signing_key_is_told_from_the_others(tmp_path: Path) -> None:
+    folder = _GOLDEN / "sharded_signing_sharded/backup"
+    (sheet,) = folder.glob("signing-key-shard-*-1-of-*.pdf")
+    answer = check_page(_scan(tmp_path, (sheet, 1)), _request(folder))
+    assert answer.passed
+    assert answer.pages[0].text.startswith("Signing-key sheet 1 of ")
+
+
+@pytest.mark.parametrize("source", [_SMALL / "qr_document.pdf", _sheets(_SMALL)[0]])
+def test_paper_of_another_backup_is_told_with_its_id(tmp_path: Path, source: Path) -> None:
+    answer = check_page(_scan(tmp_path, (source, 1)), _request())
+    assert not answer.passed
+    assert "is not of the new PDFs" in answer.title
+    assert [(line.detail, line.state) for line in answer.pages] == [
+        ("Its ID is 0522006797413275", "failed")
+    ]
+
+
+def test_an_update_has_its_own_pages_and_the_sheets_of_the_first_backup(tmp_path: Path) -> None:
+    (doc_id,) = {frame.doc_id.hex() for frame in frames_from_scan([str(_UPDATE)])}
+    request = GeneratedRecoveryCheckRequest(
+        (_UPDATE, *_sheets(_CHAIN)[:2]),
+        expected_head_doc_hash=doc_id + "0" * 48,
+        base_request=RecoveryRequest(scan_paths=(_LONG,)),
+    )
+    answer = check_page(_scan(tmp_path, (_UPDATE, 6), (_sheets(_CHAIN)[2], 1)), request)
+    assert (answer.passed, answer.title) == (True, "All 2 are good")
+    assert [line.text for line in answer.pages] == ["Update, page 6 of 6", "Recovery sheet 3 of 3"]
+    assert not check_page(_scan(tmp_path, (_LONG, 1)), request).passed
+
+
+def test_of_many_pages_those_that_are_not_good_come_first(tmp_path: Path) -> None:
+    pages = [(_LONG, number) for number in range(1, 11)]
+    answer = check_page(_scan(tmp_path, *pages, (_SMALL / "qr_document.pdf", 1)), _request())
+    assert not answer.passed
+    assert len(answer.pages) == 8
+    assert (answer.pages[0].text, answer.pages[0].state) == ("Backup page", "failed")
+    assert (answer.pages[-1].text, answer.pages[-1].state) == ("4 more pages", "done")
+
+
+def test_a_sheet_with_a_changed_code_is_not_good(tmp_path: Path) -> None:
+    (frame,) = frames_from_scan([str(_sheets(_SMALL)[0])])
+    payload = decode_shard_payload(frame.data)
+    changed = replace(payload, share=bytes(len(payload.share)))
+    code = encode_frame(replace(frame, data=encode_shard_payload(changed)))
+    answer = check_page(_picture(tmp_path / "photo.png", [qr_bytes(code)]), _request(_SMALL))
+    assert (answer.passed, answer.title) == (False, "This sheet is not good yet")
+    assert _lines(answer)[0][0] == "Damaged sheet"
+
+
+def test_a_file_without_codes_of_a_backup_says_what_to_choose(tmp_path: Path) -> None:
+    request = _request(_SMALL)
+    guide = check_page(_scan(tmp_path, (_SMALL / "recovery_document.pdf", 1)), request)
+    assert (guide.passed, guide.title) == (False, "No codes found")
+    foreign = check_page(_picture(tmp_path / "other.png", [qr_bytes(b"https://a.test")]), request)
+    assert (foreign.passed, foreign.title) == (False, "These codes are not of a backup")
+    letter = tmp_path / "letter.txt"
+    letter.write_text("Dear Ann", encoding="utf-8")
+    assert check_page(letter, request).title == "This file can't be read"
+    assert str(tmp_path) not in repr((guide, foreign, check_page(letter, request)))
+
+
+def test_a_code_of_something_else_on_a_good_page_does_no_harm(tmp_path: Path) -> None:
+    (page,) = PdfReader(_sheets(_SMALL)[0]).pages
+    codes = [page.images[0].data, qr_bytes(b"https://a.test")]
+    assert check_page(_picture(tmp_path / "photo.png", codes), _request(_SMALL)).passed
+
+
+def test_a_new_pdf_itself_is_no_scan() -> None:
+    answer = check_page(_LONG, _request())
+    assert (answer.passed, answer.title) == (False, "This is one of the new PDFs")
+
+
+@pytest.mark.parametrize("source", [_LONG, _sheets(_CHAIN)[0]], ids=["backup", "sheet"])
+def test_a_copy_of_a_new_pdf_is_not_taken_for_a_printed_page(tmp_path: Path, source: Path) -> None:
+    copy = Path(shutil.copy(source, tmp_path / "my scan.pdf"))
+    answer = check_page(copy, _request())
+    assert (answer.passed, answer.title) == (False, "This is a copy of a new PDF")
+    assert "Print a page of it" in answer.detail
+
+
+def test_with_only_the_signature_read_a_new_pdf_without_codes_is_not_blamed_on_the_page(
+    tmp_path: Path,
+) -> None:
+    empty = tmp_path / "empty.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=595, height=842)
+    writer.write(empty)
+    (doc_id,) = {frame.doc_id.hex() for frame in frames_from_scan([str(_LONG)])}
+    request = GeneratedRecoveryCheckRequest((empty,), expected_head_doc_hash=doc_id + "0" * 48)
+    answer = check_page(_photo(tmp_path, 10, slice(3, 4)), request)
+    assert (answer.passed, answer.title) == (False, "The page can't be compared")
+
+
+@pytest.mark.parametrize("source", [_LONG, _sheets(_CHAIN)[0]])
+def test_nothing_is_called_good_when_the_new_pdfs_are_gone(tmp_path: Path, source: Path) -> None:
+    gone = GeneratedRecoveryCheckRequest((tmp_path / "gone.pdf", tmp_path / "gone-1.pdf"))
+    answer = check_page(_scan(tmp_path, (source, 1)), gone)
+    assert (answer.passed, answer.title) == (False, "The page can't be compared")
+
+
+def test_new_pdfs_without_access_are_not_blamed_on_the_page(tmp_path: Path, closed: Path) -> None:
+    answer = check_page(_scan(tmp_path, (_LONG, 1)), GeneratedRecoveryCheckRequest((closed,)))
+    assert (answer.passed, answer.title) == (False, "The page can't be compared")
+    assert "Is the drive still connected?" in answer.detail
+
+
+def test_a_scan_that_is_gone_or_has_no_access_is_not_to_be_scanned_again(
+    tmp_path: Path, closed: Path
+) -> None:
+    for scan in (tmp_path / "gone.png", closed):
+        answer = check_page(scan, _request())
+        assert (answer.passed, answer.title) == (False, "This file can't be opened")
+        assert "scan" not in answer.detail
+
+
+def test_a_page_test_can_be_stopped(tmp_path: Path) -> None:
+    control = ExecutionControl()
+    control.request_cancel()
+    with execution_session(control), pytest.raises(OperationCancelled):
+        check_page(_scan(tmp_path, (_LONG, 1)), _request())
+
+
+# Why the test of all PDFs failed
+
+
+def _failure(request: GeneratedRecoveryCheckRequest) -> Exception:
+    with pytest.raises(ValueError) as failed:
+        check_generated_recovery(request)
+    return failed.value
+
+
+def test_too_few_sheets_are_told_with_the_number_that_it_takes() -> None:
+    request = GeneratedRecoveryCheckRequest((_SMALL / "qr_document.pdf", _sheets(_SMALL)[0]))
+    error = _failure(request)
+    assert isinstance(error, GeneratedRecoveryCheckError)
+    failed = explain_failed_check(error, request)
+    assert failed.words.startswith("It takes 2 recovery sheets to open the backup")
+    assert failed.detail == str(error) != failed.words
+
+
+def test_pdfs_that_are_gone_are_named(tmp_path: Path) -> None:
+    whole = _request(_SMALL).documents
+    one = replace(_request(_SMALL), documents=(*whole, tmp_path / "sheet[3].pdf"))
+    assert "sheet[3].pdf can't be read any more" in explain_failed_check(_failure(one), one).words
+    two = replace(one, documents=(*one.documents, tmp_path / "x.pdf"))
+    assert (
+        "2 of the PDFs can't be read any more" in explain_failed_check(ValueError("x"), two).words
+    )
+    earlier = replace(
+        _request(_SMALL), base_request=RecoveryRequest(scan_paths=(tmp_path / "old.pdf",))
+    )
+    assert "before this update" in explain_failed_check(ValueError("x"), earlier).words
+
+
+def test_pdfs_without_access_are_told_like_those_that_are_gone(closed: Path) -> None:
+    error = PermissionError(13, "Permission denied")
+    new = explain_failed_check(error, GeneratedRecoveryCheckRequest((closed,)))
+    assert new.words == "backup.pdf can't be read any more. Is the drive still connected?"
+    earlier = replace(_request(_SMALL), base_request=RecoveryRequest(scan_paths=(closed,)))
+    assert "before this update" in explain_failed_check(error, earlier).words
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        GeneratedRecoveryCheckRequest((_GOLDEN / "file_no_shard/backup/qr_document.pdf",)),
+        GeneratedRecoveryCheckRequest(
+            (_UPDATE,), base_request=RecoveryRequest(scan_paths=(_LONG,))
+        ),
+    ],
+    ids=["backup", "update"],
+)
+def test_a_wrong_passphrase_is_told_from_broken_pdfs(
+    request_: GeneratedRecoveryCheckRequest,
+) -> None:
+    request = replace(request_, passphrase="plum orbit")
+    error = _failure(request)
+    assert isinstance(error, GeneratedRecoveryPassphraseRefused)
+    assert "passphrase" in explain_failed_check(error, request).words
+
+
+def test_another_version_than_the_saved_one_is_told() -> None:
+    request = replace(_request(_SMALL), expected_head_doc_hash="ab" * 32)
+    assert "another version" in explain_failed_check(_failure(request), request).words
+
+
+def test_an_error_of_the_disk_does_not_blame_the_pdfs() -> None:
+    failed = explain_failed_check(OSError("No space left on device"), _request(_SMALL))
+    assert "says nothing about the PDFs" in failed.words
+    assert failed.detail == "No space left on device"
+
+
+@pytest.mark.parametrize("error", [EOFError("odd"), ValueError("plum orbit is wrong"), None])
+def test_what_nobody_meant_to_show_is_left_out(error: Exception | None) -> None:
+    failed = explain_failed_check(error, typed="plum orbit")
+    assert failed.detail is None
+    assert failed.words == "The backup can't be opened with these PDFs."

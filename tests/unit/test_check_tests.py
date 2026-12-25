@@ -22,7 +22,7 @@ def commands(monkeypatch):
     return calls
 
 
-def test_default_includes_every_suite_and_enforces_both_coverage_gates(commands, tmp_path, capsys):
+def test_default_includes_every_suite_and_enforces_every_coverage_gate(commands, tmp_path, capsys):
     assert check_tests.main(["--results-dir", str(tmp_path)]) == 0
     pytest_runs = [(cmd, env) for cmd, env in commands if cmd[2] == "pytest"]
     paths = {arg for cmd, _ in pytest_runs for arg in cmd if arg.startswith("tests/")}
@@ -44,10 +44,11 @@ def test_default_includes_every_suite_and_enforces_both_coverage_gates(commands,
     coverage_paths = [env["COVERAGE_FILE"] for _, env in pytest_runs if "COVERAGE_FILE" in env]
     assert len(set(coverage_paths)) == 4
     reports = [cmd for cmd, _ in commands if cmd[2:4] == ["coverage", "report"]]
-    assert len(reports) == 2
-    assert "--include=src/ethernity/*" in reports[0] and "--fail-under=85" in reports[0]
-    assert "--include=tooling/document_inspector_app/*" in reports[1]
-    assert "--fail-under=45" in reports[1]
+    assert [report[-2:] for report in reports] == [
+        ["--include=src/ethernity/*", "--fail-under=85"],
+        ["--include=src/ethernity/app/desk/*", "--fail-under=85"],
+        ["--include=tooling/document_inspector_app/*", "--fail-under=45"],
+    ]
     assert "Full local Python check:" in capsys.readouterr().out
 
 
@@ -74,18 +75,20 @@ def test_failed_core_does_not_run_coverage_or_hide_other_suites(commands, monkey
     assert not any(cmd[2] == "coverage" for cmd, _ in commands)
 
 
-@pytest.mark.parametrize("threshold", [85, 45])
-def test_either_coverage_failure_fails_full_run(commands, monkeypatch, tmp_path, threshold):
+@pytest.mark.parametrize(
+    "path", ["src/ethernity/*", "src/ethernity/app/desk/*", "tooling/document_inspector_app/*"]
+)
+def test_any_coverage_failure_fails_full_run(commands, monkeypatch, tmp_path, path):
     successful_run = check_tests.subprocess.run
 
     def fail_gate(command, **kwargs):
         result = successful_run(command, **kwargs)
-        result.returncode = 2 if f"--fail-under={threshold}" in command else 0
+        result.returncode = 2 if f"--include={path}" in command else 0
         return result
 
     monkeypatch.setattr(check_tests.subprocess, "run", fail_gate)
     assert check_tests.main(["--results-dir", str(tmp_path)]) == 1
-    assert sum(cmd[2:4] == ["coverage", "report"] for cmd, _ in commands) == 2
+    assert sum(cmd[2:4] == ["coverage", "report"] for cmd, _ in commands) == 3
 
 
 def test_incomplete_coverage_cannot_pass_using_previous_combined_data(commands, tmp_path, capsys):

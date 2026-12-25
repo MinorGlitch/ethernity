@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -26,6 +27,10 @@ from ethernity.core.failures import FailureInfo
 
 TaskSectionStatus = Literal["missing", "ready", "optional", "warning", "blocked"]
 TaskIssueSeverity = Literal["info", "warning", "error"]
+
+# The PDFs a task can make. "backup" holds the encrypted files, also those of an update or a rebuilt
+# backup. "sheet" and "signing_sheet" are recovery sheets for the passphrase and the signing key.
+DocumentKind = Literal["backup", "guide", "inventory", "sheet", "signing_sheet", "kit"]
 
 
 class TaskSection(BaseModel):
@@ -123,6 +128,18 @@ class TaskResultDetail(BaseModel):
     value: str | int | bool | None | tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class CreatedDocument:
+    """A PDF that a task has saved.
+
+    ``pages`` is None when they were not counted. Leave the number out then.
+    """
+
+    path: Path
+    kind: DocumentKind
+    pages: int | None
+
+
 class TaskExecutionResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -136,6 +153,13 @@ class TaskExecutionResult(BaseModel):
     )
     details: tuple[TaskResultDetail, ...] = Field(default_factory=tuple)
     next_steps: tuple[str, ...] = Field(default_factory=tuple)
+    documents: tuple[CreatedDocument, ...] = Field(
+        default=(),
+        description=(
+            "Saved PDFs in the order they were made. Empty when the task makes none or does not "
+            "report them. Commands do not print this."
+        ),
+    )
 
     @property
     def ok(self) -> bool:

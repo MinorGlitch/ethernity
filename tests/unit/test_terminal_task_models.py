@@ -4,6 +4,7 @@ import copy
 from pathlib import Path
 
 import pytest
+from hypothesis import example, given, settings, strategies as st
 from pydantic import ValidationError
 
 from ethernity.config import get_config_snapshot
@@ -11,13 +12,16 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup import BackupTaskState
+from ethernity.tasks.backup import BackupDestination, BackupTaskState
+from ethernity.tasks.backup_facts import SheetQuorum
 from ethernity.tasks.kit import PrintKitTaskState
 from ethernity.tasks.presentation.builder import build_task_presentation
 from ethernity.tasks.rebuild import RebuildTaskState
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
+from ethernity.tasks.saved_defaults import with_saved_defaults
 from ethernity.tasks.settings import SettingsTaskState
+from ethernity.workflows.execution import prepare_backup
 
 
 def _fallback_text_frame(frame_type: FrameType = FrameType.MAIN_DOCUMENT) -> str:
@@ -989,3 +993,431 @@ def _leaf_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, .
             paths.update(_leaf_paths(child, (*prefix, str(key))))
         return paths
     return {prefix}
+
+
+def _choices(state: BackupTaskState) -> tuple[dict[str, object], set[str]]:
+    return state.model_dump(), set(state.model_fields_set)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda state: state.set_sheet_count(-1),
+        lambda state: state.set_sheet_count(256),
+        lambda state: state.set_needed(0),
+        lambda state: state.set_needed(6),
+        lambda state: state.set_passphrase_words(13),
+        lambda state: state.set_own_passphrase(""),
+    ],
+)
+def test_a_refused_choice_leaves_the_backup_as_it_was(change) -> None:
+    state = BackupTaskState()
+    state.set_sheet_count(5)
+    state.set_own_passphrase("private words")
+    before = _choices(state)
+
+    issue = change(state)
+
+    assert issue is not None
+    assert issue.severity == "error"
+    assert "private words" not in repr(issue)
+    assert _choices(state) == before
+
+
+CHOICES = st.one_of(
+    st.tuples(st.just("set_sheet_count"), st.integers(-1, 6) | st.sampled_from([255, 256])),
+    st.tuples(st.just("set_needed"), st.integers(-1, 7)),
+    st.tuples(st.just("set_passphrase_words"), st.sampled_from([0, 12, 13, 24])),
+    st.tuples(
+        st.just("set_own_passphrase"), st.sampled_from([None, "", "private", "private\nwords"])
+    ),
+    st.tuples(st.just("set_signing_key"), st.sampled_from(["embedded", "sharded"])),
+)
+STEPS = st.tuples(
+    st.sampled_from(
+        ["sheets", "needed", "passphrase", "signing_key", "signing_sheets", "signing_needed"]
+    ),
+    st.sampled_from([-2, -1, 1, 2]),
+)
+
+
+@given(st.lists(CHOICES | STEPS, max_size=12))
+@example([("set_own_passphrase", "private"), ("passphrase", 1)])
+@example([("set_own_passphrase", "private\nwords"), ("sheets", -1), ("set_sheet_count", 0)])
+@settings(deadline=None)
+def test_no_order_of_choices_gives_a_backup_that_can_not_be_made(choices) -> None:
+    state = BackupTaskState(input_paths=[Path("note.txt")])
+
+    for name, value in choices:
+        before = _choices(state)
+        if name.startswith("set_"):
+            issue = getattr(state, name)(value)
+        else:
+            issue = state.step_choice(name, value)
+
+        assert issue is None or _choices(state) == before
+        assert "private" not in repr(issue)
+        assert "private" not in repr((state.choice_rows("key"), state.held_words()))
+        assert state.recoverable_errors() == ()
+        assert BackupTaskState.model_validate(state.model_dump()).model_dump() == state.model_dump()
+
+
+def test_choices_that_need_sheets_are_refused_without_them() -> None:
+    state = BackupTaskState()
+    state.set_sheet_count(0)
+    before = _choices(state)
+
+    assert state.set_needed(1) is not None
+    assert state.set_signing_key("sharded") is not None
+    assert _choices(state) == before
+
+
+@pytest.mark.parametrize(
+    ("count", "method", "needed"),
+    [(3, "recommended_shards", 2), (1, "custom_shards", 1), (12, "custom_shards", 2)],
+)
+def test_choosing_a_number_of_sheets_sets_everything_that_goes_with_it(
+    count: int, method: str, needed: int
+) -> None:
+    state = BackupTaskState(input_paths=[Path("note.txt")])
+    state.set_sheet_count(7)
+    assert state.set_sheet_count(count) is None
+
+    recovery = state.facts().recovery
+    assert recovery is not None
+    assert (state.recovery_method, recovery.total, recovery.required) == (method, count, needed)
+    assert (state.to_backup_request().shard_count, state.recoverable_errors()) == (count, ())
+
+
+def _quorum(state: BackupTaskState) -> tuple[int, int]:
+    recovery = state.facts().recovery
+    return (recovery.required, recovery.total) if recovery else (0, 0)
+
+
+def _step(state: BackupTaskState, key: str, *steps: int) -> None:
+    for step in steps:
+        assert state.step_choice(key, step) is None
+
+
+@pytest.mark.parametrize("down", [1, 2, 3])
+def test_fewer_sheets_and_then_more_again_need_as_many_as_before(down: int) -> None:
+    state = BackupTaskState()
+
+    _step(state, "sheets", *[-1] * down, *[1] * down)
+
+    assert _quorum(state) == (2, 3)
+
+
+def test_more_sheets_bring_back_the_number_needed_that_was_chosen() -> None:
+    state = BackupTaskState()
+    state.set_sheet_count(5)
+    state.set_needed(4)
+
+    state.set_sheet_count(0)
+    state.set_sheet_count(2)
+    assert _quorum(state) == (2, 2)
+    state.set_sheet_count(8)
+
+    assert _quorum(state) == (4, 8)
+
+
+def test_a_copy_of_a_backup_remembers_how_many_were_needed() -> None:
+    state = BackupTaskState()
+    state.set_sheet_count(1)
+
+    copy = state.model_copy(deep=True)
+    copy.set_sheet_count(3)
+
+    assert _quorum(copy) == (2, 3)
+
+
+def test_a_new_choice_of_how_many_are_needed_replaces_the_one_before() -> None:
+    state = BackupTaskState()
+    _step(state, "sheets", -1, -1, 1)
+    state.set_needed(1)
+
+    _step(state, "sheets", 1)
+
+    assert _quorum(state) == (1, 3)
+
+
+def test_a_refused_number_needed_forgets_nothing() -> None:
+    state = BackupTaskState()
+    state.set_sheet_count(1)
+    assert state.set_needed(2) is not None
+
+    state.set_sheet_count(3)
+
+    assert _quorum(state) == (2, 3)
+
+
+def test_fewer_signing_key_sheets_and_then_more_need_as_many_as_before() -> None:
+    state = BackupTaskState()
+    state.set_signing_key("sharded")
+
+    _step(state, "signing_sheets", -1, -1, 1, 1)
+    signing = state.facts().signing_recovery
+    assert signing is not None
+    assert (signing.required, signing.total) == (2, 3)
+
+    _step(state, "signing_needed", -1)
+    _step(state, "signing_sheets", 1)
+    signing = state.facts().signing_recovery
+    assert signing is not None
+    assert (signing.required, signing.total) == (1, 4)
+
+
+def test_no_sheets_puts_the_signing_key_back_in_the_backup() -> None:
+    state = BackupTaskState(input_paths=[Path("note.txt")])
+    state.set_signing_key("sharded")
+    state.signing_key_shard_threshold = 1
+    state.signing_key_shard_count = 2
+
+    assert state.set_sheet_count(0) is None
+
+    assert state.facts().recovery is None
+    assert state.signing_key_mode == "embedded"
+    assert state.recoverable_errors() == ()
+
+
+def test_the_signing_key_gets_its_own_sheets_back_with_the_recovery_sheets() -> None:
+    state = BackupTaskState(
+        signing_key_mode="sharded", signing_key_shard_threshold=2, signing_key_shard_count=5
+    )
+
+    _step(state, "sheets", -3)
+    assert state.facts().signing_recovery is None
+    copy = state.model_copy(deep=True)
+    _step(copy, "sheets", 3)
+
+    assert copy.facts().signing_recovery == SheetQuorum(2, 5)
+    assert [issue.section for issue in copy.recoverable_errors()] == ["files"]
+
+
+def test_a_signing_key_in_the_backup_stays_there_when_sheets_come_back() -> None:
+    state = BackupTaskState()
+    state.set_signing_key("sharded")
+    state.set_signing_key("embedded")
+
+    _step(state, "sheets", -3, 3)
+
+    assert state.facts().signing_recovery is None
+
+    state.set_signing_key("sharded")
+    state.set_sheet_count(0)
+    assert state.set_signing_key("embedded") is None
+    state.set_sheet_count(3)
+
+    assert state.facts().signing_recovery is None
+
+
+def test_the_signing_key_keeps_the_numbers_of_its_own_sheets() -> None:
+    state = BackupTaskState(
+        signing_key_mode="sharded", signing_key_shard_threshold=2, signing_key_shard_count=5
+    )
+
+    _step(state, "signing_key", -1, 1)
+    assert state.facts().signing_recovery == SheetQuorum(2, 5)
+
+    assert state.set_signing_key("sharded") is None
+    assert state.facts().signing_recovery == SheetQuorum(2, 5)
+
+
+@pytest.mark.parametrize("count", [3, 0])
+def test_a_passphrase_that_can_not_be_written_down_is_refused(count: int) -> None:
+    state = BackupTaskState()
+    state.set_sheet_count(count)
+    before = _choices(state)
+
+    issue = state.set_own_passphrase("private\udcff")
+
+    assert issue is not None
+    assert "private" not in repr(issue)
+    assert _choices(state) == before
+
+
+def test_a_path_that_no_disk_can_have_can_be_unmarked() -> None:
+    state = BackupTaskState()
+    folder = Path("/bad\0name")
+    state.mark(folder)
+
+    assert state.unmark(folder / "inside") is not None
+    assert state.unmark(folder) is None
+
+    assert state.marked == ()
+
+
+def test_a_passphrase_that_can_not_be_printed_keeps_its_sheets() -> None:
+    state = BackupTaskState()
+    assert state.set_own_passphrase("two\nlines") is None
+    before = _choices(state)
+
+    issue = state.set_sheet_count(0)
+
+    assert issue is not None
+    assert "two" not in issue.message
+    assert "print" in issue.message
+    assert _choices(state) == before
+
+
+def test_without_sheets_a_passphrase_that_can_not_be_printed_is_refused() -> None:
+    state = BackupTaskState()
+    state.set_sheet_count(0)
+    before = _choices(state)
+
+    issue = state.set_own_passphrase("two\nlines")
+
+    assert issue is not None
+    assert "lines" not in repr(issue)
+    assert _choices(state) == before
+
+
+def test_a_backup_never_prints_its_passphrase() -> None:
+    state = BackupTaskState(passphrase="private words")
+
+    assert "private" not in repr(state)
+    assert "private" not in str(state)
+    assert state.passphrase == "private words"
+
+
+def test_your_own_passphrase_and_a_made_up_one_replace_each_other() -> None:
+    state = BackupTaskState()
+    assert state.set_passphrase_words(12) is None
+    assert state.set_own_passphrase("private words") is None
+    assert (state.passphrase, state.passphrase_words) == ("private words", None)
+
+    assert state.set_passphrase_words(15) is None
+    assert (state.passphrase, state.passphrase_words) == (None, 15)
+
+    state.set_own_passphrase("private words")
+    assert state.set_own_passphrase(None) is None
+    assert (state.passphrase, state.passphrase_words) == (None, None)
+
+
+def test_a_chosen_number_of_sheets_survives_changed_settings() -> None:
+    settings = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
+    settings.set_setting_value("backup_shard_count", 9)
+    settings.set_setting_value("backup_shard_threshold", 8)
+    state = BackupTaskState()
+    state.set_sheet_count(5)
+
+    recovery = with_saved_defaults(state, settings).facts().recovery
+
+    assert recovery is not None
+    assert (recovery.required, recovery.total) == (2, 5)
+
+
+def test_a_backup_is_saved_in_a_new_folder_with_a_full_path(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    state = BackupTaskState()
+    assert state.destination() == BackupDestination(Path.cwd(), "backup-<id>")
+
+    state.output_dir = Path("papers")
+
+    assert state.destination().parent == Path.cwd() / "papers"
+
+
+def test_paths_can_be_kept_from_a_folder_of_your_own(tmp_path) -> None:
+    state = BackupTaskState()
+
+    state.set_base_dir(tmp_path)
+    assert state.to_backup_request().base_dir == tmp_path
+    state.set_base_dir(None)
+
+    assert state.to_backup_request().base_dir is None
+
+
+@pytest.fixture
+def legal(tmp_path) -> Path:
+    folder = tmp_path / "legal"
+    folder.mkdir()
+    for name in ("deed.pdf", "will.pdf"):
+        (folder / name).write_text(name)
+    (tmp_path / "codes.txt").write_text("codes")
+    return folder
+
+
+def _stored(state: BackupTaskState) -> tuple[list[str], tuple[str, ...]]:
+    prepared = prepare_backup(state.to_backup_request())
+    return [item.relative_path for item in prepared.input_files], prepared.input_roots
+
+
+def test_a_marked_folder_keeps_its_name(legal) -> None:
+    state = BackupTaskState()
+    state.mark(legal)
+
+    assert (state.input_paths, state.input_dirs) == ([], [legal])
+    assert _stored(state) == (["deed.pdf", "will.pdf"], ("legal",))
+
+
+def test_files_marked_one_by_one_lose_the_name_of_their_folder(legal) -> None:
+    state = BackupTaskState()
+    state.mark(legal / "deed.pdf")
+    state.mark(legal / "will.pdf")
+
+    assert _stored(state) == (["deed.pdf", "will.pdf"], ())
+
+
+def test_a_folder_and_a_file_beside_it_are_stored_with_the_folder(legal) -> None:
+    state = BackupTaskState()
+    state.mark(legal)
+    state.mark(legal.parent / "codes.txt")
+
+    assert _stored(state)[0] == ["codes.txt", "legal/deed.pdf", "legal/will.pdf"]
+
+
+@pytest.mark.parametrize("order", [("", "deed.pdf"), ("deed.pdf", "")])
+def test_a_file_inside_a_marked_folder_is_never_taken_twice(legal, order) -> None:
+    state = BackupTaskState()
+    for name in order:
+        state.mark(legal / name)
+
+    assert (state.input_paths, state.input_dirs) == ([], [legal])
+    assert state.mark_state(legal / "deed.pdf") == "yes"
+    assert _stored(state)[0] == ["deed.pdf", "will.pdf"]
+
+
+def test_a_hidden_file_goes_in_with_its_folder(legal) -> None:
+    (legal / ".notes").write_text("hidden")
+    state = BackupTaskState()
+    state.mark(legal)
+
+    assert _stored(state)[0] == [".notes", "deed.pdf", "will.pdf"]
+
+
+def test_unmarking_one_file_keeps_the_rest_of_its_folder(legal) -> None:
+    (legal / "old").mkdir()
+    (legal / "old" / "draft.pdf").write_text("draft")
+    state = BackupTaskState()
+    state.mark(legal)
+
+    assert state.unmark(legal / "deed.pdf") is None
+
+    assert (state.input_paths, state.input_dirs) == ([legal / "will.pdf"], [legal / "old"])
+    assert state.mark_state(legal / "deed.pdf") == "no"
+    assert state.mark_state(legal) == "part"
+    lookup = state.mark_lookup()
+    assert [lookup.state(path) for path in (legal, legal / "deed.pdf")] == ["part", "no"]
+    assert _stored(state)[0] == ["old/draft.pdf", "will.pdf"]
+
+
+def test_unmarking_a_folder_takes_off_all_marks_in_it(legal) -> None:
+    state = BackupTaskState()
+    state.mark(legal / "deed.pdf")
+    state.mark(legal.parent / "codes.txt")
+
+    assert state.unmark(legal) is None
+
+    assert (state.input_paths, state.input_dirs) == ([legal.parent / "codes.txt"], [])
+
+
+def test_unmarking_in_a_folder_that_is_gone_changes_nothing(tmp_path) -> None:
+    gone = tmp_path / "gone"
+    state = BackupTaskState(input_dirs=[gone])
+
+    issue = state.unmark(gone / "deed.pdf")
+
+    assert issue is not None
+    assert state.input_dirs == [gone]
+    assert state.unmark(gone) is None
+    assert state.input_dirs == []

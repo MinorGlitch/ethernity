@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Iterator, Sequence
+import os
+import stat
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -62,7 +64,7 @@ class SourceSelection:
     issue_section: str
     backup_folder: Path | None = None
     scan_paths: tuple[Path, ...] = ()
-    recovery_text: str | None = None
+    recovery_text: str | None = field(default=None, repr=False)
     recovery_text_file: Path | None = None
     payloads_file: Path | None = None
     auth_text_file: Path | None = None
@@ -91,7 +93,7 @@ class SourceAssessmentRequest(SourceSelection):
         object.__setattr__(
             self,
             "files_version",
-            source_files_version(
+            _files_version(
                 (
                     self.backup_folder,
                     *self.scan_paths,
@@ -270,7 +272,7 @@ class RecoveryTaskState(SourceAssessableTaskState):
 
     source_paths: list[Path] = Field(default_factory=list)
     config_path: Path | None = None
-    passphrase: str | None = None
+    passphrase: str | None = Field(default=None, repr=False)
     recovery_documents: list[Path] = Field(default_factory=list)
     recovery_payload_files: list[Path] = Field(default_factory=list)
     expected_head_doc_hash: str | None = None
@@ -309,7 +311,7 @@ class RecoveryTaskState(SourceAssessableTaskState):
 class ContentRecoveryTaskState(RecoveryTaskState):
     """Recovery tasks supporting scanned pages, fallback text, and exported payloads."""
 
-    recovery_text: str | None = None
+    recovery_text: str | None = Field(default=None, repr=False)
     recovery_text_file: Path | None = None
     payloads_file: Path | None = None
     _parsed_text: ParsedRecoveryText | None = PrivateAttr(default=None)
@@ -496,17 +498,55 @@ def assess_source_request(request: SourceAssessmentRequest) -> SourceAssessment:
     """Inspect source documents through the existing recovery and extension planners."""
 
     try:
+        _require_permission(request)
         with recovery_kdf_budget():
             inspection = inspect_recovery(_recovery_request(request), session=request.session)
             return _assessment_from_recovery(request, inspection)
     except WorkflowExecutionError as exc:
         return _failed_assessment(request, code=exc.code, message=exc.message)
+    except PermissionError as exc:
+        name = display_path(exc.filename) if exc.filename else "these files"
+        return _failed_assessment(
+            request,
+            code="SOURCE_NOT_ALLOWED",
+            message=f"Ethernity isn't allowed to read {name}. "
+            "Allow it in your system, or copy the pages to another folder.",
+        )
     except (OSError, RuntimeError, ValueError) as exc:
         return _failed_assessment(
             request,
             code="SOURCE_ASSESSMENT_FAILED",
             message=str(exc),
         )
+
+
+def _files_version(paths: Iterable[Path | None]) -> str:
+    """Name the revision of the files. Reading them later says that it is not allowed."""
+
+    try:
+        return source_files_version(paths)
+    except PermissionError:
+        return "not allowed"
+
+
+def require_access(*paths: Path | None) -> None:
+    """Open every file and folder once. The core passes over what it may not read."""
+
+    for path in filter(None, paths):
+        path = path.expanduser()
+        if stat.S_ISDIR(path.stat().st_mode):
+            os.scandir(path).close()
+        else:
+            path.open("rb").close()
+
+
+def _require_permission(request: SourceAssessmentRequest) -> None:
+    try:
+        require_access(request.backup_folder, *request.scan_paths)
+    except PermissionError:
+        raise
+    except OSError:
+        return  # The core has its own words for a file that is gone or damaged.
 
 
 def _recovery_request(request: SourceAssessmentRequest) -> RecoveryRequest:

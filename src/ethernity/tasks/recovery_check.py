@@ -2,35 +2,52 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ethernity.core.execution_control import cancellation_point
 from ethernity.crypto.sharding import recover_passphrase
-from ethernity.workflows.execution import inspect_recovery
+from ethernity.tasks.run_ending import error_words
+from ethernity.tasks.shown_text import shown_text
+from ethernity.workflows.execution import WorkflowExecutionError, inspect_recovery
 from ethernity.workflows.recovery.models import RecoveryInspection
 from ethernity.workflows.recovery.planning import plan_from_inspection
 from ethernity.workflows.recovery.service import execute_recover_plan
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.shared import issue_codes
+from ethernity.workflows.shared.inspection import BlockingIssue
 from ethernity.workflows.shared.requests import RecoveryRequest
 
 __all__ = [
+    "FailedCheck",
+    "GeneratedRecoveryCheckError",
     "GeneratedRecoveryCheckRequest",
     "GeneratedRecoveryCheckResult",
+    "GeneratedRecoveryPassphraseRefused",
     "GeneratedRecoveryPassphraseRequired",
     "check_generated_recovery",
+    "explain_failed_check",
 ]
+
+# What reading and opening a backup raises on purpose. Only the words of these can be shown.
+_EXPECTED = (OSError, LookupError, RuntimeError, TypeError, ValueError, WorkflowExecutionError)
+# The core has no type for this one, and says it alone or for each part of a backup with updates.
+_WRONG_PASSPHRASE = "decryption failed"
+_WRONG_SHEETS = "A recovery sheet among the PDFs can't be used with this backup."
 
 
 @dataclass(frozen=True, slots=True)
 class GeneratedRecoveryCheckRequest:
     documents: tuple[Path, ...]
-    passphrase: str | None = None
+    passphrase: str | None = field(default=None, repr=False)
     config_path: Path | None = None
     expected_head_doc_hash: str | None = None
-    base_request: RecoveryRequest | None = None
+    # It can hold a passphrase as well.
+    base_request: RecoveryRequest | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +61,72 @@ class GeneratedRecoveryPassphraseRequired(ValueError):
     """The supplied documents require the passphrase printed in the recovery document."""
 
 
+class GeneratedRecoveryPassphraseRefused(ValueError):
+    """The documents are whole, and the passphrase does not open them."""
+
+
+class GeneratedRecoveryCheckError(ValueError):
+    """The documents do not open the backup. ``words`` say why, for the user."""
+
+    def __init__(self, message: str, words: str) -> None:
+        super().__init__(message)
+        self.words = words
+
+
+@dataclass(frozen=True, slots=True)
+class FailedCheck:
+    """Why a check failed, for the user. ``detail`` is what the error says, if it can be shown."""
+
+    words: str
+    detail: str | None = None
+
+
+def explain_failed_check(
+    error: BaseException | None,
+    request: GeneratedRecoveryCheckRequest | None = None,
+    *,
+    typed: str | None = None,
+) -> FailedCheck:
+    """Say in plain words why ``check_generated_recovery`` raised ``error``.
+
+    ``request`` is what was checked, and None when making it failed. ``typed`` is a passphrase that
+    can be in the error as well. A detail with a passphrase in it is left out.
+    """
+
+    detail = None
+    if isinstance(error, _EXPECTED):
+        used = (request.passphrase, _earlier(request).passphrase) if request is not None else ()
+        detail = error_words(error, (typed, *used))
+    return FailedCheck(_reason(error, request), detail)
+
+
+def _reason(error: BaseException | None, request: GeneratedRecoveryCheckRequest | None) -> str:
+    if request is not None:
+        # Unlike the checks of Path, this one answers also when the access to a folder was lost.
+        lost = [path.name for path in request.documents if not os.access(path, os.R_OK)]
+        if lost:
+            what = shown_text(lost[0]) if len(lost) == 1 else f"{len(lost)} of the PDFs"
+            return f"{what} can't be read any more. Is the drive still connected?"
+        if not all(os.access(path, os.R_OK) for path in _earlier(request).scan_paths):
+            return (
+                "The PDFs of the backup before this update are needed too, "
+                "and some can't be read any more."
+            )
+    if isinstance(error, GeneratedRecoveryCheckError):
+        return error.words
+    if isinstance(error, GeneratedRecoveryPassphraseRefused):
+        return "The passphrase of this backup doesn't open the PDFs."
+    if getattr(error, "code", None) == issue_codes.RECOVERY_HEAD_UNTRUSTED:
+        return "The PDFs hold another version than the one that was just saved."
+    if isinstance(error, OSError):
+        return "The computer couldn't read or write a file, so this says nothing about the PDFs."
+    return "The backup can't be opened with these PDFs."
+
+
+def _earlier(request: GeneratedRecoveryCheckRequest) -> RecoveryRequest:
+    return request.base_request or RecoveryRequest()
+
+
 def check_generated_recovery(
     request: GeneratedRecoveryCheckRequest, *, session: RecoverySession | None = None
 ) -> GeneratedRecoveryCheckResult:
@@ -52,7 +135,7 @@ def check_generated_recovery(
         raise ValueError("Choose backup documents to check.")
     cancellation_point()
     session = session or RecoverySession()
-    base = request.base_request or RecoveryRequest()
+    base = _earlier(request)
     config_path = request.config_path if request.config_path is not None else base.config_path
     expected_head = (
         request.expected_head_doc_hash
@@ -72,10 +155,13 @@ def check_generated_recovery(
     has_sheets = inspection.unlock.mode == "shards"
     passphrase = request.passphrase if request.passphrase is not None else base.passphrase
     if not has_sheets and passphrase:
-        inspection = inspect_recovery(
-            replace(inspection_request, passphrase=passphrase), session=session
-        )
-    _require_ready_inspection(inspection)
+        with _telling_a_wrong_passphrase():
+            inspection = inspect_recovery(
+                replace(inspection_request, passphrase=passphrase), session=session
+            )
+            _require_ready_inspection(inspection)
+    else:
+        _require_ready_inspection(inspection)
     if has_sheets:
         inspection = _minimum_root_sheet_quorum(inspection)
     cancellation_point()
@@ -85,15 +171,29 @@ def check_generated_recovery(
             inspection,
             replace(inspection_request, output_path=Path(temporary_directory) / "recovered"),
         )
-        recovered = execute_recover_plan(plan, session=session)
+        with _telling_a_wrong_passphrase():
+            recovered = execute_recover_plan(plan, session=session)
         cancellation_point()
         if not recovered.written_paths:
-            raise ValueError("No files were recovered from the supplied documents.")
+            raise GeneratedRecoveryCheckError(
+                "No files were recovered from the supplied documents.",
+                "The backup opens, but no files come out of it.",
+            )
         return GeneratedRecoveryCheckResult(
             file_count=len(recovered.written_paths),
             total_bytes=sum(Path(path).stat().st_size for path in recovered.written_paths),
             recovery_sheet_count=len(inspection.source.shard_frames) if has_sheets else 0,
         )
+
+
+@contextmanager
+def _telling_a_wrong_passphrase() -> Iterator[None]:
+    try:
+        yield
+    except ValueError as error:
+        if _WRONG_PASSPHRASE not in str(error):
+            raise
+        raise GeneratedRecoveryPassphraseRefused(str(error)) from error
 
 
 def _require_ready_inspection(inspection: RecoveryInspection) -> None:
@@ -103,13 +203,30 @@ def _require_ready_inspection(inspection: RecoveryInspection) -> None:
         if issue.code != issue_codes.PASSPHRASE_REQUIRED
     ]
     if other_issues:
-        raise ValueError(other_issues[0].message)
+        raise _issue_error(other_issues[0], inspection.unlock.required_shard_threshold)
     if inspection.unlock.mode == "missing":
         raise GeneratedRecoveryPassphraseRequired(
             "Enter the passphrase printed in the recovery document to check these PDFs."
         )
     if not inspection.unlock.satisfied:
-        raise ValueError("The supplied recovery sheets cannot unlock this backup.")
+        raise GeneratedRecoveryCheckError(
+            "The supplied recovery sheets cannot unlock this backup.", _WRONG_SHEETS
+        )
+
+
+def _issue_error(issue: BlockingIssue, needed: int | None) -> ValueError:
+    match issue.code:
+        case issue_codes.PASSPHRASE_SHARDS_UNDER_QUORUM:
+            return GeneratedRecoveryCheckError(issue.message, _too_few_sheets(needed))
+        case issue_codes.PASSPHRASE_SHARDS_INVALID:
+            return GeneratedRecoveryCheckError(issue.message, _WRONG_SHEETS)
+    return ValueError(issue.message)
+
+
+def _too_few_sheets(needed: int | None) -> str:
+    if needed is None:
+        return "There are not enough recovery sheets among the PDFs to open the backup."
+    return f"It takes {needed} recovery sheets to open the backup, and there are not that many."
 
 
 def _minimum_root_sheet_quorum(inspection: RecoveryInspection) -> RecoveryInspection:
@@ -126,13 +243,18 @@ def _minimum_root_sheet_quorum(inspection: RecoveryInspection) -> RecoveryInspec
         key=lambda item: item.payload.share_index,
     )
     if len(sheets) < threshold:
-        raise ValueError(f"Need at least {threshold} recovery sheets bound to the root backup.")
+        raise GeneratedRecoveryCheckError(
+            f"Need at least {threshold} recovery sheets bound to the root backup.",
+            _too_few_sheets(threshold),
+        )
     selected = sheets[:threshold]
     # Every supplied sheet was checked above. Actually reconstruct with only the
     # minimum quorum, so a saved phrase or extra sheets cannot mask a failed check.
     passphrase = recover_passphrase([item.payload for item in selected], verify_signatures=False)
     if passphrase != inspection.unlock.resolved_passphrase:
-        raise ValueError("The minimum recovery sheet quorum recovered a different passphrase.")
+        raise GeneratedRecoveryCheckError(
+            "The minimum recovery sheet quorum recovered a different passphrase.", _WRONG_SHEETS
+        )
     return replace(
         inspection,
         source=replace(inspection.source, shard_frames=tuple(item.frame for item in selected)),

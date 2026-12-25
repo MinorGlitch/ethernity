@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 import webbrowser
 from pathlib import Path
@@ -9,6 +10,7 @@ from click.testing import CliRunner
 
 import ethernity.main as root_entrypoint
 from ethernity import desktop
+from ethernity.app.desk.app import DeskApp
 from ethernity.main import main
 from ethernity.run.cli import cli
 from ethernity.run.command_registry import RUN_COMMANDS
@@ -37,6 +39,32 @@ def test_root_defaults_to_terminal_app(monkeypatch) -> None:
     monkeypatch.setattr(root_entrypoint, "run_app", lambda: calls.append("terminal"))
     assert main([]) == 0
     assert calls == ["terminal"]
+
+
+def test_the_terminal_app_is_the_desk(monkeypatch) -> None:
+    started = []
+    monkeypatch.setattr(root_entrypoint.bootstrap, "run_app", started.append)
+    assert main([]) == 0
+    (app,) = started
+    assert isinstance(app, DeskApp)
+
+
+def test_nothing_the_command_starts_loads_the_old_app() -> None:
+    # Other tests load it, so only a fresh process can tell. The desktop app comes along here.
+    script = (
+        "import sys, ethernity.main, ethernity.desktop\n"
+        "print(*sorted(name for name in sys.modules if name.startswith('ethernity.app.')))\n"
+    )
+    loaded = subprocess.run(
+        [sys.executable, "-c", script], check=True, capture_output=True, text=True
+    ).stdout.split()
+    assert "ethernity.app.desk.app" in loaded
+    shell = ("bootstrap", "browser", "desktop_session", "desktop_tray")
+    shared = ("desk", "output_paths", "path_selection")
+    kept = {f"ethernity.app.{name}" for name in (*shell, *shared)}
+    assert [
+        name for name in loaded if name not in kept and not name.startswith("ethernity.app.desk.")
+    ] == []
 
 
 @pytest.mark.parametrize(

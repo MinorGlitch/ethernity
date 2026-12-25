@@ -1,0 +1,541 @@
+"""What is loaded of an opened backup, and what reading it found.
+
+``OpenBackupSnapshot`` has everything the screens show, and which of the four tasks can use the
+backup. ``backup_reader`` makes it, and ``open_backup`` keeps it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Literal
+
+from ethernity.formats.extension_mode import UpdateMode
+from ethernity.tasks.file_summary import display_path, format_count
+from ethernity.tasks.recovery_inputs import CheckedSheet, SheetCount, SheetKind, count_sheets
+from ethernity.workflows.recovery.session import RecoverySession
+
+OpenTask = Literal["restore", "add_files", "replace_recovery_docs", "rebuild"]
+SourceForm = Literal["folder", "files", "text", "text_file", "export"]
+Phase = Literal["nothing", "reading", "locked", "open", "failed"]
+Signatures = Literal["verified", "missing", "wrong"]
+NewestAnswer = Literal["said_last", "fingerprint"]
+VersionState = Literal[
+    "usable", "not_loaded", "needs_earlier", "not_signed", "two_alike", "not_usable"
+]
+WayOnKey = Literal[
+    "add_files",
+    "type_text",
+    "allow_unsigned",
+    "change_passphrase",
+    "choose_another",
+    "add_sheets",
+    "add_signing_sheets",
+    "add_signing_pages",
+]
+
+_FILE_FORMS: tuple[SourceForm, ...] = ("folder", "files")
+
+_EXPORT_SUFFIXES = frozenset({".txt", ".text"})
+
+
+@dataclass(frozen=True, slots=True)
+class BackupSource:
+    """Where a backup comes from: a folder, files, pasted text, or a file with text or codes.
+
+    ``signature_text`` and ``signature_codes`` are for signatures that were kept apart.
+    """
+
+    form: SourceForm
+    paths: tuple[Path, ...] = ()
+    text: str | None = field(default=None, repr=False)
+    signature_text: Path | None = None
+    signature_codes: Path | None = None
+
+    @classmethod
+    def from_paths(cls, paths: Iterable[Path]) -> BackupSource:
+        """A single folder stays a folder. Anything else is a list of files."""
+
+        chosen = tuple(paths)
+        if len(chosen) == 1 and chosen[0].is_dir():
+            return cls("folder", chosen)
+        return cls("files", chosen)
+
+    @property
+    def takes_files(self) -> bool:
+        return self.form in _FILE_FORMS
+
+    @property
+    def name(self) -> str:
+        if self.form == "text":
+            return "pasted text"
+        if len(self.paths) == 1:
+            return display_path(self.paths[0])
+        return format_count(len(self.paths), "file")
+
+    def with_files(self, paths: Iterable[Path]) -> BackupSource:
+        """The same backup with more pages. Only a folder or files can grow."""
+
+        if not self.takes_files:
+            raise ValueError("Pages can't be added to typed or exported text.")
+        return replace(self, form="files", paths=tuple(dict.fromkeys((*self.paths, *paths))))
+
+
+@dataclass(frozen=True, slots=True)
+class WayOn:
+    """Something the user can do about it. ``key`` says what, ``label`` is what the user reads.
+
+    - "add_files" adds pages, and "add_signing_pages" adds signing-key sheets like pages. Rebuild
+      looks for those only there.
+    - "add_sheets" loads recovery sheets, and "add_signing_sheets" those for the signing key.
+    """
+
+    key: WayOnKey
+    label: str
+
+
+_MORE_PAGES = WayOn("add_files", "Load more pages")
+_RECOVERY_SHEETS = WayOn("add_sheets", "Load recovery sheets")
+_SIGNING_SHEETS = WayOn("add_signing_sheets", "Load signing-key sheets")
+_SIGNING_PAGES = WayOn("add_signing_pages", "Load signing-key sheets")
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    """Why a task can't use the backup now.
+
+    ``ways`` are what the user can load to change that. A way is only here when it can make the
+    reason go away, so there is none when something has to be taken out of the folder.
+    """
+
+    words: str
+    ways: tuple[WayOn, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class OpenProblem:
+    """Why a backup can't be read or unlocked. It never has a secret in it."""
+
+    code: str
+    words: str
+    detail: str = ""
+    ways: tuple[WayOn, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LoadedVersion:
+    """The original or an update, or a gap where updates are missing.
+
+    - ``index`` is 0 for the original.
+    - ``fingerprint`` is None for a gap.
+    - ``words`` say what is special about it, such as "newest you loaded".
+    - ``is_newest`` marks the newest that can be used. Loaded ones after it are left out.
+    - ``files`` are the paths and sizes of everything in it. Empty unless it is usable.
+    """
+
+    index: int
+    name: str
+    state: VersionState
+    words: str = ""
+    fingerprint: str | None = None
+    is_newest: bool = False
+    files: tuple[tuple[str, int], ...] = field(default=(), repr=False)
+
+    @property
+    def size(self) -> int:
+        return sum(size for _, size in self.files)
+
+
+@dataclass(frozen=True, slots=True)
+class LeftOut:
+    """The loaded updates that a restore of the newest usable version does not have, and why."""
+
+    words: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class NewestQuestion:
+    """The question whether a newer update was ever printed. ``said_last`` is the answer "no"."""
+
+    words: str
+    detail: str
+    said_last: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OpenBackupSnapshot:
+    """What reading a backup found.
+
+    - ``phase`` is "failed" when the pages can't be used, "locked" when they can, and "open" once
+      the backup was really decrypted.
+    - ``problem`` is what the user has to solve first. A locked backup need not have one.
+    - ``backup_id`` is None while it is not known which document is the original.
+    - ``signatures`` is the worst of all documents. "missing" and "wrong" are not the same thing.
+    - ``unsigned`` is whether it was opened without checking signatures.
+    - ``versions`` go from the original to the newest, with the gaps.
+    - ``sheets`` are those among the pages (without a file) and those that were loaded.
+    - ``by_passphrase`` is whether a passphrase unlocks it. Loaded recovery sheets then wait until
+      there are enough of them, and no task gets them.
+    - ``newest_works`` is whether everything that is loaded can be used together.
+    """
+
+    phase: Literal["locked", "open", "failed"]
+    form: SourceForm
+    problem: OpenProblem | None = None
+    documents: int = 0
+    backup_id: str | None = None
+    signatures: Signatures = "missing"
+    unsigned: bool = False
+    sealed: bool | None = None
+    update_mode: UpdateMode | None = None
+    versions: tuple[LoadedVersion, ...] = ()
+    foreign_documents: int = 0
+    newest_works: bool = False
+    sheets: tuple[CheckedSheet, ...] = ()
+    by_passphrase: bool = False
+
+    @property
+    def newest(self) -> LoadedVersion | None:
+        return next((version for version in self.versions if version.is_newest), None)
+
+    @property
+    def next_update(self) -> str | None:
+        """The name of the update after the newest one, whether it was ever made or not."""
+
+        return version_name(self.newest.index + 1) if self.newest is not None else None
+
+    @property
+    def left_out(self) -> LeftOut | None:
+        """The updates after the newest usable version that are loaded, but can't be used."""
+
+        newest = self.newest
+        if newest is None:
+            return None
+        versions = [
+            version
+            for version in self.versions
+            if version.index > newest.index and version.fingerprint is not None
+        ]
+        if not versions:
+            return None
+        *first, last = dict.fromkeys(f"{version.index:02}" for version in versions)
+        words = (
+            f"Updates {', '.join(first)} and {last} are left out"
+            if first
+            else f"Update {last} is left out"
+        )
+        faults = (_fault_of(version) for version in versions)
+        return LeftOut(words, next((fault.words for fault in faults if fault is not None), ""))
+
+    @property
+    def status(self) -> str:
+        """A few words for the header."""
+
+        signed = {
+            "verified": "signed",
+            "missing": "not signed",
+            "wrong": "wrong signature",
+        }[self.signatures]
+        return f"{signed}, {'unlocked' if self.phase == 'open' else 'locked'}"
+
+    @property
+    def needs(self) -> str | None:
+        """What it takes to unlock the backup. None when it is open or has a problem."""
+
+        if self.phase != "locked" or self.problem is not None:
+            return None
+        count = self.sheet_count("passphrase")
+        if count is None:
+            return "Type the passphrase or load recovery sheets"
+        return count.words
+
+    def version(self, index: int) -> LoadedVersion | None:
+        found = (item for item in self.versions if item.index == index and item.fingerprint)
+        return next(found, None)
+
+    def sheet_count(self, kind: SheetKind, *, among_pages_only: bool = False) -> SheetCount | None:
+        """Count the sheets that belong to the backup, also those that wait beside a passphrase."""
+
+        return count_sheets(_usable_sheets(self.sheets, among_pages_only=among_pages_only), kind)
+
+    def sheets_for_rebuild(self, kind: SheetKind) -> SheetCount | None:
+        """Count the sheets that a rebuild makes new ones of. None when it makes none.
+
+        The core takes those of the newest update, or else those of the original, never those in
+        between. Those among the pages count even when a passphrase opened the backup. The ones
+        loaded beside a passphrase don't, and signing-key sheets only when they are among the pages
+        and belong to the original.
+        """
+
+        wrong = {sheet.file for sheet in self.sheets if not sheet.fits}
+        used = [
+            sheet
+            for sheet in self.sheets
+            if sheet.fits
+            and (
+                sheet.file is None
+                or not (self.by_passphrase or sheet.kind == "signing_key" or sheet.file in wrong)
+            )
+        ]
+        original = self.versions[0].fingerprint if self.versions else None
+        newest = self.newest.fingerprint if self.newest is not None else None
+        for document in (newest, original) if kind == "passphrase" else (original,):
+            if document is not None:
+                count = count_sheets(used, kind, belonging_to=document)
+                if count is not None:
+                    return count
+        return None
+
+    @property
+    def rebuild_prints_passphrase(self) -> bool:
+        """Whether a rebuilt backup has no recovery sheets, so its guide has the passphrase."""
+
+        return self.sheets_for_rebuild("passphrase") is None
+
+    def needs_newest(self, task: OpenTask) -> bool:
+        """Whether the task has to know that nothing newer than what is loaded was printed."""
+
+        if task == "replace_recovery_docs":
+            return self.documents > 1
+        return task in ("add_files", "rebuild")
+
+    def newest_question(self, task: OpenTask) -> NewestQuestion | None:
+        """None when the task needs no answer, or while something that is loaded can't be used."""
+
+        newest = self.newest
+        if newest is None or not self.newest_works or not self.needs_newest(task):
+            return None
+        detail = {
+            "add_files": (
+                f"Then there would be two updates {newest.index + 1:02}. "
+                "You can't restore two of them together, only one or the other."
+            ),
+            "rebuild": "Its files would be missing from the new backup.",
+            "replace_recovery_docs": "Load it first, so the new sheets are made for all of it.",
+        }.get(task, "")
+        last = f"{newest.index:02}" if newest.index else "the original"
+        return NewestQuestion(
+            words=f"Did you ever print an {self.next_update}?",
+            detail=detail,
+            said_last=f"No, {last} is the last one",
+        )
+
+    def why_not(self, task: OpenTask) -> str | None:
+        """Why the task can't use this backup now, in words. None when it can."""
+
+        refusal = self.refusal(task)
+        return refusal.words if refusal is not None else None
+
+    def refusal(self, task: OpenTask) -> Refusal | None:
+        """The same with what helps. Whoever changes a reason changes its ways here too."""
+
+        if self.problem is not None:
+            return Refusal(self.problem.words, self.problem.ways)
+        if self.phase != "open":
+            return Refusal("Unlock it first")
+        if task == "restore":
+            return None
+        if self.unsigned:
+            fault = "is wrong" if self.signatures == "wrong" else "is missing"
+            return Refusal(f"Its signature {fault}. Only Restore can use it.")
+        if not self.newest_works:
+            return self._why_not_all()
+        if task == "add_files":
+            sealed = Refusal("This backup is sealed. It can't be updated.")
+            return sealed if self.sealed else None
+        if task == "replace_recovery_docs":
+            return self._why_no_new_sheets()
+        return self._why_no_rebuild()
+
+    def _why_not_all(self) -> Refusal:
+        if self.foreign_documents:
+            return Refusal("Pages of another backup are among these. Take them out.")
+        faults = (_fault_of(version) for version in self.versions)
+        found = next((fault for fault in faults if fault is not None), None)
+        if found is None:
+            return Refusal("These updates don't fit together.")
+        return found if self.form in _FILE_FORMS else Refusal(found.words)
+
+    def _why_no_new_sheets(self) -> Refusal | None:
+        if not self.sealed:
+            return None
+        count = self.sheet_count("signing_key")
+        if count is None:
+            words = "This backup is sealed. New sheets need its signing-key sheets."
+            return Refusal(words, (_SIGNING_SHEETS,))
+        if not count.complete:
+            return Refusal(f"This backup is sealed. {count.words}.", (_SIGNING_SHEETS,))
+        # The core takes every signing-key sheet it finds among the pages.
+        if any(
+            sheet.file is None and sheet.kind != "passphrase" and not sheet.fits
+            for sheet in self.sheets
+        ):
+            return Refusal(
+                "A signing-key sheet among these pages doesn't fit. Move it out of the folder."
+            )
+        return None
+
+    def _why_no_rebuild(self) -> Refusal | None:
+        if self.form not in _FILE_FORMS:
+            return Refusal("Load the pages as files to rebuild.")
+        original = self.versions[0].fingerprint
+        sheets = [
+            sheet
+            for sheet in _usable_sheets(self.sheets)
+            if sheet.belongs_to == original and (sheet.kind == "passphrase" or sheet.file is None)
+        ]
+        if not all(sheet.fits for sheet in sheets):
+            return Refusal(
+                "Some sheets don't belong together. Move the wrong ones out of the folder."
+            )
+        # Beside a passphrase the core gets no loaded sheets, but still finds those among the pages.
+        used = [sheet for sheet in sheets if sheet.file is None or not self.by_passphrase]
+        for kind in ("passphrase", "signing_key"):
+            count = count_sheets(used, kind)
+            if count is not None and not count.complete:
+                loaded = count_sheets(sheets, kind)
+                if loaded is not None and not loaded.complete:
+                    return _too_few_sheets(sheets, loaded)
+                return _too_few_sheets(used, count)
+        signing = any(sheet.kind == "signing_key" for sheet in sheets)
+        if signing and not self.sealed and self.rebuild_prints_passphrase:
+            waiting = count_sheets(sheets, "passphrase")
+            if waiting is not None:
+                return _too_few_sheets(sheets, waiting)
+            words = "It has signing-key sheets, but no recovery sheets. Load those too."
+            return Refusal(words, (_RECOVERY_SHEETS,))
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class BackupReading:
+    """What a worker needs to read a backup. Two are equal when they would find the same."""
+
+    source: BackupSource
+    passphrase: str | None = field(default=None, repr=False)
+    sheet_files: tuple[Path, ...] = ()
+    allow_unsigned: bool = False
+    session: RecoverySession = field(default_factory=RecoverySession, repr=False, compare=False)
+    unsigned_session: RecoverySession = field(
+        default_factory=RecoverySession, repr=False, compare=False
+    )
+
+
+def scans_in(files: Iterable[Path]) -> tuple[Path, ...]:
+    return tuple(path for path in files if path.suffix.lower() not in _EXPORT_SUFFIXES)
+
+
+def exports_in(files: Iterable[Path]) -> tuple[Path, ...]:
+    return tuple(path for path in files if path.suffix.lower() in _EXPORT_SUFFIXES)
+
+
+def files_with(sheets: Iterable[CheckedSheet], kind: SheetKind) -> frozenset[Path]:
+    """The files that hold sheets of this kind, whether they fit or not."""
+
+    return frozenset(
+        sheet.file for sheet in sheets if sheet.file is not None and sheet.kind == kind
+    )
+
+
+def files_to_use(
+    files: Iterable[Path], sheets: Sequence[CheckedSheet], *, by_passphrase: bool
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """The files with sheets that unlock the backup, and those with signing-key sheets.
+
+    None unlocks it beside a passphrase, because the core takes one or the other, never both. A
+    file with a wrong sheet is in neither, because the core stops at the first wrong one. A file
+    that was not read yet counts as one that unlocks.
+    """
+
+    wrong = {sheet.file for sheet in sheets if not sheet.fits}
+    signing = files_with(sheets, "signing_key")
+    usable = [path for path in files if path not in wrong]
+    return (
+        tuple(path for path in usable if path not in signing and not by_passphrase),
+        tuple(path for path in usable if path in signing),
+    )
+
+
+def _usable_sheets(
+    sheets: Sequence[CheckedSheet], *, among_pages_only: bool = False
+) -> tuple[CheckedSheet, ...]:
+    """Leave out files that hold a wrong sheet. The core refuses all the others in them too."""
+
+    wrong = {sheet.file for sheet in sheets if sheet.file is not None and not sheet.fits}
+    return tuple(
+        sheet
+        for sheet in sheets
+        if sheet.file not in wrong and not (among_pages_only and sheet.file is not None)
+    )
+
+
+def _too_few_sheets(sheets: Iterable[CheckedSheet], count: SheetCount) -> Refusal:
+    """All sheets of a kind have to be there, or none of them among the pages."""
+
+    is_recovery = count.kind == "passphrase"
+    among_pages = {
+        sheet.number for sheet in sheets if sheet.kind == count.kind and sheet.file is None
+    }
+    those = "the one" if len(among_pages) == 1 else "those"
+    if among_pages.issuperset(count.loaded):
+        those = "it" if len(among_pages) == 1 else "them"
+    else:
+        those = f"{those} among the pages"
+    found = len(count.loaded)
+    noun = "sheets" if is_recovery else "signing-key sheets"
+    or_else = f", or move {those} out of the folder" if among_pages else ""
+    return Refusal(
+        f"Found {found} of the {count.needed} {noun} needed. Load another{or_else}.",
+        (_RECOVERY_SHEETS if is_recovery else _SIGNING_PAGES,),
+    )
+
+
+def _fault_of(version: LoadedVersion) -> Refusal | None:
+    """What is wrong with a loaded version and what helps. None when nothing is.
+
+    More pages help only where something is missing. Two alike, for example, stay two.
+    """
+
+    name = version.name.capitalize()
+    match version.state:
+        case "needs_earlier":
+            return Refusal(f"{name} {version.words}. Load that one too.", (_MORE_PAGES,))
+        case "not_signed":
+            return Refusal(f"{name} is not signed. Load its signed pages.", (_MORE_PAGES,))
+        case "two_alike":
+            return Refusal(f"There are two different updates {version.index:02}. Take one out.")
+        case "not_usable":
+            return Refusal(f"{name} can't be used. Take it out.")
+        case _:
+            return None
+
+
+def version_name(index: int) -> str:
+    return f"update {index:02}" if index else "original"
+
+
+__all__ = [
+    "BackupReading",
+    "BackupSource",
+    "LeftOut",
+    "LoadedVersion",
+    "NewestAnswer",
+    "NewestQuestion",
+    "OpenBackupSnapshot",
+    "OpenProblem",
+    "OpenTask",
+    "Phase",
+    "Refusal",
+    "Signatures",
+    "SourceForm",
+    "VersionState",
+    "WayOn",
+    "WayOnKey",
+    "exports_in",
+    "files_to_use",
+    "files_with",
+    "scans_in",
+    "version_name",
+]

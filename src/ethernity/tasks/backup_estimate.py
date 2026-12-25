@@ -19,15 +19,28 @@ from ethernity.workflows.shared.requests import BackupRequest
 from ethernity.workflows.shared.standalone import encode_standalone_backup
 
 
+class BackupTooLarge(ValueError):
+    """More than one backup can hold. ``size`` and ``limit`` are bytes after encryption."""
+
+    def __init__(self, size: int, limit: int) -> None:
+        super().__init__(f"Estimated backup exceeds the encrypted size limit ({limit} bytes).")
+        self.size = size
+        self.limit = limit
+
+
 @dataclass(frozen=True, slots=True)
 class BackupEstimate:
-    """Exact input totals and estimated main-document pagination, without encryption."""
+    """Exact input totals and estimated main-document pagination, without encryption.
+
+    ``encrypted_bytes`` is the expected size after encryption, which is what has to fit on paper.
+    """
 
     file_count: int
     input_bytes: int
     document_bytes: int
     backup_pages: int
     qr_count: int
+    encrypted_bytes: int | None = None
 
 
 def estimate_backup(request: BackupRequest) -> BackupEstimate:
@@ -55,9 +68,7 @@ def estimate_backup(request: BackupRequest) -> BackupEstimate:
     cancellation_point()
     ciphertext_size = _estimated_age_size(len(document))
     if ciphertext_size > MAX_CIPHERTEXT_BYTES:
-        raise ValueError(
-            f"Estimated backup exceeds the encrypted size limit ({MAX_CIPHERTEXT_BYTES} bytes)."
-        )
+        raise BackupTooLarge(ciphertext_size, MAX_CIPHERTEXT_BYTES)
     doc_id = bytes(framing.DOC_ID_LEN)
     codec = prepared.config.cli_defaults.backup.qr_payload_codec
     chunk_size = choose_frame_chunk_size(
@@ -91,7 +102,8 @@ def estimate_backup(request: BackupRequest) -> BackupEstimate:
     inputs = service.qr_inputs(
         frames,
         "unused-backup-estimate.pdf",
-        qr_payloads=service.build_qr_payloads(frames, codec=codec),
+        # The pages depend on how many codes there are, not on what is in them.
+        qr_payloads=("code",) * len(frames),
         origin=DocumentOrigin(kind="root_backup"),
     )
     cancellation_point()
@@ -103,6 +115,7 @@ def estimate_backup(request: BackupRequest) -> BackupEstimate:
         document_bytes=len(document),
         backup_pages=summary.page_count,
         qr_count=len(frames),
+        encrypted_bytes=ciphertext_size,
     )
 
 
@@ -115,4 +128,4 @@ def _estimated_age_size(plaintext_size: int) -> int:
     return plaintext_size + 150 + 16 + 16 * stream_chunks
 
 
-__all__ = ["BackupEstimate", "estimate_backup"]
+__all__ = ["BackupEstimate", "BackupTooLarge", "estimate_backup"]

@@ -9,6 +9,8 @@ from click.testing import CliRunner
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.run.cli import cli
+from ethernity.tasks.backup import BackupTaskState
+from ethernity.tasks.saved_defaults import load_saved_settings_or_problem, state_from_saved_defaults
 from ethernity.tasks.settings import SettingsTaskState
 
 
@@ -204,3 +206,29 @@ def test_missing_config_file_is_a_command_error(run_command, tmp_path):
     assert result.exit_code == 1
     assert "Error:" in result.output
     assert "Traceback" not in result.output
+
+
+def test_usable_settings_are_loaded_without_a_problem(saved_config):
+    settings, problem = load_saved_settings_or_problem(saved_config)
+
+    assert problem is None
+    assert settings == SettingsTaskState.from_current(saved_config)
+
+
+@pytest.mark.parametrize("text", ["[page\nsize = ", '[page]\nsize = "A0"\n', None])
+def test_a_broken_settings_file_gives_the_built_in_settings_and_says_so(tmp_path, text):
+    config_path = tmp_path / "broken.toml"
+    if text is not None:
+        config_path.write_text(text, encoding="utf-8")
+
+    settings, problem = load_saved_settings_or_problem(config_path)
+
+    built_in = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
+    assert (settings.values, settings.options) == (built_in.values, built_in.options)
+    # Settings are still saved to the broken file, never to the one that comes with the program.
+    assert settings.config_path == config_path
+    assert problem is not None
+    assert (problem.code, problem.severity) == ("SETTINGS_FILE_UNUSABLE", "warning")
+    assert "built-in settings" in problem.message
+    assert state_from_saved_defaults(BackupTaskState, {}, settings).facts().recovery is not None
+    assert not config_path.exists() or config_path.read_text(encoding="utf-8") == text

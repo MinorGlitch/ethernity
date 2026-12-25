@@ -1,10 +1,9 @@
-"""Presentation-model invariants used by workflow widgets."""
+"""Presentation models refuse values that contradict each other."""
 
 from dataclasses import replace
 
 import pytest
 
-from ethernity.app.workflow_state import WorkflowUiState
 from ethernity.tasks.presentation.models import (
     ChoicePresentation,
     CompositeBodyPartPresentation,
@@ -16,12 +15,16 @@ from ethernity.tasks.presentation.models import (
     SourceBodyPresentation,
     StepPresentation,
     UnlockBodyPresentation,
+    WorkflowPresentation,
     WorkspaceAction,
 )
-from tests.support.workflow_widgets import (
-    sample_restore_workflow,
-    sample_source_body,
-)
+
+
+def _source_body() -> SourceBodyPresentation:
+    return SourceBodyPresentation(
+        primary_action=WorkspaceAction("load", "Load backup documents..."),
+        secondary_actions=(WorkspaceAction("text", "Paste printed text..."),),
+    )
 
 
 def test_workflow_presentation_enforces_typed_step_invariants() -> None:
@@ -38,14 +41,16 @@ def test_workflow_presentation_enforces_typed_step_invariants() -> None:
             )
         )
 
-    workflow = sample_restore_workflow(
+    workflow = WorkflowPresentation(
+        task_key="restore",
+        title="Restore files",
         active_step="unlock",
         steps=(
             StepPresentation(
                 "source",
                 "Backup source",
                 "4 scanned pages",
-                sample_source_body(selected="scans"),
+                _source_body(),
             ),
             StepPresentation(
                 "unlock",
@@ -56,6 +61,7 @@ def test_workflow_presentation_enforces_typed_step_invariants() -> None:
                 "error",
             ),
         ),
+        primary_action=WorkspaceAction("primary", "Review restore"),
     )
 
     assert workflow.active_step == "unlock"
@@ -93,44 +99,8 @@ def test_select_and_composite_presentations_enforce_keyed_structure() -> None:
     with pytest.raises(ValueError, match="requires a selected value"):
         replace(paper, value=None)
 
-    source = CompositeBodyPartPresentation("source", sample_source_body(), title="Backup documents")
+    source = CompositeBodyPartPresentation("source", _source_body(), title="Backup documents")
     with pytest.raises(ValueError, match="part keys must be unique"):
         CompositeBodyPresentation(parts=(source, source))
     with pytest.raises(ValueError, match="at least one part"):
         CompositeBodyPresentation()
-
-
-def test_workflow_ui_state_keeps_interaction_lifecycle_out_of_task_models() -> None:
-    state = WorkflowUiState.start("source", "unlock", "destination")
-
-    state.activate("unlock")
-    state.touch("unlock.method", "unlock.passphrase")
-    state.mark_review_attempted()
-    state.set_invalid_draft(
-        "unlock",
-        {"threshold": "6", "count": "3"},
-        message="Required sheets cannot exceed the total sheet count.",
-    )
-
-    assert state.active_step == "unlock"
-    assert state.is_touched("unlock.passphrase")
-    assert state.attempted_review
-    assert state.has_invalid_draft()
-    assert state.has_invalid_draft("unlock")
-    assert state.draft_values["unlock"] == {"threshold": "6", "count": "3"}
-    assert state.draft_error("unlock") == ("Required sheets cannot exceed the total sheet count.")
-
-    state.clear_draft("unlock")
-
-    assert not state.has_invalid_draft()
-    assert state.draft_error("unlock") is None
-
-    state.set_invalid_draft("unlock", {"threshold": ""}, message="Enter a threshold.")
-
-    state.reset_interaction()
-
-    assert not state.touched_fields
-    assert not state.attempted_review
-    assert not state.has_invalid_draft()
-    with pytest.raises(KeyError, match="unknown workflow step"):
-        state.activate("missing")

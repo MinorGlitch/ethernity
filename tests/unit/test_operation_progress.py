@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from ethernity.app.operation_progress import OperationProgress, OperationProgressSink
 from ethernity.core.execution_control import (
     ExecutionControl,
     OperationCancelled,
@@ -85,38 +84,3 @@ def test_last_checkpoint_prevents_publication_and_commit_rejects_cancellation(
         assert not control.request_cancel()
         cancellation_point()
     assert (final / "payload").read_bytes() == b"data"
-
-
-def test_progress_only_exposes_curated_activity_and_real_counts() -> None:
-    published: list[OperationProgress] = []
-    sink = OperationProgressSink(ExecutionControl(), published.append)
-    secret = "do-not-display-this-secret"
-    for event_type in ("started", "result", "error", "warning", "file"):
-        sink.emit(event_type, args={"passphrase": secret}, message=secret, path=secret)
-    sink.emit("phase", id="encrypt", label=secret)
-    sink.emit("progress", phase="encrypt", current=1, total=1, unit="step", label=secret)
-    assert sink.snapshot.total is None
-    sink.emit(
-        "progress",
-        phase="render",
-        current=2,
-        total=4,
-        unit="pages",
-        details={"document_type": "recovery", "passphrase": secret},
-    )
-    assert sink.snapshot.count_text == "Recovery text PDF: 2 of 4 pages"
-    assert secret not in repr(published)
-    assert secret not in repr(sink.snapshot)
-
-
-def test_progress_disables_cancel_at_final_write() -> None:
-    published: list[OperationProgress] = []
-    control = ExecutionControl()
-    sink = OperationProgressSink(control, published.append)
-    with execution_session(control), events.event_session(sink):
-        events.emit_phase(phase="publish", label="Publishing update")
-        assert published[-1].can_cancel
-        events.emit_finalizing()
-    assert published[-1].stage == "Saving output"
-    assert not published[-1].can_cancel
-    assert not control.request_cancel()

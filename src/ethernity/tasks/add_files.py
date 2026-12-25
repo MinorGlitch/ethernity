@@ -17,16 +17,32 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator
+import os
+import secrets
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from pydantic import ConfigDict, Field, PrivateAttr, model_validator
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from ethernity.config import load_cli_defaults, resolve_config_snapshot_path
+from ethernity.crypto.sharding import MAX_SHARES
+from ethernity.encoding.framing import DOC_ID_LEN
+from ethernity.extensions.staging import StagedExtensionPaths, extension_output_directory_name
 from ethernity.formats.extension_mode import UpdateMode
+from ethernity.page_sizes import paper_size_names, resolve_paper_size
+from ethernity.render.backend_dispatch import plan_document_summary
+from ethernity.render.service import RenderService
+from ethernity.render.types import DocumentOrigin
+from ethernity.tasks import file_scan
+from ethernity.tasks.backup_estimate import BackupEstimate
+from ethernity.tasks.backup_facts import SheetQuorum
+from ethernity.tasks.backup_files import check_pages
 from ethernity.tasks.backup_inputs import has_selected_inputs
+from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
 from ethernity.tasks.common_sections import (
     advanced_section,
     confirmed_source_section,
@@ -36,9 +52,12 @@ from ethernity.tasks.common_sections import (
 )
 from ethernity.tasks.file_summary import (
     display_path,
+    format_count,
     selected_paths_summary,
 )
 from ethernity.tasks.models import (
+    CreatedDocument,
+    DocumentKind,
     PreviewItem,
     TaskExecutionPlan,
     TaskExecutionResult,
@@ -49,24 +68,52 @@ from ethernity.tasks.models import (
     TaskSectionStatus,
     TaskValidation,
 )
+from ethernity.tasks.open_backup import (
+    OpenBackup,
+    OpenBackupSnapshot,
+    look_for_sheets_among_pages,
+)
+from ethernity.tasks.output_checks import check_save_folder
 from ethernity.tasks.page_layout import (
     ValidatedPaperSizeName,
     validate_backup_print_options,
+)
+from ethernity.tasks.page_plan import (
+    DocumentPages,
+    DocumentRow,
+    PagePlan,
+    PagePlanRequest,
+    PagesDoNotFit,
+    document_rows,
+    plan_backup_pages,
 )
 from ethernity.tasks.presentation.recovery import (
     signature_source_summary,
     unlock_input_summary,
 )
+from ethernity.tasks.qr_density import density_steps, saved_density
+from ethernity.tasks.readiness import Readiness, WayOut, cannot_save
 from ethernity.tasks.recovery_inputs import (
     has_recovery_source,
     has_unlock_inputs,
 )
+from ethernity.tasks.restore import restore_choices
+from ethernity.tasks.settings import SettingsTaskState
 from ethernity.tasks.source_assessment import (
     ContentRecoveryTaskState,
     SourceAssessmentRequest,
     SourceSelection,
 )
+from ethernity.workflows.add_files.capacity import require_rebuildable_result
 from ethernity.workflows.add_files.errors import AddFilesWorkflowError
+from ethernity.workflows.add_files.main_document_rendering import build_main_qr_payloads
+from ethernity.workflows.add_files.models import ExtensionPublication
+from ethernity.workflows.add_files.output_settings import resolve_add_files_output_settings
+from ethernity.workflows.add_files.prepare import (
+    encrypt_prepared_extension_document,
+    prepare_add_files_run,
+)
+from ethernity.workflows.add_files.recovery_rendering import build_recovery_inputs
 from ethernity.workflows.add_files.request import (
     AddFilesRequest,
     validate_recovery_sheet_counts,
@@ -78,6 +125,15 @@ from ethernity.workflows.add_files.service import (
     execute_add_files,
 )
 from ethernity.workflows.shared import issue_codes
+
+# Makes a key useless outside this process, so it can't be used to try passphrases.
+_KEY_SECRET = secrets.token_bytes(32)
+
+_MODES = (UpdateMode.CUMULATIVE, UpdateMode.INCREMENTAL)
+_MODE_WORDS = {
+    UpdateMode.CUMULATIVE: "all changes",
+    UpdateMode.INCREMENTAL: "only what is new",
+}
 
 
 @dataclass(frozen=True)
@@ -96,7 +152,8 @@ class AddFilesTaskState(ContentRecoveryTaskState):
     input_paths: list[Path] = Field(default_factory=list)
     input_dirs: list[Path] = Field(default_factory=list)
     base_dir: Path | None = None
-    passphrase: str | None = None
+    # Without a base_dir the saved one is used. The desk shows None as "automatic" and turns it off.
+    use_saved_base_dir: bool = True
     recovery_documents: list[Path] = Field(default_factory=list)
     recovery_payload_files: list[Path] = Field(default_factory=list)
     expected_head_doc_hash: str | None = None
@@ -130,6 +187,111 @@ class AddFilesTaskState(ContentRecoveryTaskState):
         validate_backup_print_options(self.design, self.paper_size, self.qr_chunk_size)
         validate_recovery_sheet_counts(self.recovery_threshold, self.recovery_sheet_count)
         return self
+
+    @property
+    def new_files(self) -> tuple[Path, ...]:
+        """The files and folders to add."""
+
+        return (*self.input_paths, *self.input_dirs)
+
+    @property
+    def answered(self) -> bool:
+        """Whether it is settled that the opened backup is the newest there is."""
+
+        return self.allow_stale_head or self.expected_head_doc_hash is not None
+
+    @property
+    def new_sheets(self) -> SheetQuorum | None:
+        if not self.create_recovery_sheets:
+            return None
+        return SheetQuorum(required=self.recovery_threshold, total=self.recovery_sheet_count)
+
+    def add_new_files(self, paths: Iterable[Path]) -> TaskIssue | None:
+        """Add files and folders. A folder takes over what is inside it. Looks at the disk."""
+
+        marked = self.new_files
+        for path in paths:
+            marked = file_scan.add_mark(marked, path)
+        return self._store_new_files(marked)
+
+    def leave_out(self, paths: Iterable[Path]) -> TaskIssue | None:
+        """Take files and folders away, also from inside an added folder. Looks at the disk."""
+
+        marked = self.new_files
+        try:
+            for path in paths:
+                marked = file_scan.remove_mark(marked, path)
+        except (OSError, ValueError):
+            return TaskIssue(
+                code="ADD_FILES_FOLDER_UNREADABLE",
+                message="The folder around it can't be opened. Remove the whole folder.",
+                section="files",
+            )
+        return self._store_new_files(marked)
+
+    def _store_new_files(self, marked: tuple[Path, ...]) -> TaskIssue | None:
+        # One that is gone stays what it was.
+        known = set(self.input_dirs)
+        folders = {path for path in marked if path in known or os.path.isdir(path)}
+        self.input_paths = [path for path in marked if path not in folders]
+        self.input_dirs = [path for path in marked if path in folders]
+        return None
+
+    def sheet_choices(self) -> tuple[ChoiceRow, ...]:
+        """How many new recovery sheets to make. None is usual, as the old ones still work."""
+
+        sheets, needed = self._sheet_steps(), self._needed_steps()
+        rows = [
+            ChoiceRow(
+                key="sheets",
+                label="Sheets",
+                value=str(sheets.current or "none"),
+                changed=sheets.current != 0,
+                can_go_down=sheets.can_go(-1),
+                can_go_up=sheets.can_go(1),
+            )
+        ]
+        if self.create_recovery_sheets:
+            rows.append(
+                ChoiceRow(
+                    key="needed",
+                    label="Needed",
+                    value=str(needed.current),
+                    changed=False,
+                    can_go_down=needed.can_go(-1),
+                    can_go_up=needed.can_go(1),
+                )
+            )
+        return tuple(rows)
+
+    def sheet_words(self) -> str:
+        sheets = self.new_sheets
+        if sheets is None:
+            return "Your old sheets open it too."
+        if sheets.total == 1:
+            return "The new sheet opens it. So do your old sheets."
+        some = "All" if sheets.required == sheets.total else f"Any {sheets.required} of the"
+        return f"{some} {sheets.total} new sheets open it. So do your old sheets."
+
+    def _sheet_steps(self) -> ChoiceSteps:
+        if not self.create_recovery_sheets:
+            # The first step gives the number that is usual, or the one that was chosen before.
+            return ChoiceSteps((0, self.recovery_sheet_count), 0, self._set_sheets)
+        return ChoiceSteps(range(MAX_SHARES + 1), self.recovery_sheet_count, self._set_sheets)
+
+    def _set_sheets(self, count: int) -> None:
+        self.create_recovery_sheets = count > 0
+        if count:
+            # In this order the number that is needed is never larger than how many there are.
+            self.recovery_threshold = min(self.recovery_threshold, count)
+            self.recovery_sheet_count = count
+
+    def _needed_steps(self) -> ChoiceSteps:
+        def store(count: int) -> None:
+            self.recovery_threshold = count
+
+        values = range(1, self.recovery_sheet_count + 1) if self.create_recovery_sheets else ()
+        return ChoiceSteps(values, self.recovery_threshold, store)
 
     def sections(self) -> tuple[TaskSection, ...]:
         output_dir = self.resolved_output_dir()
@@ -518,6 +680,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
                 ),
                 output_paths=output_paths,
                 recovery_check_paths=(result.qr_document_path,),
+                documents=_saved_documents(output_paths),
                 details=(
                     *details,
                     TaskResultDetail(
@@ -561,6 +724,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             ),
             details=details,
             next_steps=next_steps,
+            documents=_saved_documents(output_paths),
         )
 
     def recoverable_errors(self) -> tuple[TaskIssue, ...]:
@@ -568,7 +732,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
 
     def to_add_files_request(self) -> AddFilesRequest:
         base_dir = self.base_dir
-        if base_dir is None:
+        if base_dir is None and self.use_saved_base_dir:
             defaults = load_cli_defaults(self.config_path).add_files
             base_dir = Path(defaults.base_dir) if defaults.base_dir is not None else None
         return AddFilesRequest(
@@ -762,3 +926,570 @@ def _assessment_issue_section(issue: AddFilesIssue) -> str:
     ):
         return "freshness"
     return "source"
+
+
+def _saved_documents(paths: Sequence[Path]) -> tuple[CreatedDocument, ...]:
+    """The saved PDFs in the order they were made, without those that are gone.
+
+    The update is good without the numbers, so a PDF that can't be read only has none.
+    """
+
+    kinds: tuple[DocumentKind, ...] = ("backup", "guide", *("sheet" for _ in paths[2:]))
+    documents = []
+    for kind, path in zip(kinds, paths, strict=True):
+        pages: int | None = None
+        try:
+            pages = len(PdfReader(path).pages)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except (OSError, ValueError, PdfReadError):
+            pass
+        documents.append(CreatedDocument(path=path, kind=kind, pages=pages))
+    return tuple(documents)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UpdateCount:
+    """What was found out about one version of an update.
+
+    - ``key`` tells whether it still belongs to the update on screen: ask ``is_of``.
+    - ``rows`` are the added files and folders with their sizes, and what is wrong with them.
+    - ``measure`` is how much they are together.
+    - ``plan`` has the pages. None while they are not counted, and when ``problem`` says why not.
+    - ``problem_paths`` are the files to leave out to solve it.
+    """
+
+    key: str = field(repr=False)
+    rows: tuple[file_scan.FileRow, ...] = ()
+    measure: file_scan.InputMeasure | None = None
+    plan: PagePlan | None = None
+    problem: TaskIssue | None = None
+    problem_paths: tuple[Path, ...] = ()
+
+    def is_of(self, state: AddFilesTaskState) -> bool:
+        return self.key == update_count_key(state)
+
+
+# None of these is of any use for the pages: where it is saved, and which answer was given.
+_NOT_COUNTED = {"output_dir", "allow_stale_head", "expected_head_doc_hash"}
+
+
+def update_count_key(state: AddFilesTaskState) -> str:
+    """Name the version of an update that decides its pages. Reads nothing from the disk."""
+
+    parts = (state.model_dump(exclude=_NOT_COUNTED), state.answered)
+    return hashlib.blake2b(repr(parts).encode(), key=_KEY_SECRET, digest_size=16).hexdigest()
+
+
+def new_file_rows(state: AddFilesTaskState) -> tuple[file_scan.FileRow, ...]:
+    """The added files and folders as they are listed before anybody has looked at them."""
+
+    folders = frozenset(state.input_dirs)
+    return tuple(
+        file_scan.FileRow(key=str(path), name=path.name or str(path), folder=path in folders)
+        for path in state.new_files
+    )
+
+
+def measure_update(state: AddFilesTaskState) -> UpdateCount:
+    """Look at the added files, without reading them. Call it from a worker."""
+
+    key = update_count_key(state)
+    if not state.new_files:
+        return UpdateCount(key=key)
+    rows = tuple(
+        file_scan.measured_row(row, file_scan.measure_input(Path(row.key)))
+        for row in new_file_rows(state)
+    )
+    measure = file_scan.measure_inputs(state.new_files)
+    return UpdateCount(
+        key=key,
+        rows=rows,
+        measure=measure,
+        problem=_files_problem(state, measure),
+        problem_paths=measure.problem_paths,
+    )
+
+
+def update_base(state: AddFilesTaskState, snapshot: OpenBackupSnapshot) -> Path | None:
+    """The folder that the names in the backup start from. Looks at the disk.
+
+    None leaves it to the core, which takes the closest folder around the files. That fits as soon
+    as there is a file or a second folder. A folder alone would lose its own name, and all that it
+    doesn't have would count as taken out. So its name stays, unless it is the folder that the
+    backup was made from: then it has at least half of the files of the backup.
+    """
+
+    if state.base_dir is not None or state.input_paths or len(state.input_dirs) != 1:
+        return state.base_dir
+    (folder,) = state.input_dirs
+    known = snapshot.newest.files if snapshot.newest is not None else ()
+    found = sum(os.path.isfile(folder / path) for path, _size in known)
+    return folder if known and found * 2 >= len(known) else folder.parent
+
+
+def _with_shown_base(state: AddFilesTaskState, snapshot: OpenBackupSnapshot) -> AddFilesTaskState:
+    """A copy of the task that names the files as the screen says. Looks at the disk."""
+
+    run = state.model_copy()
+    run.base_dir = update_base(state, snapshot)
+    run.use_saved_base_dir = False
+    return run
+
+
+def count_update(
+    state: AddFilesTaskState, snapshot: OpenBackupSnapshot, measured: UpdateCount
+) -> UpdateCount:
+    """Make the update in memory and count the pages it takes.
+
+    It says no more than ``measured`` when that has a problem, and while the question whether the
+    backup is the newest is open. This unlocks the backup: call it from a worker, with a copy of
+    the task, while nothing else uses its recovery session.
+    """
+
+    if measured.measure is None or measured.problem is not None or not state.answered:
+        return measured
+    code = "ADD_FILES_PAGES_NOT_COUNTED"
+    try:
+        return replace(measured, plan=_plan_update_pages(state, snapshot))
+    except AddFilesWorkflowError as error:
+        code = problem_code(error)
+    except PagesDoNotFit as error:
+        code = "ADD_FILES_PASSPHRASE_TOO_LONG" if error.kind == "sheet" else code
+    except (OSError, RuntimeError, ValueError):
+        # Its text can have anything in it, so nobody gets to see it.
+        pass
+    return replace(measured, problem=update_problem(code))
+
+
+def _plan_update_pages(state: AddFilesTaskState, snapshot: OpenBackupSnapshot) -> PagePlan:
+    """The pages of the update as it would be made now. Nothing is written."""
+
+    run = _with_shown_base(state, snapshot)
+    prepared = prepare_add_files_run(run.to_add_files_request(), session=state.recovery_session)
+    output = resolve_add_files_output_settings(prepared, create_layout_debug_dir=False)
+    encrypted = encrypt_prepared_extension_document(prepared)
+    require_rebuildable_result(prepared, encrypted.built)
+
+    nowhere = Path("unused-page-plan")
+    update = ExtensionPublication(
+        prepared=prepared,
+        encrypted=encrypted,
+        paths=StagedExtensionPaths(nowhere, nowhere, (0, 0), (0, 0), nowhere, nowhere),
+    )
+    service = RenderService(output.config)
+    origin = DocumentOrigin(
+        kind="extension",
+        extension_index=prepared.next_index,
+        update_mode=encrypted.built.document.header.update_mode,
+        root_doc_id=prepared.root_doc_hash[:DOC_ID_LEN].hex(),
+    )
+    frames, signature, codes, payloads = build_main_qr_payloads(
+        update, output_settings=output, render_service=service
+    )
+    main = service.qr_inputs(codes, nowhere, qr_payloads=payloads, origin=origin)
+    guide = build_recovery_inputs(
+        update,
+        output_settings=output,
+        render_service=service,
+        frames=frames,
+        auth_frame=signature,
+        layout_debug_json_path=lambda _folder, _name: None,
+        origin=origin,
+    )
+    return PagePlan(
+        documents=(
+            DocumentPages(
+                kind="backup", pages=plan_document_summary(main).page_count, codes=len(payloads)
+            ),
+            DocumentPages(kind="guide", pages=plan_document_summary(guide).page_count),
+            *_plan_new_sheets(
+                state.new_sheets,
+                PagePlanRequest(
+                    estimate=_ANY_ESTIMATE,
+                    recovery=state.new_sheets,
+                    signing_recovery=None,
+                    design=output.config.design_name,
+                    paper_size=output.config.paper_size,
+                    config_path=state.config_path,
+                    own_passphrase=prepared.encryption_passphrase,
+                ),
+            ),
+        ),
+        exact=True,
+    )
+
+
+# The pages of a sheet depend on the passphrase alone, and not on how large the backup is.
+_ANY_ESTIMATE = BackupEstimate(
+    file_count=1, input_bytes=1, document_bytes=1, backup_pages=1, qr_count=1, encrypted_bytes=1
+)
+
+
+def _plan_new_sheets(
+    sheets: SheetQuorum | None, request: PagePlanRequest
+) -> tuple[DocumentPages, ...]:
+    if sheets is None:
+        return ()
+    documents = plan_backup_pages(request).documents
+    return tuple(document for document in documents if document.kind == "sheet")
+
+
+def update_documents(state: AddFilesTaskState) -> PagePlan:
+    """Name the PDFs without counting their pages, which takes no time."""
+
+    total = state.new_sheets.total if state.new_sheets is not None else 0
+    return PagePlan(
+        documents=(
+            DocumentPages(kind="backup", pages=None),
+            DocumentPages(kind="guide", pages=None),
+            *(
+                DocumentPages(kind="sheet", pages=None, number=number, total=total)
+                for number in range(1, total + 1)
+            ),
+        ),
+        exact=False,
+    )
+
+
+def update_name(snapshot: OpenBackupSnapshot) -> str:
+    """The name of the update that is made, for the start of a line."""
+
+    return (snapshot.next_update or "update").capitalize()
+
+
+def update_rows(
+    plan: PagePlan, snapshot: OpenBackupSnapshot, *, counting: bool = False
+) -> tuple[DocumentRow, ...]:
+    """List the PDFs of the update. The first one has its number."""
+
+    return tuple(
+        replace(row, name=update_name(snapshot)) if row.kind == "backup" else row
+        for row in document_rows(plan, counting=counting)
+    )
+
+
+_NAMES_ALIKE = "ADD_FILES_NAMES_ALIKE"
+
+# What is wrong in a few words, and what helps.
+_PROBLEMS: dict[str, tuple[str, str]] = {
+    issue_codes.ADD_FILES_NO_CHANGES: (
+        "Nothing new in these files",
+        "The backup has them already, just as they are.",
+    ),
+    issue_codes.DELETE_NOT_SUPPORTED: (
+        "An update can't take files out",
+        "The backup has more files in this folder than there are now. "
+        "Add only the files that are new or changed.",
+    ),
+    _NAMES_ALIKE: (
+        "Names don't match the backup",
+        "Some of these files are in the backup under another path. "
+        "Set 'Keep paths from' in the options to the folder that the original was made from.",
+    ),
+    issue_codes.INVALID_INPUT: (
+        "These files can't be added",
+        "Leave out links. If 'Keep paths from' is set in the options, "
+        "it has to be a folder around all of the files.",
+    ),
+    issue_codes.ADD_FILES_NOT_REBUILDABLE: (
+        "Too much for one backup",
+        "Add fewer or smaller files, or make a new backup of them.",
+    ),
+    issue_codes.EXTENSION_TOO_LARGE: (
+        "Too much for one update",
+        "Add fewer or smaller files, or make a new backup of them.",
+    ),
+    issue_codes.NOT_FOUND: (
+        "A file or folder is gone",
+        "One of the files, or the folder to keep paths from, is not there any more.",
+    ),
+    "ADD_FILES_PASSPHRASE_TOO_LONG": (
+        "Passphrase too long",
+        "It doesn't fit on a new sheet. Go on without new sheets.",
+    ),
+    "ADD_FILES_PAGES_NOT_COUNTED": (
+        "Pages can't be counted",
+        "Check the files and the options.",
+    ),
+}
+_OTHER_PROBLEM = ("This update can't be made", "Check the files and the options.")
+
+_FILE_PROBLEMS: dict[file_scan.InputProblem, str] = {
+    "missing": "{what} {be} gone",
+    "link": "{what} can't be added: only a link",
+    "unreadable": "{what} can't be opened",
+    "empty": "No files in there",
+    "too_large": "Too much for one update",
+    "too_many_files": "Too many files",
+}
+
+
+def problem_code(error: AddFilesWorkflowError) -> str:
+    """The code of an error, with one of its own for names that are nearly those of the backup."""
+
+    return _NAMES_ALIKE if "path_aliases" in error.details else error.code
+
+
+def problem_words(code: str) -> tuple[str, str]:
+    """What an error of the core is about, and what helps. Never the text of the error."""
+
+    return _PROBLEMS.get(code, _OTHER_PROBLEM)
+
+
+def update_problem(code: str) -> TaskIssue:
+    return TaskIssue(code=code, message=problem_words(code)[0], section="files")
+
+
+def _files_problem(state: AddFilesTaskState, measure: file_scan.InputMeasure) -> TaskIssue | None:
+    if measure.problem is None:
+        return None
+    paths = measure.problem_paths
+    folders = [path for path in paths if path in state.input_dirs or os.path.isdir(path)]
+    noun = "folder" if paths and len(folders) == len(paths) else "file"
+    words = _FILE_PROBLEMS[measure.problem].format(
+        what=format_count(len(paths), noun), be="is" if len(paths) == 1 else "are"
+    )
+    return TaskIssue(code=f"ADD_FILES_{measure.problem.upper()}", message=words, section="files")
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateFolderCheck:
+    """What was found at the folder of an update. ``pages`` can be loaded if it is one already."""
+
+    folder: Path
+    issue: TaskIssue | None = None
+    pages: tuple[Path, ...] = ()
+
+
+def _usable_pages(paths: Sequence[Path]) -> tuple[Path, ...]:
+    return check_pages(paths).usable
+
+
+def check_update_folder(
+    folder: Path, *, look: Callable[[Sequence[Path]], tuple[Path, ...]] = _usable_pages
+) -> UpdateFolderCheck:
+    """Tell what is wrong with the folder. Reads the pages in one that is there already.
+
+    Call it from a worker.
+    """
+
+    issue = check_save_folder(folder, must_be_new=True)
+    there = issue is not None and issue.code == _IS_THERE and folder.is_dir()
+    return UpdateFolderCheck(folder, issue, look((folder,)) if there else ())
+
+
+_IS_THERE = "SAVE_FOLDER_EXISTS"
+
+
+def update_folder(
+    state: AddFilesTaskState, snapshot: OpenBackupSnapshot, here: Path
+) -> Path | None:
+    """The new folder of the update, in ``here`` unless the user chose another place.
+
+    None while the backup is not open.
+    """
+
+    if snapshot.newest is None or snapshot.versions[0].fingerprint is None:
+        return None
+    name = extension_output_directory_name(
+        bytes.fromhex(snapshot.versions[0].fingerprint), snapshot.newest.index + 1
+    )
+    parent = state.output_dir.parent if state.output_dir is not None else here
+    return file_scan.absolute_path(parent) / name
+
+
+def update_readiness(
+    state: AddFilesTaskState,
+    opened: OpenBackup,
+    count: UpdateCount | None,
+    folder: UpdateFolderCheck | None,
+) -> Readiness:
+    """Say whether the update can be made now.
+
+    ``count`` is the last one there is. It is left aside when the update has changed since.
+    ``folder`` is what ``check_update_folder`` said, or None while it is not back yet.
+    """
+
+    snapshot = opened.snapshot
+    if snapshot is None or (reason := snapshot.why_not("add_files")) is not None:
+        words = reason if snapshot is not None else opened.why_not("add_files")
+        return Readiness(words or "", "asks", blocks=True)
+    if not state.new_files:
+        return Readiness("Choose files to add", "asks", blocks=True)
+    count = count if count is not None and count.is_of(state) else None
+    if count is not None and count.problem is not None and count.problem_paths:
+        label = "Leave it out" if len(count.problem_paths) == 1 else "Leave them out"
+        way_out = WayOut("leave_out", label)
+        return Readiness(count.problem.message, "wrong", blocks=True, way_out=way_out)
+    if folder is not None and folder.issue is not None:
+        cannot = cannot_save(folder.issue)
+        if folder.issue.code != _IS_THERE:
+            return cannot
+        return replace(cannot, words=f"{update_name(snapshot)} is already here")
+    if opened.asks_newest("add_files"):
+        return Readiness("1 question left", "asks", blocks=True)
+    if count is not None and count.problem is not None:
+        words, detail = problem_words(count.problem.code)
+        known = count.problem.code in _PROBLEMS
+        return Readiness(
+            count.problem.message or words, "wrong", blocks=True, detail=detail if known else None
+        )
+    plan = count.plan if count is not None else None
+    pdfs = format_count((plan or update_documents(state)).pdfs, "PDF")
+    if plan is None or plan.pages is None:
+        return Readiness(f"{pdfs}, counting pages", "counting", blocks=False)
+    return Readiness(f"{pdfs}, {format_count(plan.pages, 'page')}", "ready", blocks=False)
+
+
+def print_choices(state: AddFilesTaskState, settings: SettingsTaskState) -> tuple[str, str]:
+    """The design and the paper size of the update. Without a choice they are the saved ones."""
+
+    return state.design or settings.design, state.paper_size or settings.paper_size
+
+
+def step_print_choice(
+    state: AddFilesTaskState, settings: SettingsTaskState, *, design: int = 0, paper: int = 0
+) -> None:
+    """Take the next design or paper size (1), or the one before (-1), that goes with the other."""
+
+    now = print_choices(state, settings)
+    chosen = 0 if design else 1
+    names: Sequence[str] = settings.available_designs if design else paper_size_names()
+    place = names.index(now[chosen]) if now[chosen] in names else 0
+    for distance in range(1, len(names)):
+        name = names[(place + distance * (design or paper)) % len(names)]
+        pair = (name, now[1]) if design else (now[0], name)
+        try:
+            validate_backup_print_options(*pair, None)
+        except ValueError:
+            continue
+        # One after the other, a pair that does not go together could be there for a moment.
+        state.design = None
+        state.paper_size, state.design = resolve_paper_size(pair[1]).name, pair[0]
+        return
+
+
+def update_options(
+    state: AddFilesTaskState, opened: OpenBackup, settings: SettingsTaskState
+) -> tuple[ChoiceRow, ...]:
+    """The options that few updates need. The first two are of the opened backup."""
+
+    of_backup = {row.key: row for row in restore_choices(opened)}
+    mode, density = _mode_steps(state, opened), _density_steps(state, settings)
+    fixed = opened.snapshot is not None and opened.snapshot.update_mode is not None
+    saved = saved_density(settings)
+    return (
+        *(of_backup[key] for key in ("source", "signatures") if key in of_backup),
+        ChoiceRow(
+            key="base_dir",
+            label="Keep paths from",
+            value="automatic" if state.base_dir is None else display_path(state.base_dir),
+            hint="Must match the original",
+            changed=state.base_dir != settings.path_value("add_files_base_dir"),
+            can_go_down=False,
+            can_go_up=False,
+            kind="pick",
+        ),
+        ChoiceRow(
+            key="update_mode",
+            label="Update holds",
+            value=_MODE_WORDS[_MODES[mode.current]],
+            hint=(
+                "Set by the first update"
+                if fixed
+                else "All changes: you need only the newest update"
+                if mode.current == 0
+                else "Only what is new: you need every update"
+            ),
+            changed=not fixed and mode.current != 0,
+            can_go_down=mode.can_go(-1),
+            can_go_up=mode.can_go(1),
+        ),
+        ChoiceRow(
+            key="qr_chunk_size",
+            label="QR code density",
+            value=f"{density.current} bytes",
+            hint="More: fewer pages, finer codes",
+            changed=density.current != saved,
+            can_go_down=density.can_go(-1),
+            can_go_up=density.can_go(1),
+        ),
+    )
+
+
+def step_update_choice(
+    state: AddFilesTaskState, opened: OpenBackup, key: str, step: int, settings: SettingsTaskState
+) -> TaskIssue | None:
+    """Change a choice of the kind "step". The others are set in a dialog."""
+
+    match key:
+        case "sheets":
+            return state._sheet_steps().go(step)
+        case "needed":
+            return state._needed_steps().go(step)
+        case "update_mode":
+            return _mode_steps(state, opened).go(step)
+        case "qr_chunk_size":
+            return _density_steps(state, settings).go(step)
+    return CANNOT_STEP
+
+
+def _mode_steps(state: AddFilesTaskState, opened: OpenBackup) -> ChoiceSteps:
+    snapshot = opened.snapshot
+    fixed = snapshot.update_mode if snapshot is not None else None
+
+    def store(place: int) -> None:
+        state.update_mode = None if place == 0 else _MODES[place]
+
+    current = _MODES.index(fixed or state.update_mode or UpdateMode.CUMULATIVE)
+    return ChoiceSteps((0, 1) if fixed is None else (), current, store)
+
+
+def _density_steps(state: AddFilesTaskState, settings: SettingsTaskState) -> ChoiceSteps:
+    def choose(density: int | None) -> None:
+        state.qr_chunk_size = density
+
+    return density_steps(state.qr_chunk_size, settings, choose)
+
+
+def update_to_run(
+    state: AddFilesTaskState, snapshot: OpenBackupSnapshot, folder: Path
+) -> AddFilesTaskState:
+    """A copy of the task that makes exactly what is on screen, in ``folder``.
+
+    It can look at the pages, so call it from a worker.
+    """
+
+    run = _with_shown_base(state, snapshot)
+    if snapshot.update_mode is not None:
+        # The series decides. A choice made for another backup would stop the run.
+        run.update_mode = None
+    run.output_dir = folder
+    look_for_sheets_among_pages(run)
+    return run
+
+
+__all__ = [
+    "AddFilesTaskState",
+    "UpdateCount",
+    "UpdateFolderCheck",
+    "check_update_folder",
+    "count_update",
+    "measure_update",
+    "new_file_rows",
+    "print_choices",
+    "problem_code",
+    "problem_words",
+    "step_print_choice",
+    "step_update_choice",
+    "update_base",
+    "update_count_key",
+    "update_documents",
+    "update_folder",
+    "update_name",
+    "update_options",
+    "update_readiness",
+    "update_rows",
+    "update_to_run",
+]

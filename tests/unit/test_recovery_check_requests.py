@@ -5,12 +5,12 @@ from typing import Literal
 
 import pytest
 
-from ethernity.app.execution import ReviewedTask
-from ethernity.app.recovery_check_requests import generated_recovery_request
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.models import TaskExecutionResult, TaskResultDetail
 from ethernity.tasks.rebuild import RebuildTaskState
+from ethernity.tasks.recovery_check_requests import generated_recovery_request
+from ethernity.tasks.reviewed import ReviewedTask
 
 
 def test_generated_update_check_keeps_ancestry_and_pins_new_head(tmp_path: Path) -> None:

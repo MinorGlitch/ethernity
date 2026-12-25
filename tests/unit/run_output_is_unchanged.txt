@@ -1,0 +1,571 @@
+$ ethernity run --help
+Usage: ethernity run [OPTIONS] COMMAND [ARGS]...
+
+  Run scriptable Ethernity tasks.
+
+Options:
+  --config FILE  Use this configuration file.
+  --quiet        Skip the review tables when running a task. Also on when
+                 saved in Settings.
+  --no-color     Print without color. Also on when saved in Settings.
+  -h, --help     Show this message and exit.
+
+Commands:
+  add-files              Add or replace files in an existing backup.
+  backup                 Create a backup.
+  print-kit              Create a printable offline recovery kit PDF.
+  rebuild                Rebuild a backup from its latest recoverable state.
+  replace-recovery-docs  Create replacement recovery documents for an...
+  restore                Restore files.
+--- errors
+--- exit 0
+$ ethernity run backup --help
+Usage: ethernity run backup [OPTIONS]
+
+  Create a backup.
+
+Options:
+  --input PATH                    File or folder to include. Repeat for
+                                  multiple paths.
+  --input-dir DIRECTORY           Folder to include. Repeat for multiple
+                                  folders.
+  --base-dir DIRECTORY            Base folder used for relative paths in the
+                                  backup. Defaults to the saved setting.
+  --output-dir DIRECTORY          Parent folder for backup-<id>. Defaults to
+                                  the saved setting, then the current folder.
+  --recovery-threshold INTEGER RANGE
+                                  How many recovery documents will be needed.
+                                  Defaults to the saved setting, then 2.
+                                  [1<=x<=255]
+  --recovery-count INTEGER RANGE  How many recovery documents to create.
+                                  Defaults to the saved setting, then 3. Use 0
+                                  for passphrase-only recovery.  [0<=x<=255]
+  --signing-key-mode [embedded|sharded]
+                                  How the backup signing key is stored.
+                                  Defaults to the saved setting, then
+                                  embedded.
+  --signing-key-threshold INTEGER RANGE
+                                  How many signing-key recovery documents will
+                                  be needed.  [1<=x<=255]
+  --signing-key-count INTEGER RANGE
+                                  How many signing-key recovery documents to
+                                  create.  [1<=x<=255]
+  --qr-chunk-size INTEGER RANGE   Payload bytes per QR chunk.  [x>=1]
+  --paper [A4|LETTER|A5]          Paper size. Defaults to the saved setting.
+  --design TEXT                   Built-in render style. Defaults to the saved
+                                  setting.
+  --preview                       Preview the task without writing files.
+  --yes                           Run without interactive confirmation.
+  --passphrase TEXT               Use this passphrase. Omit both passphrase
+                                  options to generate one. The value is
+                                  visible in shell history and the process
+                                  list; prefer --passphrase-file.
+  --passphrase-file FILE          Read the passphrase from the single line in
+                                  this file, or from stdin with '-'.
+  --passphrase-words [12|15|18|21|24]
+                                  Generated passphrase word count.
+  -h, --help                      Show this message and exit.
+--- errors
+--- exit 0
+$ ethernity run restore --help
+Usage: ethernity run restore [OPTIONS]
+
+  Restore files.
+
+Options:
+  --scan PATH                     PDF, image, or folder containing backup
+                                  scans.
+  --recovery-text FILE            Recovery text file.
+  --passphrase TEXT               Passphrase to unlock the backup. The value
+                                  is visible in shell history and the process
+                                  list; prefer --passphrase-file.
+  --passphrase-file FILE          Read the passphrase from the single line in
+                                  this file, or from stdin with '-'.
+  --recovery-document PATH        Printed recovery document path. Repeat for
+                                  multiple documents.
+  --payloads-file FILE            File containing backup QR payloads.
+  --auth-text, --auth-fallback-file FILE
+                                  Authentication recovery text file.
+  --auth-payloads-file FILE       File containing authentication payloads.
+  --recovery-payloads-file FILE   File containing recovery document payloads.
+                                  Repeat for multiple files.
+  --extension-index INTEGER RANGE
+                                  Restore one backup update.  [x>=0]
+  --extension-doc-hash TEXT       Restore the backup update with this
+                                  fingerprint.
+  --expected-head TEXT            Expected latest backup fingerprint.
+  --allow-unsigned                Allow unsigned legacy recovery payloads.
+  --output PATH                   New or empty folder for recovered files,
+                                  including single-file backups. Defaults to
+                                  the saved setting.
+  --preview                       Preview the task without writing files.
+  --yes                           Run without interactive confirmation.
+  -h, --help                      Show this message and exit.
+--- errors
+--- exit 0
+$ ethernity run add-files --help
+Usage: ethernity run add-files [OPTIONS]
+
+  Add or replace files in an existing backup.
+
+Options:
+  --scan PATH                     Backup PDF, image, or folder of documents.
+                                  Repeat for multiple inputs.
+  --recovery-text FILE            Recovery text file containing the backup
+                                  documents.
+  --payloads-file FILE            File containing backup QR payloads.
+  --auth-text, --auth-fallback-file FILE
+                                  Authentication recovery text file.
+  --auth-payloads-file FILE       File containing authentication payloads.
+  --output-dir DIRECTORY          New folder for the update documents.
+                                  Defaults to backup-<original-
+                                  id>-update-<number> in the current
+                                  directory.
+  --input PATH                    File to add or replace. Repeat for multiple
+                                  files.
+  --input-dir DIRECTORY           Folder to add or replace. Repeat for
+                                  multiple folders.
+  --base-dir DIRECTORY            Base folder used for relative paths in the
+                                  update.
+  --passphrase TEXT               Passphrase to unlock the backup. The value
+                                  is visible in shell history and the process
+                                  list; prefer --passphrase-file.
+  --passphrase-file FILE          Read the passphrase from the single line in
+                                  this file, or from stdin with '-'.
+  --update-mode [cumulative|incremental]
+                                  Choose for the first update only. Cumulative
+                                  (default) needs the original and latest
+                                  update; incremental can print less but needs
+                                  every update. Existing series keep their
+                                  mode.
+  --recovery-document PATH        Recovery document path. Repeat for multiple
+                                  documents.
+  --recovery-payloads-file FILE   File containing recovery document payloads.
+                                  Repeat for multiple files.
+  --expected-head TEXT            Expected latest backup fingerprint.
+  --allow-stale-head              Accept that the loaded documents may omit a
+                                  newer version.
+  --new-recovery-sheets / --no-new-recovery-sheets
+                                  After publishing, create passphrase recovery
+                                  sheets bound to the root backup.
+  --recovery-threshold INTEGER RANGE
+                                  How many of the new recovery sheets will be
+                                  needed.  [default: 2; 1<=x<=255]
+  --recovery-count INTEGER RANGE  How many new recovery sheets to create.
+                                  [default: 3; 1<=x<=255]
+  --qr-chunk-size INTEGER RANGE   Payload bytes per QR chunk.  [x>=1]
+  --paper [A4|LETTER|A5]
+  --design TEXT                   Built-in render style; otherwise use the
+                                  saved style.
+  --preview                       Preview the task without writing files.
+  --yes                           Run without interactive confirmation.
+  -h, --help                      Show this message and exit.
+--- errors
+--- exit 0
+$ ethernity run rebuild --help
+Usage: ethernity run rebuild [OPTIONS]
+
+  Rebuild a backup from its latest recoverable state.
+
+Options:
+  --backup-folder DIRECTORY       Generated backup folder to rebuild from.
+  --scan PATH                     Printed/scanned backup source. Repeat for
+                                  multiple paths.
+  --output-dir DIRECTORY          Parent folder for the rebuilt backup-<id>
+                                  folder.
+  --passphrase TEXT               Passphrase to unlock the backup. The value
+                                  is visible in shell history and the process
+                                  list; prefer --passphrase-file.
+  --passphrase-file FILE          Read the passphrase from the single line in
+                                  this file, or from stdin with '-'.
+  --recovery-document PATH        Recovery document path. Repeat for multiple
+                                  documents.
+  --recovery-payloads-file FILE   File containing recovery document payloads.
+                                  Repeat for multiple files.
+  --auth-text, --auth-fallback-file FILE
+                                  Authentication recovery text file.
+  --auth-payloads-file FILE       File containing authentication payloads.
+  --qr-chunk-size INTEGER RANGE   Payload bytes per QR chunk.  [x>=1]
+  --expected-head TEXT            Expected latest backup fingerprint.
+  --allow-stale-head              Accept that the loaded documents may omit a
+                                  newer version.
+  --paper [A4|LETTER|A5]          Paper size. Defaults to the saved setting.
+  --design TEXT                   Built-in render style. Defaults to the saved
+                                  setting.
+  --preview                       Preview the task without writing files.
+  --yes                           Run without interactive confirmation.
+  -h, --help                      Show this message and exit.
+--- errors
+--- exit 0
+$ ethernity run replace-recovery-docs --help
+Usage: ethernity run replace-recovery-docs [OPTIONS]
+
+  Create replacement recovery documents for an existing backup.
+
+Options:
+  --scan PATH                     Printed/scanned backup source. Repeat for
+                                  multiple paths.
+  --recovery-text FILE            Recovery text file for the existing backup.
+  --payloads-file FILE            File containing existing backup QR payloads.
+  --passphrase TEXT               Passphrase to unlock the backup. The value
+                                  is visible in shell history and the process
+                                  list; prefer --passphrase-file.
+  --passphrase-file FILE          Read the passphrase from the single line in
+                                  this file, or from stdin with '-'.
+  --recovery-document PATH        Existing recovery document path. Repeat for
+                                  multiple documents.
+  --recovery-payloads-file FILE   File containing existing recovery document
+                                  payloads. Repeat for multiple files.
+  --signing-key-payloads-file FILE
+                                  File containing signing-key recovery
+                                  payloads. Repeat for multiple files.
+  --output-dir DIRECTORY          Where replacement recovery documents will be
+                                  saved.
+  --expected-head TEXT            Expected latest backup fingerprint.
+  --allow-stale-head              Accept scan source freshness risk.
+  --recovery-threshold INTEGER RANGE
+                                  How many replacement recovery documents will
+                                  be needed.  [default: 2; 1<=x<=255]
+  --recovery-count INTEGER RANGE  How many replacement recovery documents to
+                                  create.  [default: 3; 1<=x<=255]
+  --passphrase-recovery / --no-passphrase-recovery
+                                  Create replacement passphrase recovery
+                                  documents.
+  --signing-key-recovery          Create replacement signing-key recovery
+                                  documents.
+  --signing-key-threshold INTEGER RANGE
+                                  How many signing-key recovery documents will
+                                  be needed.  [1<=x<=255]
+  --signing-key-count INTEGER RANGE
+                                  How many signing-key recovery documents to
+                                  create.  [1<=x<=255]
+  --passphrase-replacement-count INTEGER RANGE
+                                  How many passphrase recovery documents to
+                                  replace.  [x>=1]
+  --signing-key-replacement-count INTEGER RANGE
+                                  How many signing-key recovery documents to
+                                  replace.  [x>=1]
+  --paper [A4|LETTER|A5]          Paper size. Defaults to the saved setting.
+  --design TEXT                   Built-in render style. Defaults to the saved
+                                  setting.
+  --preview                       Preview the task without writing files.
+  --yes                           Run without interactive confirmation.
+  -h, --help                      Show this message and exit.
+--- errors
+--- exit 0
+$ ethernity run print-kit --help
+Usage: ethernity run print-kit [OPTIONS]
+
+  Create a printable offline recovery kit PDF.
+
+Options:
+  --output FILE                  Output PDF path.
+  --variant [lean|scanner]       Offline recovery kit variant.  [default:
+                                 lean]
+  --paper [A4|LETTER|A5]         Paper size. Defaults to the saved setting.
+  --design TEXT                  Built-in render style. Defaults to the saved
+                                 setting.
+  --qr-chunk-size INTEGER RANGE  Payload bytes per QR chunk.  [x>=1]
+  --preview                      Preview the task without writing files.
+  --yes                          Run without interactive confirmation.
+  -h, --help                     Show this message and exit.
+--- errors
+--- exit 0
+$ ethernity run unknown-command
+--- errors
+Usage: ethernity run [OPTIONS] COMMAND [ARGS]...
+Try 'ethernity run --help' for help.
+
+Error: No such command 'unknown-command'.
+--- exit 2
+$ ethernity run backup --input secret.txt --preview
+┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section           ┃ Status   ┃ Summary                                            ┃
+┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Files to back up  │ ready    │ 1 file selected; 7 bytes; base folder: automatic   │
+│ Recovery method   │ ready    │ 3 recovery sheets; any 2 can restore (recommended) │
+│ Print setup       │ ready    │ A4, Sentinel                                       │
+│ Save documents to │ ready    │ backup-<id>                                        │
+│ Advanced          │ optional │ Embedded in backup                                 │
+└───────────────────┴──────────┴────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Documents to create ┃ Detail                              ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup pages        │ Contain your encrypted files        │
+│ Recovery guide      │ Instructions and a full text backup │
+│ 3 recovery sheets   │ Any 2 unlock the backup             │
+│ Document inventory  │ Lists the printed kit               │
+│ Print setup         │ A4, Sentinel                        │
+└─────────────────────┴─────────────────────────────────────┘
+--- errors
+--- exit 0
+$ ethernity run restore --scan scans --passphrase words --output restored --preview
+┏━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section       ┃ Status ┃ Summary               ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source │ ready  │ 1 scanned page        │
+│ Unlock        │ ready  │ Passphrase            │
+│ Version       │ ready  │ Newest loaded version │
+│ Destination   │ ready  │ restored              │
+└───────────────┴────────┴───────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Files to restore    ┃ Detail                      ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source       │ 1 scanned page              │
+│ Latest fingerprint  │ Not provided                │
+│ Unlock              │ Passphrase                  │
+│ Version             │ Newest loaded version       │
+│ Signature check     │ Trusted signatures required │
+│ Verification source │ Loaded backup               │
+└─────────────────────┴─────────────────────────────┘
+--- errors
+--- exit 0
+$ ethernity run add-files --scan scans --input secret.txt --passphrase words --allow-stale-head --preview
+┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                 ┃ Status   ┃ Summary                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Current backup          │ blocked  │ scans                                            │
+│ Files to add or replace │ ready    │ 1 file selected; 7 bytes; base folder: automatic │
+│ Unlock backup           │ ready    │ Passphrase                                       │
+│ Backup version          │ ready    │ Newest loaded version accepted                   │
+│ Save update to          │ ready    │ Automatic folder in the current directory        │
+│ Advanced                │ optional │ No new recovery sheets                           │
+└─────────────────────────┴──────────┴──────────────────────────────────────────────────┘
+scan failed: scan path not found: scans. Check the scan path and try again.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Backup update to create ┃ Detail                                                           ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source           │ scans                                                            │
+│ Files                   │ 1 file selected; 7 bytes; base folder: automatic                 │
+│ Unlock                  │ Passphrase                                                       │
+│ Destination             │ Automatic folder named for the original backup and update number │
+│ Backup version          │ Newest loaded version accepted                                   │
+│ Verification source     │ Loaded backup                                                    │
+│ Recovery sheets         │ No new recovery sheets                                           │
+│ Update mode             │ Cumulative                                                       │
+│ New documents           │ Backup update and recovery guide                                 │
+└─────────────────────────┴──────────────────────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+--- errors
+Error: Add Files is not ready.
+--- exit 1
+$ ethernity run rebuild --backup-folder scans --passphrase words --output-dir rebuilt --allow-stale-head --preview
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                         ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready    │ scans                           │
+│ Unlock backup          │ ready    │ Passphrase                      │
+│ Backup version         │ ready    │ Latest loaded version accepted  │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>             │
+│ Advanced               │ optional │ Loaded backup, QR from settings │
+└────────────────────────┴──────────┴─────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ scans                                           │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest loaded version accepted                  │
+│ Verification source      │ Loaded backup                                   │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase; embedded signing key preserved │
+│ New documents            │ Backup, recovery guide, and recovery sheets     │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+--- errors
+--- exit 0
+$ ethernity run replace-recovery-docs --scan scans --passphrase words --output-dir sheets --allow-stale-head --preview
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                    ┃ Status  ┃ Summary                                  ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup            │ ready   │ 1 scanned page                           │
+│ Unlock existing backup     │ ready   │ Passphrase                               │
+│ Scan version               │ warning │ Latest loaded version accepted           │
+│ Save replacement sheets to │ ready   │ sheets                                   │
+│ Signing-key recovery       │ warning │ No separate key sheets                   │
+│ Recovery sheets            │ ready   │ 3 new recovery sheets; any 2 can restore │
+└────────────────────────────┴─────────┴──────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┓
+┃ Replacement recovery sheets to create ┃ Detail            ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup                       │ 1 scanned page    │
+│ Unlock                                │ Passphrase        │
+│ Destination                           │ sheets            │
+│ Existing backup files                 │ Left unchanged    │
+│ 3 recovery sheets                     │ any 2 can restore │
+└───────────────────────────────────────┴───────────────────┘
+These scans may not contain the latest backup version.
+No separate signing-key recovery sheets will be created. The replacement documents remain signed.
+--- errors
+--- exit 0
+$ ethernity run print-kit --output kit.pdf --preview
+┏━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section     ┃ Status   ┃ Summary                  ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Save PDF as │ ready    │ kit.pdf (current folder) │
+│ Print setup │ ready    │ A4, Sentinel             │
+│ Kit type    │ ready    │ Paste text               │
+│ QR sizing   │ optional │ Automatic (recommended)  │
+└─────────────┴──────────┴──────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Offline recovery kit to create ┃ Detail                   ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ PDF file                       │ kit.pdf (current folder) │
+│ Kit type                       │ Paste text               │
+│ QR sizing                      │ Automatic (recommended)  │
+└────────────────────────────────┴──────────────────────────┘
+--- errors
+--- exit 0
+$ ethernity run backup --yes
+┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section           ┃ Status   ┃ Summary                                            ┃
+┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Files to back up  │ missing  │ Choose at least one file or folder.                │
+│ Recovery method   │ ready    │ 3 recovery sheets; any 2 can restore (recommended) │
+│ Print setup       │ ready    │ A4, Sentinel                                       │
+│ Save documents to │ ready    │ backup-<id>                                        │
+│ Advanced          │ optional │ Embedded in backup                                 │
+└───────────────────┴──────────┴────────────────────────────────────────────────────┘
+Choose at least one file or folder to back up.
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Documents to create ┃ Detail                              ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup pages        │ Contain your encrypted files        │
+│ Recovery guide      │ Instructions and a full text backup │
+│ 3 recovery sheets   │ Any 2 unlock the backup             │
+│ Document inventory  │ Lists the printed kit               │
+│ Print setup         │ A4, Sentinel                        │
+└─────────────────────┴─────────────────────────────────────┘
+--- errors
+Error: Backup is not ready.
+--- exit 1
+$ ethernity run restore --yes
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section       ┃ Status  ┃ Summary                     ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source │ missing │ Choose backup documents.    │
+│ Unlock        │ missing │ Choose an unlock method     │
+│ Version       │ ready   │ Newest loaded version       │
+│ Destination   │ missing │ No restore folder selected. │
+└───────────────┴─────────┴─────────────────────────────┘
+Choose backup documents.
+Enter a passphrase or load recovery sheets or exported recovery data.
+Choose where recovered files will be written.
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Files to restore    ┃ Detail                                                                  ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source       │ Load scanned pages, paste recovery text, or load a backup payload file. │
+│ Latest fingerprint  │ Not provided                                                            │
+│ Unlock              │ Choose an unlock method                                                 │
+│ Version             │ Newest loaded version                                                   │
+│ Signature check     │ Trusted signatures required                                             │
+│ Verification source │ Loaded backup                                                           │
+└─────────────────────┴─────────────────────────────────────────────────────────────────────────┘
+--- errors
+Error: Restore is not ready.
+--- exit 1
+$ ethernity run add-files --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                 ┃ Status   ┃ Summary                                                  ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Current backup          │ missing  │ Choose backup documents, printed text, or exported data. │
+│ Files to add or replace │ missing  │ No files selected.                                       │
+│ Unlock backup           │ missing  │ Choose an unlock method                                  │
+│ Backup version          │ missing  │ Confirm the loaded documents contain the latest version  │
+│ Save update to          │ ready    │ Automatic folder in the current directory                │
+│ Advanced                │ optional │ No new recovery sheets                                   │
+└─────────────────────────┴──────────┴──────────────────────────────────────────────────────────┘
+Load backup documents, paste printed text, or load exported data.
+Choose at least one file or folder to add.
+Enter a passphrase or load recovery sheets or exported recovery data.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Backup update to create ┃ Detail                                                           ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Backup source           │ Choose backup documents, printed text, or exported data.         │
+│ Files                   │ No files selected.                                               │
+│ Unlock                  │ Choose an unlock method                                          │
+│ Destination             │ Automatic folder named for the original backup and update number │
+│ Backup version          │ Confirm the loaded documents contain the latest version          │
+│ Verification source     │ Loaded backup                                                    │
+│ Recovery sheets         │ No new recovery sheets                                           │
+│ Update mode             │ Cumulative                                                       │
+│ New documents           │ Backup update and recovery guide                                 │
+└─────────────────────────┴──────────────────────────────────────────────────────────────────┘
+--- errors
+Error: Add Files is not ready.
+--- exit 1
+$ ethernity run rebuild --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                                                         ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ missing  │ Choose a backup folder or scanned pages.                        │
+│ Unlock backup          │ missing  │ Choose an unlock method                                         │
+│ Backup version         │ missing  │ Confirm the loaded documents contain the latest version         │
+│ Save rebuilt backup to │ missing  │ Choose a parent folder.                                         │
+│ Advanced               │ optional │ Verification available after loading a backup, QR from settings │
+└────────────────────────┴──────────┴─────────────────────────────────────────────────────────────────┘
+Choose a backup folder or scanned pages.
+Enter a passphrase or load recovery sheets or exported recovery data.
+Choose where rebuilt backup documents will be saved.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                                  ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ Choose a backup folder or scanned pages.                │
+│ Unlock                   │ Choose an unlock method                                 │
+│ Backup version           │ Confirm the loaded documents contain the latest version │
+│ Verification source      │ Loaded backup                                           │
+│ Destination              │ Not selected                                            │
+│ Existing backup files    │ Left unchanged                                          │
+│ Credentials              │ Same passphrase; embedded signing key preserved         │
+│ New documents            │ Backup, recovery guide, and recovery sheets             │
+└──────────────────────────┴─────────────────────────────────────────────────────────┘
+--- errors
+Error: Rebuild is not ready.
+--- exit 1
+$ ethernity run replace-recovery-docs --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                    ┃ Status  ┃ Summary                                  ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup            │ missing │ Choose backup documents.                 │
+│ Unlock existing backup     │ missing │ Choose an unlock method                  │
+│ Scan version               │ ready   │ Recovery text or backup payload          │
+│ Save replacement sheets to │ missing │ No output folder selected.               │
+│ Signing-key recovery       │ warning │ No separate key sheets                   │
+│ Recovery sheets            │ ready   │ 3 new recovery sheets; any 2 can restore │
+└────────────────────────────┴─────────┴──────────────────────────────────────────┘
+Choose backup documents.
+Enter a passphrase or load current recovery sheets or exported recovery data.
+Choose where replacement recovery sheets will be saved.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Replacement recovery sheets to create ┃ Detail                   ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup                       │ Choose backup documents. │
+│ Unlock                                │ Choose an unlock method  │
+│ Destination                           │ Not selected             │
+│ Existing backup files                 │ Left unchanged           │
+│ 3 recovery sheets                     │ any 2 can restore        │
+└───────────────────────────────────────┴──────────────────────────┘
+No separate signing-key recovery sheets will be created. The replacement documents remain signed.
+--- errors
+Error: Replace recovery documents is not ready.
+--- exit 1
+$ ethernity run print-kit --output kit.txt --yes
+┏━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section     ┃ Status   ┃ Summary                 ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Save PDF as │ blocked  │ Use a .pdf file name.   │
+│ Print setup │ ready    │ A4, Sentinel            │
+│ Kit type    │ ready    │ Paste text              │
+│ QR sizing   │ optional │ Automatic (recommended) │
+└─────────────┴──────────┴─────────────────────────┘
+Use a .pdf file name.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Offline recovery kit to create ┃ Detail                  ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ PDF file                       │ Use a .pdf file name.   │
+│ Kit type                       │ Paste text              │
+│ QR sizing                      │ Automatic (recommended) │
+└────────────────────────────────┴─────────────────────────┘
+--- errors
+Error: Offline recovery kit is not ready.
+--- exit 1

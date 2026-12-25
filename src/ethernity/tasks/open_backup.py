@@ -1,0 +1,388 @@
+"""One opened backup, shared by Restore, Add files, Replace sheets and Rebuild.
+
+``OpenBackup`` keeps what the user loaded and typed. A worker reads it with ``read_backup``, and
+what comes back is an ``OpenBackupSnapshot``: everything the screens show, and which of the four
+tasks can use the backup.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable
+from dataclasses import replace
+from pathlib import Path
+
+from ethernity.tasks.backup_reader import read_backup
+from ethernity.tasks.backup_snapshot import (
+    BackupReading,
+    BackupSource,
+    LoadedVersion,
+    NewestAnswer,
+    NewestQuestion,
+    OpenBackupSnapshot,
+    OpenProblem,
+    OpenTask,
+    Phase,
+    Refusal,
+    exports_in,
+    files_to_use,
+    files_with,
+    scans_in,
+)
+from ethernity.tasks.fingerprint import FingerprintMatch
+from ethernity.tasks.recovery_inputs import CheckedSheet
+from ethernity.tasks.sheet_trial import PagesTrial, SheetTrial
+from ethernity.tasks.source_assessment import RecoveryTaskState
+from ethernity.workflows.recovery.session import RecoverySession
+
+STILL_READING = "Still reading it"
+
+
+class OpenBackup:
+    """The backup that is open now. The app keeps one, and every task works on it.
+
+    Changing what is loaded makes a new reading necessary: hand ``reading()`` to a worker that
+    calls ``read_backup``, and give what it returns to ``store``. Then call ``end_trial``.
+
+    Only one worker may read at a time, because the sessions are not made for two. Whoever reads
+    holds ``turn``, also when another backup is opened or another screen asks meanwhile.
+
+    ``sheet_files`` are all sheets that are loaded, the wrong ones too until others take their
+    place. Beside a passphrase the recovery sheets among them wait until they are enough.
+    """
+
+    def __init__(self) -> None:
+        self.turn = asyncio.Lock()
+        self.close()
+
+    def close(self) -> None:
+        """Forget the backup, with its passphrase and its decrypted files."""
+
+        self._source: BackupSource | None = None
+        self._passphrase: str | None = None
+        self._sheet_files: tuple[Path, ...] = ()
+        self._allow_unsigned = False
+        self._session = RecoverySession()
+        self._unsigned_session = RecoverySession()
+        self._read: BackupReading | None = None
+        self._snapshot: OpenBackupSnapshot | None = None
+        self._answer: tuple[NewestAnswer, str] | None = None
+        self._expected_newest: str | None = None
+        self._trial: SheetTrial | PagesTrial | None = None
+
+    @property
+    def source(self) -> BackupSource | None:
+        return self._source
+
+    @property
+    def sheet_files(self) -> tuple[Path, ...]:
+        return self._sheet_files
+
+    @property
+    def has_passphrase(self) -> bool:
+        return self._passphrase is not None
+
+    @property
+    def allow_unsigned(self) -> bool:
+        return self._allow_unsigned
+
+    @property
+    def snapshot(self) -> OpenBackupSnapshot | None:
+        """What was found. None until it was read, and again after something changed."""
+
+        return None if self.needs_reading else self._snapshot
+
+    @property
+    def phase(self) -> Phase:
+        if self._source is None:
+            return "nothing"
+        snapshot = self.snapshot
+        return "reading" if snapshot is None else snapshot.phase
+
+    @property
+    def needs_reading(self) -> bool:
+        if self._source is None:
+            return False
+        now, read, snapshot = self.reading(), self._read, self._snapshot
+        if read is None or snapshot is None:
+            return True
+        if snapshot.signatures == "verified":
+            # Then it makes no difference whether unsigned pages are allowed.
+            read = replace(read, allow_unsigned=now.allow_unsigned)
+        return read != now
+
+    def load(self, source: BackupSource) -> None:
+        """Open another backup. Nothing of the last one is kept."""
+
+        self.close()
+        self._source = source
+
+    def add_pages(self, paths: Iterable[Path]) -> None:
+        """Load more pages. An open backup stays open: ``end_trial`` takes back what closes it.
+
+        Sheets that wait are tried again, as the new pages can have others.
+        """
+
+        found, before = self.snapshot, self.reading()
+        self._source = self._opened_source().with_files(paths)
+        if found is None or found.phase != "open":
+            return
+        waiting, _ = files_to_use(self._sheet_files, found.sheets, by_passphrase=False)
+        if waiting:
+            self._passphrase = None
+        self._trial = PagesTrial(before, self.reading(), found)
+
+    def use_signatures(self, *, text: Path | None = None, codes: Path | None = None) -> None:
+        """Read the signatures from a file of their own, or no longer when both are None."""
+
+        if text is not None and codes is not None:
+            raise ValueError("Choose one file with signatures, not two.")
+        self._source = replace(self._opened_source(), signature_text=text, signature_codes=codes)
+
+    def use_passphrase(self, passphrase: str | None) -> None:
+        """Unlock with a passphrase in place of recovery sheets. Signing-key sheets stay loaded."""
+
+        self._opened_source()
+        self._passphrase = passphrase or None
+        if self._passphrase is not None:
+            signing = files_with(self._last_sheets(), "signing_key")
+            self._sheet_files = tuple(path for path in self._sheet_files if path in signing)
+
+    def load_sheets(self, paths: Iterable[Path], *, signing_key: bool = False) -> None:
+        """Load the sheets that the user chose, in place of those that don't fit.
+
+        An open backup stays open: ``end_trial`` takes back what does not do.
+        """
+
+        chosen = tuple(paths)
+        found, before = self.snapshot, self.reading()
+        sheets = self._last_sheets()
+        wrong = {sheet.file for sheet in sheets} - {sheet.file for sheet in sheets if sheet.fits}
+        self._sheet_files = tuple(path for path in self._sheet_files if path not in wrong)
+        self.add_sheets(chosen, keep_passphrase=signing_key)
+        if found is not None and found.phase == "open":
+            kind = "signing_key" if signing_key else "passphrase"
+            self._trial = SheetTrial(before, self.reading(), found, chosen, kind)
+
+    def add_sheets(self, paths: Iterable[Path], *, keep_passphrase: bool = False) -> None:
+        """Load sheets in place of the passphrase. Keep it when they are for the signing key."""
+
+        self._opened_source()
+        self._sheet_files = tuple(dict.fromkeys((*self._sheet_files, *paths)))
+        if not keep_passphrase:
+            self._passphrase = None
+
+    def remove_sheets(self, path: Path) -> None:
+        self._sheet_files = tuple(item for item in self._sheet_files if item != path)
+
+    def allow_unsigned_pages(self, allow: bool) -> None:
+        self._allow_unsigned = allow
+
+    def reading(self) -> BackupReading:
+        return BackupReading(
+            self._opened_source(),
+            self._passphrase,
+            self._sheet_files,
+            self._allow_unsigned,
+            self._session,
+            self._unsigned_session,
+        )
+
+    def store(self, reading: BackupReading, snapshot: OpenBackupSnapshot) -> bool:
+        """Take over what a worker found. False when it is late: something changed since."""
+
+        if self._source is None or reading != self.reading():
+            return False
+        if reading.session is not self._session:
+            return False
+        self._read, self._snapshot = reading, snapshot
+        newest = snapshot.newest.fingerprint if snapshot.newest is not None else None
+        if self._answer is not None and newest is not None and self._answer[1] != newest:
+            self._answer = None
+        if newest is not None and newest == self._expected_newest:
+            self._answer = ("fingerprint", newest)
+        return True
+
+    def end_trial(self) -> str | None:
+        """After ``store``: go back if the sheets or pages that were just loaded did not do.
+
+        Gives words for the user when something of them can't be used, or not yet. The backup may
+        have to be read once more, so look at ``needs_reading`` afterwards.
+        """
+
+        trial, self._trial = self._trial, None
+        after = self.snapshot
+        if trial is None or after is None or self.reading() != trial.tried:
+            return None
+        end = trial.end(after)
+        if end.back_to is not None:
+            self._source = end.back_to.source
+            self._passphrase = end.back_to.passphrase
+            self._sheet_files = end.back_to.sheet_files
+            self._trial = end.then
+            if end.snapshot is not None:
+                self.store(self.reading(), end.snapshot)
+        return end.words
+
+    @property
+    def newest_answer(self) -> NewestAnswer | None:
+        """How the user answered "is this the newest". None when open again."""
+
+        newest = self._newest_fingerprint()
+        if self._answer is None or self._answer[1] != newest:
+            return None
+        return self._answer[0]
+
+    def say_newest_is_last(self) -> None:
+        """The user says that nothing newer was printed."""
+
+        self._answer = ("said_last", self._require_newest())
+
+    def newest_matches(self, match: FingerprintMatch) -> bool:
+        """The user compared the fingerprint. Only a match with the newest version answers."""
+
+        if match.fingerprint is None or match.fingerprint != self._newest_fingerprint():
+            return False
+        self._answer = ("fingerprint", match.fingerprint)
+        return True
+
+    def expect_newest(self, fingerprint: str) -> None:
+        """An update was just made. Once it is loaded, its fingerprint answers the question."""
+
+        self._expected_newest = fingerprint
+
+    def forget_answer(self) -> None:
+        self._answer = None
+
+    def asks_newest(self, task: OpenTask) -> bool:
+        """Whether the task waits only for the answer. False while ``why_not`` has a reason."""
+
+        snapshot = self.snapshot
+        return (
+            snapshot is not None
+            and snapshot.why_not(task) is None
+            and snapshot.needs_newest(task)
+            and self.newest_answer is None
+        )
+
+    @property
+    def answer_words(self) -> str | None:
+        """What the user answered, for the row of the newest version."""
+
+        snapshot, answer = self.snapshot, self.newest_answer
+        if snapshot is None or snapshot.newest is None or answer is None:
+            return None
+        index = snapshot.newest.index
+        name = f"{index:02}" if index else "the original"
+        if answer == "fingerprint":
+            return f"The fingerprint matches {name}."
+        return f"You said {name} is the last one."
+
+    def why_not(self, task: OpenTask) -> str | None:
+        """Why the task can't use the backup now, in words. None when it can."""
+
+        refusal = self.refusal(task)
+        return refusal.words if refusal is not None else None
+
+    def refusal(self, task: OpenTask) -> Refusal | None:
+        """The same with what the user can load to change that."""
+
+        snapshot = self.snapshot
+        if snapshot is not None:
+            return snapshot.refusal(task)
+        return Refusal("Open a backup first" if self._source is None else STILL_READING)
+
+    def fill(self, task: OpenTask, state: RecoveryTaskState) -> None:
+        """Give a task this backup, in the fields it already has. Closed, it empties them.
+
+        Sheets that can't be used, or that wait beside a passphrase, stay loaded here, but the task
+        doesn't get them.
+        """
+
+        unsigned = self.snapshot is not None and self.snapshot.unsigned
+        fields = type(state).model_fields
+        for name, value in self._values_for(task, folder_field="backup_folder" in fields).items():
+            if name in fields and getattr(state, name) != value:
+                setattr(state, name, value)
+        state.use_recovery_session(self._unsigned_session if unsigned else self._session)
+
+    def _values_for(self, task: OpenTask, *, folder_field: bool) -> dict[str, object]:
+        source = self._source or BackupSource("files")
+        sheets, for_signing = files_to_use(
+            self._sheet_files, self._last_sheets(), by_passphrase=self.has_passphrase
+        )
+        pages = source.paths if source.takes_files else ()
+        folder = pages[0] if folder_field and source.form == "folder" else None
+        if folder is not None:
+            pages = ()
+        if task == "replace_recovery_docs":
+            # The task has no field for scanned signing-key sheets, but finds them among the pages.
+            pages = (*pages, *scans_in(for_signing))
+        answer = self.newest_answer
+        snapshot = self.snapshot
+        return {
+            "source_paths": list(pages),
+            "backup_folder": folder,
+            "recovery_text": source.text,
+            "recovery_text_file": source.paths[0] if source.form == "text_file" else None,
+            "payloads_file": source.paths[0] if source.form == "export" else None,
+            "auth_text_file": source.signature_text,
+            "auth_payloads_file": source.signature_codes,
+            "passphrase": self._passphrase,
+            "recovery_documents": list(scans_in(sheets)),
+            "recovery_payload_files": list(exports_in(sheets)),
+            "signing_key_recovery_payload_files": list(exports_in(for_signing)),
+            "expected_head_doc_hash": (
+                self._newest_fingerprint() if answer == "fingerprint" else None
+            ),
+            "allow_stale_head": answer == "said_last"
+            or (snapshot is not None and not snapshot.needs_newest(task)),
+            "allow_unsigned": snapshot is not None and snapshot.unsigned,
+        }
+
+    def _opened_source(self) -> BackupSource:
+        if self._source is None:
+            raise ValueError("No backup is open.")
+        return self._source
+
+    def _last_sheets(self) -> tuple[CheckedSheet, ...]:
+        return self._snapshot.sheets if self._snapshot is not None else ()
+
+    def _newest_fingerprint(self) -> str | None:
+        snapshot = self.snapshot
+        newest = snapshot.newest if snapshot is not None else None
+        return newest.fingerprint if newest is not None else None
+
+    def _require_newest(self) -> str:
+        fingerprint = self._newest_fingerprint()
+        if fingerprint is None:
+            raise ValueError("The backup is not open yet.")
+        return fingerprint
+
+
+def look_for_sheets_among_pages(state: RecoveryTaskState) -> None:
+    """Let a filled task see that sheets among the pages unlock the backup.
+
+    A task without a passphrase and without loaded sheets refuses to run until it has looked at
+    its pages. That is quick after ``read_backup``, but looks at the disk: call it from a worker.
+    """
+
+    if not (state.passphrase or state.recovery_documents or state.recovery_payload_files):
+        state.assess_source()
+
+
+# The screens and the other tasks get what they need of the other two modules from here.
+__all__ = [
+    "STILL_READING",
+    "BackupSource",
+    "LoadedVersion",
+    "NewestAnswer",
+    "NewestQuestion",
+    "OpenBackup",
+    "OpenBackupSnapshot",
+    "OpenProblem",
+    "OpenTask",
+    "Phase",
+    "look_for_sheets_among_pages",
+    "read_backup",
+]

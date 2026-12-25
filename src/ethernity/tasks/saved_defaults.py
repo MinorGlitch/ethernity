@@ -6,23 +6,40 @@ the same thing in either one.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import Protocol, TypeVar, cast, runtime_checkable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ethernity.config import get_config_snapshot
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY
 from ethernity.tasks.kit import PrintKitTaskState
+from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.rebuild import RebuildTaskState
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.settings import SettingsTaskState
 
 TaskStateModel = TypeVar("TaskStateModel", bound=BaseModel)
+
+# Fields that are checked against each other, so a task takes over all of them or none.
+_CHECKED_TOGETHER = (
+    frozenset({"recovery_method", "shard_threshold", "shard_count"}),
+    frozenset({"signing_key_mode", "signing_key_shard_threshold", "signing_key_shard_count"}),
+    frozenset({"paper_size", "design"}),
+)
+
+
+@runtime_checkable
+class ComparesItsChoices(Protocol):
+    """A task that can store one choice in two ways, and so has its own way to compare them."""
+
+    def comparable_values(self, settings: SettingsTaskState) -> dict[str, object]: ...
 
 
 def load_saved_settings(config_path: Path | None = None) -> SettingsTaskState:
@@ -33,6 +50,27 @@ def load_saved_settings(config_path: Path | None = None) -> SettingsTaskState:
         reasons = "; ".join(str(error.get("message", "")) for error in snapshot.errors)
         raise ValueError(f"config file {snapshot.path} is not usable: {reasons}")
     return SettingsTaskState.from_snapshot(snapshot, config_path=config_path)
+
+
+def load_saved_settings_or_problem(
+    config_path: Path | None = None,
+) -> tuple[SettingsTaskState, TaskIssue | None]:
+    """Read saved settings. When the file can't be used, return the built-in ones and say so."""
+
+    try:
+        return load_saved_settings(config_path), None
+    except (OSError, RuntimeError, ValueError):
+        built_in = get_config_snapshot(DEFAULT_CONFIG_PATH)
+    return (
+        # Keeps the path of the broken file: that is where changed settings are saved.
+        SettingsTaskState.from_snapshot(built_in, config_path=config_path),
+        TaskIssue(
+            code="SETTINGS_FILE_UNUSABLE",
+            message="Your settings file can't be used. You see the built-in settings instead.",
+            severity="warning",
+            section="settings",
+        ),
+    )
 
 
 def saved_default_values(
@@ -48,11 +86,69 @@ def saved_default_values(
 def with_saved_defaults(state: TaskStateModel, settings: SettingsTaskState) -> TaskStateModel:
     """Fill the fields of an existing state that nobody has set explicitly."""
 
+    return _with_inherited(state, saved_default_values(type(state), settings))
+
+
+def follow_saved_settings(
+    state: TaskStateModel, before: SettingsTaskState, after: SettingsTaskState
+) -> TaskStateModel:
+    """Return the state that goes on under changed settings.
+
+    ``before`` are the settings the state was made under. ``after`` must be settings that
+    ``validate_task()`` accepts: a ValidationError is raised when they contradict themselves, such
+    as more sheets needed than there are. A task that is as it started becomes a new
+    one. In any other the fields that the user set stay, and the rest follows, except where the new
+    settings do not go together with what the user set.
+
+    The result is another object without the private data of the old one, such as an estimate or an
+    opened backup. The settings themselves are returned as they are.
+    """
+
+    values = saved_default_values(type(state), after)
+    if not values:
+        return state
+    if not changed_fields(state, before):
+        return state_from_saved_defaults(type(state), {}, after)
+    for together in _checked_together(values):
+        with suppress(ValidationError):
+            state = _with_inherited(state, together)
+    return state
+
+
+def changed_fields(state: BaseModel, settings: SettingsTaskState) -> set[str]:
+    """Name the fields that the user filled in and that differ from a new task."""
+
+    fresh = state_from_saved_defaults(type(state), {}, settings)
+    # These can differ only because the settings changed after the task started.
+    inherited = saved_default_values(type(state), settings).keys() - state.model_fields_set
+    fresh_values = _comparable_values(fresh, settings)
+    return {
+        name
+        for name, value in _comparable_values(state, settings).items()
+        if name not in inherited and value != fresh_values[name]
+    }
+
+
+def _comparable_values(state: BaseModel, settings: SettingsTaskState) -> dict[str, object]:
+    if isinstance(state, ComparesItsChoices):
+        return state.comparable_values(settings)
+    return {name: getattr(state, name) for name in type(state).model_fields}
+
+
+def _checked_together(values: Mapping[str, object]) -> Iterator[dict[str, object]]:
+    """Split saved values into the smallest parts that a task can take over on their own."""
+
+    alone = values.keys() - frozenset().union(*_CHECKED_TOGETHER)
+    for fields in (*_CHECKED_TOGETHER, *({name} for name in alone)):
+        together = {name: values[name] for name in fields & values.keys()}
+        if together:
+            yield together
+
+
+def _with_inherited(state: TaskStateModel, values: Mapping[str, object]) -> TaskStateModel:
     explicit_fields = set(state.model_fields_set)
     inherited_values = {
-        field: value
-        for field, value in saved_default_values(type(state), settings).items()
-        if field not in explicit_fields
+        field: value for field, value in values.items() if field not in explicit_fields
     }
     if not inherited_values:
         return state
@@ -159,7 +255,11 @@ _SAVED_DEFAULTS: dict[type[BaseModel], Callable[[SettingsTaskState], dict[str, o
 }
 
 __all__ = [
+    "ComparesItsChoices",
+    "changed_fields",
+    "follow_saved_settings",
     "load_saved_settings",
+    "load_saved_settings_or_problem",
     "saved_default_values",
     "state_from_saved_defaults",
     "with_saved_defaults",

@@ -3,18 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-from ethernity.app.bindings import APP_BINDINGS
-from ethernity.app.help_content import HELP_MODES
-from ethernity.app.navigation import (
-    DIRECT_NAV_TASKS,
-    MANAGE_TASKS,
-    NAV_LABELS,
-    NAV_NUMBERS,
-    issue_focus_selector,
-)
-from ethernity.app.task_catalog import TASK_ORDER, TASK_TITLES
-from ethernity.app.workflow_registry import WORKFLOWS
-from ethernity.app.workspaces.workspace_controls import control_value
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.kit import PrintKitTaskState
@@ -26,10 +14,6 @@ from ethernity.tasks.models import (
     TaskValidation,
 )
 from ethernity.tasks.presentation.builder import build_task_presentation
-from ethernity.tasks.presentation.models import (
-    WorkspaceGroup,
-    WorkspaceValue,
-)
 from ethernity.tasks.presentation.registry import build_review_details
 from ethernity.tasks.presentation.workflow_add_files import add_files_auxiliary_groups
 from ethernity.tasks.rebuild import RebuildTaskState
@@ -102,135 +86,10 @@ def test_empty_rebuild_controls_do_not_claim_a_backup_is_loaded() -> None:
         diagnostics_available=False,
     )
 
-    assert [group.key for group in presentation.workspace_groups] == ["advanced"]
-    assert control_value(presentation.workspace_groups[0], "source-status") == "empty"
-
-
-def test_help_states_the_settled_extension_requirements() -> None:
-    help_by_key = {mode.key: mode for mode in HELP_MODES}
-    add_files_text = "\n".join(
-        line
-        for section in help_by_key["add_files"].sections
-        for line in (section.body, *section.notes)
-    )
-    rebuild_text = "\n".join(
-        line
-        for section in help_by_key["rebuild"].sections
-        for line in (section.body, *section.notes)
-    )
-    restore_text = "\n".join(
-        line
-        for section in help_by_key["restore"].sections
-        for line in (section.body, *section.notes)
-    )
-
-    assert "Files with matching backup paths are replaced" in add_files_text
-    assert "To delete or rename files, restore them and create a new backup" in add_files_text
-    assert "backup PDFs, scans, printed text, or exported data" in help_by_key["restore"].summary
-    assert "Rebuild scanned or printed documents" not in add_files_text
-    assert "Optional new recovery sheets are saved separately" in add_files_text
-    assert "original backup and its passphrase or enough recovery sheets" in add_files_text
-    assert "Signing-key sheets do not add another approval step" in add_files_text
-    assert "Separate updates from the same version conflict" in add_files_text
-    assert "cannot be merged" in add_files_text
-    assert "The passphrase and any embedded signing key stay the same" in rebuild_text
-    assert "Backups without an embedded signing key get a new one" in rebuild_text
-    assert "new recovery sheets" in rebuild_text
-    assert "Test recovery from the new printed pages before retiring the old ones" in (rebuild_text)
-    assert "Create a new backup" in rebuild_text
-    assert "latest valid update you supplied" in restore_text
-
-
-def test_workspace_copy_can_change_without_changing_control_behavior() -> None:
-    advanced = WorkspaceGroup(
-        key="advanced",
-        title="Advanced",
-        kind="fields",
-        values=(
-            WorkspaceValue(
-                "qr-chunk-size",
-                "QR density",
-                "Localized default copy",
-                control_value="default",
-            ),
-            WorkspaceValue(
-                "signing-key",
-                "Signing key",
-                "Localized embedded copy",
-                control_value="embedded",
-            ),
-        ),
-    )
-
-    assert control_value(advanced, "qr-chunk-size") == "default"
-    assert control_value(advanced, "signing-key") == "embedded"
-
-
-def test_workflow_registry_is_the_single_metadata_source() -> None:
-    keys = tuple(workflow.key for workflow in WORKFLOWS)
-
-    assert keys == TASK_ORDER
-    assert len(keys) == len(set(keys))
-    assert TASK_TITLES == {workflow.key: workflow.title for workflow in WORKFLOWS}
-    assert set(DIRECT_NAV_TASKS.values()).isdisjoint(MANAGE_TASKS)
-    assert set(DIRECT_NAV_TASKS.values()) | set(MANAGE_TASKS) == set(keys)
-    assert set(NAV_LABELS) == set(keys)
-    assert NAV_NUMBERS == {workflow.key: workflow.shortcut for workflow in WORKFLOWS}
-    workflow_bindings = {
-        binding.key: binding.action
-        for binding in APP_BINDINGS
-        if binding.key in {workflow.shortcut for workflow in WORKFLOWS}
-    }
-    assert workflow_bindings == {
-        workflow.shortcut: f"show_task('{workflow.key}')" for workflow in WORKFLOWS
-    }
-    selectors = (selector for workflow in WORKFLOWS for _, selector in workflow.section_focus)
-    assert all("workspace-rebuild-paper" not in selector for selector in selectors)
-
-
-def test_blocking_issue_focus_targets_the_actual_advanced_control() -> None:
-    cases = (
-        (
-            "backup",
-            "BACKUP_SIGNING_KEY_QUORUM_INCOMPLETE",
-            "advanced",
-            "#workspace-backup-signing-key-mode",
-        ),
-        (
-            "restore",
-            "RESTORE_SIGNATURE_SOURCE_CONFLICT",
-            "source",
-            "#workspace-restore-signature-source",
-        ),
-        (
-            "add_files",
-            "ADD_FILES_CUSTOM_QR_DENSITY",
-            "advanced",
-            "#workspace-add-files-qr-chunk-size",
-        ),
-        (
-            "add_files",
-            "ADD_FILES_RECOVERY_OUTPUT_EXISTS",
-            "advanced",
-            "#workspace-add-files-recovery-sheets",
-        ),
-        (
-            "rebuild",
-            "REBUILD_SIGNATURE_SOURCE_CONFLICT",
-            "advanced",
-            "#workspace-rebuild-signature-source",
-        ),
-        (
-            "replace_recovery_docs",
-            "REPLACE_RECOVERY_SIGNING_KEY_REPLACEMENT_INPUT_REQUIRED",
-            "signature",
-            "#workspace-replace-signing-key-payloads",
-        ),
-    )
-
-    for task, code, section, expected in cases:
-        issue = TaskIssue(code=code, message="Fix this value.", section=section)
-        assert issue_focus_selector(task, issue) == expected
+    [advanced] = presentation.workspace_groups
+    assert advanced.key == "advanced"
+    controls = {item.key: item.control_value for item in advanced.values}
+    assert controls["source-status"] == "empty"
 
 
 def test_review_details_describe_each_task() -> None:

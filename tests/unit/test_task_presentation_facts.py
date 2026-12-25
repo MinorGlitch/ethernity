@@ -1,20 +1,34 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
-from ethernity.app.workflow_registry import WORKFLOWS, WorkflowDefinition, build_document_workflow
-from ethernity.app.workflow_state import WorkflowUiState
+from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.backup_facts import RecoveryMethod, SheetQuorum
+from ethernity.tasks.kit import PrintKitTaskState
 from ethernity.tasks.models import TaskExecutionPlan, TaskValidation
 from ethernity.tasks.presentation.builder import workspace_groups
-from ethernity.tasks.presentation.models import SummaryPresentation
 from ethernity.tasks.presentation.registry import build_review_details, task_presenter
+from ethernity.tasks.rebuild import RebuildTaskState
+from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.task_types import TaskState
+from ethernity.tasks.settings import SettingsTaskState
+from ethernity.tasks.task_types import TaskKey, TaskState
+
+_STATES: dict[TaskKey, Callable[[], TaskState]] = {
+    "backup": BackupTaskState,
+    "restore": RestoreTaskState,
+    "add_files": AddFilesTaskState,
+    "rebuild": RebuildTaskState,
+    "replace_recovery_docs": ReplaceRecoveryDocsTaskState,
+    "kit": PrintKitTaskState,
+    "settings": SettingsTaskState,
+}
 
 
 @pytest.mark.parametrize(
@@ -137,13 +151,12 @@ def test_stale_estimate_is_not_shared_with_presenters(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("definition", WORKFLOWS, ids=lambda definition: definition.key)
-def test_every_workflow_routes_to_its_own_task_presenter(definition: WorkflowDefinition) -> None:
-    state = definition.fresh_state()
-    assert isinstance(state, task_presenter(definition.key).state_type)
-    assert isinstance(state, TaskState)
-    workspace_groups(definition.key, state, state.validate_task())
-    build_review_details(definition.key, state, state.execution_plan())
+@pytest.mark.parametrize("task", get_args(TaskKey))
+def test_every_workflow_routes_to_its_own_task_presenter(task: TaskKey) -> None:
+    state = _STATES[task]()
+    assert task_presenter(task).state_type is type(state)
+    workspace_groups(task, state, state.validate_task())
+    build_review_details(task, state, state.execution_plan())
 
 
 def test_mismatched_task_state_is_rejected_by_all_presenters() -> None:
@@ -152,15 +165,6 @@ def test_mismatched_task_state_is_rejected_by_all_presenters() -> None:
         workspace_groups("backup", state, TaskValidation(sections=()))
     with pytest.raises(TypeError, match="Expected BackupTaskState"):
         build_review_details("backup", state, TaskExecutionPlan(summary="Backup"))
-    with pytest.raises(TypeError, match="Expected RestoreTaskState"):
-        build_document_workflow(
-            task="restore",
-            state=BackupTaskState(),
-            validation=TaskValidation(sections=()),
-            ui_state=WorkflowUiState.start("source"),
-            review_summary=SummaryPresentation(title="", items=(), blockers=(), warnings=()),
-            review_label="Review",
-        )
 
 
 def test_invalid_separate_key_choice_is_not_described_as_embedded() -> None:

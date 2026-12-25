@@ -35,6 +35,41 @@ from ethernity.tasks.models import TaskDiagnosticBlock, TaskDiagnostics
 from ethernity.workflows.execution import BackupPreparation
 from ethernity.workflows.shared.file_inputs import InputFile
 
+# Only these may be shown where nobody asked for secrets. The others have the contents of the files
+# in them, and the bytes of a whole backup, which hold the signing key. A new block stays out until
+# it is named here.
+_WITHOUT_SECRETS = (
+    "Input entries",
+    "Backup metadata (JSON)",
+    "Backup metadata (CBOR)",
+    "Signing Public Key (hex)",
+)
+_ERROR = "Preparation Error"
+_KNOWN_ERRORS = {
+    "": "There is nothing to show.",
+    "FileNotFoundError": "A file you marked is gone.",
+    "PermissionError": "A file you marked can't be read.",
+}
+
+
+def blocks_without_secrets(diagnostics: TaskDiagnostics) -> tuple[TaskDiagnosticBlock, ...]:
+    """Keep the blocks that hold no secret, or say why there are none."""
+
+    blocks = diagnostics.blocks
+    shown = tuple(
+        TaskDiagnosticBlock(title=title, content=block.content)
+        for title in _WITHOUT_SECRETS
+        for block in blocks
+        if block.title == title
+    )
+    if shown:
+        return shown
+    # The text of the error can have anything in it, so only its kind is told.
+    errors = (block.content for block in blocks if block.title == _ERROR)
+    kind = next((error.partition(":")[0] for error in errors), "")
+    words = _KNOWN_ERRORS.get(kind, f"Preparing it failed. The error: {kind}")
+    return (TaskDiagnosticBlock(title="The backup can't be prepared", content=words),)
+
 
 def build_backup_internals_diagnostics(
     prepared: BackupPreparation,
