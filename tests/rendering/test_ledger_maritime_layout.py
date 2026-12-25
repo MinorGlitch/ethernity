@@ -13,6 +13,7 @@ from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
 from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.template_samples import A5, NARROW
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -181,6 +182,27 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
                 )
                 == 1
             )
+
+
+@pytest.mark.parametrize("size", (A5, NARROW), ids=lambda size: f"{size.width_mm:g}")
+@pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard"))
+def test_ledger_header_values_of_small_pages_stand_clear_of_their_box(tmp_path, kind, size):
+    """A value that ends on the border of its box looks cut off by it."""
+    case = VisualBaselineCase("ledger", kind, size.name, size)
+    result = render_frames_to_pdf(build_sample_inputs(case, tmp_path / "document.pdf"))
+    values = 0
+    for page in result.layout_report.pages:
+        parts = {c.component_id: c for c in page.components}
+        for key, value in parts.items():
+            box = parts.get(key.replace("-meta-value-", "-meta-rule-"))
+            if "-meta-value-" not in key or box is None:
+                continue
+            label = parts[key.replace("-meta-value-", "-meta-label-")]
+            assert box.rect.right_mm - value.used_rect.right_mm >= 0.75
+            assert value.used_rect.x_mm - label.used_rect.right_mm >= 1
+            assert value.font_size_pt >= 6.5
+            values += 1
+    assert values >= 2 * len(result.layout_report.pages)
 
 
 @pytest.mark.parametrize("design", DESIGNS)
