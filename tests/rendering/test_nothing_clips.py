@@ -36,7 +36,7 @@ SHARDS = ("shard", "signing_key_shard")
 TYPED = ("recovery", *SHARDS)
 # How many QR codes a backup or a kit is printed with; a page is the first page of the document.
 CODES = ("one", "a-page", "a-page-and-one", "120")
-# Patterns that a design draws behind its text on purpose.
+# Patterns that a design draws behind its text on purpose: no fault while they are painted first.
 BACKGROUNDS = ("-grid-x-", "-grid-y-", "-sheet-hatch-")
 # What is drawn with a fill or a stroke and has no text of its own.
 SHAPES = ("rule", "line", "panel", "ellipse", "path")
@@ -179,15 +179,15 @@ def _printed_over(parts):
     """Yield each text that lies over another text, an image or a rule or across a border.
 
     A panel has a border, drawn or not: a text or a QR code is inside it or outside it. The
-    parts are in the order they are painted, so a shape that follows a QR code and reaches
-    into it is painted over the code.
+    parts are in the order they are painted, so a shape that follows a QR code or a text and
+    reaches into it is painted over it.
     """
     printed, shapes = [], []
     for order, part in enumerate(parts):
         name, kind = part["component_id"], part["component_type"]
         if kind == "image" or part.get("used_rect"):
             printed.append((name, kind == "image", part.get("used_rect", part["rect"]), order))
-        elif kind in SHAPES and not any(mark in name for mark in BACKGROUNDS):
+        elif kind in SHAPES:
             shapes.append((name, kind, part["rect"], order))
 
     for index, (name, is_image, rect, order) in enumerate(printed):
@@ -195,8 +195,14 @@ def _printed_over(parts):
             if not (is_image and other_is_image) and _overlap(rect, other_rect):
                 yield f"{name} lies over {other}"
         for shape in shapes:
-            if _overlap(rect, shape[2]):
+            if _overlap(rect, shape[2]) and not _is_behind(shape, order):
                 yield from _over_shape(name, is_image, rect, order, shape)
+
+
+def _is_behind(shape, order):
+    """Return whether a shape is a pattern of its design, painted before what stands on it."""
+    name, _, _, painted = shape
+    return painted < order and any(mark in name for mark in BACKGROUNDS)
 
 
 def _over_shape(name, is_image, rect, order, shape):
@@ -206,7 +212,7 @@ def _over_shape(name, is_image, rect, order, shape):
         yield f"{name} crosses {other}"
     if kind == "panel" and not _inside(rect, place):
         yield f"{name} crosses the border of {other}"
-    if is_image and painted > order:
+    if painted > order and (is_image or kind not in ("rule", "line")):
         yield f"{other} is painted over {name}"
 
 
@@ -296,11 +302,11 @@ def test_faults_are_found_in_a_layout_report():
             {"first_region_id": "p1-a", "second_region_id": "p1-b", "satisfied": False}
         ],
         "components": [
+            part("p1-grid-x-0", "line", (0, 11, 100, 0.2)),
             part("p1-name", "text", (10, 10, 30, 5), (10, 10, 45, 5)),
             part("p1-note", "text", (10, 12, 30, 5), (10, 12, 20, 5)),
             part("p1-code", "image", (10, 15.5, 20, 20)),
             part("p1-row-rule", "rule", (0, 13, 100, 0.2)),
-            part("p1-grid-x-0", "line", (0, 11, 100, 0.2)),
             part("p1-edge", "text", (90, 90, 20, 5), (90, 90, 20, 5)),
             part("p1-card", "panel", (5, 40, 40, 20)),
             part("p1-in-card", "text", (10, 42, 30, 5), (10, 42, 20, 5)),
@@ -309,6 +315,12 @@ def test_faults_are_found_in_a_layout_report():
             part("p1-code-2", "image", (55, 45, 20, 20)),
             part("p1-strike", "rule", (50, 55, 30, 0.3)),
             part("p1-cover", "panel", (60, 50, 30, 30)),
+            part("p1-grid-y-0", "rule", (0, 82, 100, 0.2)),
+            part("p1-on-grid", "text", (10, 80, 30, 5), (10, 80, 20, 5)),
+            part("p1-code-3", "image", (55, 80.5, 10, 10)),
+            part("p1-grid-y-1", "rule", (0, 84, 100, 0.2)),
+            part("p1-patch", "panel", (5, 78, 40, 10)),
+            part("p1-dot", "ellipse", (12, 81, 2, 2)),
         ],
     }
 
@@ -326,6 +338,10 @@ def test_faults_are_found_in_a_layout_report():
         "page 1: p1-strike is painted over p1-code-2",
         "page 1: p1-code-2 crosses the border of p1-cover",
         "page 1: p1-cover is painted over p1-code-2",
+        "page 1: p1-on-grid crosses p1-grid-y-1",
+        "page 1: p1-patch is painted over p1-on-grid",
+        "page 1: p1-dot is painted over p1-on-grid",
+        "page 1: p1-grid-y-1 is painted over p1-code-3",
     ]
 
 
