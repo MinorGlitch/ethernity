@@ -4,6 +4,26 @@ Use this guide to update a backup, restore a chosen version, rebuild it, replace
 or print the browser recovery kit. These operations are available in the terminal app and through
 `ethernity run`.
 
+## Find it in the app
+
+Each operation has a key on the first screen:
+
+| Key | Operation |
+| --- | --- |
+| `r` | **Restore** |
+| `a` | **Add files** |
+| `s` | **Replace sheets** |
+| `b` | **Rebuild** |
+| `k` | **Recovery kit** |
+
+The first four work on a backup you open. Press `o` to open its pages as scans or PDFs, or `t` to
+type or paste the text of the recovery guide. Unlock it with `a` for recovery sheets or `p` for the
+passphrase. The keys `1` to `4` then switch between the four operations without opening the backup
+again.
+
+`w` changes the output folder and `m` shows more options. `r` goes on to a last review, and nothing
+is saved before you confirm it. Press `?` for help.
+
 ## Choose the documents to load
 
 Start with the original backup and the updates needed for the version you want:
@@ -27,13 +47,17 @@ with `--payloads-file`. Supply separate authentication data with `--auth-text` o
 
 ### Check the version
 
-After creating a backup, update, or rebuilt backup, save its full fingerprint. In the app, use
-**Copy fingerprint** on the result screen. Printed pages show a shorter document ID, which cannot
+After creating a backup, update, or rebuilt backup, save its full fingerprint. In the app, press
+`y` on the result screen to copy it. Printed pages show a shorter document ID, which cannot
 be used in place of the full 64-character fingerprint.
 
 `--expected-head` checks against that recorded fingerprint. Ethernity cannot discover a newer
 version kept elsewhere. For Add Files, Rebuild, or replacement sheets, you can instead use
 `--allow-stale-head` to accept that the loaded documents may be out of date.
+
+For Add files and Rebuild, the app asks whether you ever printed a newer update. Replace sheets
+asks too when an update is loaded. Press `n` if you didn't, `y` to load it, or `f` to compare the
+fingerprint you saved.
 
 The examples below use `./backup` for the original and `./update-02` for a cumulative update.
 Replace the paths, passphrase, and fingerprint placeholders with your own values. To use recovery
@@ -49,13 +73,14 @@ To keep it out of both, put it on a single line in a file and pass `--passphrase
 pipe it in with `--passphrase-file -`.
 
 Options you leave out, such as `--paper`, `--design`, and the backup recovery-sheet counts, use the
-values saved in the app's Settings. The Settings switches for quiet and colorless command
-output apply here too; `ethernity run --quiet <command>` and `ethernity run --no-color <command>`
-turn them on for one run.
+values saved in the app's settings, which `,` opens from the first screen. The **Quiet** and
+**Colour** settings there are for these commands. `ethernity run --quiet <command>` and
+`ethernity run --no-color <command>` turn off the review tables and the color for one run.
 
 ## Add or replace files
 
-In the app, choose **Manage > Add files**. This example creates the first update:
+In the app, press `a` on the first screen, or `2` in a backup you have open. This example creates
+the first update:
 
 ```sh
 ethernity run add-files \
@@ -89,7 +114,10 @@ Add `--update-mode incremental` to the first update command to reuse data from e
 and potentially print less. You must then retain every update through the version you want.
 Later updates detect the mode automatically. Changing it requires Rebuild or a new backup.
 
-The Advanced settings also offer FastCDC chunk sizes. These apply to the first update and remain
+In the app, press `m` in Add files and set **Update holds** to "all changes" or "only what is new".
+
+The settings also have FastCDC chunk sizes, as **Smallest chunk**, **Typical chunk** and
+**Largest chunk** under "Rarely changed". These apply to the first update and remain
 fixed for the series. Use a new or rebuilt backup before choosing different sizes.
 
 ### Capacity and file changes
@@ -106,17 +134,18 @@ original; see [sealed and unsealed backups](format_rationale.md#sealed-and-unsea
 
 Add `--new-recovery-sheets` to create a new passphrase sheet set after the update succeeds. The
 default is three sheets, any two needed. Use `--recovery-threshold` and `--recovery-count` to change
-those numbers.
+those numbers. In the app, set the number of **Sheets** under "New sheets" in Add files.
 
 The sheets are saved outside the update folder, under
 `<output-dir>-recovery-sheets/replacement-recovery-<document-id>`. They unlock the original and any
 recoverable version based on it. If sheet creation fails, the update is already saved: run
-**Replace recovery sheets** for its new fingerprint instead of repeating Add Files.
+**Replace sheets** for its new fingerprint instead of repeating Add Files.
 
 ## Restore a version
 
-In **Restore**, load the required documents and choose the version. To restore cumulative
-update 2 from the command line:
+In **Restore**, open the required documents. The app lists the versions under "Backup" with the
+newest one selected; use the up and down keys to choose another. To restore cumulative update 2
+from the command line:
 
 ```sh
 ethernity run restore \
@@ -139,8 +168,8 @@ does not replace existing files. Conflicting updates cannot be merged.
 
 ## Rebuild a standalone backup
 
-Choose **Manage > Rebuild backup** to put the current files into a new backup that needs no earlier
-update documents:
+Press `b` on the first screen, or `4` in an open backup, to put the current files into a new backup
+that needs no earlier update documents. On the command line:
 
 ```sh
 ethernity run rebuild \
@@ -153,7 +182,7 @@ ethernity run rebuild \
 ```
 
 Rebuild creates `./backup-rebuilt/backup-<id>/` with a separate backup and fresh recovery sheets.
-As with Backup, the selected destination is always a parent folder, whether it already
+As with a new backup, the selected destination is always a parent folder, whether it already
 exists or needs to be created. Each backup gets its own folder. It keeps the passphrase and sealed
 state. Unsealed backups keep their signing key; sealed sources receive a new key because they
 have no stored signing seed.
@@ -166,13 +195,14 @@ while still being recoverable. Restore its files into separate new backups, or r
 with smaller ones before rebuilding.
 
 To change credentials, remove or rename files, or recover from compromise, restore the files you
-want and use **Backup**. Choose new credentials if the old ones were compromised. Verify
+want and use **New backup**. Choose new credentials if the old ones were compromised. Verify
 recovery before retiring the superseded pages and digital copies. Rebuild does not revoke old
 credentials.
 
 ## Replace recovery sheets
 
-Choose **Manage > Replace sheets** to create sheets without changing the backed-up files:
+Press `s` on the first screen, or `3` in an open backup, to create sheets without changing the
+backed-up files. On the command line:
 
 ```sh
 ethernity run replace-recovery-docs \
@@ -189,7 +219,8 @@ Ethernity creates the folder for the replacement sheets.
 
 By default, this creates a new passphrase set with three sheets, any two needed. Change the numbers
 with `--recovery-threshold` and `--recovery-count`. Add `--signing-key-recovery` for signing-key
-sheets too, or combine it with `--no-passphrase-recovery` for signing-key sheets only.
+sheets too, or combine it with `--no-passphrase-recovery` for signing-key sheets only. The app has
+the same choices as **Print**, **Sheets**, **Needed** and **Signing key**.
 
 New sheets belong to the original backup, even when you loaded an update. They can unlock an intact
 earlier version if a later update is lost. Rebuilt backups need their own new sheets.
@@ -213,8 +244,9 @@ ethernity run print-kit --output ./recovery-kit.pdf --preview
 ```
 
 The default kit is smaller and accepts pasted or typed recovery text. Add `--variant scanner` for
-camera input. In the app, open **Recovery Kit** and choose the kit type. Follow the generated PDF's
-instructions to recover the HTML file and open it in a browser offline.
+camera input. In the app, press `k` on the first screen and choose **Paste text** or
+**Paste text and scan QR codes**. Follow the generated PDF's instructions to recover the HTML file
+and open it in a browser offline.
 
 The first two codes, marked START 01 and START 02, create the assembly page. Copy their complete
 text into a plain-text file in that order. Line breaks between them are allowed. Save as `start.html`

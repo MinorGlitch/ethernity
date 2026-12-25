@@ -237,6 +237,7 @@ Run `ethernity --version` to check which copy your terminal finds. If it is the 
 use `command -v ethernity` on macOS/Linux or `Get-Command ethernity -All` in PowerShell. Remove
 the old installation using the method that installed it.
 
-Start `ethernity`, create a backup of a disposable file, and test restoring it. After an upgrade,
+Start `ethernity` in a terminal window of at least 116 by 34 characters, create a backup of a
+disposable file, and test restoring it. After an upgrade,
 also restore an existing backup into a new destination. Updating the application does not require
 reprinting a compatible backup.

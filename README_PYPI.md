@@ -42,7 +42,7 @@ covers Homebrew and standalone downloads, which include Python. This README desc
 
 ## Create and restore a test backup
 
-Open the guided terminal app:
+Open the terminal app in a window of at least 116 by 34 characters:
 
 ```sh
 ethernity
@@ -52,11 +52,18 @@ Use `ethernity --web` to open the same app in a browser. It runs locally, works 
 the same settings and files as the terminal app. Keep the terminal open and press Ctrl+C there
 when finished. Use `ethernity --web --no-open` to print the link without opening a browser.
 
-1. Choose **Backup** and select a disposable test file or folder.
-2. Keep the recommended recovery method: three recovery sheets, any two can restore.
-3. Review the destination and create the backup.
-4. Choose **Restore**, load the backup folder or scanned pages, and unlock them.
-5. Restore into an empty destination and compare the result with the original test data.
+Try it with a file that doesn't matter:
+
+1. Press `n` for **New backup**. Mark a file or folder with `space`.
+2. Keep the default of three recovery sheets, any two needed.
+3. Press `r` to review the pages, then create the PDFs.
+4. Press `o` to open the PDFs, and print them at 100% size.
+5. Press `t` to test a printed page. Scan it, then pick the scan.
+6. Go home with `esc` and press `r` for **Restore**. Open scans of the backup pages with `o` and
+   load two sheets with `a`.
+7. Press `r` to restore into a new folder, and compare the result with your test file.
+
+Press `?` for help and the list of keys.
 
 ### Scriptable test
 
@@ -93,8 +100,9 @@ cmp ./test-file.txt ./restored/test-file.txt
 
 ## Other operations
 
-The guided app can add or replace files, rebuild a backup as one standalone backup, create
-replacement recovery sheets, and print the offline browser recovery kit.
+The app's first screen also has **Add files**, **Replace sheets**, **Rebuild** and
+**Recovery kit**. They print an update, make new recovery sheets, combine a backup and its updates
+into one new backup, and print the offline browser recovery kit.
 
 Run `ethernity run --help` to see the scriptable commands.
 
