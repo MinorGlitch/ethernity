@@ -140,11 +140,11 @@
           "elements": [
             {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "recovery-introduction"},
             {"key": "body", "kind": "stack", "box": [15, 124.0097041667, 180, 135.4902958333], "stack": {"scale": "page", "children": [
-              {"key": "fallback", "kind": "stack", "height": "fill", "stack": {"column_gap": 12, "lines": {
+              {"key": "fallback", "kind": "stack", "height": "fill", "stack": {"column_gap": 8, "lines": {
                 "style": "fallback-body",
                 "number_style": "fallback-number",
                 "title_style": "continuation-label",
-                "padding": [0.7, 0, 0.1, 4],
+                "padding": [0.7, 0, 0.1, 2],
                 "scale_height": true,
                 "gap": 1.5,
                 "sizes": [{"columns": 2}],
@@ -198,11 +198,11 @@
         "continuation": {
           "elements": [
             {"key": "artwork-0", "kind": "group", "box": [0, 0, 0, 0], "ref": "recovery-continuation"},
-            {"key": "fallback", "kind": "stack", "box": [15, 73.0097041667, 180, 186.4902958333], "stack": {"scale": "page", "column_gap": 12, "lines": {
+            {"key": "fallback", "kind": "stack", "box": [15, 73.0097041667, 180, 186.4902958333], "stack": {"scale": "page", "column_gap": 8, "lines": {
               "style": "fallback-body",
               "number_style": "fallback-number",
               "title_style": "continuation-label",
-              "padding": [0.7, 0, 0.1, 4],
+              "padding": [0.7, 0, 0.1, 2],
               "scale_height": true,
               "gap": 1.5,
               "sizes": [{"columns": 2}],
