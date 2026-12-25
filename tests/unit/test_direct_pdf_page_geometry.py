@@ -55,13 +55,6 @@ class TestDirectPdfPageGeometry(unittest.TestCase):
                     resolve_page_geometry(_inputs(paper_size)), page_geometry(paper_size)
                 )
 
-    def test_renderer_can_restrict_a_registered_size_explicitly(self) -> None:
-        with self.assertRaisesRegex(ValueError, "supports paper sizes: A4"):
-            resolve_page_geometry(
-                _inputs("LETTER"),
-                supported_paper_sizes=frozenset({"A4"}),
-            )
-
     def test_unknown_size_reports_the_central_registry(self) -> None:
         with self.assertRaisesRegex(ValueError, "registered paper sizes: A4, LETTER, A5"):
             page_geometry("TABLOID")

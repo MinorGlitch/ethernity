@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ethernity.render.recovery_meta import PASSPHRASE_PRINT_MODE_JSON_PARTS, RecoveryMeta
-from ethernity.render.types import RenderTextMetadata
 
 
 @dataclass(frozen=True)
@@ -13,11 +12,6 @@ class RecoveryField:
     label: str
     value_lines: tuple[str, ...]
     guidance: str
-    text_metadata: RenderTextMetadata
-
-    @property
-    def visible(self) -> bool:
-        return bool(self.value_lines)
 
 
 @dataclass(frozen=True)
@@ -29,7 +23,8 @@ class RecoveryFields:
     def values(self) -> dict[str, str | int]:
         """Return what a template can bind: each value, its label and the passphrase guidance.
 
-        A field that is not printed has an empty value, which ``visible`` reads as hidden.
+        A field that is not printed has an empty value, which ``visible`` of an element reads
+        as hidden.
         """
         values: dict[str, str | int] = {
             "passphrase": "\n".join(self.passphrase.value_lines),
@@ -61,21 +56,8 @@ def recovery_fields(
         lines = (" ".join(lines),)
     return RecoveryFields(
         quorum=RecoveryField(
-            meta.quorum_label,
-            (meta.quorum_value,) if meta.quorum_value else (),
-            "",
-            RenderTextMetadata("recovery_quorum"),
+            meta.quorum_label, (meta.quorum_value,) if meta.quorum_value else (), ""
         ),
-        passphrase=RecoveryField(
-            meta.passphrase_label,
-            lines,
-            meta.passphrase_instructions,
-            RenderTextMetadata("recovery_passphrase", meta.passphrase_print_mode),
-        ),
-        signing_key=RecoveryField(
-            "Master Signing Public Key",
-            meta.signing_pub_lines,
-            "",
-            RenderTextMetadata("recovery_signing_public_key"),
-        ),
+        passphrase=RecoveryField(meta.passphrase_label, lines, meta.passphrase_instructions),
+        signing_key=RecoveryField("Master Signing Public Key", meta.signing_pub_lines, ""),
     )

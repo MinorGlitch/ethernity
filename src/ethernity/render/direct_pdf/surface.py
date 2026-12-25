@@ -121,7 +121,7 @@ class PdfSurface(Protocol):
     ) -> None:
         """Draw outlines of straight lines and cubic curves as one stroked and/or filled shape."""
 
-    def draw_image_bytes(self, image: bytes, rect: PdfRect, *, image_type: str = "") -> None:
+    def draw_image_bytes(self, image: bytes, rect: PdfRect) -> None:
         """Draw an encoded image byte payload into a rectangle."""
 
     def output(self, path: str | Path) -> None:
@@ -348,10 +348,9 @@ class FpdfSurface:
         operators.append(f"{paint} Q")
         cast(_PdfContentStream, self._pdf)._out("\n".join(operators))
 
-    def draw_image_bytes(self, image: bytes, rect: PdfRect, *, image_type: str = "") -> None:
+    def draw_image_bytes(self, image: bytes, rect: PdfRect) -> None:
         if not image:
             raise ValueError("image must be non-empty")
-        _ = image_type
         self._pdf.image(
             BytesIO(image),
             x=rect.x_mm,

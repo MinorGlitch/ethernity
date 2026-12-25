@@ -189,7 +189,6 @@ def recovery_document(
     values.update(fields.values())
     values.update(
         print_mode=pagination.inline_meta.passphrase_print_mode,
-        page="Page 1 / 1",
         page_number=1,
         page_count=1,
     )
@@ -208,7 +207,6 @@ def recovery_document(
     for number, taken in enumerate(cut, start=1):
         shown = {
             **(values if number == 1 else later),
-            "page": f"Page {number} / {count}",
             "page_number": number,
             "page_count": count,
         }

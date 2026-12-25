@@ -354,13 +354,12 @@ class ImageBoxPlan:
     component_id: str
     rect: PdfRect
     image: bytes
-    image_type: str
     layout: BoxPlacement
 
     def paint(self, surface: PdfSurface) -> None:
         """Paint the planned image."""
 
-        surface.draw_image_bytes(self.image, self.rect, image_type=self.image_type)
+        surface.draw_image_bytes(self.image, self.rect)
 
 
 @dataclass(frozen=True)
@@ -369,7 +368,6 @@ class ImageBox:
 
     component_id: str
     image: bytes
-    image_type: str = ""
 
     def __post_init__(self) -> None:
         _validate_component_id(self.component_id)
@@ -385,7 +383,6 @@ class ImageBox:
             component_id=self.component_id,
             rect=rect,
             image=self.image,
-            image_type=self.image_type,
             layout=BoxPlacement(
                 component_id=self.component_id,
                 component_type="image",

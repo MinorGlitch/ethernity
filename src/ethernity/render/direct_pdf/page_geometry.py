@@ -60,22 +60,13 @@ def page_geometry(paper_size: str) -> PageGeometry:
     )
 
 
-def resolve_page_geometry(
-    inputs: RenderInputs,
-    *,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> PageGeometry:
+def resolve_page_geometry(inputs: RenderInputs) -> PageGeometry:
     """Resolve supported portrait page dimensions from render inputs."""
 
     paper = inputs.page_size
     if paper is None:
         raise ValueError("render inputs must carry a page size")
     paper_size = paper.name.lower()
-    if supported_paper_sizes is not None:
-        supported = frozenset(name.strip().lower() for name in supported_paper_sizes)
-        if paper_size not in supported:
-            supported_label = ", ".join(sorted(name.upper() for name in supported))
-            raise ValueError(f"direct PDF renderer supports paper sizes: {supported_label}")
     registered_dimensions = PAPER_DIMENSIONS_MM.get(paper_size)
     if registered_dimensions is not None and (
         not math.isclose(paper.width_mm, registered_dimensions[0], abs_tol=0.01)

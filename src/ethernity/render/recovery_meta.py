@@ -216,20 +216,6 @@ def build_recovery_meta(
     )
 
 
-def recovery_meta_lines_extra(meta: RecoveryMeta) -> int:
-    signing_lines = 0
-    if meta.signing_pub_lines:
-        signing_lines = max(2, len(meta.signing_pub_lines) + 1)
-
-    passphrase_lines = 0
-    if meta.passphrase:
-        passphrase_lines = max(1, len(meta.passphrase_lines)) + int(
-            bool(meta.passphrase_instructions)
-        )
-
-    return int(meta.quorum_value is not None) + signing_lines + passphrase_lines
-
-
 __all__ = [
     "PASSPHRASE_JSON_LABEL",
     "PASSPHRASE_JSON_INSTRUCTIONS",
@@ -244,6 +230,5 @@ __all__ = [
     "passphrase_print_label",
     "passphrase_print_mode",
     "passphrase_uses_literal_print_mode",
-    "recovery_meta_lines_extra",
     "wrap_passphrase",
 ]

@@ -156,12 +156,10 @@ class TestDirectPdfLayoutLayout(unittest.TestCase):
         qr_image = ImageBox(
             component_id="sample-qr-image",
             image=qr_bytes("layout-debug-qr"),
-            image_type="PNG",
         ).plan(surface, PdfRect(7, 7, 21, 21))
         logo = ImageBox(
             component_id="sample-logo-image",
             image=qr_bytes("logo-image-placeholder"),
-            image_type="PNG",
         ).plan(surface, PdfRect(40, 5, 20, 20))
         page = build_page_plan(
             page_number=1,

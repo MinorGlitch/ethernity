@@ -108,7 +108,7 @@ class TestDirectPdfBoxComponents(unittest.TestCase):
     def test_image_box_plan_records_geometry_layout(self) -> None:
         rect = PdfRect(12, 12, 28, 28)
         image = qr_bytes("box-component-layout", scale=2)
-        image_box = ImageBox(component_id="qr-1", image=image, image_type="PNG")
+        image_box = ImageBox(component_id="qr-1", image=image)
 
         plan = image_box.plan(self.surface, rect)
 

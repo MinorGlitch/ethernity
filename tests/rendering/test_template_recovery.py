@@ -67,7 +67,6 @@ def _page_values(inputs, number):
         **document_values(context),
         **fields.values(),
         "print_mode": inputs.recovery_meta.passphrase_print_mode,
-        "page": f"Page {number} / 9",
         "page_number": number,
         "page_count": 9,
     }
