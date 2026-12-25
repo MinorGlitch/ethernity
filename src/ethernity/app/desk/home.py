@@ -70,6 +70,14 @@ def _lay_out(
     }
 
 
+class Claim(Horizontal):
+    """The name of the app, and what it is for."""
+
+    def compose(self) -> ComposeResult:
+        yield Label("ethernity", classes="product")
+        yield Label("backups that live on paper")
+
+
 class TaskRow(ListItem):
     """A task to open. It says what the task still holds, or else what the task is for."""
 
@@ -155,9 +163,7 @@ class Home(DeskScreen[None]):
         with Horizontal():
             with Vertical(classes="tasks"):
                 yield Logo()
-                with Horizontal(classes="claim"):
-                    yield Label("ethernity", classes="product")
-                    yield Label("backups that live on paper")
+                yield Claim()
                 backup, *others = (TaskRow(row).data_bind(Home.held) for row in HOME_TASKS)
                 caption = ListItem(Label("or open a backup you have"), disabled=True)
                 yield TaskMenu(backup, caption, *others)
@@ -219,4 +225,4 @@ class Home(DeskScreen[None]):
         self.post_message(self.Opened(what))
 
 
-__all__ = ["HOME_TASKS", "TASK_NAMES", "Home", "HomeTask"]
+__all__ = ["HOME_TASKS", "TASK_NAMES", "Claim", "Explanation", "Home", "HomeTask"]

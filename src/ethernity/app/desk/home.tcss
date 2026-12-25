@@ -1,11 +1,12 @@
-/* Home. */
+/* Home, and the first setup, which stands on the same lines. */
 
-Home {
+Home,
+Setup {
     .tasks {
         width: 58;
         padding: 2 0 0 4;
     }
-    .claim {
+    Claim {
         height: 1;
         margin-top: 1;
 

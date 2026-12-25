@@ -8,8 +8,10 @@ import pytest
 
 from tests.support.environment import home_environment
 
-# For the real app in other processes. The question about new versions would cover its Home.
+# For the real app in other processes. The first setup and the question about new versions would
+# cover its Home.
 os.environ["ETHERNITY_NO_UPDATE_CHECK"] = "1"
+os.environ["ETHERNITY_NO_SETUP"] = "1"
 
 pytest_plugins = ("tests.support.rendering",)
 

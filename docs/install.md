@@ -282,6 +282,13 @@ Settings files from older versions get this option, turned off, the next time th
 the environment variable `ETHERNITY_NO_UPDATE_CHECK=1` the app neither asks nor looks, whatever the
 settings say. `ethernity run` commands never look for new versions.
 
+## The first start
+
+The first time the app opens, it asks three things: your paper size, a design for the pages, and how
+many recovery sheets to make. You can skip it, and change the answers later under **Settings**. It
+stays away if you already changed any setting. The environment variable `ETHERNITY_NO_SETUP=1` turns
+it off.
+
 ## After installing or upgrading
 
 Run `ethernity --version` to check which copy your terminal finds. If it is the wrong one,

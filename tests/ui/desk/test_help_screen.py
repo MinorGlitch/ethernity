@@ -12,6 +12,7 @@ from textual.binding import Binding
 from textual.dom import DOMNode
 
 from ethernity.app import desk as desk_package
+from ethernity.app.desk import setup
 from ethernity.app.desk.app import TaskModels
 from ethernity.app.desk.home import HOME_TASKS
 from ethernity.tasks.settings import SettingsTaskState
@@ -101,7 +102,10 @@ async def test_the_keys_for_choosing_a_file_are_in_the_help() -> None:
 
 
 def classes_with_keys() -> list[type[DOMNode]]:
-    """Everything in the desk that has keys of its own."""
+    """Everything in the desk that has keys of its own.
+
+    The first setup is left out: it tells its keys itself, and is over once the help can be opened.
+    """
     names = [module.name for module in iter_modules(desk_package.__path__)]
     modules = [
         import_module(f"{desk_package.__name__}.{name}") for name in names if name != "__main__"
@@ -114,6 +118,7 @@ def classes_with_keys() -> list[type[DOMNode]]:
         and issubclass(kind, DOMNode)
         and kind.__module__ == module.__name__
         and "BINDINGS" in vars(kind)
+        and module is not setup
     ]
 
 

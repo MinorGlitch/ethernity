@@ -62,7 +62,12 @@ async def check_session(url: str, process_id: int) -> None:
 
 async def check_browser(command: list[str]) -> None:
     with tempfile.TemporaryDirectory(prefix="ethernity-web-") as directory:
-        env = dict(os.environ, XDG_CONFIG_HOME=directory, ETHERNITY_NO_UPDATE_CHECK="1")
+        env = dict(
+            os.environ,
+            XDG_CONFIG_HOME=directory,
+            ETHERNITY_NO_UPDATE_CHECK="1",
+            ETHERNITY_NO_SETUP="1",
+        )
         env.pop("TEXTUAL_DRIVER", None)
         process = await asyncio.create_subprocess_exec(
             *command,

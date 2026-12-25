@@ -29,6 +29,7 @@ from ethernity.app.browser import run_browser
 from ethernity.app.desk.app import DeskApp
 from ethernity.config import migrate_existing_user_config
 from ethernity.run.cli import cli as run_cli
+from ethernity.tasks.first_setup import NO_SETUP_ENV, FirstSetup
 from ethernity.tasks.update_check import NO_UPDATE_CHECK_ENV, UpdateCheck
 from ethernity.version import get_ethernity_version
 
@@ -64,7 +65,13 @@ def run_app() -> None:
     """Open the app in this terminal."""
     migrate_existing_user_config()
     looks = not os.environ.get(NO_UPDATE_CHECK_ENV)
-    bootstrap.run_app(DeskApp(updates=UpdateCheck() if looks else None))
+    asks = not os.environ.get(NO_SETUP_ENV)
+    bootstrap.run_app(
+        DeskApp(
+            updates=UpdateCheck() if looks else None,
+            setup=FirstSetup() if asks else None,
+        )
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

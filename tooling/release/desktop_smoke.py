@@ -52,6 +52,7 @@ async def check_desktop(
             BROWSER=shlex.join([sys.executable, str(probe), "%s"]),
             ETHERNITY_BROWSER_PROBE=str(result),
             ETHERNITY_NO_UPDATE_CHECK="1",
+            ETHERNITY_NO_SETUP="1",
             XDG_CONFIG_HOME=str(directory / "config"),
         )
         environment.pop("TEXTUAL_DRIVER", None)
@@ -63,6 +64,7 @@ async def check_desktop(
                 "BROWSER",
                 "ETHERNITY_BROWSER_PROBE",
                 "ETHERNITY_NO_UPDATE_CHECK",
+                "ETHERNITY_NO_SETUP",
                 "XDG_CONFIG_HOME",
             ):
                 command.extend(["--env", f"{name}={environment[name]}"])

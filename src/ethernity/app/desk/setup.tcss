@@ -1,0 +1,129 @@
+/* The first setup. It stands on the lines of Home, which it leads to: home.tcss has them. */
+
+Setup {
+    /* As high as the highest list, so that the button stays where it is. */
+    ContentSwitcher {
+        width: 48;
+        height: 8;
+        margin-top: 2;
+
+        & > Vertical {
+            height: auto;
+        }
+    }
+    /* Five designs take no more room than three papers. */
+    #design Choices > ListItem {
+        margin-bottom: 0;
+    }
+    .question {
+        height: 1;
+        margin-bottom: 1;
+
+        .ask {
+            width: 1fr;
+            text-style: bold;
+        }
+        .count {
+            color: $dim;
+        }
+    }
+    .go-on {
+        width: 48;
+        height: 3;
+        margin-top: 1;
+    }
+    KeyButton,
+    KeyButton:hover,
+    KeyButton.-active {
+        width: auto;
+        min-width: 0;
+        height: 1;
+        padding: 0;
+        color: $muted;
+        background: transparent;
+        background-tint: transparent 0%;
+        border: none;
+        text-style: none;
+    }
+    KeyButton:hover {
+        color: $foreground;
+    }
+    .go-on KeyButton {
+        margin: 1 0 1 2;
+    }
+    .tasks > KeyButton {
+        margin: 2 0 0 0;
+        /* Its words begin a cell inside it. Now they stand below the others. */
+        offset-x: -1;
+    }
+    .only-first,
+    .only-second,
+    .only-last {
+        display: none;
+    }
+    .only-last {
+        margin: 2 0 0 0;
+        color: $dim;
+    }
+    &.-second .only-second {
+        display: block;
+    }
+    &.-last .only-last {
+        display: block;
+    }
+    &.-first .only-first {
+        display: block;
+    }
+
+    &.-high {
+        ContentSwitcher {
+            margin-top: 3;
+        }
+        .go-on {
+            margin-top: 2;
+        }
+    }
+}
+
+Choices {
+    height: auto;
+    background: transparent;
+
+    &:focus {
+        background-tint: transparent 0%;
+    }
+    & > ListItem {
+        layout: horizontal;
+        height: 1;
+        margin-bottom: 1;
+        padding: 0 2 0 2;
+        color: $dim;
+        background: transparent;
+        border-left: wide transparent;
+
+        .name {
+            width: 16;
+            color: $foreground;
+            text-style: bold;
+        }
+        .about {
+            width: 1fr;
+            color: $dim;
+        }
+    }
+    & > ListItem.-hovered,
+    &:focus > ListItem.-hovered {
+        background: $raised-quiet;
+    }
+    & > ListItem.-highlight,
+    &:focus > ListItem.-highlight {
+        color: $foreground;
+        background: $raised;
+        border-left: wide $accent;
+        text-style: none;
+
+        .about {
+            color: $muted;
+        }
+    }
+}

@@ -29,6 +29,7 @@ from ethernity.app.desk.look import DESK_THEME, OWN_COLOURS
 from ethernity.app.desk.open_desk import OpenDesk
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.app.desk.settings import Settings, SettingsSaves
+from ethernity.app.desk.setup import Setup, SetupEnd
 from ethernity.app.desk.updates import LookDialog, UpdateDialog, UpdateNews
 from ethernity.app.desktop_session import (
     DesktopShutdownRequested,
@@ -39,6 +40,7 @@ from ethernity.core.execution_control import ExecutionControl
 from ethernity.security.resource_worker import prepare_disposable_worker_runtime
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
+from ethernity.tasks.first_setup import FirstSetup, SetupAnswers
 from ethernity.tasks.held_work import held_work
 from ethernity.tasks.kit import PrintKitTaskState
 from ethernity.tasks.models import TaskExecutionResult, TaskIssue
@@ -108,7 +110,8 @@ class DeskApp(ScreensApp):
     Offers ``tasks``, ``result``, ``busy``, ``progress`` and ``request_cancel()`` to the terminal,
     desktop and browser shells and to tests. A screen that writes files brackets its worker with
     ``begin_run()`` and ``end_run()``. ``clock`` is for the button there that starts the run.
-    Without ``updates`` the app neither looks for new versions nor asks whether it may.
+    Without ``updates`` the app neither looks for new versions nor asks whether it may, and without
+    ``setup`` it never shows the first setup.
     """
 
     class UpdateStep(Message):
@@ -142,6 +145,7 @@ class DeskApp(ScreensApp):
         settings_file: Path | None = None,
         clock: Callable[[], float] = monotonic,
         updates: UpdateCheck | None = None,
+        setup: FirstSetup | None = None,
     ) -> None:
         # A task runs part of its work in child processes. Without this none of them starts.
         prepare_disposable_worker_runtime()
@@ -157,6 +161,7 @@ class DeskApp(ScreensApp):
         self.tasks = tasks
         # With a settings file that can't be read, nobody knows whether to look for new versions.
         self._updates = updates if self._settings_problem is None else None
+        self._setup = setup
         self._finding_step = False
         self._asked_to_look = False
         # What was found while the user was elsewhere. It waits for Home.
@@ -193,6 +198,7 @@ class DeskApp(ScreensApp):
             self.scroll_sensitivity_x = self.scroll_sensitivity_y = 1
         if self._settings_problem is not None:
             self.notify(self._settings_problem.message, severity="warning", markup=False)
+        self._offer_setup()
 
     def _apply_animations(self) -> None:
         still = self.tasks.settings.setting_value("ui_no_animations") is True
@@ -224,6 +230,25 @@ class DeskApp(ScreensApp):
                 self.push_screen(Help("home"))
             case task:
                 self.push_screen(OpenDesk(self.task_states, self.opened_backup, task))
+
+    # The first setup. It lies on Home, so what waits for Home waits for its end too.
+
+    def _offer_setup(self) -> None:
+        settings, setup = self.tasks.settings, self._setup
+        if setup is None or not setup.is_due(settings):
+            return
+        self.push_screen(
+            Setup(SetupAnswers.usual_ones(settings), setup.count_pages), self._end_setup
+        )
+
+    def _end_setup(self, end: SetupEnd | None) -> None:
+        if end == "restore":
+            # Home takes this once it is on top again.
+            self.post_message(Home.Opened("restore"))
+        elif isinstance(end, TaskIssue):
+            self.notify(end.message, severity="warning", markup=False)
+        elif end is not None:
+            self._save_settings(end)
 
     # What the screens of the tasks ask for. A message can arrive after its screen was left.
 
@@ -271,6 +296,19 @@ class DeskApp(ScreensApp):
         # The user may be back on Home before the settings are saved.
         if isinstance(self.screen, Home):
             self.screen.read_tasks()
+
+    def _save_settings(self, changed: SettingsTaskState) -> None:
+        """Use changed settings from now on, and save them as their own screen does."""
+
+        asked = changed.not_saved_yet()
+        self.settings_saves.last = asked
+        self.apply_defaults(asked.model_copy(deep=True))
+        self.run_worker(
+            partial(self.settings_saves.write, self, asked),
+            group="save",
+            description="Save the settings",
+            thread=True,
+        )
 
     # New versions. Nothing about them shows over a task, only on Home.
 
@@ -342,10 +380,7 @@ class DeskApp(ScreensApp):
         if isinstance(changed, TaskIssue):
             self.notify(changed.message, severity="warning", markup=False)
             return
-        asked = changed.not_saved_yet()
-        self.settings_saves.last = asked
-        self.apply_defaults(asked.model_copy(deep=True))
-        self.run_worker(partial(self.settings_saves.write, self, asked), group="save", thread=True)
+        self._save_settings(changed)
         self.notify("Ethernity looks once a day. Settings can change that.")
         self.think_of_updates()
 
