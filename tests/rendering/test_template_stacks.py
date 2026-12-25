@@ -172,6 +172,48 @@ def test_stack_inside_a_stack_with_nothing_to_show_is_not_there(tmp_path, direct
         assert last.y_mm == pytest.approx(first.bottom_mm + 2)
 
 
+ABSENT = {"key": "absent", "kind": "text", "style": "body", "visible": "shard_index"}
+EMPTY_COMPONENTS = {
+    "hidden-text": [ABSENT | {"text": "Short", "box": [0, 0, 40, 5]}],
+    "empty-stack": [
+        {
+            "key": "inner",
+            "kind": "stack",
+            "box": [0, 0, 40, 0],
+            "stroke": "#000000",
+            "min_height": 20,
+            "stack": {"children": [ABSENT | {"text": "Short", "fit": "wrap"}]},
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize("ref", EMPTY_COMPONENTS)
+@pytest.mark.parametrize("height", (None, 12), ids=("no-height", "with-a-height"))
+def test_component_with_nothing_to_show_in_a_stack_is_not_there(tmp_path, ref, height):
+    """A component is left out like a stack: by what its elements show, not by its own size."""
+    group = {"key": "grp", "kind": "group", "ref": ref} | ({"height": height} if height else {})
+    element = stack(words("first"), group, words("last"), gap=2)
+
+    plans = plan_elements(tmp_path, element, QR, components=EMPTY_COMPONENTS)
+
+    first, last = rects(plans, "first", "last")
+    assert not [key for key in plans if "grp" in key or "inner" in key or "absent" in key]
+    assert last.y_mm == pytest.approx(first.bottom_mm + 2)
+
+
+def test_component_with_something_to_show_in_a_stack_keeps_its_room(tmp_path):
+    components = {"shown": [words("value", box=[0, 0, 40, 5])]}
+    group = {"key": "grp", "kind": "group", "ref": "shown", "height": 12}
+    element = stack(words("first"), group, words("last"), gap=2)
+
+    plans = plan_elements(tmp_path, element, QR, components=components)
+
+    first, last = rects(plans, "first", "last")
+    assert "grp-0-value" in plans
+    assert last.y_mm == pytest.approx(first.bottom_mm + 2 + 12 + 2)
+
+
 def test_element_after_a_stack_follows_its_measured_bottom(tmp_path):
     after = words("after", box=[20, 10, 80, 9], after="facts", gap_after=3)
 

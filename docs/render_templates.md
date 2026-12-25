@@ -306,7 +306,8 @@ value that needs more lines pushes what follows it. Its settings are under `stac
 - `hatch` draws slanted lines in the color of its `fill`, `line_width` wide and `spacing`
   apart, over the room it is given.
 - A child with `visible` that is not shown takes no room and no gap. A stack with nothing to
-  show prints nothing.
+  show prints nothing, and so does a component whose elements are all left out, whatever
+  height it is given.
 - A stack with `stroke` or `fill` draws a panel behind its children, with `line_width` and
   `radius`.
 

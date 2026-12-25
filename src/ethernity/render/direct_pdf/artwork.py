@@ -640,27 +640,36 @@ class Artwork:
         ]
 
     def _has_children_to_show(self, element: LayoutElement, filling: _Filling) -> bool:
-        """Whether an element is anything but a stack whose children are all left out.
+        """Whether an element is anything but a stack or a component with all of it left out.
 
         A stack with nothing to show is not there, however deep it lies: it has no panel and
-        takes no room and no gap, whatever its least height. A stack of rows, of lines or of
-        codes is given its content by the document and is always there.
+        takes no room and no gap, whatever its least height. A component is not there when
+        none of its elements is. A stack of rows, of lines or of codes is given its content
+        by the document and is always there.
         """
+        if element.kind == "group":
+            component = _repeated(self.definition, self.definition.components[element.ref or ""])
+            return bool(self._shown(component, self._group_filling(element, filling)))
         layout = element.stack
         if layout is None or layout.rows or layout.lines or layout.grid is not None:
             return True
         return bool(self._shown(_repeated(self.definition, layout.children), filling))
 
+    def _group_filling(self, element: LayoutElement, filling: _Filling) -> _Filling:
+        """Return what the elements of a component are filled with: its code, if it shows one."""
+        inner = replace(filling, prefix=f"{filling.prefix}-{element.key}-0")
+        if element.qr_slot is None:
+            return inner
+        item = filling.items[element.qr_slot]
+        is_kit = bool(filling.values.get("is_kit"))
+        return replace(
+            inner, item=item, values={**filling.values, **qr_values(item, is_kit=is_kit)}
+        )
+
     def _group_node(self, element: LayoutElement, filling: _Filling) -> flow.Stack:
         """Return the elements of a component as layers, each where its box puts it."""
         key = f"{filling.prefix}-{element.key}"
-        inner = replace(filling, prefix=f"{key}-0")
-        if element.qr_slot is not None:
-            item = filling.items[element.qr_slot]
-            is_kit = bool(filling.values.get("is_kit"))
-            inner = replace(
-                inner, item=item, values={**filling.values, **qr_values(item, is_kit=is_kit)}
-            )
+        inner = self._group_filling(element, filling)
         component = self.definition.components[element.ref or ""]
         shown = self._shown(_repeated(self.definition, component), inner)
         children = tuple(self.flow_node(child, inner) for child in shown)
