@@ -1,0 +1,161 @@
+/* Add files, on an opened backup. */
+
+AddPanel {
+    layout: horizontal;
+
+    .contents {
+        width: 1fr;
+        margin: 0 1 0 0;
+    }
+
+    /* New files: each has two lines, as a long name needs the first one alone. */
+    .files {
+        height: 1fr;
+
+        .size {
+            color: $foreground;
+            text-style: bold;
+        }
+        .nothing {
+            display: none;
+            padding: 0 2 1 2;
+            color: $muted;
+        }
+        NewFiles {
+            height: auto;
+            max-height: 1fr;
+            background: transparent;
+
+            &:focus {
+                background-tint: transparent 0%;
+            }
+        }
+        FileItem {
+            height: 3;
+            background: transparent;
+
+            Horizontal {
+                height: 1;
+                margin: 0 1 0 0;
+                padding: 0 1 0 2;
+            }
+            .sign {
+                width: 2;
+                color: $success;
+                text-style: bold;
+            }
+            .name {
+                width: 1fr;
+                height: 1;
+                text-style: bold;
+                text-wrap: nowrap;
+                text-overflow: ellipsis;
+            }
+            .about {
+                width: 1fr;
+                height: 1;
+                padding: 0 0 0 2;
+                color: $muted;
+                text-wrap: nowrap;
+                text-overflow: ellipsis;
+            }
+            .size {
+                width: auto;
+                color: $muted;
+                text-style: none;
+            }
+            &.-wrong {
+                .sign,
+                .name,
+                .size {
+                    color: $error;
+                    text-style: bold;
+                }
+                .name {
+                    text-style: strike;
+                }
+            }
+            &.-highlight,
+            &.-hovered {
+                color: $foreground;
+                background: transparent;
+                text-style: none;
+            }
+        }
+        /* The line with the name is lit, as in the file tree. */
+        NewFiles:focus > FileItem.-highlight .first-line {
+            background: $raised;
+        }
+        .trouble {
+            width: 100%;
+            padding: 0 2 1 2;
+            color: $error;
+        }
+        .more {
+            height: 1;
+            margin: 0 2;
+        }
+        .letter {
+            width: 3;
+            content-align: center middle;
+            color: $ink;
+            background: $muted;
+            text-style: bold;
+        }
+        Button,
+        Button:hover,
+        Button:focus {
+            width: auto;
+            height: 1;
+            min-width: 0;
+            padding: 0;
+            border: none;
+            color: $foreground;
+            background: $raised;
+            background-tint: transparent 0%;
+            text-style: none;
+        }
+        Button:focus {
+            color: $ink;
+            background: $accent;
+            text-style: bold;
+        }
+        .first {
+            display: none;
+        }
+    }
+    &.-empty .files {
+        .nothing,
+        .first {
+            display: block;
+        }
+        .again,
+        NewFiles {
+            display: none;
+        }
+    }
+
+    /* New sheets */
+    .sheets {
+        height: auto;
+        margin: 1 0 0 0;
+
+        ValueList {
+            margin: 0 2;
+        }
+        .opens {
+            width: 100%;
+            margin: 1 0 0 0;
+            padding: 0 2;
+            color: $muted;
+        }
+    }
+
+    .prints {
+        width: 38;
+    }
+}
+
+OpenDesk.-wide AddPanel .prints {
+    width: 51;
+}
