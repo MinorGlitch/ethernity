@@ -590,6 +590,26 @@ class TestRenderVisualBaselines(unittest.TestCase):
                     renderer=_fake_pdf_renderer,
                 )
 
+    def test_every_design_and_document_says_whether_its_fallback_lines_are_numbered(self) -> None:
+        """The check of the number size is skipped where this answers False: hold every answer."""
+        sheets_without = {"forge", "sentinel"}
+        full_size = ("A4", "LETTER")
+        for design in ("archive", "forge", "ledger", "maritime", "sentinel"):
+            for doc_type in (DOC_TYPE_RECOVERY, DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
+                for paper in ("A4", "A5", "LETTER"):
+                    case = _MODULE.VisualBaselineCase(design, doc_type, paper)
+                    recovery = doc_type == DOC_TYPE_RECOVERY
+                    plain = not recovery and design in sheets_without and paper in full_size
+                    with self.subTest(case=case.case_id):
+                        self.assertEqual(
+                            len(_MODULE._fallback_holders(case)),
+                            2 if recovery else 1,
+                            "a page whose rows are not found is not checked",
+                        )
+                        self.assertIs(
+                            _MODULE.requires_manual_fallback_line_numbers(case), not plain
+                        )
+
     def test_manual_fallback_line_number_detection_uses_shared_components(self) -> None:
         archive_shard = _MODULE.VisualBaselineCase(
             design="archive",
