@@ -64,7 +64,7 @@ _USUAL_NAMES, _LEAST_FACTS = 32, 18
 _ROOM_FOR_BARS = 50
 
 
-def _label(words: str, classes: str | None = None) -> Label:
+def words_label(words: str, classes: str | None = None) -> Label:
     """Words from a task as one line, letter by letter: no markup, no codes for the terminal."""
 
     return Label(shown_text(words), classes=classes, markup=False)
@@ -567,12 +567,12 @@ class ValueRow(ListItem):
 
     def compose(self) -> ComposeResult:
         row = self.choice
-        yield _label(row.label, "name")
+        yield words_label(row.label, "name")
         yield Label("●", classes="dot")
         yield Label(" ‹ ", classes="less" if row.can_go_down else "less -off")
-        yield _label(row.value, "value")
+        yield words_label(row.value, "value")
         yield Label(" › ", classes="more" if row.can_go_up else "more -off")
-        yield _label(row.hint or "", "hint")
+        yield words_label(row.hint or "", "hint")
 
     def watch_choice(self, choice: ChoiceRow) -> None:
         self.set_class(choice.changed, "-changed")
@@ -647,7 +647,7 @@ class DetailedValueList(ValueList, inherit_bindings=False):
 
 
 def _heading(words: str) -> ListItem:
-    return ListItem(_label(words), classes="heading", disabled=True)
+    return ListItem(words_label(words), classes="heading", disabled=True)
 
 
 class DocumentItem(ListItem):
@@ -668,10 +668,10 @@ class DocumentItem(ListItem):
         yield Label("■", classes="dot")
         if row.chip:
             with Horizontal(classes="name"):
-                yield _label(row.name, "before")
-                yield _label(row.chip, "chip")
+                yield words_label(row.name, "before")
+                yield words_label(row.chip, "chip")
         else:
-            yield _label(row.name, "name")
+            yield words_label(row.name, "name")
         if row.pages is not None:
             bar = ProgressBar(self.all_pages, show_percentage=False, show_eta=False)
             bar.progress = row.pages

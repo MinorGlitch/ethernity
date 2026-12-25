@@ -61,3 +61,20 @@ async def test_a_key_counts_whenever_it_comes_after_another(
         for between in (0, 4, 6, 14, 20):
             await opened.press_in_between(first, *((between, key) for key in others))
             await _expect(opened, version, between)
+
+
+@pytest.mark.parametrize("keys, version", [(("up",), "update 03"), (("up", "up"), "update 02")])
+@on_the_desk
+async def test_a_key_counts_when_the_user_leaves_restore_right_after_it(
+    tmp_path: Path, keys: tuple[str, ...], version: str
+) -> None:
+    read = MadeUp(open_snapshot(updates=4))
+    first, *others = keys
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+        await opened.wait_to_see("newest you loaded")
+        for before_2 in (0, 2, 8):
+            for before_1 in (0, 200):
+                away = (before_2, "2"), (before_1, "1")
+                await opened.press_in_between(first, *((6, key) for key in others), *away)
+                await opened.desk.until(lambda: opened.task == "restore", "Restore")
+                await _expect(opened, version, (before_2, before_1))

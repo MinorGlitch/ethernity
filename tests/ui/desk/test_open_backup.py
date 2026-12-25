@@ -12,6 +12,7 @@ import pytest
 
 from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask
+from tests.support.desk import PATIENCE, wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import (
     WRONG_PASSPHRASE,
@@ -392,7 +393,7 @@ async def test_another_backup_can_be_opened_while_new_pages_are_looked_at(tmp_pa
 
     def check(paths: Sequence[Path]) -> PagesToAdd:
         begun.set()
-        end.wait(10)
+        wait_for_the_test(end, "the look at the new pages")
         return PagesToAdd(tuple(paths))
 
     (tmp_path / "update-03").mkdir()
@@ -401,7 +402,7 @@ async def test_another_backup_can_be_opened_while_new_pages_are_looked_at(tmp_pa
         await opened.press("y")
         await opened.pick("Load the newer update", "update-03")
         await opened.wait_to_see("Still reading it")
-        await asyncio.to_thread(begun.wait, 10)
+        assert await asyncio.to_thread(begun.wait, PATIENCE)
         await opened.open("second")
         await opened.wait_to_see("second/", "signed, unlocked", ASKS)
         end.set()

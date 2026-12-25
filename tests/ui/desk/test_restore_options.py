@@ -102,3 +102,18 @@ async def test_the_backup_can_be_read_from_typed_text_instead(tmp_path: Path) ->
         await desk.wait_to_see("More options", "typed text")
         assert opened.source is not None
         assert opened.source.text == "words"
+
+
+@on_the_desk
+async def test_two_changed_options_are_counted_in_the_bar(tmp_path: Path) -> None:
+    (tmp_path / "signatures.txt").write_text("=== AUTH FRAME ===\n", encoding="utf-8")
+    async with open_restore(tmp_path, UNSIGNED) as desk:
+        await open_options(desk)
+        await desk.press("right", "down", "enter")
+        await desk.wait_to_see("Read the signatures from", "signatures.txt")
+        await desk.wait_to_light("signatures.txt")
+        await desk.press("enter")
+        await desk.wait_to_see("More options", "signatures.txt")
+        await desk.press("escape")
+        await desk.back()
+        await desk.wait_to_see("2 options changed")

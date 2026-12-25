@@ -9,9 +9,9 @@ import pytest
 
 from ethernity.tasks.backup_snapshot import BackupSource, OpenProblem, WayOn
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import locked_snapshot, open_snapshot
+from tests.support.desk_open import HeldChecks, held_signatures, locked_snapshot, open_snapshot
 from tests.support.desk_pictures import MANY_FILES
-from tests.support.desk_restore import open_restore, with_files
+from tests.support.desk_restore import held_place, open_restore, with_files
 
 
 @on_the_desk
@@ -121,6 +121,190 @@ async def test_a_folder_that_can_not_be_used_is_told_and_another_one_can_be_chos
             assert desk.state.output_path == tmp_path / "elsewhere"
     finally:
         closed.chmod(0o700)
+
+
+@on_the_desk
+async def test_a_usual_folder_that_was_filled_meanwhile_gives_way_to_a_new_one(
+    tmp_path: Path,
+) -> None:
+    async with open_restore(tmp_path) as desk:
+        await desk.wait_to_see("restored-files/", "Restore files  r")
+        await desk.go_home()
+        (tmp_path / "restored-files").mkdir()
+        (tmp_path / "restored-files" / "mine.txt").write_text("mine", encoding="utf-8")
+        await desk.press("r")
+        await desk.wait_to_see("restored-files-2/", "new folder here", "Restore files  r")
+
+
+@on_the_desk
+async def test_a_new_usual_folder_that_can_not_be_made_is_told_at_once(tmp_path: Path) -> None:
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    source = BackupSource("folder", (backups / "backup-8d44f129",))
+    try:
+        async with open_restore(tmp_path, source=source) as desk:
+            await desk.wait_to_see("restored-files/", "Restore files  r")
+            await desk.go_home()
+            # The old one can still be used, but it is no longer a new one.
+            (backups / "restored-files").mkdir()
+            backups.chmod(0o500)
+            await desk.press("r")
+            await desk.wait_to_see("restored-files-2/", "Can't save here", "Change folder  w")
+    finally:
+        backups.chmod(0o700)
+
+
+@on_the_desk
+async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: Path) -> None:
+    look, records = HeldChecks(), tmp_path / "records"
+    records.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "mine.txt").write_text("mine", encoding="utf-8")
+    with held_place() as place:
+        async with open_restore(records, check_folder=look) as desk:
+            await desk.wait_to_see("Restore files  r")
+            await desk.nothing_at_work()
+            look.hold()
+            try:
+                await desk.press("r")
+                await look.begin()
+                await desk.press("w")
+                await desk.wait_to_see("Restore the files in", "elsewhere", "enter choose")
+                await desk.wait_to_light("records")
+                await desk.press("up", "enter")
+                await desk.back()
+            finally:
+                look.end.set()
+            await desk.only_one_at_work()
+            place.set()
+            # The r still counts, for the folder that was chosen after it.
+            await desk.wait_to_see("Restore these files?", "enter go")
+            await desk.press("enter")
+            await desk.end("Your files are back")
+            (made,) = desk.run.restored
+            assert made.output_path == tmp_path / "elsewhere" / "restored-files"
+
+
+@on_the_desk
+async def test_nothing_is_restored_while_chosen_signatures_are_still_read(tmp_path: Path) -> None:
+    look = HeldChecks()
+    (tmp_path / "signatures.txt").write_text("=== AUTH FRAME ===\n", encoding="utf-8")
+    with held_signatures() as signatures:
+        async with open_restore(tmp_path, check_folder=look) as desk:
+            await desk.wait_to_see("Restore files  r")
+            await desk.nothing_at_work()
+            look.hold()
+            try:
+                await desk.press("r")
+                await look.begin()
+                await desk.press("m")
+                await desk.wait_to_see("More options", "Signatures from", "esc close")
+                await desk.press("down", "enter")
+                await desk.wait_to_see("Read the signatures from")
+                await desk.wait_to_light("signatures.txt")
+                await desk.press("enter")
+                await signatures.begin()
+            finally:
+                look.end.set()
+            await desk.wait_to_see("More options")
+            await desk.press("escape")
+            await desk.back()
+            await desk.only_one_at_work()
+            await desk.desk.settle()
+            assert desk.task == "restore"
+            signatures.end.set()
+            # The backup is read again with them, and what comes of that is for the user to see.
+            await desk.wait_to_see("signatures.txt", "Restore files  r")
+            await desk.look()
+
+
+@on_the_desk
+async def test_a_chosen_folder_is_kept_when_the_user_goes_home_right_after(tmp_path: Path) -> None:
+    records, elsewhere = tmp_path / "records", tmp_path / "elsewhere"
+    records.mkdir()
+    elsewhere.mkdir()
+    (elsewhere / "mine.txt").write_text("mine", encoding="utf-8")
+    with held_place() as place:
+        async with open_restore(records) as desk:
+            await desk.wait_to_see("Restore files  r")
+            await desk.nothing_at_work()
+            await desk.press("w")
+            await desk.wait_to_see("Restore the files in", "elsewhere", "enter choose")
+            await desk.wait_to_light("records")
+            await desk.press("up", "enter")
+            await desk.back()
+            await desk.press("escape")
+            await desk.desk.settle()
+            place.set()
+            await desk.wait_to_see("backups that live on paper")
+            assert desk.state.output_path == elsewhere / "restored-files"
+
+
+@on_the_desk
+async def test_nobody_else_reads_the_backup_while_a_last_look_ends(tmp_path: Path) -> None:
+    (tmp_path / "signatures.txt").write_text("=== AUTH FRAME ===\n", encoding="utf-8")
+    with held_signatures() as signatures:
+        async with open_restore(tmp_path) as desk:
+            await desk.wait_to_see("Restore files  r")
+            await desk.nothing_at_work()
+            pages = desk.pages
+            pages.hold()
+            try:
+                await desk.press("r")
+                await pages.begin()
+                await desk.press("m")
+                await desk.wait_to_see("More options", "Signatures from", "esc close")
+                await desk.press("down", "enter")
+                await desk.wait_to_see("Read the signatures from")
+                await desk.wait_to_light("signatures.txt")
+                await desk.press("enter")
+                await signatures.begin()
+                await desk.desk.settle()
+                # The change gave up the last look, but its thread still reads the pages.
+                assert desk.host.opened_backup.turn.locked()
+            finally:
+                pages.end.set()
+            signatures.end.set()
+            await desk.wait_to_see("More options")
+            await desk.press("escape")
+            await desk.back()
+            await desk.wait_to_see("signatures.txt", "Restore files  r")
+            await desk.nothing_at_work()
+            assert not desk.host.opened_backup.turn.locked()
+            await desk.look()
+
+
+@on_the_desk
+async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) -> None:
+    look = HeldChecks()
+    async with open_restore(tmp_path, check_folder=look) as desk:
+        await desk.wait_to_see("Restore files  r")
+        await desk.nothing_at_work()
+        await desk.look_behind_the_help(look)
+        await desk.wait_to_see("Restore these files?", "enter go")
+
+
+@on_the_desk
+async def test_r_is_forgotten_when_the_user_goes_to_another_tab(tmp_path: Path) -> None:
+    look = HeldChecks()
+    async with open_restore(tmp_path, check_folder=look) as desk:
+        await desk.wait_to_see("Restore files  r")
+        await desk.nothing_at_work()
+        look.hold()
+        try:
+            await desk.press("r")
+            await look.begin()
+            await desk.go_to("2", "add_files")
+        finally:
+            look.end.set()
+        await desk.nothing_at_work()
+        assert desk.task == "add_files"
+        await desk.go_to("1", "restore")
+        await desk.nothing_at_work()
+        await desk.desk.settle()
+        assert desk.task == "restore"
+        # And it can be asked for again.
+        await desk.look()
 
 
 @on_the_desk

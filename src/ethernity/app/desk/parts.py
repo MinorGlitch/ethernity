@@ -19,12 +19,22 @@ from textual.widgets import Input, Label, Static
 from ethernity.app.desk.controls import DocumentList, FileTree, LoudButton
 from ethernity.app.desk.pictures import PageView
 from ethernity.tasks.backup_facts import SheetQuorum
+from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.file_scan import FileRow
-from ethernity.tasks.file_summary import display_path
+from ethernity.tasks.file_summary import display_path, format_count
+from ethernity.tasks.readiness import ReadinessKind
 from ethernity.tasks.shown_text import shown_text
 
 # How many sheets are drawn. When there are more, the last place says how many.
 _CARDS = 5
+
+# What stands before the words that say whether a task can go on.
+READY_SIGNS: dict[ReadinessKind, str] = {
+    "ready": "✓",
+    "counting": "✓",
+    "asks": "●",
+    "wrong": "×",
+}
 
 
 class Words(Static):
@@ -177,6 +187,18 @@ class GoOnButton(LoudButton):
     BINDINGS = [Binding("w", "screen.change_folder", "change folder")]
 
 
+def changed_words(options: Iterable[ChoiceRow], *, named: bool = True) -> tuple[str, str]:
+    """Name the only option that is not as usual, with its value, or say how many there are.
+
+    Without ``named`` it also counts when there is only one.
+    """
+
+    changed = [row for row in options if row.changed]
+    if named and len(changed) == 1:
+        return changed[0].label, changed[0].value
+    return f"{format_count(len(changed), 'option')} changed" if changed else "", ""
+
+
 def slab_head(title: str, *facts: Widget) -> Horizontal:
     """The title of a slab, and what is known about it at its right."""
 
@@ -209,9 +231,11 @@ __all__ = [
     "GoOnButton",
     "NamedValue",
     "PanelDocuments",
+    "READY_SIGNS",
     "SavePlace",
     "SheetCards",
     "Words",
+    "changed_words",
     "prints_slab",
     "slab_head",
 ]

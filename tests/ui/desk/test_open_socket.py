@@ -131,7 +131,7 @@ class StandIn(TaskPanel):
         elif what == "task":
             self.post_message(self.TaskAsked("rebuild"))
         else:
-            self.ask(PassphraseDialog("Type a note", "", twice=False), self.take_note)
+            self.desk.ask(PassphraseDialog("Type a note", "", twice=False), self.take_note)
 
     def take_note(self, note: str | None) -> None:
         self.done.append(f"note {note}")

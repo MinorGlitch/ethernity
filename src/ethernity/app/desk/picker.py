@@ -17,6 +17,7 @@ from textual.content import Content
 from textual.reactive import reactive
 from textual.suggester import Suggester
 from textual.widgets import Button, ContentSwitcher, Footer, Input, Label, Static, Tree
+from textual.worker import Worker
 
 from ethernity.app.desk.controls import FileTree
 from ethernity.app.desk.dialogs import NO_CODES, DeskDialog
@@ -122,7 +123,7 @@ class PathSuggester(Suggester):
         except (OSError, RuntimeError, ValueError):
             return None
         # A name with a code in it would send that to the terminal, so it is not offered.
-        return found.value if found.value == shown_text(found.value) else None
+        return found if found == shown_text(found) else None
 
 
 class PathInput(Input):
@@ -211,6 +212,7 @@ class Picker(DeskDialog[tuple[Path, ...]]):
             id="new", placeholder="Name of the new folder", restrict=NO_CODES
         )
         self._file_name = NameInput(_typable(name), placeholder="File name", restrict=NO_CODES)
+        self._typed_look: Worker[None] | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="box"):
@@ -453,13 +455,21 @@ class Picker(DeskDialog[tuple[Path, ...]]):
         self._path.focus()
 
     def action_new_folder(self) -> None:
+        self._forget_typed_path()
         self._new.clear()
         self.line = "new"
         self._new.focus()
 
     def action_stop_typing(self) -> None:
+        self._forget_typed_path()
         self.refusal = None
         self._stop_typing()
+
+    def _forget_typed_path(self) -> None:
+        """Stop the look at a typed path. Any other folder that is being read still comes."""
+
+        if self._typed_look is not None:
+            self._typed_look.cancel()
 
     def _stop_typing(self) -> None:
         self.line = "shown"
@@ -473,7 +483,7 @@ class Picker(DeskDialog[tuple[Path, ...]]):
     @on(Input.Submitted, "PathInput")
     def path_typed(self, event: Input.Submitted) -> None:
         event.stop()
-        self.take_path(event.value)
+        self._typed_look = self.take_path(event.value)
 
     @work(group="folders", exclusive=True, description="Look at a typed path or a link")
     async def take_path(self, place: str | Path) -> None:

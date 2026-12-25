@@ -87,6 +87,22 @@ async def test_the_path_of_the_settings_file_can_be_copied(tmp_path: Path) -> No
         assert settings.desk.app.clipboard == str(settings.file)
 
 
+@pytest.mark.parametrize("name", ["a[", "x[red]y"])
+@on_the_desk
+async def test_a_settings_folder_with_brackets_does_no_harm_in_the_commands(
+    tmp_path: Path, name: str
+) -> None:
+    (tmp_path / name).mkdir()
+    async with open_settings(tmp_path / name) as settings:
+        await settings.command("Copy the path of the settings file")
+        await settings.wait_to_see("Sent to the clipboard.")
+        assert settings.desk.app.clipboard == str(settings.file)
+        offered = await open_commands(settings.desk)
+        assert "It goes to the clipboard" in offered
+        # The path would be read as markup there, and shown without the words in brackets.
+        assert "config.toml" not in offered.split("Copy the path")[1]
+
+
 @pytest.mark.parametrize(
     "without", [{"allowed": False}, {"marked": ()}], ids=["the setting", "files"]
 )

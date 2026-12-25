@@ -19,12 +19,18 @@ from textual.widgets import Button, Label, ListItem, ListView
 
 from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.controls import ValueList, ValueRow
-from ethernity.app.desk.dialogs import DeskDialog, OptionsDialog, TaskScreen
-from ethernity.app.desk.parts import PanelDocuments, Words, slab_head
+from ethernity.app.desk.dialogs import DeskDialog
+from ethernity.app.desk.parts import PanelDocuments, Words, changed_words, slab_head
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.pictures import Document
 from ethernity.app.desk.run_screen import RunJob
-from ethernity.app.desk.task_panel import BarFacts, DeskFacts, PrintingPanel
+from ethernity.app.desk.task_panel import (
+    BarFacts,
+    DeskFacts,
+    PrintingPanel,
+    Review,
+    list_backups,
+)
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.page_sizes import paper_size_display_name
 from ethernity.render.types import ShardPosition
@@ -51,14 +57,11 @@ from ethernity.tasks.add_files import (
     update_to_run,
 )
 from ethernity.tasks.backup_facts import SheetQuorum
-from ethernity.tasks.backup_files import (
-    describe_backup_files,
-    mark_backup_files,
-)
+from ethernity.tasks.backup_files import describe_backup_files
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.endings import StoryAct
 from ethernity.tasks.endings.add_files import AddFilesStories, SheetsLeftStory
-from ethernity.tasks.file_scan import FileRow, FolderListing, format_size, list_folder
+from ethernity.tasks.file_scan import FileRow, format_size
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.models import DocumentKind, TaskIssue
 from ethernity.tasks.open_backup import OpenBackup, OpenBackupSnapshot
@@ -155,6 +158,7 @@ class AddPanel(PrintingPanel):
     """
 
     HAS_OPTIONS: ClassVar[bool] = True
+    OPTIONS_NOTE: ClassVar[str] = "most updates need none of these"
     BINDINGS = [Binding("a", "add", "add")]
 
     rows: reactive[tuple[FileRow, ...]] = reactive(())
@@ -175,15 +179,12 @@ class AddPanel(PrintingPanel):
         super().__init__(id=id, classes="-empty")
         self._measure, self._count_pages = measure, count
         self._check_folder = check_folder
-        self._options: OptionsDialog | None = None
         # What the workers were asked last, and what they found.
         self._counting: object = None
         self._count: UpdateCount | None = None
-        self._looking_at: object = None
         self._folder_check: UpdateFolderCheck | None = None
+        # While the files change, the button has no key.
         self._changes_on_the_way = 0
-        self._visit = 0
-        self._passed_on = False
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="contents"):
@@ -233,30 +234,24 @@ class AddPanel(PrintingPanel):
     def show_task(self) -> None:
         """Show the task as it is now, and start what has to be found out about it."""
 
-        if (facts := self.facts) is None:
+        if self.facts is None:
             return
-        if facts.visit != self._visit:
-            # The disk can have changed since the user went on from here.
-            self._visit, self._passed_on = facts.visit, False
-            self._counting = self._looking_at = None
         state = self._state
         design, paper_size = print_choices(state, self._settings)
         self.design_words = design.title()
         self.paper_words = paper_size_display_name(paper_size)
         self.choices = state.sheet_choices()
         self.sheet_words = state.sheet_words()
-        if self._options is not None:
-            # A file that was chosen in there is looked at after the choice.
-            self._options.rows = self._option_rows()
         self._count_again()
-        self._look_at_the_folder_again()
+        if (folder := self._folder) is not None:
+            self.look_at_folder(folder, partial(self._check_folder, folder), self._take_folder)
         self._show_count()
 
     def _after(self, issue: TaskIssue | None) -> None:
         """Show what a choice has changed, and why it was refused."""
 
         if issue is not None:
-            self.tell(issue.message)
+            self.desk.tell(issue.message)
         self.show_task()
 
     def _show_count(self) -> None:
@@ -273,6 +268,7 @@ class AddPanel(PrintingPanel):
             self.trouble = problem_words(known.problem.code)[1]
         self._show_documents()
         self._show_bar()
+        self.review_again()
 
     @property
     def _readiness(self) -> Readiness | None:
@@ -301,8 +297,7 @@ class AddPanel(PrintingPanel):
             button, letter = "Counting pages", ""
         if self._changes_on_the_way:
             letter = ""
-        changed = [row for row in self._option_rows() if row.changed] if facts.source else []
-        named = changed[0] if len(changed) == 1 else None
+        changed, value = changed_words(self.option_rows() if facts.source else ())
         self.bar = BarFacts(
             button=button,
             letter=letter,
@@ -311,8 +306,8 @@ class AddPanel(PrintingPanel):
             folder_name=f"{folder.name}/" if folder is not None else "",
             place=folder.parent if folder is not None else None,
             refusal=refusal,
-            changed=named.label if named else f"{len(changed)} changed options" if changed else "",
-            value=named.value if named else "",
+            changed=changed,
+            value=value,
         )
 
     # The files
@@ -333,7 +328,7 @@ class AddPanel(PrintingPanel):
         # A backup that is being read again keeps its files, so this works at any time.
         around = self._state.new_files[-1].parent if self._state.new_files else None
         start = around or (self.facts.folder if self.facts is not None else None)
-        self.ask(Picker("Add to the backup", several=True, start=start), self._add)
+        self.desk.ask(Picker("Add to the backup", several=True, start=start), self._add)
 
     def _add(self, paths: tuple[Path, ...] | None) -> None:
         if paths:
@@ -398,7 +393,8 @@ class AddPanel(PrintingPanel):
         facts = self.facts
         if facts is None or facts.task != self.id:
             return
-        if (key := update_count_key(self._state)) != self._counting:
+        # The files can have changed when the user comes back from another screen.
+        if (key := (update_count_key(self._state), facts.visit)) != self._counting:
             self._counting, self._count = key, None
             self.count_pages(self._state.model_copy(), self._usable, facts.opened)
 
@@ -467,23 +463,14 @@ class AddPanel(PrintingPanel):
             check.pages if check is not None and source is not None and source.takes_files else ()
         )
 
-    def _look_at_the_folder_again(self) -> None:
-        folder = self._folder
-        if folder is not None and folder != self._looking_at:
-            self._looking_at, self._folder_check = folder, None
-            self.look_at_folder(folder)
-
-    @work(group="folder", exclusive=True, description="Look at the folder of the update")
-    async def look_at_folder(self, folder: Path) -> None:
-        check = await ExecutionControl().run_in_thread(partial(self._check_folder, folder))
-        if folder == self._looking_at:
-            self._folder_check = check
-            self._show_bar()
+    def _take_folder(self, check: UpdateFolderCheck | None) -> None:
+        self._folder_check = check
+        self._show_bar()
 
     def change_folder(self) -> None:
         if (folder := self._folder) is not None:
             question = "Save the update in"
-            self.ask(Picker(question, takes="folders", chosen=folder.parent), self._save_in)
+            self.desk.ask(Picker(question, takes="folders", chosen=folder.parent), self._save_in)
 
     def _save_in(self, paths: tuple[Path, ...] | None) -> None:
         if paths and (folder := self._folder) is not None:
@@ -492,30 +479,16 @@ class AddPanel(PrintingPanel):
 
     # The options
 
-    def _option_rows(self) -> tuple[ChoiceRow, ...]:
+    def option_rows(self) -> tuple[ChoiceRow, ...]:
         assert self.facts is not None
         return update_options(self._state, self.facts.opened, self._settings)
 
-    def more_options(self) -> None:
-        self._options = OptionsDialog(
-            "More options",
-            "most updates need none of these",
-            rows=self._option_rows,
-            step=self._step_option,
-            ask=self._ask_option,
-            store=self._store_option,
-        )
-        self.ask(self._options, self._forget_options)
-
-    def _forget_options(self, _answer: None) -> None:
-        self._options = None
-
-    def _step_option(self, key: str, step: int) -> TaskIssue | None:
+    def step_option(self, key: str, step: int) -> TaskIssue | None:
         issue = self._step(key, step)
         self.show_task()
         return issue
 
-    def _ask_option(self, key: str) -> DeskDialog[tuple[Path, ...]]:
+    def ask_option(self, key: str) -> DeskDialog[tuple[Path, ...]]:
         assert self.facts is not None
         source, folder = self.facts.opened.source, self.facts.folder
         if key == "base_dir":
@@ -536,11 +509,11 @@ class AddPanel(PrintingPanel):
             several=True,
             start=folder,
             nothing="Type its text",
-            read_folder=_list_backups,
+            read_folder=list_backups,
             describe=describe_backup_files,
         )
 
-    def _store_option(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
+    def store_option(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
         assert self.facts is not None
         opened = self.facts.opened
         if key == "base_dir":
@@ -555,8 +528,7 @@ class AddPanel(PrintingPanel):
     # The run
 
     def go_on(self) -> None:
-        facts, snapshot, folder, known = self.facts, self._usable, self._folder, self._known
-        if facts is None or not self.bar.letter or self._passed_on:
+        if (facts := self.facts) is None or not self.bar.letter:
             return
         if not self._state.new_files:
             self.action_add()
@@ -566,37 +538,34 @@ class AddPanel(PrintingPanel):
             self._join_pages(facts.opened, self._loadable)
         elif self._way_out_is("change_folder"):
             self.change_folder()
-        elif snapshot is not None and folder is not None and known is not None:
-            self.approve(self._state.model_copy(), snapshot, folder, known, facts)
+        else:
+            self.ask_for_review()
 
     def _join_pages(self, opened: OpenBackup, pages: Sequence[Path]) -> None:
         opened.add_pages(pages)
         self.post_message(self.BackupChanged())
 
-    @work(group="approve", exclusive=True, description="Look once more before the last look")
-    async def approve(
-        self,
-        state: AddFilesTaskState,
-        snapshot: OpenBackupSnapshot,
-        folder: Path,
-        count: UpdateCount,
-        facts: DeskFacts,
-    ) -> None:
-        """Open the last look at what was on screen when the user asked for it."""
+    @property
+    def can_review(self) -> Review:
+        readiness = self._readiness
+        if readiness is None or readiness.blocks:
+            return "no"
+        # The sizes of the files or the pages are still being looked at.
+        return "later" if readiness.kind == "counting" else "now"
 
-        self._folder_check = await ExecutionControl().run_in_thread(
-            partial(self._check_folder, folder)
-        )
-        self._show_bar()
+    async def last_look(self, facts: DeskFacts) -> RunJob | None:
+        state, settings = self._state.model_copy(), self._settings
+        snapshot, folder, known = self._usable, self._folder, self._known
+        if snapshot is None or folder is None or known is None:
+            return None
+        look = partial(self._check_folder, folder)
+        self._take_folder(await ExecutionControl().run_in_thread(look))
         if self.bar.way_out:
-            return
+            return None
         run = await self.look_once_more(facts, partial(update_to_run, state, snapshot, folder))
         if run is None:
-            return
-        if self.facts is facts and count.is_of(self._state) and not self._passed_on:
-            self._passed_on = True
-            job = add_files_job(run, snapshot, folder, count, facts, self._settings)
-            self.post_message(TaskScreen.RunAsked(job))
+            return None
+        return add_files_job(run, snapshot, folder, known, facts, settings)
 
     def go_on_after(self, ending: RunEnding, act: StoryAct) -> None:
         if act == "choose_folder":
@@ -616,7 +585,7 @@ class AddPanel(PrintingPanel):
         if facts is None or result is None or facts.opened.source is None:
             return
         if not facts.opened.source.takes_files:
-            self.tell(_AS_TEXT)
+            self.desk.tell(_AS_TEXT)
             return
         facts.opened.add_pages(result.recovery_check_paths)
         # The next question answers itself: this update was made just now.
@@ -687,10 +656,6 @@ def _drawn(
     )
     page = page_sketch(design, paper_size, printed, 1, document.pages)
     return Document(kind=document.kind, name=name, page=page, pages=document.pages)
-
-
-def _list_backups(folder: Path) -> FolderListing:
-    return mark_backup_files(list_folder(folder))
 
 
 __all__ = ["AddPanel", "FileItem", "NewFiles", "add_files_job"]

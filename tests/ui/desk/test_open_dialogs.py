@@ -22,6 +22,7 @@ from tests.support.desk_open import (
 )
 
 VERSIONS = open_snapshot().versions
+EMPTY = "Type a passphrase first."
 
 
 @on_the_desk
@@ -76,6 +77,31 @@ async def test_a_wrong_passphrase_is_hidden_until_it_is_asked_for() -> None:
         assert opened.host.screen.just_typed == ""  # type: ignore[attr-defined]
         await opened.press("ctrl+r")
         await opened.wait_to_see("zulu marmalade")
+
+
+@pytest.mark.parametrize("fast", [False, True], ids=["later", "at once"])
+@on_the_desk
+async def test_what_is_typed_while_a_wrong_passphrase_opens_is_kept(fast: bool) -> None:
+    async with open_dialog(lambda: WrongPassphrase(WRONG_PASSPHRASE, "zulu marmalade")) as opened:
+        if fast:
+            await opened.desk.press_at_once("x", "ctrl+r")
+        else:
+            await opened.wait_to_see("ctrl+r show")
+            await opened.press("x", "ctrl+r")
+        await opened.wait_to_see("zulu marmaladex")
+        await opened.press("enter")
+        assert await opened.answer() == "zulu marmaladex"
+
+
+@on_the_desk
+async def test_a_wrong_passphrase_that_is_emptied_is_refused_until_something_is_typed() -> None:
+    async with open_dialog(lambda: WrongPassphrase(WRONG_PASSPHRASE, "zulu marmalade")) as opened:
+        await opened.wait_to_see("ctrl+r show")
+        await opened.press("ctrl+u", "enter")
+        await opened.wait_to_see(EMPTY)
+        await opened.press("z")
+        await opened.wait_until_gone(EMPTY)
+        assert not opened.answers
 
 
 @on_the_desk

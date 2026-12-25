@@ -18,6 +18,7 @@ from ethernity.tasks.settings import (
     read_settings_file,
     save_settings,
 )
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_settings import BUILT_IN, OpenSettings, open_settings
 
@@ -244,7 +245,7 @@ def held_saves(*, refused: int = 0) -> Iterator[tuple[Event, list[SettingsTaskSt
     def save(settings: SettingsTaskState) -> SavedSettings:
         begun.append(settings)
         number = len(begun)
-        go_on.wait(10)
+        wait_for_the_test(go_on, "the save")
         if number == refused:
             problem = TaskIssue(code="DISK_FULL", message="The disk is full.")
             return SavedSettings(settings.not_saved_yet(), problem=problem)
@@ -377,7 +378,7 @@ def held_read() -> Iterator[tuple[Event, Event]]:
     def read(path: Path | None) -> SettingsFile:
         file = read_settings_file(path)
         was_read.set()
-        go_on.wait(10)
+        wait_for_the_test(go_on, "the read of the settings")
         return file
 
     with pytest.MonkeyPatch.context() as patched:
@@ -497,7 +498,7 @@ async def test_a_folder_that_cannot_be_opened_is_told(
 
     def refuse(_folder: Path) -> None:
         asked.set()
-        answer.wait(10)
+        wait_for_the_test(answer, "the viewer")
         raise OSError("no viewer")
 
     monkeypatch.setattr(settings_screen, "open_folder", refuse)

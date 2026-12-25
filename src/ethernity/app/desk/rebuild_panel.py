@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable, Hashable, Mapping
 from functools import partial
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar
 
 from textual import on, work
 from textual.app import ComposeResult
@@ -17,12 +17,12 @@ from textual.widgets import Button, Label, Tree
 
 from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.controls import FileTree
-from ethernity.app.desk.dialogs import DeskDialog, OptionsDialog, TaskScreen
-from ethernity.app.desk.parts import PanelDocuments, Words, slab_head
+from ethernity.app.desk.dialogs import DeskDialog
+from ethernity.app.desk.parts import PanelDocuments, Words, changed_words, slab_head
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.pictures import Document
 from ethernity.app.desk.run_screen import RunJob
-from ethernity.app.desk.task_panel import BarFacts, DeskFacts, PrintingPanel
+from ethernity.app.desk.task_panel import BarFacts, DeskFacts, PrintingPanel, Review
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.page_sizes import paper_size_display_name, paper_size_names
 from ethernity.render.types import ShardPosition
@@ -123,14 +123,10 @@ class RebuildPanel(PrintingPanel):
         super().__init__(id=id)
         self._read, self._lay_out = read, count
         self._check_folder = check_folder
-        self._options: OptionsDialog | None = None
         # What the workers were asked last, and what they found.
         self._counting: Hashable = None
         self._count: RebuildCount | None = None
-        self._looking_at: Hashable = None
         self._folder_issue: TaskIssue | None = None
-        self._visit = 0
-        self._review: Literal["no", "asked", "passed on"] = "no"
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="contents"):
@@ -180,14 +176,9 @@ class RebuildPanel(PrintingPanel):
     def show_task(self) -> None:
         """Show the task as it is now, and start what has to be found out about it."""
 
-        facts, state = self.facts, self._state
-        if facts is None:
+        if (facts := self.facts) is None:
             return
-        if facts.visit != self._visit:
-            self._visit = facts.visit
-            if self._review == "passed on":
-                self._review = "no"
-        snapshot = facts.snapshot
+        state, snapshot = self._state, facts.snapshot
         self.design_words = state.design.title()
         self.paper_words = paper_size_display_name(state.paper_size)
         if snapshot is not None and snapshot.newest is not None:
@@ -199,16 +190,14 @@ class RebuildPanel(PrintingPanel):
             self.old_sheets = waiting.words if waiting is not None else "no old sheets"
             self.agreed = state.may_print_passphrase(snapshot)
         self.bare = self._usable is not None and self._sheets.passphrase_is_printed
-        if self._options is not None:
-            # A file that was chosen in there is looked at after the choice.
-            self._options.rows = self._choices()
         self._count_again()
-        self._look_at_the_folder_again()
+        if facts.source is not None:
+            state, folder = state.model_copy(), self._folder
+            look = partial(self._check_folder, state, folder)
+            self.look_at_folder((folder, state.backup_folder), look, self._take_folder_issue)
         self._show_documents()
         self._show_bar()
-        if self._review == "asked":
-            # The look that has begun is at what was here before.
-            self._ask_for_review()
+        self.review_again()
 
     @property
     def _usable(self) -> OpenBackupSnapshot | None:
@@ -251,8 +240,7 @@ class RebuildPanel(PrintingPanel):
         )
         refusal = (ready.detail or "") if ready.kind == "wrong" else ""
         # Why it can't go on needs the room of the changed options.
-        changed = [row for row in self._choices() if row.changed and not refusal]
-        named = changed[0] if len(changed) == 1 else None
+        changed, value = changed_words(() if refusal else self.option_rows())
         button, letter = "Review pages", "" if ready.blocks else "r"
         if ready.way_out is not None:
             button, letter = ready.way_out.label, "w"
@@ -266,8 +254,8 @@ class RebuildPanel(PrintingPanel):
             folder_name=f"{place_name(planned_backup_output(self._folder).name)}/",
             place=self._folder,
             refusal=refusal,
-            changed=named.label if named else f"{len(changed)} changed options" if changed else "",
-            value=named.value if named else "",
+            changed=changed,
+            value=value,
         )
 
     # The passphrase
@@ -368,23 +356,14 @@ class RebuildPanel(PrintingPanel):
 
     # The folder
 
-    def _look_at_the_folder_again(self) -> None:
-        facts, state = self.facts, self._state
-        if facts is None or facts.source is None:
-            return
-        # The disk can have changed when the user comes back from another screen.
-        wanted = (self._folder, state.backup_folder, facts.visit)
-        if wanted != self._looking_at:
-            self._looking_at, self._folder_issue = wanted, None
-            self.look_at_folder(state.model_copy(), self._folder)
-
-    @work(group="folder", exclusive=True, description="Look at the folder to save in")
-    async def look_at_folder(self, state: RebuildTaskState, folder: Path) -> None:
-        self._folder_issue = await asyncio.to_thread(self._check_folder, state, folder)
+    def _take_folder_issue(self, issue: TaskIssue | None) -> None:
+        self._folder_issue = issue
         self._show_bar()
 
     def change_folder(self) -> None:
-        self.ask(Picker("Save the backup in", takes="folders", chosen=self._folder), self._save_in)
+        self.desk.ask(
+            Picker("Save the backup in", takes="folders", chosen=self._folder), self._save_in
+        )
 
     def _save_in(self, paths: tuple[Path, ...] | None) -> None:
         if paths:
@@ -393,30 +372,16 @@ class RebuildPanel(PrintingPanel):
 
     # The options
 
-    def _choices(self) -> tuple[ChoiceRow, ...]:
+    def option_rows(self) -> tuple[ChoiceRow, ...]:
         assert self.facts is not None
         return rebuild_choices(self._state, self.facts.opened, self._settings)
 
-    def more_options(self) -> None:
-        self._options = OptionsDialog(
-            "More options",
-            "most backups need none of these",
-            rows=self._choices,
-            step=self._step_option,
-            ask=self._ask_for_signatures,
-            store=self._store_signatures,
-        )
-        self.ask(self._options, self._options_closed)
-
-    def _options_closed(self, _answer: None) -> None:
-        self._options = None
-
-    def _step_option(self, key: str, step: int) -> TaskIssue | None:
+    def step_option(self, key: str, step: int) -> TaskIssue | None:
         issue = step_rebuild_choice(self._state, key, step, self._settings)
         self.show_task()
         return issue
 
-    def _ask_for_signatures(self, _key: str) -> DeskDialog[tuple[Path, ...]]:
+    def ask_option(self, key: str) -> DeskDialog[tuple[Path, ...]]:
         assert self.facts is not None
         source = self.facts.opened.source
         return Picker(
@@ -427,7 +392,7 @@ class RebuildPanel(PrintingPanel):
             start=self.facts.folder,
         )
 
-    def _store_signatures(self, _key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
+    def store_option(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
         assert self.facts is not None
         self.take_signatures(self.facts.opened, paths)
         return None
@@ -439,42 +404,24 @@ class RebuildPanel(PrintingPanel):
             self.change_folder()
         elif self._counts_again:
             self.show_task()
-        elif self._review == "no":
-            self._review = "asked"
-            self._ask_for_review()
+        else:
+            self.ask_for_review()
 
-    def _ask_for_review(self) -> None:
-        facts, snapshot = self.facts, self._usable
-        if facts is None or snapshot is None or self.bar.letter != "r" or self._counts_again:
-            # The bar says what has to be done first.
-            self.workers.cancel_group(self, "approve")
-            self._review = "no"
-            return
-        self.approve(self._state.model_copy(), snapshot, self._plan, facts)
+    @property
+    def can_review(self) -> Review:
+        is_offered = self.bar.letter == "r" and not self._counts_again
+        return "now" if self._usable is not None and is_offered else "no"
 
-    @work(group="approve", exclusive=True, description="Look once more before the last look")
-    async def approve(
-        self,
-        state: RebuildTaskState,
-        snapshot: OpenBackupSnapshot,
-        plan: PagePlan,
-        facts: DeskFacts,
-    ) -> None:
-        """Open the last look at what was on screen when the user asked for it."""
-
+    async def last_look(self, facts: DeskFacts) -> RunJob | None:
+        state, snapshot, plan = self._state.model_copy(), self._usable, self._plan
+        if snapshot is None:
+            return None
         folder = state.output_dir or facts.folder
-        self._folder_issue = await asyncio.to_thread(self._check_folder, state, folder)
-        self._show_bar()
+        self._take_folder_issue(await asyncio.to_thread(self._check_folder, state, folder))
         if self.bar.way_out:
-            self._review = "no"
-            return
+            return None
         run = await self.look_once_more(facts, partial(rebuild_to_run, state, folder))
-        if run is None or self.facts is not facts:
-            self._review = "no"
-        elif self.screen.is_active:
-            self._review = "passed on"
-            self.post_message(TaskScreen.RunAsked(rebuild_job(run, snapshot, plan, facts)))
-        # Else a dialog lies over the desk. It is still asked for, and looked at again after that.
+        return rebuild_job(run, snapshot, plan, facts) if run is not None else None
 
     def go_on_after(self, ending: RunEnding, act: StoryAct) -> None:
         if act == "choose_folder":

@@ -119,11 +119,14 @@ class VersionList(ListView):
         def is_late(self) -> bool:
             """Whether the user went on to another version meanwhile, which has its own message."""
 
-            return self.versions.lit_version not in (None, self.index)
+            return self.versions.last_told is not self
 
     rows: reactive[tuple[VersionRow, ...]] = reactive(())
     chosen: reactive[int | None] = reactive(None)
     choosing: reactive[bool] = reactive(False)
+
+    # The last thing this list told. The screen hears it a little later.
+    last_told: Lit | None = None
 
     @property
     def lit_version(self) -> int | None:
@@ -164,20 +167,26 @@ class VersionList(ListView):
         if self.highlighted_child is not None:
             self.scroll_to_widget(self.highlighted_child, animate=False)
 
-    @on(ListView.Highlighted)
-    def tell_version(self, event: ListView.Highlighted) -> None:
-        """Say which version the user went to.
+    # What the user does. ``Highlighted`` would not do: the list lights rows by itself too, and by
+    # the time it comes the user can have gone to another task, where no version is lit.
 
-        The list lights the chosen version itself, and tells that too. ``prevent`` is no way to
-        keep that quiet: Textual hands it on with other messages, and so to the keys of the user.
-        """
+    def action_cursor_up(self) -> None:
+        super().action_cursor_up()
+        self._tell(self.lit_version)
 
+    def action_cursor_down(self) -> None:
+        super().action_cursor_down()
+        self._tell(self.lit_version)
+
+    @on(ListView.Selected)
+    def tell_clicked_version(self, event: ListView.Selected) -> None:
         event.stop()
-        version = self._version_of(event.item)
-        # Another row can be lit by now, which has a message of its own.
-        is_late = event.item is not self.highlighted_child
-        if version is not None and version != self.chosen and not is_late:
-            self.post_message(self.Lit(self, version))
+        self._tell(self._version_of(event.item))
+
+    def _tell(self, version: int | None) -> None:
+        if version is not None:
+            self.last_told = self.Lit(self, version)
+            self.post_message(self.last_told)
 
 
 class NewestPanel(Vertical):

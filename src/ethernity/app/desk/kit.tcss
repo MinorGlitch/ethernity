@@ -121,31 +121,8 @@ Kit {
         margin: 0 0 6 0;
     }
 
-    /* The bar */
+    /* The bar. What every bar has is in base.tcss. */
     .bar {
-        height: 3;
-        margin: 1 1;
-        background: $raised;
-        border-left: wide $raised;
-
-        &:focus-within {
-            border-left: wide $accent;
-        }
-        Label,
-        Words,
-        KitFilePlace {
-            height: 1;
-            margin: 1 0;
-            padding: 0 0 0 1;
-        }
-        .sign {
-            color: $success;
-            text-style: bold;
-        }
-        .ready,
-        .file-name {
-            text-style: bold;
-        }
         /* The arrow stays where it is when the number of pages changes. */
         .ready {
             min-width: 21;
@@ -155,25 +132,6 @@ Kit {
             max-width: 40;
             text-wrap: nowrap;
             text-overflow: ellipsis;
-        }
-        .to {
-            width: auto;
-            margin: 1 0 1 3;
-            color: $accent;
-            text-style: bold;
-        }
-        KitFilePlace {
-            width: 1fr;
-            padding: 0 1 0 2;
-            color: $muted;
-            text-wrap: nowrap;
-            text-overflow: ellipsis;
-        }
-        .changed {
-            margin: 1 1 1 0;
-            padding: 0 1;
-            color: $ink;
-            background: $warning;
         }
         .named {
             display: none;

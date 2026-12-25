@@ -5,7 +5,7 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.reactive import reactive
-from textual.widgets import Input, Label
+from textual.widgets import Label
 
 from ethernity.app.desk.dialogs import PassphraseDialog
 from ethernity.app.desk.parts import Words
@@ -109,16 +109,17 @@ class WrongPassphrase(PassphraseDialog):
         super().__init__(problem.words, problem.detail, twice=False)
         self.add_class("-wrong")
         self._typed = typed
+        # Before the field is on screen, as ``Input(value=...)`` does it. Later it would take the
+        # place of what the user types while the dialog opens. The field would mark all of it when
+        # it gets the focus, and the first key would then delete it.
+        self._first.value = typed
+        self._first.select_on_focus = False
 
     @property
     def just_typed(self) -> str:
         """Nothing new, as long as it is what the backup already has."""
 
         return "" if self._first.value == self._typed else super().just_typed
-
-    def on_mount(self) -> None:
-        with self.prevent(Input.Changed):
-            self._first.value = self._typed
 
 
 def _missing_words(count: SheetCount | None) -> str:

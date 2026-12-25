@@ -182,9 +182,10 @@ def test_the_last_line_names_the_keys_in_the_approved_order() -> None:
             return " ".join(opened.desk.text.splitlines()[-1].split())
 
         async def check(opened: OpenStand, values: ValueList) -> None:
-            assert last_line(opened) == words
+            # The line of keys is drawn after the list has the focus.
+            await opened.desk.until(lambda: last_line(opened) == words, words)
             await opened.press("down", "down")
-            assert last_line(opened) == for_a_pick
+            await opened.desk.until(lambda: last_line(opened) == for_a_pick, for_a_pick)
 
         return check
 

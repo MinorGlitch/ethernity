@@ -9,20 +9,24 @@ from typing import Any
 
 import pytest
 
+from ethernity.tasks.add_files import AddFilesTaskState, UpdateFolderCheck
 from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
+from ethernity.tasks.models import TaskExecutionResult
 from tests.support.desk_add import (
     FINGERPRINT,
     FOLDER,
     AddDesk,
     backup_with_updates,
     files_to_add,
+    held_leaving_out,
     open_add,
     refused_at_the_end,
+    saved_at_once,
     saved_without_sheets,
     unreadable_codes,
 )
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import sheet
+from tests.support.desk_open import HeldChecks, sheet
 
 WITH_SHEETS = backup_with_updates(sheets=(sheet(1), sheet(2)))
 
@@ -102,6 +106,79 @@ async def test_pressing_twice_opens_one_last_look(tmp_path: Path) -> None:
         await desk.wait_to_see("Review pages  r")
         await desk.last_look()
         assert not asked
+
+
+@on_the_desk
+async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: Path) -> None:
+    look, made = HeldChecks(UpdateFolderCheck()), []
+    (tmp_path / "elsewhere").mkdir()
+
+    def run(state: AddFilesTaskState) -> TaskExecutionResult:
+        made.append(state.output_dir)
+        return saved_at_once(state)
+
+    async with open_add(files_to_add(tmp_path), check_folder=look, run=run) as desk:
+        try:
+            await ready(desk)
+            await desk.nothing_at_work()
+            look.hold()
+            await desk.press("r")
+            await look.begin()
+            await desk.press("w")
+            await desk.wait_to_see("Save the update in", "elsewhere", "enter choose")
+            await desk.wait_to_light("records")
+            await desk.press("up", "enter")
+        finally:
+            look.end.set()
+        # The r still counts, for the folder that was chosen after it.
+        await desk.wait_to_see("Create update 03?", "enter go")
+        await desk.press("enter")
+        await desk.wait_to_see("Update 03 is ready")
+        assert made == [tmp_path / "elsewhere" / FOLDER]
+
+
+@on_the_desk
+async def test_a_file_that_is_left_out_after_r_is_not_in_the_update(tmp_path: Path) -> None:
+    records, look, made = files_to_add(tmp_path), HeldChecks(UpdateFolderCheck()), []
+
+    def run(state: AddFilesTaskState) -> TaskExecutionResult:
+        made.append(state.new_files)
+        return saved_at_once(state)
+
+    added = (records / "keys.txt", records / "insurance.pdf")
+    with held_leaving_out() as leaving:
+        async with open_add(tmp_path, check_folder=look, run=run, added=added) as desk:
+            await desk.say_newest()
+            await desk.wait_to_see("Review pages  r")
+            await desk.nothing_at_work()
+            await desk.click("keys.txt")
+            await desk.wait_to_see("x remove")
+            look.hold()
+            try:
+                await desk.press("r")
+                await look.begin()
+                await desk.press("x")
+                # The button has no key while the files change.
+                await desk.wait_until_gone("Review pages  r")
+            finally:
+                look.end.set()
+            await desk.only_one_at_work()
+            leaving.set()
+            # The r still counts, for the file that is left.
+            await desk.wait_to_see("Create update 03?", "1 file, 1.0 KB", "enter go")
+            await desk.press("enter")
+            await desk.wait_to_see("Update 03 is ready")
+            assert made == [(records / "insurance.pdf",)]
+
+
+@on_the_desk
+async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) -> None:
+    look = HeldChecks(UpdateFolderCheck())
+    async with open_add(files_to_add(tmp_path), check_folder=look) as desk:
+        await ready(desk)
+        await desk.nothing_at_work()
+        await desk.look_behind_the_help(look)
+        await desk.wait_to_see("Create update 03?", "enter go")
 
 
 @on_the_desk

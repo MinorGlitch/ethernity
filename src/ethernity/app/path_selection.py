@@ -1,15 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from os.path import commonprefix
 from pathlib import Path
-
-
-@dataclass(frozen=True, slots=True)
-class PickerPathCompletion:
-    value: str
-    matches: tuple[str, ...] = ()
 
 
 def resolve_picker_path(value: str, root: Path) -> Path:
@@ -34,12 +27,15 @@ def complete_picker_path(
     root: Path,
     *,
     include_files: bool,
-) -> PickerPathCompletion:
-    """Complete one path component, retaining relative and home-directory spelling."""
+) -> str:
+    """Complete one path component, retaining relative and home-directory spelling.
+
+    When several names fit, this gives what they have in common.
+    """
     value = value.strip()
     candidate = _entered_picker_path(value or ".", root)
     if value and candidate.is_dir() and not value.endswith("/"):
-        return PickerPathCompletion(f"{value}/")
+        return f"{value}/"
     if not value or value.endswith("/"):
         parent = candidate
         prefix = ""
@@ -58,11 +54,11 @@ def complete_picker_path(
         ),
         key=lambda child: child.name,
     )
-    matches = tuple(f"{child.name}/" if child.is_dir() else child.name for child in entries)
-    if not matches:
-        return PickerPathCompletion(value)
-    completed = matches[0] if len(matches) == 1 else commonprefix(matches)
-    return PickerPathCompletion(f"{entered_parent}{completed}", matches)
+    names = tuple(f"{child.name}/" if child.is_dir() else child.name for child in entries)
+    if not names:
+        return value
+    completed = commonprefix(names)
+    return f"{entered_parent}{completed}"
 
 
 def picker_root(paths: Sequence[Path]) -> Path:

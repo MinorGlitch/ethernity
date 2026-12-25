@@ -119,6 +119,8 @@ class SettingsSaves:
 
 
 def _tell(app: App[object], words: str) -> None:
+    """Say it on whichever screen is on top. Settings itself may have been left by then."""
+
     app.notify(shown_text(words), severity="warning", markup=False)
 
 
@@ -387,7 +389,7 @@ class Settings(TaskScreen):
         def store(typed: str) -> TaskIssue | None:
             return self._change(lambda settings: settings.with_number(key, typed))
 
-        self._ask(
+        self.ask(
             NumberDialog(
                 event.choice.label,
                 self.settings.number_words(key),
@@ -411,7 +413,7 @@ class Settings(TaskScreen):
                 chosen=self.settings.path_value(key),
                 nothing=words[0].upper() + words[1:],
             )
-            self._ask(picker, partial(self._take_folder, key))
+            self.ask(picker, partial(self._take_folder, key))
 
     def _take_folder(self, key: str, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
@@ -422,7 +424,7 @@ class Settings(TaskScreen):
         self._change_or_tell(SettingsTaskState.with_wrong_values_back)
 
     def action_put_everything_back(self) -> None:
-        self._ask(
+        self.ask(
             Confirm(
                 "Put every setting back?",
                 "All of them go back to how they were when Ethernity was new. "
@@ -440,12 +442,6 @@ class Settings(TaskScreen):
     def put_group_back(self, group: str) -> None:
         self._change_or_tell(lambda settings: settings.with_group_back(group))
 
-    def _ask(self, dialog: DeskDialog, take: Callable[..., None] | None = None) -> None:
-        """Open a dialog. A second key can arrive before the first one has opened its own."""
-
-        if self.is_active:
-            self.app.push_screen(dialog, take)
-
     # Commands
 
     def commands(self) -> Iterable[SystemCommand]:
@@ -461,10 +457,9 @@ class Settings(TaskScreen):
             yield SystemCommand(
                 "Put everything back", "Asks first", self.action_put_everything_back
             )
+        # The palette reads both texts as markup, so the path itself must not be in them.
         yield SystemCommand(
-            "Copy the path of the settings file",
-            shown_text(str(self.settings.file_path)),
-            self.action_copy_path,
+            "Copy the path of the settings file", "It goes to the clipboard", self.action_copy_path
         )
         yield SystemCommand("Show the settings file", "Opens its folder", self.action_show_file)
 

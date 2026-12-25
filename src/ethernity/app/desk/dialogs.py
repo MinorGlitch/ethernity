@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
 from textual import events, on
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.await_complete import AwaitComplete
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -17,6 +18,7 @@ from textual.geometry import Size
 from textual.message import Message
 from textual.reactive import reactive
 from textual.screen import ModalScreen, Screen
+from textual.signal import Signal
 from textual.widgets import Button, Footer, Input, Label, Static
 
 from ethernity.app.desk.controls import DetailedValueList, ValueRow
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
     from ethernity.app.desk.run_screen import RunJob
 
 _Answer = TypeVar("_Answer")
+_Asked = TypeVar("_Asked")
 
 _CHOOSE = Binding.Group("choose", compact=True)
 
@@ -94,6 +97,27 @@ class TooSmall(ModalScreen[None]):
             self.dismiss()
 
 
+class ScreensApp(App[None]):
+    """An app that also draws what changes on a screen while a dialog covers it.
+
+    A widget that writes its lines anew holds all drawing back for that time, on every screen.
+    Textual then goes on with the screens that something else happens on. On the one behind a
+    dialog that can be nothing for long, and what had changed there stayed out of sight.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.drawing_goes_on: Signal[None] = Signal(self, "drawing goes on")
+
+    @contextmanager
+    def batch_update(self) -> Generator[None, None, None]:
+        try:
+            with super().batch_update():
+                yield
+        finally:
+            self.drawing_goes_on.publish(None)
+
+
 class DeskScreen(Screen[_Answer]):
     """A full screen of the desk. It asks for a larger window when it does not fit."""
 
@@ -112,6 +136,15 @@ class DeskScreen(Screen[_Answer]):
 
         The question before quitting names it, so these are words for it and never the text itself.
         Nothing is asked when it is empty.
+        """
+
+        return ""
+
+    @property
+    def just_changed(self) -> str:
+        """What the user changed in here a moment ago that is still being stored, in a few words.
+
+        The question before quitting names it too, and nothing is asked when it is empty.
         """
 
         return ""
@@ -143,6 +176,27 @@ class DeskScreen(Screen[_Answer]):
         if disabled:
             # Otherwise the keys of the list or button with the focus go on working.
             self.set_focus(None)
+
+    def ask(
+        self, dialog: DeskDialog[_Asked], take: Callable[[_Asked | None], None] | None = None
+    ) -> None:
+        """Open a dialog. A second key can arrive before the first one has opened its own."""
+
+        if self.is_active:
+            self.app.push_screen(dialog, take)
+
+    def tell(self, words: str) -> None:
+        """Say in a notice what can't be done."""
+
+        self.notify(shown_text(words), severity="warning", markup=False)
+
+    def on_mount(self) -> None:
+        if isinstance(self.app, ScreensApp):
+            self.app.drawing_goes_on.subscribe(self, self._draw_what_waits, immediate=True)
+
+    def _draw_what_waits(self, _: None) -> None:
+        # A screen draws when it is idle. One with nothing to draw does nothing then.
+        self.check_idle()
 
     def on_resize(self) -> None:
         self._ask_for_room()
@@ -347,7 +401,7 @@ class OptionsDialog(DeskDialog[None]):
         self.note = note
         self._read_rows = rows
         self._step = step
-        self._ask = ask
+        self._make_dialog = ask
         self._store = store
         self.set_reactive(OptionsDialog.rows, rows())
 
@@ -366,7 +420,7 @@ class OptionsDialog(DeskDialog[None]):
     @on(ValueRow.Picked)
     def pick(self, event: ValueRow.Picked) -> None:
         key = event.choice.key
-        self.app.push_screen(self._ask(key), partial(self._picked, key))
+        self.ask(self._make_dialog(key), partial(self._picked, key))
 
     def _picked(self, key: str, paths: tuple[Path, ...] | None) -> None:
         if paths is not None:
@@ -375,7 +429,7 @@ class OptionsDialog(DeskDialog[None]):
     def _show_outcome(self, issue: TaskIssue | None) -> None:
         self.rows = self._read_rows()
         if issue is not None:
-            self.notify(shown_text(issue.message), severity="warning", markup=False)
+            self.tell(issue.message)
 
 
 class _WithoutValue(Message):

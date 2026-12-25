@@ -67,6 +67,55 @@ Screen {
     }
 }
 
+/* The bar at the bottom of a task: whether it can go on, where it saves, and the loud button. */
+.bar {
+    height: 3;
+    margin: 1 1;
+    background: $raised;
+    border-left: wide $raised;
+
+    &:focus-within {
+        border-left: wide $accent;
+    }
+    Label,
+    Words,
+    SavePlace,
+    KitFilePlace {
+        height: 1;
+        margin: 1 0;
+        padding: 0 0 0 1;
+    }
+    .sign {
+        color: $success;
+        text-style: bold;
+    }
+    .ready,
+    .folder-name,
+    .file-name {
+        text-style: bold;
+    }
+    .to {
+        width: auto;
+        margin: 1 0 1 3;
+        color: $accent;
+        text-style: bold;
+    }
+    SavePlace,
+    KitFilePlace {
+        width: 1fr;
+        padding: 0 1 0 2;
+        color: $muted;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+    .changed {
+        margin: 1 1 1 0;
+        padding: 0 1;
+        color: $ink;
+        background: $warning;
+    }
+}
+
 /* Scroll bars. Their colours are in the theme. */
 * {
     scrollbar-size-vertical: 1;

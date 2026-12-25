@@ -132,6 +132,22 @@ def test_counted_pages_keep_the_document_and_the_focus() -> None:
     with_documents(check)
 
 
+def test_a_word_that_begins_or_stops_to_stand_out_is_drawn_again() -> None:
+    async def check(opened: OpenStand, documents: DocumentList) -> None:
+        guide = replace(GUIDE, name="Guide with")
+        documents.documents = (BACKUP, guide, SHEETS)
+        await opened.desk.until(lambda: opened.desk.sees("Guide with"), "the guide")
+        assert not opened.desk.sees("secret")
+        documents.documents = (BACKUP, replace(guide, chip="secret"), SHEETS)
+        await opened.desk.until(lambda: opened.desk.sees("secret"), "the word")
+        assert "secret" in line_of(opened, "Guide with")
+        documents.documents = (BACKUP, guide, SHEETS)
+        await opened.desk.until(lambda: not opened.desk.sees("secret"), "no such word")
+        assert opened.desk.sees("Guide with")
+
+    with_documents(check)
+
+
 def test_the_document_stays_when_others_come_and_go() -> None:
     async def check(opened: OpenStand, documents: DocumentList) -> None:
         documents.focus()

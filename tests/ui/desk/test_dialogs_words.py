@@ -14,6 +14,7 @@ def test_the_text_of_an_error_is_shown_as_it_is_and_can_be_copied() -> None:
     async def run() -> None:
         async with open_dialog(lambda: ErrorDetail(ERROR)) as opened:
             await opened.wait_to_see("Traceback [bold]", "  File 'a[/].py'", "[31mOSError: disk")
+            await opened.wait_to_see("esc close")
             assert "\x1b" not in opened.desk.text
             assert opened.keys == "c copy esc close"
             await opened.press("c")

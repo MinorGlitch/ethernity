@@ -2,7 +2,8 @@
 
 ``python desk_terminal_write_app.py <folder> <rendering | saving | idle>``. It backs up
 ``input.txt`` of the folder to its ``out``, on the usual screens. It makes the file ``started``
-when it writes, and waits for the file ``release``.
+when it writes, and waits for the file ``release``. When it was told to end, it makes the file
+``ending``.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.backup import Backup
 from ethernity.app.desk.home import Home
 from ethernity.app.desk.run_screen import Answer
+from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.core.execution_control import begin_final_write
 from ethernity.publication import (
     create_sibling_staging_dir,
@@ -76,6 +78,10 @@ class WriteDesk(DeskApp):
             (DIRECTORY / "started").touch()
         else:
             self.screen.post_message(Home.Opened("backup"))
+
+    @on(DesktopShutdownRequested)
+    def tell_the_test(self) -> None:
+        (DIRECTORY / "ending").touch()
 
     @on(Tree.NodeHighlighted)
     def review(self) -> None:

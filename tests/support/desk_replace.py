@@ -26,6 +26,7 @@ from ethernity.tasks.replace_recovery_docs import (
 )
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_finalizing, emit_phase
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_open import MadeUp, OpenBackupDesk, Pages, open_backup, open_snapshot
 
 FOLDER = "replacement-recovery-docs"
@@ -43,7 +44,7 @@ class HeldCount:
         self.end = Event()
 
     def __call__(self, state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
-        self.end.wait(10)
+        wait_for_the_test(self.end, "the count")
         return quick_count(state, sheets)
 
 

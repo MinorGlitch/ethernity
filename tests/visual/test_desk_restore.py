@@ -58,6 +58,16 @@ async def _unsigned(size: Size) -> str:
         return await photograph(desk.desk)
 
 
+async def _options(size: Size) -> str:
+    async with pictured_restore(size, UNSIGNED) as desk:
+        await desk.wait_to_see("Restore files  r")
+        await desk.press("m")
+        await desk.wait_to_see("More options", "esc close")
+        await desk.press("right", "down")
+        await desk.wait_to_see("enter choose")
+        return await photograph(desk.desk)
+
+
 async def _look(size: Size) -> str:
     async with pictured_restore(size) as desk:
         await desk.look()
@@ -104,11 +114,7 @@ PICTURES = [
         USUAL,
         _shows("esc close find", found=MANY, keys=("slash", *"policy-1", "enter", "down")),
     ),
-    Picture(
-        "options-restore",
-        USUAL,
-        _shows("More options", found=UNSIGNED, keys=("m", "right", "down")),
-    ),
+    Picture("options-restore", USUAL, _options),
     *(Picture("restore-confirm", size, _look) for size in (USUAL, SMALLEST)),
     Picture("large-restoring", USUAL, _restoring),
     *(Picture("restore-done", size, _done) for size in (USUAL, LARGE)),

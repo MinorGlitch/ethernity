@@ -13,11 +13,11 @@ from unittest import mock
 
 from textual import events
 from textual.message import Message
-from textual.widget import Widget
 from textual.widgets import OptionList
 
 from ethernity.app.desk.app import TaskModels
 from ethernity.app.desk.open_desk import PANELS, OpenDesk
+from ethernity.app.desk.task_panel import TaskPanel
 from ethernity.app.desk.versions_panel import VersionItem, VersionList
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.backup_files import (
@@ -41,7 +41,7 @@ from ethernity.tasks.file_scan import FolderListing, list_folder
 from ethernity.tasks.recovery_inputs import CheckedSheet
 from ethernity.tasks.restore import chosen_version
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.desk import PATIENCE, open_desk
+from tests.support.desk import PATIENCE, open_desk, wait_for_the_test
 from tests.support.desk_dialogs import Host, OpenDialog
 from tests.unit.small_backups import PASSPHRASE
 
@@ -55,10 +55,6 @@ WRONG_PASSPHRASE = OpenProblem(
     "If it is right, the original backup may be missing from what you loaded.",
     (WayOn("change_passphrase", "Change the passphrase"), WayOn("add_files", "Add the pages")),
 )
-
-# Seconds that work waits at most for the test to let it end. The driver must give up before that,
-# or the work would end by itself in the middle of a slow test.
-HOLD = 2 * PATIENCE
 
 Reader = Callable[[BackupReading], OpenBackupSnapshot]
 Checker = Callable[[Sequence[Path]], PagesToAdd]
@@ -133,7 +129,7 @@ class MadeUp:
         self.at_work += 1
         self.begun.set()
         self.most_at_work = max(self.most_at_work, self.at_work)
-        self.end.wait(10)
+        wait_for_the_test(self.end, "the reading")
         self.at_work -= 1
         return self.found.pop(0) if len(self.found) > 1 else self.found[0]
 
@@ -147,13 +143,36 @@ class HeldLook(Generic[_Found]):
 
     def __call__(self, paths: Sequence[Path]) -> _Found:
         self.begun.set()
-        self.end.wait(HOLD)
+        wait_for_the_test(self.end, "the look at the chosen files")
         return self._look(paths)
 
     async def begin(self) -> None:
         """Wait until the look has begun."""
         if not await asyncio.to_thread(self.begun.wait, PATIENCE):
             raise TimeoutError("Nothing was looked at")
+
+
+class HeldChecks:
+    """A look at the folder to save in that finds nothing wrong. ``hold`` holds it back."""
+
+    def __init__(self, found: Any = None, *, at: str = "the folder") -> None:
+        self._found, self._at = found, at
+        self.begun, self.end = Event(), Event()
+        self.end.set()
+
+    def __call__(self, *_asked: Any) -> Any:
+        self.begun.set()
+        wait_for_the_test(self.end, f"the look at {self._at}")
+        return self._found
+
+    def hold(self) -> None:
+        """Hold back every look from now on, until the test sets ``end``."""
+        self.begun.clear()
+        self.end.clear()
+
+    async def begin(self) -> None:
+        """Wait until a look has begun that is held back."""
+        assert await asyncio.to_thread(self.begun.wait, PATIENCE), f"Nobody looked at {self._at}"
 
 
 @contextmanager
@@ -179,16 +198,22 @@ def _held(name: str, look: HeldLook[_Found]) -> Iterator[HeldLook[_Found]]:
             look.end.set()
 
 
-class Pages:
+class Pages(HeldChecks):
     """The pages on the disk, which are looked at once more before a run.
 
     ``error`` is what that raises, like a drive that was unplugged.
     """
 
     def __init__(self) -> None:
+        super().__init__(at="the pages")
         self.error: OSError | None = None
 
+    def __deepcopy__(self, memo: object) -> Pages:
+        # The state is copied for the run. All copies look at the same pages.
+        return self
+
     def look(self) -> None:
+        self()
         if self.error is not None:
             raise self.error
 
@@ -289,6 +314,31 @@ class OpenBackupDesk(OpenDialog):
             lambda: all(worker.is_finished for worker in self.host.workers), "the end of the work"
         )
 
+    async def only_one_at_work(self) -> None:
+        """Wait until the only work beside the UI is what the test still holds back."""
+        await self.desk.until(
+            lambda: sum(not worker.is_finished for worker in self.host.workers) == 1,
+            "the end of all other work",
+        )
+
+    async def go_home(self) -> None:
+        """Leave the backup for Home, where it stays open."""
+        await self.press("escape")
+        await self.wait_to_see("backups that live on paper")
+
+    async def look_behind_the_help(self, look: HeldChecks) -> None:
+        """Go on with r, and open and close the help while the folder is looked at."""
+        look.hold()
+        try:
+            await self.press("r")
+            await look.begin()
+            await self.press("question_mark")
+            await self.desk.until(lambda: self.task is None, "the help")
+        finally:
+            look.end.set()
+        await self.nothing_at_work()
+        await self.press("escape")
+
     async def refuse_unreadable_pages(self, pages: Pages, last_look: str) -> None:
         """Go on while the pages can't be read, and once more when they can be."""
         pages.error = TimeoutError(errno.ETIMEDOUT, "quokka lantern")
@@ -371,7 +421,7 @@ async def open_backup(
     read: Reader = read_backup,
     check: Checker | None = None,
     source: BackupSource | None = None,
-    panels: Mapping[OpenTask, type[Widget]] | None = None,
+    panels: Mapping[OpenTask, Callable[..., TaskPanel]] | None = None,
     read_folder: Callable[[Path], FolderListing] = list_folder,
     size: tuple[int, int] = (120, 36),
     host: Host | None = None,
@@ -408,10 +458,10 @@ async def open_backup(
 
 __all__ = [
     "FILES",
-    "HOLD",
     "ID",
     "WRONG_PASSPHRASE",
     "Checker",
+    "HeldChecks",
     "HeldLook",
     "MadeUp",
     "OpenBackupDesk",

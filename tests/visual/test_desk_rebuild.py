@@ -57,8 +57,10 @@ def _options(*keys: str) -> Take:
         async with pictured_rebuild(size, WITH_SHEETS) as desk:
             await desk.say_newest()
             await desk.wait_to_see("Review pages  r")
-            await desk.press("m", *keys)
-            await desk.wait_to_see("More options", "384 bytes")
+            await desk.press("m")
+            await desk.wait_to_see("More options", "esc close")
+            await desk.press(*keys)
+            await desk.wait_to_see("384 bytes")
             return await photograph(desk.desk)
 
     return take

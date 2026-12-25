@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from typing import Any
+from unittest import mock
 
 from pydantic import PrivateAttr
 from textual import on
@@ -29,9 +31,10 @@ from ethernity.tasks.models import (
     TaskResultDetail,
     TaskValidation,
 )
-from ethernity.tasks.restore import RestoreTaskState
+from ethernity.tasks.restore import RestoreTaskState, restore_folder_in
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_event
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import Host
 from tests.support.desk_open import MadeUp, OpenBackupDesk, Pages, open_backup, open_snapshot
 from tests.support.desk_pictures import ARCHIVE, CHOSEN, FILES, Size, photograph
@@ -295,6 +298,23 @@ async def pictured_restore(
             yield desk
 
 
+@contextmanager
+def held_place() -> Iterator[Event]:
+    """Hold back finding a place in the folder that the user chose, until the event is set."""
+
+    end = Event()
+
+    def find(chosen: Path) -> Path:
+        wait_for_the_test(end, "finding a place in the chosen folder")
+        return restore_folder_in(chosen)
+
+    with mock.patch("ethernity.app.desk.restore_panel.restore_folder_in", find):
+        try:
+            yield end
+        finally:
+            end.set()
+
+
 def unplugged_restore(error: Callable[[Path], Exception]) -> Callable[[Size], Awaitable[str]]:
     """The picture of a restore whose drive is gone right after the files were saved to it."""
 
@@ -326,6 +346,7 @@ __all__ = [
     "PICTURED",
     "HeldRestore",
     "RestoreDesk",
+    "held_place",
     "open_restore",
     "pictured_restore",
     "unplugged_restore",

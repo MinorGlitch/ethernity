@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import errno
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from threading import Event
 from typing import Any
 from unittest import mock
-
-from textual.widget import Widget
 
 from ethernity.app.desk.add_panel import AddPanel
 from ethernity.app.desk.app import TaskModels
 from ethernity.app.desk.run_screen import RunScreen
+from ethernity.app.desk.task_panel import TaskPanel
 from ethernity.render.errors import RenderValidationError
 from ethernity.tasks.add_files import (
     AddFilesTaskState,
@@ -30,6 +30,7 @@ from ethernity.tasks.models import (
     CreatedDocument,
     DocumentKind,
     TaskExecutionResult,
+    TaskIssue,
     TaskResultDetail,
     TaskValidation,
 )
@@ -41,6 +42,7 @@ from ethernity.workflows.shared.events import (
     emit_progress,
     report_render_page,
 )
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
     ID,
@@ -183,6 +185,23 @@ def files_to_add(folder: Path) -> Path:
     return new
 
 
+@contextmanager
+def held_leaving_out() -> Iterator[Event]:
+    """Hold back the work of leaving files out, until the event is set."""
+
+    end, leave_out = Event(), AddFilesTaskState.leave_out
+
+    def held(state: AddFilesTaskState, paths: Iterable[Path]) -> TaskIssue | None:
+        wait_for_the_test(end, "leaving out the files")
+        return leave_out(state, paths)
+
+    with mock.patch.object(AddFilesTaskState, "leave_out", held):
+        try:
+            yield end
+        finally:
+            end.set()
+
+
 class AddHost(Host):
     """The desk with files that were added before the backup came on screen."""
 
@@ -271,7 +290,7 @@ async def open_add(
     count: Count = quick_count,
     check_folder: Callable[[Path], UpdateFolderCheck] = check_update_folder,
     run: Callable[[AddFilesTaskState], TaskExecutionResult] = saved_at_once,
-    panels: Mapping[Any, type[Widget]] | None = None,
+    panels: Mapping[Any, Callable[..., TaskPanel]] | None = None,
     added: Sequence[Path] = (),
     animated: bool = True,
     **options: Any,
@@ -315,6 +334,7 @@ __all__ = [
     "AddDesk",
     "backup_with_updates",
     "files_to_add",
+    "held_leaving_out",
     "open_add",
     "quick_count",
     "refused_at_the_end",

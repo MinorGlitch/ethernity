@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import ClassVar, Literal
@@ -16,24 +16,26 @@ from textual.reactive import reactive
 from textual.widgets import ContentSwitcher, Input, Label, Tree
 
 from ethernity.app.desk.controls import FileTree
-from ethernity.app.desk.dialogs import NO_CODES, DeskDialog, OptionsDialog, TaskScreen
-from ethernity.app.desk.parts import BackupFiles, FindInput, Words, slab_head
+from ethernity.app.desk.dialogs import NO_CODES, DeskDialog
+from ethernity.app.desk.parts import BackupFiles, FindInput, Words, changed_words, slab_head
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.run_screen import RunJob
-from ethernity.app.desk.task_panel import BarFacts, DeskFacts, TaskPanel
-from ethernity.tasks.backup_files import (
-    describe_backup_files,
-    mark_backup_files,
+from ethernity.app.desk.task_panel import (
+    BarFacts,
+    DeskFacts,
+    Review,
+    TaskPanel,
+    list_backups,
 )
+from ethernity.tasks.backup_files import describe_backup_files
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.endings import StoryAct, place_name
 from ethernity.tasks.endings.restore import RestoreStories
-from ethernity.tasks.file_scan import FileRow, FolderListing, format_size, list_folder
+from ethernity.tasks.file_scan import FileRow, format_size
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.open_backup import (
     LoadedVersion,
-    OpenBackup,
     OpenBackupSnapshot,
 )
 from ethernity.tasks.readiness import Readiness
@@ -57,6 +59,9 @@ from ethernity.tasks.task_types import require_state
 
 _BUTTON = "Restore files"
 
+# The folder that is used when the user chooses none, the one in use, and what is wrong with that.
+_FolderLook = tuple[Path, Path, TaskIssue | None]
+
 
 class InsideFiles(BackupFiles, inherit_bindings=False):
     """The files of a version, or, while ``flat``, those that were found."""
@@ -78,8 +83,7 @@ class InsideFiles(BackupFiles, inherit_bindings=False):
 class RestorePanel(TaskPanel):
     """Restore the version that is chosen in the slab "Backup".
 
-    What it knows about the disk comes from workers: ``look_at_folder`` finds out whether the
-    files can be saved, and ``approve`` looks once more before the last look opens.
+    ``check_folder`` finds out in a worker whether the files can be saved.
     """
 
     HAS_OPTIONS: ClassVar[bool] = True
@@ -119,12 +123,10 @@ class RestorePanel(TaskPanel):
         self._check_folder = check_folder
         self._tree = InsideFiles(mode="viewing")
         self._find = FindInput(placeholder="Part of a name", restrict=NO_CODES)
-        self._options: OptionsDialog | None = None
-        self._visit = 0
-        self._looked_at: tuple[object, ...] | None = None
+        # The folder that was used last when the user chose none.
+        self._usual_folder: Path | None = None
         # The folder that was looked at last, and what is wrong with it.
         self._folder_check: tuple[Path, TaskIssue | None] | None = None
-        self._review: Literal["no", "asked", "passed on"] = "no"
 
     @property
     def _state(self) -> RestoreTaskState:
@@ -168,24 +170,21 @@ class RestorePanel(TaskPanel):
     def show_task(self) -> None:
         if (facts := self.facts) is None:
             return
-        if facts.visit != self._visit:
-            # The disk can have changed since the user went on from here.
-            self._visit = facts.visit
-            self._looked_at = None
-            self._review = "no"
         snapshot = facts.snapshot
         self.version = chosen_version(self._state, snapshot) if snapshot is not None else None
-        self._show_options()
-        self._look_again()
+        if facts.source is not None:
+            state = self._state.model_copy()
+            chosen = state.output_path if state.output_path != self._usual_folder else None
+            look = partial(_look_at_folder, facts.folder, state, self._check_folder)
+            self.look_at_folder((facts.folder, chosen), look, self._take_folder)
         self._show_bar()
-        if self._review == "asked":
-            self._ask_for_review()
+        self.review_again()
 
     def _show_bar(self) -> None:
         if (facts := self.facts) is None:
             return
         readiness, path = self._readiness(facts), self._state.output_path
-        changed, value = _changed_words(restore_choices(facts.opened))
+        changed, value = changed_words(restore_choices(facts.opened))
         has_place = facts.source is not None and path is not None
         wrong = readiness is not None and readiness.kind == "wrong"
         way_out = readiness.way_out if readiness is not None else None
@@ -216,27 +215,22 @@ class RestorePanel(TaskPanel):
 
     # The folder
 
-    def _look_again(self) -> None:
-        facts = self.facts
-        if facts is None or facts.source is None:
+    def _take_folder(self, look: _FolderLook | None) -> None:
+        if look is None:
+            # What is known about the folder stays on screen until there is something newer.
             return
-        if (wanted := (facts.folder, self._state.output_path)) != self._looked_at:
-            self._looked_at = wanted
-            self.look_at_folder(facts.folder)
-
-    @work(group="folder", exclusive=True, description="Look at the folder to restore to")
-    async def look_at_folder(self, start: Path) -> None:
-        folder = await asyncio.to_thread(new_restore_folder, start)
-        self._state.take_default_folder(folder)
-        path = self._state.output_path or folder
-        self._looked_at = (start, path)
-        self._folder_check = (path, await asyncio.to_thread(self._check_folder, path))
+        self._usual_folder, used, issue = look
+        self._state.take_default_folder(self._usual_folder)
+        self._folder_check = (used, issue)
         self._show_bar()
+        self.review_again()
 
     def change_folder(self) -> None:
         path = self._state.output_path
         folder = path.parent if path is not None else None
-        self.ask(Picker("Restore the files in", takes="folders", chosen=folder), self._restore_in)
+        self.desk.ask(
+            Picker("Restore the files in", takes="folders", chosen=folder), self._restore_in
+        )
 
     def _restore_in(self, paths: tuple[Path, ...] | None) -> None:
         if paths:
@@ -252,39 +246,29 @@ class RestorePanel(TaskPanel):
     def go_on(self) -> None:
         if self.bar.way_out:
             self.change_folder()
-        elif self._review == "no":
-            self._review = "asked"
-            self._ask_for_review()
-
-    def _ask_for_review(self) -> None:
-        facts = self.facts
-        if facts is None or facts.snapshot is None or self.version is None:
-            self._review = "no"
-            return
-        self.approve(facts, facts.snapshot, self._state.model_copy())
-
-    @work(group="approve", exclusive=True, description="Look once more before the restore")
-    async def approve(
-        self, facts: DeskFacts, snapshot: OpenBackupSnapshot, state: RestoreTaskState
-    ) -> None:
-        """Open the last look at what was on screen when the user asked for it."""
-
-        path = state.output_path or facts.folder
-        check = await asyncio.to_thread(self._check_folder, path)
-        readiness = restore_readiness(state, facts.opened, check)
-        run = None
-        if not readiness.blocks:
-            run = await self.look_once_more(facts, partial(restore_to_run, state, snapshot))
-        if self.facts is not facts:
-            # Another task came to the front meanwhile.
-            self._review = "no"
-        elif run is not None:
-            self._review = "passed on"
-            self.post_message(TaskScreen.RunAsked(restore_job(run, state, snapshot, facts)))
         else:
-            self._review = "no"
-            self._folder_check = (path, check)
-            self._show_bar()
+            self.ask_for_review()
+
+    @property
+    def can_review(self) -> Review:
+        if self.version is None:
+            return "no"
+        # A folder that was chosen just now is still being looked at.
+        if self.bar.readiness is None:
+            return "later"
+        return "now" if self.bar.letter == "r" else "no"
+
+    async def last_look(self, facts: DeskFacts) -> RunJob | None:
+        state, snapshot = self._state.model_copy(), facts.snapshot
+        if snapshot is None:
+            return None
+        path = state.output_path or facts.folder
+        self._folder_check = (path, await asyncio.to_thread(self._check_folder, path))
+        self._show_bar()
+        if self.bar.way_out:
+            return None
+        run = await self.look_once_more(facts, partial(restore_to_run, state, snapshot))
+        return restore_job(run, state, snapshot, facts) if run is not None else None
 
     def go_on_after(self, ending: RunEnding, act: StoryAct) -> None:
         if act == "choose_folder":
@@ -368,36 +352,19 @@ class RestorePanel(TaskPanel):
 
     # The options
 
-    def more_options(self) -> None:
-        if self.facts is None:
-            return
-        opened = self.facts.opened
-        self._options = OptionsDialog(
-            "More options",
-            "most backups need none of these",
-            rows=partial(restore_choices, opened),
-            step=partial(self._step_option, opened),
-            ask=partial(self._ask_option, opened),
-            store=partial(self._store_option, opened),
-        )
-        self.ask(self._options, self._forget_options)
+    def option_rows(self) -> tuple[ChoiceRow, ...]:
+        assert self.facts is not None
+        return restore_choices(self.facts.opened)
 
-    def _forget_options(self, _answer: None) -> None:
-        self._options = None
-
-    def _show_options(self) -> None:
-        """The dialog can be open while the backup is read again, or a chosen file is looked at."""
-
-        if self._options is not None and self.facts is not None:
-            self._options.rows = restore_choices(self.facts.opened)
-
-    def _step_option(self, opened: OpenBackup, key: str, step: int) -> TaskIssue | None:
-        issue = step_restore_choice(opened, key, step)
+    def step_option(self, key: str, step: int) -> TaskIssue | None:
+        assert self.facts is not None
+        issue = step_restore_choice(self.facts.opened, key, step)
         self.post_message(self.BackupChanged())
         return issue
 
-    def _ask_option(self, opened: OpenBackup, key: str) -> DeskDialog[tuple[Path, ...]]:
-        source, start = opened.source, self.facts.folder if self.facts is not None else None
+    def ask_option(self, key: str) -> DeskDialog[tuple[Path, ...]]:
+        assert self.facts is not None
+        source, start = self.facts.opened.source, self.facts.folder
         if key == "signatures":
             apart = (source.signature_text or source.signature_codes) if source else None
             return Picker(
@@ -412,17 +379,16 @@ class RestorePanel(TaskPanel):
             several=True,
             start=start,
             nothing="Type its text",
-            read_folder=_list_backups,
+            read_folder=list_backups,
             describe=describe_backup_files,
         )
 
-    def _store_option(
-        self, opened: OpenBackup, key: str, paths: tuple[Path, ...]
-    ) -> TaskIssue | None:
+    def store_option(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
+        assert self.facts is not None
         if key == "signatures":
-            self.take_signatures(opened, paths)
+            self.take_signatures(self.facts.opened, paths)
         else:
-            self.take_source(opened, paths)
+            self.take_source(self.facts.opened, paths)
         return None
 
 
@@ -446,22 +412,23 @@ def restore_job(
     )
 
 
-def _list_backups(folder: Path) -> FolderListing:
-    return mark_backup_files(list_folder(folder))
+def _look_at_folder(
+    start: Path, state: RestoreTaskState, check: Callable[[Path], TaskIssue | None]
+) -> _FolderLook:
+    """Find the usual folder beside the backup, and look at the one that will be used.
+
+    ``state`` is a copy of the task. Only the task knows if the user chose the folder it has.
+    """
+
+    usual = new_restore_folder(start)
+    state.take_default_folder(usual)
+    used = state.output_path or usual
+    return usual, used, check(used)
 
 
 def _folder_words(row: FileRow) -> str:
     folder, slash, _ = row.key.rpartition("/")
     return f"{folder}{slash}"
-
-
-def _changed_words(options: Iterable[ChoiceRow]) -> tuple[str, str]:
-    """Name the option that is not as usual, with its value, or say how many there are."""
-
-    changed = [row for row in options if row.changed]
-    if len(changed) == 1:
-        return changed[0].label, changed[0].value
-    return f"{len(changed)} changed options" if changed else "", ""
 
 
 __all__ = ["RestorePanel", "restore_job"]

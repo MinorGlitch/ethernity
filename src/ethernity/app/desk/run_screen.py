@@ -23,7 +23,13 @@ from textual.widgets import Button, Digits, Footer, Label, ListItem, ListView, S
 
 from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.check_dialog import CheckDialog
-from ethernity.app.desk.controls import DocumentList, FileTree, LoudButton, PageProgress
+from ethernity.app.desk.controls import (
+    DocumentList,
+    FileTree,
+    LoudButton,
+    PageProgress,
+    words_label,
+)
 from ethernity.app.desk.dialogs import DeskScreen, ErrorDetail, Masthead
 from ethernity.app.desk.home import TASK_NAMES
 from ethernity.app.desk.picker import FolderLine
@@ -227,10 +233,6 @@ def run_to_ending(
     )
 
 
-def _label(words: str, classes: str) -> Label:
-    return Label(shown_text(words), classes=classes, markup=False)
-
-
 class StoryPart(Vertical):
     """A part of the panel. It draws a part of the story, and is not there when that is empty."""
 
@@ -247,12 +249,12 @@ class Heading(StoryPart):
             if self.ending is not None:
                 yield Label(_TONE_SIGNS[_tone(self.ending)], classes="sign")
             with Vertical():
-                yield _label(self.story.title, "title")
-                yield _label(self.story.sentence, "sentence")
+                yield words_label(self.story.title, "title")
+                yield words_label(self.story.sentence, "sentence")
                 if self.ending is not None and (notes := len(self.story.notes)):
                     beside = "files" if self.story.left == "files" else "pages"
                     known = format_count(notes, "thing")
-                    yield _label(f"{known} to know, below the {beside}", "notes")
+                    yield words_label(f"{known} to know, below the {beside}", "notes")
 
 
 class Reason(StoryPart):
@@ -260,9 +262,9 @@ class Reason(StoryPart):
 
     def compose(self) -> ComposeResult:
         if (reason := self.story.reason) is not None:
-            yield _label(reason.text, "what")
+            yield words_label(reason.text, "what")
             if reason.detail:
-                yield _label(reason.detail, "detail")
+                yield words_label(reason.detail, "detail")
 
 
 class Outcomes(StoryPart):
@@ -275,12 +277,12 @@ class Outcomes(StoryPart):
             with Horizontal(classes=f"outcome{look}"):
                 if outcome.state:
                     yield Label(_SIGNS[outcome.state], classes="sign")
-                    yield _label(outcome.text, "text")
+                    yield words_label(outcome.text, "text")
                 elif counted:
                     yield Digits(outcome.text)
                 else:
-                    yield _label(outcome.text, "text")
-                yield _label(outcome.detail, "detail")
+                    yield words_label(outcome.text, "text")
+                yield words_label(outcome.detail, "detail")
 
 
 class Steps(StoryPart):
@@ -292,9 +294,9 @@ class Steps(StoryPart):
                 continue
             with Horizontal(classes=f"step -{step.state}"):
                 yield Label(_SIGNS[step.state], classes="sign")
-                yield _label(step.text, "text")
+                yield words_label(step.text, "text")
             if step.detail:
-                yield _label(step.detail, "detail")
+                yield words_label(step.detail, "detail")
 
 
 class PathLines(Static):
@@ -324,7 +326,7 @@ def _broken(path: str, width: int) -> list[str]:
     return [*lines, path]
 
 
-class SavePlace(StoryPart):
+class SavedIn(StoryPart):
     """The folder or the file that the result goes to."""
 
     def compose(self) -> ComposeResult:
@@ -344,9 +346,9 @@ class Notes(StoryPart):
             with Horizontal(classes="note"):
                 yield Label("!", classes="sign")
                 with Vertical():
-                    yield _label(note.text, "text")
+                    yield words_label(note.text, "text")
                     if note.detail:
-                        yield _label(note.detail, "detail")
+                        yield words_label(note.detail, "detail")
 
 
 class Hint(Static):
@@ -452,12 +454,12 @@ class NextStep(ListItem):
         # What the app can't do has no box, because it never gets a tick.
         with Horizontal():
             yield Label("■" if step.act is None else "✓" if self.done else "□", classes="sign")
-            yield _label(step.text, "text")
+            yield words_label(step.text, "text")
             if step.act in _STEP_KEYS:
                 key, _ = _STEP_KEYS[step.act]
                 yield Label(key, classes="key")
         if step.detail:
-            yield _label(step.detail, "detail")
+            yield words_label(step.detail, "detail")
 
     def watch_done(self, done: bool) -> None:
         self.set_class(done, "-done")
@@ -508,7 +510,7 @@ class Fingerprint(StoryPart):
     def compose(self) -> ComposeResult:
         if self.story.fingerprint:
             yield Label("Fingerprint", classes="head")
-            yield _label(" ".join(self.story.fingerprint), "groups")
+            yield words_label(" ".join(self.story.fingerprint), "groups")
 
 
 class Blocks(Horizontal):
@@ -686,9 +688,9 @@ class RunScreen(DeskScreen[RunEnding | None]):
                     yield Outcomes().data_bind(RunScreen.story)
                     yield Blocks().data_bind(RunScreen.progress)
                     yield Steps().data_bind(RunScreen.story)
-                    yield SavePlace().data_bind(RunScreen.story)
+                    yield SavedIn().data_bind(RunScreen.story)
                     yield Notes().data_bind(RunScreen.story, RunScreen.warnings)
-                    yield Refusal().data_bind(RunScreen.refusal)
+                    yield RunRefusal().data_bind(RunScreen.refusal)
                 yield Hint().data_bind(RunScreen.story)
                 yield Answers(self._clock).data_bind(
                     RunScreen.story, RunScreen.look, RunScreen.mode
@@ -1045,7 +1047,7 @@ class RunScreen(DeskScreen[RunEnding | None]):
         self.drawn = {**self.drawn, **await asyncio.to_thread(draw_all)}
 
 
-class Refusal(Static):
+class RunRefusal(Static):
     """Why the run can't start."""
 
     refusal: reactive[str] = reactive("", layout=True)

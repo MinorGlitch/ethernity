@@ -28,7 +28,7 @@ from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.output_checks import check_save_folder
 from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup, documents_to_make
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.desk import Desk, open_desk
+from tests.support.desk import Desk, open_desk, wait_for_the_test
 from tests.support.desk_dialogs import Host, OpenDialog
 
 Asked = ParamSpec("Asked")
@@ -79,7 +79,7 @@ class HeldCount:
         self.states.append(state)
         self._ends.append(end)
         if not self._all:
-            end.wait(10)
+            wait_for_the_test(end, "the count of the pages")
         if self._count is not None:
             return self._count(state)
         return quick_count(state, pages=100 + len(state.marked))
@@ -106,7 +106,7 @@ class HeldFolderCheck:
 
     def __call__(self, folder: Path) -> TaskIssue | None:
         if self._only in (None, folder):
-            self.end.wait(10)
+            wait_for_the_test(self.end, "the look at the save folder")
         return check_save_folder(folder)
 
 

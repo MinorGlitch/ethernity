@@ -14,14 +14,14 @@ from typing import Literal
 import rich
 from rich.traceback import Traceback
 from textual import on
-from textual.app import App, SystemCommand
+from textual.app import SystemCommand
 from textual.binding import Binding
 from textual.message import Message
 from textual.screen import Screen
 
 from ethernity.app.desk.backup import Backup
 from ethernity.app.desk.commands import desk_commands
-from ethernity.app.desk.dialogs import DeskScreen, QuitDialog, TaskScreen, TooSmall
+from ethernity.app.desk.dialogs import DeskScreen, QuitDialog, ScreensApp, TaskScreen, TooSmall
 from ethernity.app.desk.help import Help
 from ethernity.app.desk.home import TASK_NAMES, Home
 from ethernity.app.desk.kit import Kit
@@ -101,7 +101,7 @@ class TaskModels:
         return replace(self, **{task: self.fresh(self.settings).by_key()[task]})
 
 
-class DeskApp(App[None]):
+class DeskApp(ScreensApp):
     """The desk.
 
     Prepared ``tasks`` bring their own settings, so ``settings_file`` is then not read.
@@ -423,6 +423,8 @@ class DeskApp(App[None]):
         losses = [(TASK_NAMES[work.task], work.words) for work in held]
         if isinstance(self.screen, DeskScreen | TooSmall) and self.screen.just_typed:
             losses.append(("Just typed", self.screen.just_typed))
+        if isinstance(self.screen, DeskScreen) and self.screen.just_changed:
+            losses.append(("Just now", self.screen.just_changed))
         return losses
 
     def _quit_if(self, sure: bool | None) -> None:

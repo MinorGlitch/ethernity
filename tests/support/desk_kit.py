@@ -23,7 +23,7 @@ from ethernity.tasks.kit import (
 from ethernity.tasks.models import CreatedDocument, TaskExecutionResult
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.shared.events import emit_finalizing, emit_phase
-from tests.support.desk import open_desk
+from tests.support.desk import open_desk, wait_for_the_test
 from tests.support.desk_dialogs import Host, OpenDialog
 
 USUAL_NAME = "recovery_kit_qr.pdf"
@@ -43,7 +43,7 @@ class HeldKitCount:
 
     def __call__(self, state: PrintKitTaskState, variant: KitVariant) -> KitCount:
         self.counted.append(variant)
-        self.end.wait(10)
+        wait_for_the_test(self.end, "the count of the pages")
         return quick_kit_count(state, variant)
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -14,6 +14,7 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import (
     Button,
@@ -42,6 +43,7 @@ from ethernity.app.desk.dialogs import (
     TaskScreen,
 )
 from ethernity.app.desk.parts import (
+    READY_SIGNS,
     BackupDocuments,
     BackupFiles,
     FindInput,
@@ -50,6 +52,7 @@ from ethernity.app.desk.parts import (
     SavePlace,
     SheetCards,
     Words,
+    changed_words,
     prints_slab,
     slab_head,
 )
@@ -60,7 +63,7 @@ from ethernity.app.output_paths import open_documents
 from ethernity.app.path_selection import picker_root
 from ethernity.core.app_paths import user_cache_dir_path
 from ethernity.core.execution_control import ExecutionControl
-from ethernity.page_sizes import paper_size_display_name, paper_size_names, resolve_paper_size
+from ethernity.page_sizes import paper_size_display_name, resolve_paper_size
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_facts import BackupFacts, SheetQuorum
@@ -85,7 +88,6 @@ from ethernity.tasks.file_scan import (
 from ethernity.tasks.file_summary import display_path, format_count
 from ethernity.tasks.models import DocumentKind, TaskIssue
 from ethernity.tasks.output_checks import check_save_folder
-from ethernity.tasks.page_layout import with_print_layout
 from ethernity.tasks.page_plan import (
     BackupCount,
     DocumentPages,
@@ -106,13 +108,11 @@ from ethernity.tasks.readiness import (
 )
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.tasks.settings import SettingsTaskState
-from ethernity.tasks.shown_text import shown_text
-from ethernity.tasks.task_story import task_story
+from ethernity.tasks.task_story import what_opens_it
 from ethernity.tasks.task_types import TaskKey, TaskState, require_state
 
 _ListedFolders = Mapping[str, tuple[FileRow, ...]]
 
-_SIGNS = {"ready": "✓", "counting": "✓", "asks": "·", "wrong": "×"}
 _REVIEW, _COUNTING = ("Review pages", "r"), ("Counting pages", "")
 _LEAVE_OUT, _NEXT_FILE = ("Leave it out", "space"), ("Next marked file", "")
 _WAY_OUT_KEYS = {"show_biggest": "b", "leave_out": "x", "change_folder": "w"}
@@ -152,7 +152,7 @@ class Backup(TaskScreen):
         Binding("tab", "app.focus_next", "next"),
         Binding("m", "more_options", "more options"),
         Binding("escape", "close_find", "close find", key_display="esc"),
-        Binding("escape", "dismiss", "home", key_display="esc"),
+        Binding("escape", "leave", "home", key_display="esc"),
         Binding("question_mark", "help", "help", key_display="?"),
         Binding("r", "review", "review pages", show=False),
         Binding("w", "change_folder", "change folder", show=False),
@@ -160,6 +160,9 @@ class Backup(TaskScreen):
         Binding("b", "biggest(True)", "biggest", show=False),
         Binding("b", "biggest(False)", "back to folders", show=False),
     ]
+
+    class LeaveAsked(Message):
+        """The user wants to go Home. Whatever was marked before has arrived."""
 
     # Files. ``listed`` has the folders that were read, as they were then, by their path.
     folder: reactive[Path] = reactive(Path, init=False)
@@ -231,6 +234,7 @@ class Backup(TaskScreen):
         self._counted = ""
         self._last_count: BackupCount | None = None
         self._marks_on_the_way = 0
+        self._leaving = False
         self._readiness_is_new = False
         self._review: Literal["no", "asked", "passed on"] = "no"
 
@@ -242,6 +246,10 @@ class Backup(TaskScreen):
     @property
     def saved_settings(self) -> SettingsTaskState:
         return require_state(self.read_states()["settings"], SettingsTaskState)
+
+    @property
+    def just_changed(self) -> str:
+        return "a change of the files" if self._marks_on_the_way else ""
 
     # What is where
 
@@ -335,7 +343,7 @@ class Backup(TaskScreen):
             else self.view == "folders" and self.large,
             "add": not self.flat,
             "close_find": self.view == "find",
-            "dismiss": self.view != "find",
+            "leave": self.view != "find",
             "leave_out": self._way_out_is("leave_out"),
             "own_passphrase": parameters != (self.own_passphrase,),
         }
@@ -352,7 +360,7 @@ class Backup(TaskScreen):
         self.choices = (sheets, needed, "", *others)
         self._show_hint()
         self.quorum = facts.recovery
-        self.opens_words = task_story("backup", facts.recovery).lines[1]
+        self.opens_words = what_opens_it(facts.recovery)
         self.key_warning = "" if facts.recovery else _warning_words(state)
         self.set_class(facts.recovery is None, "-no-sheets")
         self.own_passphrase = state.passphrase is not None
@@ -363,7 +371,7 @@ class Backup(TaskScreen):
         self.save_place = destination.parent
         self.folder_name = f"{place_name(destination.folder_name)}/"
         options = state.choice_rows("options", settings)
-        self.changed_option, self.changed_value = _changed_words(options)
+        self.changed_option, self.changed_value = changed_words(options)
 
         if (key := backup_count_key(state)) != self._counted:
             self._counted = key
@@ -380,11 +388,8 @@ class Backup(TaskScreen):
         if self._review == "passed on":
             self._review = "no"
         if issue is not None:
-            self._tell(issue.message)
+            self.tell(issue.message)
         self.show_task()
-
-    def _tell(self, words: str) -> None:
-        self.notify(shown_text(words), severity="warning", markup=False)
 
     # Counting
 
@@ -479,7 +484,7 @@ class Backup(TaskScreen):
         wrong = readiness.kind == "wrong"
         self.set_class(wrong, "-wrong")
         self.set_class(readiness.kind == "asks", "-asks")
-        self.ready_sign = _SIGNS[readiness.kind]
+        self.ready_sign = READY_SIGNS[readiness.kind]
         self.ready_words = readiness.words
         # What is wrong with the files is told where the files are.
         told_there = self._way_out_is("leave_out") or self._way_out_is("show_biggest")
@@ -558,7 +563,7 @@ class Backup(TaskScreen):
             self.post_message(self.RunAsked(backup_job(self.task_state, count, self.folder)))
             return
         self._review = "no"
-        self._tell(readiness.detail or readiness.words)
+        self.tell(readiness.detail or readiness.words)
         if not self.task_state.marked:
             self._tree.focus()
 
@@ -715,7 +720,7 @@ class Backup(TaskScreen):
         if can_be_marked(row):
             self._change_marks((Path(row.key),))
         else:
-            self._tell(f"{Path(row.key).name} can't be backed up: {row.problem}")
+            self.tell(f"{Path(row.key).name} can't be backed up: {row.problem}")
 
     def action_leave_out(self) -> None:
         if self.count is not None:
@@ -723,7 +728,7 @@ class Backup(TaskScreen):
 
     def action_add(self) -> None:
         question = "Add to the backup"
-        self._ask(Picker(question, several=True, start=self.folder), self._add)
+        self.ask(Picker(question, several=True, start=self.folder), self._add)
 
     def _add(self, paths: tuple[Path, ...] | None) -> None:
         if paths:
@@ -749,6 +754,7 @@ class Backup(TaskScreen):
         self.task_state.input_dirs = changed.input_dirs
         self._marks_on_the_way -= 1
         self._after(issue)
+        self._leave_if_asked()
 
     # Key
 
@@ -777,7 +783,7 @@ class Backup(TaskScreen):
                 "Your own passphrase",
                 "Ethernity can't show or reset it later. Write it down.",
             )
-            self._ask(PassphraseDialog(question, reason), self._take_passphrase)
+            self.ask(PassphraseDialog(question, reason), self._take_passphrase)
         else:
             self._after(self.task_state.set_own_passphrase(None))
 
@@ -818,19 +824,11 @@ class Backup(TaskScreen):
 
     @on(DocumentList.DesignStepped)
     def change_design(self, event: DocumentList.DesignStepped) -> None:
-        state = self.task_state
-        for design in _others(state.design, self.saved_settings.available_designs, event.step):
-            if _can_print(state, design, state.paper_size):
-                state.design = design
-                break
+        self.task_state.step_design(self.saved_settings.available_designs, event.step)
         self._after(None)
 
     def action_next_paper(self) -> None:
-        state = self.task_state
-        for paper_size in _others(state.paper_size, paper_size_names(), 1):
-            if _can_print(state, state.design, paper_size):
-                state.paper_size = paper_size
-                break
+        self.task_state.next_paper()
         self._after(None)
 
     @work(group="sample", exclusive=True, description="Make a sample PDF and open it")
@@ -845,19 +843,28 @@ class Backup(TaskScreen):
             )
             await asyncio.to_thread(self._open_pdfs, (sample,))
         except (OSError, RuntimeError, ValueError):
-            self._tell("The sample can't be opened.")
+            self.tell("The sample can't be opened.")
 
     # Dialogs and other places
 
-    def _ask(self, dialog: DeskDialog, take: Callable[..., None] | None = None) -> None:
-        """Open a dialog. A second key can arrive before the first one has opened its own."""
+    def action_leave(self) -> None:
+        # As in action_review: a mark made in the same instant must arrive first.
+        self._tree.post_message(self.LeaveAsked())
 
-        if self.is_active:
-            self.app.push_screen(dialog, take)
+    @on(LeaveAsked)
+    def leave(self) -> None:
+        self._leaving = True
+        self._leave_if_asked()
+
+    def _leave_if_asked(self) -> None:
+        """Go Home once every mark is stored. Closing would stop those that are on their way."""
+
+        if self._leaving and not self._marks_on_the_way:
+            self.dismiss()
 
     def action_change_folder(self) -> None:
         folder = self.task_state.destination().parent
-        self._ask(Picker("Save the backup in", takes="folders", chosen=folder), self._save_in)
+        self.ask(Picker("Save the backup in", takes="folders", chosen=folder), self._save_in)
 
     def _save_in(self, paths: tuple[Path, ...] | None) -> None:
         if paths:
@@ -865,7 +872,7 @@ class Backup(TaskScreen):
             self._after(None)
 
     def action_more_options(self) -> None:
-        self._ask(
+        self.ask(
             OptionsDialog(
                 "More options",
                 "most backups need none of these",
@@ -985,15 +992,6 @@ def _warning_words(state: BackupTaskState) -> str:
     return " ".join(issue.message for issue in warnings if issue.section == "recovery")
 
 
-def _changed_words(options: Iterable[ChoiceRow]) -> tuple[str, str]:
-    """Name the option that is not as usual, with its value, or say how many there are."""
-
-    changed = [row for row in options if row.changed]
-    if len(changed) == 1:
-        return changed[0].label, changed[0].value
-    return f"{len(changed)} changed options" if changed else "", ""
-
-
 def _printed(document: DocumentPages, facts: BackupFacts) -> PrintedDocument:
     quorum = facts.signing_recovery if document.kind == "signing_sheet" else facts.recovery
     if document.number is None or quorum is None:
@@ -1032,23 +1030,6 @@ def _drawn(state: BackupTaskState, document: DocumentPages) -> Document:
         name=name if document.number is None else f"{name} {document.number}",
         pages=document.pages,
     )
-
-
-def _others(current: str, names: Sequence[str], step: int) -> Iterable[str]:
-    """The names after this one, or before it, and round again until all others were there."""
-
-    place = names.index(current) if current in names else 0
-    turned = [*names[place:], *names[:place]]
-    return (name for name in turned[::step] if name != current)
-
-
-def _can_print(state: BackupTaskState, design: str, paper_size: str) -> bool:
-    try:
-        with_print_layout(state, design=design, paper_size=paper_size)
-    except ValueError:
-        # Its text has the whole task in it, so nobody gets to see it.
-        return False
-    return True
 
 
 __all__ = ["Backup", "backup_job"]

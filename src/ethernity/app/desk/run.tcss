@@ -186,7 +186,7 @@ RunScreen {
             color: $accent;
         }
     }
-    SavePlace {
+    SavedIn {
         margin: 1 0 0 0;
 
         PathLines {
@@ -219,7 +219,7 @@ RunScreen {
             width: 1fr;
         }
     }
-    Refusal {
+    RunRefusal {
         height: auto;
         margin: 1 0 0 0;
         color: $error;
@@ -368,9 +368,9 @@ RunScreen {
     &.-running,
     &.-stopping {
         Documents,
-        SavePlace,
+        SavedIn,
         Notes,
-        Refusal {
+        RunRefusal {
             display: none;
         }
         Blocks,
@@ -408,7 +408,7 @@ RunScreen {
         }
         .facts Notes,
         Documents,
-        Refusal {
+        RunRefusal {
             display: none;
         }
         .below {
@@ -447,7 +447,7 @@ RunScreen {
                 }
             }
         }
-        SavePlace {
+        SavedIn {
             margin: 0;
 
             .parent {

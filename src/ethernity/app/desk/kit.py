@@ -19,7 +19,14 @@ from textual.widgets import Button, Footer, Label, ListItem, ListView, Static
 
 from ethernity.app.desk.controls import DocumentList
 from ethernity.app.desk.dialogs import DeskDialog, Masthead, OptionsDialog, TaskScreen
-from ethernity.app.desk.parts import BackupDocuments, GoOnButton, NamedValue, Words
+from ethernity.app.desk.parts import (
+    READY_SIGNS,
+    BackupDocuments,
+    GoOnButton,
+    NamedValue,
+    Words,
+    changed_words,
+)
 from ethernity.app.desk.picker import FolderLine, Picker
 from ethernity.app.desk.pictures import Document, PageView
 from ethernity.app.desk.run_screen import RunJob
@@ -56,7 +63,6 @@ from ethernity.tasks.task_types import TaskKey, TaskState, require_state
 _Counts = Mapping[KitCountKey, KitCount]
 
 _CHOOSE = Binding.Group("choose", compact=True)
-_SIGNS = {"ready": "✓", "counting": "✓", "asks": "·", "wrong": "×"}
 
 
 def _folder_here() -> Path:
@@ -267,11 +273,8 @@ class Kit(TaskScreen):
         """Show what a choice has changed, and why it was refused."""
 
         if issue is not None:
-            self._tell(issue.message)
+            self.tell(issue.message)
         self.show_task()
-
-    def _tell(self, words: str) -> None:
-        self.notify(shown_text(words), severity="warning", markup=False)
 
     @on(ListView.Highlighted, "KindList")
     def choose_kind(self, event: ListView.Highlighted) -> None:
@@ -307,12 +310,9 @@ class Kit(TaskScreen):
         return PagePlan(documents=(DocumentPages(kind="kit", pages=pages),), exact=True)
 
     def _show_changed(self) -> None:
-        changed = [row for row in self.task_state.option_rows() if row.changed]
-        count = f"{format_count(len(changed), 'option')} changed" if changed else ""
-        self.counted_options = count
-        one = len(changed) == 1
-        self.named_option = changed[0].label if one else count
-        self.named_value = changed[0].value if one else ""
+        options = self.task_state.option_rows()
+        self.counted_options, _ = changed_words(options, named=False)
+        self.named_option, self.named_value = changed_words(options)
 
     def _show_counts(self) -> None:
         state = self.task_state
@@ -337,7 +337,7 @@ class Kit(TaskScreen):
     def _show_readiness(self) -> None:
         readiness = kit_readiness(self.task_state, self._known, self.place)
         self.readiness = readiness
-        self.ready_sign = _SIGNS[readiness.kind]
+        self.ready_sign = READY_SIGNS[readiness.kind]
         self.ready_words = readiness.words
         wrong = readiness.kind == "wrong"
         self.refusal = (readiness.detail or "") if wrong else ""
@@ -378,7 +378,7 @@ class Kit(TaskScreen):
             return
         if readiness.blocks:
             self._review = "no"
-            self._tell(readiness.detail or readiness.words)
+            self.tell(readiness.detail or readiness.words)
         elif readiness.kind == "ready":
             self._review = "passed on"
             job = kit_job(self.task_state, self._plan, place, self.folder)
@@ -408,19 +408,13 @@ class Kit(TaskScreen):
             pdf = await asyncio.to_thread(create_design_preview, state.design, paper, samples)
             await asyncio.to_thread(self._open_pdfs, (pdf,))
         except (OSError, RuntimeError, ValueError):
-            self._tell("The sample can't be opened.")
+            self.tell("The sample can't be opened.")
 
     # Dialogs and other places
 
-    def _ask(self, dialog: DeskDialog, take: Callable[..., None] | None = None) -> None:
-        """Open a dialog. A second key can arrive before the first one has opened its own."""
-
-        if self.is_active:
-            self.app.push_screen(dialog, take)
-
     def action_change_folder(self) -> None:
         file = self.task_state.destination
-        self._ask(Picker("Save the kit as", takes="save", chosen=file, name=file.name), self._save)
+        self.ask(Picker("Save the kit as", takes="save", chosen=file, name=file.name), self._save)
 
     def _save(self, paths: tuple[Path, ...] | None) -> None:
         if paths:
@@ -428,7 +422,7 @@ class Kit(TaskScreen):
             self.show_task()
 
     def action_more_options(self) -> None:
-        self._ask(
+        self.ask(
             OptionsDialog(
                 "More options",
                 "most kits need none of these",

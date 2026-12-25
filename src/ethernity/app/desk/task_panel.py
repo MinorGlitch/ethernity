@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import ClassVar, TypeVar
+from typing import ClassVar, Literal, TypeVar
 
 from textual import on, work
 from textual.app import ComposeResult
@@ -15,11 +15,13 @@ from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import ListView
+from textual.worker import Worker
 
 from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.controls import DocumentItem, DocumentList
-from ethernity.app.desk.dialogs import DeskDialog
+from ethernity.app.desk.dialogs import DeskDialog, OptionsDialog, TaskScreen
 from ethernity.app.desk.parts import (
+    READY_SIGNS,
     GoOnButton,
     NamedValue,
     PanelDocuments,
@@ -29,9 +31,13 @@ from ethernity.app.desk.parts import (
 )
 from ethernity.app.desk.paste import PasteDialog
 from ethernity.app.desk.pictures import Document, PageView
-from ethernity.tasks.backup_files import signatures_in, source_from_files
+from ethernity.app.desk.run_screen import RunJob
+from ethernity.core.execution_control import ExecutionControl
+from ethernity.tasks.backup_files import mark_backup_files, signatures_in, source_from_files
+from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.endings import StoryAct
-from ethernity.tasks.models import DocumentKind
+from ethernity.tasks.file_scan import FolderListing, list_folder
+from ethernity.tasks.models import DocumentKind, TaskIssue
 from ethernity.tasks.open_backup import (
     BackupSource,
     NewestAnswer,
@@ -43,13 +49,16 @@ from ethernity.tasks.open_backup import (
 from ethernity.tasks.page_plan import DocumentPages, DocumentRow
 from ethernity.tasks.readiness import Readiness
 from ethernity.tasks.run_ending import RunEnding
-from ethernity.tasks.shown_text import shown_text
 from ethernity.tasks.task_types import TaskKey, TaskState, require_state
 
 _State = TypeVar("_State", bound=TaskState)
 _Answer = TypeVar("_Answer")
 
-_SIGNS = {"ready": "✓", "counting": "✓", "asks": "●", "wrong": "×"}
+# Whether the last look before a run can open: it can, it has to wait for something, or it can't.
+Review = Literal["now", "later", "no"]
+
+# The groups of the workers of a panel that end with a change of the task or of the opened backup.
+_CHANGES = ("choose", "files", "option")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -108,6 +117,8 @@ class TaskPanel(Vertical):
     """
 
     HAS_OPTIONS: ClassVar[bool] = False
+    # What stands beside the question of the options.
+    OPTIONS_NOTE: ClassVar[str] = "most backups need none of these"
 
     facts: reactive[DeskFacts | None] = reactive(None, bindings=True)
     bar: reactive[BarFacts] = reactive(BarFacts())
@@ -123,6 +134,9 @@ class TaskPanel(Vertical):
     class BackupChanged(Message):
         """The panel changed something in ``facts.opened``, which may have to be read again."""
 
+    class ChangesStored(Message):
+        """Nothing that the user changed is on its way into the task any more."""
+
     class SheetsAsked(Message):
         """The user wants to load sheets of this backup, or those for its signing key."""
 
@@ -137,11 +151,26 @@ class TaskPanel(Vertical):
             super().__init__()
             self.task = task
 
+    def __init__(self, id: str | None = None, *, classes: str | None = None) -> None:
+        super().__init__(id=id, classes=classes)
+        self._visit = 0
+        self._options: OptionsDialog | None = None
+        # What the look at the folder was for.
+        self._looked_at: Hashable = None
+        self._review: Literal["no", "asked", "passed on"] = "no"
+
     @property
     def offers_options(self) -> bool:
         """Whether the options do something now. A backup that is locked or sealed has them too."""
 
         return self.HAS_OPTIONS and self.facts is not None and self.facts.source is not None
+
+    @property
+    def is_changing(self) -> bool:
+        """Whether something that the user changed is still on its way into the task."""
+
+        changes = (each for each in self.workers if each.node is self and each.group in _CHANGES)
+        return any(not (change.is_finished or change.is_cancelled) for change in changes)
 
     # For the panel to override
 
@@ -169,13 +198,47 @@ class TaskPanel(Vertical):
     def change_folder(self) -> None:
         """The user wants to save somewhere else. Offered while the bar has a folder."""
 
-    def more_options(self) -> None:
-        """The user wants the options that few people need."""
+    def option_rows(self) -> tuple[ChoiceRow, ...]:
+        """The options that few people need, as they are now."""
+
+        return ()
+
+    def step_option(self, key: str, step: int) -> TaskIssue | None:
+        """Change the option with this key to the value after it (1) or before it (-1)."""
+
+    def ask_option(self, key: str) -> DeskDialog[tuple[Path, ...]]:
+        """The dialog for an option whose files the user chooses."""
+
+        raise NotImplementedError(key)
+
+    def store_option(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
+        """Take what the user chose in that dialog."""
+
+    @property
+    def can_review(self) -> Review:
+        """Whether the last look can open. When it can't, the bar says what has to be done."""
+
+        return "no"
+
+    async def last_look(self, facts: DeskFacts) -> RunJob | None:
+        """Look once more at the disk, and make the job. None when that shows a reason not to.
+
+        A change of the task starts it anew. So what it takes from the task at its start is what
+        is on screen when the last look opens.
+        """
 
     def go_on_after(self, ending: RunEnding, act: StoryAct) -> None:
         """Go on after the run that this panel asked for. ``act`` is what the user chose there."""
 
     # For the panel to use
+
+    @property
+    def desk(self) -> TaskScreen:
+        """The screen that this panel is on. It opens the dialogs, and says what can't be done."""
+
+        screen = self.screen
+        assert isinstance(screen, TaskScreen)
+        return screen
 
     def task_state(self, kind: type[_State]) -> _State:
         """The task as the app has it now. Only after ``facts`` came."""
@@ -183,29 +246,81 @@ class TaskPanel(Vertical):
         assert self.facts is not None
         return require_state(self.facts.read_states()[self.facts.task], kind)
 
-    def ask(
-        self, dialog: DeskDialog[_Answer], take: Callable[[_Answer | None], None] | None = None
+    def more_options(self) -> None:
+        """Open the options. A second key can arrive before the first one has opened its own."""
+
+        if not self.screen.is_active:
+            return
+        self._options = OptionsDialog(
+            "More options",
+            self.OPTIONS_NOTE,
+            rows=self.option_rows,
+            step=self.step_option,
+            ask=self.ask_option,
+            store=self.store_option,
+        )
+        self.desk.ask(self._options, self._forget_options)
+
+    def look_at_folder(
+        self,
+        wanted: Hashable,
+        look: Callable[[], _Answer],
+        take: Callable[[_Answer | None], None],
     ) -> None:
-        """Open a dialog. A second key can arrive before the first one has opened its own."""
+        """Look at the folder to save in, in a thread, and take what was found.
 
-        if self.screen.is_active:
-            self.app.push_screen(dialog, take)
+        This is called at each change of the task, and looks only when ``wanted`` is something
+        else, or when the user comes back from another screen: the disk can have changed then.
+        ``take`` gets None when a look begins.
+        """
 
-    def tell(self, words: str) -> None:
-        self.notify(shown_text(words), severity="warning", markup=False)
+        if (wanted, self._visit) != self._looked_at:
+            self._looked_at = wanted, self._visit
+            take(None)
+            self._find_out(look, take)
+
+    def ask_for_review(self) -> None:
+        """The user wants to go on to the last look. A second press changes nothing."""
+
+        if self._review == "no":
+            self._review = "asked"
+            self.review_again()
+
+    def review_again(self) -> None:
+        """Call this at the end of each change. An answer that was asked for goes with it.
+
+        What the user changes after the press is in the last look. When something has to be done
+        first, the press is forgotten, and the bar says what it is. Before a worker of ``_CHANGES``
+        has ended there is no last look.
+        """
+
+        if self._review != "asked":
+            return
+        facts = self.facts
+        # What a worker did to the backup is in the next facts.
+        is_late = facts is not None and facts.opened.snapshot is not facts.snapshot
+        can_review = "later" if self.is_changing or is_late else self.can_review
+        if can_review == "now" and facts is not None:
+            self._look_and_go_on(facts)
+            return
+        if can_review == "later":
+            self.workers.cancel_group(self, "approve")
+        else:
+            self._forget_review()
 
     async def look_once_more(self, facts: DeskFacts, look: Callable[[], _Answer]) -> _Answer | None:
         """The last look at the pages, in a thread, before a run is asked for.
 
+        A look that is given up keeps the turn until its thread has ended.
         None when it fails, for example because their drive was unplugged. The user is told.
         """
 
         found = None
         with Attempt() as attempt:
             async with facts.opened.turn:
-                found = await asyncio.to_thread(look)
+                found = await ExecutionControl().run_in_thread(look)
         if attempt.error is not None and self.facts is facts:
-            self.tell("The pages can't be read. Is their drive still connected?")
+            self.desk.tell("The pages can't be read. Is their drive still connected?")
         return found
 
     def take_source(self, opened: OpenBackup, paths: tuple[Path, ...]) -> None:
@@ -242,7 +357,7 @@ class TaskPanel(Vertical):
             # Another backup was opened meanwhile. They are not for that one.
             return
         if found.issue is not None:
-            self.tell(found.issue.message)
+            self.desk.tell(found.issue.message)
             return
         opened.use_signatures(text=found.text, codes=found.codes)
         self.post_message(self.BackupChanged())
@@ -250,8 +365,54 @@ class TaskPanel(Vertical):
     # How it works
 
     def watch_facts(self, facts: DeskFacts | None) -> None:
-        if facts is not None and facts.task == self.id:
-            self.show_task()
+        if facts is None:
+            return
+        if facts.task != self.id:
+            # The press was for the task that was in front.
+            self._forget_review()
+            return
+        if facts.visit != self._visit:
+            self._visit = facts.visit
+            if self._review == "passed on":
+                self._review = "no"
+        if self._options is not None:
+            # A file that was chosen in there is looked at after the choice.
+            self._options.rows = self.option_rows()
+        self.show_task()
+
+    def _forget_options(self, _answer: None) -> None:
+        self._options = None
+
+    @work(group="folder", exclusive=True, description="Look at the folder to save in")
+    async def _find_out(
+        self, look: Callable[[], _Answer], take: Callable[[_Answer | None], None]
+    ) -> None:
+        take(await ExecutionControl().run_in_thread(look))
+
+    @on(Worker.StateChanged)
+    def wait_for_change(self, event: Worker.StateChanged) -> None:
+        if event.worker.group in _CHANGES:
+            self.review_again()
+            if not self.is_changing:
+                self.post_message(self.ChangesStored())
+
+    def _forget_review(self) -> None:
+        if self._review == "asked":
+            self.workers.cancel_group(self, "approve")
+            self._review = "no"
+
+    @work(group="approve", exclusive=True, description="Look once more before the last look")
+    async def _look_and_go_on(self, facts: DeskFacts) -> None:
+        job = await self.last_look(facts)
+        if self.is_changing:
+            # What was looked at is not what the user wants. It is looked at again after that.
+            return
+        if job is None:
+            self._review = "no"
+        elif self.screen.is_active:
+            self._review = "passed on"
+            self.post_message(TaskScreen.RunAsked(job))
+        # Else a dialog lies over the desk. It is still asked for, and looked at again after that.
 
     def watch_bar(self, bar: BarFacts) -> None:
         self.post_message(self.BarChanged(self.id, bar))
@@ -318,6 +479,14 @@ class PrintingPanel(TaskPanel):
         self.show_task()
 
 
+def list_backups(
+    folder: Path, *, read_folder: Callable[[Path], FolderListing] = list_folder
+) -> FolderListing:
+    """What the picker shows of a folder in which the user looks for the pages of a backup."""
+
+    return mark_backup_files(read_folder(folder))
+
+
 class TaskBar(Horizontal):
     """The bar at the bottom: whether the task can go on, where it saves, and the loud button."""
 
@@ -352,7 +521,7 @@ class TaskBar(Horizontal):
 
     def watch_facts(self, facts: BarFacts) -> None:
         readiness = facts.readiness
-        self.sign = _SIGNS[readiness.kind] if readiness is not None else ""
+        self.sign = READY_SIGNS[readiness.kind] if readiness is not None else ""
         self.ready = readiness.words if readiness is not None else ""
         self.arrow = "→" if facts.folder_name else ""
         self.folder_name = facts.folder_name
@@ -367,4 +536,12 @@ class TaskBar(Horizontal):
         self.set_class(not facts.button, "-no-button")
 
 
-__all__ = ["BarFacts", "DeskFacts", "PrintingPanel", "TaskBar", "TaskPanel"]
+__all__ = [
+    "BarFacts",
+    "DeskFacts",
+    "PrintingPanel",
+    "Review",
+    "TaskBar",
+    "TaskPanel",
+    "list_backups",
+]

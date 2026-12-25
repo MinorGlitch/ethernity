@@ -159,7 +159,9 @@ async def test_a_folder_that_is_closed_meanwhile_is_an_ending_and_no_crash(tmp_p
     async with open_restore(tmp_path) as desk:
         await desk.wait_to_see("Restore files  r")
         desk.state.output_path = around / "restored-files"
-        await desk.press("m", "escape")
+        await desk.press("m")
+        await desk.wait_to_see("More options", "esc close")
+        await desk.press("escape")
         await desk.back()
         await desk.look()
         around.chmod(0o000)

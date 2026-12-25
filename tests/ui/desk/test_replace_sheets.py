@@ -5,9 +5,17 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
+from ethernity.tasks.replace_recovery_docs import (
+    CountedSheets,
+    NewSheets,
+    ReplaceRecoveryDocsTaskState,
+    count_new_sheets,
+)
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import open_snapshot, sheet
-from tests.support.desk_replace import HeldCount, open_replace
+from tests.support.desk_replace import HeldCount, open_replace, quick_count
 
 
 @on_the_desk
@@ -86,6 +94,31 @@ async def test_the_design_and_the_paper_are_changed_beside_the_page(tmp_path: Pa
         assert desk.state.paper_size == "LETTER"
 
 
+@pytest.mark.parametrize("away", [("question_mark", "escape"), ("1", "3")], ids=["help", "tab"])
+@on_the_desk
+async def test_pages_that_were_not_counted_are_counted_when_the_user_comes_back(
+    tmp_path: Path, away: tuple[str, str]
+) -> None:
+    fails, gone = True, {"config_path": tmp_path / "gone.toml"}
+
+    def count(state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
+        if not fails:
+            return quick_count(state, sheets)
+        # This is the real count, so that its answer is the one the panel has to know.
+        return count_new_sheets(state.model_copy(update=gone), sheets)
+
+    async with open_replace(tmp_path, count=count) as desk:
+        await desk.wait_to_see("Pages can't be counted")
+        await desk.nothing_at_work()
+        fails = False
+        there, back = away
+        await desk.press(there)
+        await desk.wait_until_gone("Pages can't be counted")
+        await desk.press(back)
+        await desk.back()
+        await desk.wait_to_see("3 PDFs, 3 pages", "Review pages  r")
+
+
 @on_the_desk
 async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> None:
     count = HeldCount()
@@ -97,3 +130,18 @@ async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> No
         finally:
             count.end.set()
         await desk.wait_to_see("3 PDFs, 3 pages", "Review pages  r")
+
+
+@pytest.mark.parametrize("size", [(116, 34), (120, 36)])
+@on_the_desk
+async def test_changed_options_are_counted_and_leave_room_for_the_folder(
+    tmp_path: Path, size: tuple[int, int]
+) -> None:
+    async with open_replace(tmp_path, size=size) as desk:
+        await desk.press("down", "down", "down", "right")
+        await desk.wait_to_see("own sheets", "6 PDFs, 6 pages")
+        await desk.options()
+        # One key changes both numbers for the sheets of the signing key.
+        await desk.press("down", "down", "right", "escape")
+        await desk.back()
+        await desk.wait_to_see("2 options changed", "new folder here", "Review pages  r")

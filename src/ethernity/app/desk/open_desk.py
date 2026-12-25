@@ -12,8 +12,8 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
+from textual.content import Content
 from textual.reactive import reactive
-from textual.widget import Widget
 from textual.widgets import Button, ContentSwitcher, Footer, OptionList, Tab
 
 from ethernity.app.desk.add_panel import AddPanel
@@ -33,7 +33,7 @@ from ethernity.app.desk.source_panel import (
     RefusedPanel,
     SourcePanel,
 )
-from ethernity.app.desk.task_panel import BarFacts, DeskFacts, TaskBar, TaskPanel
+from ethernity.app.desk.task_panel import BarFacts, DeskFacts, TaskBar, TaskPanel, list_backups
 from ethernity.app.desk.unlock_panel import ProblemPanel, UnlockPanel, WrongPassphrase
 from ethernity.app.desk.versions_panel import VersionList
 from ethernity.app.desk.ways import KEYS, Way, WayKey, WayList
@@ -89,8 +89,8 @@ Stage = Literal[
     "rebuild",
 ]
 
-# What each task shows. One that is a TaskPanel gets the backup and the bar.
-PANELS: Mapping[OpenTask, type[Widget]] = {
+# What each task shows.
+PANELS: Mapping[OpenTask, type[TaskPanel]] = {
     "restore": RestorePanel,
     "add_files": AddPanel,
     "replace_recovery_docs": ReplacePanel,
@@ -119,7 +119,7 @@ class TaskTab(Tab):
     def watch_reasons(self, reasons: Mapping[str, str]) -> None:
         reason = reasons.get(self.id or "", "")
         self.set_class(bool(reason), "-off")
-        self.tooltip = shown_text(reason) or None
+        self.tooltip = Content(shown_text(reason)) if reason else None
 
 
 class OpenDesk(TaskScreen):
@@ -159,7 +159,7 @@ class OpenDesk(TaskScreen):
         Binding("a", "add", show=False),
         Binding("w", "change_folder", "change folder"),
         Binding("m", "more_options", "more options"),
-        Binding("escape", "dismiss", "home", key_display="esc"),
+        Binding("escape", "leave", "home", key_display="esc"),
         Binding("question_mark", "help", "help", key_display="?"),
     ]
 
@@ -187,7 +187,7 @@ class OpenDesk(TaskScreen):
         read: Callable[[BackupReading], OpenBackupSnapshot] = read_backup,
         check: Callable[[Sequence[Path]], PagesToAdd] = check_pages,
         read_folder: Callable[[Path], FolderListing] = list_folder,
-        panels: Mapping[OpenTask, type[Widget]] = PANELS,
+        panels: Mapping[OpenTask, Callable[..., TaskPanel]] = PANELS,
     ) -> None:
         super().__init__(read_states)
         self.opened = opened
@@ -200,14 +200,14 @@ class OpenDesk(TaskScreen):
         self._bars: dict[str, BarFacts] = {}
         self._being_read: BackupReading | None = None
         self._asked_run: TaskKey | None = None
+        self._leaving = False
         self._visit = 0
         self.set_reactive(OpenDesk.tab, task)
         self.set_reactive(OpenDesk.here, TASK_NAMES[task])
 
     @property
     def just_typed(self) -> str:
-        panels = (panel for panel in self._panels.values() if isinstance(panel, TaskPanel))
-        return " and ".join(panel.just_typed for panel in panels if panel.just_typed)
+        return " and ".join(panel.just_typed for panel in self._panels.values() if panel.just_typed)
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="head"):
@@ -227,8 +227,7 @@ class OpenDesk(TaskScreen):
                 yield UnlockPanel(id="locked").data_bind(OpenDesk.ways, OpenDesk.snapshot)
                 yield RefusedPanel(id="refused").data_bind(OpenDesk.ways, OpenDesk.reason)
                 for panel in self._panels.values():
-                    is_ready = isinstance(panel, TaskPanel)
-                    yield panel.data_bind(OpenDesk.facts) if is_ready else panel
+                    yield panel.data_bind(OpenDesk.facts)
         yield TaskBar(classes="bar").data_bind(OpenDesk.folder, facts=OpenDesk.bar)
         yield Footer(show_command_palette=False)
 
@@ -399,7 +398,7 @@ class OpenDesk(TaskScreen):
     def follow_tab(self, event: DocTabs.TabActivated) -> None:
         # The tabs also report what ``tab`` told them. An old report would turn a newer choice back.
         if event.tab.id == event.tabs.active:
-            self.tab = next(task for task in OPEN_TASKS if task == event.tab.id)
+            self.tab = next((task for task in OPEN_TASKS if task == event.tab.id), self.tab)
 
     def action_show_task(self, task: OpenTask) -> None:
         self.tab = task
@@ -411,6 +410,23 @@ class OpenDesk(TaskScreen):
 
     def watch_tab(self) -> None:
         self.show_backup()
+
+    # Going home
+
+    def action_leave(self) -> None:
+        self._leaving = True
+        self._leave_if_asked()
+
+    @on(TaskPanel.ChangesStored)
+    def leave_after_change(self, message: TaskPanel.ChangesStored) -> None:
+        message.stop()
+        self._leave_if_asked()
+
+    def _leave_if_asked(self) -> None:
+        """Go Home once every change is stored. Closing would stop those that are on their way."""
+
+        if self._leaving and not any(panel.is_changing for panel in self._panels.values()):
+            self.dismiss()
 
     # Reading the backup
 
@@ -433,7 +449,7 @@ class OpenDesk(TaskScreen):
         words = self.opened.end_trial() if self.opened.store(reading, snapshot) else None
         self.show_backup()
         if words is not None:
-            self._tell(words)
+            self.tell(words)
         self._ask_again_for_a_wrong_passphrase()
 
     @on(TaskPanel.BackupChanged)
@@ -472,24 +488,21 @@ class OpenDesk(TaskScreen):
         if letter and letter == self.bar.letter:
             if self.bar.way_out and letter in _LETTERS:
                 self.action_take_way(letter)
-            elif (panel := self._panel_in_front) is not None:
-                panel.go_on()
+            else:
+                self._panel_in_front.go_on()
 
     def action_take_way(self, letter: str) -> None:
         way = next((way for way in self._offered if way.letter == letter), None)
         self._take_way(way or _ANOTHER)
 
     def action_change_folder(self) -> None:
-        if (panel := self._panel_in_front) is not None:
-            panel.change_folder()
+        self._panel_in_front.change_folder()
 
     def action_add(self) -> None:
-        if (panel := self._panel_in_front) is not None:
-            panel.add()
+        self._panel_in_front.add()
 
     def action_more_options(self) -> None:
-        if (panel := self._panel_in_front) is not None:
-            panel.more_options()
+        self._panel_in_front.more_options()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         panel = self._panel_in_front
@@ -498,13 +511,13 @@ class OpenDesk(TaskScreen):
         elif action == "press":
             offered = parameters == (self.bar.letter,)
         elif action == "change_folder":
-            offered = bool(self.bar.folder_name) and panel is not None
+            offered = bool(self.bar.folder_name)
         elif action == "more_options":
-            offered = panel is not None and panel.offers_options
+            offered = panel.offers_options
         elif action == "add":
             taken = "a" in {way.letter for way in self._offered}
             is_shown = self.stage == self.tab
-            offered = panel is not None and is_shown and panel.offers_add and not taken
+            offered = is_shown and panel.offers_add and not taken
         else:
             offered = True
         return offered and super().check_action(action, parameters)
@@ -514,9 +527,8 @@ class OpenDesk(TaskScreen):
         return (*self.ways, *self.answers)
 
     @property
-    def _panel_in_front(self) -> TaskPanel | None:
-        panel = self._panels[self.tab]
-        return panel if isinstance(panel, TaskPanel) else None
+    def _panel_in_front(self) -> TaskPanel:
+        return self._panels[self.tab]
 
     def _take_way(self, way: Way) -> None:
         if not self.is_active:
@@ -557,11 +569,7 @@ class OpenDesk(TaskScreen):
             if answer is not None:
                 take(answer)
 
-        if self.is_active:
-            self.app.push_screen(dialog, answered)
-
-    def _tell(self, words: str) -> None:
-        self.notify(shown_text(words), severity="warning", markup=False)
+        self.ask(dialog, answered)
 
     def _ask_for_backup(self) -> None:
         self._ask(
@@ -569,7 +577,7 @@ class OpenDesk(TaskScreen):
                 "Open a backup",
                 several=True,
                 start=self.folder,
-                read_folder=partial(_list_backups, self._read_folder),
+                read_folder=partial(list_backups, read_folder=self._read_folder),
                 describe=describe_backup_files,
             ),
             self._open_files,
@@ -595,7 +603,7 @@ class OpenDesk(TaskScreen):
     def _ask_for_pages(self, question: str) -> None:
         source = self.opened.source
         if source is None or not source.takes_files:
-            self._tell("This backup came as text. Open all its pages together, as files.")
+            self.tell("This backup came as text. Open all its pages together, as files.")
             return
         self._ask(
             Picker(
@@ -626,7 +634,7 @@ class OpenDesk(TaskScreen):
             self.opened.add_pages(pages.usable)
         self.show_backup()
         if is_the_same and pages.words is not None:
-            self._tell(pages.words)
+            self.tell(pages.words)
 
     @on(TaskPanel.SheetsAsked)
     def ask_for_asked_sheets(self, message: TaskPanel.SheetsAsked) -> None:
@@ -641,7 +649,7 @@ class OpenDesk(TaskScreen):
                 takes="files",
                 several=True,
                 start=self.folder,
-                read_folder=partial(_list_backups, self._read_folder),
+                read_folder=partial(list_backups, read_folder=self._read_folder),
                 describe=describe_backup_files,
             ),
             partial(self._add_sheets, signing_key=signing_key),
@@ -689,7 +697,7 @@ class OpenDesk(TaskScreen):
             return
         issue = choose_version(self._state("restore", RestoreTaskState), snapshot, message.index)
         if issue is not None:
-            self._tell(issue.message)
+            self.tell(issue.message)
         self.show_backup()
 
     # Runs
@@ -709,12 +717,7 @@ class OpenDesk(TaskScreen):
         task = next((task for task in OPEN_TASKS if task == self._asked_run), self.tab)
         self.tab = task
         self.show_backup()
-        if (panel := self._panel_in_front) is not None:
-            panel.go_on_after(ending, act)
-
-
-def _list_backups(read_folder: Callable[[Path], FolderListing], folder: Path) -> FolderListing:
-    return mark_backup_files(read_folder(folder))
+        self._panel_in_front.go_on_after(ending, act)
 
 
 def _list_pages(

@@ -39,6 +39,8 @@ class TerminalSession:
 
     process: subprocess.Popen[bytes]
     master: int
+    # The folder of the test. The app makes files in it that say how far it is.
+    directory: Path
     output: bytearray = field(default_factory=bytearray)
     closing: threading.Event = field(default_factory=threading.Event)
 
@@ -94,7 +96,7 @@ def terminal_session(
         preexec_fn=take_terminal,
     )
     os.close(slave)
-    session = TerminalSession(process, master)
+    session = TerminalSession(process, master, directory)
     try:
         yield session
     finally:
@@ -122,7 +124,8 @@ def end_session(session: TerminalSession, ending: str) -> None:
     elif ending == "SIGHUP-twice":
         # The shell and the terminal can both report that the window closed.
         session.process.send_signal(signal.SIGHUP)
-        threading.Event().wait(0.2)
+        # Two at once would arrive as one, so the second waits until the first was heard.
+        wait_until((session.directory / "ending").exists)
         session.process.send_signal(signal.SIGHUP)
     else:
         session.process.send_signal(getattr(signal, ending))

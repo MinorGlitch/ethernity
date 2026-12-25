@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from ethernity.tasks.models import TaskExecutionResult
+from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import open_snapshot
-from tests.support.desk_replace import FOLDER, open_replace, refused_at_the_end
+from tests.support.desk_open import HeldChecks, open_snapshot
+from tests.support.desk_replace import (
+    FOLDER,
+    open_replace,
+    refused_at_the_end,
+    saved_at_once,
+)
 
 
 @on_the_desk
@@ -44,6 +53,41 @@ async def test_a_folder_that_exists_is_never_used_and_another_name_is(tmp_path: 
     assert len(list((tmp_path / "second set").iterdir())) == 3
 
 
+@pytest.mark.parametrize("size", [(116, 34), (120, 36)])
+@pytest.mark.parametrize(
+    ("closed", "reason"),
+    [(False, "it won't be replaced"), (True, "this folder can't be made here")],
+    ids=["exists", "closed"],
+)
+@on_the_desk
+async def test_why_a_folder_is_refused_is_told_whole_beside_changed_options(
+    tmp_path: Path, size: tuple[int, int], closed: bool, reason: str
+) -> None:
+    if closed:
+        tmp_path.chmod(0o500)
+    else:
+        (tmp_path / FOLDER).mkdir()
+    try:
+        async with open_replace(tmp_path, size=size) as desk:
+            await desk.press("down", "down", "down", "right")
+            await desk.wait_to_see("own sheets")
+            await desk.options()
+            # One key changes both numbers for the sheets of the signing key.
+            await desk.press("down", "down", "right", "escape")
+            await desk.back()
+            await desk.wait_to_see(FOLDER, reason, "Change folder  w")
+            # They are counted again once the folder is fine.
+            tmp_path.chmod(0o700)
+            await desk.press("w")
+            await desk.wait_to_see("Save the new sheets as")
+            await desk.press("ctrl+u")
+            await desk.type("other")
+            await desk.press("enter")
+            await desk.wait_to_see("other/", "new folder here", "2 options changed")
+    finally:
+        tmp_path.chmod(0o700)
+
+
 @on_the_desk
 async def test_a_folder_that_came_meanwhile_is_seen_when_the_button_is_pressed(
     tmp_path: Path,
@@ -70,6 +114,44 @@ async def test_a_number_that_was_changed_just_before_is_in_the_last_look(tmp_pat
         await desk.press("down")
         await desk.desk.press_at_once("right", "r")
         await desk.wait_to_see("Create 4 new sheets?", "enter go")
+
+
+@on_the_desk
+async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Path) -> None:
+    look, made = HeldChecks(), []
+
+    def run(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
+        made.append(state.paper_size)
+        return saved_at_once(state)
+
+    async with open_replace(tmp_path, check_folder=look, run=run) as desk:
+        try:
+            await desk.wait_to_see("Review pages  r")
+            await desk.nothing_at_work()
+            await desk.click("Recovery sheets")
+            await desk.wait_to_see("s paper size")
+            look.hold()
+            await desk.press("r")
+            await look.begin()
+            await desk.press("s")
+            await desk.desk.until(lambda: desk.state.paper_size == "LETTER", "the other paper")
+        finally:
+            look.end.set()
+        # The r still counts, for the paper that was chosen after it.
+        await desk.wait_to_see("Create 3 new sheets?", "enter go")
+        await desk.press("enter")
+        await desk.wait_to_see("Your new sheets are ready")
+        assert made == ["LETTER"]
+
+
+@on_the_desk
+async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) -> None:
+    look = HeldChecks()
+    async with open_replace(tmp_path, check_folder=look) as desk:
+        await desk.wait_to_see("Review pages  r")
+        await desk.nothing_at_work()
+        await desk.look_behind_the_help(look)
+        await desk.wait_to_see("Create 3 new sheets?", "enter go")
 
 
 @on_the_desk

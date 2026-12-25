@@ -123,6 +123,19 @@ def test_enter_on_a_folder_opens_the_picker_and_its_answer_is_stored(tmp_path: P
     with_options(tmp_path, check)
 
 
+def test_two_quick_enters_open_one_picker(tmp_path: Path) -> None:
+    async def check(opened: OpenDialog, task: SomeTask) -> None:
+        await opened.press("down")
+        await opened.desk.press_at_once("enter", "enter")
+        await opened.wait_to_light("home")
+        await opened.press("escape")
+        await opened.wait_until_gone("Type a path")
+        assert opened.sees("More options")
+        assert opened.answers == []
+
+    with_options(tmp_path, check)
+
+
 def test_escape_in_the_picker_leaves_the_choice_as_it_was(tmp_path: Path) -> None:
     async def check(opened: OpenDialog, task: SomeTask) -> None:
         task.folder = tmp_path / "home"

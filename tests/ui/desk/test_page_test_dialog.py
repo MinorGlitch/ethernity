@@ -13,6 +13,7 @@ from ethernity.core.execution_control import cancellation_point
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.page_test import PageTest
 from ethernity.tasks.recovery_check import GeneratedRecoveryCheckRequest
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_check import BACKUP, SAVED, SHEET, closed, open_check, scan_of
 from tests.support.desk_dialogs import some_records
@@ -70,7 +71,7 @@ async def test_one_page_test_runs_at_a_time_and_can_be_stopped(
     def held(scan: Path, _request: GeneratedRecoveryCheckRequest) -> PageTest:
         tested.append(scan.name)
         started.set()
-        go_on.wait(10)
+        wait_for_the_test(go_on, "the test of the page")
         cancellation_point()
         raise AssertionError("The test went on")
 

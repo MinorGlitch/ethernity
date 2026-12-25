@@ -16,6 +16,7 @@ from ethernity.tasks.add_files import (
 )
 from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_add import (
     FOLDER,
     AddDesk,
@@ -120,7 +121,7 @@ async def test_the_run_waits_for_the_pages(tmp_path: Path) -> None:
     end = Event()
 
     def wait(*asked) -> UpdateCount:
-        end.wait(10)
+        wait_for_the_test(end, "the count")
         return quick_count(*asked)
 
     try:
@@ -401,3 +402,13 @@ async def test_a_locked_backup_asks_for_the_key_first(tmp_path: Path) -> None:
     async with open_add(files_to_add(tmp_path), locked_snapshot()) as desk:
         await desk.wait_to_see("Unlock")
         assert not desk.sees("Review pages  r")
+
+
+@on_the_desk
+async def test_two_changed_options_are_counted_in_the_bar(tmp_path: Path) -> None:
+    async with open_add(tmp_path) as desk:
+        await desk.wait_to_see("Choose files  r")
+        await desk.options()
+        await desk.press("down", "down", "down", "right", "down", "left", "escape")
+        await desk.back()
+        await desk.wait_to_see("2 options changed")

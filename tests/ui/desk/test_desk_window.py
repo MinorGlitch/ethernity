@@ -14,7 +14,7 @@ from textual.widgets import Input, Static
 from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.dialogs import DeskDialog, DeskScreen, TooSmall
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from tests.support.desk import Desk, desk, open_desk
+from tests.support.desk import Desk, desk, open_desk, wait_for_the_test
 
 pytestmark = pytest.mark.portability
 
@@ -59,7 +59,7 @@ class ClosesItself(Dialog):
 
     @work(thread=True, description="a job that closes its dialog")
     def job(self) -> None:
-        self.job_may_end.wait(10)
+        wait_for_the_test(self.job_may_end, "the job of the dialog")
         self.app.call_from_thread(self.dismiss, "done")
 
 

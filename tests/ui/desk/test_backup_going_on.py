@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 
 import pytest
 
+from ethernity.tasks.backup import BackupTaskState
+from ethernity.tasks.models import TaskIssue
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_backup import HeldCount, HeldFolderCheck, on_the_desk, open_backup
 from tests.support.desk_dialogs import some_records
 
@@ -165,6 +171,18 @@ async def test_a_changed_option_is_named_beside_the_button_with_its_whole_value(
         await backup.wait_to_see("QR code", f": {backup.state.qr_chunk_size} bytes")
 
 
+@on_the_desk
+async def test_two_changed_options_are_counted_beside_the_button(tmp_path: Path) -> None:
+    records = some_records(tmp_path)
+    async with open_backup(records, keep_paths_from=records) as backup:
+        await backup.wait_to_see("Keep paths from: ")
+        await backup.press("m")
+        await backup.wait_to_see("More options", "QR code density")
+        await backup.press("down", "left", "escape")
+        await backup.wait_until_gone("More options")
+        await backup.wait_to_see("2 options changed")
+
+
 @pytest.mark.parametrize("size", [(116, 34), (120, 36), (160, 45)])
 @on_the_desk
 async def test_a_long_option_leaves_room_for_the_save_folder_and_the_button(
@@ -226,6 +244,67 @@ async def test_escape_goes_home_and_keeps_what_was_entered(tmp_path: Path) -> No
         await backup.press("escape")
         assert await backup.answer() is None
         assert backup.marked == {"notes.txt"}
+
+
+@contextmanager
+def held_marks() -> Iterator[tuple[Event, Event]]:
+    """Hold each mark while it is stored, as a slow drive does, until the second event is set.
+
+    The first event says that one is being stored.
+    """
+    storing, go_on = Event(), Event()
+    store = BackupTaskState.mark
+
+    def slow(state: BackupTaskState, path: Path) -> TaskIssue | None:
+        storing.set()
+        wait_for_the_test(go_on, "the mark")
+        return store(state, path)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(BackupTaskState, "mark", slow)
+        try:
+            yield storing, go_on
+        finally:
+            go_on.set()
+
+
+@on_the_desk
+async def test_escape_waits_for_a_mark_that_is_still_being_stored(tmp_path: Path) -> None:
+    async with open_backup(some_records(tmp_path)) as backup:
+        await backup.light("notes.txt")
+        with held_marks() as (storing, go_on):
+            await backup.press("space")
+            await backup.desk.until(storing.is_set, "the mark to be stored")
+            await backup.press("escape")
+            await backup.desk.settle()
+            go_on.set()
+            assert await backup.answer() is None
+        assert backup.marked == {"notes.txt"}
+
+
+@on_the_desk
+async def test_escape_in_the_same_instant_as_a_mark_keeps_it(tmp_path: Path) -> None:
+    async with open_backup(some_records(tmp_path)) as backup:
+        await backup.light("notes.txt")
+        await backup.desk.press_at_once("space", "escape")
+        assert await backup.answer() is None
+        assert backup.marked == {"notes.txt"}
+
+
+@on_the_desk
+async def test_quitting_asks_about_a_mark_that_is_still_being_stored(tmp_path: Path) -> None:
+    async with open_backup(some_records(tmp_path)) as backup:
+        await backup.light("notes.txt")
+        with held_marks() as (storing, go_on):
+            await backup.press("space")
+            await backup.desk.until(storing.is_set, "the mark to be stored")
+            await backup.press("ctrl+q")
+            await backup.wait_to_see("Quit and lose this?", "Just now", "a change of the files")
+            await backup.press("enter")
+            await backup.wait_until_gone("Quit and lose this?")
+            go_on.set()
+            await backup.desk.until(lambda: backup.marked == {"notes.txt"}, "the mark")
+        assert not backup.desk.closed
 
 
 @on_the_desk

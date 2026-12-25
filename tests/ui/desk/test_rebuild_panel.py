@@ -11,9 +11,9 @@ import pytest
 from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.rebuild import DOES_NOT_FIT, RebuildCount
-from tests.support.desk import PATIENCE
+from tests.support.desk import PATIENCE, wait_for_the_test
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import HOLD, locked_snapshot, open_snapshot, sheet
+from tests.support.desk_open import locked_snapshot, open_snapshot, sheet
 from tests.support.desk_rebuild import BARE, WITH_SHEETS, open_rebuild, quick_count
 
 FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
@@ -178,7 +178,7 @@ async def test_the_user_need_not_wait_for_the_count(tmp_path: Path) -> None:
     end = Event()
 
     def wait(state, snapshot, contents) -> RebuildCount:
-        end.wait(HOLD)
+        wait_for_the_test(end, "the count")
         return quick_count(state, snapshot)
 
     try:
@@ -220,7 +220,9 @@ async def test_a_folder_that_can_not_be_used_is_told_and_another_one_can_be_chos
         await desk.say_newest()
         await desk.wait_to_see("Review pages  r")
         desk.state.output_dir = old
-        await desk.press("m", "escape")
+        await desk.press("m")
+        await desk.wait_to_see("More options", "esc close")
+        await desk.press("escape")
         await desk.back()
         await desk.wait_to_see("Can't save here", "Change folder")
         await desk.click("Change folder")
@@ -269,7 +271,7 @@ async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Pat
     end = Event()
 
     def read(_run) -> None:
-        end.wait(HOLD)
+        wait_for_the_test(end, "the reading")
 
     try:
         async with open_rebuild(tmp_path, read_contents=read) as desk:
@@ -301,7 +303,7 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
         if folder != records or not turned_bad.is_set():
             return None
         begun.set()
-        end.wait(HOLD)
+        wait_for_the_test(end, "the look at the folder")
         return closed
 
     source = BackupSource("folder", (records / "backup-8d44f129",))
@@ -334,7 +336,7 @@ async def test_a_look_that_ends_behind_a_dialog_opens_when_that_is_closed(tmp_pa
     end = Event()
 
     def read(_run) -> None:
-        end.wait(HOLD)
+        wait_for_the_test(end, "the reading")
 
     try:
         async with open_rebuild(tmp_path, read_contents=read) as desk:
@@ -420,3 +422,21 @@ async def test_a_file_that_holds_no_signatures_is_refused(tmp_path: Path) -> Non
         source = desk.host.opened_backup.source
         assert source is not None
         assert source.signature_text is None and source.signature_codes is None
+
+
+@on_the_desk
+async def test_two_changed_options_are_counted_in_the_bar(tmp_path: Path) -> None:
+    (tmp_path / "signatures.txt").write_text("=== AUTH FRAME ===\n", encoding="utf-8")
+    async with open_rebuild(tmp_path, WITH_SHEETS) as desk:
+        await desk.say_newest()
+        await desk.wait_to_see("Review pages  r")
+        await desk.press("m")
+        await desk.wait_to_see("More options", "Signatures from")
+        await desk.press("enter")
+        await desk.wait_to_see("Read the signatures from", "signatures.txt")
+        await desk.wait_to_light("signatures.txt")
+        await desk.press("enter")
+        await desk.wait_to_see("More options", "signatures.txt")
+        await desk.press("down", "left", "escape")
+        await desk.back()
+        await desk.wait_to_see("2 options changed")
