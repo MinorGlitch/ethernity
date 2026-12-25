@@ -252,8 +252,24 @@ def test_code_in_a_slot_that_is_not_shown_is_refused(tmp_path):
     hidden = {"key": "code", "kind": "image", "box": [15, 20, 40, 40], "qr_slot": 0}
     hidden["visible"] = "shard_index"
 
-    with pytest.raises(ValueError, match="the document has 3 QR codes and its pages show 2"):
+    refusal = "the document has 3 QR codes and its pages show 2: code 1 is on no page"
+    with pytest.raises(ValueError, match=refusal):
         planned(tmp_path, hidden, body(grid()), codes=3)
+
+
+def test_code_that_is_shown_in_the_place_of_another_is_refused(tmp_path):
+    """Two of two codes are on the page, and one of the document is on none."""
+    hidden = {"key": "code", "kind": "image", "box": [15, 20, 40, 40], "qr_slot": 0}
+    hidden["visible"] = "shard_index"
+    second = {"key": "second", "kind": "image", "box": [15, 70, 40, 40], "qr_slot": 1}
+    again = second | {"key": "again", "box": [15, 120, 40, 40]}
+
+    refusal = (
+        "design 'external', document 'main', paper A4 .*: the document has 2 QR codes and "
+        "its pages show 2: code 1 is on no page, code 2 is there 2 times"
+    )
+    with pytest.raises(ValueError, match=refusal):
+        planned(tmp_path, hidden, second, again, codes=2)
 
 
 def test_stack_with_a_grid_and_children_is_refused_when_the_design_loads(tmp_path):

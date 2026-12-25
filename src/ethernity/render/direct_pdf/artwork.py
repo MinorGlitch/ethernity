@@ -863,7 +863,8 @@ class Artwork:
         if placed.item is None:
             raise ValueError("QR image must declare a slot")
         square = _code_square(placed.rect)
-        return components.ImageBox(placed.key, placed.item.image).plan(self.surface, square)
+        image = components.ImageBox(placed.key, placed.item.image, placed.item.payload_index)
+        return image.plan(self.surface, square)
 
     def _plan_line(self, placed: _PlacedElement) -> PaintPlan:
         return self._line_plan(placed.key, placed.element, self.scale, PdfRect(0, 0, 0, 0))

@@ -349,12 +349,16 @@ class Line:
 
 @dataclass(frozen=True)
 class ImageBoxPlan:
-    """Measured plan for an image box."""
+    """Measured plan for an image box.
+
+    ``code`` is which QR code of its document the image is, counted from zero.
+    """
 
     component_id: str
     rect: PdfRect
     image: bytes
     layout: BoxPlacement
+    code: int | None = None
 
     def paint(self, surface: PdfSurface) -> None:
         """Paint the planned image."""
@@ -368,6 +372,7 @@ class ImageBox:
 
     component_id: str
     image: bytes
+    code: int | None = None
 
     def __post_init__(self) -> None:
         _validate_component_id(self.component_id)
@@ -388,6 +393,7 @@ class ImageBox:
                 component_type="image",
                 rect=rect,
             ),
+            code=self.code,
         )
 
 

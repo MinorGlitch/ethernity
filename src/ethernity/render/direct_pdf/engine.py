@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from itertools import combinations
 
@@ -112,11 +113,20 @@ def _require_every_code(pages: Sequence[Sequence[PaintPlan]], given: int, where:
     """Refuse pages that do not show each QR code of the document once.
 
     A design can leave a code without a place, with a slot that is not shown or a sheet
-    without one. The document would say that it holds a code that no page has.
+    without one, and it can give one code two places. The document would say that it holds
+    a code that no page has.
     """
-    shown = sum(isinstance(plan, ImageBoxPlan) for page in pages for plan in page)
-    if shown != given:
-        raise ValueError(f"{where}: the document has {given} QR codes and its pages show {shown}")
+    codes = (plan.code for page in pages for plan in page if isinstance(plan, ImageBoxPlan))
+    shown = Counter(code for code in codes if code is not None)
+    absent = [f"code {code + 1} is on no page" for code in range(given) if code not in shown]
+    twice = [
+        f"code {code + 1} is there {count} times" for code, count in shown.items() if count > 1
+    ]
+    if absent or twice:
+        raise ValueError(
+            f"{where}: the document has {given} QR codes and its pages show "
+            f"{shown.total()}: {', '.join(absent[:1] + twice[:1])}"
+        )
 
 
 def _validate_inputs(kind: str, inputs: RenderInputs) -> None:
