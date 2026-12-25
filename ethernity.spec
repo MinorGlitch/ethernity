@@ -16,6 +16,8 @@ hiddenimports = (
     + collect_submodules("textual.widgets")
     + collect_submodules("rich._unicode_data")
     + collect_submodules("zxingcpp")
+    # PyCryptodome imports each curve by name when a key first needs it.
+    + collect_submodules("Crypto.PublicKey")
 )
 datas = collect_data_files("ethernity") + copy_metadata("ethernity-backup")
 if sys.platform in {"darwin", "win32"}:
