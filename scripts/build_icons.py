@@ -5,36 +5,16 @@ Run with: uv run python scripts/build_icons.py
 
 from __future__ import annotations
 
-import heapq
-import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw
+
+from ethernity.app.desk.logo import LOGO_CELLS, Cell, cells_of, logo_moment
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ROOT / "images"
 ICONS = ROOT / "src/ethernity/resources/icons"
 
-# The same drawing as the Home screen logo in src/ethernity/app/desk/pictures.py.
-LOGO = """\
-.......#####..................##..##......
-.....##########..........###..##..##......
-...##############......#####..##..##......
-..################....#######.............
-.######......######..######...###.##..##..
-.#####........#####.######....###.##..##..
-#####...........##.######.........##..##..
-#####.............#####...................
-####.............#####.............###.###
-####............######.#...........###.###
-#####..........######.###..........###.###
-#####.........######.#####......##........
-.#####.......######..######.....##..##....
-..################....############..##....
-...##############......#########..........
-....###########..........#######.##.......
-......######................####..#.......
-"""
 # The logo blurs below 48 pixels, so smaller icons use this simpler loop.
 SMALL_LOGO = """\
 ..###....##...
@@ -44,7 +24,8 @@ SMALL_LOGO = """\
 ##....###...##
 .##.##..##.#..
 ..###....##...
-"""
+""".splitlines()
+SMALL_CELLS = cells_of(SMALL_LOGO)
 
 DARK_PAGE = {"start": "#8FA8FF", "end": "#BDA2FF", "deep": "#3F50C8", "light": "#F6F3EC"}
 LIGHT_PAGE = {"start": "#4A62E8", "end": "#8B5BE8", "deep": "#2330A0", "light": "#C9D2FF"}
@@ -58,7 +39,6 @@ APP_RADIUS = 208
 APP_CELL = 20
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
-SWELL_LENGTH = 21
 README_FRAMES = 36
 README_FRAME_MS = 50
 README_GRID = (54, 23)
@@ -71,19 +51,7 @@ TRAY_SIZE = 88
 TRAY_CELL = 2
 TRAY_ORIGIN = (5, 27)
 
-Cell = tuple[int, int]
 Cells = dict[Cell, str]
-SIDES = ((1, 0), (-1, 0), (0, 1), (0, -1))
-AROUND = tuple((x, y) for x in (-1, 0, 1) for y in (-1, 0, 1) if x or y)
-
-
-def cells_of(drawing: str) -> set[Cell]:
-    return {
-        (x, y)
-        for y, row in enumerate(drawing.splitlines())
-        for x, dot in enumerate(row)
-        if dot == "#"
-    }
 
 
 def mix(start: str, end: str, amount: float) -> str:
@@ -95,145 +63,21 @@ def rgba(color: str) -> tuple[int, ...]:
     return (*bytes.fromhex(color[1:]), 255)
 
 
-def spread(cells: set[Cell], start: Cell, distance: float) -> dict[Cell, float]:
-    """Measure how far along the strand each connected cell is from the start."""
-    distances = {start: distance}
-    queue = [(distance, start)]
-    while queue:
-        travelled, (x, y) = heapq.heappop(queue)
-        if travelled > distances[x, y]:
-            continue
-        for dx, dy in AROUND:
-            cell = (x + dx, y + dy)
-            corner = dx and dy and (x + dx, y) not in cells and (x, y + dy) not in cells
-            if cell not in cells or corner:
-                continue
-            reached = travelled + (1.41 if dx and dy else 1)
-            if reached < distances.get(cell, math.inf):
-                distances[cell] = reached
-                heapq.heappush(queue, (reached, cell))
-    return distances
-
-
-def strand_distances(cells: set[Cell]) -> dict[Cell, float]:
-    """Follow the loop from its left end, continuing where it ducks under the crossing."""
-    over = spread(cells, (0, 8), 0)
-    under_start = min(
-        (cell for cell in cells - set(over) if 22 <= cell[0] <= 25), key=lambda cell: cell[::-1]
-    )
-    raw = over | spread(cells - set(over), under_start, over[17, 6] + 7)
-
-    smoothed = {}
-    for x, y in raw:
-        nearby = [
-            raw[x + dx, y + dy]
-            for dx in range(-3, 4)
-            for dy in range(-3, 4)
-            if dx * dx + dy * dy < 11
-            and (x + dx, y + dy) in raw
-            and abs(raw[x + dx, y + dy] - raw[x, y]) < 6
-        ]
-        smoothed[x, y] = sum(nearby) / len(nearby)
-    return smoothed
-
-
-def rim_distances(strand: dict[Cell, float]) -> dict[Cell, float]:
-    """Find the empty cells a swell can grow into, leaving the gaps at the crossing open."""
-    rim = {}
-    for x in range(-1, 32):
-        for y in range(-1, 18):
-            if (x, y) in LOGO_CELLS:
-                continue
-            touching = [strand[x + dx, y + dy] for dx, dy in SIDES if (x + dx, y + dy) in strand]
-            nearby = [
-                strand[x + dx, y + dy]
-                for dx in range(-2, 3)
-                for dy in range(-2, 3)
-                if (x + dx, y + dy) in strand
-            ]
-            if touching and max(nearby) - min(nearby) < 9:
-                rim[x, y] = sum(touching) / len(touching)
-    return rim
-
-
-def loose_squares(cells: set[Cell]) -> list[set[Cell]]:
-    remaining = set(cells)
-    squares = []
-    while remaining:
-        stack = [remaining.pop()]
-        square = set(stack)
-        while stack:
-            x, y = stack.pop()
-            touching = {(x + dx, y + dy) for dx, dy in SIDES} & remaining
-            remaining -= touching
-            square |= touching
-            stack.extend(touching)
-        squares.append(square)
-    return sorted(squares, key=min)
-
-
-LOGO_CELLS = cells_of(LOGO)
-SMALL_CELLS = cells_of(SMALL_LOGO)
-STRAND = strand_distances(LOGO_CELLS)
-RIM = rim_distances(STRAND)
-LOOSE = loose_squares(LOGO_CELLS - set(STRAND))
-
-
 def page_color(x: int, palette: dict[str, str]) -> str:
     return mix(palette["start"], palette["end"], min(41, max(0, x)) / 41)
 
 
-def swell_color(x: int, swell: float, palette: dict[str, str] | None) -> str:
+def tone_color(x: int, tone: int, palette: dict[str, str] | None) -> str:
     """Pick one of three flat tones. Without a palette, use the app icon's cream tones."""
-    tone = 0 if swell < 0.22 else 1 if swell < 0.84 else 2
     if palette is None:
         return CREAM_TONES[tone]
     color = page_color(x, palette)
     return (mix(color, palette["deep"], 0.32), color, mix(color, palette["light"], 0.5))[tone]
 
 
-def moving_square(
-    square: set[Cell], progress: float, palette: dict[str, str] | None
-) -> dict[Cell, str]:
-    """Move a square from the open end to its place (0 to 1), then away while shrinking (to 2)."""
-    left, top = min(x for x, _ in square), min(y for _, y in square)
-    width = max(x for x, _ in square) - left + 1
-    height = max(y for _, y in square) - top + 1
-    middle = sum(y for _, y in square) / len(square)
-
-    if progress < 1:
-        start_x, start_y = (23, 3) if middle < 8 else (25, 13)
-        x, y = start_x + (left - start_x) * progress, start_y + (top - start_y) * progress
-        scale = 1.0
-    else:
-        away = progress - 1
-        x, y = left + 10 * away, top + (middle - 8) * 0.45 * away
-        scale = 1 - away * away
-    if scale < 0.08:
-        return {}
-
-    swell = 1 if progress < 0.35 else 0.5
-    return {
-        (round(x) + dx, round(y) + dy): swell_color(round(x) + dx, swell, palette)
-        for dx in range(max(1, math.ceil(width * scale - 0.2)))
-        for dy in range(max(1, math.ceil(height * scale - 0.2)))
-    }
-
-
 def animation_frame(phase: float, palette: dict[str, str] | None) -> Cells:
-    """Draw one moment of the repeating cycle, with phase running from 0 to 1."""
-    frame: Cells = {}
-    for index, square in enumerate(LOOSE):
-        progress = (phase + index * 0.618) % 1
-        frame |= moving_square(square, progress + 1, palette)
-        frame |= moving_square(square, progress, palette)
-
-    for cells, threshold in ((STRAND, -1), (RIM, 0.7)):
-        for (x, y), distance in cells.items():
-            swell = 0.5 + 0.5 * math.cos(2 * math.pi * (distance / SWELL_LENGTH - phase))
-            if swell > threshold:
-                frame[x, y] = swell_color(x, swell, palette)
-    return frame
+    """Colour one moment of the repeating cycle, with phase running from 0 to 1."""
+    return {(x, y): tone_color(x, tone, palette) for (x, y), tone in logo_moment(phase).items()}
 
 
 def tile(size: int, margin: int, radius: float) -> Image.Image:
