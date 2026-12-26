@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -74,11 +76,17 @@ def export(folder: Path, *frames: Frame) -> BackupSource:
 
 
 @pytest.fixture(scope="module")
-def updated(tmp_path_factory: pytest.TempPathFactory) -> Loaded:
-    """An original with two cumulative updates, opened with its passphrase."""
-
+def shared_updated(tmp_path_factory: pytest.TempPathFactory) -> Loaded:
     backup = small_backup(updates=2)
     return load(export(tmp_path_factory.mktemp("updated"), *backup.signed), PASSPHRASE)
+
+
+@pytest.fixture
+def updated(shared_updated: Loaded) -> Iterator[Loaded]:
+    """An original with two cumulative updates, opened with its passphrase."""
+
+    yield shared_updated
+    shared_updated.backup.forget_answer()
 
 
 @pytest.fixture(scope="module")
@@ -97,14 +105,20 @@ def scanned(tmp_path_factory: pytest.TempPathFactory) -> Loaded:
 
 
 @pytest.fixture(scope="module")
-def wrong_sheet(tmp_path_factory: pytest.TempPathFactory) -> Loaded:
-    """Scanned pages, opened with two sheets while one of another backup is loaded too."""
-
+def shared_wrong_sheet(tmp_path_factory: pytest.TempPathFactory) -> Loaded:
     folder = tmp_path_factory.mktemp("wrong-sheet")
     pages = write_scans(folder / "backup", will=small_backup().signed)
     right = codes(folder, *small_backup().sheets()[:2], name="right.txt")
     wrong = codes(folder, small_backup(seed=b"o" * 32).sheets()[0], name="wrong.txt")
     return load(BackupSource.from_paths([pages]), None, right, wrong)
+
+
+@pytest.fixture
+def wrong_sheet(shared_wrong_sheet: Loaded) -> Iterator[Loaded]:
+    """Scanned pages, opened with two sheets while one of another backup is loaded too."""
+
+    yield shared_wrong_sheet
+    shared_wrong_sheet.backup.forget_answer()
 
 
 def test_nothing_is_open_at_first() -> None:
@@ -461,7 +475,9 @@ def test_a_folder_that_is_gone_says_so(tmp_path: Path) -> None:
     assert problem.words == "This isn't there any more"
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="nothing is closed to the administrator")
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that can be closed"
+)
 @pytest.mark.parametrize("inside", [False, True], ids=["the folder", "a file in it"])
 def test_a_folder_that_may_not_be_read_says_so(tmp_path: Path, inside: bool) -> None:
     folder = tmp_path / "locked"
@@ -632,11 +648,10 @@ def test_only_the_fingerprint_of_the_newest_version_answers(updated: Loaded) -> 
     assert updated.backup.newest_matches(compare_fingerprint(newest, versions))
     assert updated.backup.newest_answer == "fingerprint"
     assert updated.backup.answer_words == "The fingerprint matches 02."
-    updated.backup.forget_answer()
 
 
 def opened_with(snapshot: OpenBackupSnapshot) -> OpenBackup:
-    """A backup that was read before, without the slow work of reading it."""
+    """A backup that was read before, without reading it again."""
 
     backup = OpenBackup()
     backup.load(BackupSource("files", (Path("page-1.pdf"),)))
@@ -872,7 +887,6 @@ def test_a_task_gets_the_answer_about_the_newest_version(updated: Loaded) -> Non
         False,
         versions[2].fingerprint,
     )
-    updated.backup.forget_answer()
 
 
 def test_new_sheets_for_a_single_document_need_no_answer(single: Loaded) -> None:

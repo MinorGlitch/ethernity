@@ -132,16 +132,15 @@ async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> No
         await desk.wait_to_see("3 PDFs, 3 pages", "Review pages  r")
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36)])
 @on_the_desk
-async def test_changed_options_are_counted_and_leave_room_for_the_folder(
-    tmp_path: Path, size: tuple[int, int]
-) -> None:
-    async with open_replace(tmp_path, size=size) as desk:
+async def test_changed_options_are_counted_and_leave_room_for_the_folder(tmp_path: Path) -> None:
+    async with open_replace(tmp_path, size=(116, 34)) as desk:
         await desk.press("down", "down", "down", "right")
         await desk.wait_to_see("own sheets", "6 PDFs, 6 pages")
         await desk.options()
         # One key changes both numbers for the sheets of the signing key.
         await desk.press("down", "down", "right", "escape")
         await desk.back()
-        await desk.wait_to_see("2 options changed", "new folder here", "Review pages  r")
+        for size in ((116, 34), (120, 36)):
+            await desk.desk.resize(*size)
+            await desk.wait_to_see("2 options changed", "new folder here", "Review pages  r")

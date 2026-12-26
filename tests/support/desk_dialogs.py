@@ -9,7 +9,7 @@ from typing import Any
 
 from textual import events
 from textual.message import Message
-from textual.widgets import Footer, Input
+from textual.widgets import Footer, Input, Label
 
 from ethernity.app.desk.app import DeskApp, TaskModels
 from ethernity.app.desk.controls import FileTree
@@ -76,6 +76,18 @@ class OpenDialog:
         await self.desk.until(lambda: bool(self.answers), "the answer of the dialog")
         (answer,) = self.answers
         return answer
+
+    @property
+    def title(self) -> str:
+        """What the dialog on top is called. The same words can be on screen behind it."""
+        labels = self.host.screen.query(Label)
+        return str(labels.first().visual) if labels else ""
+
+    async def wait_for_dialog(self, title: str) -> None:
+        """Wait until the dialog with this title is on top, with its keys."""
+        await self.desk.until(
+            lambda: self.title == title and self.sees(title, "esc close"), f"the dialog {title!r}"
+        )
 
     @property
     def lit(self) -> str | None:

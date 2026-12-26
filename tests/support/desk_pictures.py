@@ -17,8 +17,12 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
+from textual.color import Color
+from textual.containers import Container
+from textual.widget import Widget
 from textual.widgets import Input
 
+from ethernity.app.desk.pictures import PrintedPage
 from ethernity.app.desk.run_screen import RunJob, TaskStories
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_estimate import BackupEstimate
@@ -28,9 +32,10 @@ from ethernity.tasks.models import DocumentKind, TaskExecutionResult, TaskIssue
 from ethernity.tasks.page_plan import BackupCount, PagePlan, count_backup
 from ethernity.tasks.run_ending import RunFailure, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
-from tests.support.desk import Desk
+from tests.support.desk import Desk, Drawing, drawing
 from tests.support.desk_backup import HeldCount, OpenBackup, open_backup, quick_count
 from tests.support.desk_run import FINGERPRINT, OpenRun, backup_job, held_backup, open_run
+from tests.support.desk_sampler import stand
 from tests.visual.snapshot_support import assert_svg_snapshot
 
 Size = tuple[int, int]
@@ -323,23 +328,69 @@ def picture_faults(listed: Mapping[str, Sequence[Picture]], snapshots: Path) -> 
     return sorted([*empty, *double, *missing, *ownerless])
 
 
+# The drawings of papers, without the rest of the screen
+
+# How much of the ink of the page a code has: its light tile, its loose dots and its corners. On a
+# page with more than a few codes the dots are fainter.
+TILE, DOT, CALM_DOT, CORNER = 0.1, 0.36, 0.22, 0.62
+FEW_CODES = 4
+
+
+def mixed(paper: str, ink: str, part: float) -> str:
+    """The colour of the paper with this much of the ink."""
+    return Color.parse(paper).blend(Color.parse(ink), part).hex.lower()
+
+
+def shades(page: PrintedPage) -> tuple[str, str, str]:
+    """The colours of the tile, the loose dots and the corners of the codes on a page."""
+    paper, ink = page.paper, page.ink
+    assert paper is not None and ink is not None
+    of_dots = DOT if len(page.codes) <= FEW_CODES else CALM_DOT
+    return mixed(paper, ink, TILE), mixed(paper, ink, of_dots), mixed(paper, ink, CORNER)
+
+
+def draw_together(asked: Sequence[tuple[Widget, Size]], theme: str = "") -> list[Drawing]:
+    """Draw widgets in one app, each in a room of its own size. Starting an app takes longest."""
+
+    async def run() -> list[Drawing]:
+        for view, (width, height) in asked:
+            view.styles.width, view.styles.height = width, height
+            view.styles.max_height, view.styles.margin = height, 0
+            view.styles.position = "absolute"
+        async with stand(Container(*(view for view, _ in asked)), size=(120, 70)) as opened:
+            if theme:
+                opened.desk.app.theme = theme
+                await opened.pilot.pause()
+            assert [view.size for view, _ in asked] == [size for _, size in asked]
+            return [drawing(view) for view, _ in asked]
+
+    return asyncio.run(run())
+
+
 __all__ = [
     "ARCHIVE",
+    "CORNER",
+    "DOT",
     "DOUBLE",
+    "FEW_CODES",
     "FILES",
     "LARGE",
     "MANY_FILES",
     "SECRET",
     "SMALLEST",
     "SNAPSHOTS",
+    "TILE",
     "TOO_MUCH",
     "UNREADABLE",
     "USUAL",
     "Picture",
     "Size",
     "check_picture",
+    "draw_together",
+    "mixed",
     "photograph",
     "picture_faults",
     "pictured_backup",
     "pictured_run",
+    "shades",
 ]

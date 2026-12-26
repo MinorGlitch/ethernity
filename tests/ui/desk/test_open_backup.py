@@ -29,6 +29,12 @@ from tests.support.desk_open import (
 # Not on the disk: what is in it is made up.
 PAGES = BackupSource("folder", (Path("/visual-fixtures/backup-8d44f129"),))
 ASKS = "Did you ever print an update 03?"
+_EVERY_TASK: tuple[tuple[str, OpenTask], ...] = (
+    ("4", "rebuild"),
+    ("3", "replace_recovery_docs"),
+    ("2", "add_files"),
+    ("1", "restore"),
+)
 
 
 @on_the_desk
@@ -110,7 +116,7 @@ def _first(folder: Path) -> BackupSource:
 
 def _wait_for(read: MadeUp) -> None:
     """Wait in a thread until a reading has begun."""
-    if not read.begun.wait(10):
+    if not read.begun.wait(PATIENCE):
         raise TimeoutError("Nothing was read")
 
 
@@ -133,10 +139,15 @@ async def test_a_locked_backup_can_be_unlocked_from_every_task(
     tmp_path: Path, key: str, name: str
 ) -> None:
     async with open_backup(tmp_path, read=MadeUp(locked_snapshot()), source=PAGES) as opened:
-        await opened.go_to("4", "rebuild")
-        await opened.wait_to_see("Unlock it first", name)
-        await opened.press(key)
-        await opened.wait_to_see(name, "esc close")
+        await opened.wait_to_see("signed, locked")
+        for number, task in _EVERY_TASK:
+            await opened.go_to(number, task)
+            await opened.wait_to_see("Unlock it first", name)
+            await opened.press(key)
+            await opened.wait_for_dialog(name)
+            await opened.press("escape")
+            await opened.back()
+            assert opened.task == task
 
 
 @pytest.mark.parametrize(
@@ -156,7 +167,7 @@ async def test_a_dialog_that_was_closed_changes_nothing(
         await opened.wait_to_see("sheet 2 or 3")
         lit = opened.lit_words
         await opened.press(key)
-        await opened.wait_to_see(name, "esc close")
+        await opened.wait_for_dialog(name)
         await opened.press("escape")
         await opened.back()
         assert opened.lit_words == lit
@@ -179,8 +190,9 @@ async def test_the_button_does_what_helps_with_a_problem(tmp_path: Path) -> None
         await opened.wait_to_see("signed, locked", "esc close")
         await opened.press("escape")
         await opened.back()
+        await opened.wait_to_see("Change the passphrase  p")
         await opened.press("tab", "enter")
-        await opened.wait_to_see("esc close")
+        await opened.wait_for_dialog("Type the passphrase")
 
 
 # Versions
@@ -406,6 +418,8 @@ async def test_another_backup_can_be_opened_while_new_pages_are_looked_at(tmp_pa
         await opened.open("second")
         await opened.wait_to_see("second/", "signed, unlocked", ASKS)
         end.set()
+        # What was found is for the first backup, so nothing in view tells that it has come.
+        await opened.nothing_at_work()
         second = opened.host.opened_backup.source
         assert second is not None and [path.name for path in second.paths] == ["second"]
 

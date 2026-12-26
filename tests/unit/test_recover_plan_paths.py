@@ -51,7 +51,7 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
             notice_sink=mock.ANY,
         )
 
-    def test_frames_from_args_scan_filters_out_shard_documents(self) -> None:
+    def test_frames_from_args_scan_expands_user_paths(self) -> None:
         args = RecoveryRequest(scan_paths=["~/backup-dir"])
         with tempfile.TemporaryDirectory() as tmpdir:
             home = Path(tmpdir) / "home"

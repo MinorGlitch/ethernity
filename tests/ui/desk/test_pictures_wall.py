@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Iterable
 from dataclasses import replace
+from functools import cache
 from typing import get_args
 
 import pytest
-from textual.containers import VerticalScroll
+from textual.containers import Container, VerticalScroll
 
 from ethernity.app.desk.pictures import Document, PageWall, PaperState, Pile
 from ethernity.tasks.models import DocumentKind
@@ -66,8 +66,9 @@ def _piles(plan: PagePlan, *states: PaperState) -> tuple[Pile, ...]:
     return tuple(map(_pile, plan.documents, [*states, *rest]))
 
 
+@cache
 def _drawn(
-    piles: Iterable[Pile],
+    piles: tuple[Pile, ...],
     room: tuple[int, int] = USUAL,
     theme: str = "",
     *,
@@ -75,7 +76,7 @@ def _drawn(
 ) -> Drawing:
     async def run() -> Drawing:
         wall = PageWall()
-        wall.piles, wall.planned = tuple(piles), planned
+        wall.piles, wall.planned = piles, planned
         holder = VerticalScroll(wall)
         holder.styles.width, holder.styles.height = room
         size = (max(room[0], 116), max(room[1] + 1, 34))
@@ -143,8 +144,8 @@ def test_the_papers_have_the_proportions_of_the_real_ones(
     width_mm: float, height_mm: float
 ) -> None:
     page = replace(PAGE, width_mm=width_mm, height_mm=height_mm)
-    piles = [replace(p, document=replace(p.document, page=page)) for p in _piles(_plan())]
-    for width, height in _papers(_drawn(piles)):
+    piles = (replace(p, document=replace(p.document, page=page)) for p in _piles(_plan()))
+    for width, height in _papers(_drawn(tuple(piles))):
         assert abs(height - width * height_mm / width_mm) <= 1.01
 
 
@@ -158,7 +159,7 @@ def test_a_pile_with_more_pages_is_thicker() -> None:
 @pytest.mark.parametrize("state", ["empty", "preparing"])
 def test_a_thick_pile_that_waits_is_evenly_dark(state: PaperState) -> None:
     guide = _pile(DocumentPages(kind="guide", pages=54), state)
-    picture = _drawn([guide], LARGE)
+    picture = _drawn((guide,), LARGE)
     edge = [
         (upper, line)
         for upper, line in zip(picture.halves[::2], picture.letters, strict=True)
@@ -173,20 +174,36 @@ def test_a_thick_pile_that_waits_is_evenly_dark(state: PaperState) -> None:
 
 def test_a_pile_that_is_not_counted_has_no_number() -> None:
     counting = _pile(DocumentPages(kind="backup", pages=None))
-    assert _labels(_drawn([counting])) == ["Backup"]
+    assert _labels(_drawn((counting,))) == ["Backup"]
 
 
 def test_only_a_page_with_a_band_shows_one() -> None:
     pile = _piles(_plan())[0]
     page = replace(PAGE, band=Band(ORANGE))
     with_band = replace(pile, document=replace(pile.document, page=page))
-    assert ORANGE in _drawn([with_band]).colours()
-    assert ORANGE not in _drawn([pile]).colours()
+    assert ORANGE in _drawn((with_band,)).colours()
+    assert ORANGE not in _drawn((pile,)).colours()
 
 
-def _look(state: PaperState) -> tuple[str, str]:
+def _drawn_in_each_state() -> dict[PaperState, Drawing]:
+    """The pile of the backup in all of its states, drawn in one app."""
+
+    async def run() -> dict[PaperState, Drawing]:
+        walls: dict[PaperState, PageWall] = {state: PageWall() for state in get_args(PaperState)}
+        holders = []
+        for state, wall in walls.items():
+            wall.piles = _piles(_plan(sheets=0), state)[:1]
+            holders.append(holder := VerticalScroll(wall))
+            holder.styles.width, holder.styles.height = USUAL
+            holder.styles.position = "absolute"
+        async with stand(Container(*holders)):
+            return {state: drawing(wall) for state, wall in walls.items()}
+
+    return asyncio.run(run())
+
+
+def _look(picture: Drawing) -> tuple[str, str]:
     """What is on the paper, and the mark in front of its name."""
-    picture = _drawn(_piles(_plan(sheets=0), state)[:1])
     (label,) = [line for line in picture.letters if "Backup" in line]
     text = "".join(picture.letters)
     if "MAIN DOCUMENT" not in text:
@@ -197,7 +214,7 @@ def _look(state: PaperState) -> tuple[str, str]:
 
 
 def test_each_state_has_its_own_look() -> None:
-    assert {state: _look(state) for state in get_args(PaperState)} == {
+    assert {state: _look(picture) for state, picture in _drawn_in_each_state().items()} == {
         "empty": ("nothing", "■"),
         "preparing": ("nothing", "■"),
         "checking": ("the page", "■"),
@@ -214,7 +231,7 @@ def test_each_state_has_its_own_look() -> None:
 def test_the_paper_that_holds_the_passphrase_has_a_warning(state: PaperState) -> None:
     pile = _piles(_plan(), "inked", state)[1]
     pile = replace(pile, document=replace(pile.document, holds_passphrase=True))
-    assert any("! Recovery guide" in line for line in _drawn([pile]).letters)
+    assert any("! Recovery guide" in line for line in _drawn((pile,)).letters)
 
 
 def _bold_words(piles: tuple[Pile, ...]) -> str:

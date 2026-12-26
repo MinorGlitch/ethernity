@@ -46,7 +46,7 @@ from ethernity.tasks.run_ending import RunEnding, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.shared.events import emit_event
-from tests.support.desk import Desk, drawing, open_desk
+from tests.support.desk import PATIENCE, Desk, drawing, open_desk, wait_for_the_test
 from tests.support.desk_backup import quick_count
 from tests.support.desk_dialogs import OpenDialog
 
@@ -148,7 +148,7 @@ class HeldRun:
         names = list(self._gates)
         for name in names[: names.index(point)]:
             self._gates[name].set()
-        if not self._reached[point].wait(10):
+        if not self._reached[point].wait(PATIENCE):
             raise TimeoutError(f"The run never came to {point!r}")
 
     def release(self) -> None:
@@ -164,8 +164,7 @@ class HeldRun:
         try:
             for point, events in self._script.items():
                 self._reached[point].set()
-                if not self._gates[point].wait(10):
-                    raise TimeoutError(f"The test never went on to {point!r}")
+                wait_for_the_test(self._gates[point], f"the run to {point!r}")
                 if self.error is not None:
                     raise self.error
                 cancellation_point()
@@ -211,8 +210,7 @@ class HeldBackup(BackupTaskState):
         return self._run
 
     def prepare_review(self) -> None:
-        if not self._run.look.wait(10):
-            raise TimeoutError("The test never let the last look end")
+        wait_for_the_test(self._run.look, "the last look")
 
     def execute(self) -> TaskExecutionResult:
         return self._run.play(self)
@@ -373,18 +371,19 @@ class OpenRun(OpenDialog):
     def says(self, *words: str) -> bool:
         """Whether the screen shows these words, also when the panel breaks them into lines."""
         text = self.desk.text
-        panel = " ".join(" ".join(self._panel_lines()).split())
+        panel = " ".join(" ".join(self._panel_lines(text)).split())
         return all(word in panel or word in text for word in words)
 
     def place_lines(self, start: str) -> list[str]:
         """The lines of the panel from the one that begins with ``start`` to the next empty one."""
-        lines = self._panel_lines()
+        lines = self._panel_lines(self.desk.text)
         first = next(at for at, line in enumerate(lines) if line.startswith(start))
         return [*takewhile(bool, lines[first:])]
 
-    def _panel_lines(self) -> list[str]:
+    def _panel_lines(self, text: str) -> list[str]:
+        """What the panel has of each line of the screen."""
         region = self.host.screen.query_one(StoryPanel).region
-        return [line[region.x + 1 : region.right].strip() for line in self.desk.text.splitlines()]
+        return [line[region.x + 1 : region.right].strip() for line in text.splitlines()]
 
     @property
     def footer(self) -> list[str]:

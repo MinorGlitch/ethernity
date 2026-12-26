@@ -27,9 +27,28 @@ from ethernity.workflows.backup.execution import _prepare_backup_document
 from ethernity.workflows.shared import issue_codes, standalone
 from ethernity.workflows.shared.input_scope import SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
+from tests.support.quick_age import encrypt_quickly
 
+SMALL_LIMIT = 10 * 1024
 SIGNING_SEED = b"s" * 32
 PASSPHRASE = "standalone-capacity-test-passphrase"
+
+
+@pytest.fixture
+def small_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a standalone backup hold 10 KiB, so that a few KiB are enough to go over it."""
+
+    monkeypatch.setattr(standalone, "MAX_CIPHERTEXT_BYTES", SMALL_LIMIT)
+
+
+@pytest.fixture
+def quick_encryption(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Measure with an encryption that makes the same length and takes no time."""
+
+    def encrypt(data: bytes, *, passphrase: str) -> tuple[bytes, str]:
+        return encrypt_quickly(data, passphrase), passphrase
+
+    monkeypatch.setattr(standalone, "encrypt_bytes_with_passphrase", encrypt)
 
 
 def _capacity(parts: tuple[BackupFile, ...]) -> int:
@@ -137,16 +156,17 @@ def test_capacity_reserves_timestamp_growth_at_the_manifest_limit(monkeypatch) -
         _capacity(parts)
 
 
+@pytest.mark.usefixtures("small_limit")
 def test_assessment_rejects_overgrown_merged_state_without_publishing(tmp_path: Path) -> None:
     entropy = random.Random(42)
     root_document, _payload = standalone.encode_standalone_backup(
-        [BackupFile(path="first.bin", data=entropy.randbytes(700 * 1024), mtime=1)],
+        [BackupFile(path="first.bin", data=entropy.randbytes(7 * 1024), mtime=1)],
         sealed=False,
         signing_seed=SIGNING_SEED,
         input_origin="file",
         input_roots=(),
     )
-    ciphertext, _passphrase = encrypt_bytes_with_passphrase(root_document, passphrase=PASSPHRASE)
+    ciphertext = encrypt_quickly(root_document, PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     auth = _auth(doc_hash)
     frames = (
@@ -161,7 +181,7 @@ def test_assessment_rejects_overgrown_merged_state_without_publishing(tmp_path: 
         ),
     )
     addition = tmp_path / "second.bin"
-    added_bytes = entropy.randbytes(700 * 1024)
+    added_bytes = entropy.randbytes(7 * 1024)
     addition.write_bytes(added_bytes)
     assessment = assess_add_files(
         AddFilesRequest(
@@ -212,10 +232,11 @@ def test_capacity_checks_decoded_payload_limit_before_encryption(monkeypatch) ->
         _capacity((BackupFile(path="data.txt", data=b"x" * 17, mtime=None),))
 
 
+@pytest.mark.usefixtures("small_limit", "quick_encryption")
 def test_merged_state_is_checked_and_existing_oversized_chains_can_shrink() -> None:
     entropy = random.Random(42)
-    first = entropy.randbytes(700 * 1024)
-    second = entropy.randbytes(700 * 1024)
+    first = entropy.randbytes(7 * 1024)
+    second = entropy.randbytes(7 * 1024)
     manifest, payload = document_codec.build_manifest_and_payload(
         [BackupFile(path="first.bin", data=first, mtime=1)],
         signing_seed=SIGNING_SEED,
@@ -235,8 +256,8 @@ def test_merged_state_is_checked_and_existing_oversized_chains_can_shrink() -> N
     prepared = SimpleNamespace(signing_seed=SIGNING_SEED, encryption_passphrase=PASSPHRASE)
 
     # Both individual documents fit; the resulting standalone state does not.
-    assert _capacity((BackupFile(path="first.bin", data=first, mtime=1),)) < MAX_CIPHERTEXT_BYTES
-    assert _capacity((BackupFile(path="second.bin", data=second, mtime=1),)) < MAX_CIPHERTEXT_BYTES
+    assert _capacity((BackupFile(path="first.bin", data=first, mtime=1),)) < SMALL_LIMIT
+    assert _capacity((BackupFile(path="second.bin", data=second, mtime=1),)) < SMALL_LIMIT
     with pytest.raises(AddFilesWorkflowError) as caught:
         require_rebuildable_result(prepared, oversized)
     assert caught.value.code == issue_codes.ADD_FILES_NOT_REBUILDABLE
@@ -260,9 +281,9 @@ def test_merged_state_is_checked_and_existing_oversized_chains_can_shrink() -> N
         ),
         root_chunking=DEFAULT_EXTENSION_CHUNKING_PROFILE,
     )
-    assert sum(item.size for item in chain.files) == 1400 * 1024
+    assert sum(item.size for item in chain.files) == 14 * 1024
     reduced = build_extension(chain, _scope("second.bin", b"small replacement"))
-    assert require_rebuildable_result(prepared, reduced) < MAX_CIPHERTEXT_BYTES
+    assert require_rebuildable_result(prepared, reduced) < SMALL_LIMIT
     assert next(item.data for item in reduced.resulting_state if item.path == "first.bin") == first
 
 
