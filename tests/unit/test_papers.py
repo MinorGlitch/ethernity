@@ -369,10 +369,10 @@ def test_photos_of_two_pages_are_not_counted_as_pages() -> None:
 def test_the_pages_of_a_backup_and_its_update_are_counted_together() -> None:
     update = [
         replace(
-            page_of_nine(number, total=20, signed=number == 3),
+            page_of_nine(number, total=24, signed=number == 3),
             file=Path(f"u-{number}.jpg"),
             documents=(
-                DocumentCodes(b"update", 20, frozenset(range(20)[9 * number - 9 : 9 * number])),
+                DocumentCodes(b"update", 24, frozenset(range(24)[9 * number - 9 : 9 * number])),
             ),
             signatures=frozenset({b"update"} if number == 3 else ()),
         )

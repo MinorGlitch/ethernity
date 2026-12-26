@@ -26,19 +26,35 @@ Seen = tuple[int, int]
 
 @dataclass(frozen=True, slots=True)
 class PageLayout:
-    """How many codes the first page of a backup has room for, and each page after it."""
+    """How many codes the first page of a backup has room for, and each page after it.
+
+    One that only an earlier version printed gets no page numbers. It is known so that its
+    pages are not given the numbers of another layout.
+    """
 
     first: int
     later: int
+    earlier: bool = False
 
     def pages(self, codes: int) -> Pages:
         starts = (0, *range(self.first, codes, self.later))
         return tuple(range(*ends) for ends in zip(starts, (*starts[1:], codes), strict=True))
 
 
+# What versions 1.0.1 to 1.2.0b1 printed and the designs of today do not.
+_EARLIER_LAYOUTS = (
+    PageLayout(9, 12, earlier=True),
+    PageLayout(7, 9, earlier=True),
+    PageLayout(6, 9, earlier=True),
+)
+
+
 @cache
 def printed_layouts() -> tuple[PageLayout, ...]:
-    """The layouts of all designs on all papers. It reads their files: call it from a worker."""
+    """The layouts of all designs on all papers, and those that only earlier versions printed.
+
+    It reads the files of the designs: call it from a worker.
+    """
 
     layouts = []
     for name, design in list_design_definitions().items():
@@ -46,7 +62,7 @@ def printed_layouts() -> tuple[PageLayout, ...]:
             if design.supports_page_size(DOC_TYPE_MAIN, paper):
                 pages = plan_qr_pages(name, paper, DOC_TYPE_MAIN)
                 layouts.append(PageLayout(pages.first.capacity, pages.later.capacity))
-    return tuple(dict.fromkeys(layouts))
+    return tuple(dict.fromkeys((*layouts, *_EARLIER_LAYOUTS)))
 
 
 def pages_shown(codes: int, photos: Sequence[Seen], layouts: Iterable[PageLayout]) -> Pages | None:
@@ -54,12 +70,14 @@ def pages_shown(codes: int, photos: Sequence[Seen], layouts: Iterable[PageLayout
 
     A photo can lack codes at the ends of its page, or show half of a page, or several pages
     laid beside each other. So one layout alone has to fit, no other may explain the photos
-    in such a way, and enough of the pages must have been read from end to end.
+    in such a way, and enough of the pages must have been read from end to end. The layout of
+    an earlier version can only speak against the pages of another.
     """
 
     printed = {layout.pages(codes) for layout in layouts}
+    numbered = {layout.pages(codes) for layout in layouts if not layout.earlier}
     fitting = [pages for pages in printed if _shows_a_page_each(photos, pages)]
-    if len(fitting) != 1:
+    if len(fitting) != 1 or fitting[0] not in numbered:
         return None
     (pages,) = fitting
     others = [other for other in printed if other != pages]

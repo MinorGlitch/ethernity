@@ -23,14 +23,41 @@ GROUPS = {"pairs": 2, "first, then pairs": 2, "threes": 3, "fours": 4}
 LOSSES = ("none", "some", "ends", "same end", "same start", "same end of full ones", "all but top")
 
 
-def test_the_layouts_are_those_that_the_designs_print() -> None:
-    assert {(layout.first, layout.later) for layout in printed_layouts()} == {
+TODAY = tuple(layout for layout in printed_layouts() if not layout.earlier)
+
+
+def test_the_layouts_are_those_that_the_designs_print_and_have_printed() -> None:
+    assert {(layout.first, layout.later) for layout in TODAY} == {
         (12, 12),
         (9, 9),
         (4, 9),
         (4, 4),
         (3, 4),
     }
+    # Versions 1.0.1 to 1.2.0b1 only.
+    assert {(it.first, it.later) for it in printed_layouts() if it.earlier} == {
+        (9, 12),
+        (7, 9),
+        (6, 9),
+    }
+
+
+@pytest.mark.parametrize("layout", [it for it in printed_layouts() if it.earlier], ids=str)
+@pytest.mark.parametrize("missing", [(), (1,), (3,), (6,)], ids=str)
+def test_the_pages_of_an_earlier_version_get_no_numbers(
+    layout: PageLayout, missing: tuple[int, ...]
+) -> None:
+    codes = range(layout.first + 5 * layout.later)
+
+    assert pages_shown(len(codes), seen(codes, *missing, layout=layout), printed_layouts()) is None
+
+
+def test_a_backup_of_an_earlier_version_is_not_given_the_pages_of_today() -> None:
+    # Two pages of 9 and 12 codes, as 1.0.1 printed them. The last 3 codes were not read.
+    photos = [(0, 8), (9, 17)]
+
+    assert pages_shown(21, photos, printed_layouts()) is None
+    assert pages_shown(21, photos, TODAY) == NINE.pages(21)
 
 
 def test_the_codes_are_shared_out_as_the_core_prints_them() -> None:
@@ -65,7 +92,7 @@ def seen(codes: Sequence[int], *missing: int, layout: PageLayout) -> list[Seen]:
 MISSING = [(), (1,), (3,), (6,)]
 
 
-@pytest.mark.parametrize("layout", [it for it in printed_layouts() if it != TWELVE], ids=str)
+@pytest.mark.parametrize("layout", [it for it in TODAY if it != TWELVE], ids=str)
 @pytest.mark.parametrize("missing", MISSING, ids=str)
 def test_the_pages_of_a_design_are_known_from_most_of_them(
     layout: PageLayout, missing: tuple[int, ...]
@@ -161,5 +188,6 @@ def test_no_wrong_page_is_ever_named(shape: str, loss: str) -> None:
             named += 1
             assert shown == pages, (layout, codes, photos)
     if shape == "one" and loss == "none":
-        # All but the pages of twelve codes, which three small pages in a photo also explain.
-        assert named > 1800
+        # Of the five layouts of today, all but that of twelve codes, which three small pages
+        # in a photo also explain. The three of earlier versions get no numbers.
+        assert named > 1000
