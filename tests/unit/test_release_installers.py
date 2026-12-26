@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from scripts import package_pyinstaller
-from tooling.release import installers, inventory, python_package
+from tooling.release import installers, inventory, python_package, winget
 
 
 def test_windows_archive_preserves_tiny_files_without_dangerous_expansion(tmp_path, monkeypatch):
@@ -47,7 +47,7 @@ def test_windows_archive_preserves_tiny_files_without_dangerous_expansion(tmp_pa
 
 @pytest.mark.parametrize("tag", ["v1.2.0", "v1.2.0rc1"])
 def test_installer_assets_are_bound_to_the_same_release(tmp_path, tag):
-    generated = {"install.sh", "install.ps1", "SHA256SUMS", "MinorGlitch.Ethernity.yaml"}
+    generated = {"install.sh", "install.ps1", "SHA256SUMS", *inventory.WINGET_MANIFESTS}
     for name in inventory.release_files(tag, signed=False):
         if name not in generated:
             (tmp_path / name).write_bytes(name.encode())
@@ -59,15 +59,37 @@ def test_installer_assets_are_bound_to_the_same_release(tmp_path, tag):
     version = tag.removeprefix("v")
     assert f"version='{version}'" in (tmp_path / "install.sh").read_text()
     assert f"[string]$Version = '{version}'" in (tmp_path / "install.ps1").read_text()
-    manifest = tmp_path / "MinorGlitch.Ethernity.yaml"
-    if tag == "v1.2.0":
-        text = manifest.read_text()
-        archive = tmp_path / "ethernity-v1.2.0-windows-x64.zip"
-        assert hashlib.sha256(archive.read_bytes()).hexdigest().upper() in text
-        assert f"RelativeFilePath: {archive.stem}/ethernity.exe" in text
-        assert f"releases/download/{tag}/{archive.name}" in text
-    else:
-        assert not manifest.exists()
+    written = {path.name for path in tmp_path.glob("*.yaml")}
+    assert written == (set(inventory.WINGET_MANIFESTS) if tag == "v1.2.0" else set())
+
+
+def test_winget_gets_a_set_of_three_manifests_for_the_published_archive(tmp_path):
+    archive = tmp_path / "ethernity-v1.2.0-windows-x64.zip"
+    archive.write_bytes(b"archive")
+    url = f"https://example.org/{archive.name}"
+    manifests = winget.manifests(archive, "v1.2.0", url)
+
+    kinds = {
+        "MinorGlitch.Ethernity.yaml": "version",
+        "MinorGlitch.Ethernity.installer.yaml": "installer",
+        "MinorGlitch.Ethernity.locale.en-US.yaml": "defaultLocale",
+    }
+    assert manifests.keys() == kinds.keys()
+    for name, kind in kinds.items():
+        lines = manifests[name].splitlines()
+        schema = f"https://aka.ms/winget-manifest.{kind}.{winget.SCHEMA}.schema.json"
+        assert lines[0] == f"# yaml-language-server: $schema={schema}"
+        assert lines[2:4] == ["PackageIdentifier: MinorGlitch.Ethernity", "PackageVersion: 1.2.0"]
+        assert lines[-2:] == [f"ManifestType: {kind}", f"ManifestVersion: {winget.SCHEMA}"]
+    installer = manifests["MinorGlitch.Ethernity.installer.yaml"]
+    assert f"RelativeFilePath: {archive.stem}/ethernity.exe\n" in installer
+    assert f"InstallerUrl: {url}\n" in installer
+    assert f"InstallerSha256: {hashlib.sha256(b'archive').hexdigest().upper()}\n" in installer
+
+
+def test_winget_takes_no_version_before_a_release(tmp_path):
+    with pytest.raises(ValueError, match="stable"):
+        winget.manifests(tmp_path / "archive.zip", "v1.2.0rc1", "https://example.org/archive.zip")
 
 
 def test_incomplete_release_cannot_generate_checksums(tmp_path):

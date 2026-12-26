@@ -26,7 +26,8 @@ use the [Python installation route](install.md#python-users), which is not teste
 in CI. Previously published release assets remain unchanged.
 
 Releases also include the verified Python wheel, version-bound `install.sh` and `install.ps1`,
-and `SHA256SUMS`. Stable three-part versions include `MinorGlitch.Ethernity.yaml` for WinGet.
+and `SHA256SUMS`. Stable three-part versions include three manifests for WinGet,
+`MinorGlitch.Ethernity*.yaml`.
 Each of these files has a Sigstore bundle. SHA256SUMS covers every unsigned payload except
 itself. Direct installers always check the archive checksum and can additionally require
 Sigstore verification. See [installation](install.md).
@@ -118,12 +119,28 @@ No PyPI API token is used. Missing publisher configuration fails the publication
 not be treated as a successful release to all channels. Homebrew dispatch and PyPI publication
 are independent, visible downstream jobs and can be retried after GitHub publication.
 
-The WinGet manifest refers to the existing Windows x64 ZIP and its SHA-256 checksum. CI tests
+The WinGet manifests refer to the existing Windows x64 ZIP and its SHA-256 checksum. CI tests
 installation, upgrade, command resolution, and removal on Windows using that same ZIP. It
 also checks upgrades from a small previous-version fixture so stale files cannot hide a bad
-replacement. Submit the manifest to `microsoft/winget-pkgs` after the corresponding stable
-archive is public. Community acceptance is a separate step; do not advertise the WinGet command
-before acceptance. No additional Windows executable build or signing certificate is required.
+replacement. No additional Windows executable build or signing certificate is required.
+
+After a stable release is public, submit its manifests to
+[winget-pkgs](https://github.com/microsoft/winget-pkgs):
+
+1. In a fork, download them into the folder for the version:
+
+   ```sh
+   gh release download vX.Y.Z --repo MinorGlitch/ethernity --pattern 'MinorGlitch.Ethernity*.yaml' \
+     --dir manifests/m/MinorGlitch/Ethernity/X.Y.Z
+   ```
+
+2. Open a pull request with only these three files. Its title is
+   `New package: MinorGlitch.Ethernity version X.Y.Z` the first time, and
+   `Update: MinorGlitch.Ethernity to X.Y.Z` after that.
+
+The repository takes no single-file manifests. Its pull request template names the schema version it
+wants; `SCHEMA` in `tooling/release/winget.py` has ours. Community acceptance is a separate step; do
+not advertise the WinGet command before acceptance.
 
 The text of the GitHub release starts with the `## Highlights` section of
 `docs/releases/X.Y.Z.md`, followed by GitHub's own list of changes. The app reads that section for

@@ -28,6 +28,11 @@ TARGETS = (
     Target("windows-2022", "windows", "x64", "zip"),
 )
 LINUX_PACKAGES = ("deb", "rpm")
+WINGET_PACKAGE = "MinorGlitch.Ethernity"
+# The version, the installer and the description, under the names that WinGet asks for.
+WINGET_MANIFESTS = tuple(
+    f"{WINGET_PACKAGE}{part}.yaml" for part in ("", ".installer", ".locale.en-US")
+)
 
 
 def matrix() -> dict[str, list[dict[str, str]]]:
@@ -61,7 +66,7 @@ def release_files(tag: str, *, signed: bool = True) -> tuple[str, ...]:
         "SHA256SUMS",
     )
     if re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        files += ("MinorGlitch.Ethernity.yaml",)
+        files += WINGET_MANIFESTS
     return files + tuple(f"{name}.sigstore.json" for name in files) if signed else files
 
 

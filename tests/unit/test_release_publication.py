@@ -176,7 +176,7 @@ def test_release_tag_must_match_project_version(tag):
 
 def test_inventory_rejects_extra_missing_and_empty_files(tmp_path):
     names = inventory.release_files(TAG)
-    assert len(names) == 42
+    assert len(names) == 46
     assert f"ethernity-{TAG}-windows-x64-setup.exe" in names
     assert f"ethernity-{TAG}-macos-arm64.dmg" in names
     for arch in ("x64", "arm64"):
@@ -184,7 +184,7 @@ def test_inventory_rejects_extra_missing_and_empty_files(tmp_path):
     assert not any("macos-x64" in name for name in names)
     for name in names:
         (tmp_path / name).write_bytes(b"contents")
-    assert len(inventory.validate_files(tmp_path, names)) == 42
+    assert len(inventory.validate_files(tmp_path, names)) == len(names)
     extra = tmp_path / f"ethernity-{TAG}-macos-x64.tar.gz"
     extra.write_bytes(b"contents")
     with pytest.raises(ValueError, match="mismatch"):

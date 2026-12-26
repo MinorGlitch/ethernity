@@ -131,7 +131,7 @@ Removal also removes its PATH entry. Your settings and backups stay where they a
 If you used `-InstallRoot` when installing, pass the same path when updating or removing it.
 The installer can upgrade installations made by the earlier Ethernity PowerShell script.
 
-Stable 1.2 releases include a WinGet manifest for the same Windows ZIP,
+Stable 1.2 releases include WinGet manifests for the same Windows ZIP,
 but `winget install` will not work until the package is accepted into the WinGet community
 repository. Keep using the installer or ZIP until then. After acceptance, install, upgrade,
 and remove it through WinGet rather than mixing installation methods.

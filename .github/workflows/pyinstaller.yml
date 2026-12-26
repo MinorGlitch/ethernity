@@ -180,7 +180,7 @@ jobs:
             release-files/install.sh
             release-files/install.ps1
             release-files/SHA256SUMS
-            release-files/MinorGlitch.Ethernity.yaml
+            release-files/MinorGlitch.Ethernity*.yaml
 
       - name: Sign and verify release files
         env:
