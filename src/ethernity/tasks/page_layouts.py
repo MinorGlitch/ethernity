@@ -52,9 +52,9 @@ def printed_layouts() -> tuple[PageLayout, ...]:
 def pages_shown(codes: int, photos: Sequence[Seen], layouts: Iterable[PageLayout]) -> Pages | None:
     """The pages of a document with so many codes, when the photos leave no doubt about them.
 
-    A photo can lack codes at the ends of its page, or show two pages or half of one. So one
-    layout alone has to fit, no other may explain the photos in such a way, and enough of the
-    pages must have been read from end to end.
+    A photo can lack codes at the ends of its page, or show half of a page, or several pages
+    laid beside each other. So one layout alone has to fit, no other may explain the photos
+    in such a way, and enough of the pages must have been read from end to end.
     """
 
     printed = {layout.pages(codes) for layout in layouts}
@@ -62,7 +62,10 @@ def pages_shown(codes: int, photos: Sequence[Seen], layouts: Iterable[PageLayout
     if len(fitting) != 1:
         return None
     (pages,) = fitting
-    if any(_shows_pairs_or_halves(photos, other) for other in printed if other != pages):
+    others = [other for other in printed if other != pages]
+    if any(
+        _is_made_of(pages, other) or _shows_halves_or_several(photos, other) for other in others
+    ):
         return None
     whole = sum((page[0], page[-1]) in photos for page in pages)
     enough = min(len(pages), 2 if len(pages) <= 3 else 3)
@@ -81,15 +84,21 @@ def _shows_a_page_each(photos: Collection[Seen], pages: Pages) -> bool:
     return len(set(shown)) == len(photos) and all(first == last for first, last in shown)
 
 
-def _shows_pairs_or_halves(photos: Sequence[Seen], pages: Pages) -> bool:
-    """Whether each photo can show one page, half of one, or two whole pages beside each other."""
+def _is_made_of(pages: Pages, smaller: Pages) -> bool:
+    """Whether each page holds whole pages of another layout: photos cannot tell the two apart."""
+
+    return {page[0] for page in pages} <= {page[0] for page in smaller}
+
+
+def _shows_halves_or_several(photos: Sequence[Seen], pages: Pages) -> bool:
+    """Whether each photo can show one page, half of one, or whole pages beside each other."""
 
     photos_of: Counter[int] = Counter()
     for photo, (first, last) in zip(photos, _on_pages(photos, pages), strict=True):
-        two_whole = last == first + 1 and photo == (pages[first - 1][0], pages[last - 1][-1])
-        if first != last and not two_whole:
+        whole = photo == (pages[first - 1][0], pages[last - 1][-1])
+        if first != last and not whole:
             return False
-        photos_of.update({first, last})
+        photos_of.update(range(first, last + 1))
     return max(photos_of.values(), default=0) <= 2
 
 

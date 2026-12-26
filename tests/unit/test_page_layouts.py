@@ -17,7 +17,8 @@ NINE, TWELVE = PageLayout(9, 9), PageLayout(12, 12)
 Codes = list[int]
 
 # What a camera can make of the pages of a backup: which pages, or parts of them, are in a photo.
-SHAPES = ("one", "pairs", "first, then pairs", "halves")
+SHAPES = ("one", "pairs", "first, then pairs", "threes", "fours", "halves")
+GROUPS = {"pairs": 2, "first, then pairs": 2, "threes": 3, "fours": 4}
 # Which codes of a photo are lost.
 LOSSES = ("none", "some", "ends", "same end", "same start", "same end of full ones", "all but top")
 
@@ -61,9 +62,12 @@ def seen(codes: Sequence[int], *missing: int, layout: PageLayout) -> list[Seen]:
     return [(page[0], page[-1]) for n, page in enumerate(pages, 1) if n not in missing]
 
 
-@pytest.mark.parametrize("layout", printed_layouts(), ids=str)
-@pytest.mark.parametrize("missing", [(), (1,), (3,), (6,)], ids=str)
-def test_the_pages_of_every_design_are_known_from_most_of_them(
+MISSING = [(), (1,), (3,), (6,)]
+
+
+@pytest.mark.parametrize("layout", [it for it in printed_layouts() if it != TWELVE], ids=str)
+@pytest.mark.parametrize("missing", MISSING, ids=str)
+def test_the_pages_of_a_design_are_known_from_most_of_them(
     layout: PageLayout, missing: tuple[int, ...]
 ) -> None:
     codes = range(layout.first + 5 * layout.later)
@@ -71,6 +75,20 @@ def test_the_pages_of_every_design_are_known_from_most_of_them(
     assert pages_shown(len(codes), seen(codes, *missing, layout=layout), printed_layouts()) == (
         layout.pages(len(codes))
     )
+
+
+@pytest.mark.parametrize("missing", MISSING, ids=str)
+def test_pages_of_twelve_codes_can_be_three_small_pages_each_and_get_no_number(
+    missing: tuple[int, ...],
+) -> None:
+    codes = range(72)
+
+    assert pages_shown(len(codes), seen(codes, *missing, layout=TWELVE), printed_layouts()) is None
+
+
+def test_three_small_pages_in_each_photo_are_not_taken_for_one_large_page() -> None:
+    # Pages 1 to 3 and 7 to 8 of a small paper with 4 codes a page. Pages 4 to 6 are missing.
+    assert pages_shown(32, [(0, 11), (24, 31)], printed_layouts()) is None
 
 
 @pytest.mark.parametrize(
@@ -102,11 +120,11 @@ def _photos_of(pages: Pages, shape: str) -> list[Codes]:
     if shape == "one":
         return single
     alone = shape == "first, then pairs"
-    pairs = [
-        [code for page in single[start : start + 2] for code in page]
-        for start in range(alone, len(single), 2)
+    groups = [
+        [code for page in single[start : start + GROUPS[shape]] for code in page]
+        for start in range(alone, len(single), GROUPS[shape])
     ]
-    return single[:alone] + pairs
+    return single[:alone] + groups
 
 
 def _read(photo: Codes, loss: str, lost: int, full: int, chance: random.Random) -> Codes:
@@ -143,4 +161,5 @@ def test_no_wrong_page_is_ever_named(shape: str, loss: str) -> None:
             named += 1
             assert shown == pages, (layout, codes, photos)
     if shape == "one" and loss == "none":
-        assert named > 2000
+        # All but the pages of twelve codes, which three small pages in a photo also explain.
+        assert named > 1800
