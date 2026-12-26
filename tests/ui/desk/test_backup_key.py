@@ -52,6 +52,16 @@ async def test_without_sheets_it_warns(tmp_path: Path) -> None:
         assert not backup.sees("Recovery sheets")
 
 
+@pytest.mark.parametrize("width", [116, 117, 118, 119, 120, 121])
+@on_the_desk
+async def test_the_words_never_touch_the_values_beside_them(tmp_path: Path, width: int) -> None:
+    async with open_backup(some_records(tmp_path), size=(width, 36)) as backup:
+        await backup.wait_to_see("any 2 of 3 sheets")
+        words = backup.desk.app.screen.query_one(".key .opens-words Words")
+        values = backup.desk.app.screen.query_one(".key .values")
+        assert values.region.x - words.region.right >= 2
+
+
 @on_the_desk
 async def test_the_lit_row_is_explained(tmp_path: Path) -> None:
     async with open_backup(some_records(tmp_path)) as backup:

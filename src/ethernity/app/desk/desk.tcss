@@ -155,8 +155,9 @@ Backup {
             visibility: visible;
         }
     }
+    /* A gap stays, so that the words never touch the values beside them. */
     &.-narrow .key .opens {
-        padding: 0 0 0 2;
+        padding: 0 2 0 2;
     }
     &.-no-sheets .key {
         SheetCards {
