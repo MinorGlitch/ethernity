@@ -6,13 +6,14 @@ backup. ``backup_reader`` makes it, and ``open_backup`` keeps it.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.tasks.file_summary import display_path, format_count
+from ethernity.tasks.read_files import ReadFiles, ReadStep
 from ethernity.tasks.recovery_inputs import CheckedSheet, SheetCount, SheetKind, count_sheets
 from ethernity.workflows.recovery.session import RecoverySession
 
@@ -96,9 +97,9 @@ class WayOn:
 
 
 _MORE_PAGES = WayOn("add_files", "Load more pages")
-_RECOVERY_SHEETS = WayOn("add_sheets", "Load recovery sheets")
-_SIGNING_SHEETS = WayOn("add_signing_sheets", "Load signing-key sheets")
-_SIGNING_PAGES = WayOn("add_signing_pages", "Load signing-key sheets")
+_RECOVERY_SHEETS = WayOn("add_sheets", "Load shards")
+_SIGNING_SHEETS = WayOn("add_signing_sheets", "Load signing-key shards")
+_SIGNING_PAGES = WayOn("add_signing_pages", "Load signing-key shards")
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,8 +249,8 @@ class OpenBackupSnapshot:
             return None
         count = self.sheet_count("passphrase")
         if count is None:
-            return "Type the passphrase or load recovery sheets"
-        return count.words
+            return "Type the passphrase or load shards"
+        return count.shard_words
 
     def version(self, index: int) -> LoadedVersion | None:
         found = (item for item in self.versions if item.index == index and item.fingerprint)
@@ -313,7 +314,7 @@ class OpenBackupSnapshot:
                 "You can't restore two of them together, only one or the other."
             ),
             "rebuild": "Its files would be missing from the new backup.",
-            "replace_recovery_docs": "Load it first, so the new sheets are made for all of it.",
+            "replace_recovery_docs": "Load it first, so the new shards are made for all of it.",
         }.get(task, "")
         last = f"{newest.index:02}" if newest.index else "the original"
         return NewestQuestion(
@@ -363,17 +364,17 @@ class OpenBackupSnapshot:
             return None
         count = self.sheet_count("signing_key")
         if count is None:
-            words = "This backup is sealed. New sheets need its signing-key sheets."
+            words = "This backup is sealed. New shards need its signing-key shards."
             return Refusal(words, (_SIGNING_SHEETS,))
         if not count.complete:
-            return Refusal(f"This backup is sealed. {count.words}.", (_SIGNING_SHEETS,))
+            return Refusal(f"This backup is sealed. {count.shard_words}.", (_SIGNING_SHEETS,))
         # The core takes every signing-key sheet it finds among the pages.
         if any(
             sheet.file is None and sheet.kind != "passphrase" and not sheet.fits
             for sheet in self.sheets
         ):
             return Refusal(
-                "A signing-key sheet among these pages doesn't fit. Move it out of the folder."
+                "A signing-key shard among these pages doesn't fit. Move it out of the folder."
             )
         return None
 
@@ -388,7 +389,7 @@ class OpenBackupSnapshot:
         ]
         if not all(sheet.fits for sheet in sheets):
             return Refusal(
-                "Some sheets don't belong together. Move the wrong ones out of the folder."
+                "Some shards don't belong together. Move the wrong ones out of the folder."
             )
         # Beside a passphrase the core gets no loaded sheets, but still finds those among the pages.
         used = [sheet for sheet in sheets if sheet.file is None or not self.by_passphrase]
@@ -404,14 +405,18 @@ class OpenBackupSnapshot:
             waiting = count_sheets(sheets, "passphrase")
             if waiting is not None:
                 return _too_few_sheets(sheets, waiting)
-            words = "It has signing-key sheets, but no recovery sheets. Load those too."
+            words = "It has signing-key shards, but none for the passphrase. Load those too."
             return Refusal(words, (_RECOVERY_SHEETS,))
         return None
 
 
 @dataclass(frozen=True, slots=True)
 class BackupReading:
-    """What a worker needs to read a backup. Two are equal when they would find the same."""
+    """What a worker needs to read a backup. Two are equal when they would find the same.
+
+    ``read_before`` is what was read of each file so far, so that no file is read twice for it,
+    and ``tell`` is called from the worker with every step of what it reads now.
+    """
 
     source: BackupSource
     passphrase: str | None = field(default=None, repr=False)
@@ -421,6 +426,23 @@ class BackupReading:
     unsigned_session: RecoverySession = field(
         default_factory=RecoverySession, repr=False, compare=False
     )
+    read_before: ReadFiles = field(default_factory=ReadFiles, repr=False, compare=False)
+    tell: Callable[[OpenStep], None] | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Unlocks:
+    """The pages and the shards were checked, and the backup is being unlocked now.
+
+    ``found`` is the locked backup, with the shards that belong to it. Unlocking can still fail.
+    """
+
+    reading: BackupReading = field(repr=False)
+    found: OpenBackupSnapshot
+
+
+# Everything a worker tells while it opens a backup: the files it reads, and then the unlocking.
+OpenStep = ReadStep | Unlocks
 
 
 def scans_in(files: Iterable[Path]) -> tuple[Path, ...]:
@@ -484,7 +506,7 @@ def _too_few_sheets(sheets: Iterable[CheckedSheet], count: SheetCount) -> Refusa
     else:
         those = f"{those} among the pages"
     found = len(count.loaded)
-    noun = "sheets" if is_recovery else "signing-key sheets"
+    noun = "shards" if is_recovery else "signing-key shards"
     or_else = f", or move {those} out of the folder" if among_pages else ""
     return Refusal(
         f"Found {found} of the {count.needed} {noun} needed. Load another{or_else}.",

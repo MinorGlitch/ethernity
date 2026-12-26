@@ -22,21 +22,23 @@ from ethernity.tasks.backup_snapshot import (
     NewestQuestion,
     OpenBackupSnapshot,
     OpenProblem,
+    OpenStep,
     OpenTask,
     Phase,
     Refusal,
+    Unlocks,
     exports_in,
     files_to_use,
     files_with,
     scans_in,
 )
 from ethernity.tasks.fingerprint import FingerprintMatch
+from ethernity.tasks.papers import STILL_READING, PapersFacts, Stage, papers_facts
+from ethernity.tasks.read_files import ReadFiles
 from ethernity.tasks.recovery_inputs import CheckedSheet
 from ethernity.tasks.sheet_trial import PagesTrial, SheetTrial
 from ethernity.tasks.source_assessment import RecoveryTaskState
 from ethernity.workflows.recovery.session import RecoverySession
-
-STILL_READING = "Still reading it"
 
 # Every backup that is opened, and every closing, has its own number.
 _NUMBERS = count(1)
@@ -73,6 +75,8 @@ class OpenBackup:
         self._unsigned_session = RecoverySession()
         self._read: BackupReading | None = None
         self._snapshot: OpenBackupSnapshot | None = None
+        self._files = ReadFiles()
+        self._unlocks: Unlocks | None = None
         self._answer: tuple[NewestAnswer, str] | None = None
         self._expected_newest: str | None = None
         self._trial: SheetTrial | PagesTrial | None = None
@@ -108,6 +112,48 @@ class OpenBackup:
 
         return None if self.needs_reading else self._snapshot
 
+    def note(self, step: OpenStep) -> None:
+        """Take over one step of what a worker does, for the papers."""
+
+        if isinstance(step, Unlocks):
+            self._unlocks = step
+        else:
+            self._files = self._files.after(step)
+
+    def papers(self, stage: Stage, *, looks_at_pages: bool = False) -> PapersFacts:
+        """The papers of the backup for the screen: while it is read, locked, or has a problem.
+
+        While it is read again for a shard or a passphrase, the pages are the ones of before.
+        Only missing pages are a problem that the papers can show.
+
+        They unlock once the worker has told so. ``looks_at_pages`` is whether new files are looked
+        at before they are added. Then the backup is not read, and nothing unlocks.
+        """
+
+        if self._source is None:
+            return PapersFacts()
+        found, read, last = self.snapshot, self._read, self._snapshot
+        unlocking = False
+        if stage == "reading" and read is not None and read.source == self._source:
+            found = last
+        unlocks = self._unlocks
+        if stage == "reading" and unlocks is not None and unlocks.reading == self.reading():
+            found, unlocking = unlocks.found, True
+        problem = last.problem if last is not None else None
+        pages_missing = problem is not None and problem.code == "SOURCE_PAGES_MISSING"
+        if stage == "problem" and not pages_missing:
+            return PapersFacts()
+        return papers_facts(
+            self._files.with_shards(self._sheet_files),
+            found,
+            stage=stage,
+            sheet_files=self._sheet_files,
+            by_passphrase=self.has_passphrase,
+            unlocking=unlocking,
+            looks_at_pages=looks_at_pages,
+            pages_were_missing=pages_missing,
+        )
+
     @property
     def phase(self) -> Phase:
         if self._source is None:
@@ -136,11 +182,19 @@ class OpenBackup:
     def add_pages(self, paths: Iterable[Path]) -> None:
         """Load more pages. An open backup stays open: ``end_trial`` takes back what closes it.
 
-        Sheets that wait are tried again, as the new pages can have others.
+        Sheets that wait are tried again, as the new pages can have others. A page that was loaded
+        as a sheet by mistake is only a page from now on.
         """
 
+        added = tuple(paths)
         found, before = self.snapshot, self.reading()
-        self._source = self._opened_source().with_files(paths)
+        self._source = self._opened_source().with_files(added)
+        wrong = self._wrong_sheet_files()
+        self._sheet_files = tuple(
+            path
+            for path in self._sheet_files
+            if path not in wrong or not {path, *path.parents} & {*added}
+        )
         if found is None or found.phase != "open":
             return
         waiting, _ = files_to_use(self._sheet_files, found.sheets, by_passphrase=False)
@@ -172,8 +226,7 @@ class OpenBackup:
 
         chosen = tuple(paths)
         found, before = self.snapshot, self.reading()
-        sheets = self._last_sheets()
-        wrong = {sheet.file for sheet in sheets} - {sheet.file for sheet in sheets if sheet.fits}
+        wrong = self._wrong_sheet_files()
         self._sheet_files = tuple(path for path in self._sheet_files if path not in wrong)
         self.add_sheets(chosen, keep_passphrase=signing_key)
         if found is not None and found.phase == "open":
@@ -199,6 +252,7 @@ class OpenBackup:
             self._allow_unsigned,
             self._session,
             self._unsigned_session,
+            self._files.with_shards(self._sheet_files),
         )
 
     def store(self, reading: BackupReading, snapshot: OpenBackupSnapshot) -> bool:
@@ -208,7 +262,7 @@ class OpenBackup:
             return False
         if reading.session is not self._session:
             return False
-        self._read, self._snapshot = reading, snapshot
+        self._read, self._snapshot, self._unlocks = reading, snapshot, None
         newest = snapshot.newest.fingerprint if snapshot.newest is not None else None
         if self._answer is not None and newest is not None and self._answer[1] != newest:
             self._answer = None
@@ -229,6 +283,8 @@ class OpenBackup:
             return None
         end = trial.end(after)
         if end.back_to is not None:
+            if end.back_to.source != self._source:
+                self._files = end.back_to.read_before
             self._source = end.back_to.source
             self._passphrase = end.back_to.passphrase
             self._sheet_files = end.back_to.sheet_files
@@ -363,6 +419,13 @@ class OpenBackup:
     def _last_sheets(self) -> tuple[CheckedSheet, ...]:
         return self._snapshot.sheets if self._snapshot is not None else ()
 
+    def _wrong_sheet_files(self) -> frozenset[Path | None]:
+        """The files in which no sheet fits."""
+
+        sheets = self._last_sheets()
+        fitting = {sheet.file for sheet in sheets if sheet.fits}
+        return frozenset({sheet.file for sheet in sheets} - fitting)
+
     def _newest_fingerprint(self) -> str | None:
         snapshot = self.snapshot
         newest = snapshot.newest if snapshot is not None else None
@@ -388,7 +451,6 @@ def look_for_sheets_among_pages(state: RecoveryTaskState) -> None:
 
 # The screens and the other tasks get what they need of the other two modules from here.
 __all__ = [
-    "STILL_READING",
     "BackupSource",
     "LoadedVersion",
     "NewestAnswer",

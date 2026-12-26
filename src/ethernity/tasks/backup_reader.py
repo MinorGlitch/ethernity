@@ -19,7 +19,9 @@ from ethernity.tasks.backup_snapshot import (
     LoadedVersion,
     OpenBackupSnapshot,
     OpenProblem,
+    OpenStep,
     Signatures,
+    Unlocks,
     VersionState,
     WayOn,
     exports_in,
@@ -27,9 +29,12 @@ from ethernity.tasks.backup_snapshot import (
     scans_in,
     version_name,
 )
+from ethernity.tasks.page_layouts import printed_layouts
+from ethernity.tasks.read_files import Began, Expected, FileCodes, PagesRead, codes_in
 from ethernity.tasks.recovery_inputs import (
     CheckedSheet,
     ParsedRecoveryText,
+    SheetFault,
     SheetsIn,
     SheetTarget,
     check_sheets,
@@ -42,6 +47,7 @@ from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.workflows.shared.source_files import source_files_version
 
 _WORD_COUNTS = (12, 15, 18, 21, 24)
 _FEWEST_WORDS = 10  # With fewer, the passphrase was hardly made by Ethernity.
@@ -76,8 +82,8 @@ _NO_CODES = OpenProblem(
 )
 _ONLY_SHEETS = OpenProblem(
     "SOURCE_ONLY_SHEETS",
-    "These are only recovery sheets",
-    "Load the pages of the backup first, then the sheets.",
+    "These are only shards",
+    "Load the pages of the backup first, then the shards.",
     (_ADD_PAGES, _CHOOSE_ANOTHER),
 )
 _TOO_BIG = OpenProblem(
@@ -107,13 +113,13 @@ _SIGNATURE_WRONG = OpenProblem(
 )
 _STRAY_SHEET = OpenProblem(
     "SHEET_AMONG_PAGES_WRONG",
-    "A sheet among these pages doesn't fit",
+    "A shard among these pages doesn't fit",
     "Move it out of the folder, or type the passphrase.",
     (_CHANGE_PASSPHRASE,),
 )
 _SHEETS_DID_NOT_OPEN = OpenProblem(
     "SHEETS_DID_NOT_OPEN",
-    "The sheets didn't open the backup",
+    "The shards didn't open the backup",
     "The original backup may be missing from what you loaded.",
     (_ADD_PAGES, _CHANGE_PASSPHRASE),
 )
@@ -176,14 +182,14 @@ def _file_problems() -> Iterator[None]:
 
 
 def _read_pages(reading: BackupReading) -> _Pages:
-    source = reading.source
+    frames = _scan_pages(reading) if reading.source.takes_files else None
     try:
-        loaded = _load_source(reading, allow_unsigned=False)
-    except _Stop:
-        if source.takes_files and source.signature_text is None:
+        loaded = _load_source(reading, frames, allow_unsigned=False)
+    except _Stop as stop:
+        if frames is not None and not _signature_may_be_wrong(reading.source, stop.problem):
             raise
         # In text, a signature that can't be read stops the reading. The pages may still be good.
-        loaded = _load_source(reading, allow_unsigned=True)
+        loaded = _load_source(reading, frames, allow_unsigned=True)
         hashes = (document.doc_hash for document in loaded.documents)
         return _Pages(loaded, dict.fromkeys(hashes, ("wrong", None)))
     signatures = {
@@ -192,7 +198,95 @@ def _read_pages(reading: BackupReading) -> _Pages:
     return _Pages(loaded, signatures)
 
 
-def _load_source(reading: BackupReading, *, allow_unsigned: bool) -> LoadedRecoverySource:
+def _signature_may_be_wrong(source: BackupSource, problem: OpenProblem) -> bool:
+    """Whether scanned pages that don't open can still be good without their signature."""
+
+    return source.signature_text is not None and problem == _UNREADABLE
+
+
+def _tell(reading: BackupReading, step: OpenStep) -> None:
+    if reading.tell is not None:
+        reading.tell(step)
+
+
+@dataclass(slots=True)
+class _PageListener:
+    """Hears of each scanned page from the core, and tells the screen what was in it.
+
+    ``unreadable`` is the file that could not be scanned, and ``no_page`` the one that has no codes
+    of a backup, or others too.
+    """
+
+    reading: BackupReading
+    unreadable: Path | None = None
+    no_page: Path | None = None
+
+    def started(self, path: Path) -> None:
+        _tell(self.reading, Began(path))
+
+    def scanned(self, path: Path, frames: tuple[Frame, ...]) -> None:
+        _tell(self.reading, codes_in(path, frames))
+
+    def failed(self, path: Path) -> None:
+        self.unreadable = path
+        _tell(self.reading, FileCodes(path, fault="not_read"))
+
+    def refused(self, path: Path) -> None:
+        self.no_page = path
+
+
+def _scan_pages(reading: BackupReading) -> tuple[Frame, ...]:
+    """Scan the files with the pages, and tell of each. The session keeps what was read."""
+
+    files = tuple(path for path in reading.source.paths if not path.is_dir())
+    _tell(reading, Expected(files))
+    listener = _PageListener(reading)
+    try:
+        with _file_problems(), frame_inputs.scan_listener(listener):
+            frames = reading.session.source_frames(_request(reading, allow_unsigned=False))
+    except frame_inputs.NoQrFramesError:
+        among_others = reading.source.paths != (listener.no_page,)
+        raise _Stop(_without_codes(listener.no_page if among_others else None)) from None
+    except (ValueError, RuntimeError):
+        raise _Stop(_unreadable(listener)) from None
+    if reading.tell is not None:
+        reading.tell(PagesRead(printed_layouts()))
+    return frames
+
+
+def _without_codes(file: Path | None) -> OpenProblem:
+    """Say which file it is, when it is one among others."""
+
+    if file is None:
+        return _NO_CODES
+    return replace(
+        _NO_CODES,
+        words="One of these files has no codes",
+        detail=f"No codes were found in {file.name}. "
+        "Open the pages without it, or with a sharper photo of it.",
+        ways=(_CHOOSE_ANOTHER,),
+    )
+
+
+def _unreadable(listener: _PageListener) -> OpenProblem:
+    """Say which file it is, when it is one that stopped the reading."""
+
+    if listener.unreadable is not None:
+        name = listener.unreadable.name
+        detail = f"{name} can't be read. It may be damaged, or not be a scan at all."
+    elif listener.no_page is not None:
+        name = listener.no_page.name
+        detail = f"{name} has a code that is not from a backup. Open the pages without it."
+    else:
+        return _UNREADABLE
+    return replace(_UNREADABLE, detail=detail)
+
+
+def _load_source(
+    reading: BackupReading, frames: tuple[Frame, ...] | None, *, allow_unsigned: bool
+) -> LoadedRecoverySource:
+    """Assemble the documents. ``frames`` are those that were scanned, or None for text."""
+
     session = reading.unsigned_session if allow_unsigned else reading.session
     try:
         with _file_problems():
@@ -200,7 +294,10 @@ def _load_source(reading: BackupReading, *, allow_unsigned: bool) -> LoadedRecov
     except RecoveryResourceLimitError:
         raise _Stop(_TOO_BIG) from None
     except (ValueError, RuntimeError):
-        raise _Stop(_problem_with_pages(reading.source)) from None
+        problem = (
+            _problem_with_text(reading.source) if frames is None else _problem_with_frames(frames)
+        )
+        raise _Stop(problem) from None
     if not loaded.documents:
         raise _Stop(_problem_with_frames(loaded.frames))
     return loaded
@@ -224,36 +321,43 @@ def _signature_of(
     return "verified", payload.sign_pub if payload is not None else None
 
 
-def _problem_with_pages(source: BackupSource) -> OpenProblem:
-    """Read the codes again, on their own, to say what is wrong with pages that don't open."""
+def _problem_with_text(source: BackupSource) -> OpenProblem:
+    """Read the text again, on its own, to say what is wrong when it doesn't open."""
 
     try:
         with _file_problems():
-            frames = _source_frames(source)
+            frames = _frames_in_text(source)
     except _Stop as stop:
         return stop.problem
-    except frame_inputs.NoQrFramesError:
-        return _NO_CODES
     except (ValueError, RuntimeError):
-        return _UNREADABLE if source.takes_files else _TEXT_INVALID
+        return _TEXT_INVALID
     return _problem_with_frames(frames)
 
 
-def _source_frames(source: BackupSource) -> Sequence[Frame]:
+def _frames_in_text(source: BackupSource) -> Sequence[Frame]:
     if source.form == "text":
         return ParsedRecoveryText.parse(source.text, allow_unsigned=True).require_frames()
     path = str(source.paths[0])
     if source.form == "text_file":
         return frame_inputs.frames_from_fallback(path, allow_invalid_auth=True).frames
-    if source.form == "export":
-        return frame_inputs.frames_from_payloads(path)
-    return frame_inputs.frames_from_scan([str(path) for path in source.paths])
+    return frame_inputs.frames_from_payloads(path)
 
 
 def _problem_with_frames(frames: Sequence[Frame]) -> OpenProblem:
     kinds = {frame.frame_type for frame in frames}
     if FrameType.MAIN_DOCUMENT not in kinds:
         return _ONLY_SHEETS if FrameType.KEY_DOCUMENT in kinds else _pages_missing()
+    missing = _codes_missing(frames)
+    if missing is not None:
+        return missing
+    found = {frame.doc_id for frame in frames if frame.frame_type == FrameType.MAIN_DOCUMENT}
+    signed = {frame.doc_id for frame in frames if frame.frame_type == FrameType.AUTH}
+    return _pages_missing() if signed - found else _UNREADABLE
+
+
+def _codes_missing(frames: Sequence[Frame]) -> OpenProblem | None:
+    """The problem when a document has fewer codes than it says. None when all are there."""
+
     found: dict[bytes, set[int]] = {}
     totals: dict[bytes, int] = {}
     for frame in frames:
@@ -261,10 +365,7 @@ def _problem_with_frames(frames: Sequence[Frame]) -> OpenProblem:
             found.setdefault(frame.doc_id, set()).add(frame.index)
             totals[frame.doc_id] = frame.total
     have, total = sum(map(len, found.values())), sum(totals.values())
-    if have < total:
-        return _pages_missing(f"{have} of {total} codes found. ")
-    signed = {frame.doc_id for frame in frames if frame.frame_type == FrameType.AUTH}
-    return _pages_missing() if signed - found.keys() else _UNREADABLE
+    return _pages_missing(f"{have} of {total} codes found. ") if have < total else None
 
 
 def _pages_missing(found: str = "") -> OpenProblem:
@@ -300,30 +401,66 @@ def _request(
     )
 
 
-def _read_sheets(files: Sequence[Path], pages: _Pages) -> tuple[CheckedSheet, ...]:
+_UNUSABLE: dict[SheetFault, str] = {
+    "not_opened": "This file can't be opened",
+    "no_sheet": "No shard in it",
+    "not_read": "This shard can't be read",
+}
+
+
+def _read_sheets(reading: BackupReading, pages: _Pages) -> tuple[CheckedSheet, ...]:
     """Check the sheets among the pages and those in files of their own."""
 
     readable = [SheetsIn(pages.source.sheet_frames)]
     problems = []
-    for path in files:
-        try:
-            with _file_problems():
-                require_access(path)
-            frames = (
-                frame_inputs.frames_from_payloads(str(path))
-                if exports_in((path,))
-                else frame_inputs.frames_from_scan([str(path)])
-            )
-        except _Stop:
-            problems.append(CheckedSheet(file=path, words="This file can't be opened"))
-        except frame_inputs.NoQrFramesError:
-            problems.append(CheckedSheet(file=path, words="No recovery sheet in it"))
-        except (ValueError, RuntimeError):
-            problems.append(CheckedSheet(file=path, words="This sheet can't be read"))
+    _tell(reading, Expected(reading.sheet_files, as_shards=True))
+    for path in reading.sheet_files:
+        found = _read_before(reading, path)
+        if found is None:
+            _tell(reading, Began(path))
+            found = _sheet_file(path)
+            _tell(reading, found)
+        if found.fault is None:
+            readable.append(SheetsIn(found.frames, path))
         else:
-            readable.append(SheetsIn(tuple(frames), path))
+            problems.append(
+                CheckedSheet(file=path, words=_UNUSABLE[found.fault], fault=found.fault)
+            )
     targets = [SheetTarget(key, signer) for key, (_, signer) in pages.signatures.items()]
     return (*check_sheets(readable, targets), *problems)
+
+
+def _read_before(reading: BackupReading, path: Path) -> FileCodes | None:
+    """What was read of a file, when that went well and the file is still the same.
+
+    A file that could not be read has no version, so it is always tried again.
+    """
+
+    found = reading.read_before.found_in(path)
+    if found is None or found.version != source_files_version((path,)):
+        return None
+    return found
+
+
+def _sheet_file(path: Path) -> FileCodes:
+    """Read one file that was loaded as a sheet."""
+
+    version = source_files_version((path,))
+    try:
+        with _file_problems():
+            require_access(path)
+        frames = (
+            frame_inputs.frames_from_payloads(str(path))
+            if exports_in((path,))
+            else frame_inputs.frames_from_scan([str(path)])
+        )
+    except _Stop:
+        return FileCodes(path, fault="not_opened")
+    except frame_inputs.NoQrFramesError:
+        return FileCodes(path, fault="no_sheet")
+    except (ValueError, RuntimeError):
+        return FileCodes(path, fault="not_read")
+    return codes_in(path, frames, version=version)
 
 
 def _unlock(reading: BackupReading, pages: _Pages) -> OpenBackupSnapshot:
@@ -334,7 +471,7 @@ def _unlock(reading: BackupReading, pages: _Pages) -> OpenBackupSnapshot:
         documents=len(documents),
         backup_id=documents[0].doc_id.hex() if len(documents) == 1 else None,
         signatures=pages.worst_signature,
-        sheets=_read_sheets(reading.sheet_files, pages),
+        sheets=_read_sheets(reading, pages),
         by_passphrase=reading.passphrase is not None,
     )
     signature_problem = _SIGNATURE_WRONG if locked.signatures == "wrong" else _NOT_SIGNED
@@ -347,6 +484,7 @@ def _unlock(reading: BackupReading, pages: _Pages) -> OpenBackupSnapshot:
         if count is None or not count.complete:
             return locked
 
+    _tell(reading, Unlocks(reading, locked))
     ways = [False] if pages.any_verified else []
     ways += [True] if reading.allow_unsigned else []
     for unsigned in ways:

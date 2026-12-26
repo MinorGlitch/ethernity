@@ -334,7 +334,7 @@ def test_readiness_names_the_next_thing_to_do(updated: OpenBackup, tmp_path: Pat
     backup.store(backup.reading(), locked)
     waiting = restore_readiness(state, backup, None)
     assert (waiting.words, waiting.blocks) == ("Unlock it first", True)
-    assert waiting.detail == "Type the passphrase or load recovery sheets"
+    assert waiting.detail == "Type the passphrase or load shards"
 
     assert restore_readiness(state, updated, None).words == "Choose a folder"
     state.output_path = tmp_path
