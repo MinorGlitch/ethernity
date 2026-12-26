@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 
 from tests.support.desk_pictures import (
+    DOUBLE,
     LARGE,
     SMALLEST,
     USUAL,
@@ -37,7 +38,7 @@ def _after(*keys: str, sees: str) -> Callable[[Size], Awaitable[str]]:
     return take
 
 
-EVERY_SIZE = (USUAL, SMALLEST, LARGE)
+EVERY_SIZE = (USUAL, SMALLEST, LARGE, DOUBLE)
 PICTURES = [
     *(Picture("setup-paper", size, _after(sees=PAPER)) for size in EVERY_SIZE),
     Picture("setup-paper-letter", USUAL, _after("down", sees="Use Letter")),
