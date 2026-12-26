@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from ethernity.render.types import (
 from ethernity.security.resource_worker import (
     DisposableWorkerError,
     WorkerLimits,
+    report_step,
     run_disposable_worker,
 )
 
@@ -40,12 +42,18 @@ def validate_pdf_appearance(
     layout_report: LayoutReport,
     render_qr: bool,
     document_label: str,
+    on_page: Callable[[int, int], None] | None = None,
 ) -> tuple[bytes, ...]:
     """Check actual page pixels in a bounded process, in page and reading order.
 
     PDFium is not thread safe. Keeping it in the disposable worker also bounds native
     parsing, raster memory, and decoder time without serializing application threads.
+
+    ``on_page`` hears the number of each page that passed, and how many there are. A page that
+    fails is not told, and neither is one after it.
     """
+
+    pages = len(layout_report.pages)
 
     try:
         return run_disposable_worker(
@@ -58,9 +66,24 @@ def validate_pdf_appearance(
                 wall_seconds=60.0,
                 output_bytes=32 * 1024 * 1024,
             ),
+            on_step=None if on_page is None else _CheckedPages(pages, on_page),
         )
     except DisposableWorkerError as exc:
         raise RenderValidationError(str(exc)) from exc
+
+
+class _CheckedPages:
+    """Passes on what the worker reports: each page once, in order, and none the PDF lacks."""
+
+    def __init__(self, pages: int, tell: Callable[[int, int], None]) -> None:
+        self._pages = pages
+        self._tell = tell
+        self._told = 0
+
+    def __call__(self, page: int) -> None:
+        if self._told < page <= self._pages:
+            self._told = page
+            self._tell(page, self._pages)
 
 
 def _validate_pdf_appearance_worker(
@@ -94,6 +117,7 @@ def _validate_pdf_appearance_worker(
                         composed.close()
             finally:
                 page.close()
+            report_step(index + 1)
     return tuple(decoded)
 
 

@@ -113,6 +113,9 @@ class RenderInputs:
     layout_debug_json_path: str | Path | None = None
     page_size: PaperSize | None = None
     on_page: Callable[[str, int, int], None] | None = None
+    # Hears the document type, the number of a page that was read back from the finished PDF
+    # without a fault, and how many pages there are.
+    on_checked_page: Callable[[str, int, int], None] | None = None
 
     def __post_init__(self) -> None:
         if self.origin is None:

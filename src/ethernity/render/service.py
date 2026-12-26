@@ -48,6 +48,7 @@ class RenderService:
 
     config: AppConfig
     on_page: Callable[[str, int, int], None] | None = None
+    on_checked_page: Callable[[str, int, int], None] | None = None
 
     def base_context(self, extra: dict[str, object] | None = None) -> dict[str, object]:
         """Build a document context and merge caller-provided fields."""
@@ -269,4 +270,5 @@ class RenderService:
             origin=origin,
             page_size=resolve_paper_size(self.config.paper_size),
             on_page=self.on_page,
+            on_checked_page=self.on_checked_page,
         )

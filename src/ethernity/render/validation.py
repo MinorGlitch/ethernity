@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from functools import partial
 
 from ethernity.render.checks import (
     validate_fallback_summary,
@@ -100,6 +101,11 @@ def validate_rendered_pdf_document(
         layout_report=result.layout_report,
         render_qr=inputs.render_qr,
         document_label=document_label,
+        on_page=(
+            None
+            if inputs.on_checked_page is None
+            else partial(inputs.on_checked_page, inputs.doc_type)
+        ),
     )
     _validate_emitted_qr_payloads(inputs, document_summary, decoded, document_label)
     if inputs.recovery_meta is not None:
