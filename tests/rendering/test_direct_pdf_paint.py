@@ -47,7 +47,7 @@ def test_painted_components_are_visible_and_qr_is_decodable(tmp_path) -> None:
         style=TextStyle("Material Symbols Outlined", 18),
         policy=TextFitPolicy.FAIL,
     ).plan(surface, PdfRect(60, 75, 30, 15)).paint(surface)
-    components.ImageBox(component_id="qr", image=qr_bytes("painted-qr"), image_type="PNG").plan(
+    components.ImageBox(component_id="qr", image=qr_bytes("painted-qr")).plan(
         surface, PdfRect(30, 40, 30, 30)
     ).paint(surface)
     output = tmp_path / "components.pdf"

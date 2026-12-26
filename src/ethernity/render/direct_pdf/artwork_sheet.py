@@ -1,37 +1,28 @@
-"""One-page recovery sheets with measured fallback density and original artwork."""
+"""One-page recovery sheets: the largest readable fallback text that fits beside the QR code."""
 
 from __future__ import annotations
 
-import math
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
-from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.qr.codec import QrConfig
-from ethernity.render.direct_pdf import document_inputs, fallback_layout
-from ethernity.render.direct_pdf.artwork import (
-    Artwork,
-    color,
-    document_values,
-    expanded_elements,
-    text_style,
-)
-from ethernity.render.direct_pdf.components import Line
+from ethernity.render.direct_pdf import document_inputs, fallback_layout, flow
+from ethernity.render.direct_pdf.artwork import Artwork, RowsPlace, document_values
+from ethernity.render.direct_pdf.fallback_rows import GROUP_SIZE, LineRows, NoRoomForLine
 from ethernity.render.direct_pdf.page import PaintPlan
-from ethernity.render.direct_pdf.text_measure import measured_grouped_line_length
-from ethernity.render.template import LayoutElement, PageArtwork, SheetDensity, SheetFallback
+from ethernity.render.fallback_text import fallback_section_title
 from ethernity.render.types import FallbackSummary, RenderInputs
+
+_UNTITLED = "SHARD PAYLOAD"
 
 
 @dataclass(frozen=True)
 class _MeasuredSheet:
-    """Readable fallback density, with column width in template coordinates."""
+    """The fallback text at the size that fits, as lines and as columns of rows."""
 
-    density: SheetDensity
-    sections: tuple[fallback_layout.FallbackSectionLines, ...]
+    rows: LineRows
     entries: tuple[fallback_layout.FallbackEntry, ...]
-    column_width: float
-    capacity: int
+    columns: list[list[flow.Node]]
 
 
 def sheet_document(
@@ -39,231 +30,107 @@ def sheet_document(
     inputs: RenderInputs,
     context: document_inputs.DocumentRenderContext,
     payload: bytes | str,
+    *,
+    where: str,
 ) -> tuple[list[list[PaintPlan]], FallbackSummary]:
+    """Return the page of a sheet; ``where`` names it when its text is refused."""
     document = painter.definition.document(inputs.doc_type)
-    spec = document.sheet
-    if spec is None:
-        raise ValueError("Recovery sheet requires a fallback layout")
-    _, sy = painter.scale
-    area = spec.box
-    measured = _sheet_content(painter, inputs, spec)
-    density, sections, entries = measured.density, measured.sections, measured.entries
-    column_width = measured.column_width
-    stride = (density.row_height + density.row_gap) / sy
-    title_extra = density.title_extra_height / sy
-    unlabeled = not sections[0].title
-    display_entries = (
-        (fallback_layout.FallbackTitleEntry(0, "SHARD PAYLOAD"), *entries) if unlabeled else entries
-    )
-    rows = min(measured.capacity, len(display_entries))
-    if spec.balanced_columns:
-        rows = math.ceil(len(display_entries) / density.columns)
-    height = spec.top + rows * stride + title_extra + spec.bottom if spec.bottom_anchor else area[3]
-    top = area[1] + area[3] - height if spec.bottom_anchor else area[1]
     values = document_values(context)
+    sections = inputs.fallback_sections or ()
     values.update(
         page_number=1,
         page_count=1,
         doc_id_short=context.doc_id[:10],
-        fallback_title=sections[0].title or "",
+        fallback_title=fallback_section_title(sections[0].label) or "" if sections else "",
     )
     items = document_inputs.qr_payload_items((payload,), config=inputs.qr_config or QrConfig())
-    art = _fit_qr(painter, document.first, spec.qr_bottom_gap, top)
-    art = _center_qr(painter, art, spec.qr_area_top, top)
-    plans = painter.paint_plans(art, values, prefix="p1", items=items)
+    place = painter.rows_place(document.first, values, prefix="p1", items=items)
+    stack = place.element.stack
+    if stack is None or stack.lines is None:
+        raise ValueError(f"{place.key}: a sheet prints its text in a stack with lines")
+    text = fallback_layout.fallback_text(sections, group_size=GROUP_SIZE)
+    measured = _sheet_content(painter, text, place, values, where)
+    rows: list[flow.Node] = []
+    head = measured.rows.head("p1-fallback-head")
+    if head is not None:
+        rows.append(head)
+    rows.append(measured.rows.in_columns("p1-fallback", measured.columns))
+    plans = painter.paint_plans(document.first, values, prefix="p1", items=items, rows=rows)
+    printed = (_printed(measured.entries),)
+    printed_sections = fallback_layout.printed_sections(text, printed)
+    return [plans], fallback_layout.build_fallback_summary(inputs, printed_sections, printed)
 
-    def draw(
-        elements: tuple[LayoutElement, ...],
-        x: float,
-        y: float,
-        vals: Mapping[str, str | int],
-        prefix: str,
-        size: float | None = None,
-        column: bool = False,
-        row_height: float | None = None,
-    ) -> list[PaintPlan]:
-        placed = []
-        for e in expanded_elements(painter.definition, elements):
-            ex, ey, w, h = e.box
-            if e.stretch_x:
-                w = w + column_width - (area[2] - 2 * spec.padding) if column else area[2]
-            if e.stretch_y:
-                h = height
-            if size is not None and e.kind == "text":
-                h = min(h, row_height or density.row_height) / sy
-            placed.append(
-                e.model_copy(
-                    update={
-                        "box": (ex + x, ey + y, w, h),
-                        "font_size": (
-                            max(
-                                6.5,
-                                min(text_style(painter.definition, e.style or "").size_pt, size),
-                            )
-                            if e.text == "{number:02d}."
-                            else size
-                        )
-                        if e.kind == "text" and size
-                        else None,
-                    }
-                )
-            )
-        return painter.paint_plans(PageArtwork(elements=tuple(placed)), vals, prefix=prefix)
 
-    decoration = draw(spec.decoration, area[0], top, values, "p1-sheet")
-    if spec.hatch:
-        # Hatch underneath the border, headings and fallback text.
-        plans.extend(decoration[:1])
-        plans.extend(_hatch_plans(painter, spec, top, height))
-        plans.extend(decoration[1:])
-    else:
-        plans.extend(decoration)
-    for index, entry in enumerate(display_entries):
-        column, row = divmod(index, rows)
-        is_title = isinstance(entry, fallback_layout.FallbackTitleEntry)
-        vals: dict[str, str | int] = (
-            {"title": entry.title}
-            if isinstance(entry, fallback_layout.FallbackTitleEntry)
-            else {"payload": entry.text, "number": entry.line_number}
-        )
-        plans.extend(
-            draw(
-                spec.title if is_title else spec.row,
-                area[0] + column * (column_width + spec.column_gap),
-                top + spec.top + row * stride + (title_extra if column or row else 0),
-                vals,
-                f"p1-fallback-{index}",
-                density.title_size if is_title else density.font_size,
-                True,
-                density.title_height if is_title else None,
-            )
-        )
-    placed = tuple(
-        fallback_layout.FallbackPageEntry(
-            entry,
-            index,
-            None if isinstance(entry, fallback_layout.FallbackTitleEntry) else entry.line_number,
-        )
-        for index, entry in enumerate(entries)
+def _sheet_content(
+    painter: Artwork,
+    text: fallback_layout.FallbackCursor,
+    place: RowsPlace,
+    values: dict[str, str | int],
+    where: str,
+) -> _MeasuredSheet:
+    """Return the lines at the first size at which all of them fit the room of their stack."""
+    stack = place.element.stack
+    assert stack is not None and stack.lines is not None
+    refusal: NoRoomForLine | None = None
+    for size in stack.lines.sizes:
+        try:
+            measured = _at_size(LineRows(painter, place, size, values=values), text)
+        except NoRoomForLine as exc:
+            refusal = exc
+            continue
+        if measured is not None:
+            return measured
+        refusal = None
+    if refusal is not None:
+        raise ValueError(f"{where}: {place.key}: {refusal}") from refusal
+    raise ValueError(
+        f"{where}: {place.key}: the fallback text does not fit its room of"
+        f" {place.room.width_mm:.1f} x {place.room.height_mm:.1f} mm at any readable size"
     )
-    summary = fallback_layout.build_fallback_summary(
-        inputs, sections, (fallback_layout.FallbackPage(1, tuple(placed)),)
+
+
+def _at_size(rows: LineRows, text: fallback_layout.FallbackCursor) -> _MeasuredSheet | None:
+    """Return the text cut into lines and columns at one size, or nothing if it does not fit.
+
+    A longer last number makes shorter lines, so the text is cut until its numbers hold.
+    """
+
+    def cut(
+        longest: Mapping[int, int],
+    ) -> tuple[LineRows, tuple[fallback_layout.FallbackEntry, ...]]:
+        sized = rows.with_numbers_to(longest.get(0, 0))
+        return sized, text.rest(sized.line_length())
+
+    rows, entries = fallback_layout.cut_until_numbers_fit(cut, lambda made: (_printed(made[1]),))
+    titled = entries
+    if not isinstance(entries[0], fallback_layout.FallbackTitleEntry):
+        titled = (fallback_layout.FallbackTitleEntry(0, _UNTITLED), *entries)
+    built = [_row(rows, entry, index) for index, entry in enumerate(titled)]
+    room = flow.Size(rows.cell_width_mm, rows.room.height_mm)
+    columns = flow.in_columns(built, rows.columns, room, rows.layout.balanced_columns)
+    return _MeasuredSheet(rows, entries, columns) if columns else None
+
+
+def _printed(entries: Sequence[fallback_layout.FallbackEntry]) -> fallback_layout.FallbackPage:
+    """Return what the one page of a sheet prints, for the check that none of it is lost."""
+    return fallback_layout.FallbackPage(
+        1,
+        tuple(
+            fallback_layout.FallbackPageEntry(
+                entry,
+                index,
+                None
+                if isinstance(entry, fallback_layout.FallbackTitleEntry)
+                else entry.line_number,
+            )
+            for index, entry in enumerate(entries)
+        ),
     )
-    return [plans], summary
 
 
-def _fit_qr(painter: Artwork, art: PageArtwork, gap: float | None, bottom: float) -> PageArtwork:
-    """Keep a compact sheet's QR full-sized unless its fallback needs the space."""
-    if gap is None:
-        return art
-    fitted = []
-    for element in expanded_elements(painter.definition, art.elements):
-        if element.qr_slot is not None:
-            if element.kind != "image":
-                raise ValueError("Sheet QR fitting requires an unframed QR image")
-            x, y, width, height = element.box
-            size = min(width, height, bottom - gap - y)
-            if size <= 0:
-                raise ValueError("Sheet QR image does not fit above the fallback card")
-            element = element.model_copy(update={"box": (x + width - size, y, size, size)})
-        fitted.append(element)
-    return art.model_copy(update={"elements": tuple(fitted)})
-
-
-def _center_qr(painter: Artwork, art: PageArtwork, top: float | None, bottom: float) -> PageArtwork:
-    """Center the complete QR group above the measured fallback card."""
-    if top is None:
-        return art
-    elements = expanded_elements(painter.definition, art.elements)
-    qr = [element for element in elements if element.qr_slot is not None]
-    if not qr:
-        raise ValueError("Sheet QR centering requires a QR group")
-    start = min(element.box[1] for element in qr)
-    end = max(element.box[1] + element.box[3] for element in qr)
-    if end - start > bottom - top:
-        raise ValueError("Sheet QR group does not fit above the fallback card")
-    offset = (top + bottom - start - end) / 2
-    centered = []
-    for element in elements:
-        if element.qr_slot is not None:
-            x, y, width, height = element.box
-            element = element.model_copy(update={"box": (x, y + offset, width, height)})
-            if element.line:
-                x1, y1, x2, y2 = element.line
-                element = element.model_copy(update={"line": (x1, y1 + offset, x2, y2 + offset)})
-        centered.append(element)
-    return art.model_copy(update={"elements": tuple(centered)})
-
-
-def _sheet_content(painter: Artwork, inputs: RenderInputs, spec: SheetFallback) -> _MeasuredSheet:
-    sx, sy = painter.scale
-    area = spec.box
-    for density in spec.profiles:
-        column_width = (
-            area[2] - 2 * spec.padding - (density.columns - 1) * spec.column_gap
-        ) / density.columns
-        font = replace(text_style(painter.definition, spec.body_style), size_pt=density.font_size)
-        width = column_width * sx - spec.payload_inset
-        if spec.numbering == "inline":
-            width -= painter.surface.measure_text_width("99. ", font)
-        payload_width = min(
-            (
-                element.box[2]
-                + (column_width - (area[2] - 2 * spec.padding) if element.stretch_x else 0)
-            )
-            * sx
-            for element in expanded_elements(painter.definition, spec.row)
-            if "{payload}" in element.text
-        )
-        width = min(width, payload_width)
-        length = measured_grouped_line_length(
-            painter.surface,
-            style=font,
-            alphabet=ZBASE32_ALPHABET,
-            group_size=4,
-            max_width_mm=width,
-            safety_mm=spec.safety,
-        )
-        sections = fallback_layout.fallback_sections(
-            inputs.fallback_sections or (), group_size=4, line_length=length
-        )
-        entries = fallback_layout.fallback_entries(sections)
-        stride = (density.row_height + density.row_gap) / sy
-        capacity = math.floor(
-            (area[3] - spec.top - spec.bottom - density.title_extra_height / sy) / stride
-        )
-        if capacity > 0 and len(entries) + int(not sections[0].title) <= capacity * density.columns:
-            break
-    else:
-        raise ValueError("Recovery sheet fallback exceeds its readable one-page capacity")
-    return _MeasuredSheet(density, sections, entries, column_width, capacity)
-
-
-def _hatch_plans(
-    painter: Artwork, spec: SheetFallback, top: float, height: float
-) -> list[PaintPlan]:
-    """Place hatch lines from template coordinates into physical page coordinates."""
-    assert spec.hatch is not None
-    sx, sy = painter.scale
-    area = spec.box
-    plans: list[PaintPlan] = []
-    left = (area[0] + spec.hatch_inset) * sx
-    right = (area[0] + area[2] - spec.hatch_inset) * sx
-    ht = (height - 2 * spec.hatch_inset) * sy
-    yt = (top + spec.hatch_inset) * sy
-    offset = left - ht
-    index = 0
-    while offset <= right:
-        x1 = max(left, offset)
-        y1 = yt + max(0, left - offset)
-        x2 = min(right, offset + ht)
-        y2 = yt + ht - max(0, offset + ht - right)
-        if y1 <= yt + ht and y2 >= yt and (x1 != x2 or y1 != y2):
-            plans.append(
-                Line(f"p1-sheet-hatch-{index}", color(spec.hatch), 0.12).plan(
-                    painter.surface, start_x_mm=x1, start_y_mm=y1, end_x_mm=x2, end_y_mm=y2
-                )
-            )
-        offset += spec.hatch_step
-        index += 1
-    return plans
+def _row(rows: LineRows, entry: fallback_layout.FallbackEntry, index: int) -> flow.Node:
+    """Return one title or line as a row."""
+    key = f"p1-fallback-{index}"
+    if isinstance(entry, fallback_layout.FallbackTitleEntry):
+        return rows.title(key, entry.title)
+    return rows.line(key, entry.text, entry.line_number, space_after_mm=rows.size.row_gap)

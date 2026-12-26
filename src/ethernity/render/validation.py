@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from collections import Counter
 
-from ethernity.encoding.framing import encode_frame
 from ethernity.render.checks import (
     validate_fallback_summary,
     validate_fallback_text_in_pdf,
@@ -142,11 +141,9 @@ def expected_physical_qr_payloads(
 ) -> tuple[bytes, ...]:
     """Resolve the exact payload bytes for each recorded physical QR placement."""
 
-    payloads = inputs.qr_payloads
-    if payloads is None:
-        payloads = tuple(encode_frame(frame) for frame in inputs.frames)
     encoded = tuple(
-        payload.encode("utf-8") if isinstance(payload, str) else payload for payload in payloads
+        payload.encode("utf-8") if isinstance(payload, str) else payload
+        for payload in inputs.encoded_payloads()
     )
     return tuple(encoded[index] for index in document_summary.physical_qr_payload_indexes)
 

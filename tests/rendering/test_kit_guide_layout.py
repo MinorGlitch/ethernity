@@ -64,14 +64,21 @@ def test_kit_guide_other_designs_fit_the_same_reconstruction_steps(tmp_path, des
             assert line in text
 
 
+CARD_TEXTS = {
+    "scan": ("scan-heading", "scan", "paste", "save"),
+    "open": ("open-heading", "open", "offline"),
+    "help": ("help-heading", "text", "parts", "browser"),
+    "keep": ("keep-heading", "keep"),
+}
+
+
 def assert_compact_cards_contain_their_text(guide):
     panels = []
-    for name in ("scan", "open", "help", "keep"):
-        panel = next(
-            c.rect for c in guide.components if c.component_id.endswith(f"-{name}-card-0-panel")
-        )
-        contents = [c for c in guide.components if f"-{name}-0-" in c.component_id]
-        assert contents
+    by_id = {c.component_id: c for c in guide.components}
+    prefix = next(iter(by_id)).split("-")[0]
+    for name, texts in CARD_TEXTS.items():
+        panel = by_id[f"{prefix}-guide-0-{name}-card-0-panel"].rect
+        contents = [by_id[f"{prefix}-guide-0-{key}"] for key in texts]
         for content in contents:
             used = content.used_rect
             assert used is not None
@@ -98,6 +105,5 @@ def test_kit_guide_content_components_are_shared_across_designs_and_sizes():
         for design in ("archive", "ledger", "maritime")
         for paper in ("A4", "LETTER", "A5")
     ]
-    for name in ("intro", "scan", "open", "help", "keep"):
-        components = [template.components[f"kit-guide-{name}"] for template in templates]
-        assert all(component == components[0] for component in components)
+    components = [template.components["kit-guide-compact"] for template in templates]
+    assert all(component == components[0] for component in components)

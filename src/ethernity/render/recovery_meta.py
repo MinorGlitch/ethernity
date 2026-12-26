@@ -45,16 +45,6 @@ class RecoveryMeta:
     signing_pub_lines: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class RecoveryPassphraseDisplay:
-    """Typed printable passphrase field with guidance separate from secret data."""
-
-    label: str
-    guidance: str
-    value_lines: tuple[str, ...]
-    print_mode: str
-
-
 def wrap_passphrase(passphrase: str, *, words_per_line: int = 6) -> tuple[str, ...]:
     """Build a lossless printable representation of a passphrase.
 
@@ -137,17 +127,6 @@ def _decode_passphrase_parts(lines: Sequence[str]) -> str:
             raise ValueError("JSON passphrase part must decode to a string")
         decoded_parts.append(decoded_part)
     return "".join(decoded_parts)
-
-
-def recovery_passphrase_display(meta: RecoveryMeta) -> RecoveryPassphraseDisplay:
-    """Return the typed printable passphrase field for a recovery document."""
-
-    return RecoveryPassphraseDisplay(
-        label=meta.passphrase_label,
-        guidance=meta.passphrase_instructions,
-        value_lines=meta.passphrase_lines,
-        print_mode=meta.passphrase_print_mode,
-    )
 
 
 def split_signing_pub_tokens(lines: Sequence[str]) -> list[str]:
@@ -237,20 +216,6 @@ def build_recovery_meta(
     )
 
 
-def recovery_meta_lines_extra(meta: RecoveryMeta) -> int:
-    signing_lines = 0
-    if meta.signing_pub_lines:
-        signing_lines = max(2, len(meta.signing_pub_lines) + 1)
-
-    passphrase_lines = 0
-    if meta.passphrase:
-        passphrase_lines = max(1, len(meta.passphrase_lines)) + int(
-            bool(meta.passphrase_instructions)
-        )
-
-    return int(meta.quorum_value is not None) + signing_lines + passphrase_lines
-
-
 __all__ = [
     "PASSPHRASE_JSON_LABEL",
     "PASSPHRASE_JSON_INSTRUCTIONS",
@@ -260,13 +225,10 @@ __all__ = [
     "PASSPHRASE_PRINT_MODE_JSON_PARTS",
     "PASSPHRASE_PRINT_MODE_LITERAL",
     "RecoveryMeta",
-    "RecoveryPassphraseDisplay",
     "build_recovery_meta",
     "decode_printed_passphrase",
     "passphrase_print_label",
     "passphrase_print_mode",
     "passphrase_uses_literal_print_mode",
-    "recovery_passphrase_display",
-    "recovery_meta_lines_extra",
     "wrap_passphrase",
 ]

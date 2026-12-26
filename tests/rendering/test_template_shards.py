@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from functools import cache
 
@@ -20,6 +21,7 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import engine
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
+from ethernity.render.template import Template
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.template_samples import DESIGNS, SIZES, inputs_for
@@ -193,22 +195,56 @@ def test_signing_sheet_instructions_and_specs_use_actual_quorum(
         assert "this shard alone cannot recover" not in text
 
 
-@pytest.mark.parametrize("missing_qr", (False, True))
-def test_sheet_qr_centering_rejects_impossible_layout(tmp_path, monkeypatch, missing_qr):
+def _too_short(sheet):
+    sheet["box"] = (0, 53, 210, 110)
+
+
+def _without_rows(sheet):
+    sheet["stack"]["children"] = sheet["stack"]["children"][:1]
+
+
+def _stack_with_lines(element):
+    stack = element.get("stack") or {}
+    if stack.get("lines"):
+        return stack
+    found = (_stack_with_lines(child) for child in stack.get("children", ()))
+    return next((stack for stack in found if stack), None)
+
+
+def _rows_of_its_own(sheet):
+    stack = _stack_with_lines(sheet)
+    stack["lines"] = None
+    stack["rows"] = {"row": {"key": "row", "kind": "panel", "height": 4}}
+
+
+def _too_narrow(sheet):
+    sheet["box"] = (0, 53, 38, 215)
+
+
+def _without_a_code(sheet):
+    sheet["stack"]["children"] = sheet["stack"]["children"][1:]
+
+
+# What is said of a sheet with the columns of its smallest size too narrow for four letters.
+_NO_GROUP = "has no room for one group of a fallback line"
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    (
+        (_too_short, "p1-lines: the fallback text does not fit its room of 182.0 x .* mm"),
+        (_too_narrow, f"p1-lines: a row 3.0 mm wide {_NO_GROUP} at 6.5 pt"),
+        (_without_rows, "p1: this page has no stack that takes rows"),
+        (_rows_of_its_own, "p1-lines: a sheet prints its text in a stack with lines"),
+        (_without_a_code, "paper A4 .*: the document has 1 QR codes and its pages show 0"),
+    ),
+)
+def test_sheet_without_room_for_its_fallback_text_is_refused(tmp_path, monkeypatch, change, error):
     inputs = inputs_for(tmp_path, "archive", "shard")
-    template = load_page_template("archive", inputs.page_size)
-    document = template.document("shard")
-    if missing_qr:
-        document = document.model_copy(
-            update={"first": document.first.model_copy(update={"elements": ()})}
-        )
-        error = "requires a QR group"
-    else:
-        document = document.model_copy(
-            update={"sheet": document.sheet.model_copy(update={"qr_area_top": 270})}
-        )
-        error = "does not fit above the fallback card"
-    template = template.model_copy(update={"documents": {"shard": document}})
+    data = load_page_template("archive", inputs.page_size).model_dump()
+    document = data["documents"][data["documents"]["shard"].get("use", "shard")]
+    change(next(element for element in document["first"]["elements"] if element["key"] == "sheet"))
+    template = Template.model_validate_json(json.dumps(data))
     monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
     with pytest.raises(ValueError, match=error):
         plan_document(build_document_surface(inputs), inputs)

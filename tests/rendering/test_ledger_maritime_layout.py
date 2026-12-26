@@ -13,6 +13,7 @@ from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
 from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.template_samples import A5, NARROW
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -79,9 +80,7 @@ def test_shards_share_layout_identity_cards_and_centered_qrs(documents):
         assert "MANUAL FALLBACK" not in texts[0]
         assert "RAW TEXT FALLBACK" not in texts[0]
         page = result.layout_report.pages[0]
-        fallback = next(
-            c.rect for c in page.components if c.component_id.endswith("fallback-0-panel")
-        )
+        fallback = next(c.rect for c in page.components if c.component_id.endswith("-sheet-panel"))
         assert "SHARD PAYLOAD" in texts[0]
         if paper != "A5":
             instruction_card = next(
@@ -185,6 +184,28 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
             )
 
 
+@pytest.mark.parametrize("size", (A5, NARROW), ids=lambda size: f"{size.width_mm:g}")
+@pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard"))
+@pytest.mark.parametrize("design", DESIGNS)
+def test_header_values_of_small_pages_stand_clear_of_their_box(tmp_path, design, kind, size):
+    """A value that ends on the border of its box looks cut off by it."""
+    case = VisualBaselineCase(design, kind, size.name, size)
+    result = render_frames_to_pdf(build_sample_inputs(case, tmp_path / "document.pdf"))
+    values = 0
+    for page in result.layout_report.pages:
+        parts = {c.component_id: c for c in page.components}
+        for key, value in parts.items():
+            box = parts.get(key.replace("-meta-value-", "-meta-rule-"))
+            if "-meta-value-" not in key or box is None:
+                continue
+            label = parts[key.replace("-meta-value-", "-meta-label-")]
+            assert box.rect.right_mm - value.used_rect.right_mm >= 0.75
+            assert value.used_rect.x_mm - label.used_rect.right_mm >= 0.75
+            assert value.font_size_pt >= 6.5
+            values += 1
+    assert values >= 2 * len(result.layout_report.pages)
+
+
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("paper", PAPERS)
 @pytest.mark.parametrize("mode", (UpdateMode.CUMULATIVE, UpdateMode.INCREMENTAL))
@@ -223,7 +244,7 @@ def test_dense_serif_sheet_heading_has_its_own_height(tmp_path, design):
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Dense serif shard")
     assert result.document_summary.page_count == 1
     page = result.layout_report.pages[0]
-    title = next(c for c in page.components if c.component_id.endswith("fallback-0-title-0-title"))
-    row = next(c for c in page.components if c.component_id.endswith("fallback-1-row-0-line"))
-    assert title.rect.height_mm == pytest.approx(2.5)
+    title = next(c for c in page.components if c.component_id.endswith("-fallback-0-title"))
+    row = next(c for c in page.components if c.component_id.endswith("-fallback-1-words"))
+    assert title.rect.height_mm > row.rect.height_mm
     assert title.rect.bottom_mm <= row.rect.y_mm + 1e-6

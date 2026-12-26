@@ -13,7 +13,14 @@ import zxingcpp
 from PIL import Image, ImageChops
 
 from ethernity.render.errors import RenderValidationError
-from ethernity.render.types import LayoutReport, PageLayout, RenderRect
+from ethernity.render.geometry import text_matrix
+from ethernity.render.types import (
+    PAINT_TOLERANCE_MM,
+    POINT_TO_MM,
+    LayoutReport,
+    PageLayout,
+    RenderRect,
+)
 from ethernity.security.resource_worker import (
     DisposableWorkerError,
     WorkerLimits,
@@ -23,8 +30,6 @@ from ethernity.security.resource_worker import (
 _DPI = 300
 _SCALE = _DPI / 72.0
 _MM_TO_PIXEL = _DPI / 25.4
-_POINT_TO_MM = 25.4 / 72.0
-_POSITION_TOLERANCE_MM = 0.02
 _MAX_PAGE_PIXELS = 25_000_000
 _MIN_QR_CONTRAST = 64
 
@@ -99,30 +104,23 @@ def _validate_text_objects(
     height_pt: float,
     label: str,
 ) -> None:
-    expected = tuple(
-        (component, line)
-        for component in plan.components
-        for line in component.text_lines
-        if line.text
-    )
+    expected = plan.painted_text_lines()
     for obj, (component, line) in zip(objects, expected, strict=False):
         matrix = obj.get_matrix().get()
-        x_mm = matrix[4] * _POINT_TO_MM
-        baseline_y_mm = (height_pt - matrix[5]) * _POINT_TO_MM
-        metadata = component.text_metadata
-        value_label = metadata.role.replace("_", " ") if metadata else "planned text"
+        x_mm = matrix[4] * POINT_TO_MM
+        baseline_y_mm = (height_pt - matrix[5]) * POINT_TO_MM
         if (
-            abs(x_mm - line.x_mm) > _POSITION_TOLERANCE_MM
-            or abs(baseline_y_mm - line.baseline_y_mm) > _POSITION_TOLERANCE_MM
+            abs(x_mm - line.x_mm) > PAINT_TOLERANCE_MM
+            or abs(baseline_y_mm - line.baseline_y_mm) > PAINT_TOLERANCE_MM
             or any(
                 abs(value - target) > 1e-5
-                for value, target in zip(matrix[:4], (1, 0, 0, 1), strict=True)
+                for value, target in zip(matrix[:4], text_matrix(line.angle_deg), strict=True)
             )
-            or component.font_size_pt is None
-            or abs(obj.get_font_size() - component.font_size_pt) > 0.01
+            or abs(obj.get_font_size() - line.font_size_pt) > 0.01
         ):
             raise RenderValidationError(
-                f"{label} has missing or incorrect {value_label} at its planned placement",
+                f"{label} has missing or incorrect {component.value_label} "
+                "at its planned placement",
                 details={"page_number": plan.page_number, "component_id": component.component_id},
             )
         color = tuple(ctypes.c_uint() for _ in range(4))
@@ -134,7 +132,9 @@ def _validate_text_objects(
             *line.color,
             255,
         ):
-            raise RenderValidationError(f"{label} has invisible or incorrect {value_label} paint")
+            raise RenderValidationError(
+                f"{label} has invisible or incorrect {component.value_label} paint"
+            )
     if len(objects) != len(expected):
         raise RenderValidationError(f"{label} painted text does not match its layout report")
 

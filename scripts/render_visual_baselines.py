@@ -45,6 +45,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
 from ethernity.render.recovery_meta import build_recovery_meta
+from ethernity.render.template import FallbackLines, LayoutElement, Template
 from ethernity.render.types import (
     ComponentLayout,
     DocumentOrigin,
@@ -713,13 +714,9 @@ def validate_qr_scans(
 
 
 def requires_manual_fallback_line_numbers(case: VisualBaselineCase) -> bool:
-    """Return whether this design/document renders explicitly numbered manual fallback rows."""
+    """Return whether this design/document numbers its manual fallback rows."""
 
-    page = case.page_spec or resolve_paper_size(case.paper_size)
-    document = load_page_template(case.design, page).document(case.doc_type)
-    return document.recovery is not None or (
-        document.sheet is not None and document.sheet.numbering != "none"
-    )
+    return any(lines.number_style is not None for lines, _ in _fallback_holders(case))
 
 
 def is_manual_fallback_line_number_component(
@@ -736,45 +733,98 @@ def is_fallback_component(
     component_id: str,
     role: Literal["number", "payload", "panel"],
 ) -> bool:
-    """Match measured fallback components to their expanded template definitions."""
+    """Match measured components to the rows that print fallback lines.
 
-    return any(component_id.endswith(f"-{key}") for key in _fallback_component_keys(case, role))
+    The rows name their parts themselves: the number of a line ends in ``-number`` and its
+    words in ``-words``. The panel is the one the design draws behind the lines.
+    """
+
+    if role == "panel":
+        return any(component_id.endswith(f"-{key}") for key in _fallback_panel_keys(case))
+    if "-fallback-" not in component_id:
+        return False
+    if role == "number":
+        return requires_manual_fallback_line_numbers(case) and component_id.endswith("-number")
+    return component_id.endswith("-words")
 
 
 @cache
-def _fallback_component_keys(
-    case: VisualBaselineCase, role: Literal["number", "payload", "panel"]
-) -> tuple[str, ...]:
+def _fallback_holders(
+    case: VisualBaselineCase,
+) -> tuple[tuple[FallbackLines, tuple[LayoutElement, ...]], ...]:
+    """Return the lines of each page class and the panels the design draws behind them."""
     page = case.page_spec or resolve_paper_size(case.paper_size)
     template = load_page_template(case.design, page)
     document = template.document(case.doc_type)
-    if document.sheet:
-        elements = document.sheet.decoration if role == "panel" else document.sheet.row
-        if role == "panel" and not elements and not document.sheet.bottom_anchor:
-            elements = tuple(
-                element
-                for element in expanded_elements(template, document.first.elements)
-                if element.box == document.sheet.box
-            )
-    elif document.recovery:
-        profiles = (document.recovery.first, document.recovery.continuation)
-        elements = tuple(
-            element
-            for profile in profiles
-            for element in (profile.section if role == "panel" else profile.row)
-        )
+    if document.recovery:
+        pages = (document.first, document.page(2))
     else:
-        return ()
+        pages = (document.first,)
+    found = []
+    for art in pages:
+        elements = expanded_elements(template, art.elements) if document.recovery else art.elements
+        try:
+            holder, beside = _rows_holder(elements)
+        except LookupError:
+            continue
+        assert holder.stack is not None and holder.stack.lines is not None
+        lines = holder.stack.lines
+        if lines.section is not None:
+            behind: tuple[LayoutElement, ...] = (lines.section,)
+        elif document.recovery:
+            behind = ()
+        else:
+            behind = beside or tuple(
+                element
+                for element in expanded_elements(template, art.elements)
+                if element.box == holder.box and element.stack is None
+            )
+        found.append((lines, behind))
+    return tuple(found)
+
+
+@cache
+def _fallback_panel_keys(case: VisualBaselineCase) -> tuple[str, ...]:
+    page = case.page_spec or resolve_paper_size(case.paper_size)
+    template = load_page_template(case.design, page)
     return tuple(
         element.key
-        for element in expanded_elements(template, elements)
-        if (
-            element.kind == "panel" and element.fill is not None
-            if role == "panel"
-            else element.kind == "text"
-            and (f"{{{role}}}" in element.text or f"{{{role}:" in element.text)
-        )
+        for _, behind in _fallback_holders(case)
+        for element in _drawn_elements(template, behind)
+        if element.kind == "panel" and element.fill is not None
     )
+
+
+def _rows_holder(
+    elements: Sequence[LayoutElement],
+) -> tuple[LayoutElement, tuple[LayoutElement, ...]]:
+    """Return the stack that holds the fallback lines and what is stacked with it."""
+    for element in elements:
+        if element.stack is None:
+            continue
+        if element.stack.lines:
+            return element, ()
+        for child in element.stack.children:
+            if child.stack is not None and child.stack.lines:
+                return child, element.stack.children
+        try:
+            return _rows_holder(element.stack.children)
+        except LookupError:
+            continue
+    raise LookupError("no stack holds fallback lines")
+
+
+def _drawn_elements(
+    template: Template, elements: Sequence[LayoutElement]
+) -> tuple[LayoutElement, ...]:
+    """Return what the elements draw, with stacks and components opened up."""
+    drawn: list[LayoutElement] = []
+    for element in elements:
+        if element.stack is not None:
+            drawn.extend(_drawn_elements(template, element.stack.children))
+        else:
+            drawn.extend(expanded_elements(template, (element,)))
+    return tuple(drawn)
 
 
 def pdf_poppler_warnings(pdf_path: Path) -> tuple[tuple[str, ...] | None, str | None]:
@@ -869,6 +919,8 @@ def _scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
     positioned = sorted(
         (result.position.top_left.y, result.position.top_left.x, bytes(result.bytes))
         for result in results
+        # The reader also reports Micro QR codes, and can find one in the corner of a QR code.
+        if result.format == zxingcpp.BarcodeFormat.QRCode
     )
     rows: list[list[tuple[int, int, bytes]]] = []
     tolerance_px = dpi / 25.4

@@ -2,23 +2,33 @@
 
 from __future__ import annotations
 
+import json
 import re
+from itertools import groupby, pairwise
 
 import pytest
 from pypdf import PdfReader
 
+from ethernity.encoding.framing import encode_frame
+from ethernity.encoding.zbase32 import encode_zbase32
+from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
-from ethernity.render.direct_pdf import fallback_layout
-from ethernity.render.direct_pdf.artwork import Artwork
-from ethernity.render.direct_pdf.artwork_recovery import fallback_plans
+from ethernity.render.direct_pdf import document_inputs, engine
+from ethernity.render.direct_pdf.artwork import Artwork, document_values
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import build_document_surface
+from ethernity.render.direct_pdf.fallback_rows import LineRows
+from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.types import PdfRect
+from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.rendering.fallback_lines import MONO, ROW_MM, lay_out, lines_of, plain, width_for
 from tests.support.template_samples import DESIGNS, SIZES, inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
+
+A5 = PaperSize("A5", "A5", 148, 210)
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -49,26 +59,389 @@ def test_large_fallback_has_no_missing_or_repeated_data(tmp_path, design, size):
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="large fallback")
 
 
+def _page_values(inputs, number):
+    """Return what a recovery page prints besides its fallback lines."""
+    context = document_inputs.build_document_render_context(inputs, doc_type="recovery")
+    fields = recovery_fields(inputs.recovery_meta, single_line_passphrase=False)
+    return {
+        **document_values(context),
+        **fields.values(),
+        "print_mode": inputs.recovery_meta.passphrase_print_mode,
+        "page_number": number,
+        "page_count": 9,
+    }
+
+
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (SIZES[0], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize("size", (SIZES[0], A5, SIZES[-1]), ids=lambda size: size.name)
 def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, design, size):
     inputs = inputs_for(tmp_path, design, "recovery", size=size)
     template = load_page_template(design, size)
-    painter = Artwork(
-        build_document_surface(inputs), template, PdfRect(0, 0, size.width_mm, size.height_mm)
+    surface = build_document_surface(inputs)
+    painter = Artwork(surface, template, PdfRect(0, 0, size.width_mm, size.height_mm))
+    values = _page_values(inputs, 2)
+    place = painter.rows_place(template.document("recovery").page(2), values, prefix="p2")
+    (first, *_) = place.element.stack.lines.sizes
+    short = LineRows(painter, place, first, values=values)
+    rows = short.with_numbers_to(50000)
+    row = rows.line("p2-fallback-0-0-0", "ybnd rfgh jkmn", 50000)
+
+    (line,) = lines_of(row.place(PdfRect(0, 0, rows.cell_width_mm, rows.row_height_mm)))
+
+    assert line.text == "50000. ybnd rfgh jkmn"
+    assert not line.number.layout.overflow and not line.words.layout.overflow
+    assert line.number.rect.right_mm < line.words.rect.x_mm
+    label = surface.measure_text_width("50000.", line.number.fit.style)
+    assert line.number.rect.width_mm >= label
+    assert rows.row_height_mm == short.row_height_mm
+    assert rows.number_width_mm > short.number_width_mm
+    assert rows.line_length() <= short.line_length()
+
+
+def _forge(change, change_template=None):
+    """Return Forge on A4 with its recovery document changed."""
+    data = load_page_template("forge", SIZES[0]).model_dump()
+    if change_template is not None:
+        change_template(data)
+    change(data["documents"]["recovery"])
+    return Template.model_validate_json(json.dumps(data))
+
+
+def test_lines_of_a_row_stand_side_by_side_in_columns_of_one_width(tmp_path):
+    inputs = inputs_for(tmp_path, "forge", "recovery", payload_size=900)
+    plan = engine.plan_document(build_document_surface(inputs), inputs)
+    lines = {line.key: line.words.rect for line in lines_of(plan.page_plans[0].plans)}
+    left = lines["p1-fallback-0-1-0"]
+    right = lines["p1-fallback-0-1-1"]
+
+    assert (right.y_mm, right.width_mm) == pytest.approx((left.y_mm, left.width_mm))
+    assert right.x_mm > left.right_mm
+
+
+def test_recovery_page_without_a_stack_for_its_lines_is_refused(tmp_path, monkeypatch):
+    def leave_out_rows(document):
+        elements = document["continuation"]["elements"]
+        document["continuation"]["elements"] = [e for e in elements if e["key"] != "fallback"]
+
+    template = _forge(leave_out_rows)
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+
+    with pytest.raises(ValueError, match="p2: this page has no stack that takes rows"):
+        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+
+
+def test_recovery_page_with_rows_of_its_own_for_its_lines_is_refused(tmp_path, monkeypatch):
+    def rows_of_its_own(document):
+        stack = next(e for e in document["continuation"]["elements"] if e["key"] == "fallback")
+        stack["stack"]["lines"] = None
+        stack["stack"]["rows"] = {"row": {"key": "row", "kind": "panel", "height": 4}}
+
+    template = _forge(rows_of_its_own)
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+
+    with pytest.raises(
+        ValueError, match="p2-fallback: a recovery page prints its text in a stack with lines"
+    ):
+        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+
+
+def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypatch):
+    def leave_out_text(document):
+        page = document["recovery"]["passphrase"]["page"]
+        rule = {"key": "rule", "kind": "rule", "box": [10, 10, 50, 1], "fill": "#000000"}
+        page["elements"] = [rule]
+
+    template = _forge(leave_out_text)
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+
+    with pytest.raises(ValueError, match="no text outside a stack that prints {continuation_text}"):
+        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+
+
+def test_passphrase_page_with_its_passphrase_in_a_stack_is_refused(tmp_path, monkeypatch):
+    def move_text_into_a_stack(document):
+        page = document["recovery"]["passphrase"]["page"]
+        text = {
+            "key": "phrase",
+            "kind": "text",
+            "text": "{continuation_text}",
+            "style": "recovery-value",
+        }
+        stack = {"key": "column", "kind": "stack", "box": [10, 10, 100, 100]}
+        page["elements"] = [stack | {"stack": {"children": [text]}}]
+
+    template = _forge(move_text_into_a_stack)
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+
+    with pytest.raises(ValueError, match="no text outside a stack that prints {continuation_text}"):
+        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+
+
+def _set_line_height(document):
+    document["recovery"]["passphrase"]["line_height"] = 0
+
+
+def _add_component_without_a_box(document):
+    page = document["recovery"]["passphrase"]["page"]
+    page["elements"] = [
+        *page["elements"],
+        {"key": "loose", "kind": "group", "box": [0, 0, 0, 0], "ref": "loose"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    (
+        (_set_line_height, "line_height"),
+        (_add_component_without_a_box, "component 'loose': element 'words': .* needs a box"),
+    ),
+)
+def test_impossible_passphrase_page_is_refused_when_the_design_loads(change, message):
+    """A long passphrase is rare: its page is checked when the design loads, not when it prints."""
+
+    def with_component(data):
+        words = {
+            "key": "words",
+            "kind": "text",
+            "text": "Words",
+            "style": next(iter(data["styles"])),
+        }
+        data["components"]["loose"] = [words]
+
+    with pytest.raises(ValueError, match=message):
+        _forge(change, with_component)
+
+
+def _printed(tmp_path, monkeypatch, template, *payloads, design="archive", titled=True):
+    """Lay out a recovery document; return its inputs, its plan, and what each page prints.
+
+    A page is a list of (row, column, section, text), a title with no column. The text of
+    a line is its number and its words, as a reader of the page copies them.
+    """
+    made = lay_out(tmp_path, monkeypatch, template, *payloads, design=design, titled=titled)
+    pages = []
+    for page in made.plan.page_plans:
+        found = []
+        for text in page.plans:
+            name = re.fullmatch(r"p\d+-fallback-(\d+)-(\d+)-\d+-title", text.component_id)
+            if name and isinstance(text, TextBoxPlan):
+                found.append((int(name[2]), None, int(name[1]), text.lines[0].text))
+        for line in lines_of(page.plans):
+            section, row, column = (int(part) for part in line.key.split("-")[-3:])
+            found.append((row, column, section, line.text))
+        pages.append(sorted(found, key=lambda entry: (entry[0], entry[1] or 0)))
+    return made.inputs, made.plan, pages
+
+
+def _lines(pages):
+    return [text for page in pages for _, column, _, text in page if column is not None]
+
+
+def _groups(page):
+    """Return how many groups each full line of a page holds."""
+    return {
+        len(text.split(". ", 1)[1].split()) for _, column, _, text in page if column is not None
+    }
+
+
+def _payload(pages, section):
+    """Return the characters that the pages print for a section, without numbers and spaces."""
+    return "".join(
+        text.split(". ", 1)[1].replace(" ", "")
+        for page in pages
+        for _, column, found, text in page
+        if column is not None and found == section
     )
-    row = fallback_layout.FallbackPageEntry(
-        fallback_layout.FallbackLineEntry(0, 50000, "ybnd rfgh jkmn"), 0, 50000
+
+
+@pytest.mark.parametrize("columns", (1, 2))
+@pytest.mark.parametrize("gap", (1, 3))
+def test_gap_between_sections_is_kept_inside_a_page_and_dropped_at_its_top(
+    tmp_path, monkeypatch, columns, gap
+):
+    payloads = (b"x",) * 5
+    _, _, close = _printed(tmp_path, monkeypatch, plain(columns=columns), *payloads)
+
+    _, plan, pages = _printed(tmp_path, monkeypatch, plain(columns=columns, gap=gap), *payloads)
+
+    assert _lines(pages) == _lines(close)
+    assert len(pages) >= len(close)
+    assert plan.fallback_summary.consumed_section_count == 5
+    for page in pages:
+        assert page[0][0] == 0
+        assert page[-1][0] < 24 // ROW_MM
+        assert page[-1][1] is not None
+        for (row, _, section, _), (next_row, _, next_section, _) in pairwise(page):
+            if section != next_section:
+                assert next_row - row == gap + 1
+
+
+def _blocks(page):
+    """Return the lines of a page in blocks: the lines of one section, as they are painted."""
+    places = (
+        (int(section), int(row), int(column), line)
+        for line in page
+        for section, row, column in [line.key.split("-")[-3:]]
     )
-    page = fallback_layout.FallbackPage(2, (row,))
-    recovery = template.document("recovery").recovery
-    assert recovery is not None
-    for profile in (recovery.first, recovery.continuation):
-        plans = fallback_plans(painter, profile, page)
-        texts = [p for p in plans if isinstance(p, TextBoxPlan)]
-        assert any(p.lines[0].text.startswith("50000.") for p in texts)
-        assert all(not p.layout.overflow for p in texts)
-        if not profile.inline_number:
-            number = next(p for p in texts if p.lines[0].text == "50000.")
-            payload = next(p for p in texts if p.lines[0].text == "ybnd rfgh jkmn")
-            assert number.rect.right_mm < payload.rect.x_mm
+    return [list(block) for _, block in groupby(places, key=lambda place: place[0])]
+
+
+@pytest.mark.parametrize("columns", (1, 2))
+@pytest.mark.parametrize("titled", (True, False))
+def test_lines_go_down_each_column_and_no_row_holds_two_that_follow_each_other(
+    tmp_path, monkeypatch, columns, titled
+):
+    """Text that is copied from one row of a page arrives as one line, which no reader takes."""
+    template = plain(columns=columns, gap=1)
+
+    for size in (*range(1, 90, 6), 700):
+        made = lay_out(tmp_path, monkeypatch, template, b"x" * size, b"y" * size, titled=titled)
+        painted = [lines_of(page.plans) for page in made.plan.page_plans]
+
+        numbers = [line.number.lines[0].text for page in painted for line in page]
+        each = len(numbers) // 2
+        assert numbers == [f"{number:02d}." for number in range(1, each + 1)] * 2
+        for section, frame in enumerate(made.inputs.frames):
+            words = (line.words.lines[0].text for page in painted for line in page)
+            printed = "".join(list(words)[section * each :][:each]).replace(" ", "")
+            assert printed == encode_zbase32(encode_frame(frame))
+        for page in painted:
+            for block in _blocks(page):
+                places = [(row, column) for _, row, column, _ in block]
+                rows = {row for row, _ in places}
+                assert len(set(places)) == len(places)
+                assert len(rows) == max(min(len(block), 2), -(-len(block) // columns))
+                for (row, column), (next_row, next_column) in pairwise(places):
+                    assert next_row != row
+                    assert (next_row, next_column) in ((row + 1, column), (min(rows), column + 1))
+                tops = {row: line.words.rect.y_mm for _, row, _, line in block}
+                assert sorted(tops.values()) == [tops[row] for row in sorted(tops)]
+                for _, row, column, line in block:
+                    assert line.words.rect.y_mm == pytest.approx(tops[row])
+                    assert (line.words.rect.x_mm > block[0][3].words.rect.right_mm) == (column > 0)
+            blocks = [{row for _, row, _, _ in block} for block in _blocks(page)]
+            assert sum(len(block) for block in blocks) == len(set().union(*blocks))
+
+
+def test_numbers_continue_over_pages_and_a_title_stays_with_its_first_line(tmp_path, monkeypatch):
+    template = plain((10, 40, 180, 12))
+
+    _, _, pages = _printed(tmp_path, monkeypatch, template, b"x" * 600, b"y" * 600)
+
+    assert len(pages) > 4
+    number = 0
+    for page in pages:
+        for index, (row, column, _, text) in enumerate(page):
+            assert row == index
+            if column is None:
+                number = 0
+                assert index + 1 < len(page)
+                assert not text[0].isdigit()
+            else:
+                number += 1
+                assert text.startswith(f"{number:02d}. ")
+
+
+def test_title_that_would_end_a_page_starts_the_next_one(tmp_path, monkeypatch):
+    whole = plain((10, 40, 180, 80))
+    _, _, (only,) = _printed(tmp_path, monkeypatch, whole, b"first")
+    template = plain((10, 40, 180, (len(only) + 1) * ROW_MM))
+
+    _, _, pages = _printed(tmp_path, monkeypatch, template, b"first", b"second")
+
+    assert len(pages[0]) == len(only)
+    assert [column for _, column, _, _ in pages[1][:2]] == [None, 0]
+    assert pages[1][1][3].startswith("01. ")
+
+
+def test_page_that_cannot_keep_a_title_with_its_first_line_is_refused(tmp_path, monkeypatch):
+    template = plain((10, 40, 180, ROW_MM))
+
+    with pytest.raises(
+        ValueError,
+        match="fallback: page 1 cannot keep p1-fallback-0-0-0 with the row after it",
+    ):
+        _printed(tmp_path, monkeypatch, template, b"x")
+
+
+@pytest.mark.parametrize("titled", (True, False))
+def test_page_without_room_for_a_row_is_refused(tmp_path, monkeypatch, titled):
+    template = plain((10, 40, 180, ROW_MM - 1))
+
+    refusal = (
+        r"design '\w+', document 'recovery', paper A4 \(210 x 297 mm\):"
+        " fallback: page 1 has no room for p1-fallback-0-0-0"
+    )
+    with pytest.raises(ValueError, match=refusal):
+        _printed(tmp_path, monkeypatch, template, b"x", titled=titled)
+
+
+@pytest.mark.parametrize("width", (140, 190))
+def test_each_page_holds_the_rows_its_stack_has_room_for(tmp_path, monkeypatch, width):
+    template = plain((10, 50, width, 30), (10, 40, width, 43))
+
+    inputs, plan, pages = _printed(tmp_path, monkeypatch, template, b"x" * 4000)
+
+    assert [len(page) for page in pages[:-1]] == [7, *[10] * (len(pages) - 2)]
+    assert {len(line) for line in _lines(pages[:1])} == {len(_lines(pages)[0])}
+    frame = inputs.frames[0]
+    assert _payload(pages, 0) == encode_zbase32(encode_frame(frame))
+    assert plan.fallback_summary.emitted_line_count == len(_lines(pages))
+
+
+def test_wider_rows_hold_longer_lines_on_fewer_pages(tmp_path, monkeypatch):
+    narrow = _printed(tmp_path, monkeypatch, plain((10, 50, 140, 100)), b"x" * 4000)[2]
+    wide = _printed(tmp_path, monkeypatch, plain((10, 50, 190, 100)), b"x" * 4000)[2]
+
+    assert len(_lines(wide)[0]) > len(_lines(narrow)[0])
+    assert len(wide) < len(narrow)
+
+
+def test_wider_later_pages_print_longer_lines_and_lose_nothing(tmp_path, monkeypatch):
+    template = plain((10, 50, 120, 60), (10, 40, 190, 80))
+
+    inputs, _, pages = _printed(tmp_path, monkeypatch, template, b"x" * 4000)
+
+    assert len(pages) > 1
+    first = {len(text) for text in _lines(pages[:1])}
+    later = {len(text) for text in _lines(pages[1:-1])}
+    assert len(first) == len(later) == 1
+    assert max(later) > max(first)
+    assert _payload(pages, 0) == encode_zbase32(encode_frame(inputs.frames[0]))
+
+
+def test_longer_numbers_make_shorter_lines_on_the_pages_that_print_them(tmp_path, monkeypatch):
+    template = plain((10, 40, width_for(16), 80))
+
+    inputs, _, pages = _printed(tmp_path, monkeypatch, template, b"x" * 12_000)
+
+    numbers = [int(text.split(". ")[0]) for text in _lines(pages)]
+    assert numbers == list(range(1, len(numbers) + 1))
+    longest = [int(_lines([page])[-1].split(". ")[0]) for page in pages[:-1]]
+    assert longest[1] < 100 <= longest[-1]
+    assert [_groups(page) for page in pages[:-1]] == [
+        {16} if number < 100 else {15} for number in longest
+    ]
+    assert _payload(pages, 0) == encode_zbase32(encode_frame(inputs.frames[0]))
+
+
+def test_first_page_with_longer_numbers_prints_shorter_lines(tmp_path, monkeypatch):
+    small = MONO | {"size_pt": 6}
+    rows = 105
+    template = plain((10, 10, width_for(20, small), rows * 2.6), mono=small, row_mm=2.6)
+    sparse = _printed(tmp_path, monkeypatch, template, b"s" * 3_000)[2]
+
+    dense = _printed(tmp_path, monkeypatch, template, b"d" * 12_000)[2]
+
+    assert len(sparse[0]) < 100 <= len(dense[0]) == rows
+    assert _groups(sparse[0][:-1]) == {20}
+    assert _groups(dense[0]) == {19}
+
+
+def test_first_page_of_a_design_that_says_so_takes_one_section(tmp_path, monkeypatch):
+    template = plain((10, 40, 180, 80), columns=2)
+
+    _, _, pages = _printed(tmp_path, monkeypatch, template, b"x", b"y", b"z", design="forge")
+
+    assert [{section for _, _, section, _ in page} for page in pages] == [{0}, {1, 2}]
+    assert [column for _, column, _, _ in pages[1]] == [None, 0, None, 0]

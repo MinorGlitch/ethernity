@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from ethernity.encoding.framing import Frame, encode_frame
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.page_sizes import (
     DEFAULT_PAPER_SIZE_NAME,
@@ -33,9 +34,12 @@ from ethernity.page_sizes import (
 from ethernity.render.doc_types import SHARD_DOC_TYPES
 
 if TYPE_CHECKING:
-    from ethernity.encoding.framing import Frame
     from ethernity.qr.codec import QrConfig
     from ethernity.render.recovery_meta import RecoveryMeta
+
+POINT_TO_MM = 25.4 / 72.0
+# How far painted content may sit from its measured place before validation rejects it.
+PAINT_TOLERANCE_MM = 0.02
 
 
 @dataclass(frozen=True)
@@ -133,6 +137,13 @@ class RenderInputs:
         normalized_context["paper_size"] = resolved_page_size.name
         object.__setattr__(self, "context", normalized_context)
 
+    def encoded_payloads(self) -> tuple[bytes | str, ...]:
+        """Return the given QR payloads, or the encoded frames when none were given."""
+
+        if self.qr_payloads is not None:
+            return tuple(self.qr_payloads)
+        return tuple(encode_frame(frame) for frame in self.frames)
+
 
 @dataclass(frozen=True)
 class FallbackSummary:
@@ -210,6 +221,8 @@ class RenderTextLine:
     x_mm: float
     baseline_y_mm: float
     color: tuple[int, int, int]
+    font_size_pt: float
+    angle_deg: float = 0
 
 
 @dataclass(frozen=True)
@@ -227,6 +240,13 @@ class ComponentLayout:
     font_size_pt: float | None = None
     text_lines: tuple[RenderTextLine, ...] = ()
     text_metadata: RenderTextMetadata | None = None
+    ink_regions: tuple[RenderRect, ...] | None = None
+
+    @property
+    def value_label(self) -> str:
+        """Name the printed value in validation errors."""
+
+        return self.text_metadata.role.replace("_", " ") if self.text_metadata else "planned text"
 
 
 @dataclass(frozen=True)
@@ -257,6 +277,16 @@ class PageLayout:
     @property
     def overflow(self) -> bool:
         return bool(self.overflow_component_ids or self.out_of_bounds_component_ids)
+
+    def painted_text_lines(self) -> tuple[tuple[ComponentLayout, RenderTextLine], ...]:
+        """Return every line that puts glyphs on the page, in paint order."""
+
+        return tuple(
+            (component, line)
+            for component in self.components
+            for line in component.text_lines
+            if line.text
+        )
 
 
 @dataclass(frozen=True)

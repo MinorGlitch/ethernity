@@ -18,10 +18,8 @@ import unittest
 from ethernity.render.recovery_meta import (
     PASSPHRASE_PRINT_MODE_JSON,
     PASSPHRASE_PRINT_MODE_LITERAL,
-    RecoveryMeta,
     build_recovery_meta,
     decode_printed_passphrase,
-    recovery_meta_lines_extra,
 )
 
 
@@ -40,36 +38,6 @@ class TestPdfRecoveryMeta(unittest.TestCase):
         self.assertEqual(len(meta.signing_pub_lines), 2)
         self.assertTrue(all(len(line) <= 40 for line in meta.signing_pub_lines))
         self.assertEqual(len(" ".join(meta.signing_pub_lines).split()), 16)
-
-    def test_recovery_meta_lines_extra_uses_minimum_signing_rows(self) -> None:
-        meta = RecoveryMeta(
-            passphrase=None,
-            passphrase_lines=(),
-            quorum_value="3 of 5",
-            signing_pub_lines=("abcd ef01",),
-        )
-
-        self.assertEqual(recovery_meta_lines_extra(meta), 3)
-
-    def test_recovery_meta_lines_extra_adds_signing_label_row(self) -> None:
-        meta = RecoveryMeta(
-            passphrase=None,
-            passphrase_lines=(),
-            quorum_value="3 of 5",
-            signing_pub_lines=("line one", "line two"),
-        )
-
-        self.assertEqual(recovery_meta_lines_extra(meta), 4)
-
-    def test_recovery_meta_lines_extra_counts_passphrase_when_unwrapped(self) -> None:
-        meta = RecoveryMeta(
-            passphrase="singleword",
-            passphrase_lines=(),
-            quorum_value=None,
-            signing_pub_lines=(),
-        )
-
-        self.assertEqual(recovery_meta_lines_extra(meta), 1)
 
     def test_build_recovery_meta_requires_complete_quorum_pair(self) -> None:
         with self.assertRaisesRegex(

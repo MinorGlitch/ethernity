@@ -38,9 +38,16 @@ def build_document_surface(
     """Prepare the configured page geometry and bundled fonts for document planning."""
 
     page = resolve_page_geometry(inputs)
-    surface = FpdfSurface(page_width_mm=page.width_mm, page_height_mm=page.height_mm)
+    surface = build_surface(page.width_mm, page.height_mm)
     if creation_date is not None:
         surface.set_creation_date(creation_date)
+    return surface
+
+
+def build_surface(width_mm: float, height_mm: float) -> FpdfSurface:
+    """Prepare a page of this size with the bundled fonts, to measure or to paint on."""
+
+    surface = FpdfSurface(page_width_mm=width_mm, page_height_mm=height_mm)
     packaged_direct_pdf_assets().register_fonts(surface)
     return surface
 

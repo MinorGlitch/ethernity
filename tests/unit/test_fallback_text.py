@@ -15,20 +15,7 @@
 
 import unittest
 
-from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
-from ethernity.render.fallback_text import fallback_lines_from_sections, fallback_section_title
-from ethernity.render.types import FallbackSection
-
-
-def _frame(frame_type: FrameType, data: bytes) -> Frame:
-    return Frame(
-        version=1,
-        frame_type=frame_type,
-        doc_id=b"\x11" * DOC_ID_LEN,
-        index=0,
-        total=1,
-        data=data,
-    )
+from ethernity.render.fallback_text import fallback_section_title
 
 
 class TestFallbackText(unittest.TestCase):
@@ -36,23 +23,6 @@ class TestFallbackText(unittest.TestCase):
         self.assertEqual(fallback_section_title("  AUTH FRAME  "), "AUTH FRAME")
         self.assertIsNone(fallback_section_title("  "))
         self.assertIsNone(fallback_section_title(None))
-
-    def test_fallback_lines_preserve_section_labels_and_separator(self) -> None:
-        lines = fallback_lines_from_sections(
-            (
-                FallbackSection(label="AUTH FRAME", frame=_frame(FrameType.AUTH, b"auth")),
-                FallbackSection(
-                    label="MAIN FRAME",
-                    frame=_frame(FrameType.MAIN_DOCUMENT, b"main"),
-                ),
-            ),
-            group_size=4,
-            line_length=64,
-        )
-
-        self.assertEqual(lines[0], "AUTH FRAME")
-        self.assertIn("", lines)
-        self.assertEqual(lines[lines.index("") + 1], "MAIN FRAME")
 
 
 if __name__ == "__main__":

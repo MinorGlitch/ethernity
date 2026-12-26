@@ -24,6 +24,7 @@ from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.checks import extract_pdf_text, validate_pdf_has_pages
+from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL, MAIN_FALLBACK_LABEL
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
 from ethernity.render.validation import validate_rendered_pdf_document
@@ -68,15 +69,20 @@ class TestRenderEntrypoint(unittest.TestCase):
                         ),
                         render_qr=not recovery,
                         render_fallback=recovery,
+                        # What Add files sends: no passphrase, no quorum, the key only.
                         recovery_meta=build_recovery_meta(
                             passphrase=None,
-                            quorum_threshold=2,
-                            quorum_shares=3,
+                            quorum_threshold=None,
+                            quorum_shares=None,
                             signing_pub=b"\x31" * 32,
+                            quorum_label="Root Backup Recovery",
                         )
                         if recovery
                         else None,
-                        fallback_sections=(FallbackSection(label="MAIN FRAME", frame=_frame()),)
+                        fallback_sections=(
+                            FallbackSection(label=AUTH_FALLBACK_LABEL, frame=_frame()),
+                            FallbackSection(label=MAIN_FALLBACK_LABEL, frame=_frame()),
+                        )
                         if recovery
                         else (),
                     )
