@@ -113,23 +113,30 @@ itself on five A4 pages. Scan those pages later to get the web page back, even i
 
 > [!NOTE]
 > This page describes version 1.2, which is not released yet. Until it is on
-> [GitHub Releases](https://github.com/MinorGlitch/ethernity/releases), Homebrew and PyPI install an
-> older version that looks different.
+> [GitHub Releases](https://github.com/MinorGlitch/ethernity/releases), the install script stops with
+> an error, and Homebrew and PyPI install an older version that looks different.
+
+On macOS or Linux, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MinorGlitch/ethernity/master/install.sh | sh
+```
+
+It needs no administrator access, and running it again updates Ethernity. Or choose another way:
 
 | System | How to install |
 | --- | --- |
-| macOS, Apple silicon | `brew install minorglitch/tap/ethernity` |
+| macOS or Linux, with Homebrew | `brew install minorglitch/tap/ethernity` |
 | Windows, x64 | Download and run `-setup.exe` from the release |
 | Debian, Ubuntu, Fedora, openSUSE | Download the `.deb` or `.rpm` from the release and [install it](docs/install.md#deb-and-rpm-packages) |
-| Other Linux, x64 and ARM64 | Download `install.sh` from the release and run `sh install.sh` |
 | Any, with Python 3.11 or newer | `uv tool install --python 3.13 ethernity-backup` or `pipx install ethernity-backup` |
 
 Then run `ethernity` in a terminal of at least 116 by 34 characters. On Windows, open Ethernity from
 Start. To use the same app in your browser, run `ethernity --web`. It stays on your computer.
 
-The [installation guide](docs/install.md) covers the macOS desktop app, the Windows terminal version,
-updates, removal and older systems. The apps are not signed by Apple or Microsoft, so your system may
-warn you. The guide shows how to verify a download first.
+The [installation guide](docs/install.md) covers what the script does, the macOS desktop app, the
+Windows terminal version, updates, removal and older systems. The desktop apps are not signed by
+Apple or Microsoft, so your system may warn you. The guide shows how to verify a download first.
 
 ## Make your first backup
 

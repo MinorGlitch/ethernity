@@ -11,14 +11,12 @@ from tooling.release.publish import digest
 
 
 def prepare(directory: Path, tag: str, repo: str) -> None:
-    """Add version-bound scripts, WinGet metadata, and mandatory archive checksums."""
-    for name in ("install.sh", "install.ps1"):
-        source = Path(name).read_text(encoding="utf-8")
-        default = "version=''" if name.endswith(".sh") else "[string]$Version = ''"
-        if source.count(default) != 1:
-            raise ValueError(f"missing installer version default: {name}")
-        source = source.replace(default, default[:-1] + tag.removeprefix("v") + "'", 1)
-        (directory / name).write_text(source, encoding="utf-8")
+    """Add a version-bound install script, WinGet metadata, and mandatory archive checksums."""
+    source = Path("install.sh").read_text(encoding="utf-8")
+    if source.count("version=''") != 1:
+        raise ValueError("install.sh must have one default version")
+    source = source.replace("version=''", f"version='{tag.removeprefix('v')}'")
+    (directory / "install.sh").write_text(source, encoding="utf-8")
     if set(WINGET_MANIFESTS) <= set(release_files(tag, signed=False)):
         archive = directory / f"ethernity-{tag}-windows-x64.zip"
         url = f"https://github.com/{repo}/releases/download/{tag}/{archive.name}"

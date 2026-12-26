@@ -168,7 +168,7 @@ jobs:
           name: release-python
           path: release-files
 
-      - name: Prepare installers and checksums from the verified archives
+      - name: Prepare the install script and checksums from the verified archives
         run: uv run python -m tooling.release.installers --tag "${{ needs.precheck.outputs.tag }}" --repo "$GITHUB_REPOSITORY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -178,7 +178,6 @@ jobs:
           if-no-files-found: error
           path: |
             release-files/install.sh
-            release-files/install.ps1
             release-files/SHA256SUMS
             release-files/MinorGlitch.Ethernity*.yaml
 

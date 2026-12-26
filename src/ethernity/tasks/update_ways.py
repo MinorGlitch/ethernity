@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _LINUX_PACKAGE = Path("/usr/lib/ethernity")
+_SCRIPT = "https://raw.githubusercontent.com/MinorGlitch/ethernity/master/install.sh"
 _ARCHITECTURES = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 
 
@@ -46,8 +47,20 @@ class Installed:
     def way_to(self, version: str) -> UpdateWay:
         """How this copy gets to ``version``, which is like "1.3.0"."""
 
-        command = self._linux_command(version) if self.packaged else self._python_command()
-        return UpdateWay(command, needs_download=self.packaged or command is None)
+        if not self.packaged:
+            command = self._python_command()
+            return UpdateWay(command, needs_download=command is None)
+        if self._is_from_script():
+            return UpdateWay(f"curl -fsSL {_SCRIPT} | sh", needs_download=False)
+        return UpdateWay(self._linux_command(version), needs_download=True)
+
+    def _is_from_script(self) -> bool:
+        """Whether install.sh put this copy in its usual place, where it also updates it."""
+
+        return (
+            self.executable.parts[-4:] == ("ethernity", "app", "current", "ethernity")
+            and (self.executable.parents[1] / ".ethernity-install").is_file()
+        )
 
     def _python_command(self) -> str | None:
         if "Cellar" in self.prefix.parts:

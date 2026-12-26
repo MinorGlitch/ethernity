@@ -77,6 +77,20 @@ def test_other_downloads_have_no_command(executable: str, system: str, machine: 
     assert installed.way_to("1.3.0") == UpdateWay(None, needs_download=True)
 
 
+@pytest.mark.parametrize("system", ["linux", "darwin"])
+@pytest.mark.parametrize("place,updates", [("ethernity/app", True), ("somewhere/else", False)])
+def test_the_install_script_updates_what_it_installed(
+    tmp_path: Path, place: str, system: str, updates: bool
+) -> None:
+    executable = tmp_path / place / "current/ethernity"
+    executable.parent.mkdir(parents=True)
+    (tmp_path / place / ".ethernity-install").touch()
+    way = Installed(True, executable, Path("/"), system, "arm64").way_to("1.3.0")
+    script = "https://raw.githubusercontent.com/MinorGlitch/ethernity/master/install.sh"
+    command = f"curl -fsSL {script} | sh" if updates else None
+    assert way == UpdateWay(command, needs_download=not updates)
+
+
 def test_this_copy_is_described() -> None:
     here = Installed.here()
     assert (here.packaged, here.system) == (False, sys.platform)

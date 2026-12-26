@@ -89,8 +89,8 @@ jobs:
           PACKAGE_MODE: onedir
         run: uv run --no-default-groups --extra build python -m scripts.package_pyinstaller
 
-      - name: Verify installer lifecycle using the built archive
-        if: matrix.target_os != 'macos'
+      - name: Verify the install script using the built archive
+        if: matrix.target_os != 'windows'
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           TARGET_OS: ${{ matrix.target_os }}

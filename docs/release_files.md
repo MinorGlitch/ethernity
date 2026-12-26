@@ -25,12 +25,14 @@ x64. Native Intel Mac archives and Homebrew bottles are no longer built. Intel M
 use the [Python installation route](install.md#python-users), which is not tested on Intel macOS
 in CI. Previously published release assets remain unchanged.
 
-Releases also include the verified Python wheel, version-bound `install.sh` and `install.ps1`,
+Releases also include the verified Python wheel, a version-bound `install.sh`,
 and `SHA256SUMS`. Stable three-part versions include three manifests for WinGet,
 `MinorGlitch.Ethernity*.yaml`.
 Each of these files has a Sigstore bundle. SHA256SUMS covers every unsigned payload except
-itself. Direct installers always check the archive checksum and can additionally require
-Sigstore verification. See [installation](install.md).
+itself. The install script always checks the archive checksum and can additionally require
+Sigstore verification. The README runs `install.sh` from `master`, so a fix to it reaches users
+without a release. It finds the latest version from the file names in `SHA256SUMS`, so keep those
+names stable. See [installation](install.md).
 
 Desktop downloads are `ethernity-vX.Y.Z-windows-x64-setup.exe` and
 `ethernity-vX.Y.Z-macos-arm64.dmg`, each with a Sigstore bundle and checksum. They reuse the
@@ -249,13 +251,9 @@ Both Linux architectures build and smoke-test on Ubuntu 22.04. The package job c
 ELF file and rejects requirements newer than glibc 2.35. Ubuntu 22.04 is the tested minimum; this is
 not a promise that every distribution with the same glibc version has all required system libraries.
 The native smoke test restores a frozen root and update using the packaged executable.
-Linux x64, Linux ARM64, and Windows x64 also run installer lifecycle checks using the real
-built archive: install, rejection of damaged and invalid replacements, upgrade, reinstall, and
-uninstall. Windows additionally checks migration from the old installer layout. The Windows
-installer retries atomic directory renames for up to ten seconds when Windows reports access
-or sharing conflicts. A failed replacement restores the previous installation and PATH. If
-rollback itself fails, the previous files are kept in the reported staging directory. Integration
-tests exercise both temporary and persistent directory locks with real Windows file handles.
+Linux x64, Linux ARM64, and macOS also pipe `install.sh` into a shell with the real built archive:
+install, rejection of damaged and invalid replacements, upgrade, reinstall, and uninstall. A failed
+replacement restores the previous installation.
 Homebrew's separate Apple silicon macOS and Linux x64 jobs install and test their bottles after
 building them from source.
 

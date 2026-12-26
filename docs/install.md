@@ -38,9 +38,42 @@ and publication status. Check the version offered by
 installing; the channels publish separately. Follow the README at your release tag when its
 commands differ from this guide.
 
-The installer commands below require a release containing `install.sh`, `install.ps1`, and
-`SHA256SUMS`, introduced in 1.2. A script downloaded from a release installs that release by
-default. Download a fresh script when upgrading; do not fetch installers from `master`.
+## Install script
+
+On macOS and Linux, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MinorGlitch/ethernity/master/install.sh | sh
+ethernity
+```
+
+Without `curl`, replace `curl -fsSL` with `wget -qO-`. You can also
+[read the script](https://github.com/MinorGlitch/ethernity/blob/master/install.sh) first, or
+download it and run `sh install.sh`.
+
+The script installs the latest release for your account, without administrator access. It checks the
+download against the release's `SHA256SUMS` and starts it once before replacing an older copy. If
+anything fails, the older copy stays. The app goes under
+`${XDG_DATA_HOME:-$HOME/.local/share}/ethernity/app` and the command is `~/.local/bin/ethernity`. If
+your terminal doesn't look in `~/.local/bin`, the script prints the line that adds it.
+
+| To | Run |
+| --- | --- |
+| Update | The same command again |
+| Remove | `curl -fsSL https://raw.githubusercontent.com/MinorGlitch/ethernity/master/install.sh \| sh -s -- --uninstall` |
+| Install one version | `curl -fsSL https://raw.githubusercontent.com/MinorGlitch/ethernity/master/install.sh \| sh -s -- --version 1.2.0` |
+
+Updating and removing keep your settings and backups. `--help` lists the other options. With
+`--install-root` or `--bin-dir`, use the same paths again to update or remove that copy.
+
+The ready-made app runs on Apple silicon Macs, and on Linux x86_64 and ARM64 with glibc 2.35 or
+newer, such as Ubuntu 22.04 and Debian 12. On Intel Macs, Alpine and older Linux systems the script
+uses [uv](https://docs.astral.sh/uv/getting-started/installation/) or pipx instead, if you have one
+of them. Alpine also needs a compiler, so run `apk add uv build-base` first. Remove that kind of
+copy with [uv or pipx](#python-users).
+
+The script installs 1.2.0 and newer. Each release also has its own copy of `install.sh`, which
+installs that release and has a signature.
 
 ## macOS
 
@@ -53,7 +86,7 @@ It opens your default browser and works without an internet connection.
 To update, close Ethernity's browser tabs, wait for it to stop, then drag the new app to
 Applications and choose **Replace**. To uninstall, close its tabs and move Ethernity.app to the
 Trash. Your settings and backups remain outside the app. The DMG does not install a shell command;
-use Homebrew or a portable archive if you also want `ethernity` in a terminal.
+use the install script or Homebrew if you also want `ethernity` in a terminal.
 
 The app is not notarized or signed with an Apple Developer ID. macOS may block its first launch.
 See [download verification](release_files.md#verification-example) before allowing it in
@@ -61,7 +94,7 @@ See [download verification](release_files.md#verification-example) before allowi
 
 ### Terminal app
 
-On Apple silicon, with [Homebrew](https://brew.sh/) installed:
+Use the [install script](#install-script), or on Apple silicon with [Homebrew](https://brew.sh/):
 
 ```sh
 brew install minorglitch/tap/ethernity
@@ -96,50 +129,28 @@ To update, close Ethernity's browser tabs and run the new setup file. Setup keep
 Installed Apps entry and removes the previous runtime. To uninstall, remove **Ethernity** from
 Windows **Installed apps**. Settings and backups are kept.
 
-The desktop installer does not change PATH. The PowerShell and WinGet routes below provide the
-terminal command and can coexist with the desktop app. Update or remove each copy using the
-method that installed it.
+The desktop installer does not change PATH and adds no terminal command.
 
 ### Terminal app
 
-Download `install.ps1` from the release you want, open PowerShell in the download directory,
-and run:
+Use the Windows ZIP from [portable downloads](#portable-downloads), or `uv` or `pipx` as described
+under [Python users](#python-users).
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-Open a new terminal, then run:
-
-```powershell
-ethernity --version
-ethernity
-```
-
-The installer puts the complete application in `%LOCALAPPDATA%\Programs\Ethernity\current`
-and adds that directory to your user PATH. It does not require administrator access. To update,
-download the new release's installer and run the same command. A failed download, checksum,
-or executable check leaves the working installation in place.
-
-To remove an installation made by this script:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
-```
-
-Removal also removes its PATH entry. Your settings and backups stay where they are.
-If you used `-InstallRoot` when installing, pass the same path when updating or removing it.
-The installer can upgrade installations made by the earlier Ethernity PowerShell script.
+If you installed an earlier version with its PowerShell script, delete
+`%LOCALAPPDATA%\Programs\Ethernity` and remove `%LOCALAPPDATA%\Programs\Ethernity\current` from your
+user PATH. Your settings and backups are kept elsewhere.
 
 Stable 1.2 releases include WinGet manifests for the same Windows ZIP,
 but `winget install` will not work until the package is accepted into the WinGet community
-repository. Keep using the installer or ZIP until then. After acceptance, install, upgrade,
+repository. Use the ZIP until then. After acceptance, install, upgrade,
 and remove it through WinGet rather than mixing installation methods.
 
 ## Linux
 
 The Linux downloads support x86_64 and ARM64 with glibc 2.35 or newer. Ubuntu 22.04 is the tested
-minimum. Alpine and other musl-based distributions cannot use them.
+minimum. Alpine and other musl-based distributions cannot use them; the
+[install script](#install-script) uses uv or pipx there. The script works on any distribution and
+is the simplest way to install.
 
 ### Deb and rpm packages
 
@@ -162,39 +173,10 @@ it needs. It does not add a repository, so your system will not update it by its
 download the new release's package and run the same command. Settings and backups are kept when
 you update or remove it.
 
-If you used `install.sh` before, remove that copy with `sh install.sh --uninstall`. Your terminal
-may otherwise keep finding it first.
+If you used the [install script](#install-script) before, remove that copy. Your terminal may
+otherwise keep finding it first.
 
-### Install script
-
-The script works on any supported distribution and needs no root access. Some distributions may
-need additional system libraries; the executable check stops an install that cannot run.
-
-Download `install.sh` from the release you want and run:
-
-```sh
-sh install.sh
-ethernity --version
-ethernity
-```
-
-The installer needs `curl`, `tar`, and the usual system tools, including `sha256sum`.
-It installs under `${XDG_DATA_HOME:-$HOME/.local/share}/ethernity/app` and adds a command link
-at `~/.local/bin/ethernity`. If `~/.local/bin` is not on your PATH,
-add this line to your shell startup file, then open a new terminal:
-
-```sh
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-To update, download the new release's installer and run it again. To remove this installation:
-
-```sh
-sh install.sh --uninstall
-```
-
-The installer leaves settings and backups alone. Custom `--install-root` and `--bin-dir`
-paths must also be supplied when updating or removing that installation.
+### Homebrew
 
 If you already use Homebrew on Linux, `brew install minorglitch/tap/ethernity` remains available.
 Use Homebrew's upgrade and uninstall commands for that installation.
@@ -215,26 +197,25 @@ To update a portable copy, extract the new version into a separate directory and
 removing the old directory. To uninstall, delete only the extracted application directory.
 Store backups outside that directory. Portable copies do not add a command to PATH.
 
-The 1.2 installers also accept local downloads. For example, on Linux:
+The install script also takes a local download:
 
 ```sh
 sh install.sh --version 1.2.0 \
   --archive ./ethernity-v1.2.0-linux-x64.tar.gz --checksums ./SHA256SUMS
 ```
 
-The PowerShell equivalents are `-Version`, `-Archive`, and `-Checksums`. Download the script,
-archive, and checksum file from the same release, and verify signatures before going offline.
+Download the script, archive, and checksum file from the same release, and verify signatures before
+going offline.
 
 ## Download checks
 
-The shell and PowerShell installers require a matching SHA-256 checksum from the release's `SHA256SUMS`.
+The install script requires a matching SHA-256 checksum from the release's `SHA256SUMS`.
 A missing or mismatched checksum stops installation. The checksum detects changed or damaged
 downloads; a checksum downloaded alongside an archive is not independent proof of its publisher.
 
 For publisher verification, install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
-and pass `--verify-signature` on Linux or `-VerifySignature` on Windows. This checks the archive's
-Sigstore bundle against Ethernity's release workflow and GitHub's identity provider. Missing
-cosign or a failed signature stops installation. There is no automatic verification bypass.
+and pass `--verify-signature`. This checks the archive's Sigstore bundle against Ethernity's release
+workflow and GitHub's identity provider. Missing cosign or a failed signature stops installation.
 This option downloads the bundle and requires an internet connection.
 
 ## Python users
