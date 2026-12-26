@@ -430,6 +430,7 @@ class _Samples:
             signing_key_shard_payloads=self._sheets(
                 "signing_sheet", self._request.signing_recovery
             ),
+            recovery_document_has_passphrase=self._request.recovery is None,
         )
         inputs = self._service.kit_index_inputs(
             _NO_FILE,
