@@ -230,6 +230,22 @@ def test_guide_has_the_columns_of_its_text_below_its_recovery_details(tmp_path, 
         }
 
 
+@pytest.mark.parametrize("size", (A4, A5), ids=("A4", "A5"))
+@pytest.mark.parametrize("design", DESIGNS)
+def test_guide_with_the_count_of_its_lines_has_columns_that_hold_them(design, size):
+    full = plan_page_elements(design, size, "recovery")
+
+    few = plan_page_elements(design, size, "recovery", rows=5)
+    many = plan_page_elements(design, size, "recovery", rows=10_000)
+
+    in_a_column = -(-5 // len(few.columns))
+    assert len(few.columns) == len(full.columns)
+    for column, whole in zip(few.columns, full.columns, strict=True):
+        assert column.rect.height_mm == pytest.approx(in_a_column * column.line_mm, abs=0.01)
+        assert column.rect.height_mm < whole.rect.height_mm
+    assert many.columns == full.columns
+
+
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
 def test_inventory_has_its_rows(tmp_path, design, size):

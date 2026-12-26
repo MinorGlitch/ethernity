@@ -15,6 +15,7 @@ import pytest
 from textual.color import Color
 
 from ethernity.page_sizes import PAPER_SIZES
+from ethernity.render.backend_dispatch import plan_page_elements
 from ethernity.render.copy_catalog import build_copy_bundle
 from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import list_design_definitions
@@ -259,6 +260,15 @@ def _lines_to_type(page: tuple[object, ...]) -> list[list[PdfRect]]:
     return [columns[left] for left in sorted(columns)]
 
 
+def _inks_of_the_lines(page: tuple[object, ...]) -> set[str | None]:
+    """The colours that the words of the lines to type are printed in."""
+    return {
+        _hex(plan.fit.style.color)
+        for plan in page
+        if isinstance(plan, TextBoxPlan) and WORDS_OF_A_LINE.match(plan.component_id)
+    }
+
+
 def _places(sketch: PageSketch) -> list[tuple[float, ...]]:
     return [(code.x, code.y, code.width, code.height) for code in sketch.codes]
 
@@ -403,11 +413,13 @@ def test_a_recovery_document_has_words_in_every_column_of_its_text(
     tmp_path: Path, design: str, paper: str, number: int
 ) -> None:
     size = PAPER_SIZES[paper]
-    printed = _lines_to_type(_printed(_full_guide(tmp_path, design, paper), number))
+    plans = _printed(_full_guide(tmp_path, design, paper), number)
+    printed = _lines_to_type(plans)
 
     page = page_sketch(design, paper, DOCUMENTS["recovery"], number)
     columns = page.marks[-len(printed) :]
 
+    assert {column.colour for column in columns} == _inks_of_the_lines(plans)
     for column, lines in zip(columns, printed, strict=True):
         line = median(b.y_mm - a.y_mm for a, b in zip(lines, lines[1:], strict=False))
         left, right = column.x * size.width_mm, (column.x + column.width) * size.width_mm
@@ -481,6 +493,7 @@ def test_a_sheet_has_its_text_to_type_and_what_is_drawn_around_it(
 
     line = median(b.y_mm - a.y_mm for a, b in zip([first, *others], others, strict=False))
     assert text.kind == "words"
+    assert {text.colour} == _inks_of_the_lines(printed)
     assert text.line * size.height_mm == pytest.approx(line, abs=0.01)
     assert (text.x + text.width) * size.width_mm == pytest.approx(first.right_mm, abs=0.01)
     # Eight lines and the name above them.
@@ -495,6 +508,22 @@ def test_a_sheet_has_its_text_to_type_and_what_is_drawn_around_it(
         if plan.rect.y_mm >= band and not PART_OF_A_LINE.match(plan.component_id)
     }
     assert inks <= {mark.colour for mark in _words(page)} | {page.ink}
+
+
+@pytest.mark.parametrize(
+    "design", [name for name, design in DESIGNS.items() if design.supports_doc_type("kit_index")]
+)
+@pytest.mark.parametrize("paper", PAPER_SIZES)
+def test_an_inventory_has_the_words_of_its_rows(design: str, paper: str) -> None:
+    size = PAPER_SIZES[paper]
+    # A usual backup has six documents to list.
+    rows = plan_page_elements(design, size, "kit_index", rows=6).rows
+    printed = [row.rect.y_mm / size.height_mm for row in rows if row.kind == "text"]
+
+    drawn = [mark.y for mark in _words(page_sketch(design, paper, DOCUMENTS["kit_index"]))]
+
+    assert len(printed) >= 6
+    assert all(any(abs(y - mark) < 0.002 for mark in drawn) for y in printed)
 
 
 @pytest.mark.parametrize("design,paper,name", EVERY_DOCUMENT)
