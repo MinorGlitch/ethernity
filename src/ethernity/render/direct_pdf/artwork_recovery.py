@@ -15,7 +15,12 @@ from ethernity.render.direct_pdf.artwork import (
     text_style,
 )
 from ethernity.render.direct_pdf.document_inputs import DocumentRenderContext
-from ethernity.render.direct_pdf.fallback_rows import GROUP_SIZE, LineRows, NoRoomForLine
+from ethernity.render.direct_pdf.fallback_rows import (
+    GROUP_SIZE,
+    LineRows,
+    NoRoomForLine,
+    StandInLines,
+)
 from ethernity.render.direct_pdf.metadata import RecoveryFields, recovery_fields
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.recovery_metadata import (
@@ -182,17 +187,9 @@ def recovery_document(
     if spec is None or meta is None:
         raise ValueError("Recovery artwork requires recovery metadata and layout")
     pagination = _paginate_passphrase(painter, spec.passphrase, meta)
-    fields = recovery_fields(
-        pagination.inline_meta, single_line_passphrase=spec.passphrase.single_line
-    )
-    values = document_values(context)
-    values.update(fields.values())
-    values.update(
-        print_mode=pagination.inline_meta.passphrase_print_mode,
-        page_number=1,
-        page_count=1,
-    )
-    later = {**values, **_later_fields(fields, bool(pagination.continuation_pages)).values()}
+    first_details, later_details = _details(spec.passphrase, pagination)
+    values = {**document_values(context), **first_details, "page_number": 1, "page_count": 1}
+    later = {**values, **later_details}
 
     classes = (
         _page_rows(painter, document.first, values, "p1", where),
@@ -221,6 +218,47 @@ def recovery_document(
     printed = _printed_pages(cut)
     sections = fallback_layout.printed_sections(text, printed)
     return pages, fallback_layout.build_fallback_summary(inputs, sections, printed)
+
+
+def recovery_details(
+    painter: Artwork, spec: PassphraseLayout, meta: RecoveryMeta, *, page_number: int
+) -> dict[str, str | int]:
+    """Return the words that this page of the text prints for the recovery details."""
+    first, later = _details(spec, _paginate_passphrase(painter, spec, meta))
+    return first if page_number == 1 else later
+
+
+def _details(
+    spec: PassphraseLayout, pagination: RecoveryPassphrasePagination
+) -> tuple[dict[str, str | int], dict[str, str | int]]:
+    """Return the words of the recovery details on the first page and on the later ones."""
+    meta = pagination.inline_meta
+    fields = recovery_fields(meta, single_line_passphrase=spec.single_line)
+    later = _later_fields(fields, bool(pagination.continuation_pages))
+    mode: dict[str, str | int] = {"print_mode": meta.passphrase_print_mode}
+    return fields.values() | mode, later.values() | mode
+
+
+def stand_in_rows(
+    painter: Artwork,
+    art: PageArtwork,
+    values: Mapping[str, str | int],
+    prefix: str,
+    lines: int | None,
+    *,
+    where: str,
+) -> StandInLines:
+    """Return rows that take the room of this many lines, at most as many as the page holds.
+
+    Without a count the page is full. Its lines have no titles between them.
+    """
+    page_rows = _page_rows(painter, art, values, prefix, where)
+    rows, height = page_rows.rows, page_rows.row_height_mm
+    count = flow.spare_rows((), rows.room, height)
+    if lines is not None:
+        count = min(count, -(-lines // rows.columns))
+    columns = [[height] * count] * rows.columns
+    return StandInLines.of(rows, f"{prefix}-stand-in", columns, height)
 
 
 def _page_rows(

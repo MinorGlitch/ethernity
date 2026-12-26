@@ -301,16 +301,19 @@ class Artwork:
         *,
         prefix: str,
         codes: int = 0,
+        rows: Sequence[flow.Node] | None = None,
     ) -> tuple[PlacedPart, ...]:
         """Lay out a page as it is printed and return its elements in the order of painting.
 
-        The page shows ``codes`` codes. Its document gives it no rows: the stack that takes
-        them is as high as it is when they fill it. The background of a stack is there as
-        the stack; the lines and the background of a grid are left out.
+        The page shows ``codes`` codes and ``rows``. Without rows the stack that takes them
+        is as high as it is when they fill it. The background of a stack is there as the
+        stack; the lines and the background of a grid are left out. So is what belongs to a
+        row: the painter that made the row records it.
         """
         record: list[PlacedPart] = []
-        items = tuple(_stand_in(index) for index in range(codes))
-        rows = self._full_rows(artwork, values, prefix, items)
+        items = stand_in_codes(codes)
+        if rows is None:
+            rows = self._full_rows(artwork, values, prefix, items)
         replace(self, record=record).place(artwork, values, prefix=prefix, items=items, rows=rows)
         return tuple(record)
 
@@ -322,15 +325,18 @@ class Artwork:
         items: Sequence[document_inputs.QrPayloadItem],
     ) -> tuple[flow.Node, ...]:
         """Return one empty row that takes all the room a page has for rows, if it takes any."""
-        elements = expanded_elements(self.definition, artwork.elements)
-        if not any(
-            element.stack is not None and element.stack.holds_rows and self._shows(element, values)
-            for element in elements
-        ):
+        if not self.takes_rows(artwork, values):
             return ()
         place = self.rows_place(artwork, values, prefix=prefix, items=items)
         sizing = flow.Sizing(height=place.room.height_mm)
         return (_Drawn(f"{place.key}-room", sizing, lambda _rect: []),)
+
+    def takes_rows(self, artwork: PageArtwork, values: Mapping[str, str | int]) -> bool:
+        """Return whether the page has a stack for the rows of its document."""
+        return any(
+            element.stack is not None and element.stack.holds_rows and self._shows(element, values)
+            for element in expanded_elements(self.definition, artwork.elements)
+        )
 
     def _placed_rect(self, element: LayoutElement, preceding: Mapping[str, PdfRect]) -> PdfRect:
         """Convert template coordinates to the page and keep clear of the element above."""
@@ -360,7 +366,7 @@ class Artwork:
             )
         squares: dict[int, PdfRect] = {}
         rooms: list[_GridRoom] = []
-        stand_ins = tuple(_stand_in(index) for index in slots)
+        stand_ins = stand_in_codes(len(slots))
         for element in elements:
             if not self._shows(element, values):
                 continue
@@ -944,6 +950,11 @@ def _code_square(rect: PdfRect) -> PdfRect:
 def _stand_in(index: int) -> document_inputs.QrPayloadItem:
     """Return a code that takes the place of a real one while a page is only measured."""
     return document_inputs.QrPayloadItem(index, "", b"-")
+
+
+def stand_in_codes(count: int) -> tuple[document_inputs.QrPayloadItem, ...]:
+    """Return codes that take the places of the real ones while a page is only measured."""
+    return tuple(_stand_in(index) for index in range(count))
 
 
 def _steps(step: float, length: float) -> Iterator[float]:

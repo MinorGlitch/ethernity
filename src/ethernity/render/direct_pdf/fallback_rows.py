@@ -15,6 +15,7 @@ from functools import cached_property
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.render.direct_pdf import flow
 from ethernity.render.direct_pdf.artwork import Artwork, RowsPlace, bound_text, text_style
+from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.surface import TextStyle
 from ethernity.render.direct_pdf.text_measure import measured_grouped_line_length
 from ethernity.render.direct_pdf.types import PdfRect
@@ -180,6 +181,18 @@ class LineRows:
         cells = self._cells(key, self._title_cells(key, title), padded_down=False)
         sizing = flow.Sizing(height=height_mm or self.title_height_mm)
         return flow.Stack(key, sizing, (*behind, cells), "layers")
+
+    def text_span_mm(self) -> tuple[float, float]:
+        """Return where the text of a line starts and ends in its column, its number included."""
+        row = self.line("measure", ZBASE32_ALPHABET[0], self.widest_number)
+        assert isinstance(row, flow.Stack)
+        rect = PdfRect(0.0, 0.0, self.cell_width_mm, self.row_height_mm)
+        texts = [
+            place
+            for node, place in row.leaves(rect)
+            if node.key in ("measure-number", "measure-words")
+        ]
+        return min(text.x_mm for text in texts), max(text.right_mm for text in texts)
 
     def blank(self, key: str, *, height_mm: float | None = None) -> flow.Node:
         """Return a row without text, with the rule of a row if rows have one."""
@@ -440,6 +453,77 @@ class LineRows:
         return flow.Stack(key, sizing, tuple(layers), "layers", justify="end")
 
 
+@dataclass(frozen=True)
+class LineColumn:
+    """A column of fallback text: the room its rows take, how high a row is, and its ink.
+
+    ``rect`` is as wide as the text of a line, its number included.
+    """
+
+    rect: PdfRect
+    line_mm: float
+    ink: str
+
+
+@dataclass(frozen=True)
+class StandInLines:
+    """Rows without text that take the room of the rows of a document that does not exist yet.
+
+    ``nodes`` are what the stack of the page is given. When it has placed them, ``columns``
+    tells where the text of its rows will be.
+    """
+
+    rows: LineRows
+    row_height_mm: float
+    nodes: tuple[flow.Node, ...]
+    _placed: tuple[tuple[_StandInRow, ...], ...]
+
+    @classmethod
+    def of(
+        cls, rows: LineRows, key: str, columns: Sequence[Sequence[float]], row_height_mm: float
+    ) -> StandInLines:
+        """Return the rows of a page: the heights of those of each column, under its head."""
+        placed = tuple(
+            tuple(
+                _StandInRow(f"{key}-{column}-{index}", flow.Sizing(height=height))
+                for index, height in enumerate(heights)
+            )
+            for column, heights in enumerate(columns)
+        )
+        head = rows.head(f"{key}-head")
+        heads = () if head is None else (head,)
+        return cls(rows, row_height_mm, (*heads, rows.in_columns(key, placed)), placed)
+
+    def columns(self) -> tuple[LineColumn, ...]:
+        start, end = self.rows.text_span_mm()
+        ink = self.rows.painter.definition.styles[self.rows.layout.style].color
+        found = []
+        for column in self._placed:
+            rects = [rect for row in column for rect in row.rects]
+            if rects:
+                left, top = rects[0].x_mm, rects[0].y_mm
+                room = PdfRect(left + start, top, end - start, rects[-1].bottom_mm - top)
+                found.append(LineColumn(room, self.row_height_mm, ink))
+        return tuple(found)
+
+
+@dataclass(frozen=True)
+class _StandInRow:
+    """A row that prints nothing and keeps the rectangle it is given."""
+
+    key: str
+    sizing: flow.Sizing
+    rects: list[PdfRect] = field(default_factory=list)
+
+    def measure(self, width_mm: float | None) -> flow.Size:
+        _ = width_mm
+        return flow.Size(0, 0)
+
+    def place(self, rect: PdfRect) -> list[PaintPlan]:
+        self.rects.append(rect)
+        return []
+
+
 def _text(key: str, text: str, style: str | None, **settings: object) -> LayoutElement:
     """Return one line of text that the rows place themselves."""
     return _element(key, "text", text=text, style=style, max_lines=1, line_height=1, **settings)
@@ -449,4 +533,11 @@ def _element(key: str, kind: str, **settings: object) -> LayoutElement:
     return LayoutElement.model_validate({"key": key, "kind": kind, **settings})
 
 
-__all__ = ["GROUP_SIZE", "LineRows", "NoRoomForLine", "number_label"]
+__all__ = [
+    "GROUP_SIZE",
+    "LineColumn",
+    "LineRows",
+    "NoRoomForLine",
+    "StandInLines",
+    "number_label",
+]

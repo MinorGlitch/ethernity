@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
+from itertools import pairwise
+from statistics import median
 
 import pytest
 from scripts import render_visual_baselines as baselines
@@ -38,6 +40,8 @@ PAGES_WITH_ROOM_OF_THEIR_OWN = tuple(
 # What a page paints and does not count among its elements: the rows of its document, the
 # ground that the engine rules behind a grid of codes, and lines.
 ROWS = re.compile(r"p\d+-(fallback|inventory)-")
+FALLBACK_TEXT = re.compile(r"p\d+-fallback-[\d-]+-(number|words)$")
+FALLBACK_WORDS = re.compile(r"p\d+-fallback-[\d-]+-words$")
 GRID_GROUND = re.compile(r"p\d+-grid-(background|[xy]-\d+)$")
 
 
@@ -144,6 +148,90 @@ def test_sheet_has_its_printed_elements_and_the_room_its_rows_take(tmp_path, des
     assert {element.key for element in page.elements} == {
         key for key, part in parts.items() if not has_no_element(key, part)
     }
+
+
+def assert_columns_hold_their_lines(columns, parts):
+    """Compare the columns of a fallback text with the lines that a page of a document prints."""
+    words = [sides(part["rect"]) for key, part in parts.items() if FALLBACK_WORDS.match(key)]
+    texts = [sides(part["rect"]) for key, part in parts.items() if FALLBACK_TEXT.match(key)]
+    lefts = sorted({round(x, 2) for x, *_ in words})
+    assert len(columns) == len(lefts)
+    for column, left in zip(columns, lefts, strict=True):
+        rect = column.rect
+        mine = [text for text in texts if rect.x_mm - 0.01 <= text[0] <= rect.right_mm]
+        lines = sorted(y for x, y, *_ in words if round(x, 2) == left)
+        assert min(x for x, *_ in mine) == pytest.approx(rect.x_mm, abs=0.01)
+        assert max(x + width for x, _, width, _ in mine) == pytest.approx(rect.right_mm, abs=0.01)
+        assert all(rect.y_mm <= y and y + height <= rect.bottom_mm for _, y, _, height in mine)
+        steps = [below - above for above, below in pairwise(lines)]
+        assert median(steps) == pytest.approx(column.line_mm, abs=0.01)
+
+
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
+@pytest.mark.parametrize("kind", SHEETS)
+@pytest.mark.parametrize("design", DESIGNS)
+def test_sheet_with_the_count_of_its_lines_is_what_is_printed(tmp_path, design, kind, size):
+    inputs = sample(tmp_path, design, kind, size)
+    (parts,) = printed_pages(tmp_path, inputs)
+    lines = sum(1 for key in parts if FALLBACK_WORDS.match(key))
+
+    page = plan_page_elements(design, size, kind, words_of(inputs, design, size), rows=lines)
+
+    assert {element.key: place(element.rect) for element in page.elements} == {
+        key: sides(part["rect"]) for key, part in parts.items() if not has_no_element(key, part)
+    }
+    assert_columns_hold_their_lines(page.columns, parts)
+
+
+def test_sheet_that_cannot_hold_its_lines_is_refused():
+    with pytest.raises(ValueError, match="document 'shard', paper A4.*no room for 900"):
+        plan_page_elements("forge", A4, "shard", rows=900)
+
+
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
+@pytest.mark.parametrize("design", DESIGNS)
+def test_guide_has_the_columns_of_its_text_below_its_recovery_details(tmp_path, design, size):
+    inputs = sample(tmp_path, design, "recovery", size)
+    printed = printed_pages(tmp_path, inputs)
+    context = document_inputs.build_document_render_context(inputs, doc_type="recovery")
+
+    for number, parts in enumerate(printed[:2], start=1):
+        page = plan_page_elements(
+            design,
+            size,
+            "recovery",
+            document_values(context),
+            page_number=number,
+            page_count=len(printed),
+            recovery_meta=inputs.recovery_meta,
+        )
+
+        assert {element.key: place(element.rect) for element in page.elements} == {
+            key: sides(part["rect"]) for key, part in parts.items() if not has_no_element(key, part)
+        }
+        assert_columns_hold_their_lines(page.columns, parts)
+        heads = {element.key.rsplit("-head-", 1)[-1] for element in page.rows}
+        assert heads == {
+            key.rsplit("-head-", 1)[-1] for key in parts if ROWS.match(key) and "-head-" in key
+        }
+
+
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
+@pytest.mark.parametrize("design", ("forge", "sentinel"))
+def test_inventory_has_its_rows(tmp_path, design, size):
+    inputs = sample(tmp_path, design, "kit_index", size)
+    (parts, *_) = printed_pages(tmp_path, inputs)
+    count = len(inputs.context["inventory_rows"])
+
+    page = plan_page_elements(design, size, "kit_index", rows=count)
+    full = plan_page_elements(design, size, "kit_index")
+
+    assert {element.key: place(element.rect) for element in page.rows} == {
+        key: sides(part["rect"])
+        for key, part in parts.items()
+        if ROWS.match(key) and part["component_type"] != "line"
+    }
+    assert page.columns == () and len(full.rows) >= len(page.rows)
 
 
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
@@ -267,6 +355,26 @@ def test_element_shown_with_a_word_is_left_out_while_the_word_is_not_given(tmp_p
 
     assert "title" not in without and without["always"].text is None
     assert (with_word["title"].text, with_word["always"].text) == ("Second copy", "Second copy")
+
+
+def test_text_has_the_setting_that_its_design_gives_it(tmp_path):
+    design = write_design(
+        tmp_path,
+        [
+            TITLE | {"text": "Short", "font_size": 10, "line_height": 1.5, "align": "right"},
+            TITLE | {"key": "long", "box": [20, 40, 170, 40], "text": "Long", "fit": "wrap"},
+            QR,
+        ],
+    )
+
+    parts = by_key(plan_page_elements(design, A4, "main"))
+
+    title, long = parts["title"].setting, parts["long"].setting
+    assert (title.align, title.wraps) == ("right", False)
+    assert title.letters_mm == pytest.approx(10 * 25.4 / 72)
+    assert title.line_mm == pytest.approx(title.letters_mm * 1.5)
+    assert (long.align, long.wraps) == ("left", True)
+    assert parts["code"].setting is None
 
 
 def test_number_that_is_not_given_is_laid_out_as_a_number(tmp_path):

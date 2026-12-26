@@ -101,6 +101,23 @@ def inventory_document(
     return pages
 
 
+def stand_in_rows(
+    painter: Artwork, place: RowsPlace, prefix: str, count: int | None
+) -> list[flow.Node]:
+    """Return rows without the words of a component, at most as many as the page holds."""
+    prefix = f"{prefix}-inventory"
+    values = _InventoryRow("-", "-").values
+    height = flow.row_height(painter.row_node(place, "row", values, prefix), place.room.width_mm)
+    if height <= 0:
+        raise ValueError(f"{prefix}: a row of an inventory needs a height")
+    most = flow.spare_rows((), place.room, height)
+    rows = [
+        painter.row_node(place, "row", values, f"{prefix}-{index}")
+        for index in range(most if count is None else min(count, most))
+    ]
+    return [*rows, *_empty_rows(painter, place, rows, prefix)]
+
+
 def _empty_rows(
     painter: Artwork, place: RowsPlace, rows: Sequence[flow.Node], prefix: str
 ) -> list[flow.Node]:

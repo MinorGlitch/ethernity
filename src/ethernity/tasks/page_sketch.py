@@ -10,14 +10,17 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from math import ceil
-from string import Formatter
 from typing import Literal, TypeAlias
 
 from ethernity.page_sizes import PaperSize, resolve_paper_size
+from ethernity.render.backend_dispatch import (
+    LineColumn,
+    PageElement,
+    PageElements,
+    plan_page_elements,
+)
 from ethernity.render.copy_catalog import build_copy_bundle
-from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import load_design_definition
-from ethernity.render.direct_pdf.artwork import expanded_elements
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT,
     DOC_TYPE_KIT_INDEX,
@@ -27,14 +30,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SIGNING_KEY_SHARD,
     SHARD_DOC_TYPES,
 )
-from ethernity.render.template import (
-    DocumentArtwork,
-    InventoryArtwork,
-    LayoutElement,
-    PageArtwork,
-    SheetFallback,
-    Template,
-)
+from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, ShardPosition
 from ethernity.tasks.models import DocumentKind, MarkKind
 from ethernity.tasks.task_types import TaskKey
@@ -66,19 +62,27 @@ _BAND_HEIGHT, _HEAD_HEIGHT = 1 / 5, 0.3
 _RULE_WIDTH = 0.6
 # Boxes that end this close to the edge of the page, in millimetres, end at the edge.
 _AT_THE_EDGE = 0.1
-_MM_PER_POINT = 25.4 / 72
 # How wide a letter is in heights of its font, on average over the fonts of the designs.
 _LETTER_WIDTH = 0.55
 # How much of its box a text takes when its words are known only while a page is printed.
 _UNKNOWN_WORDS = 0.45
-# The text to type stands this far inside its box, in millimetres.
-_TEXT_INSET = 2
-# How many lines the text of a sheet has, and how many rows an inventory, in a usual backup.
-# Both are counted only while a page is printed.
-_SHEET_LINES, _INVENTORY_ROWS = 9, 6
+# How many lines the text of a sheet has below its title, and how many rows an inventory has, in
+# a usual backup. The text of any other document fills its page.
+_USUAL_ROWS: dict[DocumentKind, int] = {"sheet": 8, "signing_sheet": 8, "inventory": 6}
+# What a guide says of a usual backup, with a key of zeros. Without sheets it has the passphrase in
+# place of their number, which takes a little more room. The guide of an update has neither.
+_SIGNING_KEY = bytes(32)
+_USUAL_DETAILS = build_recovery_meta(
+    passphrase=None, quorum_threshold=2, quorum_shares=3, signing_pub=_SIGNING_KEY
+)
+_DETAILS_OF_AN_UPDATE = build_recovery_meta(
+    passphrase=None, quorum_threshold=None, quorum_shares=None, signing_pub=_SIGNING_KEY
+)
 # A painted box that has less than this part of the page in both directions, such as a dot of
 # hatching, is seen in no drawing. A page can have hundreds of them.
 _NEVER_SEEN = 0.003
+# Sums of the same lengths in another order differ by less than this.
+_LAST_BITS = 1e-6
 # Where a plain page has its title, as parts of its width and height.
 _PLAIN_TITLE_AT = (0.07, 0.05)
 
@@ -212,7 +216,7 @@ def page_sketch(
     if page_number < 1 or (page_count is not None and page_number > page_count):
         raise ValueError(f"there is no page {page_number} of {page_count}")
     paper = resolve_paper_size(paper_size)
-    words = _words(document, page_number, page_count)
+    words = _words(document)
     plain = PageSketch(
         width_mm=paper.width_mm,
         height_mm=paper.height_mm,
@@ -238,64 +242,57 @@ def _designed_page(
     """Add to a plain page what its design tells. None when that is not enough for a page."""
 
     definition = load_design_definition(design)
-    # Also refuses a document that the design does not print, which a shared layout can have.
     if not definition.supports_page_size(document.doc_type, paper):
         return None
-    template = load_page_template(definition.directory, paper)
-    page_number, page_count = plain.page_number, plain.page_count
-    layout = template.document(document.doc_type)
-    first = _Page(template, layout.first, words)
-    page = _Page(template, _artwork(layout, page_number, page_count), words)
-    # A page of instructions can be without the name of its document. The first page has it.
-    title = page.bound_to("copy_title") or first.bound_to("copy_title")
-    if title is None or (title_words := page.read(title)) is None:
+
+    details = _DETAILS_OF_AN_UPDATE if document.made_by == "add_files" else _USUAL_DETAILS
+
+    def placed(page_number: int, page_count: int | None) -> _Page:
+        elements = plan_page_elements(
+            definition.directory,
+            paper,
+            document.doc_type,
+            words,
+            page_number=page_number,
+            page_count=page_count,
+            codes=document.codes,
+            rows=_USUAL_ROWS.get(document.kind),
+            recovery_meta=details,
+        )
+        return _Page(elements, paper)
+
+    page = placed(plain.page_number, plain.page_count)
+    own_title = page.bound_to("copy_title")
+    title = own_title
+    if title is None:
+        # A page of instructions can be without the name of its document. The first page has it,
+        # and a document of unknown length has no instructions yet.
+        title = placed(1, None).bound_to("copy_title")
+    if title is None or title.text is None or title.ink is None:
         return None
     # Such a page has a heading of its own, and the name stands in its place.
-    named = title if page.bound_to("copy_title") is not None else page.heading() or title
+    named = own_title or page.heading() or title
     subtitle = page.bound_to("copy_subtitle")
-    is_instructions = any(page.artwork is trailing for trailing in layout.trailing)
-    codes_left = _codes_left(layout, document.codes, page_number)
-    marks = page.marks(named, codes_left)
-    if not is_instructions:
-        marks += page.text_marks(layout, page_number)
     return replace(
         plain,
-        title=title_words,
-        body="instructions" if is_instructions else plain.body,
+        title=title.text,
+        body="instructions" if page.is_instructions else plain.body,
         paper=page.paper(),
-        ink=page.ink(title),
-        subtitle_ink=page.ink(subtitle) if subtitle is not None and page.read(subtitle) else None,
+        ink=title.ink,
+        subtitle_ink=subtitle.ink if subtitle is not None and subtitle.text else None,
         band=page.band(),
         rule=page.rule_below(title),
-        codes=page.codes(paper)[:codes_left],
-        marks=marks,
+        codes=page.codes(),
+        marks=page.marks(named),
         title_at=page.place_of(named),
     )
 
 
-def _artwork(layout: DocumentArtwork, page_number: int, page_count: int | None) -> PageArtwork:
-    if page_count is not None and page_number > page_count - len(layout.trailing):
-        return layout.trailing[page_number - page_count - 1]
-    if page_number == 1 or layout.continuation is None:
-        return layout.first
-    return layout.continuation
-
-
-def _codes_left(layout: DocumentArtwork, codes: int | None, page_number: int) -> int | None:
-    """Count the codes that the pages before leave for this one. None when nobody knows."""
-
-    if codes is None or page_number == 1:
-        return codes
-    later = layout.continuation or layout.first
-    before = layout.first.qr_capacity + (page_number - 2) * later.qr_capacity
-    return max(0, codes - before)
-
-
-def _words(document: PrintedDocument, page_number: int, page_count: int | None) -> _Words:
+def _words(document: PrintedDocument) -> _Words:
     """Collect the printed words by their names in the design files. Unknown ones are missing.
 
     Numbers stay numbers, as they are when a page is printed: a design may print them in a form
-    that only a number has.
+    that only a number has. The engine adds the number of the page and the count of pages.
     """
 
     origin = document.origin
@@ -319,63 +316,41 @@ def _words(document: PrintedDocument, page_number: int, page_count: int | None) 
         words["shard_total"] = document.sheet.total
         words["shard_threshold"] = document.sheet.threshold
     words["extension" if is_update else "not_extension"] = "yes"
-    words["page_number"] = page_number
-    if page_count is not None:
-        words["page_count"] = page_count
     return words
 
 
 class _Page:
-    """The parts of one page. Their places are in the measures of the template."""
+    """The parts of one page, where the engine prints them on the paper, in millimetres."""
 
-    def __init__(self, template: Template, artwork: PageArtwork, words: _Words) -> None:
-        self.artwork = artwork
-        self._template = template
-        self._styles = template.styles
-        self._width, self._height = template.reference_size
-        self._words = words
-        self._elements = [
-            element
-            for element in expanded_elements(template, artwork.elements)
-            if element.visible is None or element.visible in words
-        ]
+    def __init__(self, page: PageElements, paper: PaperSize) -> None:
+        self.is_instructions = page.role == "trailing"
+        self._elements = page.elements
+        self._rows = page.rows
+        self._columns = page.columns
+        self._width, self._height = paper.width_mm, paper.height_mm
 
-    def bound_to(self, name: str) -> LayoutElement | None:
+    def bound_to(self, name: str) -> PageElement | None:
         """Find the highest text that shows the words of this name."""
 
         return _highest(
-            element
-            for element in self._texts()
-            if any(
-                field is not None and field.removesuffix("_upper") == name
-                for _, field, _, _ in Formatter().parse(element.text)
-            )
+            text
+            for text in self._texts()
+            if any(field.removesuffix("_upper") == name for field in text.fields)
         )
 
-    def read(self, text: LayoutElement) -> str | None:
-        """Fill in the words. None when one of them is not known."""
-
-        try:
-            return text.text.format_map(self._words)
-        except KeyError:
-            return None
-
-    def heading(self) -> LayoutElement | None:
+    def heading(self) -> PageElement | None:
         """Find the text below the band with the largest letters, and of those the highest."""
 
         below_band = self._below_band()
         texts = [text for text in self._texts() if _middle(text) >= below_band]
-        largest = max((self._size_of(text) for text in texts), default=0)
-        return _highest(text for text in texts if self._size_of(text) == largest)
-
-    def ink(self, text: LayoutElement) -> str:
-        return self._styles[text.style or ""].color
+        largest = max((_letters_of(text) for text in texts), default=0)
+        return _highest(text for text in texts if _letters_of(text) == largest)
 
     def paper(self) -> str:
         fills = [
             panel.fill
             for panel in self._full_width_panels()
-            if panel.fill and panel.box[3] >= self._height - _AT_THE_EDGE
+            if panel.fill and panel.rect.height_mm >= self._height - _AT_THE_EDGE
         ]
         return fills[-1] if fills else _BARE_PAPER
 
@@ -383,148 +358,54 @@ class _Page:
         band = self._band_panel()
         return Band(fill=band.fill) if band is not None and band.fill is not None else None
 
-    def place_of(self, element: LayoutElement) -> tuple[float, float]:
+    def place_of(self, element: PageElement) -> tuple[float, float]:
         """Tell where it starts, as parts of the width and height of the page."""
-        return element.box[0] / self._width, element.box[1] / self._height
+        return element.rect.x_mm / self._width, element.rect.y_mm / self._height
 
-    def rule_below(self, title: LayoutElement) -> str | None:
+    def rule_below(self, title: PageElement) -> str | None:
         """Tell the colour of the first line that goes across the page below the title."""
 
         rule = _highest(
             element
             for element in self._elements
             if element.kind == "rule"
-            and element.box[2] >= self._width * _RULE_WIDTH
-            and title.box[1] < element.box[1] < self._height * _HEAD_HEIGHT
+            and element.rect.width_mm >= self._width * _RULE_WIDTH
+            and title.rect.y_mm < element.rect.y_mm < self._height * _HEAD_HEIGHT
         )
         return rule.fill if rule is not None else None
 
-    def codes(self, paper: PaperSize) -> tuple[CodeSlot, ...]:
-        """Place the codes. They stay square when the paper has another shape than the template.
+    def codes(self) -> tuple[CodeSlot, ...]:
+        """Place the codes, in the order in which the document fills them."""
 
-        Two things are decided only when a page is printed, so they are not in here: some designs
-        move the code of a sheet down when there is little text below it, and some spread the
-        codes of a row that is not full.
-        """
-
-        across, down = paper.width_mm / self._width, paper.height_mm / self._height
+        codes = {element.code: element for element in self._elements if element.code is not None}
         slots = []
-        for _, (x, y, width, height) in sorted(
-            (element.qr_slot, element.box)
-            for element in self._elements
-            if element.kind == "image" and element.qr_slot is not None
-        ):
-            side = min(width * across, height * down)
-            slots.append(
-                CodeSlot(
-                    x=(x * across + (width * across - side) / 2) / paper.width_mm,
-                    y=(y * down + (height * down - side) / 2) / paper.height_mm,
-                    width=side / paper.width_mm,
-                    height=side / paper.height_mm,
-                )
-            )
+        for _, code in sorted(codes.items()):
+            x, y, width, height = self._parts_of(_box(code))
+            slots.append(CodeSlot(x=x, y=y, width=width, height=height))
         return tuple(slots)
 
-    def marks(self, title: LayoutElement, codes_left: int | None) -> tuple[Mark, ...]:
+    def marks(self, title: PageElement) -> tuple[Mark, ...]:
         """Tell what is painted and written on the page, but for its title and its codes.
 
-        The words on the band are left out too: nobody could tell them from the band. So is what
-        belongs to a code that this page does not have, when ``codes_left`` tells how many it has.
-        A part that the design puts after another one moves down to where that one ends.
+        The words on the band are left out too: nobody could tell them from the band. What the
+        document adds to the page comes last: the rows of an inventory, and the text to type.
         """
 
         below_band = self._below_band()
-        ends: dict[str, float] = {}
         marks: list[Mark] = []
         for element in self._elements:
-            x, y, width, height = element.box
-            if element.after in ends:
-                y = max(y, ends[element.after] + element.gap_after)
-            found = self._marks_of(element, (x, y, width, height))
-            ends[element.key] = (
-                max((mark.y + mark.height for mark in found), default=(y + height) / self._height)
-                * self._height
-            )
             on_band = element.kind == "text" and _middle(element) < below_band
-            has_no_code = (
-                codes_left is not None
-                and element.qr_slot is not None
-                and element.qr_slot >= codes_left
-            )
-            if element is not title and not on_band and not has_no_code:
-                marks.extend(found)
+            if element is not title and not on_band:
+                marks.extend(self._marks_of(element))
+        for element in self._rows:
+            marks.extend(self._marks_of(element))
+        marks.extend(self._column_mark(column) for column in self._columns)
         return tuple(marks)
 
-    def text_marks(self, layout: DocumentArtwork, page_number: int) -> tuple[Mark, ...]:
-        """Tell where the text stands that is laid out only when a page is printed.
+    def _marks_of(self, element: PageElement) -> list[Mark]:
+        """The marks of one element. The paper itself is none."""
 
-        The width of a column of recovery text is worked out as in
-        render/direct_pdf/fallback_layout.py, and the place of the text of a sheet as in
-        render/direct_pdf/artwork_sheet.py.
-        """
-
-        marks: list[Mark] = []
-        if self.artwork.inventory is not None:
-            marks.extend(self._inventory_marks(self.artwork.inventory))
-        if layout.recovery is not None:
-            profile = layout.recovery.first if page_number == 1 else layout.recovery.continuation
-            x, y, width, height = profile.box
-            each = (width - (profile.columns - 1) * profile.column_gap) / profile.columns
-            ink = self._styles[profile.body_style].color
-            for column in range(profile.columns):
-                box = (
-                    x + column * (each + profile.column_gap) + profile.left,
-                    y + _TEXT_INSET,
-                    each - profile.left - profile.right,
-                    height - 2 * _TEXT_INSET,
-                )
-                marks.append(self._mark("words", box, ink, profile.row_height))
-        if layout.sheet is not None and layout.sheet.profiles:
-            marks.extend(self._sheet_marks(layout.sheet))
-        return tuple(marks)
-
-    def _inventory_marks(self, inventory: InventoryArtwork) -> list[Mark]:
-        """The rows of an inventory. How many there are is known only when it is printed."""
-
-        marks: list[Mark] = []
-        for row in range(min(inventory.capacity, _INVENTORY_ROWS)):
-            top = inventory.top + row * inventory.row_height
-            for part in expanded_elements(self._template, inventory.row):
-                left, down, width, height = part.box
-                marks.extend(self._marks_of(part, (left, top + down, width, height)))
-        return marks
-
-    def _sheet_marks(self, sheet: SheetFallback) -> list[Mark]:
-        """The text of a sheet, with what the design draws around it.
-
-        How many lines the text has is known only when the sheet is printed. A design that keeps
-        the text at the bottom of its box draws around as many lines as there are, another one
-        around the whole box.
-        """
-
-        x, y, width, height = sheet.box
-        line = sheet.profiles[0].row_height
-        text_height = min(_SHEET_LINES * line, height - sheet.top - sheet.bottom)
-        block = sheet.top + text_height + sheet.bottom if sheet.bottom_anchor else height
-        top = y + height - block
-        marks: list[Mark] = []
-        for part in expanded_elements(self._template, sheet.decoration):
-            left, down, part_width, part_height = part.box
-            box = (
-                x + left,
-                top + down,
-                width if part.stretch_x else part_width,
-                block if part.stretch_y else part_height,
-            )
-            marks.extend(self._marks_of(part, box))
-        box = (x + sheet.padding, top + sheet.top, width - 2 * sheet.padding, text_height)
-        ink = self._styles[sheet.body_style].color
-        marks.append(self._mark("words", box, ink, line))
-        return marks
-
-    def _marks_of(self, element: LayoutElement, box: _Box) -> list[Mark]:
-        """The marks of one element that stands in ``box``. The paper itself is none."""
-
+        box = _box(element)
         _, _, width, height = box
         is_paper = width >= self._width - _AT_THE_EDGE and height >= self._height - _AT_THE_EDGE
         marks: list[Mark] = []
@@ -534,81 +415,96 @@ class _Page:
             if element.stroke:
                 marks.append(self._mark("frame", box, element.stroke))
         elif element.kind == "text":
-            marks.append(self._words_mark(element, box))
+            marks.extend(self._words_marks(element))
         return [mark for mark in marks if mark.width > 0 and mark.height > 0 and _is_seen(mark)]
 
-    def _words_mark(self, text: LayoutElement, box: _Box) -> Mark:
+    def _words_marks(self, text: PageElement) -> list[Mark]:
         """Guess how much of its box a text takes: the count of its letters times their width."""
 
-        x, y, width, height = box
-        size = self._size_of(text) * _MM_PER_POINT
-        words = self.read(text)
-        if words is None:
+        setting = text.setting
+        if setting is None or text.ink is None:
+            return []
+        x, y, width, height = _box(text)
+        size, pitch = setting.letters_mm, setting.line_mm
+        if text.text is None:
             long = width * _UNKNOWN_WORDS
-        elif len(words) == 1 and not words.isprintable():
+        elif len(text.text) == 1 and not text.text.isprintable():
             # One sign from a font of signs. It is as wide as it is high.
             long = size
         else:
-            long = len(words) * size * _LETTER_WIDTH
-        pitch = size * text.line_height
+            long = len(text.text) * size * _LETTER_WIDTH
         lines = 1
-        if text.fit == "wrap" and long > width > 0:
-            lines = max(1, min(ceil(long / width), int(height // pitch)))
+        if setting.wraps and long > width > 0:
+            # A box as high as its lines can be a last bit too low for them.
+            lines = max(1, min(ceil(long / width), int(height / pitch + _LAST_BITS)))
         long = min(long, width)
-        left = {"left": x, "right": x + width - long, "center": x + (width - long) / 2}[text.align]
-        return self._mark("words", (left, y, long, lines * pitch), self.ink(text), pitch)
+        spare = {"left": 0, "center": (width - long) / 2, "right": width - long}[setting.align]
+        return [self._mark("words", (x + spare, y, long, lines * pitch), text.ink, pitch)]
 
-    def _size_of(self, text: LayoutElement) -> float:
-        """The height of its letters in points."""
-
-        return text.font_size or self._styles[text.style or ""].size_pt
+    def _column_mark(self, column: LineColumn) -> Mark:
+        return self._mark("words", _box(column), column.ink, column.line_mm)
 
     def _mark(self, kind: MarkKind, box: _Box, colour: str, line: float = 0) -> Mark:
-        x, y, width, height = box
+        x, y, width, height = self._parts_of(box)
         return Mark(
             kind=kind,
-            x=x / self._width,
-            y=y / self._height,
-            width=width / self._width,
-            height=height / self._height,
+            x=x,
+            y=y,
+            width=width,
+            height=height,
             colour=colour,
             line=line / self._height,
         )
 
+    def _parts_of(self, box: _Box) -> _Box:
+        """Tell a place in millimetres as parts of the width and height of the page."""
+        x, y, width, height = box
+        return x / self._width, y / self._height, width / self._width, height / self._height
+
     def _below_band(self) -> float:
         band = self._band_panel()
-        return band.box[1] + band.box[3] if band is not None else 0
+        return band.rect.bottom_mm if band is not None else 0
 
-    def _band_panel(self) -> LayoutElement | None:
+    def _band_panel(self) -> PageElement | None:
         return _highest(
             panel
             for panel in self._full_width_panels()
-            if panel.box[1] <= _AT_THE_EDGE and panel.box[3] < self._height * _BAND_HEIGHT
+            if panel.rect.y_mm <= _AT_THE_EDGE
+            and panel.rect.height_mm < self._height * _BAND_HEIGHT
         )
 
-    def _texts(self) -> Sequence[LayoutElement]:
+    def _texts(self) -> Sequence[PageElement]:
         return [element for element in self._elements if element.kind == "text"]
 
-    def _full_width_panels(self) -> Sequence[LayoutElement]:
+    def _full_width_panels(self) -> Sequence[PageElement]:
         return [
             element
             for element in self._elements
             if element.kind == "panel"
             and element.fill
-            and element.box[2] >= self._width - _AT_THE_EDGE
+            and element.rect.width_mm >= self._width - _AT_THE_EDGE
         ]
 
 
-def _highest(elements: Iterable[LayoutElement]) -> LayoutElement | None:
-    return min(elements, key=lambda element: element.box[1], default=None)
+def _highest(elements: Iterable[PageElement]) -> PageElement | None:
+    return min(elements, key=lambda element: element.rect.y_mm, default=None)
 
 
 def _is_seen(mark: Mark) -> bool:
     return mark.kind != "fill" or max(mark.width, mark.height) >= _NEVER_SEEN
 
 
-def _middle(element: LayoutElement) -> float:
-    return element.box[1] + element.box[3] / 2
+def _middle(element: PageElement) -> float:
+    return element.rect.y_mm + element.rect.height_mm / 2
+
+
+def _letters_of(text: PageElement) -> float:
+    return text.setting.letters_mm if text.setting is not None else 0
+
+
+def _box(placed: PageElement | LineColumn) -> _Box:
+    rect = placed.rect
+    return rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm
 
 
 __all__ = [

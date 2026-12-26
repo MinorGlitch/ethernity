@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, replace
 from pathlib import Path
+from statistics import median
 
 import pytest
 from textual.color import Color
@@ -16,7 +18,6 @@ from ethernity.page_sizes import PAPER_SIZES
 from ethernity.render.copy_catalog import build_copy_bundle
 from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import list_design_definitions
-from ethernity.render.direct_pdf.artwork import expanded_elements
 from ethernity.render.direct_pdf.components import (
     EllipsePlan,
     ImageBoxPlan,
@@ -27,7 +28,8 @@ from ethernity.render.direct_pdf.components import (
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect
-from ethernity.render.template import DocumentArtwork, Template
+from ethernity.render.recovery_meta import build_recovery_meta
+from ethernity.render.template import GridLayout, LayoutElement
 from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
 from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.page_sketch import Mark, PageSketch, PrintedDocument, page_sketch
@@ -53,16 +55,20 @@ EVERY_DOCUMENT = [
     for paper in PAPER_SIZES
     for name in sorted(design.documents)
 ]
+# What the engine names the parts of a line of the text to type, and its words.
+PART_OF_A_LINE = re.compile(r"p\d+-fallback-")
+WORDS_OF_A_LINE = re.compile(r"p\d+-fallback-[\d-]+-words$")
 # How far a mark may reach over the edge of the page, as a part of the page.
 OVERHANG = 0.02
 
 
-def _template(design: str, paper: str) -> Template:
-    return load_page_template(DESIGNS[design].directory, PAPER_SIZES[paper])
-
-
-def _layout(design: str, paper: str, name: str) -> DocumentArtwork:
-    return _template(design, paper).document(name)
+def _grids(elements: Iterable[LayoutElement]) -> Iterator[GridLayout]:
+    """The grids of cards for the codes, in whatever stack they are."""
+    for element in elements:
+        if element.stack is not None:
+            if element.stack.grid is not None:
+                yield element.stack.grid
+            yield from _grids(element.stack.children)
 
 
 def _case(design: str, paper: str, name: str):
@@ -71,8 +77,9 @@ def _case(design: str, paper: str, name: str):
 
 def _has_field(design: str, paper: str) -> bool:
     """Tell whether the design prints a ruled field behind its codes."""
-    grid = _layout(design, paper, "main").first.grid
-    return grid is not None and grid.background is not None
+    template = load_page_template(DESIGNS[design].directory, PAPER_SIZES[paper])
+    grids = _grids(template.document("main").first.elements)
+    return any(grid.background is not None for grid in grids)
 
 
 WITH_FIELD = [
@@ -84,6 +91,25 @@ def _inputs(tmp_path: Path, design: str, paper: str, name: str) -> RenderInputs:
     """What the engine gets for this document. The samples have the origin of a new backup."""
     inputs = inputs_for(tmp_path, design, name, size=PAPER_SIZES[paper])
     return replace(inputs, origin=DocumentOrigin(kind="recovery_kit")) if name == "kit" else inputs
+
+
+def _full_guide(
+    tmp_path: Path,
+    design: str,
+    paper: str,
+    *,
+    passphrase: str | None = None,
+    sheets: int | None = 3,
+) -> RenderInputs:
+    """A guide of three pages or more, of a backup with sheets unless told otherwise."""
+    inputs = inputs_for(tmp_path, design, "recovery", size=PAPER_SIZES[paper], payload_size=12_000)
+    details = build_recovery_meta(
+        passphrase=passphrase,
+        quorum_threshold=2 if sheets else None,
+        quorum_shares=sheets,
+        signing_pub=b"\x31" * 32,
+    )
+    return replace(inputs, recovery_meta=details)
 
 
 def _printed(inputs: RenderInputs, page_number: int = 1) -> tuple[object, ...]:
@@ -220,37 +246,13 @@ def _words(sketch: PageSketch) -> list[Mark]:
     return [mark for mark in sketch.marks if mark.kind == "words"]
 
 
-def _marks_in(
-    sketch: PageSketch, box: tuple[float, float, float, float], template: Template
-) -> list[Mark]:
-    """The marks that stand inside a box of the template."""
-    width, height = template.reference_size
-    left, top = box[0] / width - 1e-9, box[1] / height - 1e-9
-    right, bottom = (box[0] + box[2]) / width + 1e-9, (box[1] + box[3]) / height + 1e-9
-    return [
-        mark
-        for mark in sketch.marks
-        if left <= mark.x <= mark.x + mark.width <= right
-        and top <= mark.y <= mark.y + mark.height <= bottom
-    ]
-
-
-def _text_to_type(
-    sketch: PageSketch,
-    template: Template,
-    box: tuple[float, float, float, float],
-    row_height: float,
-    style: str,
-) -> list[Mark]:
-    """The words inside a box that have the lines and the ink of the text to type."""
-    line = row_height / template.reference_size[1]
-    return [
-        mark
-        for mark in _marks_in(sketch, box, template)
-        if mark.kind == "words"
-        and mark.line == pytest.approx(line)
-        and mark.colour == template.styles[style].color
-    ]
+def _lines_to_type(page: tuple[object, ...]) -> list[list[PdfRect]]:
+    """The lines of the text to type, column by column: their words, below the numbers."""
+    columns: dict[float, list[PdfRect]] = {}
+    for plan in page:
+        if isinstance(plan, TextBoxPlan) and WORDS_OF_A_LINE.match(plan.component_id):
+            columns.setdefault(round(plan.rect.x_mm, 3), []).append(plan.rect)
+    return [columns[left] for left in sorted(columns)]
 
 
 def _places(sketch: PageSketch) -> list[tuple[float, ...]]:
@@ -394,29 +396,56 @@ def test_every_mark_can_be_drawn_on_the_first_a_middle_and_the_last_page(
 @pytest.mark.parametrize("paper", PAPER_SIZES)
 @pytest.mark.parametrize("number", [1, 2])
 def test_a_recovery_document_has_words_in_every_column_of_its_text(
-    design: str, paper: str, number: int
+    tmp_path: Path, design: str, paper: str, number: int
 ) -> None:
-    template = _template(design, paper)
-    recovery = template.document("recovery").recovery
-    assert recovery is not None
-    profile = recovery.first if number == 1 else recovery.continuation
+    size = PAPER_SIZES[paper]
+    printed = _lines_to_type(_printed(_full_guide(tmp_path, design, paper), number))
 
     page = page_sketch(design, paper, DOCUMENTS["recovery"], number)
-    columns = sorted(
-        _text_to_type(page, template, profile.box, profile.row_height, profile.body_style),
-        key=lambda mark: mark.x,
-    )
+    columns = page.marks[-len(printed) :]
 
-    assert len(columns) == profile.columns
+    for column, lines in zip(columns, printed, strict=True):
+        line = median(b.y_mm - a.y_mm for a, b in zip(lines, lines[1:], strict=False))
+        left, right = column.x * size.width_mm, (column.x + column.width) * size.width_mm
+        top, bottom = column.y * size.height_mm, (column.y + column.height) * size.height_mm
+        assert column.kind == "words"
+        assert column.line * size.height_mm == pytest.approx(line, abs=0.01)
+        # The numbers of the lines are in the column too. A name can be above the first line.
+        assert left <= lines[0].x_mm < lines[0].right_mm == pytest.approx(right, abs=0.01)
+        assert top <= lines[0].y_mm < top + 2.5 * line
+        assert bottom - 2.5 * line < lines[-1].bottom_mm <= bottom
     for left, right in zip(columns, columns[1:], strict=False):
         assert left.x + left.width <= right.x
         assert (left.y, left.width, left.height) == (right.y, right.width, right.height)
 
 
-def test_a_design_with_two_columns_of_text_is_checked_above() -> None:
-    recovery = [_layout(design, "A4", "recovery").recovery for design in DESIGNS]
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize("paper", PAPER_SIZES)
+def test_the_text_of_a_guide_starts_about_where_it_is_printed(
+    tmp_path: Path, design: str, paper: str
+) -> None:
+    """It stands below the details, and a guide has more or fewer of them."""
 
-    assert {art.first.columns for art in recovery if art} == {1, 2}
+    def start(document: PrintedDocument) -> float:
+        return page_sketch(design, paper, document).marks[-1].y * PAPER_SIZES[paper].height_mm
+
+    def printed(**details: object) -> float:
+        lines = _lines_to_type(_printed(_full_guide(tmp_path, design, paper, **details)))
+        return lines[0][0].y_mm
+
+    words = " ".join(["velvet"] * 24)
+    usual, update = start(PrintedDocument("guide")), start(PrintedDocument("guide", "add_files"))
+
+    # The first line stands below the name of its part of the text.
+    assert 0 < printed() - usual < 9
+    assert 0 < printed(sheets=None) - update < 9
+    assert 0 < printed(sheets=None, passphrase=words) - usual < 18
+
+
+def test_a_design_with_two_columns_of_text_is_checked_above(tmp_path: Path) -> None:
+    guides = [_printed(_full_guide(tmp_path, design, "A4")) for design in DESIGNS]
+
+    assert {len(_lines_to_type(guide)) for guide in guides} == {1, 2}
 
 
 @pytest.mark.parametrize(
@@ -429,29 +458,39 @@ def test_a_design_with_two_columns_of_text_is_checked_above() -> None:
     ],
 )
 def test_a_sheet_has_its_text_to_type_and_what_is_drawn_around_it(
-    design: str, paper: str, name: str
+    tmp_path: Path, design: str, paper: str, name: str
 ) -> None:
-    template = _template(design, paper)
-    sheet = template.document(name).sheet
-    assert sheet is not None
+    size = PAPER_SIZES[paper]
+    # A usual sheet. A longer text can be printed in smaller letters.
+    inputs = inputs_for(tmp_path, design, name, size=size, payload_size=200)
+    printed = _printed(inputs)
+    around = tuple(
+        plan
+        for plan in printed
+        if isinstance(plan, (PanelPlan, RulePlan, EllipsePlan))
+        and not PART_OF_A_LINE.match(plan.component_id)
+    )
+    ((first, *others),) = _lines_to_type(printed)
 
     page = page_sketch(design, paper, DOCUMENTS[name])
-    marks = _marks_in(page, sheet.box, template)
-    around = {
-        (kind, colour)
-        for part in expanded_elements(template, sheet.decoration)
-        for kind, colour in (
-            ("fill", part.fill),
-            ("frame", part.stroke),
-            ("words", template.styles[part.style].color if part.style else None),
-        )
-        if colour
-    }
+    text = page.marks[-1]
 
-    row_height = sheet.profiles[0].row_height
-    (text,) = _text_to_type(page, template, sheet.box, row_height, sheet.body_style)
-    assert text.height > text.line
-    assert around <= {(mark.kind, mark.colour) for mark in marks}
+    line = median(b.y_mm - a.y_mm for a, b in zip([first, *others], others, strict=False))
+    assert text.kind == "words"
+    assert text.line * size.height_mm == pytest.approx(line, abs=0.01)
+    assert (text.x + text.width) * size.width_mm == pytest.approx(first.right_mm, abs=0.01)
+    # Eight lines and the name above them.
+    assert 8.5 * text.line < text.height < 10 * text.line
+    assert {paint[:2] for paint in _printed_paint(around, paper)} == {
+        paint[:2] for paint in _paint(page)
+    }
+    band = max((plan.rect.bottom_mm for plan in _printed_bands(printed, paper)), default=0)
+    inks = {
+        _hex(plan.fit.style.color)
+        for _, plan in _text_boxes(printed)
+        if plan.rect.y_mm >= band and not PART_OF_A_LINE.match(plan.component_id)
+    }
+    assert inks <= {mark.colour for mark in _words(page)} | {page.ink}
 
 
 @pytest.mark.parametrize("design,paper,name", EVERY_DOCUMENT)
@@ -465,15 +504,14 @@ def test_the_codes_stand_where_they_are_printed(
 
     printed = _code_places(_printed(inputs), paper)
 
-    sheet = load_page_template(DESIGNS[design].directory, PAPER_SIZES[paper]).document(name).sheet
-    if sheet is None or sheet.qr_area_top is None:
+    if name not in ("shard", "signing_key_shard"):
         assert _places(sketch) == pytest.approx(printed, abs=1e-6)
         return
+    # Some designs print the code of a sheet higher above more lines of text.
     ((x, y, width, height),) = _places(sketch)
     ((printed_x, printed_y, printed_width, printed_height),) = printed
     assert (x, width, height) == pytest.approx((printed_x, printed_width, printed_height))
-    # These designs move the code of a sheet down when there are few lines of text below it.
-    assert -1e-6 <= printed_y - y < 0.17
+    assert -1e-6 <= y - printed_y < 0.02
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -502,7 +540,12 @@ def test_a_page_that_is_not_full_has_only_the_codes_that_are_left(design: str) -
 
     assert len(page_sketch(design, "A4", document, 1).codes) == first
     assert page_sketch(design, "A4", document, 2).codes == later
-    assert page_sketch(design, "A4", document, 3).codes == later[:2]
+    left = page_sketch(design, "A4", document, 3).codes
+    # Some designs spread the codes of a row that is not full, and some put them in the middle.
+    assert len(left) == 2
+    assert {(code.y, code.width, code.height) for code in left} == {
+        (code.y, code.width, code.height) for code in later[:2]
+    }
 
 
 @pytest.mark.parametrize(
@@ -706,7 +749,7 @@ def _first_page(data: dict) -> list[dict]:
 def _add_band(data: dict, words: str) -> None:
     if elements := _first_page(data):
         styles = data["template"]["styles"]
-        styles["band"] = {**next(iter(styles.values())), "color": "#fafafa"}
+        styles["band"] = {**next(iter(styles.values())), "size_pt": 9, "color": "#fafafa"}
         elements += [
             {"key": "stripe", "kind": "panel", "box": [0, 0, 210, 9], "fill": "#336699"},
             {"key": "edge", "kind": "rule", "box": [0, 9, 210, 1], "fill": "#abcdef"},
@@ -823,7 +866,9 @@ def test_a_long_text_takes_more_lines_but_not_more_than_its_box(own_design) -> N
         words = " ".join(["dry"] * count)
         return _part("text", 21, 198, 42, 29.7, text=words, style="added", fit="wrap")
 
-    design = own_design("archive", lambda data: _add_parts(data, text(1), text(20), text(900)))
+    # The last one just fits, since its letters are narrow. Its length is guessed too high.
+    thin = {**text(1), "text": " ".join(["lil"] * 60)}
+    design = own_design("archive", lambda data: _add_parts(data, text(1), text(20), thin))
 
     short, longer, longest = page_sketch(design, "A4", PrintedDocument("backup")).marks[-3:]
 
@@ -848,29 +893,18 @@ def test_instructions_at_the_end_have_no_text_to_type(own_design, name: str) -> 
     assert any(mark.kind == "words" for mark in before.marks[len(last.marks) :])
 
 
-def test_a_sheet_without_any_size_for_its_text_is_printed_without_it(own_design) -> None:
-    def forget_sizes(data: dict) -> None:
-        if layout := _document(data, "shard"):
-            layout["sheet"]["profiles"] = []
+def test_a_page_that_has_no_room_for_its_words_is_plain(own_design) -> None:
+    words = _part("text", 21, 198, 42, 29.7, text="dry " * 900, style="added", fit="wrap")
+    design = own_design("archive", lambda data: _add_parts(data, words))
 
-    design = own_design("forge", forget_sizes)
-    template = _template("forge", "A4")
-    sheet = template.document("shard").sheet
-    assert sheet is not None
-
-    page, usual = (page_sketch(name, "A4", DOCUMENTS["shard"]) for name in (design, "forge"))
-
-    assert (page.paper, page.title, page.codes) == (usual.paper, usual.title, usual.codes)
-    assert _marks_in(usual, sheet.box, template)
-    assert _marks_in(page, sheet.box, template) == []
+    # Such a page is not printed at all.
+    assert _is_plain(page_sketch(design, "A4", PrintedDocument("backup")), "MAIN DOCUMENT")
 
 
 def test_codes_fill_their_places_in_the_order_of_the_design(own_design) -> None:
     def number_backwards(data: dict) -> None:
         if elements := _first_page(data):
-            first = data["template"]["documents"]["main"]["first"]
-            first["qr_capacity"], first["grid"] = 2, None
-            elements[:] = [element for element in elements if element["key"] != "codes"] + [
+            elements[:] = [element for element in elements if element["key"] != "body"] + [
                 {"key": f"code-{slot}", "kind": "image", "box": [x, 99, 42, 42], "qr_slot": slot}
                 for slot, x in ((1, 105), (0, 21))
             ]
@@ -932,9 +966,19 @@ def _with_unknown_style(data: dict) -> None:
     _add_parts(data, _part("text", 9, 99, 99, 5, text="dry", style="nobody-has-this"))
 
 
+def _lines_in(elements: list[dict]) -> Iterator[dict]:
+    """How the lines of the text to type look, in whatever stack they are."""
+    for element in elements:
+        stack = element.get("stack", {})
+        if "lines" in stack:
+            yield stack["lines"]
+        yield from _lines_in(stack.get("children", []))
+
+
 def _with_unknown_style_of_a_sheet(data: dict) -> None:
     if layout := _document(data, "shard"):
-        layout["sheet"]["body_style"] = "nobody-has-this"
+        lines = next(_lines_in(layout["first"]["elements"]))
+        lines["style"] = "nobody-has-this"
 
 
 @pytest.mark.parametrize(

@@ -12,10 +12,17 @@ from ethernity.render.direct_pdf import document
 from ethernity.render.direct_pdf.artwork import Artwork
 from ethernity.render.direct_pdf.artwork_codes import QrPages, page_name, qr_pages
 from ethernity.render.direct_pdf.engine import plan_document
-from ethernity.render.direct_pdf.page_elements import PageElement, PageElements, page_elements
+from ethernity.render.direct_pdf.page_elements import (
+    LineColumn,
+    PageElement,
+    PageElements,
+    TextSetting,
+    page_elements,
+)
 from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.doc_types import DOC_TYPE_KIT, DOC_TYPE_MAIN
+from ethernity.render.recovery_meta import RecoveryMeta
 from ethernity.render.types import RenderedDocumentSummary, RenderInputs, RenderResult
 
 
@@ -83,6 +90,8 @@ def plan_page_elements(
     page_number: int = 1,
     page_count: int | None = None,
     codes: int | None = None,
+    rows: int | None = None,
+    recovery_meta: RecoveryMeta | None = None,
 ) -> PageElements:
     """Return where a design puts the elements of one page: its texts, panels, rules and codes.
 
@@ -97,12 +106,17 @@ def plan_page_elements(
     text that takes more lines when it is printed moves what stands below it in a stack.
 
     ``codes`` is how many QR codes the whole backup or kit has. While it is None each of its
-    pages shows all the codes it holds. A sheet shows its one code. The rows of a document,
-    which are its fallback text and the lines of its table, are not on the page. The stack
-    that takes them is there with its panel, as high as it is when the rows fill it. So what
-    a design places by the height of its rows is where it stands beside the longest text:
-    some designs print the code of a sheet lower, or larger, above a shorter text than it
-    is returned here.
+    pages shows all the codes it holds. A sheet shows its one code.
+
+    ``rows`` is how many rows the document has for the page: lines of fallback text, below
+    the one title that a sheet has, or components of an inventory. More than the page holds
+    count as a full page, but a sheet, which has one page, is refused. While it is None the
+    rows fill the page. What a design places by the height of its rows depends on this:
+    some designs print the code of a sheet lower, or larger, above a shorter text. The rows
+    are not among the elements. ``PageElements.rows`` and ``PageElements.columns`` have them.
+
+    ``recovery_meta`` has the recovery details of a recovery document. Their words are added
+    to ``values``, as they are when it is printed: many designs put the text below them.
 
     A design that does not print the document on the paper is refused as it is when the
     document is rendered, and every refusal is a ValueError.
@@ -122,13 +136,17 @@ def plan_page_elements(
         page_number=page_number,
         page_count=page_count,
         codes=codes,
+        rows=rows,
+        recovery_meta=recovery_meta,
         where=page_name(definition.name, kind, paper),
     )
 
 
 __all__ = [
+    "LineColumn",
     "PageElement",
     "PageElements",
+    "TextSetting",
     "plan_page_elements",
     "plan_qr_pages",
     "plan_document_summary",

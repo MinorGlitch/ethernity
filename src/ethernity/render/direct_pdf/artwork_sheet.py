@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from ethernity.qr.codec import QrConfig
 from ethernity.render.direct_pdf import document_inputs, fallback_layout, flow
 from ethernity.render.direct_pdf.artwork import Artwork, RowsPlace, document_values
-from ethernity.render.direct_pdf.fallback_rows import GROUP_SIZE, LineRows, NoRoomForLine
+from ethernity.render.direct_pdf.fallback_rows import (
+    GROUP_SIZE,
+    LineRows,
+    NoRoomForLine,
+    StandInLines,
+)
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.fallback_text import fallback_section_title
 from ethernity.render.types import FallbackSummary, RenderInputs
@@ -59,6 +64,49 @@ def sheet_document(
     printed = (_printed(measured.entries),)
     printed_sections = fallback_layout.printed_sections(text, printed)
     return [plans], fallback_layout.build_fallback_summary(inputs, printed_sections, printed)
+
+
+def stand_in_rows(
+    painter: Artwork,
+    place: RowsPlace,
+    values: Mapping[str, str | int],
+    prefix: str,
+    lines: int | None,
+    *,
+    where: str,
+) -> StandInLines:
+    """Return rows that take the room of a title and this many lines, as a sheet prints them.
+
+    They have the first size at which all of them fit. Without a count the sheet is full at
+    the first size at which a line holds a group.
+    """
+    stack = place.element.stack
+    assert stack is not None and stack.lines is not None
+    key = f"{prefix}-stand-in"
+    for size in stack.lines.sizes:
+        rows = LineRows(painter, place, size, values=values)
+        try:
+            rows.line_length()
+        except NoRoomForLine:
+            continue
+        title = rows.title(key, _UNTITLED)
+        line = rows.blank(key, height_mm=rows.row_height_mm + size.row_gap)
+        count = lines
+        if count is None:
+            count = (1 + flow.spare_rows((title,), rows.room, _height(line))) * rows.columns - 1
+        room = flow.Size(rows.cell_width_mm, rows.room.height_mm)
+        built = [title, *[line] * count]
+        columns = flow.in_columns(built, rows.columns, room, rows.layout.balanced_columns)
+        if columns:
+            heights = [[_height(row) for row in column] for column in columns]
+            return StandInLines.of(rows, key, heights, _height(line))
+    raise ValueError(f"{where}: {place.key}: a sheet has no room for {lines} fallback lines")
+
+
+def _height(row: flow.Node) -> float:
+    height = row.sizing.height
+    assert isinstance(height, (int, float))
+    return height
 
 
 def _sheet_content(
