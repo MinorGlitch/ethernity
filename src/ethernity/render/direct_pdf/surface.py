@@ -143,6 +143,12 @@ class FpdfSurface:
         self._page_text_parent = 0
         self._page_text_count = 0
 
+    def close(self) -> None:
+        """Close the font files that this surface read. It measures and paints nothing after."""
+        for font in self._pdf.fonts.values():
+            if isinstance(font, TTFFont):
+                font.close()
+
     def add_page(self) -> None:
         self._pdf.add_page()
         self._page_text = None

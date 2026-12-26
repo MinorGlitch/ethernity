@@ -62,7 +62,19 @@ def render_document_plan(
     """Measure, diagnose, paint, and write one document through a common runner."""
 
     surface = build_document_surface(inputs, creation_date=creation_date)
+    try:
+        return _render_on(surface, inputs, style_name=style_name, builder=builder)
+    finally:
+        surface.close()
 
+
+def _render_on(
+    surface: FpdfSurface,
+    inputs: RenderInputs,
+    *,
+    style_name: str,
+    builder: DocumentPlanBuilder,
+) -> RenderResult:
     plan = builder(surface, inputs)
     layout_report = build_direct_layout_report(plan.page_plans)
     write_direct_layout_debug_json(

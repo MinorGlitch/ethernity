@@ -114,7 +114,11 @@ def _full_guide(
 
 def _printed(inputs: RenderInputs, page_number: int = 1) -> tuple[object, ...]:
     """Everything that the PDF engine puts on one page."""
-    plan = plan_document(build_document_surface(inputs), inputs)
+    surface = build_document_surface(inputs)
+    try:
+        plan = plan_document(surface, inputs)
+    finally:
+        surface.close()
     return tuple(plan.page_plans[page_number - 1].plans)
 
 

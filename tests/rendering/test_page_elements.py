@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from itertools import pairwise
 from statistics import median
 
+import psutil
 import pytest
 from scripts import render_visual_baselines as baselines
 
 from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import (
+    plan_document_summary,
     plan_document_words,
     plan_page_elements,
     plan_qr_pages,
@@ -22,6 +25,7 @@ from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import document_inputs
 from ethernity.render.direct_pdf.artwork import document_values
+from ethernity.render.direct_pdf.document import build_surface
 from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
@@ -46,6 +50,13 @@ ROWS = re.compile(r"p\d+-(fallback|inventory)-")
 FALLBACK_TEXT = re.compile(r"p\d+-fallback-[\d-]+-(number|words)$")
 FALLBACK_WORDS = re.compile(r"p\d+-fallback-[\d-]+-words$")
 GRID_GROUND = re.compile(r"p\d+-grid-(background|[xy]-\d+)$")
+counts_open_files = pytest.mark.skipif(
+    not hasattr(psutil.Process, "num_fds"), reason="open files are counted on Unix only"
+)
+
+
+def open_files():
+    return psutil.Process().num_fds()
 
 
 def by_key(page):
@@ -359,6 +370,89 @@ def test_guide_knows_the_name_of_its_count_of_shards_before_it_exists(shards, ha
     assert ("copy_shards_needed_label" in known) == has_label
     assert ("copy_shards_needed_label_upper" in known) == has_label
     assert "copy_shards_needed_label" not in plan_document_words("recovery", origin=origin)
+
+
+def test_pages_laid_out_by_several_threads_are_the_pages_laid_out_one_by_one():
+    """Each thread measures with a surface of its own, which it keeps for the next page."""
+    cases = [
+        (design, size, kind)
+        for design, kind in PAGES_WITH_ROOM_OF_THEIR_OWN
+        for size in (A4, LETTER, A5)
+    ]
+
+    def lay_out(case):
+        design, size, kind = case
+        return plan_page_elements(design, size, kind, {"doc_id": "ab12"})
+
+    one_by_one = [lay_out(case) for case in cases]
+    with ThreadPoolExecutor(6) as threads:
+        together = list(threads.map(lay_out, cases * 2))
+
+    assert together == one_by_one * 2
+
+
+def test_surface_that_measures_is_made_once_for_a_paper(monkeypatch):
+    made = []
+
+    def build(width, height):
+        made.append((width, height))
+        return build_surface(width, height)
+
+    odd_paper = PaperSize("CUSTOM", "Custom", 201.5, 288.5)
+    monkeypatch.setattr("ethernity.render.backend_dispatch.document.build_surface", build)
+
+    pages = [plan_page_elements(DESIGNS[0], odd_paper, "main") for _ in range(3)]
+    plan_qr_pages(DESIGNS[0], odd_paper, "main")
+
+    assert made == [(201.5, 288.5)]
+    assert pages[0] == pages[1] == pages[2]
+
+
+@counts_open_files
+def test_pages_laid_out_one_after_another_leave_no_more_files_open():
+    def lay_out_every_page():
+        for size in (A4, A5, LETTER):
+            for design, kind in PAGES_WITH_ROOM_OF_THEIR_OWN:
+                plan_page_elements(design, size, kind)
+                if kind in ("main", "kit"):
+                    plan_qr_pages(design, size, kind)
+
+    # Each font is read when the first page that has it is measured.
+    lay_out_every_page()
+    before = open_files()
+
+    for _ in range(3):
+        lay_out_every_page()
+
+    assert open_files() <= before
+
+
+@counts_open_files
+def test_papers_laid_out_one_after_another_leave_no_more_files_open():
+    counts = []
+
+    for number in range(24):
+        odd_paper = PaperSize("CUSTOM", "Custom", 200.5 + number, 290.5 + number)
+        plan_page_elements(DESIGNS[0], odd_paper, "main")
+        counts.append(open_files())
+
+    # A surface that is no longer kept for its paper closes the fonts that it read.
+    assert max(counts[12:]) <= max(counts[:12])
+
+
+@counts_open_files
+@pytest.mark.parametrize("design", DESIGNS)
+def test_documents_printed_and_counted_leave_no_more_files_open(tmp_path, design):
+    inputs = sample(tmp_path, design, "main", A4)
+    render_frames_to_pdf(inputs)
+    plan_document_summary(inputs)
+    before = open_files()
+
+    for _ in range(3):
+        render_frames_to_pdf(inputs)
+        plan_document_summary(inputs)
+
+    assert open_files() <= before
 
 
 def test_text_says_its_words_when_all_of_them_are_given(tmp_path):
