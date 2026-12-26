@@ -100,7 +100,6 @@ jobs:
       - name: Generate kit bundles
         working-directory: kit
         env:
-          ETHERNITY_KIT_COMPRESSION: gzip
           ETHERNITY_KIT_VARIANTS: both
         run: |
           rm -f ../src/ethernity/resources/kit/recovery_kit*.bundle.html

@@ -193,15 +193,11 @@ class TestKitFlowHelpers(unittest.TestCase):
             kit_module._extract_kit_bundle_loader_metadata(var_bundle).payload, "abc<def"
         )
 
-    def test_extract_kit_bundle_loader_metadata_preserves_brotli_compression(self) -> None:
+    def test_extract_kit_bundle_loader_metadata_rejects_other_compression(self) -> None:
         bundle = b'<script>const p="abc";const f="brotli";</script>'
 
-        metadata = kit_module._extract_kit_bundle_loader_metadata(bundle)
-        shell = printed.build_payloads(b"abc", metadata.compression, 1800, QrConfig())[0]
-
-        self.assertEqual(metadata.payload, "abc")
-        self.assertEqual(metadata.compression, "brotli")
-        self.assertIn(b',"brotli",', shell)
+        with self.assertRaisesRegex(ValueError, "loader compression must be gzip"):
+            kit_module._extract_kit_bundle_loader_metadata(bundle)
 
     def test_reusable_kit_shell_has_no_chain_specific_identity(self) -> None:
         shell = printed.build_payloads(b"abc", "gzip", 1800, QrConfig())[0]
@@ -213,13 +209,13 @@ class TestKitFlowHelpers(unittest.TestCase):
     ) -> None:
         alphabet = json.dumps(kit_module._BASE91_ALPHABET)
         bundle = (
-            f'<script>(async()=>{{const p="abc",a={alphabet},f="brotli",h="fallback"}})()</script>'
+            f'<script>(async()=>{{const p="abc",a={alphabet},f="gzip",h="fallback"}})()</script>'
         ).encode()
 
         metadata = kit_module._extract_kit_bundle_loader_metadata(bundle)
 
         self.assertEqual(metadata.payload, "abc")
-        self.assertEqual(metadata.compression, "brotli")
+        self.assertEqual(metadata.compression, "gzip")
 
     def test_extract_kit_bundle_loader_metadata_accepts_generated_bundles(self) -> None:
         bundle_paths = [

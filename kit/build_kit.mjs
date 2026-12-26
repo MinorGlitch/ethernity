@@ -20,18 +20,13 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brotliCompressSync, gunzipSync, constants as zlibConstants } from "node:zlib";
+import { gunzipSync } from "node:zlib";
 
 import { build as esbuild } from "esbuild";
 import { minify as terserMinify } from "terser";
 import { gzipAsync } from "@gfx/zopfli";
 
-import {
-  compressedBundleName,
-  DEFAULT_KIT_COMPRESSION,
-  selectedCompressions,
-} from "./lib/build_compression.mjs";
-import { inlineCssVariables, kitTransformPlugin } from "./lib/build_transforms.mjs";
+import { kitTransformPlugin } from "./lib/build_transforms.mjs";
 import { scannerPathForMode, selectedVariants } from "./lib/build_variants.mjs";
 import { buildCompressedLoaderHtml } from "./lib/loader_html.js";
 import { buildAssemblerTemplate } from "./lib/assembler_html.mjs";
@@ -199,18 +194,6 @@ async function gzipBundlePayload(rawBundle) {
   return { bytes, method: "zopfli-100" };
 }
 
-function brotliBundlePayload(rawBundle) {
-  const input = Buffer.from(rawBundle, "utf8");
-  const bytes = brotliCompressSync(input, {
-    params: {
-      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
-      [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
-      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: input.length,
-    },
-  });
-  return { bytes: new Uint8Array(bytes), method: "node:brotli-q11" };
-}
-
 function propertyManglingEnabled(requested = DEFAULT_KIT_PROPERTY_MANGLE) {
   const normalized = requested.toLowerCase();
   if (["1", "true", "yes", "on"].includes(normalized)) {
@@ -280,20 +263,8 @@ function propertyMangleReservedNames(source) {
   ).sort();
 }
 
-// A fixed order compresses these bundles better than frequency-weighted names.
-// Terser still excludes reserved words and names already in scope.
-function fixedIdentifier(index) {
-  const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_";
-  let name = "";
-  do {
-    name += alphabet[index % alphabet.length];
-    index = Math.floor(index / alphabet.length) - 1;
-  } while (index >= 0);
-  return name;
-}
-
 async function minifyJsBundle(source, outputPath) {
-  const mangle = { toplevel: true, nth_identifier: { get: fixedIdentifier } };
+  const mangle = { toplevel: true };
   if (propertyManglingEnabled(process.env.ETHERNITY_KIT_MANGLE_PROPERTIES)) {
     mangle.properties = {
       keep_quoted: true,
@@ -356,14 +327,14 @@ async function buildBundleVariant(variant, workDir) {
     legalComments: "none",
     define: { "process.env.NODE_ENV": '"production"' },
     alias: { [scannerRuntimeImport]: scannerPath },
-    plugins: [kitTransformPlugin({ scanner: variant.scannerMode === "jsqr" })],
+    plugins: [kitTransformPlugin()],
     outfile: tmpOut,
   });
 
   const terserOut = `${tmpBase}.terser.js`;
   await minifyJsBundle(await readFile(tmpOut, "utf8"), terserOut);
   const minified = await readFile(terserOut, "utf8");
-  const variantHtml = inlineCssVariables(htmlForBundleVariant(html, variant));
+  const variantHtml = htmlForBundleVariant(html, variant);
   const metadata = JSON.stringify({
     capability: "ethernity-unanchored-rescue",
     version: 1,
@@ -403,47 +374,37 @@ async function buildBundleVariant(variant, workDir) {
   const rawBundle = await readFile(rawOutputPath, "utf8");
   const packedBundle = await packKitHtml(rawBundle);
   await writeFile(rawOutputPath.replace(".raw.html", ".packed.html"), packedBundle);
-  const compressions = selectedCompressions(
-    process.env.ETHERNITY_KIT_COMPRESSION ?? DEFAULT_KIT_COMPRESSION,
+  const compressed = await gzipBundlePayload(packedBundle);
+  console.log(
+    `[${variant.id}] gzip compressor: ${compressed.method} (${compressed.bytes.length} bytes)`,
   );
-  for (const compression of compressions) {
-    const compressed =
-      compression === "gzip"
-        ? await gzipBundlePayload(packedBundle)
-        : brotliBundlePayload(packedBundle);
-    console.log(
-      `[${variant.id}] ${compression} compressor: ${compressed.method} (${compressed.bytes.length} bytes)`,
-    );
-    const payloadBase91 = base91Encode(compressed.bytes);
-    const payloadBase91Safe = payloadBase91.replaceAll("</", "<\\/");
-    const loaderHtml = buildCompressedLoaderHtml({
-      payloadBase91Safe,
-      alphabet: BASE91_ALPHABET,
-      compression,
-    });
+  const payloadBase91 = base91Encode(compressed.bytes);
+  const payloadBase91Safe = payloadBase91.replaceAll("</", "<\\/");
+  const loaderHtml = buildCompressedLoaderHtml({
+    payloadBase91Safe,
+    alphabet: BASE91_ALPHABET,
+  });
 
-    const targetBundleName = compressedBundleName(variant.bundleName, compression);
-    const targetOutputPath = resolve(distDir, targetBundleName);
-    const targetPackagePath = resolve(packageDir, targetBundleName);
-    const tmpLoader = `${tmpBase}.${compression}.loader.html`;
-    await writeFile(tmpLoader, loaderHtml, "utf8");
-    const loaderMinArgs = [...htmlMinArgs];
-    loaderMinArgs[loaderMinArgs.length - 2] = targetOutputPath;
-    loaderMinArgs[loaderMinArgs.length - 1] = tmpLoader;
-    const loaderResult = spawnSync(
-      "npx",
-      ["--no-install", "html-minifier-terser", ...loaderMinArgs],
-      { stdio: "inherit" },
-    );
-    if (loaderResult.status !== 0) {
-      process.exit(loaderResult.status ?? 1);
-    }
-
-    await ensureTrailingNewline(targetOutputPath);
-    await copyFile(targetOutputPath, targetPackagePath);
-    console.log(`[${variant.id}] Wrote ${targetOutputPath}`);
-    console.log(`[${variant.id}] Wrote ${targetPackagePath}`);
+  const targetOutputPath = resolve(distDir, variant.bundleName);
+  const targetPackagePath = resolve(packageDir, variant.bundleName);
+  const tmpLoader = `${tmpBase}.loader.html`;
+  await writeFile(tmpLoader, loaderHtml, "utf8");
+  const loaderMinArgs = [...htmlMinArgs];
+  loaderMinArgs[loaderMinArgs.length - 2] = targetOutputPath;
+  loaderMinArgs[loaderMinArgs.length - 1] = tmpLoader;
+  const loaderResult = spawnSync(
+    "npx",
+    ["--no-install", "html-minifier-terser", ...loaderMinArgs],
+    { stdio: "inherit" },
+  );
+  if (loaderResult.status !== 0) {
+    process.exit(loaderResult.status ?? 1);
   }
+
+  await ensureTrailingNewline(targetOutputPath);
+  await copyFile(targetOutputPath, targetPackagePath);
+  console.log(`[${variant.id}] Wrote ${targetOutputPath}`);
+  console.log(`[${variant.id}] Wrote ${targetPackagePath}`);
 
   await ensureTrailingNewline(rawOutputPath);
   console.log(`[${variant.id}] Wrote ${rawOutputPath}`);

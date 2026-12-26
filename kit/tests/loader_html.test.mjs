@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { TransformStream } from "node:stream/web";
 import test from "node:test";
 import vm from "node:vm";
-import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import { unpackKitHtml } from "./unpack_kit_test_helpers.mjs";
 
@@ -12,15 +12,9 @@ import { buildCompressedLoaderHtml, buildUnsupportedLoaderHtml } from "../lib/lo
 const BASE91_ALPHABET =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_`{|}~"';
 
-const TEST_DECOMPRESSORS = new Map([
-  ["gzip", gunzipSync],
-  ["brotli", brotliDecompressSync],
-]);
-
 class TestDecompressionStream {
   constructor(format) {
-    const decompress = TEST_DECOMPRESSORS.get(format);
-    if (!decompress) {
+    if (format !== "gzip") {
       throw new TypeError(`Unsupported test decompression format: ${format}`);
     }
 
@@ -30,7 +24,7 @@ class TestDecompressionStream {
         chunks.push(Buffer.from(chunk));
       },
       flush(controller) {
-        controller.enqueue(decompress(Buffer.concat(chunks)));
+        controller.enqueue(gunzipSync(Buffer.concat(chunks)));
       },
     });
     this.readable = stream.readable;
@@ -119,20 +113,6 @@ test("buildCompressedLoaderHtml rejects missing loader payload inputs", () => {
   );
 });
 
-test("buildCompressedLoaderHtml rejects invalid compression values", () => {
-  const validInputs = {
-    payloadBase91Safe: "abc123",
-    alphabet: BASE91_ALPHABET,
-  };
-
-  for (const compression of ["", null, false, 0, "zip"]) {
-    assert.throws(
-      () => buildCompressedLoaderHtml({ ...validInputs, compression }),
-      /compression must be one of: gzip, brotli/,
-    );
-  }
-});
-
 test("buildCompressedLoaderHtml decodes and renders gzip payload", async () => {
   const sourceHtml = "<!doctype html><p>ok</p>";
   const payloadBase91Safe = base91Encode(gzipSync(Buffer.from(sourceHtml))).replaceAll(
@@ -144,41 +124,6 @@ test("buildCompressedLoaderHtml decodes and renders gzip payload", async () => {
     alphabet: BASE91_ALPHABET,
   });
   assert.match(html, /name="ethernity-kit-compression" content="gzip"/);
-  const written = [];
-  const document = {
-    open() {
-      written.length = 0;
-    },
-    write(value) {
-      written.push(value);
-    },
-    close() {},
-  };
-
-  await vm.runInNewContext(extractLoaderScript(html), {
-    Blob,
-    DecompressionStream: TestDecompressionStream,
-    Response,
-    Uint8Array,
-    document,
-    window: { DecompressionStream: TestDecompressionStream },
-  });
-
-  assert.equal(written.join(""), sourceHtml);
-});
-
-test("buildCompressedLoaderHtml decodes and renders brotli payload", async () => {
-  const sourceHtml = "<!doctype html><p>ok</p>";
-  const payloadBase91Safe = base91Encode(brotliCompressSync(Buffer.from(sourceHtml))).replaceAll(
-    "</",
-    "<\\/",
-  );
-  const html = buildCompressedLoaderHtml({
-    payloadBase91Safe,
-    alphabet: BASE91_ALPHABET,
-    compression: "brotli",
-  });
-  assert.match(html, /name="ethernity-kit-compression" content="brotli"/);
   const written = [];
   const document = {
     open() {

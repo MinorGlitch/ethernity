@@ -282,19 +282,15 @@ parameters. Ordinary builds use those saved parameters without an optimizer sear
 The generated `recovery_kit.assembler.html` template is also packaged for printing the two startup
 codes. All three resources are rebuilt from `kit/`; the assembler template is not a standalone
 recovery app.
-Optional Brotli builds use suffixed `*.brotli.bundle.html` names and never replace the default
-gzip files. Gzip builds use the pinned `@gfx/zopfli` npm development dependency with 100
-iterations and verify the decompressed output before publishing it. No separate compressor
+The build compresses each bundle with the pinned `@gfx/zopfli` npm development dependency at 100
+iterations and verifies the decompressed output before publishing it. No separate compressor
 executable is needed. The compressor runs only during the build and is not included in the kit.
-Variable names use a fixed minifier sequence to reduce the compressed size.
-The kit script targets ES2022. `kit/lib/build_transforms.mjs` also replaces CSS variables with their
-values, removes internal error wording from the kit and the noble crypto packages, and derives
-jsQR's version table from a shorter one. Every check stays, as do the messages that the page can
+The kit script targets ES2022. `kit/lib/build_transforms.mjs` removes internal error wording
+from the kit and the noble crypto packages. Every check stays, as do the messages that the page can
 show. The unit tests run the source, which keeps the full wording for debugging. The build fails if
-a rewrite no longer matches its source or the derived QR table differs.
+the removal no longer matches its source.
 
-Python wheels and PyInstaller distributions embed only the two default gzip bundles. Optional
-Brotli files remain standalone build outputs under `kit/dist/`.
+Python wheels and PyInstaller distributions embed only these two bundles and the assembler template.
 
 Rendered documents are validated with the bundled PDFium library through `pypdfium2`.
 PyInstaller distributions must include that native library and both PDFium version files.
