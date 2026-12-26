@@ -44,7 +44,7 @@ from ethernity.publication import create_sibling_staging_dir
 from ethernity.render.layout_debug import resolve_layout_debug_dir
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin
-from ethernity.workflows.recovery import inputs as recover_inputs
+from ethernity.workflows.recovery import frame_inputs, inputs as recover_inputs
 from ethernity.workflows.recovery.keys import (
     InsufficientShardError,
     RecoveryTrust,
@@ -197,7 +197,8 @@ def _load_replacement_input_state(
     config = load_app_config(args.config_path, paper_size=args.paper_size)
     config = apply_render_style(config, args.design)
     recover_args = _recovery_request_for_replacement(args)
-    loaded = (session or RecoverySession()).load(recover_args)
+    session = session or RecoverySession()
+    loaded = session.load(recover_args)
     frames = list(loaded.source.frames)
     shard_frames = list(loaded.shard_frames)
     detected_signing_key_frames = recover_inputs.document_sheet_frames(
@@ -206,10 +207,9 @@ def _load_replacement_input_state(
     frames, shard_frames = recover_inputs.route_document_frames(
         frames, shard_frames, passphrase=args.passphrase
     )
-    signing_key_frames = [
-        *detected_signing_key_frames,
-        *_signing_key_shard_frames_from_args(args),
-    ]
+    with frame_inputs.scan_store(session.scans):
+        given_signing_key_frames = _signing_key_shard_frames_from_args(args)
+    signing_key_frames = [*detected_signing_key_frames, *given_signing_key_frames]
     return _ReplacementInputState(
         config=config,
         recover_args=recover_args,

@@ -9,7 +9,8 @@ from ethernity.core.execution_control import cancellation_point
 from ethernity.crypto.signing import AuthPayload
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.extensions import recovery as chain_recovery
-from ethernity.workflows.recovery import inputs, root_selection
+from ethernity.qr.scan import ScanStore
+from ethernity.workflows.recovery import frame_inputs, inputs, root_selection
 from ethernity.workflows.recovery.models import RecoveryInspection
 from ethernity.workflows.recovery.source_state import LoadedRecoveryInputs, LoadedRecoverySource
 from ethernity.workflows.shared.requests import RecoveryRequest
@@ -139,7 +140,12 @@ class RecoverySession:
 
     Source changes replace the snapshot. Output settings and credentials do not
     change carrier decoding; their own checks run after loading this snapshot.
+
+    ``scans`` keeps what was scanned of single files, for whoever reads some of them again with
+    others. Without one, the default, every file is scanned each time that a snapshot is loaded.
     """
+
+    scans: ScanStore | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     _frames: _ReadFrames | None = field(default=None, repr=False)
     _loaded: _LoadedSource | None = field(default=None, repr=False)
@@ -162,11 +168,12 @@ class RecoverySession:
         previous = self._frames
         if previous is not None and previous.selection == selection:
             return previous
-        frames, label, detail = inputs.load_recovery_frames(
-            request,
-            allow_unsigned=request.allow_unsigned,
-            include_recovery_sheets=True,
-        )
+        with frame_inputs.scan_store(self.scans):
+            frames, label, detail = inputs.load_recovery_frames(
+                request,
+                allow_unsigned=request.allow_unsigned,
+                include_recovery_sheets=True,
+            )
         cancellation_point()
         self._frames = _ReadFrames(selection, tuple(frames), label, detail)
         return self._frames
@@ -203,7 +210,8 @@ class RecoverySession:
         previous = self._shards
         if previous is not None and previous[0] == selection and previous[1].source == source:
             return previous[1]
-        shards, fallback_files, payload_files, scans = inputs.load_shard_frames(request)
+        with frame_inputs.scan_store(self.scans):
+            shards, fallback_files, payload_files, scans = inputs.load_shard_frames(request)
         cancellation_point()
         if _ShardSelection.capture(request) != selection:
             raise ValueError("Recovery sheets changed while they were being read. Load them again.")

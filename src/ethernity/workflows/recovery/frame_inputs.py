@@ -22,7 +22,7 @@ import errno
 import os
 import stat as stat_module
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -44,6 +44,7 @@ from ethernity.qr.scan import (
     NoQrPayloadsError,
     QrScanError,
     ScannedQrPayload,
+    ScanStore,
     scan_qr_payloads_with_sources,
 )
 from ethernity.workflows.shared import issue_codes
@@ -124,6 +125,23 @@ def scan_listener(listener: ScanListener) -> Iterator[None]:
         _SCAN_LISTENER.reset(token)
 
 
+_SCAN_STORE: ContextVar[ScanStore | None] = ContextVar("scan_store", default=None)
+
+
+@contextmanager
+def scan_store(store: ScanStore | None) -> Iterator[None]:
+    """Take files from ``store`` while this is active, and keep there what is scanned.
+
+    With None every file is scanned, also inside of another ``scan_store``.
+    """
+
+    token = _SCAN_STORE.set(store)
+    try:
+        yield
+    finally:
+        _SCAN_STORE.reset(token)
+
+
 class NoQrFramesError(ValueError):
     """Raised when scan inputs contain no usable recovery frames."""
 
@@ -148,6 +166,7 @@ __all__ = [
     "frames_from_scan",
     "recovery_frames_from_scan",
     "scan_listener",
+    "scan_store",
     "shard_frames_from_scan",
 ]
 
@@ -642,6 +661,8 @@ def frames_from_scan(
         auxiliary_sources=auxiliary_sources,
     )
     if not frames:
+        # Companion documents are refused too when nothing else was given.
+        _forget_scans(explicit_sources)
         if errors:
             detail = "; ".join(errors[:3])
             raise ValueError(f"invalid QR payloads ({len(errors)}): {detail}")
@@ -657,9 +678,11 @@ def _scan_payloads(paths: list[str]) -> list[ScannedQrPayload]:
     def report(current: int) -> None:
         emit_progress(phase="scan", current=current, unit="documents")
 
-    scan, listener = scan_qr_payloads_with_sources, _SCAN_LISTENER.get()
+    scan, listener, store = scan_qr_payloads_with_sources, _SCAN_LISTENER.get(), _SCAN_STORE.get()
     if listener is not None:
         scan = partial(scan, listener=_FrameTeller(listener))
+    if store is not None:
+        scan = partial(scan, store=store)
     try:
         payloads = scan(expand_user_paths(paths), on_progress=report)
     except NoQrPayloadsError as exc:
@@ -694,9 +717,8 @@ def _require_valid_explicit_scan_sources(
         frames = frames_by_source.get(source_path, [])
         errors = errors_by_source.get(source_path, [])
         useless = not frames and source_path not in auxiliary_sources
-        listener = _SCAN_LISTENER.get()
-        if listener is not None and (errors or useless):
-            listener.refused(source_path)
+        if errors or useless:
+            _tell_refused(source_path)
         if errors:
             details = _scan_payload_error_details(errors)
             raise ValueError(
@@ -704,6 +726,20 @@ def _require_valid_explicit_scan_sources(
             )
         if useless:
             raise NoQrFramesError(f"explicit scan input yielded no valid QR frames: {source_path}")
+
+
+def _tell_refused(source_path: Path) -> None:
+    listener = _SCAN_LISTENER.get()
+    if listener is not None:
+        listener.refused(source_path)
+    _forget_scans((source_path,))
+
+
+def _forget_scans(source_paths: Iterable[Path]) -> None:
+    store = _SCAN_STORE.get()
+    if store is not None:
+        for source_path in source_paths:
+            store.forget(source_path)
 
 
 def _is_auxiliary_document_payload(payload: bytes) -> bool:
