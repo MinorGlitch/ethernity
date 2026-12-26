@@ -1184,6 +1184,12 @@ class UpdateFolderCheck:
     issue: TaskIssue | None = None
     pages: tuple[Path, ...] = ()
 
+    @property
+    def usable(self) -> tuple[Path, ...]:
+        """The pages, by the name that ``OpenBackup.keeping_scans`` asks for."""
+
+        return self.pages
+
 
 def _usable_pages(paths: Sequence[Path]) -> tuple[Path, ...]:
     return check_pages(paths).usable

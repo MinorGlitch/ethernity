@@ -414,8 +414,9 @@ class OpenBackupSnapshot:
 class BackupReading:
     """What a worker needs to read a backup. Two are equal when they would find the same.
 
-    ``read_before`` is what was read of each file so far, so that no file is read twice for it,
-    and ``tell`` is called from the worker with every step of what it reads now.
+    ``read_before`` is what was read of each file so far, so that no export is read twice for it.
+    The sessions keep what was scanned of the other files. ``tell`` is called from the worker with
+    every step of what it reads now.
     """
 
     source: BackupSource

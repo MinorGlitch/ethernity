@@ -38,8 +38,8 @@ class FileCodes:
     - ``one_page`` is False for a PDF, which can have every page of a backup.
     - ``fault`` says why nothing could be read from it.
     - ``version`` is the one of the file on the disk when it was read.
-    - ``frames`` are the codes themselves, kept so that the file is not read again for each shard
-      that is added.
+    - ``frames`` are the codes themselves. ``OpenBackup`` keeps those of an export, so that it is
+      not read again for each shard that is added.
     """
 
     file: Path

@@ -418,7 +418,8 @@ def _read_sheets(reading: BackupReading, pages: _Pages) -> tuple[CheckedSheet, .
         found = _read_before(reading, path)
         if found is None:
             _tell(reading, Began(path))
-            found = _sheet_file(path)
+            with frame_inputs.scan_store(reading.session.scans):
+                found = _sheet_file(path)
             _tell(reading, found)
         if found.fault is None:
             readable.append(SheetsIn(found.frames, path))
@@ -431,12 +432,13 @@ def _read_sheets(reading: BackupReading, pages: _Pages) -> tuple[CheckedSheet, .
 
 
 def _read_before(reading: BackupReading, path: Path) -> FileCodes | None:
-    """What was read of a file, when that went well and the file is still the same.
+    """What was read of an export, when that went well and the file is still the same.
 
-    A file that could not be read has no version, so it is always tried again.
+    A file that could not be read has no version, so it is always tried again. The session keeps
+    what was scanned, so a scanned file is asked for each time.
     """
 
-    found = reading.read_before.found_in(path)
+    found = reading.read_before.found_in(path) if exports_in((path,)) else None
     if found is None or found.version != source_files_version((path,)):
         return None
     return found

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.tasks.backup_snapshot import BackupSource
+from tests.support.counted_scans import CountedScans, count_scans
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import open_backup
 from tests.unit.small_backups import PASSPHRASE, small_backup, write_codes, write_scans
@@ -129,6 +130,26 @@ async def test_a_missing_page_can_be_added(tmp_path: Path) -> None:
         await opened.pick("Load more pages", "found.png")
         await opened.wait_to_see("signed, locked", "✓ Backup", "No shards yet")
         assert not opened.sees("Some pages")
+
+
+@pytest.fixture
+def scans(monkeypatch: pytest.MonkeyPatch) -> CountedScans:
+    return count_scans(monkeypatch)
+
+
+@on_the_desk
+async def test_a_page_is_looked_at_and_then_added_with_one_scan_of_each_file(
+    tmp_path: Path, scans: CountedScans
+) -> None:
+    folder = write_scans(tmp_path / "will", page=small_backup().signed)
+    (folder / "page-2.png").rename(tmp_path / "found.png")
+    async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
+        await opened.wait_to_see("Some pages are missing", "Add the missing pages")
+        await opened.press("a")
+        await opened.pick("Load more pages", "found.png")
+        await opened.wait_to_see("signed, locked")
+    names = ("page-1.png", "page-3.png", "page-4.png", "found.png")
+    assert scans.counts == dict.fromkeys(names, 1)
 
 
 @pytest.mark.parametrize("name", ["page-0.png", "page-2b.png", "zz.png"])

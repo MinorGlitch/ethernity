@@ -705,8 +705,9 @@ class OpenDesk(TaskScreen):
         self._pages_for = number = self.opened.number
         self.show_backup()
         pages = PagesToAdd((), "Something went wrong. Nothing is added.")
+        look = self.opened.keeping_scans(partial(self._check, paths))
         with Attempt():
-            pages = await ExecutionControl().run_in_thread(partial(self._check, paths))
+            pages = await ExecutionControl().run_in_thread(look)
         self._pages_for = None
         is_the_same = self.opened.number == number
         if is_the_same and pages.usable:

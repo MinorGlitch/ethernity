@@ -244,7 +244,9 @@ class AddPanel(PrintingPanel):
         self.sheet_words = state.sheet_words()
         self._count_again()
         if (folder := self._folder) is not None:
-            self.look_at_folder(folder, partial(self._check_folder, folder), self._take_folder)
+            # The pages in it can be loaded next.
+            look = self.facts.opened.keeping_scans(partial(self._check_folder, folder))
+            self.look_at_folder(folder, look, self._take_folder)
         self._show_count()
 
     def _after(self, issue: TaskIssue | None) -> None:

@@ -8,10 +8,12 @@ tasks can use the backup.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
+from functools import partial
 from itertools import count
 from pathlib import Path
+from typing import Protocol, TypeVar
 
 from ethernity.tasks.backup_reader import read_backup
 from ethernity.tasks.backup_snapshot import (
@@ -34,11 +36,24 @@ from ethernity.tasks.backup_snapshot import (
 )
 from ethernity.tasks.fingerprint import FingerprintMatch
 from ethernity.tasks.papers import STILL_READING, PapersFacts, Stage, papers_facts
-from ethernity.tasks.read_files import ReadFiles
+from ethernity.tasks.read_files import FileCodes, ReadFiles
 from ethernity.tasks.recovery_inputs import CheckedSheet
 from ethernity.tasks.sheet_trial import PagesTrial, SheetTrial
 from ethernity.tasks.source_assessment import RecoveryTaskState
+from ethernity.workflows.recovery import frame_inputs
+from ethernity.workflows.recovery.scanned_files import ScannedFiles
 from ethernity.workflows.recovery.session import RecoverySession
+
+
+class _LookedAt(Protocol):
+    """What was found out about files before they are loaded."""
+
+    @property
+    def usable(self) -> Iterable[Path]:
+        """The files and folders that can be loaded next."""
+
+
+_Found = TypeVar("_Found", bound=_LookedAt)
 
 # Every backup that is opened, and every closing, has its own number.
 _NUMBERS = count(1)
@@ -55,10 +70,14 @@ class OpenBackup:
 
     ``sheet_files`` are all sheets that are loaded, the wrong ones too until others take their
     place. Beside a passphrase the recovery sheets among them wait until they are enough.
+
+    What was scanned of each file is kept while the file is loaded, for both sessions and for
+    every task that gets one of them. So a file is only scanned again when it changed.
     """
 
     def __init__(self) -> None:
         self.turn = asyncio.Lock()
+        self._scans = ScannedFiles()
         self.close()
         # Nothing was open yet, so there is no backup that a task could still have choices for.
         self._number = None
@@ -71,8 +90,11 @@ class OpenBackup:
         self._passphrase: str | None = None
         self._sheet_files: tuple[Path, ...] = ()
         self._allow_unsigned = False
-        self._session = RecoverySession()
-        self._unsigned_session = RecoverySession()
+        # The tasks have copies of the sessions, which go on with the scans they had.
+        self._scans.close()
+        self._scans = ScannedFiles()
+        self._session = RecoverySession(scans=self._scans)
+        self._unsigned_session = RecoverySession(scans=self._scans)
         self._read: BackupReading | None = None
         self._snapshot: OpenBackupSnapshot | None = None
         self._files = ReadFiles()
@@ -117,6 +139,9 @@ class OpenBackup:
 
         if isinstance(step, Unlocks):
             self._unlocks = step
+        elif isinstance(step, FileCodes) and not exports_in((step.file,)):
+            # The codes of a scan are among the scans, and one copy of a share is enough.
+            self._files = self._files.after(replace(step, frames=()))
         else:
             self._files = self._files.after(step)
 
@@ -255,6 +280,34 @@ class OpenBackup:
             self._files.with_shards(self._sheet_files),
         )
 
+    def keeping_scans(self, look: Callable[[], _Found]) -> Callable[[], _Found]:
+        """The same look at files, where a file that is loaded next is not scanned again.
+
+        What it scans is kept for the backup that is open now, also when another one is opened
+        before the look begins or ends. Nothing stays of what can't be used, nor of a look that
+        is stopped.
+        """
+
+        return partial(self._look_with, self._scans, look)
+
+    def _look_with(self, scans: ScannedFiles, look: Callable[[], _Found]) -> _Found:
+        asked = _AskedScans(scans)
+        usable: tuple[Path, ...] = ()
+        try:
+            with frame_inputs.scan_store(asked):
+                found = look()
+            usable = tuple(found.usable)
+        finally:
+            # Another look or a reading can go on beside this one, and keeps what it scanned.
+            scans.keep_only((*self._loaded_files(), *usable), among=asked.files)
+        return found
+
+    def _loaded_files(self) -> tuple[Path, ...]:
+        # A look asks from its own thread, while the backup can be closed.
+        source = self._source
+        pages = source.paths if source is not None else ()
+        return (*pages, *self._sheet_files)
+
     def store(self, reading: BackupReading, snapshot: OpenBackupSnapshot) -> bool:
         """Take over what a worker found. False when it is late: something changed since."""
 
@@ -263,6 +316,9 @@ class OpenBackup:
         if reading.session is not self._session:
             return False
         self._read, self._snapshot, self._unlocks = reading, snapshot, None
+        # A shard that is no longer loaded must not stay in memory.
+        self._scans.keep_only(self._loaded_files())
+        self._files = self._files.with_shards(reading.sheet_files)
         newest = snapshot.newest.fingerprint if snapshot.newest is not None else None
         if self._answer is not None and newest is not None and self._answer[1] != newest:
             self._answer = None
@@ -436,6 +492,21 @@ class OpenBackup:
         if fingerprint is None:
             raise ValueError("The backup is not open yet.")
         return fingerprint
+
+
+class _AskedScans:
+    """The scans of the open backup for one look, which notes the files that the look asks for."""
+
+    def __init__(self, scans: ScannedFiles) -> None:
+        self.files: set[Path] = set()
+        self._scans = scans
+
+    def payloads_of(self, path: Path, scan: Callable[[], list[bytes]]) -> list[bytes]:
+        self.files.add(path)
+        return self._scans.payloads_of(path, scan)
+
+    def forget(self, path: Path) -> None:
+        self._scans.forget(path)
 
 
 def look_for_sheets_among_pages(state: RecoveryTaskState) -> None:
