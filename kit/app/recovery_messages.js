@@ -71,12 +71,7 @@ export function recoveryResultStatus(result) {
       "Newer updates may exist outside the pages you added.",
     );
   }
-  const details = [];
-  if (result.selectedExtensionDocHash) {
-    details.push(`Selected update fingerprint: ${result.selectedExtensionDocHash}`);
-  }
-  if (result.updateMode) details.push(`Update mode: ${result.updateMode}`);
-  return { lines, details, type: "ok" };
+  return { lines, type: "ok" };
 }
 
 export function cameraErrorMessage(error) {

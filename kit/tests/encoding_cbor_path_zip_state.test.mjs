@@ -1,18 +1,15 @@
 import { inspectCollectedDocuments } from "../app/frames_cipher.js";
-import { selectShardInputs, selectShardKeyLabel } from "../app/state/selectors.js";
-import {
-  addMainDocumentFrame,
-  primaryDocumentRecord,
-  documentCounts,
-} from "../app/documents/store.js";
+import { selectProgress } from "../app/state/selectors.js";
+import { addMainDocumentFrame, documentCounts } from "../app/documents/store.js";
 import { addShardPayloadFrame, activeShardSetRecord, shardCounts } from "../app/shard_store.js";
-import { parseAutoPayload } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import {
   buildFrame,
   encodeZBase32,
   toUnpaddedBase64,
   createTestDocument,
   ensureAtob,
+  primaryDocumentRecord,
 } from "./protocol_test_data.mjs";
 import {
   FRAME_TYPE_MAIN,
@@ -230,8 +227,9 @@ test("state cloning and reset preserve mutable-field isolation", () => {
   );
   const committedDocument = primaryDocumentRecord(committed);
   const committedShards = activeShardSetRecord(committed);
-  primaryDocumentRecord(cloned).mainFrames.clear();
-  primaryDocumentRecord(cloned).authStatus = "invalid signature";
+  const clonedDocument = primaryDocumentRecord(cloned);
+  clonedDocument.mainFrames.clear();
+  clonedDocument.authStatus = "invalid signature";
   activeShardSetRecord(cloned).shardFrames.get(1).signatureVerified = false;
   activeShardSetRecord(cloned).shardFrames.get(1).share[0] = 8;
   assert.equal(committedDocument.mainFrames.size, 1);
@@ -336,13 +334,23 @@ test("record selection and diagnostics follow the stored records", () => {
   addShardPayloadFrame(state, first, payload);
   const firstSetKey = state.activeShardSetKey;
   addShardPayloadFrame(state, second, { ...payload, keyType: SHARD_KEY_SIGNING_SEED });
-  assert.equal(selectShardKeyLabel(state), "signing key");
-  assert.notEqual(primaryDocumentRecord(state).docIdHex, selectShardInputs(state).docIdHex);
-  state.primaryDocIdHex = "02";
-  assert.equal(primaryDocumentRecord(state).docIdHex, selectShardInputs(state).docIdHex);
+  assert.equal(activeShardSetRecord(state).docIdHex, "02");
+  state.recoveredShardSecret = "secret";
+  assert.equal(selectProgress(state).secret, "Recovered signing key: secret");
   state.activeShardSetKey = firstSetKey;
-  assert.equal(selectShardKeyLabel(state), "passphrase");
-  assert.equal(selectShardInputs(state).docIdHex, "01");
+  assert.equal(activeShardSetRecord(state).docIdHex, "01");
+  assert.equal(selectProgress(state).secret, "");
+  state.agePassphrase = "typed by hand";
+  assert.equal(selectProgress(state).secret, "Recovered passphrase: secret");
+  assert.deepEqual(
+    selectProgress(state).rows.map(({ label, parts, note }) => [label, parts, note]),
+    [
+      ["Backup 01", [true], "Complete"],
+      ["Backup 02", [true], "Complete"],
+      ["Passphrase sheets", [true], "1 of 1 needed"],
+      ["Signing key sheets", [true], "1 of 1 needed"],
+    ],
+  );
   activeShardSetRecord(state).conflicts += 1;
   assert.equal(shardCounts(state).conflicts, 1);
 
@@ -354,9 +362,9 @@ test("record selection and diagnostics follow the stored records", () => {
 test("malformed AUTH text remains an error when more documents arrive", () => {
   const state = createInitialState();
   const frame = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1) });
-  parseAutoPayload(state, `MAIN FRAME\n${encodeZBase32(frame)}\nAUTH FRAME\nnot-valid!`);
+  parsePages(state, `MAIN FRAME\n${encodeZBase32(frame)}\nAUTH FRAME\nnot-valid!`);
   assert.equal(documentCounts(state).authErrors, 1);
-  parseAutoPayload(
+  parsePages(
     state,
     toUnpaddedBase64(
       buildFrame({

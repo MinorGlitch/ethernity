@@ -9,9 +9,6 @@ import { runInNewContext } from "node:vm";
 const NOBLE_SOURCE = /[\\/]@noble[\\/][^\\/]+[\\/][^\\/]+\.js$/;
 const JSQR_SCANNER_SOURCE = /[\\/]jsqr[\\/]dist[\\/]esm[\\/]scanner-[^\\/]+\.js$/;
 
-// Damaged backup data can raise these. The kit shows them under Technical details.
-const VISIBLE_NOBLE_MESSAGES = ["invalid tag", '"ciphertext" expected length'];
-
 export function kitTransformPlugin({ scanner = false } = {}) {
   return {
     name: "kit-transforms",
@@ -37,21 +34,17 @@ export function kitTransformPlugin({ scanner = false } = {}) {
   };
 }
 
-// The kit checks its inputs before calling noble, so users never see these messages.
+// The kit checks its inputs before calling noble and shows its own text for any other failure,
+// so users never see these messages.
 // Every check still throws the same error type.
 export function stripInternalErrorText(source) {
   const call = /\bthrow new (?:Type|Range)?Error\(|\berr\((?=['"`])/g;
   let output = "";
   let copied = 0;
   for (let match = call.exec(source); match; match = call.exec(source)) {
-    const start = call.lastIndex;
-    const end = closingParenthesis(source, start);
-    const text = source.slice(start, end);
-    if (!VISIBLE_NOBLE_MESSAGES.some((message) => text.includes(message))) {
-      output += source.slice(copied, start);
-      copied = end;
-    }
-    call.lastIndex = end;
+    output += source.slice(copied, call.lastIndex);
+    copied = closingParenthesis(source, call.lastIndex);
+    call.lastIndex = copied;
   }
   return output + source.slice(copied);
 }

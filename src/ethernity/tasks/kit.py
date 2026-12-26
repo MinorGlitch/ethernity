@@ -453,8 +453,6 @@ def count_kit(state: PrintKitTaskState, variant: KitVariant | None = None) -> Ki
     try:
         return KitCount(key=key, pages=_count_pages(apply_render_style(config, key.design), key))
     except ValueError:
-        if config.qr_config.error in ("Q", "H"):
-            return KitCount(key=key, problem=_CORRECTION_TOO_HIGH)
         problem = _NOT_COUNTED if key.chunk_size is None else _CODES_TOO_LARGE
         return KitCount(key=key, problem=problem)
     except (OSError, RuntimeError):
@@ -558,11 +556,6 @@ _PLACE_UNKNOWN = TaskIssue(
 _SETTINGS_UNUSABLE = TaskIssue(
     code="SETTINGS_FILE_UNUSABLE", message="Your settings file can't be used", section="settings"
 )
-_CORRECTION_TOO_HIGH = TaskIssue(
-    code="KIT_QR_CORRECTION_TOO_HIGH",
-    message="Recovery kits need QR correction low or medium. Change it in Settings.",
-    section="qr",
-)
 _CODES_TOO_LARGE = TaskIssue(
     code="KIT_CODES_TOO_LARGE",
     message="This density doesn't work with your settings. Change it in More options.",
@@ -573,7 +566,6 @@ _NOT_COUNTED = TaskIssue(
 )
 _SHORT_WORDS = {
     _SETTINGS_UNUSABLE.code: "Settings can't be read",
-    _CORRECTION_TOO_HIGH.code: "Check your settings",
     _CODES_TOO_LARGE.code: "Check your options",
     _NOT_COUNTED.code: "Pages can't be counted",
 }

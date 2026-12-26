@@ -93,6 +93,8 @@ class RenderInputs:
     design_name: str = "sentinel"
     qr_config: QrConfig | None = None
     qr_payloads: Sequence[bytes | str] | None = None
+    # One per QR payload, for a document whose codes do not all use ``qr_config``.
+    qr_configs: Sequence[QrConfig] | None = None
     fallback_sections: Sequence[FallbackSection] | None = None
     render_qr: bool = True
     render_fallback: bool = True

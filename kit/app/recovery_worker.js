@@ -136,7 +136,6 @@ export function serveRecoveryWorker() {
         data.options,
       );
       const buffers = new Set(result.files.map((file) => file.data.buffer));
-      if (result.decryptedBackup) buffers.add(result.decryptedBackup.buffer);
       globalThis.postMessage({ type: "result", result }, [...buffers]);
     } catch (err) {
       const error = asRecoveryError(err);

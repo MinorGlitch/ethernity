@@ -1,4 +1,4 @@
-import { primaryDocumentRecord, documentCounts } from "../app/documents/store.js";
+import { documentCounts } from "../app/documents/store.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
@@ -21,7 +21,13 @@ import { selectActionState } from "../app/state/selectors.js";
 import { encodeCbor } from "../lib/cbor.js";
 import { blake2b256 } from "../lib/blake2b.js";
 import { bytesToHex } from "../lib/bytes.js";
-import { signAuthPayload, buildFrame, concatBytes, encodeUvarint } from "./protocol_test_data.mjs";
+import {
+  signAuthPayload,
+  buildFrame,
+  concatBytes,
+  encodeUvarint,
+  primaryDocumentRecord,
+} from "./protocol_test_data.mjs";
 import {
   CHUNKING,
   ROOT_SIGNING_SEED,

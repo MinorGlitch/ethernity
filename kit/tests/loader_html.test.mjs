@@ -232,10 +232,9 @@ test("generated recovery kit bundles decode to extension-capable UI", async () =
     });
 
     const decoded = await unpackKitHtml(written.join(""));
-    assert.match(decoded, /Version to recover/);
-    assert.match(decoded, /Expected backup fingerprint/);
+    assert.match(decoded, /your backup pages and recovery sheets, in any order/);
+    assert.match(decoded, /Version: latest, root \(the original\)/);
+    assert.match(decoded, /Expected fingerprint/);
     assert.match(decoded, /I understand these pages may not include the newest update./);
-    assert.match(decoded, /Recover original backup/);
-    assert.match(decoded, /Use latest for the newest version added/);
   }
 });

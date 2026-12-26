@@ -136,14 +136,14 @@ async def test_a_wide_window_names_the_density_beside_the_button(tmp_path: Path)
 @on_the_desk
 async def test_a_kit_that_can_not_be_printed_says_why_and_goes_no_further(tmp_path: Path) -> None:
     def refuse(state: PrintKitTaskState, variant: KitVariant) -> KitCount:
-        issue = TaskIssue(code="KIT_QR_CORRECTION_TOO_HIGH", message="Change it in Settings.")
+        issue = TaskIssue(code="KIT_CODES_TOO_LARGE", message="Change it in More options.")
         return KitCount(key=state.count_key(variant), problem=issue)
 
     async with open_kit(tmp_path, count=refuse) as kit:
-        await kit.wait_to_see("Check your settings", "Change it in Settings.", "pages not known")
+        await kit.wait_to_see("Check your options", "Change it in More options.", "pages not known")
         await kit.press("r")
         await kit.desk.until(
-            lambda: kit.desk.text.count("Change it in Settings.") == 2, "the reason in a notice"
+            lambda: kit.desk.text.count("Change it in More options.") == 2, "the reason in a notice"
         )
         assert kit.desk.open_task == "kit"
 

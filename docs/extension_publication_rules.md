@@ -152,8 +152,8 @@ text proves agreement with the payload bytes; it does not prove that the print i
 provide a signed inventory of published sheets.
 
 Manual entry may remove printed line labels and normalize whitespace as specified in
-[Fallback text encoding](format.md#11-fallback-text-encoding). Editor highlights are transcription
-aids, not evidence that a frame or document is valid. All frame and authentication checks still apply.
+[Fallback text encoding](format.md#11-fallback-text-encoding). All frame and authentication checks
+still apply.
 
 ## Restore and version checks
 
@@ -252,9 +252,10 @@ the worker is terminated before the recovery interface opens. Both lean and scan
 the same backup compatibility and use this printed transport. The kit's embedded capability metadata
 is part of the application, so it is retained in the downloaded file.
 
-The default data QR contains at most 1839 ASCII characters, including the 41-character header.
-At error correction M this fills QR version 29. Custom QR settings can reduce this limit; both
-startup codes have independent capacity checks.
+The default data QR contains at most 1994 ASCII characters, including the 41-character header.
+At error correction M this fills QR version 30. Custom QR settings can reduce this limit. A
+startup code that does not fit at the configured error correction uses the highest lower level that
+holds it; the data codes keep the configured level.
 This transport is separate from backup frames and recovery sheets. Existing printed kits retain
 their own loader and reconstruction rules.
 

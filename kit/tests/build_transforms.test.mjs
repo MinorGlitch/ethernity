@@ -30,14 +30,6 @@ test("stripInternalErrorText removes wording and keeps each check and error type
   );
 });
 
-test("stripInternalErrorText keeps errors that damaged backups can show", () => {
-  const source = nobleSource("ciphers/chacha.js") + nobleSource("ciphers/utils.js");
-  const stripped = stripInternalErrorText(source);
-  assert.match(stripped, /throw new Error\('invalid tag'\)/);
-  assert.match(stripped, /throw new Error\('"ciphertext" expected length/);
-  assert.doesNotMatch(stripped, /hash was destroyed/);
-});
-
 test("stripInternalErrorText keeps every throw in the crypto dependencies", () => {
   const throws = (source) => source.match(/\bthrow new \w+\(|\berr\(/g).length;
   for (const path of [

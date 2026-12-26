@@ -76,10 +76,14 @@ export function mutateFrameCrc(frame) {
   return out;
 }
 
+// The first backup document that has a MAIN part.
+export function primaryDocumentRecord(state) {
+  return Array.from(state.documents.values()).find((record) => record.mainFrames.size) ?? null;
+}
+
 // Synthetic records for tests of recovery gates and mutable-state isolation.
 export function createTestDocument(state, ciphertext = Uint8Array.of(1, 2, 3)) {
   const record = getOrCreateDocumentRecord(state, blake2b256(ciphertext).slice(0, 8));
-  state.primaryDocIdHex = record.docIdHex;
   return record;
 }
 

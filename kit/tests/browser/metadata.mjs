@@ -27,7 +27,6 @@ export async function checkPrintedMetadata(browser, bundlePath) {
       } else {
         await page.getByRole("button", { name: "Use while online", exact: true }).click();
         await page.locator("#payload-text").waitFor({ state: "visible" });
-        await page.locator("#shard-payload-text").waitFor({ state: "visible" });
       }
     } finally {
       await page.close();

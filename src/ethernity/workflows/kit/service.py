@@ -42,8 +42,8 @@ from ethernity.workflows.shared.events import emit_finalizing, emit_phase, repor
 DEFAULT_KIT_BUNDLE_NAME = "recovery_kit.bundle.html"
 SCANNER_KIT_BUNDLE_NAME = "recovery_kit.scanner.bundle.html"
 DEFAULT_KIT_OUTPUT = "recovery_kit_qr.pdf"
-# Fill a version-29 alphanumeric symbol at M; custom QR settings are probed below.
-DEFAULT_KIT_CHUNK_SIZE = 1839
+# Fill a version-30 alphanumeric symbol at M; custom QR settings are probed below.
+DEFAULT_KIT_CHUNK_SIZE = 1994
 _MAX_QR_PROBE_BYTES = 4000
 _JS_IDENTIFIER_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 _BASE91_ALPHABET = (
@@ -127,6 +127,9 @@ def render_kit_qr_document(
         resolved_chunk_size,
         qr_config,
     )
+    startup, data = qr_payloads[: printed.STARTUP_CODES], qr_payloads[printed.STARTUP_CODES :]
+    qr_configs = [printed.startup_qr_config(payload, qr_config) for payload in startup]
+    qr_configs += [qr_config] * len(data)
     doc_id = hashlib.blake2b(b"".join(qr_payloads), digest_size=DOC_ID_LEN).digest()
     frames = [
         Frame(
@@ -153,7 +156,7 @@ def render_kit_qr_document(
             context=render_service.base_context(),
             origin=DocumentOrigin(kind="recovery_kit"),
         )
-        inputs = replace(inputs, on_page=report_render_page)
+        inputs = replace(inputs, qr_configs=qr_configs, on_page=report_render_page)
         emit_phase(phase="render", label="Creating recovery kit PDF")
         result = (render_pdf or render_frames_to_pdf)(inputs)
         emit_phase(phase="verify", label="Checking recovery kit PDF")

@@ -15,27 +15,18 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { FRAME_TYPE_AUTH, FRAME_TYPE_KEY, FRAME_TYPE_MAIN } from "./constants.js";
+import { FRAME_TYPE_AUTH, FRAME_TYPE_KEY } from "./constants.js";
 import { addAuthDocumentFrame, addMainDocumentFrame } from "./documents/store.js";
 import { decodeShardPayload } from "./frames_protocol.js";
 import { addShardPayloadFrame } from "./shard_store.js";
 
 export function addFrame(state, frame) {
-  if (frame.frameType === FRAME_TYPE_AUTH) {
-    return addAuthDocumentFrame(state, frame);
-  }
-  if (frame.frameType !== FRAME_TYPE_MAIN) {
-    state.ignored += 1;
-    return false;
-  }
+  if (frame.frameType === FRAME_TYPE_KEY) return addShardFrame(state, frame);
+  if (frame.frameType === FRAME_TYPE_AUTH) return addAuthDocumentFrame(state, frame);
   return addMainDocumentFrame(state, frame);
 }
 
-export function addShardFrame(state, frame) {
-  if (frame.frameType !== FRAME_TYPE_KEY) {
-    state.shardErrors += 1;
-    return false;
-  }
+function addShardFrame(state, frame) {
   if (frame.total !== 1 || frame.index !== 0) {
     state.shardErrors += 1;
     return false;

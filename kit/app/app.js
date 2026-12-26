@@ -1,24 +1,10 @@
 /* Copyright (C) 2026 Alex Stoyanov. SPDX-License-Identifier: GPL-3.0-or-later */
-import {
-  addPayloads,
-  addScannedPayload,
-  addScannedShardPayload,
-  addShardPayloads,
-  copyRecoveredSecret,
-  resetAll,
-  updateField,
-} from "./actions_collect.js";
-import {
-  downloadCipher,
-  downloadDecryptedBackup,
-  downloadExtract,
-  downloadZip,
-} from "./actions_export.js";
-import { cancelActiveDecryptWork, clearOutput, decryptCiphertext } from "./actions_recover.js";
+import { addPages, resetAll, updateField } from "./actions_collect.js";
+import { downloadExtract, downloadZip } from "./actions_export.js";
+import { cancelActiveDecryptWork, decryptCiphertext } from "./actions_recover.js";
 import { createInitialState } from "./state/initial.js";
 import { reducer } from "./state/reducer.js";
 import { createScanner, SCANNER_ENABLED } from "#kit-scanner";
-import { connectCollector } from "./ui/collector_input.js";
 import { createView } from "./ui/view.js";
 
 export function mountApp(root) {
@@ -32,69 +18,31 @@ export function mountApp(root) {
     state = reducer(state, action);
     view.update(state);
   }
-  const backup = connectCollector(
-    view.get("payload-text"),
-    view.get("backup-hint"),
-    view.get("backup-add"),
-    {
-      change: (text) => updateField(dispatch, getState, "payloadText", text),
-      add: () => addPayloads(dispatch, getState),
-      scanned: (payload) => addScannedPayload(dispatch, getState, payload),
-      addLabel: "Add backup",
-    },
-  );
-  const sheets = connectCollector(
-    view.get("shard-payload-text"),
-    view.get("sheets-hint"),
-    view.get("sheets-add"),
-    {
-      change: (text) => updateField(dispatch, getState, "shardPayloadText", text),
-      add: () => addShardPayloads(dispatch, getState),
-      scanned: (payload) => addScannedShardPayload(dispatch, getState, payload),
-      addLabel: "Add sheets",
-    },
-  );
-  const scanners = SCANNER_ENABLED
-    ? [
-        createScanner(view.get("backup-scanner"), backup.scan),
-        createScanner(view.get("sheets-scanner"), sheets.scan),
-      ]
-    : [];
-  const stopScanners = () => {
-    for (const scanner of scanners) scanner.stop();
-  };
+  const scanner = SCANNER_ENABLED
+    ? createScanner(view.get("scanner"), (payload) => addPages(dispatch, getState, payload))
+    : null;
+  const stopScanner = () => scanner?.stop();
   for (const [id, key] of [
-    ["passphrase-input", "agePassphrase"],
-    ["extension-target-input", "extensionTargetText"],
-    ["expected-head-doc-hash-input", "expectedHeadDocHashText"],
+    ["payload-text", "payloadText"],
+    ["passphrase", "agePassphrase"],
+    ["version", "extensionTargetText"],
+    ["fingerprint", "expectedHeadDocHashText"],
   ]) {
-    const input = view.get(id);
-    input.oninput = () => updateField(dispatch, getState, key, input.value);
+    view.get(id).oninput = (event) => updateField(dispatch, getState, key, event.target.value);
   }
-  const acknowledgement = view.get("freshness-unknown-acknowledgement");
-  acknowledgement.onchange = () =>
-    updateField(dispatch, getState, "freshnessUnknownAcknowledged", acknowledgement.checked);
-  for (const [id, action] of [
-    ["download-cipher", downloadCipher],
-    ["copy-secret", copyRecoveredSecret],
-    ["decrypt", decryptCiphertext],
-    ["download-raw", downloadDecryptedBackup],
-    ["clear-output", clearOutput],
-    ["download-zip", downloadZip],
-  ])
-    view.get(id).onclick = () => action(dispatch, getState);
-  view.get("decrypt-root").onclick = () =>
-    decryptCiphertext(dispatch, getState, { extensionTarget: "root" });
+  view.get("freshness").onchange = (event) =>
+    updateField(dispatch, getState, "freshnessUnknownAcknowledged", event.target.checked);
+  view.get("add").onclick = () => addPages(dispatch, getState);
+  view.get("decrypt").onclick = () => decryptCiphertext(dispatch, getState);
+  view.get("download-zip").onclick = () => downloadZip(dispatch, getState);
   view.get("reset").onclick = () => {
-    stopScanners();
-    backup.clearHint();
-    sheets.clearHint();
+    stopScanner();
     resetAll(dispatch);
   };
   function syncNetwork() {
     if (!navigator.onLine) allowOnline = false;
     const locked = navigator.onLine && !allowOnline;
-    if (locked) stopScanners();
+    if (locked) stopScanner();
     view.lock(locked);
   }
   view.get("use-online").onclick = () => {
@@ -103,7 +51,7 @@ export function mountApp(root) {
   };
   window.addEventListener("online", syncNetwork);
   window.addEventListener("offline", syncNetwork);
-  window.addEventListener("pagehide", stopScanners);
+  window.addEventListener("pagehide", stopScanner);
   view.update(state);
   syncNetwork();
   return function dispose() {
@@ -111,9 +59,8 @@ export function mountApp(root) {
     cancelActiveDecryptWork();
     window.removeEventListener("online", syncNetwork);
     window.removeEventListener("offline", syncNetwork);
-    window.removeEventListener("pagehide", stopScanners);
-    for (const scanner of scanners) scanner.dispose();
-    view.dispose();
+    window.removeEventListener("pagehide", stopScanner);
+    scanner?.dispose();
     root.replaceChildren();
   };
 }

@@ -50,6 +50,12 @@ const IDENTIFIER_LIKE_PROPERTY_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const PROPERTY_MANGLE_RESERVED = [
   // ReadableStream invokes this callback by name outside the bundled code.
   "pull",
+  // The browser reads these camera and canvas options by name.
+  "audio",
+  "facingMode",
+  "ideal",
+  "video",
+  "willReadFrequently",
   // The printed loader supplies these fields outside the JavaScript bundle.
   "capability",
   "supported_document_versions",
@@ -395,7 +401,7 @@ async function buildBundleVariant(variant, workDir) {
   }
 
   const rawBundle = await readFile(rawOutputPath, "utf8");
-  const packedBundle = await packKitHtml(rawBundle, variant.id);
+  const packedBundle = await packKitHtml(rawBundle);
   await writeFile(rawOutputPath.replace(".raw.html", ".packed.html"), packedBundle);
   const compressions = selectedCompressions(
     process.env.ETHERNITY_KIT_COMPRESSION ?? DEFAULT_KIT_COMPRESSION,

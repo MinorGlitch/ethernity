@@ -4,7 +4,7 @@ import {
   serveRecoveryWorker,
 } from "../app/recovery_worker.js";
 import { collectedRecoveryDocuments } from "../app/frames_cipher.js";
-import { parseAutoPayload } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import { createInitialState } from "../app/state/initial.js";
 import { RecoveryError } from "../lib/errors.js";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -49,7 +49,7 @@ async function run() {
     const options = { freshnessUnknownAcknowledged: true };
     for (const sample of cases) {
       const state = createInitialState();
-      parseAutoPayload(state, sample.payload);
+      parsePages(state, sample.payload);
       const documents = collectedRecoveryDocuments(state);
       const recover = (extra = {}) =>
         recoverInWorker(documents, sample.passphrase, { ...options, ...extra });

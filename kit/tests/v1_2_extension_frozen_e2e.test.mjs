@@ -9,7 +9,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 
 import { recoverLatestFromEncryptedDocuments } from "../app/extensions/recovery.js";
 import { collectedRecoveryDocuments } from "../app/frames_cipher.js";
-import { parseAutoPayload, parseAutoShard } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import { verifyCollectedShardSignatures } from "../app/shard_auth.js";
 import { autoRecoverShardSecret } from "../app/shards.js";
 import { createInitialState } from "../app/state/initial.js";
@@ -63,11 +63,11 @@ async function recoverPassphraseFromShardFixture(snapshotPath, { payloadName, sh
     path.join(scenarioDir, snapshot.payload_fixtures[payloadName].text),
     "utf8",
   );
-  const addedPayloads = parseAutoPayload(state, payloadText);
+  const addedPayloads = parsePages(state, payloadText);
   assert.equal(addedPayloads, snapshot.payload_fixtures[payloadName].frame_count);
 
   const shardText = fs.readFileSync(path.join(scenarioDir, shardFixture.text), "utf8");
-  const addedShards = parseAutoShard(state, shardText);
+  const addedShards = parsePages(state, shardText);
   assert.equal(addedShards, shardFixture.threshold);
   assert.equal(activeShardSetRecord(state).shardFrames.size, shardFixture.threshold);
 
@@ -87,7 +87,7 @@ async function restoreScenarioWithPassphrase(snapshotPath, passphrase) {
     path.join(scenarioDir, snapshot.payload_fixtures.chain.text),
     "utf8",
   );
-  assert.equal(parseAutoPayload(state, payloadText), snapshot.payload_fixtures.chain.frame_count);
+  assert.equal(parsePages(state, payloadText), snapshot.payload_fixtures.chain.frame_count);
   const documents = collectedRecoveryDocuments(state);
   const result = await recoverLatestFromEncryptedDocuments(
     documents,
@@ -125,7 +125,7 @@ test("frozen root-bound quorum restores root and an intact prefix when the lates
   });
   const state = createInitialState();
   for (const name of ["root", "extension_01"]) {
-    parseAutoPayload(
+    parsePages(
       state,
       fs.readFileSync(path.join(scenarioDir, snapshot.payload_fixtures[name].text), "utf8"),
     );

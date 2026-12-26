@@ -53,6 +53,19 @@ class TestKitFlowHelpers(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "startup codes"):
                 printed.build_payloads(b"abc", "gzip", 120, QrConfig())
 
+    def test_startup_codes_use_the_highest_correction_that_holds_them(self) -> None:
+        first, second = printed.build_payloads(b"abc", "gzip", 1800, QrConfig(error="H"))[:2]
+        for level, expected in (("L", "LL"), ("M", "MM"), ("Q", "QM"), ("H", "QM")):
+            with self.subTest(level=level):
+                config = QrConfig(error=level, scale=7)
+                used = [printed.startup_qr_config(code, config) for code in (first, second)]
+                self.assertEqual("".join(item.error for item in used), expected)
+                self.assertEqual([item.scale for item in used], [7, 7])
+
+    def test_startup_codes_refuse_a_qr_version_that_is_too_small(self) -> None:
+        with self.assertRaisesRegex(ValueError, "increase QR version"):
+            printed.build_payloads(b"abc", "gzip", 120, QrConfig(version=10, error="H"))
+
     def test_printed_kit_identity_separates_encoding_and_partitioning(self) -> None:
         data = b"abc"
         size = 120
@@ -214,18 +227,16 @@ class TestKitFlowHelpers(unittest.TestCase):
         self.assertEqual(new_qr.mode, "alphanumeric")
         self.assertEqual((new_qr.version, new_qr.error), (old_qr.version, old_qr.error))
 
-    def test_default_data_codes_fill_the_same_symbol_without_reducing_correction(self) -> None:
+    def test_default_data_codes_fill_their_symbol_without_reducing_correction(self) -> None:
         size = kit_module.DEFAULT_KIT_CHUNK_SIZE
         payloads = printed.build_payloads(bytes(range(256)) * 8, "gzip", size, QrConfig())
         payload = payloads[2]
-        previous = make_qr(b"A" * 1800)
         current = make_qr(payload)
 
         self.assertEqual(len(payload), size)
-        self.assertEqual((current.version, current.error, current.mode), (29, "M", "alphanumeric"))
-        self.assertEqual(current.symbol_size(), previous.symbol_size())
+        self.assertEqual((current.version, current.error, current.mode), (30, "M", "alphanumeric"))
         with self.assertRaisesRegex(ValueError, "does not fit"):
-            make_qr(payload + b"A", version=29, error="M")
+            make_qr(payload + b"A", version=30, error="M")
 
     def test_capacity_probe_respects_custom_qr_version_and_correction(self) -> None:
         for config in (QrConfig(version=20), QrConfig(version=29, error="H")):

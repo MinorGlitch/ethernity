@@ -16,7 +16,7 @@ import {
   MAX_DECOMPRESSED_PAYLOAD_BYTES,
   SHARD_KEY_PASSPHRASE,
 } from "../app/constants.js";
-import { parseAutoPayload, parseAutoShard } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import { createInitialState } from "../app/state/initial.js";
 import { encodeCbor } from "../lib/cbor.js";
 import {
@@ -391,7 +391,7 @@ test("frame parser rejects invalid auth/key frame invariants", () => {
     }),
   );
   assert.throws(
-    () => parseAutoPayload(createInitialState(), authBad),
+    () => parsePages(createInitialState(), authBad),
     /neither valid QR payloads nor valid fallback text/,
   );
 
@@ -399,15 +399,15 @@ test("frame parser rejects invalid auth/key frame invariants", () => {
     buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload()), index: 0, total: 2 }),
   );
   assert.throws(
-    () => parseAutoShard(createInitialState(), keyBad),
-    /neither valid shard payloads nor valid fallback text/,
+    () => parsePages(createInitialState(), keyBad),
+    /neither valid QR payloads nor valid fallback text/,
   );
 
   const mainBad = toUnpaddedBase64(
     buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1), index: 1, total: 1 }),
   );
   assert.throws(
-    () => parseAutoPayload(createInitialState(), mainBad),
+    () => parsePages(createInitialState(), mainBad),
     /neither valid QR payloads nor valid fallback text/,
   );
 });

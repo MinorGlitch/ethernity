@@ -104,7 +104,8 @@ def qr_document(
     document = painter.definition.document(inputs.doc_type)
     values = document_values(context)
     pages = qr_pages(painter, document, values, where=where)
-    items = document_inputs.qr_payload_items(payloads, config=inputs.qr_config or QrConfig())
+    configs = inputs.qr_configs or [inputs.qr_config or QrConfig()] * len(payloads)
+    items = document_inputs.qr_payload_items(payloads, configs=configs)
     batches = []
     cursor = 0
     for count in pages.split(len(items)):

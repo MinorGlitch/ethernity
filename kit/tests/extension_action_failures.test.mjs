@@ -137,10 +137,7 @@ test("browser decrypt action preserves supplied-document decrypt failures", asyn
   const finalState = store.getState();
   assert.equal(finalState.extractedFiles.length > 0, false);
   assert.equal(finalState.decryptStatus.type, "error");
-  assert.match(
-    finalState.decryptStatus.details[0],
-    /one or more supplied backup documents could not be decrypted/,
-  );
+  assert.equal(finalState.decryptStatus.code, "SUPPLIED_DOCUMENT_FAILED");
 });
 
 test("browser decrypt action rejects latest target with stale expected head doc hash", async () => {
@@ -237,7 +234,7 @@ test("browser decrypt action rejects conflicting AUTH payloads", async () => {
   const finalState = store.getState();
   assert.equal(finalState.decryptStatus.type, "error");
   assert.match(finalState.decryptStatus.lines[0], /Two AUTH sections/);
-  assert.deepEqual(finalState.decryptStatus.details, ["conflicting AUTH frames detected"]);
+  assert.equal(finalState.decryptStatus.code, "AUTH_CONFLICT");
 });
 
 test("browser decrypt action rejects malformed AUTH payloads", async () => {
@@ -272,7 +269,7 @@ test("browser decrypt action rejects malformed AUTH payloads", async () => {
   assert.equal(documentCounts(finalState).authErrors, 1);
   assert.equal(finalState.decryptStatus.type, "error");
   assert.match(finalState.decryptStatus.lines[0], /An AUTH section could not be read/);
-  assert.deepEqual(finalState.decryptStatus.details, ["invalid AUTH frames detected"]);
+  assert.equal(finalState.decryptStatus.code, "AUTH_PAYLOAD_INVALID");
 });
 
 test("mixed document failures retain their cause and cannot trigger passphrase retry", async () => {
@@ -294,7 +291,6 @@ test("mixed document failures retain their cause and cannot trigger passphrase r
   assert.equal(attempts, 2);
   assert.equal(store.getState().decryptStatus.code, "DOCUMENT_INTEGRITY_FAILED");
   assert.match(store.getState().decryptStatus.lines[0], /integrity check/);
-  assert.deepEqual(store.getState().decryptStatus.details, ["decrypt password invalid passphrase"]);
 });
 
 test("a pre-reset decrypt completion cannot replace a newer running recovery", async () => {

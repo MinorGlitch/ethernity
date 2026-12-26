@@ -284,18 +284,18 @@ Automatic detection checks for fallback section markers first: `MAIN FRAME`, `AU
 then z-base-32 fallback lines. If neither interpretation succeeds for the whole input, it rejects
 the input as invalid or ambiguous. Mixing payload and fallback lines in one block is unsupported.
 
-The recovery kit shows line numbers beside manual text entry. These numbers are not part
-of the input. Alternating colors separate text groups; they do not verify the backup. The app
-shows the plain text. Both ignore dotted labels copied from paper, such as `01.`. Bare digits
-remain data. Add the dot when typing a line label yourself. Both also ignore icons at the end of
-lines copied from a PDF. An icon anywhere else in a line is still an error.
+The recovery kit takes backup pages and recovery sheets in one box, in any order. One paste can hold
+several of them, as long as it is all QR payloads or all fallback text. When it holds more than one
+typed frame, keep the printed headings, such as `MAIN FRAME`, because they mark where each frame
+starts. The kit decodes a whole paste before it adds anything, so text that it cannot read leaves
+the pages already added unchanged. The one exception is an `AUTH FRAME` section that cannot be read:
+the other frames are added, and the kit asks you to start over and add that section again.
 
-In the kit, use **Tidy** to remove one dotted label per line, drop icons at the end of lines, and
-collapse extra spaces. Line breaks,
-section headings, letter case, and payload digits are preserved. Repeated labels and unrecognized
-characters remain errors rather than being guessed away. **Undo tidy** brings the text back.
-Passphrases are separate fields and are not changed by this cleanup. The app needs no such step,
-since it ignores extra spaces when it reads the text.
+The kit and the app both ignore extra spaces, dotted labels copied from paper, such as `01.`, and
+icons at the end of lines copied from a PDF, so the text needs no cleanup first. Bare digits remain
+data. Add the dot when typing a line label yourself. Repeated labels, unrecognized characters, and
+icons anywhere else in a line are still errors rather than being guessed away. Passphrases are
+separate fields and are not changed by these rules.
 
 ### Paths and encoding
 

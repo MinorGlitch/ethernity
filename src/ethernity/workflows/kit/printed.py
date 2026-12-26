@@ -16,6 +16,7 @@ _BASE44_BLOCK_BYTES = 15
 _BASE44_DIGIT_COUNTS = (0, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 22)
 _ENCODING_ID = b"base44-15"
 STARTUP_CODES = 2
+_ERROR_LEVELS_HIGHEST_FIRST = ("H", "Q", "M", "L")
 HEADER_SIZE = len("EK1:000000000000:0000:0000:0000:00000000:")
 _ASSEMBLER_RESOURCE = "recovery_kit.assembler.html"
 _STARTUP_BOUNDARY = "<textarea hidden id=code>"
@@ -42,6 +43,20 @@ def _startup_payloads(config: list[str | int]) -> list[bytes]:
     return [(shell + separator).encode("ascii"), code.encode("ascii")]
 
 
+def startup_qr_config(payload: bytes, config: QrConfig) -> QrConfig:
+    """Return ``config``, with less error correction if this startup code needs the room.
+
+    The startup codes have a fixed size, so they cannot be cut to fit like the data codes.
+    """
+
+    levels = _ERROR_LEVELS_HIGHEST_FIRST
+    for error in levels[levels.index(config.error.upper()) :]:
+        candidate = config.model_copy(update={"error": error})
+        if fits_qr_payload(payload, candidate):
+            return candidate
+    raise ValueError("QR settings cannot encode the kit startup codes; increase QR version")
+
+
 def build_payloads(
     compressed: bytes, compression: str, chunk_size: int, config: QrConfig
 ) -> list[bytes]:
@@ -65,8 +80,7 @@ def build_payloads(
     )
     payloads = _startup_payloads([kit_id, total, len(encoded), compression])
     for payload in payloads:
-        if not fits_qr_payload(payload, config):
-            raise ValueError("QR settings cannot encode the kit startup codes; increase QR version")
+        startup_qr_config(payload, config)
     for index, data in enumerate(chunks, STARTUP_CODES + 1):
         prefix = f"EK1:{kit_id}:{index:04X}:{total:04X}:{len(data):04X}:"
         checksum = zlib.crc32((prefix + data).encode("ascii"))

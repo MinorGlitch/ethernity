@@ -22,7 +22,7 @@ import {
   SHARD_KEY_PASSPHRASE,
   SHARD_KEY_SIGNING_SEED,
 } from "../app/constants.js";
-import { parseAutoPayload, parseAutoShard } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import { autoRecoverShardSecret } from "../app/shards.js";
 import { createInitialState } from "../app/state/initial.js";
 import { encodeCbor } from "../lib/cbor.js";
@@ -237,17 +237,17 @@ test("decodePayloadString accepts only strict unpadded base64", () => {
   assert.deepEqual(Array.from(decoded), [97]);
 });
 
-test("parseAutoPayload rejects frames above MAX_MAIN_FRAME_TOTAL", () => {
+test("parsePages rejects frames above MAX_MAIN_FRAME_TOTAL", () => {
   const state = createInitialState();
   const frame = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1), total: 5_000 });
   const payload = toUnpaddedBase64(frame);
   assert.throws(
-    () => parseAutoPayload(state, payload),
+    () => parsePages(state, payload),
     /input is neither valid QR payloads nor valid fallback text/,
   );
 });
 
-test("parseAutoPayload rejects nondeterministic AUTH CBOR payload", () => {
+test("parsePages rejects nondeterministic AUTH CBOR payload", () => {
   const authPayload = {
     version: 1,
     hash: new Uint8Array(32),
@@ -258,13 +258,13 @@ test("parseAutoPayload rejects nondeterministic AUTH CBOR payload", () => {
   const frame = buildFrame({ frameType: FRAME_TYPE_AUTH, data: overlongEncoding });
   const state = createInitialState();
 
-  const added = parseAutoPayload(state, toUnpaddedBase64(frame));
+  const added = parsePages(state, toUnpaddedBase64(frame));
   assert.equal(added, 0);
   assert.equal(documentCounts(state).authErrors, 1);
   assert.equal(Array.from(state.documents.values())[0].authPayload, null);
 });
 
-test("parseAutoShard rejects structurally invalid shard payload share lengths", () => {
+test("parsePages rejects structurally invalid shard payload share lengths", () => {
   const shardPayload = {
     version: 1,
     type: SHARD_KEY_PASSPHRASE,
@@ -280,13 +280,13 @@ test("parseAutoShard rejects structurally invalid shard payload share lengths", 
   const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload) });
   const state = createInitialState();
 
-  const added = parseAutoShard(state, toUnpaddedBase64(frame));
+  const added = parsePages(state, toUnpaddedBase64(frame));
   assert.equal(added, 0);
   assert.equal(state.shardErrors, 1);
   assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0);
 });
 
-test("parseAutoShard rejects shard payloads above MAX_SHARD_SHARES", () => {
+test("parsePages rejects shard payloads above MAX_SHARD_SHARES", () => {
   const shardPayload = {
     version: 1,
     type: SHARD_KEY_PASSPHRASE,
@@ -302,13 +302,13 @@ test("parseAutoShard rejects shard payloads above MAX_SHARD_SHARES", () => {
   const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload) });
   const state = createInitialState();
 
-  const added = parseAutoShard(state, toUnpaddedBase64(frame));
+  const added = parsePages(state, toUnpaddedBase64(frame));
   assert.equal(added, 0);
   assert.equal(state.shardErrors, 1);
   assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0);
 });
 
-test("parseAutoShard rejects non-32-byte signing-seed shard payloads", () => {
+test("parsePages rejects non-32-byte signing-seed shard payloads", () => {
   const shardPayload = {
     version: 1,
     type: SHARD_KEY_SIGNING_SEED,
@@ -324,13 +324,13 @@ test("parseAutoShard rejects non-32-byte signing-seed shard payloads", () => {
   const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload) });
   const state = createInitialState();
 
-  const added = parseAutoShard(state, toUnpaddedBase64(frame));
+  const added = parsePages(state, toUnpaddedBase64(frame));
   assert.equal(added, 0);
   assert.equal(state.shardErrors, 1);
   assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0);
 });
 
-test("parseAutoShard rejects nondeterministic shard CBOR payload", () => {
+test("parsePages rejects nondeterministic shard CBOR payload", () => {
   const shardPayload = {
     version: 1,
     type: SHARD_KEY_PASSPHRASE,
@@ -347,29 +347,26 @@ test("parseAutoShard rejects nondeterministic shard CBOR payload", () => {
   const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: overlongEncoding });
   const state = createInitialState();
 
-  const added = parseAutoShard(state, toUnpaddedBase64(frame));
+  const added = parsePages(state, toUnpaddedBase64(frame));
   assert.equal(added, 0);
   assert.equal(state.shardErrors, 1);
   assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0);
 });
 
-test("parseAutoPayload rejects fallback input above MAX_FALLBACK_LINES", () => {
+test("parsePages rejects fallback input above MAX_FALLBACK_LINES", () => {
   const state = createInitialState();
   const fallbackLines = Array.from({ length: MAX_FALLBACK_LINES + 1 }, () => "yy");
   const text = `MAIN FRAME\n${fallbackLines.join("\n")}`;
-  assert.throws(() => parseAutoPayload(state, text), /fallback exceeds MAX_FALLBACK_LINES/);
+  assert.throws(() => parsePages(state, text), /fallback exceeds MAX_FALLBACK_LINES/);
 });
 
-test("parseAutoShard rejects fallback input above MAX_FALLBACK_NORMALIZED_CHARS", () => {
+test("parsePages rejects fallback input above MAX_FALLBACK_NORMALIZED_CHARS", () => {
   const state = createInitialState();
   const line = "y".repeat(41);
   const lineCount = Math.ceil((MAX_FALLBACK_NORMALIZED_CHARS + 1) / line.length);
   const fallbackLines = Array.from({ length: lineCount }, () => line);
   const text = `SHARD FRAME\n${fallbackLines.join("\n")}`;
-  assert.throws(
-    () => parseAutoShard(state, text),
-    /fallback exceeds MAX_FALLBACK_NORMALIZED_CHARS/,
-  );
+  assert.throws(() => parsePages(state, text), /fallback exceeds MAX_FALLBACK_NORMALIZED_CHARS/);
 });
 
 test("autoRecoverShardSecret rejects shard/doc hash mismatch before reconstruction", () => {

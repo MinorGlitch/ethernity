@@ -1,9 +1,9 @@
-import { primaryDocumentRecord } from "../app/documents/store.js";
 import {
   createStore,
   createTestDocument,
   buildFrame,
   toUnpaddedBase64,
+  primaryDocumentRecord,
 } from "./protocol_test_data.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -20,14 +20,7 @@ import {
   SHARD_KEY_PASSPHRASE,
   textEncoder,
 } from "../app/constants.js";
-import {
-  addPayloads,
-  addScannedPayload,
-  addScannedShardPayload,
-  addShardPayloads,
-  resetAll,
-  updateField,
-} from "../app/actions_collect.js";
+import { addPages, resetAll, updateField } from "../app/actions_collect.js";
 import { updateAuthStatus } from "../app/auth.js";
 import { createInitialState } from "../app/state/initial.js";
 import { hexToBytes } from "../lib/bytes.js";
@@ -91,11 +84,11 @@ test("finishing a pre-reset collection cannot clear a newer collection's busy fl
       .map(toUnpaddedBase64)
       .join("\n");
     store.getState().payloadText = payload;
-    const first = addPayloads(store.dispatch, store.getState);
+    const first = addPages(store.dispatch, store.getState);
     await started[0].promise;
     resetAll(store.dispatch);
     store.getState().payloadText = payload;
-    const second = addPayloads(store.dispatch, store.getState);
+    const second = addPages(store.dispatch, store.getState);
     gates[0].resolve();
     await started[1].promise;
     await first;
@@ -192,7 +185,7 @@ test("async main followups do not overwrite reset state", async () => {
   };
   document.authDocHashHex = null;
 
-  const pending = addPayloads(store.dispatch.bind(store), store.getState.bind(store));
+  const pending = addPages(store.dispatch.bind(store), store.getState.bind(store));
   resetAll(store.dispatch.bind(store));
   await pending;
 
@@ -238,11 +231,11 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
     const ciphertext = Uint8Array.of(8, 7, 6);
     const docHash = blake2b256(ciphertext);
     const docId = docHash.slice(0, 8);
-    await addScannedPayload(store.dispatch.bind(store), store.getState.bind(store), {
+    await addPages(store.dispatch.bind(store), store.getState.bind(store), {
       bytes: buildFrame({ frameType: FRAME_TYPE_MAIN, docId, data: ciphertext }),
     });
 
-    const authPending = addScannedPayload(store.dispatch.bind(store), store.getState.bind(store), {
+    const authPending = addPages(store.dispatch.bind(store), store.getState.bind(store), {
       bytes: buildFrame({
         frameType: FRAME_TYPE_AUTH,
         docId,
@@ -268,11 +261,12 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
         }),
       ),
     );
-    store.getState().shardPayloadText = shardFrames.join("\n");
-    const shardPending = addShardPayloads(store.dispatch.bind(store), store.getState.bind(store));
+    const shardsPending = shardFrames.map((text) =>
+      addPages(store.dispatch.bind(store), store.getState.bind(store), { text }),
+    );
 
     releaseAuthVerify();
-    await Promise.all([authPending, shardPending]);
+    await Promise.all([authPending, ...shardsPending]);
 
     const finalState = store.getState();
     assert.equal(finalState.recoveredShardSecret, "");
@@ -290,7 +284,6 @@ test("changing recovery target clears stale recovered output", () => {
   const store = createStore();
   const state = store.getState();
   state.extractedFiles = [{ path: "old.txt", data: new Uint8Array([1]) }];
-  state.decryptedBackup = new Uint8Array([2]);
   state.extractStatus = { lines: ["1 file(s) ready."], type: "ok" };
   state.decryptStatus = { lines: ["Recovery complete."], type: "ok" };
   state.isDecrypting = true;
@@ -305,7 +298,6 @@ test("changing recovery target clears stale recovered output", () => {
 
   const finalState = store.getState();
   assert.deepEqual(finalState.extractedFiles, []);
-  assert.equal(finalState.decryptedBackup, null);
   assert.equal(finalState.extractedFiles.length > 0, false);
   assert.deepEqual(finalState.extractStatus.lines, []);
   assert.deepEqual(finalState.decryptStatus.lines, []);
@@ -317,7 +309,6 @@ test("changing expected head clears stale recovered output", () => {
   const store = createStore();
   const state = store.getState();
   state.extractedFiles = [{ path: "old.txt", data: new Uint8Array([1]) }];
-  state.decryptedBackup = new Uint8Array([2]);
   state.extractStatus = { lines: ["1 file(s) ready."], type: "ok" };
   state.decryptStatus = { lines: ["Recovery complete."], type: "ok" };
   state.isDecrypting = true;
@@ -332,7 +323,6 @@ test("changing expected head clears stale recovered output", () => {
 
   const finalState = store.getState();
   assert.deepEqual(finalState.extractedFiles, []);
-  assert.equal(finalState.decryptedBackup, null);
   assert.equal(finalState.extractedFiles.length > 0, false);
   assert.deepEqual(finalState.extractStatus.lines, []);
   assert.deepEqual(finalState.decryptStatus.lines, []);
@@ -348,7 +338,7 @@ test("accepted pasted main frames clear stale recovered output", async () => {
   state.extractStatus = { lines: ["1 file(s) ready."], type: "ok" };
   state.decryptStatus = { lines: ["Recovery complete."], type: "ok" };
 
-  await addPayloads(store.dispatch.bind(store), store.getState.bind(store));
+  await addPages(store.dispatch.bind(store), store.getState.bind(store));
 
   const finalState = store.getState();
   assert.deepEqual(finalState.extractedFiles, []);
@@ -357,19 +347,21 @@ test("accepted pasted main frames clear stale recovered output", async () => {
   assert.deepEqual(finalState.decryptStatus.lines, []);
 });
 
-test("scanned payload parse failures report an error status", async () => {
+test("unreadable scans report an error and clear stale output", async () => {
   const store = createStore();
+  store.getState().extractedFiles = [{ path: "old.txt", data: new Uint8Array([1]) }];
 
-  await addScannedPayload(store.dispatch.bind(store), store.getState.bind(store), {
+  await addPages(store.dispatch.bind(store), store.getState.bind(store), {
     text: "not a valid payload",
   });
 
   const finalState = store.getState();
   assert.equal(finalState.errors, 1);
+  assert.deepEqual(finalState.extractedFiles, []);
   assert.equal(finalState.frameStatus.type, "error");
   assert.equal(
     finalState.frameStatus.lines[0],
-    "This QR code could not be read as backup data. Try scanning it again or paste the text from the page.",
+    "Some of this could not be read. Try again, one page at a time, with all of its text.",
   );
 });
 
@@ -382,9 +374,9 @@ for (const method of ["paste", "scan"]) {
 
     if (method === "paste") {
       store.getState().payloadText = payload;
-      await addPayloads(store.dispatch.bind(store), store.getState.bind(store));
+      await addPages(store.dispatch.bind(store), store.getState.bind(store));
     } else {
-      await addScannedPayload(store.dispatch.bind(store), store.getState.bind(store), {
+      await addPages(store.dispatch.bind(store), store.getState.bind(store), {
         bytes: new TextEncoder().encode(payload),
       });
     }
@@ -395,32 +387,12 @@ for (const method of ["paste", "scan"]) {
   });
 }
 
-test("scanned shard parse failures report an error status", async () => {
-  const store = createStore();
-  const state = store.getState();
-  state.extractedFiles = [{ path: "old.txt", data: new Uint8Array([1]) }];
-
-  await addScannedShardPayload(store.dispatch.bind(store), store.getState.bind(store), {
-    text: "not a valid shard payload",
-  });
-
-  const finalState = store.getState();
-  assert.equal(finalState.shardErrors, 1);
-  assert.deepEqual(finalState.extractedFiles, []);
-  assert.equal(finalState.extractedFiles.length > 0, false);
-  assert.equal(finalState.shardStatus.type, "error");
-  assert.equal(
-    finalState.shardStatus.lines[0],
-    "This QR code could not be read as a recovery sheet. Try scanning it again or paste the text from the page.",
-  );
-});
-
 test("repeated scans are benign; conflicts stay visible after more valid input", async () => {
   const store = createStore();
   const data = Uint8Array.of(8, 9);
   const docId = blake2b256(data).slice(0, 8);
   const original = buildFrame({ frameType: FRAME_TYPE_MAIN, docId, data });
-  const scan = (bytes) => addScannedPayload(store.dispatch, store.getState, { bytes });
+  const scan = (bytes) => addPages(store.dispatch, store.getState, { bytes });
   await scan(original);
   await scan(original);
   assert.equal(store.getState().frameStatus.type, "");
@@ -439,7 +411,7 @@ test("repeated scans are benign; conflicts stay visible after more valid input",
     }),
   );
   assert.equal(store.getState().frameStatus.type, "error");
-  assert.equal(store.getState().frameStatus.lines[0], "Added 1 backup part.");
+  assert.equal(store.getState().frameStatus.lines[0], "Added 1 part.");
   assert.match(store.getState().frameStatus.lines[1], /Start over/);
 });
 
@@ -451,8 +423,8 @@ test("repeated AUTH scans do not report a new backup part", async () => {
     docId: hash.slice(0, 8),
     data: encodeCbor({ version: AUTH_VERSION, hash, pub: AUTH_SIGN_PUB, sig: new Uint8Array(64) }),
   });
-  await addScannedPayload(store.dispatch, store.getState, { bytes });
-  await addScannedPayload(store.dispatch, store.getState, { bytes });
+  await addPages(store.dispatch, store.getState, { bytes });
+  await addPages(store.dispatch, store.getState, { bytes });
   assert.match(store.getState().frameStatus.lines[0], /Already added/);
   assert.equal(store.getState().frameStatus.type, "");
   assert.equal(store.getState().documents.size, 1);
@@ -508,7 +480,7 @@ test("editing inputs during AUTH verification keeps both edits and verified reco
     ]
       .map(toUnpaddedBase64)
       .join("\n");
-    const pending = addPayloads(store.dispatch, store.getState);
+    const pending = addPages(store.dispatch, store.getState);
     await started;
     updateField(store.dispatch, store.getState, "payloadText", "next page");
     updateField(store.dispatch, store.getState, "agePassphrase", "typed while verifying");
@@ -526,10 +498,10 @@ test("sheet verification preserves edits and publishes the recovered secret", as
   const data = Uint8Array.of(8, 7, 6);
   const hash = blake2b256(data);
   const docId = hash.slice(0, 8);
-  await addScannedPayload(store.dispatch, store.getState, {
+  await addPages(store.dispatch, store.getState, {
     bytes: buildFrame({ frameType: FRAME_TYPE_MAIN, docId, data }),
   });
-  store.getState().shardPayloadText = [
+  store.getState().payloadText = [
     [1, FIXTURE_SHARES.share1],
     [2, FIXTURE_SHARES.share2],
   ]
@@ -544,16 +516,16 @@ test("sheet verification preserves edits and publishes the recovered secret", as
     )
     .join("\n");
   await withVerificationGate(async (started, release) => {
-    const pending = addShardPayloads(store.dispatch, store.getState);
+    const pending = addPages(store.dispatch, store.getState);
     await started;
-    updateField(store.dispatch, store.getState, "shardPayloadText", "next sheet");
+    updateField(store.dispatch, store.getState, "payloadText", "next sheet");
     updateField(store.dispatch, store.getState, "agePassphrase", "my own passphrase");
     release();
     await pending;
     assert.equal(store.getState().recoveredShardSecret, FIXTURE_PASSPHRASE);
     assert.equal(store.getState().agePassphrase, "my own passphrase");
-    assert.equal(store.getState().shardPayloadText, "next sheet");
-    assert.equal(store.getState().isAddingShards, false);
+    assert.equal(store.getState().payloadText, "next sheet");
+    assert.equal(store.getState().isAddingFrames, false);
   });
 });
 
@@ -596,7 +568,7 @@ test("collection checks each unchanged AUTH and sheet once across additions and 
       ),
     );
     for (const sheet of sheets) {
-      await addScannedShardPayload(store.dispatch, store.getState, sheet);
+      await addPages(store.dispatch, store.getState, sheet);
     }
     assert.equal(checks, 2);
     const backup = [
@@ -616,14 +588,14 @@ test("collection checks each unchanged AUTH and sheet once across additions and 
       .join("\n");
     for (let i = 0; i < 5; i += 1) {
       store.getState().payloadText = backup;
-      await addPayloads(store.dispatch, store.getState);
-      await addScannedShardPayload(store.dispatch, store.getState, sheets[0]);
+      await addPages(store.dispatch, store.getState);
+      await addPages(store.dispatch, store.getState, sheets[0]);
     }
     assert.equal(checks, 3);
     assert.equal(primaryDocumentRecord(store.getState()).authStatus, "verified");
     resetAll(store.dispatch);
     store.getState().payloadText = backup;
-    await addPayloads(store.dispatch, store.getState);
+    await addPages(store.dispatch, store.getState);
     assert.equal(checks, 4);
   } finally {
     if (original) Object.defineProperty(globalThis, "crypto", original);

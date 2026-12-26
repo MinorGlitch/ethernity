@@ -77,7 +77,7 @@
         {
             "name": "kit_shard_mixed_error",
             "input": "QVABSwEBAQEBAQEBAAEKc2hhcmQtZGF0YXIVzuM\nefey n1ab yryo nyeb yryo yyek qpwg nhur fi1g\n",
-            "expect_error_contains": "input is neither valid shard payloads nor valid fallback text"
+            "expect_error_contains": "input is neither valid QR payloads nor valid fallback text"
         }
     ]
 }

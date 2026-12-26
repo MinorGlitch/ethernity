@@ -48,7 +48,7 @@ def sheet_document(
         doc_id_short=context.doc_id[:10],
         fallback_title=fallback_section_title(sections[0].label) or "" if sections else "",
     )
-    items = document_inputs.qr_payload_items((payload,), config=inputs.qr_config or QrConfig())
+    items = document_inputs.qr_payload_items((payload,), configs=(inputs.qr_config or QrConfig(),))
     place = painter.rows_place(document.first, values, prefix="p1", items=items)
     stack = place.element.stack
     if stack is None or stack.lines is None:

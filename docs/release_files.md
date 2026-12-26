@@ -269,11 +269,13 @@ For releases that include v1.2 extensions, CI must pass these frozen checks:
 
 The default `recovery_kit.bundle.html` and `recovery_kit.scanner.bundle.html` files use gzip around
 a Roadroller-packed application. Roadroller is a build dependency; opening a kit needs no network.
-`kit/lib/pack_kit.mjs` keeps separate, fixed packing parameters for the lean and scanner variants.
-Both use eleven contexts and a 64 MiB model budget. The decoder runs in a disposable worker;
-each build verifies that it reproduces the complete application before publishing a bundle.
+`kit/lib/pack_kit.mjs` packs the application as JavaScript, which Roadroller compresses better than
+HTML: the page's markup and styles travel as a string in the script. It keeps one set of fixed
+packing parameters for the lean and scanner variants, with fourteen contexts and a 64 MiB model
+budget. The decoder runs in a disposable worker; each build verifies that it reproduces the
+complete application before publishing a bundle.
 To retune after substantial application changes, run Roadroller's CLI with
-`-O2 -M64 -Sx11 -D -t text -a write` on the exact HTML passed to `packKitHtml`. Compare the final
+`-O2 -M64 -Sx14 -D -t js -a write` on the exact output of `kitScript`. Compare the final
 gzip size, printed QR count, memory use, and browser startup time before saving the selected
 parameters. Ordinary builds use those saved parameters without an optimizer search.
 

@@ -237,7 +237,6 @@ test("browser decrypt action can recover root only from multiple supplied docume
   const finalState = store.getState();
   assert.equal(finalState.extractedFiles.length > 0, true);
   assert.equal(finalState.decryptStatus.type, "ok");
-  assert.notEqual(finalState.decryptedBackup, null);
   assert.deepEqual(
     finalState.extractedFiles.map((file) => [file.path, new TextDecoder().decode(file.data)]),
     [["a.txt", "root"]],
@@ -483,10 +482,7 @@ test("browser decrypt action accepts extension target input by doc hash", async 
   const finalState = store.getState();
   assert.equal(finalState.extractedFiles.length > 0, true);
   assert.equal(finalState.decryptStatus.type, "ok");
-  assert.equal(
-    finalState.decryptStatus.details.includes(`Selected update fingerprint: ${extDocHashHex}`),
-    true,
-  );
+  assert.equal(finalState.decryptStatus.lines[0], "Recovered update 1.");
   assert.deepEqual(
     finalState.extractedFiles.map((file) => [file.path, new TextDecoder().decode(file.data)]),
     [["a.txt", "one"]],
@@ -518,10 +514,7 @@ test("browser decrypt action preserves selected doc hash decrypt errors", async 
   const finalState = store.getState();
   assert.equal(finalState.extractedFiles.length > 0, false);
   assert.equal(finalState.decryptStatus.type, "error");
-  assert.match(
-    finalState.decryptStatus.details[0],
-    /selected extension doc_hash .* could not be decrypted: damaged age payload/,
-  );
+  assert.equal(finalState.decryptStatus.code, "SELECTED_DOCUMENT_FAILED");
 });
 
 test("browser decrypt action accepts dedicated expected head doc hash", async () => {
@@ -648,7 +641,6 @@ for (const [code, message, expectedHint] of [
     const status = store.getState().decryptStatus;
     assert.equal(attempts, code === "PASSPHRASE_AUTH_FAILED" ? 2 : 1);
     assert.match(status.lines[0], expectedHint);
-    assert.deepEqual(status.details, [message]);
     assert.equal(status.code, code ?? "DOCUMENT_INVALID");
     assert.equal(
       status.stage,

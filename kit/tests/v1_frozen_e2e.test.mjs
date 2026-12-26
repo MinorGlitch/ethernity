@@ -1,4 +1,3 @@
-import { primaryDocumentRecord } from "../app/documents/store.js";
 import { activeShardSetRecord } from "../app/shard_store.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,17 +7,17 @@ import { fileURLToPath } from "node:url";
 
 import { sha256 } from "@noble/hashes/sha2.js";
 
-import { addPayloads, addShardPayloads } from "../app/actions_collect.js";
+import { addPages } from "../app/actions_collect.js";
 import { extractFiles } from "../app/backup_document.js";
 import { ensureDocumentCiphertextAndHash } from "../app/frames_cipher.js";
-import { parseAutoPayload, parseAutoShard } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import { verifyCollectedShardSignatures } from "../app/shard_auth.js";
 import { autoRecoverShardSecret } from "../app/shards.js";
 import { createInitialState } from "../app/state/initial.js";
 import { reducer } from "../app/state/reducer.js";
 import { decryptAgePassphrase } from "../lib/age_scrypt.js";
 import { bytesToHex } from "../lib/bytes.js";
-import { ensureAtob } from "./protocol_test_data.mjs";
+import { ensureAtob, primaryDocumentRecord } from "./protocol_test_data.mjs";
 
 ensureAtob();
 
@@ -35,7 +34,7 @@ async function restoreScenario(scenarioPath) {
   const state = createInitialState();
 
   const mainPayloadText = fs.readFileSync(path.join(scenarioDir, "main_payloads.txt"), "utf8");
-  const mainAdded = parseAutoPayload(state, mainPayloadText);
+  const mainAdded = parsePages(state, mainPayloadText);
   assert.ok(mainAdded >= 1);
 
   const cipherHash = ensureDocumentCiphertextAndHash(primaryDocumentRecord(state));
@@ -48,7 +47,7 @@ async function restoreScenario(scenarioPath) {
       path.join(scenarioDir, "shard_payloads_threshold.txt"),
       "utf8",
     );
-    const shardAdded = parseAutoShard(state, shardPayloadText);
+    const shardAdded = parsePages(state, shardPayloadText);
     assert.equal(shardAdded, snapshot.shard_payload_count);
     assert.equal(activeShardSetRecord(state).shardFrames.size, snapshot.shard_payload_count);
     const shardSignatures = await verifyCollectedShardSignatures(state);
@@ -121,8 +120,8 @@ test("shard-first then main frames triggers recovery without re-pasting shards",
     };
     const getState = () => state;
 
-    state.shardPayloadText = shardPayloadText;
-    await addShardPayloads(dispatch, getState);
+    state.payloadText = shardPayloadText;
+    await addPages(dispatch, getState);
     assert.equal(state.recoveredShardSecret, "");
     assert.equal(
       state.shardStatus.lines.includes(
@@ -132,7 +131,7 @@ test("shard-first then main frames triggers recovery without re-pasting shards",
     );
 
     state.payloadText = mainPayloadText;
-    await addPayloads(dispatch, getState);
+    await addPages(dispatch, getState);
     assert.equal(state.recoveredShardSecret, snapshot.passphrase);
     assert.equal(state.agePassphrase, snapshot.passphrase);
     assert.equal(state.shardStatus.type, "ok");

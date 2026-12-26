@@ -261,10 +261,17 @@ next time. The assembly page uses an external QR reader; the scanner variant's c
 available after the complete kit opens.
 
 `--qr-chunk-size` sets the maximum data characters per QR, including the fragment header. The
-automatic default is 1839 when the QR settings allow it. The startup codes have separate capacity
-checks. Previously printed kits still use the instructions printed with them.
+automatic default is 1994 when the QR settings allow it. The startup codes have a fixed size.
+If one does not fit at your QR error correction, it is printed with the highest lower level that
+holds it, and the other codes keep your setting. Previously printed kits still use the
+instructions printed with them.
 
-Enter a separately recorded full fingerprint to check the expected version, or acknowledge that
+In the kit, add your backup pages and recovery sheets in any order. It shows which ones are missing,
+and enough recovery sheets fill in the passphrase. Then choose **Unlock** and save the files. To
+recover an earlier version, such as the original backup, open **Choose a version or check a
+fingerprint**.
+
+Enter a separately recorded full fingerprint there to check the expected version, or acknowledge that
 the kit can only assess the documents you supplied. A sealed backup also needs a separately trusted
 signing-key fingerprint to verify its AUTH key. See the
 [verification rules](extension_publication_rules.md#restore-and-version-checks) for the distinction

@@ -174,9 +174,12 @@ def resolved_single_qr_payload(inputs: RenderInputs) -> bytes | str:
 def qr_payload_items(
     payloads: Sequence[bytes | str],
     *,
-    config: QrConfig,
+    configs: Sequence[QrConfig],
 ) -> tuple[QrPayloadItem, ...]:
-    """Build QR payload items with pre-rendered PNG images."""
+    """Build QR payload items with pre-rendered PNG images, each with its own QR settings."""
+
+    if len(configs) != len(payloads):
+        raise ValueError("qr_configs length must match QR payloads")
 
     return tuple(
         QrPayloadItem(
@@ -184,7 +187,7 @@ def qr_payload_items(
             payload=payload,
             image=qr_image(payload, config=config),
         )
-        for index, payload in enumerate(payloads)
+        for index, (payload, config) in enumerate(zip(payloads, configs, strict=True))
     )
 
 

@@ -231,17 +231,15 @@ def test_both_kinds_can_be_counted_from_one_kit() -> None:
 
 
 @pytest.mark.parametrize("level", ("Q", "H"))
-def test_high_qr_correction_is_named_as_the_reason(tmp_path: Path, level: str) -> None:
+def test_a_kit_with_high_qr_correction_is_counted(tmp_path: Path, level: str) -> None:
     settings = tmp_path / "config.toml"
     words = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
     assert 'error = "M"' in words
     settings.write_text(words.replace('error = "M"', f'error = "{level}"'), encoding="utf-8")
     count = count_kit(PrintKitTaskState(config_path=settings))
-    assert count.pages is None
-    assert count.problem is not None
-    assert count.problem.message == (
-        "Recovery kits need QR correction low or medium. Change it in Settings."
-    )
+    assert count.problem is None
+    assert count.pages is not None
+    assert count.pages > 0
 
 
 def test_a_density_that_no_code_holds_is_named_as_the_reason() -> None:

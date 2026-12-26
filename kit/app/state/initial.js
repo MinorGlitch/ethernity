@@ -24,21 +24,17 @@ export function createInitialState() {
   return {
     revision: 0,
     documents: new Map(),
-    primaryDocIdHex: null,
-    ignored: 0,
     errors: 0,
     authParseErrors: 0,
     shardSets: new Map(),
     activeShardSetKey: null,
     shardErrors: 0,
     recoveredShardSecret: "",
-    decryptedBackup: null,
     extractedFiles: [],
     frameStatus: { lines: [], type: "" },
     shardStatus: { lines: [], type: "" },
     extractStatus: { lines: [], type: "" },
     payloadText: "",
-    shardPayloadText: "",
     agePassphrase: "",
     extensionTargetText: "latest",
     expectedHeadDocHashText: "",
@@ -47,9 +43,7 @@ export function createInitialState() {
     decryptRequestId: 0,
     isDecrypting: false,
     frameRequestId: 0,
-    shardRequestId: 0,
     isAddingFrames: false,
-    isAddingShards: false,
   };
 }
 

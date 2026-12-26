@@ -13,6 +13,7 @@ from ethernity.core.execution_control import (
     execution_session,
 )
 from ethernity.qr.codec import QrConfig
+from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.errors import RenderValidationError
 from ethernity.workflows.kit.service import render_kit_qr_document
 from ethernity.workflows.shared import events
@@ -68,6 +69,28 @@ def test_validated_kit_replaces_existing_output(tmp_path: Path) -> None:
     assert result.chunk_count == 3
     assert len(PdfReader(destination).pages) > 0
     assert set(tmp_path.iterdir()) == {destination}
+
+
+@pytest.mark.parametrize("level", ("Q", "H"))
+def test_high_correction_is_lowered_only_for_the_startup_codes(tmp_path: Path, level: str) -> None:
+    printed_with: list[str] = []
+
+    def render(inputs):
+        printed_with.extend(config.error for config in inputs.qr_configs)
+        return render_frames_to_pdf(inputs)
+
+    # Publication reads every code back from the PDF before it saves the file.
+    result = render_kit_qr_document(
+        output_path=tmp_path / "kit.pdf",
+        config=replace(_CONFIG, qr_config=QrConfig(error=level)),
+        variant="lean",
+        chunk_size=1200,
+        bundle_loader=lambda **_kwargs: b'<script>const p="' + b"A" * 4000 + b'";</script>',
+        render_pdf=render,
+    )
+    assert result.chunk_count == len(printed_with) > 3
+    assert printed_with[:2] == ["Q", "M"]
+    assert set(printed_with[2:]) == {level}
 
 
 def test_cancelled_kit_preserves_existing_output_and_removes_staging(tmp_path: Path) -> None:
