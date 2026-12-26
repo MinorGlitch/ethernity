@@ -413,15 +413,18 @@ puts them: each text with the names of its words, what it says, its colour and h
 and rule with its colours, and each code with its square. It is for a picture of a page before
 the document exists, and nothing outside the renderer needs to read a template for one. The
 page is laid out by the engine that prints it. Three things it cannot know are settled as
-follows. A word that is not in `values` prints as a dash, an element that is shown only with
-that word is left out, and a text that prints it says nothing. The details of a recovery
+follows. A word that is not in `values` prints as a dash, or as 0 where the design asks for a
+number, an element that is shown only with that word is left out, and a text that prints it
+says nothing. The details of a recovery
 document are words too: `recovery_meta` gives them as the renderer makes them. `rows` is how
-many rows the document has for the page, below the one title of a sheet; without it they fill
+many rows the document has for the page: lines of text for a recovery document and for a
+sheet, below the one title of a sheet, and components for an inventory; without it they fill
 the page. This matters for a sheet: some designs print its code lower or larger above a
 shorter text. The rows are apart from the elements: `rows` of the result has the elements of
 the rows of an inventory and the names over the columns of a fallback text, and `columns` the
 place, the line height and the colour of each column of that text. Lines, the background of a
-grid, and what is drawn behind single lines of fallback text are not listed.
+grid, the titles of the parts of a fallback text, and what is drawn behind its single lines
+are not listed.
 
 `plan_document_words(doc_type, origin=, shard=, recovery_meta=)`, beside them, gives the words
 for `values` that are known before a document exists: its copy and its instructions by their

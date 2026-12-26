@@ -171,9 +171,10 @@ def plan_page_elements(
     document, which show no codes, only when ``page_count`` says so.
 
     ``values`` are the words of the document that are known, by their names in the design.
-    A word that is not given prints as a dash, an element that is shown only with that word
-    is left out, and a text that prints it has no ``text``. A place can depend on the words:
-    text that takes more lines when it is printed moves what stands below it in a stack.
+    A word that is not given prints as a dash, or as 0 where the design asks for a number,
+    an element that is shown only with that word is left out, and a text that prints it has
+    no ``text``. A place can depend on the words: text that takes more lines when it is
+    printed moves what stands below it in a stack.
 
     ``codes`` is how many QR codes the whole backup or kit has. While it is None each of its
     pages shows all the codes it holds. A sheet shows its one code.
