@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from multiprocessing import resource_tracker
 from multiprocessing.process import BaseProcess
-from typing import Any, TypeVar, cast
+from typing import Any, TypeGuard, TypeVar, cast
 
 import psutil
 
@@ -54,6 +54,8 @@ class DisposableWorkerError(RuntimeError):
 
 _runtime_lock = threading.Lock()
 _windows_job_handle: int | None = None
+# Set only inside a worker: where it reports how far it is.
+_steps_connection: Connection | None = None
 
 
 def prepare_disposable_worker_runtime() -> None:
@@ -71,8 +73,15 @@ def run_disposable_worker(
     args: tuple[object, ...],
     *,
     limits: WorkerLimits,
+    on_step: Callable[[int], None] | None = None,
 ) -> ResultT:
-    """Run one picklable operation in a fresh, resource-bounded subprocess."""
+    """Run one picklable operation in a fresh, resource-bounded subprocess.
+
+    ``on_step`` hears each number the operation passes to ``report_step``, in this process and
+    before the result. The numbers come from the worker, so treat them like its output. Steps
+    give the worker no more time: the wall-time limit runs from the start. An error raised by
+    ``on_step`` ends the worker.
+    """
 
     cancellation_point()
     context = multiprocessing.get_context("spawn")
@@ -113,7 +122,13 @@ def run_disposable_worker(
                     raise DisposableWorkerError(
                         f"{operation} worker terminated before returning output"
                     )
-            return _receive_worker_result(operation, process, parent_connection, limits)
+            status, value = _receive_worker_message(operation, process, parent_connection, limits)
+            if status == _STEP and _is_step(value):
+                if on_step is not None:
+                    on_step(value)
+                _enforce_parent_observed_limits(operation, process, monitored_process, limits)
+                continue
+            return _worker_result(operation, process, status, value)
     finally:
         parent_connection.close()
         if process.is_alive():
@@ -122,9 +137,32 @@ def run_disposable_worker(
             process.join(timeout=1)
 
 
-def _receive_worker_result(
+_STEP = "step"
+
+
+def report_step(number: int) -> None:
+    """Tell the caller of this worker how far its operation is.
+
+    Outside a worker this does nothing.
+    """
+
+    connection = _steps_connection
+    if connection is None:
+        return
+    try:
+        connection.send_bytes(pickle.dumps((_STEP, number), protocol=pickle.HIGHEST_PROTOCOL))
+    except (BrokenPipeError, EOFError, OSError):
+        # Nobody listens any more. The result will find that out.
+        pass
+
+
+def _is_step(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _receive_worker_message(
     operation: str, process: BaseProcess, parent_connection: Connection, limits: WorkerLimits
-) -> ResultT:
+) -> tuple[object, object]:
     try:
         payload = parent_connection.recv_bytes(limits.output_bytes + 4096)
     except (EOFError, OSError) as exc:
@@ -136,6 +174,10 @@ def _receive_worker_result(
         status, value = pickle.loads(payload)
     except (pickle.PickleError, EOFError, ValueError, TypeError) as exc:
         raise DisposableWorkerError(f"{operation} worker returned invalid output") from exc
+    return status, value
+
+
+def _worker_result(operation: str, process: BaseProcess, status: object, value: object) -> ResultT:
     process.join(timeout=1)
     if status == "ok":
         return cast(ResultT, value)
@@ -148,6 +190,8 @@ def _worker_main(
     args: tuple[object, ...],
     limits: WorkerLimits,
 ) -> None:
+    global _steps_connection
+    _steps_connection = connection
     try:
         _install_resource_limits(limits)
         result = target(*args)
