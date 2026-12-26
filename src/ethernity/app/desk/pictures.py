@@ -322,6 +322,11 @@ _TOLD_APART = 0.05
 # What is printed around one code belongs to it when it is at most this many times as large as the
 # code. Printed edges that are closer than this part of a half cell are one edge.
 _CARD, _SLACK = 2.6, 0.3
+# A row of a list in step is at most this many half cells from its place in the list as it is
+# printed. Up to four rows always are: their step is rounded by a half at most, which puts the
+# first and the last three quarters out. The list as a whole then stands on the half cell above
+# or below where it is printed.
+_OUT_OF_STEP = 0.75
 # A mark smaller than this many half cells that lies at most this far outside the card of a code
 # is one of the ticks at its corners. On a large page they are larger: then both are these parts
 # of the side of the code.
@@ -1059,15 +1064,17 @@ def _lists_in_step(
     Three or more of the same below each other, as far apart each time, are a list. Rounded one
     by one, some of its rows would be further apart or higher than others. So they get one step
     and one height, and the text in a row moves with it. A list so long that a row would then be
-    more than a half cell from where it is printed stays as it is. So does a list whose text would
-    come to lie against other text or among the codes, which would hide a line. ``hidden`` tells
-    what is left out among the codes.
+    too far from where it is printed stays as it is. So does a list whose text would come to lie
+    against other text or among the codes, which would hide a line: boxes never go without the
+    text in their rows, or a box would stand a half cell above or below its text. ``hidden``
+    tells what is left out among the codes.
     """
 
     width, height = size
     plain = [_region_of(mark, width, height) for mark in marks]
     moved: dict[int, Region] = {}
     in_rows: set[int] = set()
+    left: set[int] = set()
 
     def way_for(members: Sequence[int], text: Mapping[int, int]) -> dict[int, Region]:
         drawn = [moved.get(index, place) for index, place in enumerate(plain)]
@@ -1083,17 +1090,18 @@ def _lists_in_step(
         )
 
     for members in _lists_of(marks):
-        if in_rows & set(members):
-            # Text in the rows of a list of boxes goes where its row goes.
+        if (in_rows | left) & set(members):
+            # Text in the rows of a list of boxes goes where its row goes, or stays with it.
             continue
         text = {} if marks[members[0]].kind == "words" else _text_in_rows(members, marks)
         # Text that is in the rows of two lists, one in the other, goes with the first.
         text = {index: row for index, row in text.items() if index not in in_rows}
-        with_text = way_for(members, text)
-        if with_text:
-            in_rows |= text.keys()
-        # Boxes that find no way with their text go alone, and the text may be a list itself.
-        moved |= with_text or way_for(members, {})
+        if left & text.keys():
+            # The frames of boxes that were left where they are printed.
+            continue
+        way = way_for(members, text)
+        moved |= way
+        (in_rows if way else left).update(text)
     return moved
 
 
@@ -1175,8 +1183,9 @@ def _rows_in_step(tops: Sequence[float], high: float, plain: int) -> list[list[t
     """Where each row of a short list may start, and how high it is: the nearest way first.
 
     ``tops`` and ``high`` are where the rows are printed, in half cells. ``plain`` is how high
-    one is when it is rounded by itself. Every row stays within a half cell of where it is
-    printed, so there is no way for a list that is too long.
+    one is when it is rounded by itself. Every row stays near where it is printed, so there is
+    no way for a list that is too long. The others have two: the list starts on the half cell
+    above where it is printed or on the one below, for when the nearer one is taken.
     """
 
     steps = [below - above for above, below in pairwise(tops)]
@@ -1192,13 +1201,12 @@ def _rows_in_step(tops: Sequence[float], high: float, plain: int) -> list[list[t
     else:
         high_here = plain if high < _SMALL else _whole(high)
     # The whole list is as near to where it is printed as it can be.
-    middle = sum(top - place * step for place, top in enumerate(tops)) / len(tops)
-    firsts = sorted({floor(middle), ceil(middle)}, key=lambda first: abs(first - middle))
-    return [
-        [(first + place * step, high_here) for place in range(len(tops))]
-        for first in firsts
-        if all(round(abs(first + place * step - top), 3) <= 1 for place, top in enumerate(tops))
-    ]
+    firsts = [top - place * step for place, top in enumerate(tops)]
+    middle = sum(firsts) / len(firsts)
+    if round(max(abs(first - middle) for first in firsts), 3) > _OUT_OF_STEP:
+        return []
+    nearest = sorted({floor(middle), ceil(middle)}, key=lambda first: abs(first - middle))
+    return [[(first + place * step, high_here) for place in range(len(tops))] for first in nearest]
 
 
 def _is_crowded(

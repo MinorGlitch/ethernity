@@ -742,11 +742,10 @@ def test_the_same_small_squares_are_the_same_squares_everywhere(side: float) -> 
     assert {size for block in blocks for size in block.size} == {round(side)}
 
 
-@pytest.mark.parametrize("step", [3.3, 4.7, 5.0, 6.2])
+@pytest.mark.parametrize("step", [3.3, 3.56, 4.53, 4.7, 5.0, 6.2, 9.54])
 @pytest.mark.parametrize("count", [3, 4])
 def test_the_rows_of_a_short_list_have_one_step(step: float, count: int) -> None:
-    # Longer than this, the last row would be too far from where it is printed.
-    assert abs(step - round(step)) * (count - 1) < 1
+    """Whatever the step is. In a longer list a row could be too far from where it is printed."""
     for start in (12.0, 12.3, 12.45, 12.8):
         rows = [
             _half_cells(6, start + place * step, 30, 1, kind="words", line=1)
@@ -784,6 +783,34 @@ def test_the_text_of_every_row_of_a_list_is_as_far_below_the_box_of_its_row(
         # The third line is the second one of its row.
         firsts = [lines[0], lines[1], lines[3]]
         assert len({line - box for line, box in zip(firsts, drawn, strict=True)}) == 1
+
+
+@pytest.mark.parametrize("heading", [10.9, 11.16, 11.4])
+@pytest.mark.parametrize(
+    "start,drawn",
+    [
+        # In step a half cell below the nearest place.
+        (12.73, [13, 18, 23, 28]),
+        (12.9, [13, 18, 23, 28]),
+        # The other place in step is above the nearest one, so each row is where it is printed.
+        (12.6, [13, 17, 22, 26]),
+    ],
+)
+def test_a_box_of_a_list_is_never_drawn_without_the_text_of_its_row(
+    heading: float, start: float, drawn: Sequence[int]
+) -> None:
+    """Nearest to where it is printed, the first text would touch the heading above the list."""
+    tops = [start + place * 4.53 for place in range(4)]
+    boxes = [_half_cells(6, top, 1.2, 1.2) for top in tops]
+    texts = [_half_cells(10, top, 20, 1, kind="words", line=1) for top in tops]
+    alone = _blocks(*boxes, *texts)
+    blocks = _blocks(_half_cells(6, heading, 14, 1, kind="words", line=1), *boxes, *texts)
+
+    assert [block.y for block in alone] == [top for top in (12, 17, 22, 27) for _ in range(2)]
+    assert [(block.y, block.width) for block in blocks] == [
+        (11, 14),
+        *((top, wide) for top in drawn for wide in (1, 20)),
+    ]
 
 
 @pytest.mark.parametrize("step", [5.3, 5.7, 6.4])
@@ -980,12 +1007,12 @@ def test_each_of_the_numbered_steps_has_its_text(paper: str) -> None:
         for mark in _texts(page)
         if any(box.x + box.width < mark.x < 0.2 and mark.y == box.y for box in boxes)
     ]
-    assert len(boxes) == len(steps) == 3
+    assert len(boxes) == len(steps) == 4
     # On a narrower page the boxes are too small to be seen.
     widths = range(27, 61)
     lines = _text_lines(page, steps, widths)
     assert {
-        width: len(each) for width, each in zip(widths, lines, strict=True) if len(each) != 3
+        width: len(each) for width, each in zip(widths, lines, strict=True) if len(each) != 4
     } == {}
 
 
@@ -1374,14 +1401,14 @@ def _numbered_boxes(picture: Drawing, page: PageSketch) -> list[Region]:
         for mark in page.marks
         if mark.kind == "fill" and mark.colour == page.ink and 0.025 < mark.width < 0.05
     ]
-    assert len(printed) == 3
+    assert len(printed) == 4
     places = [(mark.x * width, mark.y * rows) for mark in printed]
     most = printed[0].width * width + 1
     return [
         block
         for block in _blocks_of(picture, page)
         if block.width < most
-        and any(abs(block.x - x) <= 1 and abs(block.y - y) <= 1.5 for x, y in places)
+        and any(abs(block.x - x) <= 1 and abs(block.y - y) <= 1.75 for x, y in places)
     ]
 
 
@@ -1395,7 +1422,7 @@ def test_the_numbered_boxes_are_equal_squares_with_one_step(paper: str) -> None:
         boxes = _numbered_boxes(picture, page)
         sides = {side for box in boxes for side in box.size}
         steps = {below.y - above.y for above, below in pairwise(boxes)}
-        if not (len(boxes) == 3 and len(sides) == len(steps) == 1 and max(sides) <= 4):
+        if not (len(boxes) == 4 and len(sides) == len(steps) == 1 and max(sides) <= 4):
             uneven[width] = boxes
     assert not uneven
 
@@ -1407,7 +1434,7 @@ def test_a_small_box_with_a_number_is_a_grey_dot(width: int) -> None:
     (picture,) = _draw([Asked(page, width)])
     boxes = _numbered_boxes(picture, page)
     # The steps on the first page.
-    assert len(boxes) == 3
+    assert len(boxes) == 4
     paper, ink = Color.parse(page.paper), Color.parse(page.ink)
     for box in boxes:
         ((colour,),) = {tuple({c for row in _colours_in(picture, box) for c in row})}
