@@ -53,11 +53,13 @@ from ethernity.workflows.recovery.planning import (
 )
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.replacement_recovery import service as replacement_service
+from ethernity.workflows.shared.events import event_session
 from ethernity.workflows.shared.operation_types import InputFile
 from ethernity.workflows.shared.requests import (
     RecoveryRequest,
     ReplacementRecoveryRequest,
 )
+from tests.unit.small_backups import small_backup, write_codes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 V1_FIXTURE_ROOT = REPO_ROOT / "tests" / "fixtures" / "v1_0" / "golden" / "base64" / "file_no_shard"
@@ -729,3 +731,111 @@ def test_restore_add_files_and_replacement_share_matching_preparation(
     assert material.selected_extension_doc_hash == restored.selected_extension_doc_hash
     assert scan.call_count == replay.call_count == 1
     assert imported_chain.decrypt.call_count == 2
+
+
+@pytest.fixture
+def frame_loads(monkeypatch) -> mock.Mock:
+    load = mock.Mock(wraps=inputs.load_recovery_frames)
+    monkeypatch.setattr(inputs, "load_recovery_frames", load)
+    return load
+
+
+def test_the_frames_of_a_source_stay_when_its_documents_can_not_be_assembled(
+    frame_loads: mock.Mock, tmp_path: Path
+) -> None:
+    pages = small_backup().signed
+    path = write_codes(tmp_path / "pages.txt", (*pages[1:], small_backup().sheets()[0]))
+    request = RecoveryRequest(payloads_file=path)
+    session = RecoverySession()
+
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            session.load_source(request)
+        kept = session.source_frames(request)
+        assert [frame.frame_type for frame in kept[-2:]] == [
+            FrameType.AUTH,
+            FrameType.KEY_DOCUMENT,
+        ]
+        assert kept[:-1] == pages[1:]
+
+    assert frame_loads.call_count == 1
+
+
+def test_a_source_is_assembled_from_the_frames_that_were_read_first(
+    frame_loads: mock.Mock, tmp_path: Path
+) -> None:
+    request = RecoveryRequest(payloads_file=write_codes(tmp_path / "p.txt", small_backup().signed))
+    session = RecoverySession()
+
+    frames = session.source_frames(request)
+    loaded = session.load_source(request)
+
+    assert loaded == RecoverySession().load_source(request)
+    assert loaded.frames is frames is session.source_frames(request)
+    assert frame_loads.call_count == 2  # Once for each session.
+
+
+def test_the_frames_are_read_again_when_the_source_changes(
+    frame_loads: mock.Mock, tmp_path: Path
+) -> None:
+    pages = small_backup().signed
+    path = write_codes(tmp_path / "pages.txt", pages[1:])
+    request = RecoveryRequest(payloads_file=path)
+    session = RecoverySession()
+    with pytest.raises(ValueError):
+        session.load_source(request)
+
+    write_codes(path, pages)
+
+    assert len(session.load_source(request).documents) == 1
+    assert session.source_frames(request) == pages
+    session.source_frames(replace(request, allow_unsigned=True))
+    assert frame_loads.call_count == 3
+
+
+def test_frames_that_can_not_be_read_are_not_kept(frame_loads: mock.Mock, tmp_path: Path) -> None:
+    path = tmp_path / "pages.txt"
+    path.write_text("to be or not to be\n", encoding="utf-8")
+    request = RecoveryRequest(payloads_file=path)
+    session = RecoverySession()
+
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            session.source_frames(request)
+
+    assert frame_loads.call_count == 2
+
+
+def test_a_source_reports_the_same_phases_in_the_same_order(tmp_path: Path) -> None:
+    signed = small_backup().signed
+    request = RecoveryRequest(
+        payloads_file=write_codes(tmp_path / "pages.txt", signed[:-1]),
+        auth_payloads_file=write_codes(tmp_path / "signature.txt", signed[-1:]),
+    )
+    apart, whole = mock.Mock(), mock.Mock()
+
+    with event_session(whole):
+        inputs.load_recovery_frames(request, allow_unsigned=False, include_recovery_sheets=True)
+        inputs.load_extra_auth_frames(request, allow_unsigned=False)
+    with event_session(apart):
+        RecoverySession().load_source(request)
+
+    assert apart.emit.call_args_list == whole.emit.call_args_list != []
+
+
+def test_a_signature_that_can_not_be_read_leaves_the_frames(
+    frame_loads: mock.Mock, tmp_path: Path
+) -> None:
+    signature = tmp_path / "signature.txt"
+    signature.write_text("no signature\n", encoding="utf-8")
+    request = RecoveryRequest(
+        payloads_file=write_codes(tmp_path / "pages.txt", small_backup().original.pages),
+        auth_payloads_file=signature,
+    )
+    session = RecoverySession()
+
+    with pytest.raises(ValueError):
+        session.load_source(request)
+
+    assert session.source_frames(request) == small_backup().original.pages
+    assert frame_loads.call_count == 1

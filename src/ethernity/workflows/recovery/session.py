@@ -57,6 +57,16 @@ class _SourceSelection:
 
 
 @dataclass(frozen=True)
+class _ReadFrames:
+    """The frames of a source as they were read, before any document is assembled."""
+
+    selection: _SourceSelection
+    frames: tuple[Frame, ...]
+    label: str | None
+    detail: str | None
+
+
+@dataclass(frozen=True)
 class _LoadedSource:
     selection: _SourceSelection
     source: LoadedRecoverySource
@@ -131,12 +141,35 @@ class RecoverySession:
     change carrier decoding; their own checks run after loading this snapshot.
     """
 
+    _frames: _ReadFrames | None = field(default=None, repr=False)
     _loaded: _LoadedSource | None = field(default=None, repr=False)
     _shards: tuple[_ShardSelection, LoadedRecoveryInputs] | None = field(default=None, repr=False)
     _prepared: _PreparedInputs | None = field(default=None, repr=False)
     _recovered: tuple[_ChainSelection, chain_recovery.ChainRecoveryResult] | None = field(
         default=None, repr=False
     )
+
+    def source_frames(self, request: RecoveryRequest) -> tuple[Frame, ...]:
+        """Read the frames of the source once, sheets included.
+
+        ``load_source`` assembles the documents from the same frames. They stay here when it
+        can't, so nobody has to read the source again to find out why.
+        """
+        cancellation_point()
+        return self._read_frames(request, _SourceSelection.capture(request)).frames
+
+    def _read_frames(self, request: RecoveryRequest, selection: _SourceSelection) -> _ReadFrames:
+        previous = self._frames
+        if previous is not None and previous.selection == selection:
+            return previous
+        frames, label, detail = inputs.load_recovery_frames(
+            request,
+            allow_unsigned=request.allow_unsigned,
+            include_recovery_sheets=True,
+        )
+        cancellation_point()
+        self._frames = _ReadFrames(selection, tuple(frames), label, detail)
+        return self._frames
 
     def load_source(self, request: RecoveryRequest) -> LoadedRecoverySource:
         cancellation_point()
@@ -146,20 +179,18 @@ class RecoverySession:
             return previous.source
         self._prepared = None
         self._recovered = None
-        frames, label, detail = inputs.load_recovery_frames(
-            request,
-            allow_unsigned=request.allow_unsigned,
-            include_recovery_sheets=True,
-        )
+        read = self._read_frames(request, selection)
         auth = inputs.load_extra_auth_frames(request, allow_unsigned=request.allow_unsigned)
-        recovery_frames = [frame for frame in frames if frame.frame_type != FrameType.KEY_DOCUMENT]
+        recovery_frames = [
+            frame for frame in read.frames if frame.frame_type != FrameType.KEY_DOCUMENT
+        ]
         documents = root_selection.import_recovery_documents(
-            recovery_frames, auth, source_label=detail or label or "content import"
+            recovery_frames, auth, source_label=read.detail or read.label or "content import"
         )
         cancellation_point()
         if _SourceSelection.capture(request) != selection:
             raise ValueError("Backup sources changed while they were being read. Load them again.")
-        source = LoadedRecoverySource(tuple(frames), tuple(auth), documents, label, detail)
+        source = LoadedRecoverySource(read.frames, tuple(auth), documents, read.label, read.detail)
         self._loaded = _LoadedSource(selection, source)
         self._shards = None
         self._prepared = None
