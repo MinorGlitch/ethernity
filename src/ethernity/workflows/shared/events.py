@@ -118,6 +118,17 @@ def report_render_page(doc_type: str, current: int, total: int) -> None:
     )
 
 
+def report_checked_page(doc_type: str, current: int, total: int) -> None:
+    """Adapt the renderer's report of a page that was read back, to workflow progress."""
+    emit_progress(
+        phase="render",
+        current=current,
+        total=total,
+        unit="checked pages",
+        details={"document_type": doc_type},
+    )
+
+
 __all__ = [
     "CommandError",
     "EventSink",
@@ -129,5 +140,6 @@ __all__ = [
     "emit_progress",
     "emit_warning",
     "event_session",
+    "report_checked_page",
     "report_render_page",
 ]

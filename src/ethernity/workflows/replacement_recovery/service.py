@@ -64,6 +64,7 @@ from ethernity.workflows.shared.events import (
     emit_phase,
     emit_progress,
     event_session,
+    report_checked_page,
     report_render_page,
 )
 from ethernity.workflows.shared.operation_types import ReplacementRecoveryOperationResult
@@ -449,7 +450,9 @@ def create_replacement_documents(
                 "staging output": staging_output_dir,
             },
         )
-        render_service = RenderService(config, on_page=report_render_page)
+        render_service = RenderService(
+            config, on_page=report_render_page, on_checked_page=report_checked_page
+        )
         qr_payload_codec = config.cli_defaults.backup.qr_payload_codec
         emit_progress(
             phase="generate",

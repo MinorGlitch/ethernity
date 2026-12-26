@@ -27,7 +27,7 @@ from ethernity.render.types import DocumentOrigin, RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
 from ethernity.workflows.add_files.errors import AddFilesWorkflowError
 from ethernity.workflows.shared import issue_codes
-from ethernity.workflows.shared.events import report_render_page
+from ethernity.workflows.shared.events import report_checked_page, report_render_page
 
 from .main_document_rendering import build_main_qr_payloads
 from .models import (
@@ -54,7 +54,9 @@ def render_extension_documents(
             ),
         )
 
-    render_service = RenderService(output_settings.config, on_page=report_render_page)
+    render_service = RenderService(
+        output_settings.config, on_page=report_render_page, on_checked_page=report_checked_page
+    )
     origin = DocumentOrigin(
         kind="extension",
         extension_index=plan.prepared.next_index,

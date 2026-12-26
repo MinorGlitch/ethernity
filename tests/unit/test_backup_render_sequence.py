@@ -173,3 +173,29 @@ def test_pending_cancellation_stops_before_rendering(render_sequence) -> None:
         execution._render_all_documents(**sequence.args)
     sequence.renderer.assert_not_called()
     sequence.shard_renderer.assert_not_called()
+
+
+def test_a_stop_at_a_checked_page_ends_the_sequence_before_its_document_is_done(
+    render_sequence,
+) -> None:
+    sequence = render_sequence
+    control = ExecutionControl()
+
+    def check_two_pages(*, inputs: RenderInputs, **_options: object) -> None:
+        events.report_checked_page(inputs.doc_type, 1, 2)
+        control.request_cancel()
+        events.report_checked_page(inputs.doc_type, 2, 2)
+
+    sequence.validator.side_effect = check_two_pages
+    with (
+        execution_session(control),
+        events.event_session(sequence.sink),
+        pytest.raises(OperationCancelled),
+    ):
+        execution._render_all_documents(**sequence.args)
+
+    assert sequence.renderer.call_count == 1
+    assert [(event["unit"], event["current"]) for event in _document_progress(sequence.sink)] == [
+        ("documents", 0),
+        ("checked pages", 1),
+    ]

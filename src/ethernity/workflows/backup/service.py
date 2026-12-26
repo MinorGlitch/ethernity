@@ -88,7 +88,11 @@ def prepare_backup_run(
             current=len(input_files),
             total=len(input_files),
             unit="files",
-            details={"input_origin": input_origin, "input_roots": input_roots},
+            details={
+                "input_origin": input_origin,
+                "input_roots": input_roots,
+                "files": tuple((item.relative_path, len(item.data)) for item in input_files),
+            },
         )
         return PreparedBackupRun(
             request=request,

@@ -191,3 +191,70 @@ def test_a_kit_that_fails_its_check_saves_no_web_page(tmp_path: Path, existing: 
     assert set(tmp_path.iterdir()) == ({html} if existing else set())
     if existing:
         assert html.read_bytes() == b"older kit"
+
+
+class HeardPages:
+    """Keeps the phases and the pages of a run, in the order they are told."""
+
+    def __init__(self) -> None:
+        self.told: list[tuple[object, ...]] = []
+
+    def emit(self, event_type, **payload):
+        if event_type == "phase":
+            self.told.append((payload["id"],))
+        elif event_type == "progress":
+            assert payload["details"] == {"document_type": "kit"}
+            self.told.append((payload["unit"], payload["current"], payload["total"]))
+
+    def checked(self) -> list[tuple[object, ...]]:
+        return [report for report in self.told if report[0] == "checked pages"]
+
+
+def test_every_page_of_a_kit_is_told_when_drawn_and_again_when_checked(tmp_path: Path) -> None:
+    heard = HeardPages()
+
+    with events.event_session(heard):
+        _create_kit(tmp_path / "kit.pdf")
+
+    pages = len(PdfReader(tmp_path / "kit.pdf").pages)
+    assert pages > 1
+    assert heard.told[heard.told.index(("render",)) :] == [
+        ("render",),
+        *(("pages", page, pages) for page in range(pages + 1)),
+        ("verify",),
+        *(("checked pages", page, pages) for page in range(1, pages + 1)),
+        ("save",),
+    ]
+
+
+def test_a_page_of_a_kit_with_unreadable_codes_is_not_told_as_checked(tmp_path: Path) -> None:
+    heard = HeardPages()
+    config = replace(_CONFIG, qr_config=QrConfig(dark="#fefefe", light="white"))
+
+    with events.event_session(heard), pytest.raises(RenderValidationError, match="no usable QR"):
+        _create_kit(tmp_path / "kit.pdf", config=config)
+
+    assert ("verify",) in heard.told
+    assert heard.checked() == []
+
+
+def test_a_stop_while_a_kit_is_checked_keeps_the_old_one(tmp_path: Path) -> None:
+    destination = tmp_path / "kit.pdf"
+    destination.write_bytes(b"original")
+    control = ExecutionControl()
+
+    class StopAtFirstCheckedPage(HeardPages):
+        def emit(self, event_type, **payload):
+            super().emit(event_type, **payload)
+            if self.checked():
+                control.request_cancel()
+
+    heard = StopAtFirstCheckedPage()
+    with execution_session(control), events.event_session(heard):
+        with pytest.raises(OperationCancelled):
+            _create_kit(destination)
+
+    assert len(heard.checked()) == 1
+    assert ("save",) not in heard.told
+    assert destination.read_bytes() == b"original"
+    assert set(tmp_path.iterdir()) == {destination}

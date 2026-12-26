@@ -37,7 +37,12 @@ from ethernity.render.service import RenderService
 from ethernity.render.types import CodeLabel, DocumentOrigin, RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
 from ethernity.workflows.kit import printed
-from ethernity.workflows.shared.events import emit_finalizing, emit_phase, report_render_page
+from ethernity.workflows.shared.events import (
+    emit_finalizing,
+    emit_phase,
+    report_checked_page,
+    report_render_page,
+)
 
 DEFAULT_KIT_BUNDLE_NAME = "recovery_kit.bundle.html"
 SCANNER_KIT_BUNDLE_NAME = "recovery_kit.scanner.bundle.html"
@@ -181,6 +186,7 @@ def render_kit_qr_document(
             qr_configs=qr_configs,
             code_labels=_code_labels(len(startup), len(data)),
             on_page=report_render_page,
+            on_checked_page=report_checked_page,
         )
         emit_phase(phase="render", label="Creating recovery kit PDF")
         result = (render_pdf or render_frames_to_pdf)(inputs)

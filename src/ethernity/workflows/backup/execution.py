@@ -64,6 +64,7 @@ from ethernity.workflows.shared.events import (
     emit_event,
     emit_phase,
     emit_progress,
+    report_checked_page,
     report_render_page,
 )
 from ethernity.workflows.shared.notices import warn
@@ -268,6 +269,27 @@ def _render_all_documents(
     )
 
 
+def _report_test(unit: str, current: int, total: int, **details: object) -> None:
+    """Say which part of the test with the staged documents has passed."""
+    emit_progress(phase="verify", current=current, total=total, unit=unit, details=details)
+
+
+def _is_accepted_sheet(shard: ShardPayload, accepted: list[ShardPayload]) -> bool:
+    """Whether a recovery sheet passes the checks that recovering the passphrase does later.
+
+    Those checks still decide. This only keeps a sheet that they refuse from being reported.
+    """
+    if shard.key_type != sharding_module.KEY_TYPE_PASSPHRASE:
+        return False
+    if any(shard.share_index == other.share_index for other in accepted):
+        return False
+    try:
+        sharding_module.validate_shard_set_consistency([*accepted[:1], shard])
+    except ValueError:
+        return False
+    return True
+
+
 def _read_staged_shard_quorum(
     paths: list[str],
     *,
@@ -275,10 +297,15 @@ def _read_staged_shard_quorum(
     doc_hash: bytes,
     sign_pub: bytes,
     qr_payload_codec: QrPayloadCodec,
+    report_unit: str | None = None,
 ) -> list[ShardPayload]:
-    """Recover one complete quorum from the actual staged PDF carriers."""
+    """Recover one complete quorum from the actual staged PDF carriers.
+
+    With ``report_unit``, each recovery sheet that was read and accepted is reported.
+    """
 
     shares: list[ShardPayload] = []
+    accepted: list[ShardPayload] = []
     for path in paths:
         payloads = scan_qr_payloads([Path(path)])
         if len(payloads) != 1:
@@ -296,6 +323,9 @@ def _read_staged_shard_quorum(
         if shard.doc_hash != doc_hash or shard.sign_pub != sign_pub:
             raise ValueError("staged recovery shard does not bind to the new root ciphertext")
         shares.append(shard)
+        if report_unit is not None and _is_accepted_sheet(shard, accepted):
+            accepted.append(shard)
+            _report_test(report_unit, len(accepted), shard.threshold, shard=shard.share_index)
         if len(shares) >= shard.threshold:
             return shares
     raise ValueError("staged recovery sheets do not provide a complete quorum")
@@ -325,10 +355,12 @@ def _validate_staged_credentials(
             doc_hash=doc_hash,
             sign_pub=sign_pub,
             qr_payload_codec=qr_payload_codec,
+            report_unit="sheets",
         )
         recovered_passphrase = sharding_module.recover_passphrase(shares)
         if recovered_passphrase != passphrase:
             raise ValueError("staged recovery quorum does not recover the backup passphrase")
+        _report_test("keys", 1, 1)
     if signing_key_shard_paths:
         shares = _read_staged_shard_quorum(
             signing_key_shard_paths,
@@ -350,6 +382,7 @@ def _validate_staged_credentials(
         )
     ):
         raise ValueError("staged backup authentication does not match the new root")
+    _report_test("backups", 1, 1)
 
 
 def run_backup(
@@ -443,7 +476,9 @@ def run_backup(
             raise ValueError("backup execution requires explicit render origin")
         origin = render_origin
 
-        render_service = RenderService(config, on_page=report_render_page)
+        render_service = RenderService(
+            config, on_page=report_render_page, on_checked_page=report_checked_page
+        )
         qr_payloads = render_service.build_qr_payloads(qr_frames, codec=qr_payload_codec_mode)
         qr_inputs = render_service.qr_inputs(
             qr_frames,

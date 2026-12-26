@@ -84,3 +84,53 @@ def test_last_checkpoint_prevents_publication_and_commit_rejects_cancellation(
         assert not control.request_cancel()
         cancellation_point()
     assert (final / "payload").read_bytes() == b"data"
+
+
+class Heard:
+    def __init__(self) -> None:
+        self.told: list[tuple[str, dict[str, object]]] = []
+
+    def emit(self, event_type: str, **payload: object) -> None:
+        self.told.append((event_type, payload))
+
+
+def test_a_checked_page_is_told_apart_from_a_drawn_one() -> None:
+    heard = Heard()
+
+    with events.event_session(heard):
+        events.report_render_page("recovery", 2, 5)
+        events.report_checked_page("recovery", 2, 5)
+
+    drawn, checked = (
+        (
+            "progress",
+            {
+                "phase": "render",
+                "current": 2,
+                "total": 5,
+                "unit": unit,
+                "label": None,
+                "details": {"document_type": "recovery"},
+            },
+        )
+        for unit in ("pages", "checked pages")
+    )
+    assert heard.told == [drawn, checked]
+
+
+def test_a_checked_page_needs_nobody_to_hear_of_it() -> None:
+    assert events.active_event_sink() is None
+    events.report_checked_page("main", 1, 1)
+
+
+@pytest.mark.parametrize("report", (events.report_render_page, events.report_checked_page))
+def test_a_stop_that_was_asked_for_ends_the_run_before_a_page_is_told(report) -> None:
+    heard = Heard()
+    control = ExecutionControl()
+    assert control.request_cancel()
+
+    with execution_session(control), events.event_session(heard):
+        with pytest.raises(OperationCancelled):
+            report("main", 1, 1)
+
+    assert heard.told == []

@@ -3,6 +3,7 @@
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -137,3 +138,26 @@ def test_invalid_recovery_requests_fail_without_mutation(inputs) -> None:
         normalize_recovery_request(request)
     for name, value in inputs.items():
         assert getattr(request, name) == value
+
+
+def test_a_backup_tells_the_name_and_the_size_of_each_file_it_has_loaded(tmp_path: Path) -> None:
+    (tmp_path / "mail").mkdir()
+    (tmp_path / "mail" / "long.txt").write_text("a long letter" * 100, encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("example", encoding="utf-8")
+    request = requests.BackupRequest(
+        config_path=DEFAULT_CONFIG_PATH,
+        input_paths=(tmp_path / "notes.txt",),
+        input_dirs=(tmp_path / "mail",),
+        base_dir=tmp_path,
+    )
+    sink = mock.Mock()
+
+    prepared = backup_service.prepare_backup_run(request, event_sink=sink)
+
+    [last] = [
+        told.kwargs["details"]
+        for told in sink.emit.call_args_list
+        if told.args == ("progress",) and "files" in told.kwargs.get("details", {})
+    ]
+    loaded = {(item.relative_path, len(item.data)) for item in prepared.input_files}
+    assert set(last["files"]) == loaded == {("mail/long.txt", 1300), ("notes.txt", 7)}
