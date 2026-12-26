@@ -115,6 +115,9 @@ def _load_recovery_scan(paths: list[str], *, include_recovery_sheets: bool) -> l
         if include_recovery_sheets:
             return frame_inputs.frames_from_scan(paths)
         return list(frame_inputs.recovery_frames_from_scan(paths, notice_sink=warn_notice).frames)
+    except frame_inputs.NoQrFramesError as exc:
+        # The type stays, so that a caller can tell an empty scan from a damaged file.
+        raise frame_inputs.NoQrFramesError(frame_inputs.format_recovery_input_error(exc)) from exc
     except ValueError as exc:
         raise ValueError(frame_inputs.format_recovery_input_error(exc)) from exc
 
