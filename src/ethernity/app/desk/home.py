@@ -134,8 +134,9 @@ class Home(DeskScreen[None]):
         Binding("question_mark", "open('help')", "help", key_display="?"),
         Binding("q", "app.quit", "quit"),
     ]
-    HORIZONTAL_BREAKPOINTS = [(0, "-usual"), (140, "-wide")]
-    VERTICAL_BREAKPOINTS = [(0, "-low"), (42, "-high")]
+    # The window is -broad and -tall when the larger edition fits, -mid when rows fit as bars.
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (200, "-broad")]
+    VERTICAL_BREAKPOINTS = [(0, "-low"), (44, "-mid"), (54, "-tall")]
 
     class Opened(Message):
         """The user opens a task, the settings or the help."""
@@ -154,6 +155,8 @@ class Home(DeskScreen[None]):
     fans: reactive[Mapping[TaskKey, Fan]] = reactive[Mapping[TaskKey, Fan]]({})
     fan: reactive[Fan | None] = reactive(None)
     lines: reactive[tuple[str, str]] = reactive(("", ""))
+    # The logo moves only while Home is on top.
+    on_top: reactive[bool] = reactive(False)
 
     def __init__(self, read_states: Callable[[], Mapping[TaskKey, TaskState]]) -> None:
         super().__init__()
@@ -162,11 +165,12 @@ class Home(DeskScreen[None]):
     def compose(self) -> ComposeResult:
         with Horizontal():
             with Vertical(classes="tasks"):
-                yield Logo()
-                yield Claim()
-                backup, *others = (TaskRow(row).data_bind(Home.held) for row in HOME_TASKS)
-                caption = ListItem(Label("or open a backup you have"), disabled=True)
-                yield TaskMenu(backup, caption, *others)
+                yield Logo().data_bind(moves=Home.on_top)
+                with Vertical(classes="column"):
+                    yield Claim()
+                    backup, *others = (TaskRow(row).data_bind(Home.held) for row in HOME_TASKS)
+                    caption = ListItem(Label("or open a backup you have"), disabled=True)
+                    yield TaskMenu(backup, caption, *others)
             with Vertical(classes="papers"):
                 yield PageFan().data_bind(Home.fan)
                 yield Explanation().data_bind(Home.lines)
@@ -174,8 +178,12 @@ class Home(DeskScreen[None]):
 
     # Textual also calls the method of this name in DeskScreen.
     def on_screen_resume(self) -> None:
+        self.on_top = True
         self.read_tasks()
         self.post_message(self.Shown())
+
+    def on_screen_suspend(self) -> None:
+        self.on_top = False
 
     def read_tasks(self) -> None:
         """Show the tasks and the settings as they are now."""

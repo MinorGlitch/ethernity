@@ -7,10 +7,12 @@ import re
 from pathlib import Path
 
 import pytest
+from textual import events
+from textual.color import Color
 
 from ethernity.app.desk import home
 from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.pictures import PrintedPage
+from ethernity.app.desk.pictures import Logo, PrintedPage
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.page_sizes import PAPER_SIZES
 from ethernity.render.designs import list_design_definitions
@@ -162,7 +164,7 @@ def test_keys_in_quick_succession_open_one_screen(keys: tuple[str, str]) -> None
         (0, ("Your files become pages of codes.", "MAIN DOCUMENT", "RECOVERY", "SHARD 1")),
         (1, ("Scan the pages and enough sheets.", "MAIN DOCUMENT", "SHARD")),
         (2, ("A few new pages join the old ones.", "MAIN", "UPDATE", "UPDATE DOCUMENT")),
-        (3, ("New sheets for the same backup.", "REPLACEMENT SHARD 1", "REPLACEMENT SHARD 2")),
+        (3, ("New sheets for the same backup.", "SHARD 1", "SHARD 2", "SHARD 3")),
         (4, ("The original and its updates", "REBUILT BACKUP MAIN", "UPDATE")),
         (5, ("A web page, printed on paper.", "RECOVERY KIT")),
     ],
@@ -194,7 +196,10 @@ def test_the_sentence_and_the_sheets_follow_the_saved_settings(
     async def run() -> None:
         async with desk(tasks=TaskModels.fresh(saved)) as opened:
             await opened.until(lambda: opened.sees(words, "SHARD 1"), "the sentence and a sheet")
-            assert opened.text.count("SHARD") == shown
+            assert opened.fan is not None
+            # The second one looks out behind the first, too little of it to read its name.
+            names = [paper.name for paper in opened.fan.papers if "SHARD" in paper.name]
+            assert names == [f"SHARD {number}" for number in range(1, shown + 1)]
 
     asyncio.run(run())
 
@@ -253,7 +258,11 @@ def test_the_papers_are_those_of_the_saved_design_and_paper_size(
             assert pages == [page_sketch(design, paper_size, document) for document in printed]
             # Nothing lies on the main page, so its colours are on screen as they are.
             main = page_sketch(design, paper_size, PrintedDocument("backup"))
-            colours = {main.paper, main.ink, main.rule, main.band and main.band.fill}
+            assert main.paper is not None and main.ink is not None
+            paper, ink = Color.parse(main.paper), Color.parse(main.ink)
+            # The ink is in the title. The codes are a light tile with darker corners.
+            codes = {paper.blend(ink, part).hex.lower() for part in (0.1, 0.62)}
+            colours = {main.paper, main.ink, main.band and main.band.fill, *codes}
             await opened.until(lambda: colours - {None} <= opened.colours, "the colours")
 
     asyncio.run(run())
@@ -263,13 +272,13 @@ def test_another_saved_design_changes_the_papers() -> None:
     async def run() -> None:
         async with desk(tasks=TaskModels.fresh(_settings(render_style="sentinel"))) as opened:
             before = await _pages(opened)
-            await opened.until(lambda: opened.sees("OFFLINE HANDLING ONLY"), "the band")
+            await opened.until(lambda: "#f2a20d" in opened.colours, "the band of Sentinel")
             await opened.press("comma")
             await _is_open(opened, "Settings")
             opened.app.apply_defaults(_settings(render_style="ledger"))
             await opened.press("escape")
             await opened.until(lambda: "#fbf6ef" in opened.colours, "the paper of Ledger")
-            assert not opened.sees("OFFLINE HANDLING ONLY")
+            assert "#f2a20d" not in opened.colours
             assert not set(before) & set(await _pages(opened))
 
     asyncio.run(run())
@@ -382,13 +391,53 @@ def test_home_starts_with_a_broken_settings_file_and_says_so(tmp_path: Path, con
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36), (139, 41), (140, 42), (160, 45), (220, 60)])
+# Around every size at which the column changes, and a window of every shape.
+_WIDTHS = (116, 140, 199, 200, 205, 300)
+_HEIGHTS = (34, 43, 44, 53, 54, 90)
+
+
+@pytest.mark.parametrize("size", [(width, height) for width in _WIDTHS for height in _HEIGHTS])
 def test_everything_on_home_is_in_view_at_every_size(size: tuple[int, int]) -> None:
     async def run() -> None:
         async with desk(size=size) as opened:
             await _is_home(opened)
-            await opened.until(lambda: opened.sees("SHARD 2", "RECOVERY"), "the papers")
-            assert opened.sees(*ROWS, "sheets open it.", "q quit")
+            # The papers and the words below them come one after the other.
+            papers = ("MAIN DOCUMENT", "RECOVERY", "SHARD")
+            await opened.until(
+                lambda: opened.sees(*papers, *ROWS, "sheets open it.", "q quit"), "all of Home"
+            )
+            assert len(await _pages(opened)) == 4
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("size", "edition", "heights"),
+    [
+        ((116, 43), "-narrow -low", (11, 3)),
+        ((116, 44), "-narrow -mid", (11, 5)),
+        ((199, 54), "-narrow -tall", (11, 5)),
+        ((200, 53), "-broad -mid", (11, 5)),
+        ((200, 54), "-broad -tall", (22, 5)),
+    ],
+)
+def test_each_edition_of_home_starts_at_its_size(
+    size: tuple[int, int], edition: str, heights: tuple[int, int]
+) -> None:
+    """The heights are those of the logo and of the first task."""
+
+    async def run() -> None:
+        async with desk(size=size) as opened:
+            screen = opened.app.screen
+            parts = screen.query_one(Logo), screen.query("TaskMenu > ListItem").first()
+            # The first layout is that of a small window, so the size and the edition come together.
+            await opened.until(
+                lambda: (
+                    screen.has_class(*edition.split())
+                    and tuple(part.region.height for part in parts) == heights
+                ),
+                f"the edition {edition}",
+            )
 
     asyncio.run(run())
 
@@ -399,5 +448,37 @@ def test_home_opens_with_a_built_in_theme() -> None:
         app.theme = "textual-light"
         async with open_desk(app) as opened:
             await _is_home(opened)
+
+    asyncio.run(run())
+
+
+def test_the_logo_moves_on_home_and_stands_still_under_another_screen() -> None:
+    async def run() -> None:
+        async with desk() as opened:
+            logo = opened.app.screen.query_one(Logo)
+            await opened.until(lambda: logo.frame is not None, "the logo to move")
+            await opened.press("comma")
+            await _is_open(opened, "Settings")
+            assert not logo.moves
+            assert logo.frame is None
+            await opened.press("escape")
+            await _is_home(opened)
+            await opened.until(lambda: logo.frame is not None, "the logo to move again")
+
+    asyncio.run(run())
+
+
+def test_the_logo_stands_still_while_the_terminal_has_no_focus() -> None:
+    async def run() -> None:
+        async with desk() as opened:
+            app = opened.app
+            logo = app.screen.query_one(Logo)
+            await opened.until(lambda: logo.frame is not None, "the logo to move")
+            app.post_message(events.AppBlur())
+            await opened.until(
+                lambda: not app.app_focus and logo.frame is None, "the logo to stand still"
+            )
+            app.post_message(events.AppFocus())
+            await opened.until(lambda: logo.frame is not None, "the logo to move again")
 
     asyncio.run(run())

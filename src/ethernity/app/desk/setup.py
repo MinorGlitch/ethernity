@@ -110,8 +110,9 @@ class Setup(DeskScreen[SetupEnd]):
         Binding("r", "restore", "restore", show=False),
         Binding("q", "app.quit", "quit"),
     ]
-    HORIZONTAL_BREAKPOINTS = [(0, "-usual"), (140, "-wide")]
-    VERTICAL_BREAKPOINTS = [(0, "-low"), (42, "-high")]
+    # The window is -broad and -tall when the larger edition fits, -mid when answers fit as bars.
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (200, "-broad")]
+    VERTICAL_BREAKPOINTS = [(0, "-low"), (44, "-mid"), (54, "-tall")]
 
     step: reactive[SetupStep] = reactive[SetupStep]("paper", bindings=True)
     answers: reactive[SetupAnswers] = reactive[SetupAnswers](Initialize(_first_answers))
@@ -132,26 +133,35 @@ class Setup(DeskScreen[SetupEnd]):
         with Horizontal():
             with Vertical(classes="tasks"):
                 yield Logo()
-                yield Claim()
-                with ContentSwitcher(initial="paper").data_bind(current=Setup.step):
-                    papers = (
-                        Choice(paper_size_display_name(size), _size_words(size))
-                        for size in usual.papers
-                    )
-                    yield self._question("paper", papers, usual.papers.index(usual.paper))
-                    designs = (DesignChoice(name).data_bind(Setup.pages) for name in usual.designs)
-                    yield self._question("design", designs, usual.designs.index(usual.design))
-                    sheets = (
-                        Choice(f"{numbers.total} sheets", _loss_words(numbers))
-                        for numbers in usual.sheet_numbers
-                    )
-                    yield self._question("sheets", sheets, usual.sheet_numbers.index(usual.sheets))
-                with Horizontal(classes="go-on"):
-                    yield GoOnButton().data_bind(words=Setup.button_words)
-                    yield KeyButton("s", "Skip setup", "skip").add_class("only-first")
-                    yield KeyButton("s", "Skip the rest", "skip").add_class("only-second")
-                yield KeyButton("r", "Restore a backup I have", "restore").add_class("only-first")
-                yield Label("You can change it all later in Settings.", classes="only-last")
+                with Vertical(classes="column"):
+                    yield Claim()
+                    with ContentSwitcher(initial="paper").data_bind(current=Setup.step):
+                        papers = (
+                            Choice(paper_size_display_name(size), _size_words(size))
+                            for size in usual.papers
+                        )
+                        yield self._question("paper", papers, usual.papers.index(usual.paper))
+                        designs = (
+                            DesignChoice(name).data_bind(Setup.pages) for name in usual.designs
+                        )
+                        yield self._question("design", designs, usual.designs.index(usual.design))
+                        sheets = (
+                            Choice(f"{numbers.total} sheets", _loss_words(numbers))
+                            for numbers in usual.sheet_numbers
+                        )
+                        yield self._question(
+                            "sheets", sheets, usual.sheet_numbers.index(usual.sheets)
+                        )
+                    with Horizontal(classes="go-on"):
+                        yield GoOnButton().data_bind(words=Setup.button_words)
+                        yield KeyButton("s", "Skip setup", "skip").add_class("only-first")
+                        yield KeyButton("s", "Skip the rest", "skip").add_class("only-second")
+                    # One line below the button on every question, so that nothing above it moves.
+                    with Vertical(classes="below"):
+                        yield KeyButton("r", "Restore a backup I have", "restore").add_class(
+                            "only-first"
+                        )
+                        yield Label("You can change it all later in Settings.", classes="only-last")
             with Vertical(classes="papers"):
                 yield SetupPapers().data_bind(Setup.picture)
                 yield Explanation().data_bind(Setup.lines)
