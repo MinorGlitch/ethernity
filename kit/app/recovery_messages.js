@@ -15,7 +15,8 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
-const recoveryErrors = {
+// The build drops the detailed wording of errors with these codes, since this text replaces it.
+export const recoveryErrors = {
   PASSPHRASE_AUTH_FAILED:
     "The passphrase did not unlock this backup. Check the words, spaces, and letter case.",
   RECOVERY_RESOURCE_LIMIT:
@@ -46,7 +47,8 @@ const recoveryErrors = {
 };
 
 export function recoveryErrorMessage(error) {
-  return recoveryErrors[error?.code] ?? (error instanceof Error ? error.message : String(error));
+  // The build also drops the wording of most uncoded errors, so never show an empty message.
+  return recoveryErrors[error?.code] ?? (error?.message || recoveryErrors.DOCUMENT_INVALID);
 }
 
 export function recoveryResultStatus(result) {

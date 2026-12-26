@@ -27,12 +27,7 @@ export function setLineStatus(state, key, line, type = "") {
   setStatus(state, key, [line], type);
 }
 
-export function setErrorStatus(
-  state,
-  key,
-  error,
-  message = error instanceof Error ? error.message : String(error),
-) {
+export function setErrorStatus(state, key, error, message) {
   setLineStatus(state, key, message, "error");
   if (error instanceof RecoveryError) {
     state[key].code = error.code;

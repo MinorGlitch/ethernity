@@ -56,6 +56,25 @@ async function checkBundleInteractions(backups) {
     element.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
   };
+  // The build drops the wording of internal errors, so check that failures still explain themselves.
+  const [first] = backups;
+  await setInput(input, first.payload);
+  await click("Add");
+  document.getElementById("freshness").click();
+  for (const [passphrase, fingerprint, expected] of [
+    ["wrong", "", "The passphrase did not unlock this backup."],
+    [first.passphrase, "0".repeat(64), "does not match your expected fingerprint."],
+  ]) {
+    await setInput(document.getElementById("passphrase"), passphrase);
+    await setInput(document.getElementById("fingerprint"), fingerprint);
+    await click("Unlock");
+    const status = document.getElementById("decrypt-status");
+    for (let attempt = 0; attempt < 2400 && !status.querySelector(".error"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    check(status.textContent.includes(expected), `Wrong failure text: ${status.textContent}`);
+  }
+  await click("Start over");
   for (const backup of backups) {
     // Backup pages and recovery sheets go into one box, in any order.
     await setInput(input, [backup.shards, backup.payload].filter(Boolean).join("\n"));

@@ -2,11 +2,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
+import { recoveryErrors } from "../app/recovery_messages.js";
 
 // Size reductions applied to a kit build. Each one keeps the behavior of the code it
 // rewrites and stops the build when its input no longer has the expected shape.
 
 const NOBLE_SOURCE = /[\\/]@noble[\\/][^\\/]+[\\/][^\\/]+\.js$/;
+const KIT_SOURCE = /[\\/]kit[\\/](?:app|lib)[\\/].+\.js$/;
+// frames_cipher.js writes messages that the page shows, gzip.js compares its messages, and
+// kit_metadata.js explains in the console why a page did not open.
+const READ_ERROR_TEXT = /[\\/](?:frames_cipher|gzip|kit_metadata)\.js$/;
 const JSQR_SCANNER_SOURCE = /[\\/]jsqr[\\/]dist[\\/]esm[\\/]scanner-[^\\/]+\.js$/;
 
 export function kitTransformPlugin({ scanner = false } = {}) {
@@ -18,12 +23,13 @@ export function kitTransformPlugin({ scanner = false } = {}) {
         unused.add(label);
         build.onLoad({ filter }, async ({ path }) => {
           const source = await readFile(path, "utf8");
-          const contents = transform(source);
+          const contents = transform(source, path);
           if (contents !== source) unused.delete(label);
           return { contents, loader: "js" };
         });
       };
       transformed("noble error text", NOBLE_SOURCE, stripInternalErrorText);
+      transformed("kit error text", KIT_SOURCE, stripKitErrorText);
       if (scanner) transformed("jsQR version table", JSQR_SCANNER_SOURCE, compactQrVersionTable);
       // A dependency update can move files. Fail instead of quietly building a larger kit.
       build.onEnd(({ errors }) => {
@@ -34,13 +40,30 @@ export function kitTransformPlugin({ scanner = false } = {}) {
   };
 }
 
+// The page shows the text in recovery_messages.js for an error that has a code there. It shows
+// its own text for the plain errors of all other files, except those in READ_ERROR_TEXT.
+export function stripKitErrorText(source, path) {
+  const stripped = dropArguments(source, CODED_ERROR);
+  return READ_ERROR_TEXT.test(path) ? stripped : stripInternalErrorText(stripped);
+}
+
+const CODED_ERROR = new RegExp(
+  `\\bnew RecoveryError\\(\\s*"(?:${Object.keys(recoveryErrors).join("|")})"(?=,)`,
+  "g",
+);
+
 // The kit checks its inputs before calling noble and shows its own text for any other failure,
 // so users never see these messages.
 // Every check still throws the same error type.
 export function stripInternalErrorText(source) {
-  const call = /\bthrow new (?:Type|Range)?Error\(|\berr\((?=['"`])/g;
+  return dropArguments(source, /\bthrow new (?:Type|Range)?Error\(|\berr\((?=['"`])/g);
+}
+
+// Keeps each call up to the end of its match and drops the arguments that follow.
+function dropArguments(source, call) {
   let output = "";
   let copied = 0;
+  call.lastIndex = 0;
   for (let match = call.exec(source); match; match = call.exec(source)) {
     output += source.slice(copied, call.lastIndex);
     copied = closingParenthesis(source, call.lastIndex);
