@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import replace
 
 import pytest
@@ -17,22 +19,31 @@ from ethernity.app.desk.pictures import (
     SetupPicture,
     SheetRow,
 )
+from ethernity.page_sizes import PAPER_SIZES
+from ethernity.render.designs import list_design_definitions
+from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY
+from ethernity.tasks.task_story import task_story
 from tests.support.desk import Band, CodeSlot, Drawing, SamplePage, drawing
 from tests.support.desk_sampler import stand
 
-BAND = Band("#f2a20d", ("OFFLINE HANDLING ONLY",), "#101010")
+BAND = Band("#f2a20d")
 CODES = tuple(CodeSlot(x, 0.6, 0.21, 0.15) for x in (0.1, 0.4, 0.7))
-MAIN = Paper(SamplePage(subtitle="PASSPHRASE-PROTECTED", band=BAND, codes=CODES), "MAIN")
-SHEET = Paper(
-    SamplePage("SHARD DOCUMENT", band=BAND, codes=(CodeSlot(0.34, 0.28, 0.32, 0.23),)), "SHARD 1"
-)
-GUIDE = Paper(SamplePage("RECOVERY DOCUMENT", "KEYS + TEXT", BAND), "RECOVERY")
+MAIN_PAGE = SamplePage(band=BAND, codes=CODES)
+SHEET_PAGE = SamplePage("SHARD DOCUMENT", band=BAND, codes=(CodeSlot(0.34, 0.28, 0.32, 0.23),))
+MAIN, SHEET = Paper(MAIN_PAGE, "MAIN"), Paper(SHEET_PAGE, "SHARD 1")
+GUIDE = Paper(SamplePage("RECOVERY DOCUMENT", band=BAND), "RECOVERY")
 BACKUP = Fan("backup", (MAIN, GUIDE, SHEET, replace(SHEET, name="SHARD 2")))
 A4 = BlankPapers(name="A4", width="210 mm", height="297 mm", width_mm=210, height_mm=297)
 A5 = BlankPapers(name="A5", width="148 mm", height="210 mm", width_mm=148, height_mm=210)
 
 # The room for the papers in the smallest, the usual and a large window.
 SIZES = [(52, 28), (56, 30), (96, 39)]
+# The room in a window of 160 x 48, where the picture is as high as it can be for its papers.
+HIGH = (87, 43)
+# The rooms in windows of 130 x 43 and 170 x 36, which have other proportions.
+BETWEEN = [(66, 37), (93, 30)]
+# The rooms in windows of 160 x 45, 160 x 48, 200 x 54 and 240 x 65.
+LARGE = [(87, 40), HIGH, (95, 49), (115, 60)]
 
 
 def _drawn(papers: PageFan, *pictures: SetupPicture, size: tuple[int, int] = (56, 30)) -> Drawing:
@@ -54,6 +65,22 @@ def _drawn(papers: PageFan, *pictures: SetupPicture, size: tuple[int, int] = (56
     return asyncio.run(run())
 
 
+def _drawn_together(asked: Sequence[tuple[SetupPicture, tuple[int, int]]]) -> list[Drawing]:
+    """Draw several pictures in one app, each in a room of its own size."""
+
+    async def run() -> list[Drawing]:
+        views = [SetupPapers() for _ in asked]
+        for view, (picture, (width, height)) in zip(views, asked, strict=True):
+            view.picture = picture
+            view.styles.width, view.styles.height = width, height
+            view.styles.position = "absolute"
+        async with stand(Container(*views), size=(120, 70)):
+            assert [view.size for view in views] == [size for _, size in asked]
+            return [drawing(view) for view in views]
+
+    return asyncio.run(run())
+
+
 def _ground(picture: Drawing) -> str:
     return picture.halves[0][0]
 
@@ -64,9 +91,19 @@ def _paper_rows(picture: Drawing) -> list[int]:
     return [y for y, row in enumerate(picture.halves) if brightest in row]
 
 
-def _sheets(count: int, needed: int) -> SheetRow:
-    sheets = tuple(replace(SHEET, name=f"SHARD {number}") for number in range(1, count + 1))
-    return SheetRow(MAIN, sheets, needed)
+def _last_drawn(rows: list[list[str]], ground: str) -> int:
+    """The last row that has more on it than the ground."""
+    return max(y for y, row in enumerate(rows) if set(row) != {ground})
+
+
+def _sheets(count: int, needed: int, paper: str = "A4") -> SheetRow:
+    size = PAPER_SIZES[paper]
+    main, sheet = (
+        replace(page, width_mm=size.width_mm, height_mm=size.height_mm)
+        for page in (MAIN_PAGE, SHEET_PAGE)
+    )
+    sheets = tuple(Paper(sheet, f"SHARD {number}") for number in range(1, count + 1))
+    return SheetRow(Paper(main, "MAIN"), sheets, needed)
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -85,12 +122,12 @@ def test_blank_paper_says_its_name_and_size(blank: BlankPapers, size: tuple[int,
     assert all(words.count(each) == 1 for each in (blank.name, blank.width, blank.height))
 
 
-def test_a_small_paper_is_drawn_small_and_ends_where_the_others_do() -> None:
+def test_a_small_paper_is_drawn_small_around_the_middle_of_the_others() -> None:
     large, small = (_paper_rows(_drawn(SetupPapers(), blank)) for blank in (A4, A5))
     assert len(small) < len(large)
     assert small[0] > large[0]
-    room = 2 * 30
-    assert max(small) < room - 2
+    assert small[-1] < large[-1]
+    assert abs((small[0] + small[-1]) - (large[0] + large[-1])) <= 4
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -98,6 +135,86 @@ def test_a_small_paper_is_drawn_small_and_ends_where_the_others_do() -> None:
 def test_the_name_of_every_sheet_can_be_read(count: int, size: tuple[int, int]) -> None:
     words = "\n".join(_drawn(SetupPapers(), _sheets(count, 1), size=size).letters)
     assert [words.count(f"SHARD {number}") for number in range(1, count + 1)] == [1] * count
+
+
+# What the setup offers, on each paper that it offers.
+_OFFERED = pytest.mark.parametrize("count", [quorum.total for quorum in SUGGESTED_RECOVERY])
+_ON_EACH_PAPER = pytest.mark.parametrize("paper", PAPER_SIZES)
+
+
+@pytest.mark.parametrize("size", [*SIZES, *BETWEEN])
+@_OFFERED
+@_ON_EACH_PAPER
+def test_the_name_of_every_sheet_can_be_read_on_every_paper(
+    paper: str, count: int, size: tuple[int, int]
+) -> None:
+    words = "\n".join(_drawn(SetupPapers(), _sheets(count, 1, paper), size=size).letters)
+    assert [n for n in range(1, count + 1) if f"SHARD {n}" not in words] == []
+
+
+@pytest.mark.parametrize("size", LARGE)
+@_OFFERED
+@_ON_EACH_PAPER
+def test_the_head_of_every_sheet_can_be_read_in_a_large_window(
+    paper: str, count: int, size: tuple[int, int]
+) -> None:
+    """A sheet that is wide enough has its whole title, which is the same on all of them."""
+    words = "\n".join(_drawn(SetupPapers(), _sheets(count, 1, paper), size=size).letters)
+    names = [words.count(f"SHARD {number}") for number in range(1, count + 1)]
+    titles = words.count("SHARD DOCUMENT")
+    assert (names, titles) in (([1] * count, 0), ([0] * count, count))
+
+
+@_OFFERED
+@_ON_EACH_PAPER
+def test_the_rule_under_the_name_of_every_sheet_is_seen(paper: str, count: int) -> None:
+    row = _sheets(count, count, paper)
+    rules = ("#ff0000", "#00ff00", "#0000ff", "#ffff00", "#ff00ff")[:count]
+    # Each sheet has a rule of its own colour, and then none has one.
+    ruled, bare = (
+        replace(
+            row,
+            sheets=tuple(
+                replace(sheet, page=replace(sheet.page, rule=rule))
+                for sheet, rule in zip(row.sheets, colours, strict=True)
+            ),
+        )
+        for colours in (rules, [None] * count)
+    )
+    sizes, hidden = (*SIZES, *BETWEEN, *LARGE), {}
+    pictures = _drawn_together([(each, size) for size in sizes for each in (ruled, bare)])
+    for size, picture, without in zip(sizes, pictures[::2], pictures[1::2], strict=True):
+        usual = without.colours()
+        seen = Counter(colour for line in picture.halves for colour in line if colour not in usual)
+        # Nothing lies on the last sheet, and all are of one size.
+        if len(seen) != count or len(set(seen.values())) > 1:
+            hidden[size] = sorted(seen.values())
+    assert not hidden
+
+
+@pytest.mark.parametrize("size", [*SIZES, HIGH])
+@_OFFERED
+@_ON_EACH_PAPER
+def test_the_sheets_are_whole_and_end_with_the_page_beside_them(
+    paper: str, count: int, size: tuple[int, int]
+) -> None:
+    picture = _drawn(SetupPapers(), _sheets(count, count, paper), size=size)
+    ground, middle = _ground(picture), size[0] * 3 // 5
+    # Not even a shadow reaches an edge.
+    rows, columns = picture.halves, list(zip(*picture.halves, strict=True))
+    assert {*rows[0], *rows[-1], *columns[0], *columns[-1]} == {ground}
+    page = _last_drawn([row[:middle] for row in picture.halves], ground)
+    sheets = _last_drawn([row[-size[0] // 3 :] for row in picture.halves], ground)
+    assert sheets == page
+
+
+@pytest.mark.parametrize("design", list_design_definitions())
+@_ON_EACH_PAPER
+def test_every_printed_paper_says_its_name_in_the_smallest_window(paper: str, design: str) -> None:
+    papers = task_story("backup", RECOMMENDED_RECOVERY).papers
+    fan = Fan("backup", tuple(Paper(p.first_page(design, paper), p.name) for p in papers))
+    words = "\n".join(_drawn(SetupPapers(), fan, size=SIZES[0]).letters)
+    assert [name for name in ("MAIN", "RECOVERY", "SHARD 1") if name not in words] == []
 
 
 def test_the_sheets_that_may_get_lost_are_dim() -> None:

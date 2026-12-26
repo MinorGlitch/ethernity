@@ -6,11 +6,12 @@ its own colours with it, as its design prints them. All other colours come from 
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from itertools import groupby, islice
-from math import ceil
+from itertools import groupby, islice, pairwise, product
+from math import ceil, floor
 from random import Random
 from typing import Literal, NamedTuple, Protocol, TypeAlias, get_args
 
@@ -20,23 +21,29 @@ from textual.color import Color, Gradient
 from textual.geometry import Region, Size
 from textual.reactive import reactive
 from textual.strip import Strip
+from textual.timer import Timer
 from textual.widget import Widget
 
+from ethernity.app.desk.logo import (
+    DEEP,
+    FLIGHT,
+    LOGO,
+    LOGO_CELLS,
+    LOGO_WIDTH,
+    PLAIN,
+    logo_moment,
+)
 from ethernity.page_sizes import A4_WIDTH_MM
-from ethernity.tasks.models import DocumentKind
+from ethernity.tasks.models import DocumentKind, MarkKind
 
 # What a page is made of. Read-only, so that any type with these facts will do.
 
 
 class PrintedBand(Protocol):
-    """The coloured band at the top of a page. ``phrases`` are the parts of its text."""
+    """The coloured band at the top of a page."""
 
     @property
     def fill(self) -> str: ...
-    @property
-    def phrases(self) -> tuple[str, ...]: ...
-    @property
-    def ink(self) -> str: ...
 
 
 class PrintedCode(Protocol):
@@ -52,8 +59,36 @@ class PrintedCode(Protocol):
     def height(self) -> float: ...
 
 
+class PrintedMark(Protocol):
+    """Something that is printed on a page, as parts of its width and height.
+
+    A "fill" is a painted box, a "frame" the line around one, "words" a place with text: ``line``
+    is how high one line of it is.
+    """
+
+    @property
+    def kind(self) -> MarkKind: ...
+    @property
+    def x(self) -> float: ...
+    @property
+    def y(self) -> float: ...
+    @property
+    def width(self) -> float: ...
+    @property
+    def height(self) -> float: ...
+    @property
+    def colour(self) -> str: ...
+    @property
+    def line(self) -> float: ...
+
+
 class PrintedPage(Protocol):
-    """What one page looks like. It must be hashable. None means that the theme decides."""
+    """What one page looks like. It must be hashable. None means that the theme decides.
+
+    ``marks`` are what the design prints on it besides the title and the codes, in the order in
+    which it prints them. A page without them is drawn as a plain one. ``title_at`` is where the
+    title starts on a page with marks, as parts of the width and height.
+    """
 
     @property
     def width_mm(self) -> float: ...
@@ -66,7 +101,7 @@ class PrintedPage(Protocol):
     @property
     def title(self) -> str: ...
     @property
-    def subtitle(self) -> str | None: ...
+    def title_at(self) -> tuple[float, float]: ...
     @property
     def subtitle_ink(self) -> str | None: ...
     @property
@@ -75,6 +110,8 @@ class PrintedPage(Protocol):
     def rule(self) -> str | None: ...
     @property
     def codes(self) -> tuple[PrintedCode, ...]: ...
+    @property
+    def marks(self) -> tuple[PrintedMark, ...]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,60 +210,127 @@ class Pile:
 
 
 class _Place(NamedTuple):
-    """Where a paper lies. All in widths of the largest paper, ``layer`` 0 is the lowest."""
+    """Where a paper lies. All in widths of the largest paper, ``layer`` 0 is the lowest.
+
+    A paper with ``above`` ends that many lines above the foot of the largest paper, and ``y``
+    only says about where that is.
+    """
 
     x: float
     y: float
     width: float
     layer: int
+    above: int | None = None
+
+
+# A paper is about as many lines high as this share of its columns.
+_LINES = 0.71
+
+
+def _at_the_foot(x: float, width: float, layer: int, above: int = 0) -> _Place:
+    """A smaller paper that ends with the largest one, or a few lines above its foot."""
+    return _Place(x, _LINES * (1 - width), width, layer, above)
 
 
 _PLACES: dict[Arrangement, tuple[_Place, ...]] = {
     # The pages, the guide, two sheets.
     "backup": (
         _Place(0, 0, 1, 3),
-        _Place(0.87, -0.1, 0.54, 0),
-        _Place(1.08, 0.21, 0.5, 1),
-        _Place(1.18, 0.43, 0.5, 2),
+        _Place(1.1, 0, 0.46, 0),
+        _at_the_foot(1.1, 0.46, 2),
+        _at_the_foot(1.2, 0.46, 1, above=1),
     ),
     # The pages, two sheets.
-    "restore": (_Place(0, 0, 1, 0), _Place(-0.72, 0.26, 0.72, 1), _Place(-0.215, 0.48, 0.72, 2)),
+    "restore": (_Place(0, 0, 1, 0), _Place(-0.56, 0, 0.46, 1), _at_the_foot(-0.56, 0.46, 2)),
     # The original, an older update, the new one.
-    "add_files": (_Place(-0.71, -0.26, 0.7, 0), _Place(-0.385, -0.14, 0.71, 1), _Place(0, 0, 1, 2)),
+    "add_files": (_Place(-0.56, 0, 0.46, 0), _at_the_foot(-0.56, 0.46, 1), _Place(0, 0, 1, 2)),
     # The first sheet, the second, the third.
-    "replace": (_Place(0, 0, 1, 2), _Place(0.48, -0.185, 1, 1), _Place(1, -0.39, 1, 0)),
-    # The new backup, three old updates.
+    "replace": (_Place(0, 0, 1, 2), _Place(1.1, 0, 1, 1), _Place(2.2, 0, 1, 0)),
+    # The new backup, the original, two old updates.
     "rebuild": (
         _Place(0, 0, 1, 3),
-        _Place(-0.685, -0.12, 0.46, 0),
-        _Place(-0.61, 0.19, 0.46, 1),
-        _Place(-0.54, 0.49, 0.46, 2),
+        _Place(-0.56, 0, 0.46, 0),
+        _at_the_foot(-0.56, 0.46, 1, above=1),
+        _at_the_foot(-0.56, 0.46, 2),
     ),
-    "kit": (_Place(0, 0, 1, 1), _Place(0.525, -0.1, 1, 0)),
+    "kit": (_Place(0, 0, 1, 1), _Place(1.1, 0, 1, 0)),
 }
 
 # The papers of the first setup stand where Home has those of a new backup, so that the large page
-# never moves. Where the lowest of them ends, and their middle.
+# never moves. Their middle, across and down.
 _SETUP_PLACES = _PLACES["backup"]
-_SETUP_FOOT = max(place.y + place.width * 0.71 for place in _SETUP_PLACES)
 _SETUP_MIDDLE = max(place.x + place.width for place in _SETUP_PLACES) / 2
+_SETUP_HALFWAY = (
+    min(place.y for place in _SETUP_PLACES)
+    + max(place.y + place.width * _LINES for place in _SETUP_PLACES)
+) / 2
 # How far a sheet that may get lost fades into the ground.
 _LOSS_FADES = 0.6
 # How long print takes to come in from the top.
 _PRINT_SECONDS = 0.35
 
-# From this width on a page shows its whole head. Below it, only its short name.
+# From this width on the large page is drawn as it is printed, with its whole title. Below it, it
+# has only its short name and the simple drawing.
 _WIDE = 22
-# How much darker a paper gets with each one that lies in front of it.
-_DARKER = 0.11
+# A smaller paper beside the large one is a sign for its document. It is drawn as it is printed
+# only from this width on: below it, its codes would be blots and its boxes pale blocks. Until
+# then it has the simple drawing and its short name, however wide it is.
+_WIDE_BESIDE = 40
+# How much darker a paper gets with each layer that it lies further back.
+_DARKER = 0.04
 # Codes are drawn larger than printed, or nothing of them could be seen: at most this much, when
 # there are several on the page and when there is only one.
 _LARGER, _LARGER_ALONE = 1.55, 2.2
 # On a small paper all codes take more of its width than this. They come close to each other then,
-# and one free dot is not seen between them, because the loose dots inside are one apart too.
+# and one free dot is not seen between them, because their corners are one apart too.
 _CROWDED = 0.3
-# From this size on a code has loose dots, and corners when the page is not crowded.
-_DOTTED = 5
+# From this size on the three corners of a code stand apart.
+_CORNERED = 5
+# A code this large has loose dots between its corners: this many of its free dots are on. A page
+# with more codes than this is calm: its dots are fewer and fainter, or it would be a wall of dots.
+_DOTS_FROM, _DOTS_MOST_CODES, _DOTS_ON, _CALM_DOTS_ON = 9, 4, 0.36, 0.26
+# From this size on a corner is 5 dots wide, and from this size on a ring of 3.
+_LARGE_CORNERS, _RING_CORNERS = 14, 7
+# How much of the ink the tile of a code, its loose dots and its corners have.
+_TILE, _DOT, _CALM_DOT, _CORNER = 0.1, 0.36, 0.22, 0.62
+# A paper with one code shows lines of text below it from this many columns on.
+_ROOM_FOR_LINES = 13
+# How much of its colour the rule below the title has on a page that is not drawn as printed.
+_SOFT_RULE = 0.4
+
+# A page that is drawn as it is printed. Something smaller than this part of a half cell is not
+# seen, and the thinnest thing that is seen still has this much of its colour. A painted box that
+# covers a part of its half cells keeps more of its colour than that part: the part to this power.
+_SEEN, _FAINTEST, _FADING = 0.8, 0.2, 0.6
+# A box of two half cells or less holds one number. It is a dot of this strength, not a square.
+_SMALL_BOX = 0.45
+# A frame is drawn from this size on, with this much of its colour. Smaller ones would be blots.
+_FRAME_FROM, _FRAME_STRENGTH = 10, 0.22
+# Text is a bar for each line: this much of the height of the line, and never fainter or stronger
+# than this. Larger letters are stronger: by this much for each half cell of their line.
+_TEXT_BAR, _FAINT_TEXT, _STRONG_TEXT, _STRONGER_BY_LINE = 0.6, 0.28, 0.8, 0.4
+# Rows of codes that are closer than this have no room for the names of the codes between them.
+_ROOM_FOR_NAMES = 4
+# The card that a design prints behind its codes reaches this far around them at most.
+_CARD_MARGIN = 2
+# The half cells that the number of a page takes at its bottom: its line, and half a line above.
+_NUMBER_LINES = 3
+# Something that would differ from the paper by less than this part of the whole range of a
+# colour is left out. It would be a pale blot, not a box or a line. What is thinner than small has
+# to differ more: twice as much at half the size.
+_TOLD_APART = 0.05
+# What is printed around one code belongs to it when it is at most this many times as large as the
+# code. Printed edges that are closer than this part of a half cell are one edge.
+_CARD, _SLACK = 2.6, 0.3
+# A mark smaller than this many half cells that lies at most this far outside the card of a code
+# is one of the ticks at its corners. On a large page they are larger: then both are these parts
+# of the side of the code.
+_TICK, _HOLD = 1.5, 0.6
+_TICK_OF_CODE, _HOLD_OF_CODE = 0.12, 0.06
+# Something smaller than this on one side has the size it is printed in. Larger things have their
+# edges where they are printed, so that boxes which touch in print touch here too. It is also how
+# thick something is from which it counts as a box, and how close "printed near a code" is.
+_SMALL = 3
 
 
 class _Look(NamedTuple):
@@ -258,6 +362,17 @@ class _Canvas:
             self.halves[row][x : x + width] = [colour] * width
             for column in range(x, x + width):
                 self.letters.pop((column, row // 2), None)
+
+    def colour_at(self, x: int, y: int) -> Color | None:
+        """The colour of a half cell. None outside the canvas."""
+        return self.halves[y][x] if self.area.contains(x, y) else None
+
+    def tint(self, region: Region, colour: Color, part: float) -> None:
+        """Mix this much of the colour into what is there."""
+        x, y, width, height = region.intersection(self.area)
+        for row in range(y, y + height):
+            line = self.halves[row]
+            line[x : x + width] = [old.blend(colour, part) for old in line[x : x + width]]
 
     def shade(self, region: Region, shadow: Color) -> None:
         x, y, width, height = region.intersection(self.area)
@@ -323,35 +438,49 @@ def _draw_fan(fan: Fan, width: int, height: int, look: _Look) -> tuple[Strip, ..
         area = _area_of(place, page.height_mm / page.width_mm, unit, left, top)
         _draw_shadow(canvas, area, look)
         in_front = len(papers) - 1 - seed
-        _PageDrawing(canvas, area, in_front * _DARKER, look).draw(page, paper.name, seed)
+        _PageDrawing(canvas, area, in_front * _DARKER, look, beside=place.width < 1).draw(
+            page, _name_at(place, paper), seed
+        )
     return canvas.strips()
+
+
+def _name_at(place: _Place, paper: Paper) -> str:
+    """The short name of a paper. One that only looks out behind another has no room for it."""
+    return "" if place.above else paper.name
 
 
 def _area_of(place: _Place, ratio: float, unit: float, left: float, top: float) -> Region:
     """Where a paper lies on the canvas. ``ratio`` is its height in widths of it."""
 
     columns = round(place.width * unit)
-    return Region(
-        round(left + place.x * unit),
-        2 * round(top + place.y * unit),
-        columns,
-        _rows_of(columns, ratio),
-    )
+    rows = _rows_of(columns, ratio)
+    if place.above is None:
+        # Rounded by itself, so that the papers are as far apart at every place of the first.
+        y = 2 * (round(top) + round(place.y * unit))
+    else:
+        whole = _rows_of(round(unit), ratio)
+        looks_out = 2 * place.above
+        if looks_out and whole - 2 * rows == looks_out:
+            # It would lie against a paper of its size at the head of the largest one. It looks
+            # out by a half cell less, and the shadow of that paper falls between them.
+            looks_out -= 1
+        y = 2 * round(top) + whole - rows - looks_out
+    return Region(round(left + place.x * unit), y, columns, rows)
 
 
 def _draw_shadow(canvas: _Canvas, area: Region, look: _Look) -> None:
-    canvas.shade(Region(area.x - 1, area.y, area.width + 3, area.height + 2), look.shadow)
+    canvas.shade(Region(area.x + 1, area.y + 1, area.width, area.height), look.shadow)
 
 
 @lru_cache(maxsize=32)
 def _draw_setup(picture: SetupPicture, width: int, height: int, look: _Look) -> tuple[Strip, ...]:
     canvas = _Canvas(width, height, look.ground)
     unit, left, top = _room_for(_SETUP_PLACES, width, height)
-    # A small paper is drawn small, in the middle, and stands on the line where the others do.
+    # A small paper is drawn small, around the same middle, so that no size of paper stands lower.
     across, down = _paper_of(picture)
     scale = min(1, across / A4_WIDTH_MM)
     left += (1 - scale) * unit * _SETUP_MIDDLE
-    top += (1 - scale) * unit * _SETUP_FOOT
+    top += (1 - scale) * unit * _SETUP_HALFWAY
     unit *= scale
 
     def lay(place: _Place) -> Region:
@@ -373,14 +502,20 @@ def _draw_setup(picture: SetupPicture, width: int, height: int, look: _Look) -> 
             )
             for seed, (place, paper) in enumerate(lying):
                 darker = (len(lying) - 1 - seed) * _DARKER
-                _PageDrawing(canvas, lay(place), darker, look).draw(paper.page, paper.name, seed)
+                name = _name_at(place, paper)
+                drawing = _PageDrawing(canvas, lay(place), darker, look, beside=place.width < 1)
+                drawing.draw(paper.page, name, seed)
         case SheetRow(page=page, sheets=sheets, needed=needed):
             # The numbers make each code look the same as on the question before.
-            _PageDrawing(canvas, lay(_SETUP_PLACES[0]), 0, look).draw(page.page, page.name, 3)
-            places = _sheet_places(len(sheets))
+            beside = lay(_SETUP_PLACES[0])
+            _PageDrawing(canvas, beside, 0, look).draw(page.page, page.name, 3)
+            ratio = down / across
+            shorter = _rows_of(round(unit), ratio) - _rows_of(round(_SHEET_WIDTH * unit), ratio)
+            places = _sheet_places(len(sheets), shorter // 2, beside.y // 2)
             for number, (place, sheet) in enumerate(zip(places, sheets, strict=True), 1):
                 area = lay(place)
-                _PageDrawing(canvas, area, 0, look).draw(sheet.page, sheet.name, number)
+                drawing = _PageDrawing(canvas, area, 0, look, beside=True)
+                drawing.draw(sheet.page, sheet.name, number)
                 if number > needed:
                     canvas.shade(area, look.ground.with_alpha(_LOSS_FADES))
     return canvas.strips()
@@ -395,13 +530,32 @@ def _paper_of(picture: SetupPicture) -> tuple[float, float]:
     raise ValueError("there is no paper to draw")
 
 
-def _sheet_places(count: int) -> list[_Place]:
-    """Lay the sheets over each other so that the head of each one can be read."""
+# The sheets of the last question: how wide one is, and where the first one begins. The head of
+# a sheet, with its name and the rule below it, takes this many lines.
+_SHEET_WIDTH, _SHEETS_FROM, _HEAD_LINES = 0.5, 1.08, 3
 
-    first, last = {1: (0.21, 0.21), 2: (0.08, 0.43), 3: (0.0, 0.44)}.get(count, (-0.1, 0.46))
+
+def _sheet_places(count: int, lines: int, above: int) -> list[_Place]:
+    """Lay the sheets over each other so that the head of each one can be read.
+
+    They take the room that the papers of the other questions take: from the top of the page
+    beside them down to its foot, and as far to the right. ``lines`` is how many lines a sheet is
+    shorter than that page. When these are too few for the head of each sheet, the first sheets
+    start above the page, where ``above`` lines are free. So many sheets that even these are too
+    few show less of each head.
+    """
+
     steps = max(count - 1, 1)
+    right = max(place.x + place.width for place in _SETUP_PLACES) - _SHEET_WIDTH
+    across = (right - _SHEETS_FROM) / steps
+    down = max(min(_HEAD_LINES, (lines + above) / steps), lines / steps)
     return [
-        _Place(1.08 + 0.12 / steps * place, first + (last - first) / steps * place, 0.5, place + 1)
+        _at_the_foot(
+            _SHEETS_FROM + across * place,
+            _SHEET_WIDTH,
+            place + 1,
+            round(down * (steps - place)),
+        )
         for place in range(count)
     ]
 
@@ -428,12 +582,11 @@ def _write_size(canvas: _Canvas, area: Region, paper: BlankPapers, look: _Look) 
 def _room_for(places: Sequence[_Place], width: int, height: int) -> tuple[float, float, float]:
     """The width of the largest paper, and where its corner is, so that all of them are in view.
 
-    A paper is about as many lines high as 0.71 of its columns. Its shadow needs three columns and
-    a line, and one line and column stay free on each side.
+    Two columns and a line stay free on each side, which is room for the shadow too.
     """
     left, top = min(place.x for place in places), min(place.y for place in places)
     across = max(place.x + place.width for place in places) - left
-    down = max(place.y + place.width * 0.71 for place in places) - top
+    down = max(place.y + place.width * _LINES for place in places) - top
     unit = max(0, int(min((width - 5) / across, (height - 4) / down, height)))
     return (
         unit,
@@ -445,12 +598,15 @@ def _room_for(places: Sequence[_Place], width: int, height: int) -> tuple[float,
 class _PageDrawing:
     """Draws one page into its place on the canvas."""
 
-    def __init__(self, canvas: _Canvas, area: Region, darker: float, look: _Look) -> None:
+    def __init__(
+        self, canvas: _Canvas, area: Region, darker: float, look: _Look, *, beside: bool = False
+    ) -> None:
         self.canvas = canvas
         self.area = area
         self.look = look
         self.darkness = look.shadow.with_alpha(darker)
         self.wide = area.width >= _WIDE
+        self.printed = area.width >= (_WIDE_BESIDE if beside else _WIDE)
         self.margin = 2 if self.wide else 1
 
     def draw(
@@ -470,24 +626,55 @@ class _PageDrawing:
 
         paper = self._colour(page.paper, self.look.paper)
         ink = self._colour(page.ink, self.look.ink)
+        number_ink = paper.blend(self._ink_of_subtitle(page), 0.7)
+        self.canvas.fill(self.area, paper)
+        if not (page.marks and self.printed):
+            end = self.area.height - 1
+            if self._draw_number(number, number_ink):
+                end -= 1
+            self._draw_simple(page, name, seed, end, kind=kind, passphrase=passphrase)
+            return
+        # What is printed at the bottom gives way to the number, and the codes stay above it.
+        numbered = bool(self._number_that_fits(number))
+        end = self.area.height - (_NUMBER_LINES if numbered else 0)
+        self._draw_printed(page, paper, ink, seed, end)
+        self._draw_number(number, number_ink, clears=paper)
+        if passphrase is not None:
+            self._draw_passphrase(self.area.height - 2, passphrase)
+
+    def _draw_simple(
+        self,
+        page: PrintedPage,
+        name: str,
+        seed: int,
+        end: int,
+        *,
+        kind: DocumentKind | None,
+        passphrase: Color | None,
+    ) -> None:
+        """Draw a page that is too narrow to show its print, or of which no print is known.
+
+        That is its name, then lines for text, rows for a table, or its codes, as large as they
+        can be. It ends above the half cell ``end``.
+        """
+
+        paper = self._colour(page.paper, self.look.paper)
+        ink = self._colour(page.ink, self.look.ink)
         # Grey is for what can't be read at this size. Ink that is thinner looks lighter.
         grey, light_grey = paper.blend(ink, 0.4), paper.blend(ink, 0.2)
-
-        self.canvas.fill(self.area, paper)
-        top = self._draw_head(page, name, ink)
-        end = self.area.height - 1
-        if self._draw_number(number, paper.blend(self._ink_of_subtitle(page), 0.7)):
-            end -= 1
+        top = self._draw_head(page, name, paper, ink)
         if kind == "inventory":
-            self._draw_table(top, end, ink, light_grey)
+            self._draw_table(top, end, grey, light_grey)
             return
         if passphrase is not None:
             end = self._draw_passphrase(end, passphrase)
         if not page.codes:
             self._draw_text(top, end, grey)
             return
-        # The bottom keeps free lines for the last words of the page.
-        free = 1 if len(page.codes) > 1 and not self.wide else 4
+        # The bottom keeps free lines for the last words of the page. A paper that is too narrow
+        # for them gives the room to its code, which would be a blot.
+        crowded = len(page.codes) > 1 or self.area.width < _ROOM_FOR_LINES
+        free = 1 if crowded and not self.wide else 4
         body = Region(
             self.margin,
             top,
@@ -495,16 +682,8 @@ class _PageDrawing:
             max(1, min(self.area.height - free, end) - top),
         )
         squares = _code_squares(page.codes, self.area.size, body)
-        crowded = _are_crowded([square.width for square in squares], self.area.width)
-        for index, square in enumerate(squares):
-            _draw_code(
-                self.canvas,
-                square.translate(self.area.offset),
-                ink,
-                7 * seed + index,
-                crowded=crowded,
-            )
-        self._draw_notes_beside(squares[0], ink, grey)
+        self._draw_codes(squares, paper, ink, seed)
+        self._draw_notes_beside(squares[0], grey)
         below = max(square.bottom for square in squares) + 1
         if len(squares) == 1:
             for y in islice(range(below, end, 2), 3):
@@ -512,6 +691,46 @@ class _PageDrawing:
         elif below <= self.area.height - 3:
             last = self.area.height - 3
             self._line(self.margin, last, self.area.width - 2 * self.margin, light_grey)
+
+    def _draw_printed(
+        self, page: PrintedPage, paper: Color, ink: Color, seed: int, end: int
+    ) -> None:
+        """Draw what the design prints, where it prints it. Codes end above ``end``."""
+
+        width, height = self.area.width, self.area.height
+        title, title_area = self._title_of(page)
+        around = _AroundCodes(page, self.area.size)
+        codes = _place_codes(page.codes, self.area.size, title_area, end, around)
+        marks = _Marks(self.canvas, self.area, title_area, paper, 1 - self.darkness.a)
+        lists = _lists_in_step(page.marks, self.area.size, codes.hide)
+        # Words come last, so that a box which is listed after its words is there before them.
+        numbered = sorted(enumerate(page.marks), key=lambda numbered: numbered[1].kind == "words")
+        for index, mark in numbered:
+            region = around.region_of(mark, codes.tiles)
+            if region is None:
+                region = lists.get(index) or _region_of(mark, width, height)
+                region = around.clear_of_codes(mark, region, codes.tiles)
+            region = _clear_of_title(mark.kind, region, title_area, mark.y < page.title_at[1])
+            if region is not None and region.area and not codes.hide(mark.kind, region):
+                marks.draw(mark, region, self._colour(mark.colour, self.look.ink))
+        self._draw_codes(codes.tiles, paper, ink, seed)
+        self._write(title_area.x, title_area.y, title, ink, bold=True)
+
+    def _title_of(self, page: PrintedPage) -> tuple[str, Region]:
+        """The title as it fits, and the cells it takes where the design prints it."""
+
+        width, height = self.area.width, self.area.height
+        title = _shorten(page.title, width - self.margin - 1)
+        x = max(1, min(round(page.title_at[0] * width), width - len(title) - 1))
+        # Letters stand on whole cells. A band keeps its cell.
+        row = max(0 if page.band is None else 2, 2 * round(page.title_at[1] * height / 2))
+        return title, Region(x, row, len(title), 2)
+
+    def _draw_codes(self, places: Sequence[Region], paper: Color, ink: Color, seed: int) -> None:
+        calm = len(places) > _DOTS_MOST_CODES
+        for index, place in enumerate(places):
+            square = place.translate(self.area.offset)
+            _draw_code(self.canvas, square, paper, ink, 7 * seed + index, calm=calm)
 
     def _colour(self, own: str | None, usual: Color) -> Color:
         return _blend(usual if own is None else Color.parse(own), self.darkness)
@@ -522,39 +741,44 @@ class _PageDrawing:
     def _write(self, x: int, y: int, words: str, ink: Color, *, bold: bool = False) -> None:
         self.canvas.write(self.area.x + x, self.area.y + y, words, ink, bold=bold)
 
-    def _draw_head(self, page: PrintedPage, name: str, ink: Color) -> int:
-        """Draw the band, the names and the rule. Returns where the rest of the page starts."""
+    def _draw_head(self, page: PrintedPage, name: str, paper: Color, ink: Color) -> int:
+        """Draw the band, the name and the rule. Returns where the rest of the page starts."""
 
-        room = self.area.width - self.margin - 1
+        # The name of a narrow paper may reach its edge: better than no name.
+        room = self.area.width - self.margin - (1 if self.wide else 0)
         if page.band is not None:
             fill = self._colour(page.band.fill, self.look.paper)
             self.canvas.fill(Region(*self.area.offset, self.area.width, 2), fill)
-            fitting = [phrase for phrase in page.band.phrases if len(phrase) <= room]
-            if self.wide and fitting:
-                phrase = max(fitting, key=len)
-                x = (self.area.width - len(phrase)) // 2
-                self._write(x, 0, phrase, self._colour(page.band.ink, self.look.ink), bold=True)
 
-        title = _shorten(page.title if self.wide else name, room)
+        title = _shorten(page.title if self.printed else name, room)
         self._write(self.margin, 2, title, ink, bold=True)
         below = 4
-        if self.wide and page.subtitle is not None:
-            words = _shorten(page.subtitle, room)
-            self._write(self.margin, 4, words, self._ink_of_subtitle(page))
-            below = 6
         if page.rule is not None:
-            self._line(0, below, self.area.width, self._colour(page.rule, self.look.ink))
+            rule = self._colour(page.rule, self.look.ink)
+            self._line(0, below, self.area.width, paper.blend(rule, _SOFT_RULE))
         return below + 2
 
     def _ink_of_subtitle(self, page: PrintedPage) -> Color:
         return self._colour(page.subtitle_ink or page.ink, self.look.ink)
 
-    def _draw_number(self, wordings: Sequence[str], ink: Color) -> bool:
-        room = self.area.width - 2 * self.margin
-        words = next((words for words in wordings if len(words) <= room), "")
+    def _draw_number(
+        self, wordings: Sequence[str], ink: Color, *, clears: Color | None = None
+    ) -> bool:
+        """Write the first words that fit. ``clears`` is the paper, when the line is not free."""
+
+        words = self._number_that_fits(wordings)
         x = self.area.width - self.margin - len(words)
+        if words and clears is not None:
+            last = Region(
+                self.area.x, self.area.bottom - _NUMBER_LINES, self.area.width, _NUMBER_LINES
+            )
+            self.canvas.fill(last, clears)
         self._write(x, self.area.height - 2, words, ink)
         return bool(words)
+
+    def _number_that_fits(self, wordings: Sequence[str]) -> str:
+        room = self.area.width - 2 * self.margin
+        return next((words for words in wordings if len(words) <= room), "")
 
     def _draw_text(self, top: int, end: int, grey: Color) -> None:
         room = self.area.width - 2 * self.margin
@@ -577,15 +801,15 @@ class _PageDrawing:
                 self._line(self.margin + 1, y, room - 2, self.look.ink)
         return top - 1
 
-    def _draw_table(self, top: int, end: int, ink: Color, grey: Color) -> None:
+    def _draw_table(self, top: int, end: int, grey: Color, light_grey: Color) -> None:
         """Draw rows that start with the number of a document."""
 
         x = self.margin + 3
         for y in range(top, end, 3):
-            self._line(self.margin, y, 2, ink)
-            self._line(x, y, self.area.width - self.margin - x, grey)
+            self._line(self.margin, y, 2, grey)
+            self._line(x, y, self.area.width - self.margin - x, light_grey)
 
-    def _draw_notes_beside(self, code: Region, ink: Color, grey: Color) -> None:
+    def _draw_notes_beside(self, code: Region, grey: Color) -> None:
         """Draw the instructions that are printed to the left of a large code."""
 
         room = code.x - self.margin - (2 if self.wide else 1)
@@ -597,14 +821,813 @@ class _PageDrawing:
             self._line(x, y, room, grey)
             if dots:
                 self._line(x, y + 2, room - 2, grey)
-                self._line(self.margin, y, 1, ink)
-                self._line(self.margin, y + 1, 1, ink)
+                self._line(self.margin, y, 1, grey)
+                self._line(self.margin, y + 1, 1, grey)
+
+
+class _Marks:
+    """Draws what a design prints on a page. The thinner something is printed, the lighter."""
+
+    def __init__(
+        self, canvas: _Canvas, area: Region, title: Region, paper: Color, light: float = 1.0
+    ) -> None:
+        self.canvas = canvas
+        self.area = area
+        self.title = _around(title)
+        self.paper = paper
+        # How much of its colours a paper in the shade of another one keeps.
+        self.light = light
+        # The half cells with a line of text, of a frame or with a small box, so that the next
+        # ones stay off them.
+        self.written: set[tuple[int, int]] = set()
+        self.framed: set[tuple[int, int]] = set()
+        self.boxed: set[tuple[int, int]] = set()
+        # The half cells of the stripes down the edge of a box.
+        self.striped: set[tuple[int, int]] = set()
+        # The boxes that are too pale to be seen.
+        self.unseen: list[Region] = []
+        # The half cells with a line from edge to edge of the paper, and where each is printed.
+        self.across: dict[int, float] = {}
+
+    def draw(self, mark: PrintedMark, region: Region, colour: Color) -> None:
+        """Draw it into ``region``, which is in half cells of the page."""
+
+        wide, high = mark.width * self.area.width, mark.height * self.area.height
+        match mark.kind:
+            case "fill":
+                self._fill(region, colour, wide, high)
+                if region.height == 1 and region.width >= self.area.width:
+                    self.across[region.y] = mark.y * self.area.height
+            case "frame":
+                self._frame(region, colour)
+            case "words":
+                if wide >= _SEEN:
+                    self._draw_lines(region, colour, mark.line * self.area.height, mark.y)
+
+    def _fill(self, region: Region, colour: Color, wide: float, high: float) -> None:
+        if max(wide, high) < _SEEN:
+            return
+        # The stripe down the edge of a box that is not seen is left out with its box.
+        is_stripe = wide < _SEEN and region.height > region.width
+        if is_stripe and any(box.contains_region(region) for box in self.unseen):
+            return
+        covered = min(1.0, wide / region.width) * min(1.0, high / region.height)
+        strength = max(_FAINTEST, covered**_FADING)
+        if max(region.width, region.height) <= 2:
+            strength = min(strength, _SMALL_BOX)
+        if not self._is_seen(region, colour, strength):
+            self.unseen.append(region)
+            return
+        self._tint(region, colour, strength)
+        # A line of a frame under this box is no longer there, and may be drawn again.
+        self.framed -= _cells_of(region)
+        if max(region.size) <= 2:
+            self.boxed |= _cells_of(region)
+        elif region.width <= 2:
+            self.striped |= _cells_of(region)
+
+    def _is_seen(self, region: Region, colour: Color, strength: float) -> bool:
+        """Tell whether it differs enough from the paper.
+
+        A box in the colour of the paper is seen as well when it lies on something else. A thin
+        one is not: it would wipe out a line that only rounding has put under it. A box counts
+        with its whole colour, so that it does not come and go with how its edges are rounded.
+        """
+
+        thick = min(region.size)
+        if thick >= _SMALL:
+            strength = 1.0
+        if self._shows(colour, strength, [self.paper], thick):
+            return True
+        return thick >= _SMALL and self._shows(colour, strength, self._under(region), thick)
+
+    def _shows(self, colour: Color, strength: float, grounds: Sequence[Color], thick: int) -> bool:
+        # A paper in the shade shows what the same paper shows in the light.
+        return _shows(colour, strength / self.light, grounds, thick)
+
+    def _under(self, region: Region) -> list[Color]:
+        """The colours that lie at a few places of a region now."""
+
+        x, y, width, height = region.translate(self.area.offset)
+        quarters = (1, 2, 3)
+        places = {
+            (x + width * right // 4, y + height * down // 4)
+            for right, down in product(quarters, quarters)
+        }
+        colours = [self.canvas.colour_at(*place) for place in sorted(places)]
+        return [colour for colour in colours if colour is not None] or [self.paper]
+
+    def _frame(self, region: Region, colour: Color) -> None:
+        if min(region.width, region.height) < _FRAME_FROM:
+            return
+        under = self._under(Region(region.x, region.y, region.width, 1))
+        # A frame on something lighter than the paper is drawn as on the paper. Mixed into the
+        # lighter colour, it would be the colour of the paper beside it.
+        on_lighter = all(sum(here.rgb) > sum(self.paper.rgb) for here in under)
+        # A frame counts as a box, not as a thin line: it is long and closed, and seen sooner.
+        if not self._shows(colour, _FRAME_STRENGTH, [self.paper], _SMALL):
+            return
+        x, y, width, height = region
+        across = (Region(x, y, width, 1), Region(x, region.bottom - 1, width, 1))
+        down = (Region(x, y, 1, height), Region(region.right - 1, y, 1, height))
+        for edges, left, above in ((across, 0, 1), (down, 1, 0)):
+            for edge in edges:
+                cells = _cells_of(edge)
+                # Boxes that touch print one line between them, not two. On either side, or a
+                # frame in a frame would keep two of its lines, and no line is drawn twice.
+                beside = {
+                    (column + way * left, row + way * above)
+                    for column, row in cells
+                    for way in (-1, 0, 1)
+                }
+                if 2 * len(beside & self.framed) <= len(cells):
+                    self.framed |= cells
+                    for part in _outside(edge, self.title):
+                        self._draw_edge(part, colour, on_lighter)
+
+    def _draw_edge(self, edge: Region, colour: Color, on_lighter: bool) -> None:
+        if on_lighter:
+            place = edge.translate(self.area.offset).intersection(self.area)
+            self.canvas.fill(place, self.paper.blend(colour, _FRAME_STRENGTH))
+        else:
+            self._tint(edge, colour, _FRAME_STRENGTH)
+
+    def _draw_lines(self, region: Region, colour: Color, line: float, top: float) -> None:
+        """Draw a bar for each line of text that has a free half cell above and below it.
+
+        Free of other text, and of the small boxes that a list has before its rows. ``top`` is
+        where the text is printed, in heights of the page.
+        """
+
+        thick = max(1, round(line * _TEXT_BAR))
+        strength = min(_STRONG_TEXT, max(_FAINT_TEXT, _FAINTEST + _STRONGER_BY_LINE * line))
+        for printed in _lines_of(region, line):
+            row = self._off_the_line(printed, top * self.area.height + printed - region.y)
+            near = _cells_of(Region(region.x, row - 1, region.width, 3))
+            in_title = row != printed and Region(region.x, row, region.width, 1).overlaps(
+                self.title
+            )
+            # A line on the small box of a list, or right above it, is its heading with no room
+            # left: the row of the list is drawn instead. Text below a small box stays.
+            on_box = _cells_of(Region(region.x, row, region.width, 2)) & self.boxed
+            # The last half cell of the paper is its edge.
+            if near & self.written or on_box or row >= self.area.height - 1 or in_title:
+                continue
+            # A small box or a stripe before the line keeps a free half cell after it, and so
+            # does a stripe that the line starts on. The line starts later for that, and is
+            # shorter only while two half cells of it are left.
+            later = int((region.x, row) in self.striped)
+            before = (region.x + later - 1, row)
+            later += int(region.width > 1 and before in self.boxed | self.striped)
+            wide = max(min(region.width, 2), region.width - later)
+            bar = Region(region.x + later, row, wide, thick)
+            self.written |= _cells_of(bar)
+            self._tint(bar, colour, strength)
+
+    def _off_the_line(self, row: int, printed: float) -> int:
+        """The half cell for a line of text that rounding has put on a line across the paper.
+
+        The one on the side of that line where the text is printed.
+        """
+        if row not in self.across:
+            return row
+        return row + 1 if printed >= self.across[row] else row - 1
+
+    def _tint(self, region: Region, colour: Color, strength: float) -> None:
+        self.canvas.tint(
+            region.translate(self.area.offset).intersection(self.area), colour, strength
+        )
+
+
+def _shows(colour: Color, strength: float, grounds: Sequence[Color], thick: int) -> bool:
+    """Tell whether this much of a colour would be seen on most of the colours it is mixed into.
+
+    Something thin has to differ more.
+    """
+
+    least = 255 * _TOLD_APART * _SMALL / min(thick, _SMALL)
+    seen = sum(strength * _apart(colour, ground) >= least for ground in grounds)
+    return 2 * seen > len(grounds)
+
+
+def _apart(one: Color, other: Color) -> int:
+    return max(abs(mine - theirs) for mine, theirs in zip(one.rgb, other.rgb, strict=True))
+
+
+def _cells_of(region: Region) -> set[tuple[int, int]]:
+    return {
+        (column, row)
+        for column in range(region.x, region.right)
+        for row in range(region.y, region.bottom)
+    }
+
+
+def _outside(line: Region, other: Region) -> list[Region]:
+    """The parts of a line of one half cell that are not in the other region."""
+
+    if not line.overlaps(other):
+        return [line]
+    if line.height == 1:
+        before = Region(line.x, line.y, other.x - line.x, 1)
+        after = Region(other.right, line.y, line.right - other.right, 1)
+    else:
+        before = Region(line.x, line.y, 1, other.y - line.y)
+        after = Region(line.x, other.bottom, 1, line.bottom - other.bottom)
+    return [part for part in (before, after) if part.width > 0 and part.height > 0]
+
+
+def _region_of(mark: PrintedMark, width: int, height: int) -> Region:
+    """The half cells of a mark on a page of this size. Even the thinnest has one.
+
+    Each edge is rounded by itself, so that boxes which touch in print touch here too. But a
+    small one has the size it is printed in, so that the same boxes are the same everywhere.
+    """
+    across, down = mark.width * width, mark.height * height
+    if max(across, down) < _SMALL and abs(across - down) < _SLACK:
+        # A small square stays one.
+        across = down = (across + down) / 2
+    x, wide = _cells_along(mark.x * width, across)
+    y, high = _cells_along(mark.y * height, down)
+    return Region(x, y, wide, high)
+
+
+def _lists_in_step(
+    marks: Sequence[PrintedMark], size: tuple[int, int], hidden: Callable[[MarkKind, Region], bool]
+) -> dict[int, Region]:
+    """Where the marks of short lists are drawn, by their place among the marks.
+
+    Three or more of the same below each other, as far apart each time, are a list. Rounded one
+    by one, some of its rows would be further apart or higher than others. So they get one step
+    and one height, and the text in a row moves with it. A list so long that a row would then be
+    more than a half cell from where it is printed stays as it is. So does a list whose text would
+    come to lie against other text or among the codes, which would hide a line. ``hidden`` tells
+    what is left out among the codes.
+    """
+
+    width, height = size
+    plain = [_region_of(mark, width, height) for mark in marks]
+    moved: dict[int, Region] = {}
+    in_rows: set[int] = set()
+
+    def way_for(members: Sequence[int], text: Mapping[int, int]) -> dict[int, Region]:
+        drawn = [moved.get(index, place) for index, place in enumerate(plain)]
+        ways = _in_step(members, text, marks, plain, height)
+        return next(
+            (
+                way
+                for way in ways
+                if not _is_crowded(way, marks, plain, drawn, height)
+                and not _hides_more(way, marks, plain, hidden)
+            ),
+            {},
+        )
+
+    for members in _lists_of(marks):
+        if in_rows & set(members):
+            # Text in the rows of a list of boxes goes where its row goes.
+            continue
+        text = {} if marks[members[0]].kind == "words" else _text_in_rows(members, marks)
+        # Text that is in the rows of two lists, one in the other, goes with the first.
+        text = {index: row for index, row in text.items() if index not in in_rows}
+        with_text = way_for(members, text)
+        if with_text:
+            in_rows |= text.keys()
+        # Boxes that find no way with their text go alone, and the text may be a list itself.
+        moved |= with_text or way_for(members, {})
+    return moved
+
+
+def _hides_more(
+    stepped: Mapping[int, Region],
+    marks: Sequence[PrintedMark],
+    plain: Sequence[Region],
+    hidden: Callable[[MarkKind, Region], bool],
+) -> bool:
+    """Tell whether a list in step loses something that is drawn where it is printed."""
+
+    return any(
+        hidden(marks[index].kind, place) and not hidden(marks[index].kind, plain[index])
+        for index, place in stepped.items()
+    )
+
+
+def _lists_of(marks: Sequence[PrintedMark]) -> list[list[int]]:
+    """The marks that may be lists, each from its top down. Those of boxes come first."""
+
+    alike: dict[tuple[MarkKind, str, float, float], list[int]] = {}
+    for index, mark in enumerate(marks):
+        same = (mark.kind, mark.colour, round(mark.x, 3), round(mark.height, 3))
+        alike.setdefault(same, []).append(index)
+    lists = [
+        sorted(members, key=lambda index: marks[index].y)
+        for members in alike.values()
+        if len(members) > 2
+    ]
+    return sorted(lists, key=lambda members: marks[members[0]].kind == "words")
+
+
+def _text_in_rows(members: Sequence[int], marks: Sequence[PrintedMark]) -> dict[int, int]:
+    """The text that is printed in the rows of a list: which mark it is, and the mark of its row.
+
+    A row reaches from where it starts to where the next one starts.
+    """
+
+    tops = [marks[index].y for index in members]
+    step = (tops[-1] - tops[0]) / (len(tops) - 1)
+    rows: dict[int, int] = {}
+    for index, mark in enumerate(marks):
+        # The middle of its first line, which may start a little above the box of its row.
+        middle = mark.y + (min(mark.line, mark.height) or mark.height) / 2
+        place = bisect_right(tops, middle) - 1
+        if mark.kind == "words" and place >= 0 and middle < tops[place] + step:
+            rows[index] = members[place]
+    return rows
+
+
+def _in_step(
+    members: Sequence[int],
+    text: Mapping[int, int],
+    marks: Sequence[PrintedMark],
+    plain: Sequence[Region],
+    height: int,
+) -> Iterator[dict[int, Region]]:
+    """The ways to draw the rows of a list and the ``text`` in them in step, the nearest first.
+
+    There is none for a list that is too long or too uneven for it.
+    """
+
+    tops = [marks[index].y * height for index in members]
+    one = members[0]
+    for rows in _rows_in_step(tops, marks[one].height * height, plain[one].height):
+        stepped = {
+            index: Region(plain[index].x, y, plain[index].width, high)
+            for index, (y, high) in zip(members, rows, strict=True)
+        }
+        for index, row in text.items():
+            # As far below the top of its row in every row. Moved by as much as its row, the two
+            # roundings would add up and the lines would stand at uneven steps.
+            below = _whole((marks[index].y - marks[row].y) * height)
+            stepped[index] = plain[index].translate((0, stepped[row].y + below - plain[index].y))
+        yield stepped
+
+
+def _rows_in_step(tops: Sequence[float], high: float, plain: int) -> list[list[tuple[int, int]]]:
+    """Where each row of a short list may start, and how high it is: the nearest way first.
+
+    ``tops`` and ``high`` are where the rows are printed, in half cells. ``plain`` is how high
+    one is when it is rounded by itself. Every row stays within a half cell of where it is
+    printed, so there is no way for a list that is too long.
+    """
+
+    steps = [below - above for above, below in pairwise(tops)]
+    if max(steps) - min(steps) >= _SLACK:
+        return []
+    printed = sum(steps) / len(steps)
+    step = _whole(printed)
+    if step < 2:
+        return []
+    if abs(high - printed) < _SLACK:
+        # Rows that touch in print.
+        high_here = step
+    else:
+        high_here = plain if high < _SMALL else _whole(high)
+    # The whole list is as near to where it is printed as it can be.
+    middle = sum(top - place * step for place, top in enumerate(tops)) / len(tops)
+    firsts = sorted({floor(middle), ceil(middle)}, key=lambda first: abs(first - middle))
+    return [
+        [(first + place * step, high_here) for place in range(len(tops))]
+        for first in firsts
+        if all(round(abs(first + place * step - top), 3) <= 1 for place, top in enumerate(tops))
+    ]
+
+
+def _is_crowded(
+    stepped: Mapping[int, Region],
+    marks: Sequence[PrintedMark],
+    plain: Sequence[Region],
+    drawn: Sequence[Region],
+    height: int,
+) -> bool:
+    """Tell whether text of a list would come to lie against other text that it was clear of.
+
+    One of the two lines would not be drawn. ``plain`` is where everything is printed, ``drawn``
+    where it is drawn so far, with the lists before this one in step.
+    """
+
+    now = [stepped.get(index, place) for index, place in enumerate(drawn)]
+    words = [index for index, mark in enumerate(marks) if mark.kind == "words"]
+    lines = {index: marks[index].line * height for index in words}
+    before = _Text({index: _lines_at(plain[index], lines[index]) for index in words})
+    after = _Text({index: _lines_at(now[index], lines[index]) for index in words})
+    return any(
+        after.lie_close(index, other) and not before.lie_close(index, other)
+        for index in words
+        if index in stepped
+        for other in words
+        if other != index
+    )
+
+
+@dataclass(frozen=True)
+class _Text:
+    """The lines of each text of a page, by the place of the text among the marks."""
+
+    lines: Mapping[int, Sequence[Region]]
+
+    def lie_close(self, one: int, other: int) -> bool:
+        """Tell whether a line of one text has no free half cell to a line of the other."""
+
+        return any(_next_to(line, here) for line in self.lines[one] for here in self.lines[other])
+
+
+def _next_to(one: Region, other: Region) -> bool:
+    """Tell whether no half cell is free between two things, one of them above the other."""
+
+    return one.grow((1, 0, 1, 0)).overlaps(other)
+
+
+def _lines_at(place: Region, line: float) -> list[Region]:
+    return [Region(place.x, row, place.width, 1) for row in _lines_of(place, line)]
+
+
+def _lines_of(place: Region, line: float) -> range:
+    """The rows where the lines of a text are drawn, a free half cell between two of them.
+
+    As many lines as a place of this height has in print, or as many as have room for all of
+    them. More would draw one line that is printed high as two.
+    """
+
+    rows = range(place.y, place.bottom, max(2, round(line)))
+    printed = round(place.height / line) if line > 0 else len(rows)
+    fit = sum(row - place.y + line <= place.height for row in rows)
+    return rows[: max(1, printed, fit)]
+
+
+def _cells_along(start: float, size: float) -> tuple[int, int]:
+    first = round(start)
+    if size < _SMALL:
+        return first, max(1, _whole(size))
+    return first, max(1, round(start + size) - first)
+
+
+def _whole(size: float) -> int:
+    """Rounded, and the same for sizes that only differ by how they were worked out."""
+    return round(round(size, 3))
+
+
+class _Box(NamedTuple):
+    """Where something is printed, in half cells of the page that are not rounded."""
+
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+    @property
+    def size(self) -> tuple[float, float]:
+        return self.right - self.left, self.bottom - self.top
+
+    def holds(self, other: _Box) -> bool:
+        return (
+            self.left <= other.left + _SLACK
+            and self.top <= other.top + _SLACK
+            and other.right <= self.right + _SLACK
+            and other.bottom <= self.bottom + _SLACK
+        )
+
+
+def _box_around(boxes: Sequence[_Box]) -> _Box:
+    return _Box(
+        min(box.left for box in boxes),
+        min(box.top for box in boxes),
+        max(box.right for box in boxes),
+        max(box.bottom for box in boxes),
+    )
+
+
+def _box_of(printed: PrintedMark | PrintedCode, page: tuple[int, int]) -> _Box:
+    width, height = page
+    left, top = printed.x * width, printed.y * height
+    return _Box(left, top, left + printed.width * width, top + printed.height * height)
+
+
+class _AroundCodes:
+    """Places what a design prints around one code: its frame, its card and what is on them.
+
+    A code stands on whole half cells. Rounded by itself, a frame around it would stand loose: a
+    half cell to one side at one size of the page, to the other at the next. So all of this keeps
+    its distance to the edges of the code, rounded once.
+    """
+
+    def __init__(self, page: PrintedPage, size: tuple[int, int]) -> None:
+        self.size = size
+        self.codes = [_box_of(code, size) for code in page.codes]
+        marks = [_box_of(mark, size) for mark in page.marks]
+        self.rooms = [self._room_of(code, marks) for code in self.codes]
+
+    def reach(self, codes: Iterable[int]) -> tuple[int, int]:
+        """How far these codes are apart at least, across and down, so that this fits between.
+
+        ``codes`` are their places among the codes of the page.
+        """
+
+        pairs = [(self.codes[index], self.rooms[index]) for index in codes]
+        across = [
+            sum(_margins(code.left - room.left, room.right - code.right)) for code, room in pairs
+        ]
+        down = [
+            sum(_margins(code.top - room.top, room.bottom - code.bottom)) for code, room in pairs
+        ]
+        return max(across, default=0) + 1, max(down, default=0) + 1
+
+    def _room_of(self, code: _Box, marks: Sequence[_Box]) -> _Box:
+        """What belongs to the code: the boxes around it alone that are not much larger."""
+
+        wide, high = (side * _CARD for side in code.size)
+        cards = [
+            mark
+            for mark in marks
+            if mark.size[0] <= wide
+            and mark.size[1] <= high
+            and [other for other in self.codes if mark.holds(other)] == [code]
+        ]
+        room = _box_around([code, *cards])
+        # Marks at the corners of a card may be printed a little outside it.
+        side = max(code.size)
+        hold, tick = max(_HOLD, side * _HOLD_OF_CODE), max(_TICK, side * _TICK_OF_CODE)
+        near = _Box(room.left - hold, room.top - hold, room.right + hold, room.bottom + hold)
+        ticks = [mark for mark in marks if max(mark.size) < tick and near.holds(mark)]
+        return _box_around([room, *ticks]) if cards else room
+
+    def region_of(self, mark: PrintedMark, tiles: Sequence[Region]) -> Region | None:
+        """The half cells of a mark that belongs to a code. None when it belongs to none.
+
+        ``tiles`` are the places where the codes are drawn.
+        """
+
+        box = _box_of(mark, self.size)
+        for code, tile, room in zip(self.codes, tiles, self.rooms, strict=False):
+            if room.holds(box):
+                across = (code.left, code.right), (tile.x, tile.right)
+                down = (code.top, code.bottom), (tile.y, tile.bottom)
+                x, right = _held(
+                    _beside((box.left, box.right), *across),
+                    _beside((room.left, room.right), *across),
+                )
+                y, bottom = _held(
+                    _beside((box.top, box.bottom), *down),
+                    _beside((room.top, room.bottom), *down),
+                )
+                region = Region(x, y, right - x, bottom - y)
+                if _is_on_two_sides(region, tile):
+                    # A frame has four sides or none: this one lies under the code.
+                    return tile
+                if mark.kind == "words" and _is_squeezed(box, code, region, tile):
+                    # The room of the code has no half cell left between them: no text then.
+                    return Region(x, y, 0, 0)
+                return region
+        return None
+
+    def clear_of_codes(self, mark: PrintedMark, region: Region, tiles: Sequence[Region]) -> Region:
+        """Text that is printed clear above or below a code, and would lie against it here.
+
+        It keeps the distance to where the code is drawn, with the frame that belongs to it.
+        """
+
+        if mark.kind != "words":
+            return region
+        box = _box_of(mark, self.size)
+        for code, tile, room in zip(self.codes, tiles, self.rooms, strict=False):
+            down = (code.top, code.bottom), (tile.y, tile.bottom)
+            frame = (room.top, room.bottom), _beside((room.top, room.bottom), *down)
+            # The code itself, then the frame around it.
+            for printed, drawn in (down, frame):
+                gap = max(printed[0] - box.bottom, box.top - printed[1])
+                against = Region(tile.x, drawn[0], tile.width, drawn[1] - drawn[0])
+                if 0 <= gap < _SMALL and _next_to(region, against):
+                    y, bottom = _beside((box.top, box.bottom), printed, drawn)
+                    return Region(region.x, y, region.width, bottom - y)
+        return region
+
+
+def _is_on_two_sides(region: Region, tile: Region) -> bool:
+    """Tell whether something around a code would reach past it on two opposite sides only.
+
+    By one half cell, which rounding gives to one pair of its sides and not to the other.
+    """
+
+    across = (tile.x - region.x, region.right - tile.right)
+    down = (tile.y - region.y, region.bottom - tile.bottom)
+    return {across, down} == {(0, 0), (1, 1)}
+
+
+def _is_squeezed(box: _Box, code: _Box, region: Region, tile: Region) -> bool:
+    """Tell whether something printed clear above or below a code lies against it when drawn."""
+
+    clear = _whole(max(code.top - box.bottom, box.top - code.bottom)) >= 1
+    return clear and _next_to(region, tile)
+
+
+def _beside(
+    mark: tuple[float, float], code: tuple[float, float], tile: tuple[int, int]
+) -> tuple[int, int]:
+    """Where something starts and ends along one side of a code that is drawn as the tile.
+
+    All three are a start and an end along that side. What reaches over the middle of the code
+    keeps the distance of both its ends to the ends of the code. Something else keeps its size
+    and the distance of its outer end. When it is printed clear of the code, it is clear of the
+    tile too.
+    """
+
+    start, end = mark
+    before, after = _margins(code[0] - start, end - code[1])
+    first, last = tile[0] - before, tile[1] + after
+    if start < sum(code) / 2 < end:
+        return first, max(last, first + 1)
+    size = max(1, _whole(end - start))
+    if end <= sum(code) / 2:
+        if _whole(code[0] - end) >= 1:
+            first = min(first, tile[0] - size - 1)
+        return first, first + size
+    if _whole(start - code[1]) >= 1:
+        last = max(last, tile[1] + size + 1)
+    return last - size, last
+
+
+def _margins(before: float, after: float) -> tuple[int, int]:
+    """How far something reaches past the two ends of a code, in whole half cells."""
+
+    if abs(before - after) < _SLACK:
+        # As far on both sides in print, so as far on both sides here.
+        before = after = (before + after) / 2
+    return _whole(before), _whole(after)
+
+
+def _held(span: tuple[int, int], room: tuple[int, int]) -> tuple[int, int]:
+    """A start and an end, moved back into the room they belong to where they stick out."""
+
+    start, end = span
+    shift = max(room[0] - start, 0) + min(room[1] - end, 0)
+    return start + shift, end + shift
+
+
+def _around(title: Region) -> Region:
+    """The cells of a title, with the one before and the one after it."""
+    return title.grow((0, 1, 0, 1))
+
+
+def _clear_of_title(kind: MarkKind, region: Region, title: Region, above: bool) -> Region | None:
+    """Keep the title free. None when the mark is left out for it.
+
+    Text and small boxes that run into the title are left out. A line across it moves to the half
+    cell before the title when it is printed ``above`` it, else to the one after it.
+    """
+
+    if not region.overlaps(_around(title)):
+        return region
+    if kind == "words":
+        return None
+    if kind == "fill" and region.height <= 2:
+        row = title.y - 1 if above else title.bottom
+        is_line = region.width > title.width
+        return Region(region.x, row, region.width, 1) if is_line and row >= 0 else None
+    return region
+
+
+class _PlacedCodes(NamedTuple):
+    """Where the codes of a page are drawn.
+
+    ``room`` is what they take together when they stand in rows and columns, with ``gap`` half
+    cells between two rows. None when they don't.
+    """
+
+    tiles: tuple[Region, ...]
+    room: Region | None = None
+    gap: int = 0
+
+    def hide(self, kind: MarkKind, region: Region) -> bool:
+        """Tell whether something printed among the codes would run into them at this size."""
+
+        if self.room is None:
+            return False
+        if kind != "words":
+            # The card of one code, or the box of its name. It lies mostly behind the codes.
+            around = self.room.grow((_CARD_MARGIN,) * 4)
+            holds = sum(region.contains_region(tile) for tile in self.tiles)
+            return holds <= 1 and 2 * region.intersection(around).area >= region.area
+        if self.gap < _ROOM_FOR_NAMES:
+            # No name fits between two rows, so the first row has none above it either. Nor does
+            # the foot of the page touch the last row.
+            return region.overlaps(self.room.grow((self.gap, 0, 1, 0)))
+        return any(_next_to(tile, region) for tile in self.tiles)
+
+
+def _place_codes(
+    codes: Sequence[PrintedCode],
+    page: tuple[int, int],
+    title: Region,
+    end: int,
+    around: _AroundCodes,
+) -> _PlacedCodes:
+    """Place the codes of a page that is drawn as it is printed, above the half cell ``end``.
+
+    Codes that stand in rows and columns get whole cells between them, the same everywhere, or
+    rounding would make some gaps wider than others. They stay below a title that they would run
+    into, and come closer to each other when the page is too short for that. Where what is
+    printed ``around`` each code is drawn, they keep room for it between them.
+    """
+
+    width, height = page
+    sizes = [round(code.width, 2) for code in codes]
+    if len(set(sizes)) == 1 and len(codes) > 1:
+        reach = around.reach(range(len(codes)))
+        return _place_together(codes, page, title, end, reach, alone=True)
+    # Codes of one size stand together, the others where they are printed.
+    tiles: dict[int, Region] = {}
+    for size in set(sizes):
+        group = [index for index, other in enumerate(sizes) if other == size]
+        if len(group) > 1:
+            together = _place_together(
+                [codes[index] for index in group], page, title, end, around.reach(group)
+            )
+            tiles.update(zip(group, together.tiles, strict=True))
+        else:
+            tiles[group[0]] = _true_place(codes[group[0]], width, height, end)
+    return _PlacedCodes(tuple(tiles[index] for index in range(len(codes))))
+
+
+def _place_together(
+    codes: Sequence[PrintedCode],
+    page: tuple[int, int],
+    title: Region,
+    end: int,
+    reach: tuple[int, int],
+    *,
+    alone: bool = False,
+) -> _PlacedCodes:
+    """Place codes of one size, which stand in rows, in columns or in both.
+
+    They keep ``reach`` half cells between them, for what is printed around each. ``alone`` says
+    that the page has no codes of another size.
+    """
+
+    width, height = page
+    # Places that differ by less than rounding are one column or row.
+    lefts, tops = [round(code.x, 3) for code in codes], [round(code.y, 3) for code in codes]
+    columns, rows = sorted(set(lefts)), sorted(set(tops))
+    first = codes[0]
+    across, down = _step(columns, width), _step(rows, height)
+    # In rows and columns that have the page for themselves, the cards of the codes are left out,
+    # and two free half cells are enough.
+    free = (2, 2) if alone and min(len(columns), len(rows)) > 1 else reach
+    side = max(2, min(round(first.width * width), across - free[0], down - free[1]))
+    # The block of them keeps its middle.
+    middle_x = (columns[0] + columns[-1] + first.width) / 2 * width
+    middle_y = (rows[0] + rows[-1] + first.height) / 2 * height
+    wide = (len(columns) - 1) * across + side
+    left = round(middle_x - wide / 2)
+    below_title = title.bottom if left < title.right and title.x < left + wide else 0
+    if len(rows) < 2:
+        # One row has no step down that could give way first.
+        down = side
+    while below_title + (len(rows) - 1) * down + side > end and side > 2:
+        down, side = down - 1, side - (0 if down > side + 1 else 1)
+    wide, high = (len(columns) - 1) * across + side, (len(rows) - 1) * down + side
+    left = round(middle_x - wide / 2)
+    top = max(below_title, min(round(middle_y - high / 2), end - high))
+    tiles = tuple(
+        Region(left + columns.index(x) * across, top + rows.index(y) * down, side, side)
+        for x, y in zip(lefts, tops, strict=True)
+    )
+    if min(len(columns), len(rows)) < 2:
+        # One row or one column of them. What is printed around each stays.
+        return _PlacedCodes(tiles)
+    return _PlacedCodes(tiles, Region(left, top, wide, high), down - side)
+
+
+def _step(places: Sequence[float], size: int) -> int:
+    """How far the codes of two columns or rows are apart: whole half cells, the same for all.
+
+    The whole page when there is one column or row only, which then sets no limit.
+    """
+    if len(places) < 2:
+        return size
+    return max(3, round((places[-1] - places[0]) * size / (len(places) - 1)))
+
+
+def _true_place(code: PrintedCode, width: int, height: int, end: int) -> Region:
+    """A square around the middle of the code, of the nearest whole size to the printed one."""
+
+    side = max(2, round(code.width * width))
+    x = round((code.x + code.width / 2) * width - side / 2)
+    y = round((code.y + code.height / 2) * height - side / 2)
+    return Region(x, min(y, max(0, end - side)), side, side)
 
 
 def _code_squares(
     codes: Sequence[PrintedCode], page: tuple[int, int], body: Region
 ) -> list[Region]:
-    """Make room for the codes: around where they are printed, and as large as they can be.
+    """Make room for the codes of a simple page: around their places, as large as they can be.
 
     Codes that are printed in one size are drawn in one size. On a page that is too small for all
     of them, some are left out, so that the others don't run into one block.
@@ -629,16 +1652,42 @@ def _code_squares(
             else:
                 growing.remove(printed)
     drawn: list[Region] = []
-    for code in codes:
-        place = square(code, sides[code.width])
+    for place in _rows_in_one_step([square(code, sides[code.width]) for code in codes], body):
         if all(_are_apart(place, other, 1) for other in drawn):
             drawn.append(place)
     return drawn
 
 
+def _rows_in_one_step(places: Sequence[Region], body: Region) -> list[Region]:
+    """Give the codes of one size in one row one step from each to the next.
+
+    Rounded one by one, codes that are printed as far apart each time have one half cell between
+    two of them and two between the next.
+    """
+
+    rows: dict[tuple[int, int], list[int]] = {}
+    for index, place in enumerate(places):
+        rows.setdefault((place.y, place.width), []).append(index)
+    stepped = list(places)
+    for members in rows.values():
+        members.sort(key=lambda index: places[index].x)
+        lefts = [places[index].x for index in members]
+        steps = [after - before for before, after in pairwise(lefts)]
+        if len(members) < 3 or max(steps) - min(steps) != 1:
+            continue
+        step = round(sum(steps) / len(steps))
+        first = round(sum(lefts) / len(lefts) - step * (len(lefts) - 1) / 2)
+        first = max(
+            body.x, min(first, body.right - step * (len(lefts) - 1) - places[members[0]].width)
+        )
+        for place, index in enumerate(members):
+            stepped[index] = places[index].translate((first + place * step - lefts[place], 0))
+    return stepped
+
+
 def _are_crowded(sides: Sequence[int], page_width: int) -> bool:
     smallest = min(sides)
-    return len(sides) > 1 and smallest >= _DOTTED and smallest > _CROWDED * page_width
+    return len(sides) > 1 and smallest >= _CORNERED and smallest > _CROWDED * page_width
 
 
 def _have_room(squares: Sequence[Region], body: Region, page_width: int) -> bool:
@@ -655,33 +1704,42 @@ def _are_apart(one: Region, other: Region, gap: int) -> bool:
     return not one.grow((gap, gap, gap, gap)).overlaps(other)
 
 
-def _draw_code(canvas: _Canvas, square: Region, ink: Color, seed: int, *, crowded: bool) -> None:
-    """Draw a sign for a code: three corners and some dots, always the same for one ``seed``.
+def _draw_code(
+    canvas: _Canvas, square: Region, paper: Color, ink: Color, seed: int, *, calm: bool
+) -> None:
+    """Draw a sign for a code: a light tile with three corners, always the same for one ``seed``.
 
-    One that is too small for corners is only a ring. So is a small one on a crowded page, where
-    corners would not tell to which code they belong.
+    A large one has loose dots between the corners, fewer and fainter ones on a ``calm`` page.
 
     The corners of a real code are 7 dots wide. These never are, so no camera takes it for one.
     """
 
     side = square.width
-    sizes = ((14, 5), (7, 3), (7 if crowded else _DOTTED, 2), (0, side))
-    corner = next(size for least, size in sizes if side >= least)
-    starts = {(0, 0), (side - corner, 0), (0, side - corner)}
+    dot = paper.blend(ink, _CALM_DOT if calm else _DOT)
+    corner_ink = paper.blend(ink, _CORNER)
+    dots_on = _CALM_DOTS_ON if calm else _DOTS_ON
+    canvas.fill(square, paper.blend(ink, _TILE))
+    corner = next(
+        size
+        for least, size in ((_LARGE_CORNERS, 5), (_RING_CORNERS, 3), (_CORNERED, 2), (0, 1))
+        if side >= least
+    )
+    starts = ((0, 0), (side - corner, 0), (0, side - corner))
+    dotted = side >= _DOTS_FROM
     dice = Random(seed)
     for y in range(side):
         for x in range(side):
-            inside = next(
-                (
-                    (x - left, y - top)
-                    for left, top in starts
-                    if left - 1 <= x <= left + corner and top - 1 <= y <= top + corner
-                ),
-                None,
+            is_corner = any(_is_corner_dot(x - left, y - top, corner) for left, top in starts)
+            # A corner keeps a free dot around it.
+            near = any(
+                left - 1 <= x <= left + corner and top - 1 <= y <= top + corner
+                for left, top in starts
             )
-            dotted = dice.random() < 0.5
-            if dotted if inside is None else _is_corner_dot(*inside, corner):
-                canvas.fill(Region(square.x + x, square.y + y, 1, 1), ink)
+            loose = dice.random() < dots_on
+            if is_corner:
+                canvas.fill(Region(square.x + x, square.y + y, 1, 1), corner_ink)
+            elif loose and dotted and not near:
+                canvas.fill(Region(square.x + x, square.y + y, 1, 1), dot)
 
 
 def _is_corner_dot(x: int, y: int, size: int) -> bool:
@@ -697,7 +1755,7 @@ def _colours_of(widget: Widget, names: Sequence[str]) -> list[Color]:
 
 
 class PageFan(Widget):
-    """Papers that lie over each other, as large as there is room for."""
+    """The papers of a task, as large as there is room for."""
 
     COMPONENT_CLASSES = {"page-fan--paper", "page-fan--ink", "page-fan--shadow"}
     ALLOW_SELECT = False
@@ -1220,52 +2278,89 @@ class PageWall(Widget):
         return _draw_wall(self.piles, self.planned, width, height, look)[y]
 
 
-# Two rows of the picture make one line.
-_LOGO = """\
-.......#####..................##..##......
-.....##########..........###..##..##......
-...##############......#####..##..##......
-..################....#######.............
-.######......######..######...###.##..##..
-.#####........#####.######....###.##..##..
-#####...........##.######.........##..##..
-#####.............#####...................
-####.............#####.............###.###
-####............######.#...........###.###
-#####..........######.###..........###.###
-#####.........######.#####......##........
-.#####.......######..######.....##..##....
-..################....############..##....
-...##############......#########..........
-....###########..........#######.##.......
-......######................####..#.......
-..........................................
-""".splitlines()
+# The logo has free room around it: three rows of dots above, two below, and a column on each
+# side. The swell is a dot higher than the loop, and the squares fly off to the right and up. Two
+# rows of dots make one line.
+_LOGO_ABOVE, _LOGO_BELOW = 3, 2
+_LOGO_LINES = (_LOGO_ABOVE + len(LOGO) + _LOGO_BELOW) // 2
+_LOGO_COLUMNS = LOGO_WIDTH + 2
+# One round of the swell, and the moments of it that are drawn.
+_LOGO_ROUND = 1.8
+_LOGO_FRAMES = 36
+_LOGO_STILL = dict.fromkeys(LOGO_CELLS, PLAIN)
 
 
 class Logo(Widget):
-    """The loop that falls apart into squares."""
+    """The loop that falls apart into squares. While it ``moves``, a swell runs along the loop."""
 
-    COMPONENT_CLASSES = {"logo--start", "logo--end"}
+    COMPONENT_CLASSES = {"logo--start", "logo--end", "logo--deep", "logo--light"}
     ALLOW_SELECT = False
 
+    # The screen says when the logo may move. It has no clock while it may not.
+    moves: reactive[bool] = reactive(False)
+    # The moment of the round that is drawn. None while the logo stands still.
+    frame: reactive[int | None] = reactive(None)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._clock: Timer | None = None
+
+    def on_mount(self) -> None:
+        pause = not self.moves
+        self._clock = self.set_interval(_LOGO_ROUND / _LOGO_FRAMES, self.step_on, pause=pause)
+
+    def watch_moves(self, moves: bool) -> None:
+        if self._clock is None:
+            return
+        if moves:
+            self._clock.resume()
+        else:
+            self._clock.pause()
+            self.frame = None
+
+    def step_on(self) -> None:
+        """Draw the next moment. Stand still without animations, and while nobody looks."""
+        app = self.app
+        if not self.moves or app.animation_level == "none" or not app.app_focus:
+            self.frame = None
+        else:
+            self.frame = 0 if self.frame is None else (self.frame + 1) % _LOGO_FRAMES
+
     def render_line(self, y: int) -> Strip:
-        width, _ = self.size
-        ground = self.background_colors[1]
-        if not 0 <= y < len(_LOGO) // 2:
-            return Strip.blank(width, Style(bgcolor=ground.rich_color))
-        start, end = _colours_of(self, ("logo--start", "logo--end"))
-        colours = Gradient((0, start), (1, end))
+        colours = _colours_of(self, ("logo--start", "logo--end", "logo--deep", "logo--light"))
+        return _logo_line(y, self.size, self.frame, (self.background_colors[1], *colours))
 
-        def cell(column: int, upper: str, lower: str) -> Segment:
-            colour = colours.get_color(column / (len(_LOGO[0]) - 1))
-            halves = [colour if dot == "#" else ground for dot in (upper, lower)]
-            style = Style(color=halves[0].rich_color, bgcolor=halves[1].rich_color)
-            return Segment("▀", style)
 
-        pairs = zip(_LOGO[2 * y], _LOGO[2 * y + 1], strict=True)
-        cells = [cell(column, *pair) for column, pair in enumerate(pairs)]
-        return Strip(cells).adjust_cell_length(width, Style(bgcolor=ground.rich_color))
+@lru_cache(maxsize=1024)
+def _logo_line(y: int, room: Size, frame: int | None, look: tuple[Color, ...]) -> Strip:
+    """One line of the logo at one moment. The same lines come again with every round."""
+    ground, start, end, deep, light = look
+    width, height = room
+    # As large as the room allows, in whole steps, so that every dot stays a clean square.
+    step = max(1, min(width // _LOGO_COLUMNS, height // _LOGO_LINES))
+    # In the middle of the room. A square flies as far as there is room to the right.
+    left = (width - step * LOGO_WIDTH) // 2
+    flight = max(0, min(FLIGHT, (width - left) // step - LOGO_WIDTH))
+    dots = _LOGO_STILL if frame is None else logo_moment(frame / _LOGO_FRAMES, flight)
+    rows = [(2 * y + half) // step - _LOGO_ABOVE for half in (0, 1)]
+    colours = Gradient((0, start), (1, end))
+    last = step * LOGO_WIDTH - 1
+
+    def half(column: int, row: int) -> Color:
+        tone = dots.get(((column - left) // step, row))
+        if tone is None:
+            return ground
+        colour = colours.get_color(min(1.0, max(0.0, (column - left) / last)))
+        if tone == PLAIN:
+            return colour
+        return colour.blend(deep, 0.32) if tone == DEEP else colour.blend(light, 0.5)
+
+    def cell(column: int) -> Segment:
+        upper, lower = (half(column, row) for row in rows)
+        return Segment("\u2580", Style(color=upper.rich_color, bgcolor=lower.rich_color))
+
+    # Cells of one colour become one piece, or a moving logo would send far more than it shows.
+    return Strip([cell(column) for column in range(width)], width).simplify()
 
 
 __all__ = [
@@ -1282,6 +2377,7 @@ __all__ = [
     "Pile",
     "PrintedBand",
     "PrintedCode",
+    "PrintedMark",
     "PrintedPage",
     "SetupPapers",
     "SetupPicture",

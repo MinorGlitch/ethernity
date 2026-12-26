@@ -37,6 +37,7 @@ from ethernity.app.desk.pictures import Fan, PageFan
 from ethernity.app.desk.settings import Settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.models import TaskExecutionResult
+from ethernity.tasks.page_sketch import Mark
 
 # The smallest window that shows the desk. Written out here, so that a change of it is noticed.
 _COLUMNS, _LINES = 116, 34
@@ -278,8 +279,6 @@ class Desk:
 @dataclass(frozen=True)
 class Band:
     fill: str
-    phrases: tuple[str, ...]
-    ink: str
 
 
 @dataclass(frozen=True)
@@ -295,7 +294,6 @@ class SamplePage:
     """A printed page with made-up facts, for a test or a picture."""
 
     title: str = "MAIN DOCUMENT"
-    subtitle: str | None = None
     band: Band | None = None
     codes: tuple[CodeSlot, ...] = ()
     paper: str = "#ffffff"
@@ -304,6 +302,8 @@ class SamplePage:
     rule: str | None = "#000000"
     width_mm: float = 210
     height_mm: float = 297
+    marks: tuple[Mark, ...] = ()
+    title_at: tuple[float, float] = (0.07, 0.05)
 
 
 @dataclass(frozen=True)

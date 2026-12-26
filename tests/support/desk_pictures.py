@@ -35,6 +35,8 @@ from tests.visual.snapshot_support import assert_svg_snapshot
 
 Size = tuple[int, int]
 USUAL, SMALLEST, LARGE = (120, 36), (116, 34), (160, 45)
+# A window in which the column of Home is twice as large.
+DOUBLE = (205, 54)
 
 SNAPSHOTS = Path(__file__).parents[1] / "visual" / "snapshots"
 
@@ -323,6 +325,7 @@ def picture_faults(listed: Mapping[str, Sequence[Picture]], snapshots: Path) -> 
 
 __all__ = [
     "ARCHIVE",
+    "DOUBLE",
     "FILES",
     "LARGE",
     "MANY_FILES",

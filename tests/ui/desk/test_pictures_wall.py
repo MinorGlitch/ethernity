@@ -178,7 +178,7 @@ def test_a_pile_that_is_not_counted_has_no_number() -> None:
 
 def test_only_a_page_with_a_band_shows_one() -> None:
     pile = _piles(_plan())[0]
-    page = replace(PAGE, band=Band(ORANGE, (), "#101010"))
+    page = replace(PAGE, band=Band(ORANGE))
     with_band = replace(pile, document=replace(pile.document, page=page))
     assert ORANGE in _drawn([with_band]).colours()
     assert ORANGE not in _drawn([pile]).colours()
