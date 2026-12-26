@@ -11,7 +11,7 @@ Updated backups also have chain-wide limits.
 ## How much fits on paper?
 
 A recovery phrase or short note usually fits on one QR page. With the default Sentinel design
-on A4, a 10 KB file that does not compress takes 3 QR pages, or 19 pages if you print the text
+on A4, a 10 KB file that does not compress takes 3 QR pages, or 18 pages if you print the text
 fallback, recovery sheets, and inventory too. Text often compresses well; photos and ZIP files
 usually shrink little. The 1 MiB limit is a ceiling, not a recommended amount to print.
 
