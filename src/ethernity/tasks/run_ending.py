@@ -269,6 +269,24 @@ def ending_from_error(
     return _failed(failure, _error_text(chain, secrets), progress, stories, answered=has_words)
 
 
+def key_test_failed(ending: RunEnding, progress: RunProgress) -> bool:
+    """Whether the run failed while it tested the key with the new pages, so nothing was saved."""
+
+    failed = ending.kind in ("failed_before_saving", "no_usable_result")
+    return (
+        failed
+        and ending.saved == "nothing"
+        and progress.testing
+        and not (progress.test.backup_is_open)
+    )
+
+
+def ended_well(ending: RunEnding) -> bool:
+    """Whether the run saved all that it made, as far as anybody can see."""
+
+    return ending.kind in ("done", "done_with_notes", "done_uncounted")
+
+
 def ending_from_stop(*, progress: RunProgress, stories: RunStories) -> RunEnding:
     """The ending of a run that was stopped. It can't be stopped any more once it is saving."""
 
@@ -600,8 +618,10 @@ __all__ = [
     "SaveWatch",
     "SavedState",
     "SuccessKind",
+    "ended_well",
     "ending_from_error",
     "ending_from_result",
     "ending_from_stop",
+    "key_test_failed",
     "error_words",
 ]

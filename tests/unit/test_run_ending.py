@@ -29,12 +29,14 @@ from ethernity.tasks.run_ending import (
     SavedState,
     SaveWatch,
     SuccessKind,
+    ended_well,
     ending_from_error,
     ending_from_result,
     ending_from_stop,
     error_words,
+    key_test_failed,
 )
-from ethernity.tasks.run_progress import RunProgress, StageProgress
+from ethernity.tasks.run_progress import KeyTest, RunProgress, StageProgress
 from ethernity.tasks.shown_text import shown_text
 
 SECRET = "correct horse battery staple"
@@ -944,3 +946,116 @@ def test_one_saved_place_is_enough_to_not_run_again(tmp_path: Path) -> None:
     fill(tmp_path / "update-01")
 
     assert watch.after() == "there"
+
+
+# Whether the test of the key failed
+
+
+TESTING = RunProgress(
+    stages=(
+        StageProgress("Create and check PDFs", "done"),
+        StageProgress("Test the key", "running"),
+        StageProgress("Save", "waiting"),
+    ),
+    testing=True,
+)
+OPENED = KeyTest(sheets=(1, 2), key_is_back=True, backup_is_open=True)
+
+
+@pytest.mark.parametrize(
+    "test",
+    (
+        KeyTest(),
+        KeyTest(sheets=(1,)),
+        KeyTest(sheets=(1, 2)),
+        replace(OPENED, backup_is_open=False),
+    ),
+    ids=("nothing read", "one sheet read", "no key", "key and no backup"),
+)
+@pytest.mark.parametrize("words", ("the sheets give another passphrase", ""))
+def test_a_failure_while_the_key_is_tested_is_a_failed_test(
+    stories: Stories, test: KeyTest, words: str
+) -> None:
+    progress = replace(TESTING, test=test)
+
+    ending = failed(stories, ValueError(words), progress)
+
+    assert ending.kind == ("failed_before_saving" if words else "no_usable_result")
+    assert key_test_failed(ending, progress)
+
+
+def test_a_run_that_ends_its_test_without_a_result_failed_it(stories: Stories) -> None:
+    ending = ending_from_result(None, progress=TESTING, saved="nothing", stories=stories)
+
+    assert key_test_failed(ending, TESTING)
+
+
+@pytest.mark.parametrize("test", (OPENED, KeyTest(backup_is_open=True)), ids=("sheets", "none"))
+def test_a_failure_after_the_backup_was_opened_is_no_failed_test(
+    stories: Stories, test: KeyTest
+) -> None:
+    progress = replace(TESTING, test=test)
+
+    assert not key_test_failed(failed(stories, ValueError("late"), progress), progress)
+
+
+@pytest.mark.parametrize("progress", (READING, MAKING), ids=("reading", "making"))
+def test_a_failure_before_the_test_is_no_failed_test(
+    stories: Stories, progress: RunProgress
+) -> None:
+    assert not key_test_failed(failed(stories, ValueError("early"), progress), progress)
+
+
+def test_a_stop_during_the_test_is_no_failed_test(stories: Stories) -> None:
+    progress = replace(TESTING, test=KeyTest(sheets=(1,))).as_stopping()
+
+    ending = ending_from_stop(progress=progress, stories=stories)
+
+    assert ending.kind == "stopped"
+    assert not key_test_failed(ending, progress)
+
+
+@pytest.mark.parametrize("test", (KeyTest(), OPENED), ids=("not opened", "opened"))
+@pytest.mark.parametrize("saved", ("nothing", "there", "unknown"))
+def test_a_failure_while_saving_is_no_failed_test(
+    stories: Stories, test: KeyTest, saved: SavedState
+) -> None:
+    progress = replace(SAVING, testing=True, test=test)
+
+    ending = failed(stories, ValueError("disk"), progress, saved)
+
+    assert not key_test_failed(ending, progress)
+
+
+@pytest.mark.parametrize("saved", ("nothing", "there", "unknown"))
+def test_a_run_that_saved_did_not_fail_its_test(stories: Stories, saved: SavedState) -> None:
+    progress = replace(SAVING, testing=True, test=OPENED)
+
+    ending = ending_from_result(succeeded(2), progress=progress, saved=saved, stories=stories)
+
+    assert not key_test_failed(ending, progress)
+
+
+# Whether the run ended well
+
+
+@pytest.mark.parametrize(
+    ("kind", "well"),
+    [
+        ("done", True),
+        ("done_with_notes", True),
+        ("done_uncounted", True),
+        ("partly_done", False),
+        ("save_unknown", False),
+        ("saved_not_found", False),
+        ("stopped", False),
+        ("failed_before_saving", False),
+        ("failed_while_saving", False),
+        ("saved_not_confirmed", False),
+        ("no_usable_result", False),
+    ],
+)
+def test_only_a_run_that_saved_everything_ended_well(kind: EndingKind, well: bool) -> None:
+    ending = RunEnding(kind=kind, story=RunStory(title="", sentence=""), saved="there")
+
+    assert ended_well(ending) is well

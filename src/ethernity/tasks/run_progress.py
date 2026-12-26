@@ -7,24 +7,72 @@ it does not understand.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.tasks.models import DocumentKind, TaskIssue
-from ethernity.tasks.page_plan import DocumentPages
+from ethernity.tasks.page_plan import DocumentPages, PagePlan
 from ethernity.tasks.task_types import TaskKey
 from ethernity.workflows.shared import issue_codes
 
 StageState = Literal["waiting", "running", "done"]
+# What a recovery sheet has to do with the test of the key: it was read back, it is one of those
+# that will be, or the test does without it.
+SheetPart = Literal["read", "awaited", "spare"]
 
 
 @dataclass(frozen=True, slots=True)
 class StageProgress:
     name: str
     state: StageState
+
+
+@dataclass(frozen=True, slots=True)
+class PdfPages:
+    """One planned PDF during a run: how many of its pages are drawn, and how many were read back
+    from the PDF without a fault."""
+
+    document: DocumentPages
+    drawn: int = 0
+    checked: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class KeyTest:
+    """How far the test with the new pages is. Nothing in here is ahead of the run.
+
+    - ``sheets`` are the numbers of the recovery sheets that were read back from their PDFs and
+      belong to the new backup, in the order they were read.
+    - ``key_is_back`` is True once those sheets gave the passphrase of the backup. A backup
+      without sheets has nothing to give it back, so it stays False.
+    - ``backup_is_open`` is True once the backup was opened and its signature was right.
+    """
+
+    sheets: tuple[int, ...] = ()
+    key_is_back: bool = False
+    backup_is_open: bool = False
+
+    def parts(self, sheets: int, needed: int) -> tuple[SheetPart, ...]:
+        """What each of ``sheets`` sheets has to do with the test, when ``needed`` open the backup.
+
+        The run reads them in their order until it has enough, so those not read yet with the
+        lowest numbers are awaited.
+        """
+
+        awaited = max(0, needed - len(self.sheets))
+        parts: list[SheetPart] = []
+        for number in range(1, sheets + 1):
+            if number in self.sheets:
+                parts.append("read")
+            elif awaited:
+                awaited -= 1
+                parts.append("awaited")
+            else:
+                parts.append("spare")
+        return tuple(parts)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -35,11 +83,16 @@ class RunProgress:
     - ``document`` is being made or checked now, or comes next. ``document_number`` says which of
       the sheets it is.
     - ``page`` of ``pages`` is drawn. ``pages`` is None until the document is begun. When all are
-      drawn, the document is being checked.
+      drawn, the document is being checked. ``checked`` of them were read back from the PDF
+      without a fault.
+    - ``testing`` is True from the stage on that tests the key, also after the run failed there.
+      ``test`` says how far that test is.
     - ``finished`` are made and checked.
     - ``pdfs`` is how many there will be in all. None while that is not known.
     - ``folder`` is where the result goes.
     - ``files_done`` of ``files_total`` are written. Only when files are restored.
+    - ``loaded`` are the name and the size of each file that the run has loaded to put into a
+      new backup, the largest first. Empty until it has, and for the other tasks.
     """
 
     stages: tuple[StageProgress, ...]
@@ -47,6 +100,9 @@ class RunProgress:
     document_number: int | None = None
     page: int = 0
     pages: int | None = None
+    checked: int = 0
+    testing: bool = False
+    test: KeyTest = KeyTest()
     finished: tuple[DocumentPages, ...] = ()
     pdfs: int | None = None
     warnings: tuple[TaskIssue, ...] = ()
@@ -55,6 +111,7 @@ class RunProgress:
     stopping: bool = False
     files_done: int = 0
     files_total: int | None = None
+    loaded: tuple[tuple[str, int], ...] = ()
 
     @property
     def stage(self) -> str | None:
@@ -66,6 +123,51 @@ class RunProgress:
         """The same moment after a stop was accepted. The core sends nothing more until it ends."""
 
         return replace(self, can_stop=False, stopping=True)
+
+    def follows(self, plan: PagePlan) -> bool:
+        """Whether the run makes the PDFs of the plan so far, in their order, and all were counted.
+
+        Only then does every page have a place before it is made.
+        """
+
+        planned = plan.documents
+        if not planned or not all(document.pages for document in planned):
+            return False
+        made = len(self.finished)
+        if self.pdfs not in (None, len(planned)) or made > len(planned):
+            return False
+        as_planned = all(
+            (now.kind, now.number) == (then.kind, then.number)
+            for now, then in zip(self.finished, planned, strict=False)
+        )
+        if self.document is None or not as_planned:
+            return as_planned
+        if made == len(planned):
+            return False
+        slot = planned[made]
+        return (slot.kind, slot.number) == (self.document, self.document_number)
+
+    def printed(self, plan: PagePlan) -> tuple[PdfPages, ...]:
+        """How far every PDF of the plan is, page by page. Empty when the run does not follow it.
+
+        A PDF that has another number of pages than was counted is given with those it has.
+        """
+
+        if not self.follows(plan):
+            return ()
+        made = len(self.finished)
+        pdfs = []
+        for index, document in enumerate(plan.documents):
+            if index < made:
+                pages = self.finished[index].pages or document.pages or 0
+                pdfs.append(PdfPages(replace(document, pages=pages), pages, pages))
+            elif index == made and self.document is not None:
+                pages = self.pages or document.pages or 0
+                drawn, checked = min(self.page, pages), min(self.checked, pages)
+                pdfs.append(PdfPages(replace(document, pages=pages), drawn, checked))
+            else:
+                pdfs.append(PdfPages(document))
+        return tuple(pdfs)
 
 
 # Hands progress over to the screen, from the thread that does the work. It must not wait and must
@@ -85,10 +187,13 @@ class _Stage:
     phases: frozenset[str]
     makes: bool = False
     checks: bool = False
+    tests_key: bool = False
 
 
-def _stage(name: str, *phases: str, makes: bool = False, checks: bool = False) -> _Stage:
-    return _Stage(name, frozenset(phases), makes=makes, checks=checks)
+def _stage(
+    name: str, *phases: str, makes: bool = False, checks: bool = False, tests_key: bool = False
+) -> _Stage:
+    return _Stage(name, frozenset(phases), makes=makes, checks=checks, tests_key=tests_key)
 
 
 _READING = ("plan", "configuration", "source", "scan", "authentication")
@@ -96,7 +201,7 @@ _READING = ("plan", "configuration", "source", "scan", "authentication")
 _MAKE_BACKUP = (
     _stage("Encrypt backup", "prepare", "encrypt", "shard"),
     _stage("Create and check PDFs", "output", "render", makes=True),
-    _stage("Test the key", "verify"),
+    _stage("Test the key", "verify", tests_key=True),
     _stage("Save", "save"),
 )
 
@@ -235,7 +340,8 @@ class RunEvents:
             if not stage.checks:
                 progress = self._close_document(progress)
             self._made_before = len(progress.finished)
-            progress = replace(progress, stages=self._stage_states())
+            testing = progress.testing or stage.tests_key
+            progress = replace(progress, stages=self._stage_states(), testing=testing)
         if phase == "render" and stage.makes:
             progress = self._name_next(progress)
         return progress
@@ -273,8 +379,16 @@ class RunEvents:
         match phase, payload.get("unit"):
             case "render", "pages":
                 return self._after_page(_kind(_DRAWN, details.get("document_type")), done, total)
+            case "render", "checked pages":
+                return self._after_checked_page(
+                    _kind(_DRAWN, details.get("document_type")), done, total
+                )
             case "render", "documents":
                 return self._after_document(_kind(_CHECKED, details.get("kind")), done, total)
+            case "verify", "sheets" | "keys" | "backups" as part:
+                return self._after_test(part, details)
+            case "input", "files":
+                return replace(self._progress, loaded=_loaded_files(details.get("files")))
             case "write", "files":
                 # The core counts the files again while it saves them.
                 files_done = max(done, self._progress.files_done)
@@ -291,6 +405,28 @@ class RunEvents:
             return replace(progress, page=max(page, progress.page), pages=pages)
         progress = self._name(self._close_document(progress), kind)
         return replace(progress, page=page, pages=pages)
+
+    def _after_checked_page(self, kind: DocumentKind | None, page: int, pages: int) -> RunProgress:
+        """A page of the document that is open was read back. Of another one it says nothing."""
+
+        progress = self._progress
+        if kind is None or progress.document != kind or progress.pages != pages:
+            return progress
+        return replace(progress, checked=max(page, progress.checked))
+
+    def _after_test(self, part: object, details: Mapping[str, object]) -> RunProgress:
+        progress = self._progress
+        test = progress.test
+        if not progress.testing:
+            return progress
+        if part == "sheets":
+            sheet = _whole_number(details.get("shard"))
+            if sheet is None or sheet < 1 or sheet in test.sheets or test.key_is_back:
+                return progress
+            return replace(progress, test=replace(test, sheets=(*test.sheets, sheet)))
+        if part == "keys":
+            return replace(progress, test=replace(test, key_is_back=bool(test.sheets)))
+        return replace(progress, test=replace(test, backup_is_open=True))
 
     def _after_document(self, kind: DocumentKind | None, done: int, total: int) -> RunProgress:
         progress = self._progress
@@ -332,7 +468,11 @@ class RunEvents:
             self._planned = ()
         number = None
         if kind in ("sheet", "signing_sheet"):
-            number = 1 + sum(made.kind == kind for made in progress.finished)
+            before = (made.number or 0 for made in progress.finished if made.kind == kind)
+            number = 1 + max(before, default=0)
+            if slot is not None and slot.kind == kind and slot.number is not None:
+                # Sheets that are printed again keep their old numbers, for example 3 and 5.
+                number = slot.number
         return replace(progress, document=kind, document_number=number)
 
     def _name_next(self, progress: RunProgress) -> RunProgress:
@@ -347,7 +487,22 @@ class RunEvents:
 
 
 def _without_document(progress: RunProgress) -> RunProgress:
-    return replace(progress, document=None, document_number=None, page=0, pages=None)
+    return replace(progress, document=None, document_number=None, page=0, pages=None, checked=0)
+
+
+def _loaded_files(told: object) -> tuple[tuple[str, int], ...]:
+    """The names and sizes that the run tells of the files it loaded, the largest first."""
+
+    if not isinstance(told, Sequence) or isinstance(told, (str, bytes)):
+        return ()
+    files = [
+        (name, size)
+        for item in told
+        if isinstance(item, Sequence) and len(item) == 2
+        for name, size in [item]
+        if isinstance(name, str) and _whole_number(size) is not None
+    ]
+    return tuple(sorted(files, key=lambda file: (-file[1], file[0])))
 
 
 def _whole_number(value: object) -> int | None:
@@ -389,4 +544,13 @@ def _smaller_codes(code: str, details: object, encrypted_bytes: int | None) -> T
     )
 
 
-__all__ = ["Publish", "RunEvents", "RunProgress", "StageProgress", "StageState"]
+__all__ = [
+    "KeyTest",
+    "PdfPages",
+    "Publish",
+    "RunEvents",
+    "RunProgress",
+    "SheetPart",
+    "StageProgress",
+    "StageState",
+]
