@@ -274,9 +274,26 @@ def _in_the_new_folder(story: RunStory) -> RunStory:
     return story if story.folder is None else replace(story, folder=NEW_FOLDER)
 
 
+def _files_in_the_run(large: bool) -> list[tuple[str, int]]:
+    """The files that the test of the key finds in the backup, the largest first."""
+
+    chosen = {
+        name: size
+        for name, size in (MANY_FILES if large else FILES).items()
+        if large or name.startswith(CHOSEN)
+    }
+    by_name = ((Path(name).name, size) for name, size in chosen.items())
+    return sorted(by_name, key=lambda file: (-file[1], file[0]))
+
+
 @asynccontextmanager
-async def pictured_run(size: Size, *, large: bool = False) -> AsyncIterator[OpenRun]:
-    """The last look at a backup of 8 files, or of 299 when it is ``large``."""
+async def pictured_run(
+    size: Size, *, large: bool = False, every_step: bool = False
+) -> AsyncIterator[OpenRun]:
+    """The last look at a backup of 8 files, or of 299 when it is ``large``.
+
+    With ``every_step`` the run reports each page that it reads back, and each part of the test.
+    """
 
     main, guide = MANY if large else FEW
     measure = InputMeasure(
@@ -291,7 +308,8 @@ async def pictured_run(size: Size, *, large: bool = False) -> AsyncIterator[Open
         plan = planned(made.plan, main, guide)
         # The words come from the same facts as the papers.
         stories = _ToldElsewhere(replace(made.stories, plan=plan, measure=measure))
-        return replace(made, plan=plan, stories=stories, folder=ARCHIVE)
+        files = _files_in_the_run(large)
+        return replace(made, plan=plan, stories=stories, folder=ARCHIVE, tested=lambda: files)
 
     with TemporaryDirectory() as folder:
         records = Path(folder).resolve() / "records"
@@ -301,6 +319,8 @@ async def pictured_run(size: Size, *, large: bool = False) -> AsyncIterator[Open
         state = held_backup(records)
         state.input_paths = [unreadable.parent]
         async with open_run(state, size=size, job=job) as run:
+            if every_step:
+                run.run.prepare(job(state).plan.documents, needed=2)
             await run.wait_for_look()
             await run.desk.until(lambda: bool(run.papers), "the papers")
             yield run

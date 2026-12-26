@@ -35,6 +35,19 @@ RunScreen {
             display: block;
         }
     }
+    /* While pages are made and the key is tested, every page has its place. */
+    Press {
+        display: none;
+    }
+    &.-pressing {
+        .pages,
+        .files {
+            display: none;
+        }
+        Press {
+            display: block;
+        }
+    }
 
     /* The panel */
     .panel {

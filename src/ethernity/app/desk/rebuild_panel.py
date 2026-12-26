@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Hashable, Mapping
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import ClassVar
 
 from textual import on, work
@@ -447,7 +447,21 @@ def rebuild_job(
         told=frozenset({"REBUILD_STALE_SOURCE_ACCEPTED"}),
         names=rebuilt_names(sheets),
         here=facts.here,
+        needed=0 if sheets.recovery is None else sheets.recovery.required,
+        tested=partial(_files_to_test, snapshot),
     )
+
+
+def _files_to_test(snapshot: OpenBackupSnapshot) -> list[tuple[str, int]]:
+    """The name and the size of every file of the backup, the largest first."""
+
+    newest = snapshot.newest
+    files = () if newest is None else newest.files
+    return sorted(((PurePosixPath(path).name, size) for path, size in files), key=_by_size)
+
+
+def _by_size(file: tuple[str, int]) -> tuple[int, str]:
+    return -file[1], file[0]
 
 
 def _drawing(state: RebuildTaskState, sheets: NewSheets) -> Callable[[DocumentPages], Document]:

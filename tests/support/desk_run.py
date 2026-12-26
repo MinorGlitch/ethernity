@@ -79,10 +79,37 @@ def _count(phase: str, done: int, total: int, unit: str, **details: object) -> T
     }
 
 
-def _script(documents: tuple[DocumentPages, ...]) -> dict[str, list[Told]]:
-    """What the core tells at each point of a backup, in order."""
+def _read_back(number: int, document: DocumentPages) -> dict[str, list[Told]]:
+    """A point for each page of a PDF that is read back from it."""
+    drawn, _ = _IN_THE_CORE[document.kind]
+    pages = document.pages or 1
+    return {
+        f"page {page} of {number}": [
+            _count("render", page, pages, "checked pages", document_type=drawn)
+        ]
+        for page in range(1, pages + 1)
+    }
+
+
+def _tested(needed: int) -> dict[str, list[Told]]:
+    """The points of the test of the key, for a backup that ``needed`` sheets open."""
+    sheets = {
+        f"sheet {number}": [_count("verify", number, needed, "sheets", shard=number)]
+        for number in range(1, needed + 1)
+    }
+    key = {"key": [_count("verify", 1, 1, "keys")]} if needed else {}
+    return sheets | key | {"open": [_count("verify", 1, 1, "backups")]}
+
+
+def _script(
+    documents: tuple[DocumentPages, ...],
+    needed: int | None = None,
+    loaded: tuple[tuple[str, int], ...] = (),
+) -> dict[str, list[Told]]:
+    """What the core tells at each point of a backup, in order. See ``HeldRun``."""
+    files = [_count("input", len(loaded), len(loaded), "files", files=loaded)] if loaded else []
     script = {
-        "reading": [_phase("configuration"), _phase("input")],
+        "reading": [_phase("configuration"), _phase("input"), *files],
         "encrypting": [_phase("prepare"), _phase("encrypt")],
         "drawing": [
             _phase("output"),
@@ -95,10 +122,15 @@ def _script(documents: tuple[DocumentPages, ...]) -> dict[str, list[Told]]:
         pages = document.pages or 1
         script[f"begin {number}"] = [_count("render", 0, pages, "pages", document_type=drawn)]
         script[f"drawn {number}"] = [_count("render", pages, pages, "pages", document_type=drawn)]
+        if needed is not None:
+            script |= _read_back(number, document)
         script[f"checked {number}"] = [
             _count("render", number, len(documents), "documents", kind=checked)
         ]
-    return script | {"testing": [_phase("verify")], "saving": [_phase("save")], "end": []}
+    script["testing"] = [_phase("verify")]
+    if needed is not None:
+        script |= _tested(needed)
+    return script | {"saving": [_phase("save")], "end": []}
 
 
 class HeldRun:
@@ -106,6 +138,10 @@ class HeldRun:
 
     The points are "reading", "encrypting", "drawing", then "begin 1", "drawn 1" and "checked 1"
     for each PDF, then "testing", "saving" and "end".
+
+    Told how many sheets open the backup, it also reports each page that it reads back, and each
+    part of the test. Then "page 3 of 1" is a point for page 3 of the first PDF, before
+    "checked 1", and "sheet 1", "sheet 2", "key" and "open" come after "testing".
 
     ``error`` is raised at the next point. ``warnings`` are told while the key is tested. After the
     PDFs are in place ``afterwards`` gets the result, and gives or raises what the run ends with.
@@ -118,6 +154,9 @@ class HeldRun:
         self.error: BaseException | None = None
         self.warnings: list[dict[str, Any]] = []
         self.afterwards: Callable[[TaskExecutionResult], Any] = lambda result: result
+        # The name and the size of each file that the run says it has loaded, set before
+        # ``prepare``.
+        self.loaded: tuple[tuple[str, int], ...] = ()
         self._documents: tuple[DocumentPages, ...] = ()
         self._gates: dict[str, Event] = {}
         self._reached: dict[str, Event] = {}
@@ -126,15 +165,21 @@ class HeldRun:
         # The state is copied for the snapshot and for the run. All copies wait for this test.
         return self
 
-    def prepare(self, documents: tuple[DocumentPages, ...]) -> None:
+    def prepare(self, documents: tuple[DocumentPages, ...], *, needed: int | None = None) -> None:
+        """Make these PDFs. With ``needed`` sheets that open the backup, report every step."""
         self._documents = documents
-        self._script = _script(documents)
+        self._script = _script(documents, needed, self.loaded)
         self.hold()
 
     def hold(self) -> None:
         """Wait at every point again, for another run."""
         self._gates = {point: Event() for point in self._script}
         self._reached = {point: Event() for point in self._script}
+
+    @property
+    def points(self) -> list[str]:
+        """Every point of this run, in order."""
+        return [*self._script]
 
     def go_on_to(self, point: str) -> None:
         for name, gate in self._gates.items():

@@ -50,6 +50,38 @@ def _running(point: str, *words: str, large: bool = False) -> Callable[[Size], A
     return take
 
 
+def _step(point: str, *words: str, large: bool = False) -> Callable[[Size], Awaitable[str]]:
+    """The run at a point in the midst of a check, where it says ``words``."""
+
+    async def take(size: Size) -> str:
+        async with pictured_run(size, large=large, every_step=True) as run:
+            await run.start()
+            await run.go_before(run.run.points[run.run.points.index(point) + 1])
+            await run.wait_to_see(*words)
+            return await photograph(run.desk, at_work=["run"])
+
+    return take
+
+
+async def _key_failed(size: Size) -> str:
+    async with pictured_run(size, every_step=True) as run:
+        await run.start()
+        await run.go_before("open")
+        run.run.error = ValueError("the new pages don't open the backup")
+        await run.go_to_the_end()
+        await run.wait_to_see("It failed at 'Test the key'")
+        return await photograph(run.desk)
+
+
+async def _stopping(size: Size) -> str:
+    async with pictured_run(size, every_step=True) as run:
+        await run.start()
+        await run.go_before("page 1 of 2")
+        await run.press("escape")
+        await run.wait_to_see("Stopping")
+        return await photograph(run.desk, at_work=["run"])
+
+
 def _done(*warnings: dict[str, object]) -> Callable[[Size], Awaitable[str]]:
     async def take(size: Size) -> str:
         async with pictured_run(size) as run:
@@ -109,7 +141,16 @@ PICTURES = [
         for size in (USUAL, SMALLEST)
     ),
     Picture("backup-checking", USUAL, _running("testing", "open the backup?")),
-    Picture("backup-saving", USUAL, _running("saving", "This can't be stopped now")),
+    Picture("backup-half-checked", USUAL, _step("page 30 of 2", "Recovery guide, checking")),
+    Picture("backup-stopping", USUAL, _stopping),
+    Picture("backup-sheet-read", USUAL, _step("sheet 1", "open the backup?")),
+    *(
+        Picture("backup-opened", size, _step("open", "✓ 8 files"))
+        for size in (USUAL, SMALLEST, LARGE)
+    ),
+    Picture("large-opened", USUAL, _step("open", "✓ 299 files", large=True)),
+    Picture("backup-key-failed", USUAL, _key_failed),
+    Picture("backup-saving", USUAL, _step("saving", "This can't be stopped now")),
     *(Picture("backup-done", size, _done()) for size in (USUAL, SMALLEST, LARGE)),
     Picture("done-density", USUAL, _done(_SMALLER_CODES)),
     Picture("stopped", USUAL, _stopped),

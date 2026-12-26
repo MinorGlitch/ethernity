@@ -560,7 +560,8 @@ class Backup(TaskScreen):
         if not readiness.blocks:
             self._review = "passed on"
             count = self.count or BackupCount(key=backup_count_key(self.task_state))
-            self.post_message(self.RunAsked(backup_job(self.task_state, count, self.folder)))
+            job = backup_job(self.task_state, count, self.folder)
+            self.post_message(self.RunAsked(job))
             return
         self._review = "no"
         self.tell(readiness.detail or readiness.words)
@@ -1003,7 +1004,8 @@ def _printed(document: DocumentPages, facts: BackupFacts) -> PrintedDocument:
 def backup_job(state: BackupTaskState, count: BackupCount, folder: Path) -> RunJob:
     """What the run screen needs to look at this backup once more and to make it.
 
-    ``count`` can still be without pages, and ``folder`` is where the user is.
+    ``count`` can still be without pages, and ``folder`` is where the user is. The files of the
+    backup are not named here: the run tells which ones it has loaded.
     """
 
     approved = state.model_copy(deep=True)
@@ -1016,7 +1018,13 @@ def backup_job(state: BackupTaskState, count: BackupCount, folder: Path) -> RunJ
         secrets=(approved.passphrase,),
         plan=stories.plan,
         draw=partial(_drawn, state.model_copy(deep=True)),
+        needed=_sheets_needed(approved),
     )
+
+
+def _sheets_needed(state: BackupTaskState) -> int:
+    recovery = state.facts().recovery
+    return 0 if recovery is None else recovery.required
 
 
 def _drawn(state: BackupTaskState, document: DocumentPages) -> Document:

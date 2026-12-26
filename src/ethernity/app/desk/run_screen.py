@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -34,6 +34,7 @@ from ethernity.app.desk.dialogs import DeskScreen, ErrorDetail, Masthead
 from ethernity.app.desk.home import TASK_NAMES
 from ethernity.app.desk.picker import FolderLine
 from ethernity.app.desk.pictures import Document, PageWall, PaperState, Pile
+from ethernity.app.desk.press import PdfPlaces, Press, TestedFile, TestFacts
 from ethernity.app.output_paths import open_documents, open_folder
 from ethernity.core.execution_control import (
     ExecutionControl,
@@ -60,9 +61,11 @@ from ethernity.tasks.run_ending import (
     RunEnding,
     RunStories,
     SaveWatch,
+    ended_well,
     ending_from_error,
     ending_from_result,
     ending_from_stop,
+    key_test_failed,
 )
 from ethernity.tasks.run_progress import Publish, RunEvents, RunProgress
 from ethernity.tasks.shown_text import shown_text
@@ -155,6 +158,10 @@ class RunJob:
     - ``new_sheets`` is True when an update also makes new recovery sheets.
     - ``here`` is what the first line of the screen names, for example "backup 8d44f129". Without
       it that is the name of the task.
+    - ``needed`` is how many recovery sheets open the backup. 0 without sheets.
+    - ``tested`` gives the name and the size of each file that goes into the backup, for the
+      picture of the test that opens it. They come from what the task already knows, and not from
+      another look at the disk. There can be many, so it is called in a thread. It must not raise.
     """
 
     task: TaskKey
@@ -171,6 +178,8 @@ class RunJob:
     places: tuple[Path, ...] = ()
     new_sheets: bool = False
     here: str = ""
+    needed: int = 0
+    tested: Callable[[], Sequence[tuple[str, int]]] | None = field(default=None, repr=False)
 
 
 class _Reports:
@@ -516,7 +525,16 @@ class Fingerprint(StoryPart):
 class Blocks(Horizontal):
     """How far the run is: a block for each PDF, or one bar."""
 
-    progress: reactive[RunProgress] = reactive(RunProgress(stages=()), recompose=True)
+    progress: reactive[RunProgress] = reactive(RunProgress(stages=()))
+
+    async def watch_progress(self, before: RunProgress, progress: RunProgress) -> None:
+        only_checked = progress == replace(before, checked=progress.checked)
+        if before.checked and progress.checked and only_checked:
+            # One more page was read back. Only the bar of this PDF grows.
+            for bar in self.query(".-pages").results(PageProgress):
+                bar.progress = progress.checked
+        elif self.is_attached:
+            await self.recompose()
 
     def compose(self) -> ComposeResult:
         progress = self.progress
@@ -530,9 +548,19 @@ class Blocks(Horizontal):
         else:
             for number in range(max(pdfs, done)):
                 if number == done and progress.document is not None and not progress.stopping:
-                    yield PageProgress()
+                    yield _checking_bar(progress)
                 else:
                     yield _bar(int(number < done), 1)
+
+
+def _checking_bar(progress: RunProgress) -> PageProgress:
+    """The bar of the PDF that is made now. It fills with the pages that were read back."""
+
+    if not (progress.checked and progress.pages):
+        return PageProgress()
+    bar = _bar(progress.checked, progress.pages)
+    bar.add_class("-pages")
+    return bar
 
 
 def _bar(done: int, total: int) -> PageProgress:
@@ -646,6 +674,10 @@ class RunScreen(DeskScreen[RunEnding | None]):
     )
     piles: reactive[tuple[Pile, ...]] = reactive(())
     planned: reactive[bool] = reactive(False)
+    pdfs: reactive[tuple[PdfPlaces, ...]] = reactive(())
+    test: reactive[TestFacts] = reactive(TestFacts())
+    testing: reactive[bool] = reactive(False)
+    tested: reactive[tuple[TestedFile, ...]] = reactive(())
     opened_folders: reactive[Mapping[str, tuple[FileRow, ...]]] = reactive(
         dict[str, tuple[FileRow, ...]]
     )
@@ -661,6 +693,8 @@ class RunScreen(DeskScreen[RunEnding | None]):
         # What the system is opening now. A second key does not open it twice.
         self._opening: set[StoryAct] = set()
         self._facts = Overflow(classes="facts")
+        # The opened backup of this run was shown long enough.
+        self._was_read = False
 
     def compose(self) -> ComposeResult:
         yield Masthead(shown_text(self.job.here) or TASK_NAMES[self.job.task])
@@ -671,6 +705,9 @@ class RunScreen(DeskScreen[RunEnding | None]):
             with Vertical(classes="left"):
                 with Overflow(classes="pages"):
                     yield PageWall().data_bind(RunScreen.piles, RunScreen.planned)
+                yield Press(self._clock).data_bind(
+                    RunScreen.pdfs, RunScreen.test, RunScreen.testing
+                )
                 files = FileTree(mode="viewing", classes="files")
                 files.rows = self.job.files
                 yield files.data_bind(inside=RunScreen.opened_folders)
@@ -797,9 +834,13 @@ class RunScreen(DeskScreen[RunEnding | None]):
         # Nothing of an earlier run stays.
         self.ending = None
         self.ticked = frozenset()
+        self._was_read = False
         self.set_reactive(RunScreen.progress, RunProgress(stages=()))
         self.mode = "running"
         self._show_progress()
+        self.tested = ()
+        if self.job.tested is not None:
+            self.list_tested(self.job.tested)
         self._run_in_thread(self._reviewed, control)
 
     @work(thread=True, group="run", description="Make the files of the task")
@@ -956,6 +997,16 @@ class RunScreen(DeskScreen[RunEnding | None]):
     def watch_drawn(self) -> None:
         self._show_papers()
 
+    def watch_tested(self) -> None:
+        self._show_papers()
+
+    @on(Press.Through)
+    def show_piles_again(self) -> None:
+        # One that an earlier run has sent can arrive when the next run has already started.
+        if self.test.backup_is_open:
+            self._was_read = True
+            self._show_papers()
+
     def _show_progress(self) -> None:
         self.story = self.job.stories.running(self.progress)
         self._show_papers()
@@ -968,9 +1019,79 @@ class RunScreen(DeskScreen[RunEnding | None]):
             for document, state in papers
             if (place := (document.kind, document.number)) in self.drawn
         )
+        self._show_press(papers)
         missing = [paper for paper, _ in papers if (paper.kind, paper.number) not in self.drawn]
         if missing and self.job.draw is not None:
             self.draw_documents(self.job.draw, missing)
+
+    def _show_press(self, papers: Sequence[tuple[DocumentPages, PaperState]]) -> None:
+        """Give the press what the run says, and show it while that is more than the piles say."""
+
+        states = {(document.kind, document.number): state for document, state in papers}
+        self.pdfs = tuple(self._places(states))
+        self.test = self._test(states)
+        self.testing = self.test.backup is not None
+        self.set_class(self._is_pressing(), "-pressing")
+
+    def _is_pressing(self) -> bool:
+        if self.mode == "look" or self._was_read:
+            return False
+        if self.ending is not None:
+            # A test that failed stays to be looked at. One that passed stays until it was read,
+            # but an opened backup beside words that nothing was saved would look like a saved one.
+            is_good = self.test.backup_is_open and ended_well(self.ending)
+            return self.testing and (self.test.failed or is_good)
+        return self.testing or bool(self.pdfs)
+
+    def _places(self, states: Mapping[_Place, PaperState]) -> Iterable[PdfPlaces]:
+        """A place for every page, as long as the run makes the PDFs that were counted."""
+
+        pdfs = self.progress.printed(self.job.plan)
+        if any(_place(pdf.document) not in self.drawn for pdf in pdfs):
+            return
+        for pdf in pdfs:
+            state = states.get(_place(pdf.document), "empty")
+            if self.progress.stopping and pdf.checked:
+                # Its pages that were read back are given up like those of the finished PDFs.
+                state = "given up"
+            yield PdfPlaces(self._pile_of(pdf.document, state), pdf.drawn, pdf.checked)
+
+    def _test(self, states: Mapping[_Place, PaperState]) -> TestFacts:
+        """How far the test of the key is. Empty before it, and until its papers can be shown.
+
+        The papers are those that the run has made: a plan can name other sheets, or none.
+        """
+
+        progress, ending = self.progress, self.ending
+        papers = [paper for paper in progress.finished if paper.kind in ("backup", "sheet")]
+        backups = [paper for paper in papers if paper.kind == "backup"]
+        sheets = [paper for paper in papers if paper.kind == "sheet"]
+        # Without its sheets the picture would say that the passphrase itself is tested.
+        lacks_sheets = self.job.needed > 0 and not sheets
+        if not progress.testing or not backups or lacks_sheets:
+            return TestFacts()
+        if any(_place(paper) not in self.drawn for paper in papers):
+            return TestFacts()
+        return TestFacts(
+            backup=self._pile_of(backups[0], states.get(_place(backups[0]), "checked")),
+            sheets=tuple(
+                self._pile_of(sheet, states.get(_place(sheet), "checked")) for sheet in sheets
+            ),
+            parts=progress.test.parts(len(sheets), self.job.needed),
+            key_is_back=progress.test.key_is_back,
+            backup_is_open=progress.test.backup_is_open,
+            failed=ending is not None and key_test_failed(ending, progress),
+            files=self._files_in(progress) if progress.test.backup_is_open else (),
+        )
+
+    def _files_in(self, progress: RunProgress) -> tuple[TestedFile, ...]:
+        """The files of the job, or else those that the run says it has loaded."""
+
+        return self.tested or tuple(TestedFile(name, size) for name, size in progress.loaded)
+
+    def _pile_of(self, document: DocumentPages, state: PaperState) -> Pile:
+        drawn, name = self.drawn[_place(document)], self.job.names.get(document.kind, "")
+        return _pile(drawn, document, state, name)
 
     def _papers(self) -> Iterable[tuple[DocumentPages, PaperState]]:
         """Every PDF, in order, with what is known to have happened to it."""
@@ -1046,6 +1167,11 @@ class RunScreen(DeskScreen[RunEnding | None]):
 
         self.drawn = {**self.drawn, **await asyncio.to_thread(draw_all)}
 
+    @work(group="tested", exclusive=True, description="List the files that go into the backup")
+    async def list_tested(self, tested: Callable[[], Sequence[tuple[str, int]]]) -> None:
+        files = await asyncio.to_thread(tested)
+        self.tested = tuple(TestedFile(name, size) for name, size in files)
+
 
 class RunRefusal(Static):
     """Why the run can't start."""
@@ -1064,6 +1190,13 @@ def _tone(ending: RunEnding) -> Tone:
 def _messages(messages: Iterable[str]) -> tuple[str, ...]:
     """Each message once, in order."""
     return tuple(dict.fromkeys(messages))
+
+
+_Place = tuple[DocumentKind, int | None]
+
+
+def _place(document: DocumentPages) -> _Place:
+    return document.kind, document.number
 
 
 def _pile(drawn: Document, document: DocumentPages, state: PaperState, name: str) -> Pile:

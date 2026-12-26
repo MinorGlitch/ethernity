@@ -21,8 +21,8 @@ from tests.support.desk import Desk, open_desk, quick_clock
 class Host(DeskApp):
     """The desk. It keeps what an entry field tells it, which should be nothing."""
 
-    def __init__(self) -> None:
-        super().__init__(TaskModels.fresh(SettingsTaskState()), clock=quick_clock())
+    def __init__(self, clock: Callable[[], float] | None = None) -> None:
+        super().__init__(TaskModels.fresh(SettingsTaskState()), clock=clock or quick_clock())
         self.overheard: list[Message] = []
 
     def on_input_changed(self, event: Input.Changed) -> None:

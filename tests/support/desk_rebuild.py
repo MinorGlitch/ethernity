@@ -119,10 +119,12 @@ class RebuildHost(Host):
     With ``save_in`` the PDFs go there, whatever folder is on screen.
     """
 
-    def __init__(self, save_in: Path | None = None) -> None:
+    def __init__(
+        self, save_in: Path | None = None, clock: Callable[[], float] | None = None
+    ) -> None:
         self.run_of_pages = HeldRun()
         self.save_in = save_in
-        super().__init__()
+        super().__init__(clock)
 
     @on(TaskScreen.RunAsked)
     def save_elsewhere(self, message: TaskScreen.RunAsked) -> None:
@@ -212,10 +214,11 @@ async def open_rebuild(
     check_folder: Callable[[RebuildTaskState, Path], TaskIssue | None] = check_rebuild_folder,
     size: tuple[int, int] = (120, 36),
     save_in: Path | None = None,
+    clock: Callable[[], float] | None = None,
 ) -> AsyncIterator[RebuildDesk]:
     """Rebuild a made-up backup that lies in ``folder``. Without others it has 3 sheets."""
 
-    host = RebuildHost(save_in)
+    host = RebuildHost(save_in, clock)
     if save_in is not None:
         # From the start: a bar that moved once could still be on screen in a picture.
         host.animation_level = "none"
