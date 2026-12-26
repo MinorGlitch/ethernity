@@ -51,7 +51,6 @@ _JS_IDENTIFIER_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 _BASE91_ALPHABET = (
     "!#$%&'()*+,-./0123456789:;=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~"
 )
-_SUPPORTED_KIT_BUNDLE_COMPRESSIONS = {"gzip", "brotli"}
 _DEV_KIT_DIST_ROOT = Path(__file__).resolve().parents[4] / "kit" / "dist"
 
 
@@ -339,10 +338,8 @@ def _extract_kit_bundle_loader_metadata(bundle_bytes: bytes) -> KitBundleLoaderM
         compression = _parse_loader_string_literal(
             compression_literal, "loader compression"
         ).lower()
-    if compression not in _SUPPORTED_KIT_BUNDLE_COMPRESSIONS:
-        raise ValueError(
-            "unsupported recovery kit bundle format: loader compression must be gzip or brotli"
-        )
+    if compression != "gzip":
+        raise ValueError("unsupported recovery kit bundle format: loader compression must be gzip")
     alphabet_literal = _extract_loader_string_literal(bundle_text, "a")
     alphabet = (
         _parse_loader_string_literal(alphabet_literal, "loader alphabet")
