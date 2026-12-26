@@ -51,7 +51,7 @@ async def test_with_nothing_open_the_first_way_is_lit(tmp_path: Path) -> None:
 async def test_while_the_pages_are_read_something_has_the_focus(tmp_path: Path) -> None:
     read = MadeUp(open_snapshot(), held=True)
     async with open_backup(tmp_path, read=read, source=PAGES) as opened:
-        await opened.wait_to_see("Reading the pages", "Still reading it")
+        await opened.wait_to_see("Reading", "Still reading it")
         assert opened.something_has_the_focus
         # The keys work meanwhile, and going from task to task does not begin again.
         await opened.go_to("2", "add_files")
@@ -69,7 +69,8 @@ async def test_unlocking_says_that_it_takes_a_while(tmp_path: Path) -> None:
         await opened.wait_to_see("signed, locked")
         read.end.clear()
         await opened.type_passphrase("words")
-        await opened.wait_to_see("Unlocking the backup", "This is slow on purpose", "15 seconds")
+        opened.tell_unlocking(locked_snapshot())
+        await opened.wait_to_see("Unlocking", "slow on purpose", "Unlocking it")
         assert opened.something_has_the_focus
         read.end.set()
         await opened.wait_to_see("signed, unlocked")
@@ -79,7 +80,7 @@ async def test_unlocking_says_that_it_takes_a_while(tmp_path: Path) -> None:
 async def test_only_one_reading_at_a_time_when_another_backup_is_opened(tmp_path: Path) -> None:
     read = MadeUp(open_snapshot(), held=True)
     async with open_backup(tmp_path, read=read, source=_first(tmp_path)) as opened:
-        await opened.wait_to_see("Reading the pages")
+        await opened.wait_to_see("Still reading it")
         await asyncio.to_thread(_wait_for, read)
         await opened.open("second")
         await opened.wait_to_see("second/", "reading")
@@ -93,7 +94,7 @@ async def test_only_one_reading_at_a_time_when_another_backup_is_opened(tmp_path
 async def test_coming_back_during_a_reading_waits_for_it_to_end(tmp_path: Path) -> None:
     read = MadeUp(open_snapshot(), held=True)
     async with open_backup(tmp_path, read=read, source=PAGES) as opened:
-        await opened.wait_to_see("Reading the pages")
+        await opened.wait_to_see("Still reading it")
         await asyncio.to_thread(_wait_for, read)
         await opened.press("escape")
         await opened.wait_to_see("backups that live on paper")
@@ -101,7 +102,7 @@ async def test_coming_back_during_a_reading_waits_for_it_to_end(tmp_path: Path) 
             opened.host.task_states, opened.host.opened_backup, "restore", read=read
         )
         opened.host.call_later(opened.host.push_screen, again)
-        await opened.wait_to_see("Reading the pages")
+        await opened.wait_to_see("Still reading it")
         read.end.set()
         await opened.wait_to_see("signed, unlocked")
         assert read.most_at_work == 1
@@ -128,12 +129,12 @@ async def test_a_task_that_cannot_be_used_yet_says_why(tmp_path: Path) -> None:
         await opened.go_to("2", "add_files")
         await opened.wait_to_see("Not with this backup", "This backup is sealed. It can't be")
         await opened.go_to("3", "replace_recovery_docs")
-        await opened.wait_to_see("New sheets need its signing-key", "Load signing-key sheets")
+        await opened.wait_to_see("New shards need its signing-key", "Load signing-key shards")
         await opened.press("a")
-        await opened.wait_to_see("Load signing-key sheets", "enter choose")
+        await opened.wait_to_see("Load signing-key shards", "enter choose")
 
 
-@pytest.mark.parametrize("key, name", [("p", "Type the passphrase"), ("a", "Load recovery sheets")])
+@pytest.mark.parametrize("key, name", [("p", "Type the passphrase"), ("a", "Load shards")])
 @on_the_desk
 async def test_a_locked_backup_can_be_unlocked_from_every_task(
     tmp_path: Path, key: str, name: str
@@ -153,7 +154,7 @@ async def test_a_locked_backup_can_be_unlocked_from_every_task(
 @pytest.mark.parametrize(
     "key, name",
     [
-        ("a", "Load recovery sheets"),
+        ("a", "Load shards"),
         ("p", "Type the passphrase"),
         ("o", "Open a backup"),
     ],
@@ -164,7 +165,7 @@ async def test_a_dialog_that_was_closed_changes_nothing(
 ) -> None:
     read = MadeUp(locked_snapshot(sheet(1)))
     async with open_backup(tmp_path, read=read, source=PAGES) as opened:
-        await opened.wait_to_see("sheet 2 or 3")
+        await opened.wait_to_see("1 of 2 shards", "shard 2 or 3")
         lit = opened.lit_words
         await opened.press(key)
         await opened.wait_for_dialog(name)
@@ -175,11 +176,10 @@ async def test_a_dialog_that_was_closed_changes_nothing(
 
 
 @on_the_desk
-async def test_sheets_that_are_wrong_are_named_and_not_counted(tmp_path: Path) -> None:
-    other = sheet(1, "Sheet 1 of another backup", fits=False, file="other.png")
-    found = locked_snapshot(sheet(1, file="mine.png"), other)
+async def test_shards_that_are_wrong_are_named_and_not_counted(tmp_path: Path) -> None:
+    found = locked_snapshot(sheet(1), sheet(2, fault="another_backup"))
     async with open_backup(tmp_path, read=MadeUp(found), source=PAGES) as opened:
-        await opened.wait_to_see("Sheet 1 of another", "Not used", "sheet 2 or 3")
+        await opened.wait_to_see("× Shard 2", "Another backup", "1 of 2 shards", "shard 2 or 3")
 
 
 @on_the_desk

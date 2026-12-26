@@ -21,7 +21,7 @@ from unittest import mock
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.workflows.recovery import inputs as recover_inputs, planning as recover_plan
-from ethernity.workflows.recovery.frame_inputs import FrameInputResult
+from ethernity.workflows.recovery.frame_inputs import FrameInputResult, NoQrFramesError
 from ethernity.workflows.shared.requests import RecoveryRequest
 from tests.support.environment import home_environment
 
@@ -224,6 +224,33 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
         self.assertEqual(shard_fallback, [])
         self.assertEqual(shard_payloads, [])
         self.assertEqual(shard_scan, [])
+
+    def test_a_scan_without_codes_keeps_its_error_type_and_its_message(self) -> None:
+        args = RecoveryRequest(scan_paths=["blank.png"])
+        hint = "No QR data found. Try a clearer scan or paste recovery text."
+        cases = (
+            (NoQrFramesError("no QR payloads found"), NoQrFramesError, hint),
+            (ValueError("no QR payloads found"), ValueError, hint),
+            (
+                ValueError("scan failed: broken"),
+                ValueError,
+                "scan failed: broken. Check the scan path and try again.",
+            ),
+        )
+        for sheets_too in (False, True):
+            scan = "frames_from_scan" if sheets_too else "recovery_frames_from_scan"
+            for error, kind, words in cases:
+                with (
+                    self.subTest(scan=scan, error=error),
+                    mock.patch.object(recover_inputs.frame_inputs, scan, side_effect=error),
+                    self.assertRaises(ValueError) as raised,
+                ):
+                    recover_inputs.load_recovery_frames(
+                        args, allow_unsigned=False, include_recovery_sheets=sheets_too
+                    )
+                self.assertIs(type(raised.exception), kind)
+                self.assertEqual(str(raised.exception), words)
+                self.assertIs(raised.exception.__cause__, error)
 
     def test_plan_from_args_expands_output_path(self) -> None:
         ciphertext = b"test ciphertext"

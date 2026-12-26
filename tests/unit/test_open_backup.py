@@ -144,7 +144,7 @@ def test_without_a_passphrase_it_is_locked_and_says_what_it_needs(tmp_path: Path
     assert loaded.snapshot.documents == 3
     assert loaded.snapshot.backup_id is None
     assert loaded.snapshot.status == "signed, locked"
-    assert loaded.snapshot.needs == "Type the passphrase or load recovery sheets"
+    assert loaded.snapshot.needs == "Type the passphrase or load shards"
     assert {loaded.backup.why_not(task) for task in TASKS} == {"Unlock it first"}
 
 
@@ -397,8 +397,8 @@ def test_allowing_unsigned_pages_changes_nothing_for_signed_ones(single: Loaded)
         ),
         (
             lambda backup: backup.sheets(),
-            "These are only recovery sheets",
-            "Load the pages of the backup first, then the sheets.",
+            "These are only shards",
+            "Load the pages of the backup first, then the shards.",
         ),
         (
             lambda _: _without_the_pages_of_the_last_update(small_backup(updates=2)),
@@ -503,10 +503,10 @@ def test_sheets_unlock_once_there_are_enough(tmp_path: Path) -> None:
     loaded = load(export(tmp_path, *backup.signed), None, one, other)
     assert loaded.backup.phase == "locked"
     assert loaded.snapshot.problem is None
-    assert loaded.snapshot.needs == "1 more sheet needed: 2 or 3"
+    assert loaded.snapshot.needs == "1 more shard needed: 2 or 3"
     assert [sheet.words for sheet in loaded.snapshot.sheets] == [
-        "Sheet 1 of 3",
-        "Sheet 1 of another backup",
+        "Shard 1 of 3",
+        "Shard 1 of another backup",
     ]
 
     loaded.backup.add_sheets([two])
@@ -540,7 +540,7 @@ def test_a_wrong_sheet_among_the_pages_stops_the_unlocking(tmp_path: Path) -> No
 
     loaded = load(source)
     assert loaded.snapshot.problem is not None
-    assert loaded.snapshot.problem.words == "A sheet among these pages doesn't fit"
+    assert loaded.snapshot.problem.words == "A shard among these pages doesn't fit"
 
     loaded.backup.use_passphrase(PASSPHRASE)
     assert loaded.read().phase == "open"
@@ -607,7 +607,9 @@ def test_the_question_names_the_update_that_may_exist(updated: Loaded, single: L
     assert question.words == "Did you ever print an update 03?"
     assert question.said_last == "No, 02 is the last one"
     assert updated.snapshot.newest_question("restore") is None
-    assert updated.snapshot.newest_question("replace_recovery_docs") is not None
+    shards = updated.snapshot.newest_question("replace_recovery_docs")
+    assert shards is not None
+    assert shards.detail == "Load it first, so the new shards are made for all of it."
     first = single.snapshot.newest_question("rebuild")
     assert first is not None
     assert first.words == "Did you ever print an update 01?"
@@ -725,7 +727,7 @@ def test_a_sealed_backup_can_not_be_updated_or_get_new_sheets(sealed: Loaded) ->
     assert sealed.backup.why_not("restore") is None
     assert sealed.backup.why_not("add_files") == "This backup is sealed. It can't be updated."
     assert sealed.backup.why_not("replace_recovery_docs") == (
-        "This backup is sealed. New sheets need its signing-key sheets."
+        "This backup is sealed. New shards need its signing-key shards."
     )
 
 
@@ -737,7 +739,7 @@ def test_a_sealed_backup_gets_new_sheets_with_its_signing_key_sheets(tmp_path: P
     )
     loaded = load(export(tmp_path, *backup.signed), PASSPHRASE, one)
     assert loaded.backup.why_not("replace_recovery_docs") == (
-        "This backup is sealed. 1 more signing-key sheet needed: 2."
+        "This backup is sealed. 1 more signing-key shard needed: 2."
     )
 
     loaded.backup.add_sheets([two], keep_passphrase=True)
@@ -758,7 +760,7 @@ def test_a_wrong_signing_key_sheet_among_the_pages_stops_only_new_sheets(sealed:
     found = replace(sealed.snapshot, sheets=check_sheets([among_pages], [target]))
 
     assert found.why_not("replace_recovery_docs") == (
-        "A signing-key sheet among these pages doesn't fit. Move it out of the folder."
+        "A signing-key shard among these pages doesn't fit. Move it out of the folder."
     )
     assert found.why_not("restore") is None
 
@@ -831,15 +833,15 @@ def test_sheets_among_the_pages_are_counted_when_a_passphrase_opened_it(scanned:
     [
         (
             lambda backup: backup.sheets()[:1],
-            "Found 1 of the 2 sheets needed. Load another, or move it out of the folder.",
+            "Found 1 of the 2 shards needed. Load another, or move it out of the folder.",
         ),
         (
             lambda backup: (*backup.sheets(), backup.sheets(needed=3, total=5)[0]),
-            "Some sheets don't belong together. Move the wrong ones out of the folder.",
+            "Some shards don't belong together. Move the wrong ones out of the folder.",
         ),
         (
             lambda backup: backup.signing_sheets(),
-            "It has signing-key sheets, but no recovery sheets. Load those too.",
+            "It has signing-key shards, but none for the passphrase. Load those too.",
         ),
         (lambda backup: (), None),
     ],

@@ -44,7 +44,7 @@ async def test_an_old_sheet_is_printed_again_once_the_others_are_loaded(tmp_path
     async with open_replace(tmp_path, open_snapshot(), loaded) as desk:
         await desk.wait_to_see("To print an old sheet again")
         await desk.press("enter")
-        await desk.pick("Load recovery sheets", "first.png", "second.png")
+        await desk.pick("Load shards", "first.png", "second.png")
         await desk.wait_to_see("Or only sheets that are missing")
         await desk.press("right")
         await desk.wait_to_see("only sheet 3", "1 PDF, 1 page", "It works with the sheets you")
@@ -73,7 +73,7 @@ async def test_old_sheets_of_the_signing_key_are_loaded_in_the_options(tmp_path:
     async with open_replace(tmp_path, open_snapshot(), loaded) as desk:
         await desk.options()
         await desk.press("down", "enter")
-        await desk.wait_to_see("Load signing-key sheets")
+        await desk.wait_to_see("Load signing-key shards")
         await desk.wait_to_light("key.png")
         await desk.press("space")
         await desk.wait_to_see("1 marked")
