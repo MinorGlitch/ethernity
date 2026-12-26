@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SheetQuorum
@@ -16,19 +16,15 @@ from ethernity.tasks.task_types import TaskKey
 class TaskPaper:
     """A document that stands for a task.
 
-    ``name`` is the part of its printed name that a small picture has room for. A sheet that is
-    not ``numbered`` stands for any sheet, so its page does not say which one it is.
+    ``name`` is the part of its printed name that a small picture has room for.
     """
 
     document: PrintedDocument
     name: str
-    numbered: bool = True
 
     def first_page(self, design: str, paper_size: str) -> PageSketch:
         """Tell what its first page looks like. This can read the files of the design."""
-
-        page = page_sketch(design, paper_size, self.document)
-        return page if self.numbered else replace(page, subtitle=None, subtitle_ink=None)
+        return page_sketch(design, paper_size, self.document)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +48,6 @@ _ANY_SHEET = TaskPaper(
         ),
     ),
     "SHARD",
-    numbered=False,
 )
 
 
@@ -86,7 +81,7 @@ def task_story(task: TaskKey, recovery: SheetQuorum | None) -> TaskStory:
             )
         case "rebuild":
             return TaskStory(
-                (_REBUILT, _UPDATE, _UPDATE, _UPDATE),
+                (_REBUILT, _MAIN, _UPDATE, _UPDATE),
                 ("The original and its updates", "become a single new backup."),
             )
         case "kit":

@@ -59,7 +59,12 @@ def _papers(story: TaskStory) -> list[tuple[str, str, str]]:
         ),
         (
             "rebuild",
-            [("rebuild", "backup", "MAIN"), *[("add_files", "backup", "UPDATE")] * 3],
+            [
+                ("rebuild", "backup", "MAIN"),
+                ("backup", "backup", "MAIN"),
+                ("add_files", "backup", "UPDATE"),
+                ("add_files", "backup", "UPDATE"),
+            ],
         ),
         ("kit", [("kit", "kit", "KIT")] * 2),
     ],
@@ -76,10 +81,33 @@ def test_the_short_name_of_a_paper_is_part_of_what_is_printed_on_it(
     task: TaskKey, design: str
 ) -> None:
     for paper in task_story(task, USUAL).papers:
-        page = paper.first_page(design, "A4")
-        # Some designs print the number of a sheet only below its code.
-        printed = f"{page.title} {page.subtitle or paper.name}".upper()
-        assert paper.name in printed
+        name, *number = paper.name.split()
+        assert name in paper.first_page(design, "A4").title.split()
+        # The designs print the number of a sheet in different places, but all from its place.
+        sheet = paper.document.sheet
+        assert not number or (sheet is not None and number == [str(sheet.index)])
+
+
+@pytest.mark.parametrize(
+    ("task", "titles"),
+    [
+        ("restore", ["MAIN DOCUMENT", "SHARD DOCUMENT", "SHARD DOCUMENT"]),
+        (
+            "rebuild",
+            [
+                "REBUILT BACKUP MAIN DOCUMENT",
+                "MAIN DOCUMENT",
+                "UPDATE DOCUMENT",
+                "UPDATE DOCUMENT",
+            ],
+        ),
+    ],
+)
+def test_the_papers_of_a_task_are_told_apart_by_their_titles(
+    task: TaskKey, titles: list[str]
+) -> None:
+    papers = task_story(task, USUAL).papers
+    assert [paper.first_page("sentinel", "A4").title for paper in papers] == titles
 
 
 def test_a_paper_looks_as_the_design_prints_its_document() -> None:
@@ -119,10 +147,8 @@ def test_restore_does_not_pretend_to_know_the_sheets_of_a_backup(
     story = task_story("restore", recovery)
     assert story == task_story("restore", USUAL)
     assert story.lines[0] == "Scan the pages and enough sheets."
-    for design in list_design_definitions():
-        for paper in story.papers[1:]:
-            page = paper.first_page(design, "A4")
-            assert (page.title, page.subtitle) == ("SHARD DOCUMENT", None)
+    # A sheet without a number stands for any sheet.
+    assert [name for _, _, name in _papers(story)] == ["MAIN", "SHARD", "SHARD"]
 
 
 def test_replacing_shows_as_many_sheets_as_there_can_be() -> None:

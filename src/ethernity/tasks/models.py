@@ -31,6 +31,8 @@ TaskIssueSeverity = Literal["info", "warning", "error"]
 # The PDFs a task can make. "backup" holds the encrypted files, also those of an update or a rebuilt
 # backup. "sheet" and "signing_sheet" are recovery sheets for the passphrase and the signing key.
 DocumentKind = Literal["backup", "guide", "inventory", "sheet", "signing_sheet", "kit"]
+# What a design prints on a page: a painted box, the line around one, or a place with text.
+MarkKind = Literal["fill", "frame", "words"]
 
 
 class TaskSection(BaseModel):
