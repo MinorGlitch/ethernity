@@ -67,6 +67,8 @@ FREE_TEXT = {
 # they are refused there. The papers with the compact layout print every row.
 ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
 COMPACT = (A5, NARROW)
+# Forge's table has room for a name on two lines on the largest paper: these rows are printed.
+TWO_LINE_NAMES = {("forge", LARGE): ("no-break",)}
 
 
 def _cases(kinds=KINDS, sizes=SIZES):
@@ -282,7 +284,8 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
 def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, size, rows):
     made = _sample(tmp_path, design, kind, size)
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
-    if rows in ONE_LINE_NAMES and size not in COMPACT:
+    fits = size in COMPACT or rows in TWO_LINE_NAMES.get((design, size), ())
+    if rows in ONE_LINE_NAMES and not fits:
         with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-(component|status)-0"):
             _layout(tmp_path, inputs)
         return
