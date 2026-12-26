@@ -6,11 +6,13 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ethernity.page_sizes import PaperSize
+from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
 from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import load_design_definition
 from ethernity.render.direct_pdf import document
-from ethernity.render.direct_pdf.artwork import Artwork
+from ethernity.render.direct_pdf.artwork import Artwork, copy_values, in_capitals_too
 from ethernity.render.direct_pdf.artwork_codes import QrPages, page_name, qr_pages
+from ethernity.render.direct_pdf.document_inputs import origin_payload
 from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.direct_pdf.page_elements import (
     LineColumn,
@@ -23,7 +25,13 @@ from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.doc_types import DOC_TYPE_KIT, DOC_TYPE_MAIN
 from ethernity.render.recovery_meta import RecoveryMeta
-from ethernity.render.types import RenderedDocumentSummary, RenderInputs, RenderResult
+from ethernity.render.types import (
+    DocumentOrigin,
+    RenderedDocumentSummary,
+    RenderInputs,
+    RenderResult,
+    ShardPosition,
+)
 
 
 def _require_supported(inputs: RenderInputs) -> str:
@@ -79,6 +87,32 @@ def plan_qr_pages(
     painter = Artwork(surface, template, PdfRect(0.0, 0.0, paper.width_mm, paper.height_mm))
     where = page_name(definition.name, kind, paper)
     return qr_pages(painter, template.document(kind), values or {}, where=where)
+
+
+def plan_document_words(
+    doc_type: str,
+    *,
+    origin: DocumentOrigin,
+    shard: ShardPosition | None = None,
+    recovery_meta: RecoveryMeta | None = None,
+) -> dict[str, str | int]:
+    """Return the words of a document that are known before it exists, by their names in a design.
+
+    These are its copy and its instructions, each once more in capitals, as they are when the
+    document is printed. What only a printed document has is not among them: its ID, its date,
+    the name of the program and the numbers of a shard. ``recovery_meta`` has the recovery
+    details of a recovery document, which decide some of its words.
+    A kit index gets the words of an index that lists shards: its rows decide them.
+    """
+    kind = doc_type.strip().lower()
+    context = {"origin": origin_payload(origin)}
+    copy = build_copy_bundle(
+        doc_type=kind, context=context, shard=shard, recovery_meta=recovery_meta
+    )
+    instructions = build_instruction_copy(
+        doc_type=kind, context=context, shard=shard, recovery_meta=recovery_meta
+    )
+    return in_capitals_too(copy_values(copy, instructions.label, instructions.lines))
 
 
 def plan_page_elements(
@@ -147,6 +181,7 @@ __all__ = [
     "PageElement",
     "PageElements",
     "TextSetting",
+    "plan_document_words",
     "plan_page_elements",
     "plan_qr_pages",
     "plan_document_summary",

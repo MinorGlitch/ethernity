@@ -52,23 +52,35 @@ def document_values(context: document_inputs.DocumentRenderContext) -> dict[str,
     values["shard_index"] = shard.index if shard is not None else 0
     values["shard_total"] = shard.total if shard is not None else 0
     values["shard_threshold"] = shard.threshold if shard is not None else 0
-    for name, value in context.copy.items():
+    values |= copy_values(context.copy, context.instructions_label, context.instruction_lines)
+    values.setdefault("copy_document_id_label", values["document_id_label"])
+    return in_capitals_too(values)
+
+
+def copy_values(
+    copy: Mapping[str, object], instructions_label: str, instruction_lines: Sequence[str]
+) -> dict[str, str | int]:
+    """Name the copy and the instructions of a document as a template asks for them."""
+    values: dict[str, str | int] = {}
+    for name, value in copy.items():
         if isinstance(value, str):
             values["copy_" + name] = value
         elif isinstance(value, (tuple, list)):
             for index, item in enumerate(value):
                 values[f"copy_{name}_{index}"] = str(item)
-    values["instructions_label"] = context.instructions_label
-    values["instructions_text"] = str(
-        context.copy.get("scan_instructions") or "\n".join(context.instruction_lines)
-    )
-    values.setdefault("copy_document_id_label", values["document_id_label"])
-    for index, value in enumerate(context.instruction_lines):
+    values["instructions_label"] = instructions_label
+    values["instructions_text"] = str(copy.get("scan_instructions") or "\n".join(instruction_lines))
+    for index, value in enumerate(instruction_lines):
         values[f"instruction_{index}"] = value
-    for name, value in tuple(values.items()):
-        if isinstance(value, str):
-            values[name + "_upper"] = value.upper()
     return values
+
+
+def in_capitals_too(values: Mapping[str, str | int]) -> dict[str, str | int]:
+    """Add every text once more in capitals, under its name with ``_upper``."""
+    capitals = {
+        name + "_upper": value.upper() for name, value in values.items() if isinstance(value, str)
+    }
+    return {**values, **capitals}
 
 
 def qr_values(item: document_inputs.QrPayloadItem, *, is_kit: bool) -> dict[str, str | int]:

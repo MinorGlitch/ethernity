@@ -13,6 +13,7 @@ from scripts import render_visual_baselines as baselines
 
 from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import (
+    plan_document_words,
     plan_page_elements,
     plan_qr_pages,
     render_frames_to_pdf,
@@ -22,6 +23,8 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import document_inputs
 from ethernity.render.direct_pdf.artwork import document_values
 from ethernity.render.direct_pdf.metadata import recovery_fields
+from ethernity.render.recovery_meta import build_recovery_meta
+from ethernity.render.types import DocumentOrigin
 from tests.rendering.external_design import INK, QR, write_design
 from tests.support.template_samples import A4, A5, LETTER, with_codes
 
@@ -314,6 +317,48 @@ def test_guide_has_a_rule_across_the_page_below_its_title(design, size):
         and title.rect.y_mm < element.rect.y_mm < size.height_mm * 0.3
     ]
     assert rules and all(rule.fill for rule in rules)
+
+
+EVERY_KIND = ("main", "kit", "recovery", "kit_index", *SHEETS)
+# An index says what to keep it apart from by the documents in its rows. Before it exists these
+# words are the ones of an index that lists shards.
+SAID_BY_THE_ROWS_OF_AN_INDEX = ("copy_header_guidance", "copy_footer_guidance", "copy_warning_body")
+
+
+@pytest.mark.parametrize("kind", EVERY_KIND)
+@pytest.mark.parametrize("design", DESIGNS)
+def test_words_known_before_a_document_exists_are_the_ones_it_prints(tmp_path, design, kind):
+    if not list_design_definitions()[design].supports_doc_type(kind):
+        pytest.skip("the design has no such document")
+    inputs = sample(tmp_path, design, kind, A4)
+    printed = document_values(document_inputs.build_document_render_context(inputs, doc_type=kind))
+
+    known = plan_document_words(
+        kind, origin=inputs.origin, shard=inputs.shard, recovery_meta=inputs.recovery_meta
+    )
+
+    said_by_rows = SAID_BY_THE_ROWS_OF_AN_INDEX if kind == "kit_index" else ()
+    same = {name: word for name, word in known.items() if not name.startswith(said_by_rows)}
+    assert same and same.items() <= printed.items()
+    assert known.keys() <= printed.keys()
+    assert all(name.startswith(("copy_", "instruction")) for name in known)
+    assert {"doc_id", "created_date", "generator", "shard_index"}.isdisjoint(known)
+
+
+@pytest.mark.parametrize(("shards", "has_label"), [((2, 3), True), ((None, None), False)])
+def test_guide_knows_the_name_of_its_count_of_shards_before_it_exists(shards, has_label):
+    """The recovery details decide it: without them a design prints a label with no words."""
+    needed, count = shards
+    meta = build_recovery_meta(
+        passphrase=None, quorum_threshold=needed, quorum_shares=count, signing_pub=bytes(32)
+    )
+    origin = DocumentOrigin(kind="root_backup")
+
+    known = plan_document_words("recovery", origin=origin, recovery_meta=meta)
+
+    assert ("copy_shards_needed_label" in known) == has_label
+    assert ("copy_shards_needed_label_upper" in known) == has_label
+    assert "copy_shards_needed_label" not in plan_document_words("recovery", origin=origin)
 
 
 def test_text_says_its_words_when_all_of_them_are_given(tmp_path):

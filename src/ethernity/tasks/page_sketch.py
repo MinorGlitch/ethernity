@@ -7,7 +7,7 @@ the text they hold. What can't be found is left out, and without a title the pag
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from math import ceil
 from typing import Literal, TypeAlias
@@ -17,9 +17,9 @@ from ethernity.render.backend_dispatch import (
     LineColumn,
     PageElement,
     PageElements,
+    plan_document_words,
     plan_page_elements,
 )
-from ethernity.render.copy_catalog import build_copy_bundle
 from ethernity.render.designs import load_design_definition
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT,
@@ -30,7 +30,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SIGNING_KEY_SHARD,
     SHARD_DOC_TYPES,
 )
-from ethernity.render.recovery_meta import build_recovery_meta
+from ethernity.render.recovery_meta import RecoveryMeta, build_recovery_meta
 from ethernity.render.types import DocumentOrigin, ShardPosition
 from ethernity.tasks.models import DocumentKind, MarkKind
 from ethernity.tasks.task_types import TaskKey
@@ -245,7 +245,7 @@ def _designed_page(
     if not definition.supports_page_size(document.doc_type, paper):
         return None
 
-    details = _DETAILS_OF_AN_UPDATE if document.made_by == "add_files" else _USUAL_DETAILS
+    details = _details(document)
 
     def placed(page_number: int, page_count: int | None) -> _Page:
         elements = plan_page_elements(
@@ -288,6 +288,11 @@ def _designed_page(
     )
 
 
+def _details(document: PrintedDocument) -> RecoveryMeta:
+    """The recovery details that the guide of a usual backup has, or the guide of an update."""
+    return _DETAILS_OF_AN_UPDATE if document.made_by == "add_files" else _USUAL_DETAILS
+
+
 def _words(document: PrintedDocument) -> _Words:
     """Collect the printed words by their names in the design files. Unknown ones are missing.
 
@@ -296,21 +301,13 @@ def _words(document: PrintedDocument) -> _Words:
     """
 
     origin = document.origin
-    copy = build_copy_bundle(
-        doc_type=document.doc_type, context={"origin": asdict(origin)}, shard=document.sheet
+    words = plan_document_words(
+        document.doc_type, origin=origin, shard=document.sheet, recovery_meta=_details(document)
     )
     is_update = origin.kind == "extension"
     if is_update and (document.update_number is None or document.backup_id is None):
         # Without these the second line gets words that are never printed.
-        del copy["subtitle"]
-    texts: dict[str, str] = {}
-    for name, text in copy.items():
-        if isinstance(text, str):
-            texts[f"copy_{name}"] = text
-        elif isinstance(text, (tuple, list)):
-            texts |= {f"copy_{name}_{index}": str(item) for index, item in enumerate(text)}
-    words: dict[str, str | int] = dict(texts)
-    words |= {f"{name}_upper": text.upper() for name, text in texts.items()}
+        del words["copy_subtitle"], words["copy_subtitle_upper"]
     if document.sheet is not None:
         words["shard_index"] = document.sheet.index
         words["shard_total"] = document.sheet.total

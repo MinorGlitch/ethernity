@@ -423,6 +423,14 @@ the rows of an inventory and the names over the columns of a fallback text, and 
 place, the line height and the colour of each column of that text. Lines, the background of a
 grid, and what is drawn behind single lines of fallback text are not listed.
 
+`plan_document_words(doc_type, origin=, shard=, recovery_meta=)`, beside them, gives the words
+for `values` that are known before a document exists: its copy and its instructions by their
+names in a design, each once more in capitals under its name with `_upper`, as the renderer
+makes them for a printed document. The ID of a document, its date, the name of the program
+and the numbers of a shard are not among them. A kit index says what to keep it apart from by
+the documents in its rows; before it exists these words are the ones of an index that lists
+shards.
+
 ### Fallback lines
 
 A stack with `lines` in place of `children` prints the fallback text of a recovery document
