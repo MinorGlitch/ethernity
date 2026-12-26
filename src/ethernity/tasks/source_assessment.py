@@ -167,9 +167,12 @@ class SourceAssessableTaskState(BaseModel):
         return selection.snapshot() if selection is not None else None
 
     def current_source_assessment(self) -> SourceAssessment | None:
-        request = self.source_assessment_request()
         cache = self._source_assessment_cache
-        if request is None or cache is None or cache.key != request.key:
+        if cache is None:
+            # Nothing was assessed, so the source need not be looked at to say so.
+            return None
+        request = self.source_assessment_request()
+        if request is None or cache.key != request.key:
             return None
         return cache.assessment
 

@@ -297,9 +297,9 @@ class RestoreTaskState(ContentRecoveryTaskState):
         )
 
     def _source_summary(self) -> str:
-        request = self.source_assessment_request()
-        if request is not None and request.source_kind == "recovery_inputs":
-            return request.source_summary
+        selection = self.source_selection()
+        if selection is not None and selection.source_kind == "recovery_inputs":
+            return selection.source_summary
         if self.source_paths:
             return format_count(len(self.source_paths), "scanned page")
         if self.recovery_text:

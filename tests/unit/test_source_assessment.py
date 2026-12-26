@@ -141,6 +141,64 @@ def test_a_problem_of_the_source_stops_the_task_until_the_source_changes(
     assert state.validate_task().ready
 
 
+@pytest.fixture
+def looks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path | None, ...]]:
+    """Every time the files of a source are looked at to tell whether they changed."""
+
+    seen: list[tuple[Path | None, ...]] = []
+    look = source_assessment.source_files_version
+
+    def noted(paths):
+        paths = tuple(paths)
+        seen.append(paths)
+        return look(paths)
+
+    monkeypatch.setattr(source_assessment, "source_files_version", noted)
+    return seen
+
+
+def test_a_source_that_was_never_assessed_is_not_looked_at_to_check_a_task(
+    looks: list[tuple[Path | None, ...]],
+) -> None:
+    states = (
+        AddFilesTaskState(
+            source_paths=[Path("backup.pdf")],
+            output_dir=Path("update-out"),
+            allow_stale_head=True,
+            input_paths=[Path("new.txt")],
+            passphrase="secret",
+        ),
+        RestoreTaskState(
+            source_paths=[Path("backup.pdf")],
+            output_path=Path("restored"),
+            passphrase="secret",
+        ),
+    )
+
+    for state in states:
+        assert state.current_source_assessment() is None
+        state.validate_task()
+
+    assert looks == []
+
+
+def test_an_assessed_source_is_still_looked_at_each_time_it_is_asked_for(
+    monkeypatch: pytest.MonkeyPatch, looks: list[tuple[Path | None, ...]], tmp_path: Path
+) -> None:
+    monkeypatch.setattr(source_assessment, "inspect_recovery", lambda *_, **__: _inspection())
+    page = tmp_path / "backup.png"
+    page.write_bytes(b"first")
+    state = RestoreTaskState(source_paths=[page], output_path=tmp_path / "restored")
+    state.assess_source()
+    assert state.current_source_assessment() is not None
+
+    before = len(looks)
+    page.write_bytes(b"changed and longer")
+
+    assert state.current_source_assessment() is None
+    assert len(looks) == before + 1
+
+
 def test_a_source_that_takes_too_much_work_to_unlock_stops_restore(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

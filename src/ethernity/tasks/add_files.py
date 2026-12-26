@@ -738,9 +738,9 @@ class AddFilesTaskState(ContentRecoveryTaskState):
         return "ready" if has_recovery_source(self) else "missing"
 
     def _source_summary(self) -> str:
-        request = self.source_assessment_request()
-        if request is not None:
-            return request.source_summary
+        selection = self.source_selection()
+        if selection is not None:
+            return selection.source_summary
         return "Choose backup documents, printed text, or exported data."
 
     def _freshness_summary(self) -> str:

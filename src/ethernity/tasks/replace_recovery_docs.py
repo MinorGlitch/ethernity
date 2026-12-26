@@ -520,9 +520,9 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
         )
 
     def _source_summary(self) -> str:
-        request = self.source_assessment_request()
-        if request is not None and request.source_kind == "recovery_inputs":
-            return request.source_summary
+        selection = self.source_selection()
+        if selection is not None and selection.source_kind == "recovery_inputs":
+            return selection.source_summary
         sources = len(self.source_paths)
         if sources:
             return format_count(sources, "scanned page")
