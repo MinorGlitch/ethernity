@@ -48,7 +48,8 @@ def test_sheets_of_the_backup_fit_and_are_counted(backup: SmallBackup) -> None:
     count = count_sheets(sheets, "passphrase")
 
     assert fits(sheets) == [True, True]
-    assert [sheet.words for sheet in sheets] == ["Sheet 1 of 3", "Sheet 3 of 3"]
+    assert [sheet.words for sheet in sheets] == ["Shard 1 of 3", "Shard 3 of 3"]
+    assert {sheet.backup_id for sheet in sheets} == {backup.original.fingerprint[:16]}
     assert [sheet.file for sheet in sheets] == [Path("sheet-1.pdf"), Path("sheet-2.pdf")]
     assert count is not None
     assert (count.loaded, count.needed, count.total) == ((1, 3), 2, 3)
@@ -64,6 +65,7 @@ def test_with_too_few_sheets_it_says_which_ones_help(backup: SmallBackup) -> Non
     assert count.missing == 1
     assert count.others == (2, 3)
     assert count.words == "1 more sheet needed: 2 or 3"
+    assert count.shard_words == "1 more shard needed: 2 or 3"
 
 
 def test_the_same_sheet_twice_counts_once(backup: SmallBackup) -> None:
@@ -86,7 +88,7 @@ def test_a_sheet_of_another_backup_does_not_hide_the_right_ones(
     count = count_sheets(sheets, "passphrase")
 
     assert fits(sheets) == [False, True, True]
-    assert sheets[0].words == "Sheet 1 of another backup"
+    assert sheets[0].words == "Shard 1 of another backup"
     assert count is not None
     assert count.complete
 
@@ -97,7 +99,7 @@ def test_a_sheet_that_was_changed_can_not_be_verified(backup: SmallBackup) -> No
     sheets = check(backup, (sheet,))
 
     assert fits(sheets) == [False]
-    assert sheets[0].words == "Sheet 1 can't be verified"
+    assert sheets[0].words == "Shard 1 can't be verified"
     assert count_sheets(sheets, "passphrase") is None
 
 
@@ -108,7 +110,7 @@ def test_sheets_of_two_sets_are_not_mixed(backup: SmallBackup) -> None:
     count = count_sheets(sheets, "passphrase")
 
     assert fits(sheets) == [False, True, True, True]
-    assert sheets[0].words == "Sheet 1 of another set"
+    assert sheets[0].words == "Shard 1 of another set"
     assert count is not None
     assert (count.loaded, count.needed, count.total) == ((1, 2, 3), 3, 5)
 
@@ -118,22 +120,23 @@ def test_signing_key_sheets_are_counted_on_their_own(backup: SmallBackup) -> Non
     signing = count_sheets(sheets, "signing_key")
 
     assert [sheet.kind for sheet in sheets] == ["passphrase", "signing_key"]
-    assert sheets[1].words == "Signing-key sheet 1 of 2"
+    assert sheets[1].words == "Signing-key shard 1 of 2"
     assert signing is not None
     assert signing.words == "1 more signing-key sheet needed: 2"
+    assert signing.shard_words == "1 more signing-key shard needed: 2"
 
 
 def test_a_sheet_that_can_not_be_read_says_so(backup: SmallBackup) -> None:
     sheets = check(backup, (replace(backup.sheets()[0], data=b"nothing"),))
 
     assert (sheets[0].fits, sheets[0].kind, sheets[0].number) == (False, None, None)
-    assert sheets[0].words == "This sheet can't be read"
+    assert sheets[0].words == "This shard can't be read"
 
 
 def test_a_file_without_sheets_says_so(backup: SmallBackup) -> None:
     sheets = check(backup, backup.original.signed)
 
-    assert [sheet.words for sheet in sheets] == ["No recovery sheet in it"]
+    assert [sheet.words for sheet in sheets] == ["No shard in it"]
 
 
 def test_a_sheet_does_not_show_what_is_on_it(backup: SmallBackup) -> None:

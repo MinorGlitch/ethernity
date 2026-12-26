@@ -14,6 +14,7 @@ from ethernity.workflows.recovery.keys import DecodedShard, validate_decoded_sha
 __all__ = [
     "CheckedSheet",
     "SheetCount",
+    "SheetFault",
     "SheetKind",
     "SheetTarget",
     "SheetsIn",
@@ -126,6 +127,15 @@ _SHEET_NAMES: dict[SheetKind, str] = {
     "passphrase": "sheet",
     "signing_key": "signing-key sheet",
 }
+# What the screen of an opened backup calls them, as their papers do.
+_SHARD_NAMES: dict[SheetKind, str] = {
+    "passphrase": "shard",
+    "signing_key": "signing-key shard",
+}
+# Why a sheet is not used.
+SheetFault = Literal[
+    "another_backup", "another_set", "not_verified", "not_opened", "no_sheet", "not_read"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,8 +160,10 @@ class CheckedSheet:
 
     - ``file`` is where it came from. None when it was among the pages of the backup.
     - ``kind``, ``number`` and ``total`` are None when it can't be read.
-    - ``words`` name it, and say what is wrong when it does not fit: "Sheet 1 of another backup".
+    - ``words`` name it, and say what is wrong when it does not fit: "Shard 1 of another backup".
+    - ``fault`` says the same for code that asks. None when it fits.
     - ``belongs_to`` is the fingerprint of the document it was made for, when that one is loaded.
+    - ``backup_id`` is the id that its code gives for that document, loaded or not.
     """
 
     file: Path | None
@@ -162,16 +174,22 @@ class CheckedSheet:
     fits: bool = False
     words: str
     belongs_to: str | None = None
+    fault: SheetFault | None = None
+    backup_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SheetCount:
-    """How many different sheets of one kind there are, and how many it takes."""
+    """How many different sheets of one kind there are, and how many it takes.
+
+    ``belongs_to`` is the fingerprint of the document they were made for.
+    """
 
     kind: SheetKind
     loaded: tuple[int, ...]
     needed: int
     total: int
+    belongs_to: str
 
     @property
     def missing(self) -> int:
@@ -189,7 +207,15 @@ class SheetCount:
 
     @property
     def words(self) -> str:
-        name = _SHEET_NAMES[self.kind]
+        return self._words_with(_SHEET_NAMES[self.kind])
+
+    @property
+    def shard_words(self) -> str:
+        """The same for the screen of an opened backup."""
+
+        return self._words_with(_SHARD_NAMES[self.kind])
+
+    def _words_with(self, name: str) -> str:
         if self.complete:
             return f"{len(self.loaded)} of {format_count(self.needed, name)} needed"
         *first, last = map(str, self.others)
@@ -210,20 +236,23 @@ def check_sheets(
     read = [_read_sheet(frame, item.file, targets) for item in files for frame in item.frames]
     sheets = [sheet for sheet in read if sheet is not None]
     empty = [
-        CheckedSheet(file=item.file, words="No recovery sheet in it")
+        CheckedSheet(file=item.file, words="No shard in it", fault="no_sheet")
         for item in files
         if item.file is not None and not any(map(_is_sheet, item.frames))
     ]
     apart = _outside_the_fullest_set(sheets)
     return (
         *(
-            replace(checked, fits=False, words=f"{_sheet_name(checked)} of another set")
-            if place in apart
-            else checked
+            _of_another_set(checked) if place in apart else checked
             for place, (checked, _) in enumerate(sheets)
         ),
         *empty,
     )
+
+
+def _of_another_set(sheet: CheckedSheet) -> CheckedSheet:
+    words = f"{_sheet_name(sheet)} of another set"
+    return replace(sheet, fits=False, words=words, fault="another_set")
 
 
 def count_sheets(
@@ -254,6 +283,7 @@ def count_sheets(
                 loaded=tuple(sorted(numbers)),
                 needed=first.needed or 0,
                 total=first.total or 0,
+                belongs_to=document,
             )
         )
     return min(counts, key=lambda count: count.missing, default=None)
@@ -269,10 +299,12 @@ def _is_sheet(frame: Frame) -> bool:
 def _read_sheet(frame: Frame, file: Path | None, targets: Sequence[SheetTarget]) -> _Decoded | None:
     if not _is_sheet(frame):
         return None
+    backup_id = frame.doc_id.hex()
     try:
         decoded = DecodedShard.decode(frame)
     except ValueError:
-        return CheckedSheet(file=file, words="This sheet can't be read"), None
+        words = "This shard can't be read"
+        return CheckedSheet(file=file, words=words, fault="not_read", backup_id=backup_id), None
 
     payload = decoded.payload
     sheet = CheckedSheet(
@@ -282,14 +314,15 @@ def _read_sheet(frame: Frame, file: Path | None, targets: Sequence[SheetTarget])
         needed=payload.threshold,
         total=payload.share_count,
         words="",
+        backup_id=backup_id,
     )
     name = _sheet_name(sheet)
     target = next((item for item in targets if item.doc_hash == payload.doc_hash), None)
     if target is None:
-        return replace(sheet, words=f"{name} of another backup"), None
+        return replace(sheet, words=f"{name} of another backup", fault="another_backup"), None
     sheet = replace(sheet, belongs_to=target.doc_hash.hex())
     if not _go_together((decoded,), target):
-        return replace(sheet, words=f"{name} can't be verified"), None
+        return replace(sheet, words=f"{name} can't be verified", fault="not_verified"), None
     return replace(sheet, fits=True, words=f"{name} of {payload.share_count}"), decoded
 
 
@@ -344,5 +377,5 @@ def _kind_of(payload: ShardPayload) -> SheetKind:
 
 
 def _sheet_name(sheet: CheckedSheet) -> str:
-    name = _SHEET_NAMES[sheet.kind or "passphrase"]
+    name = _SHARD_NAMES[sheet.kind or "passphrase"]
     return f"{name[0].upper()}{name[1:]} {sheet.number}"

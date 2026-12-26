@@ -45,13 +45,13 @@ def test_one_sheet_after_the_other_ends_with_the_sheets_in_place_of_the_passphra
     opened = _open(tmp_path, sheets[0])
 
     words = _load(opened, tmp_path / "second.txt", sheets[1:2])
-    assert words == ("1 more sheet needed: 3. The passphrase still opens this backup.")
+    assert words == ("1 more shard needed: 3. The passphrase still opens this backup.")
     assert (opened.phase, opened.has_passphrase) == ("open", True)
     assert opened.sheet_files == (tmp_path / "second.txt",)
     # It is really as open as before, also for the task that reads it next.
     assert read_backup(opened.reading()) == opened.snapshot
     assert opened.why_not("rebuild") == (
-        "Found 2 of the 3 sheets needed. "
+        "Found 2 of the 3 shards needed. "
         "Load another, or move the one among the pages out of the folder."
     )
 
@@ -64,7 +64,7 @@ def test_a_sheet_of_another_backup_is_named_and_the_backup_stays_open(tmp_path: 
     opened = _open(tmp_path, small_backup().sheets()[0])
     other = small_backup(seed=b"o" * 32).sheets()[:1]
     words = _load(opened, tmp_path / "other.txt", other)
-    assert words == "Sheet 1 of another backup. The passphrase still opens this backup."
+    assert words == "Shard 1 of another backup. The passphrase still opens this backup."
     assert (opened.phase, opened.has_passphrase) == ("open", True)
 
 
@@ -93,7 +93,7 @@ def test_sheets_that_wait_open_the_backup_once_the_missing_one_is_among_new_page
 def test_a_rebuild_goes_on_without_sheets_that_wait_for_more(tmp_path: Path) -> None:
     opened = _open(tmp_path)
     assert _load(opened, tmp_path / "first.txt", small_backup().sheets()[:1]) == (
-        "1 more sheet needed: 2 or 3. The passphrase still opens this backup."
+        "1 more shard needed: 2 or 3. The passphrase still opens this backup."
     )
     assert opened.why_not("rebuild") is None
     assert opened.snapshot is not None
@@ -112,7 +112,7 @@ def test_a_rebuild_goes_on_without_sheets_that_wait_for_more(tmp_path: Path) -> 
 def test_signing_key_sheets_among_the_pages_wait_for_all_recovery_sheets(tmp_path: Path) -> None:
     opened = _open(tmp_path, *small_backup().signing_sheets())
     _load(opened, tmp_path / "first.txt", small_backup().sheets()[:1])
-    assert opened.why_not("rebuild") == "Found 1 of the 2 sheets needed. Load another."
+    assert opened.why_not("rebuild") == "Found 1 of the 2 shards needed. Load another."
 
 
 def test_a_typed_passphrase_takes_the_place_of_sheets_that_wait(tmp_path: Path) -> None:
@@ -125,8 +125,15 @@ def test_a_typed_passphrase_takes_the_place_of_sheets_that_wait(tmp_path: Path) 
 def test_recovery_sheets_in_place_of_signing_key_sheets_are_not_loaded(tmp_path: Path) -> None:
     opened = _open(tmp_path)
     words = _load(opened, tmp_path / "s.txt", small_backup().sheets()[:2], signing_key=True)
-    assert words == "This is not a signing-key sheet. The passphrase still opens this backup."
+    assert words == "This is not a signing-key shard. The passphrase still opens this backup."
     assert (opened.phase, opened.has_passphrase, opened.sheet_files) == ("open", True, ())
+
+
+def test_signing_key_sheets_in_place_of_recovery_sheets_are_named(tmp_path: Path) -> None:
+    opened = _open(tmp_path)
+    words = _load(opened, tmp_path / "s.txt", small_backup().signing_sheets())
+    assert words == "This is a signing-key shard. The passphrase still opens this backup."
+    assert (opened.phase, opened.has_passphrase) == ("open", True)
 
 
 def test_a_signing_key_sheet_of_another_backup_is_named(tmp_path: Path) -> None:
@@ -134,7 +141,7 @@ def test_a_signing_key_sheet_of_another_backup_is_named(tmp_path: Path) -> None:
     opened = _open(tmp_path, backup=backup)
     other = stranger.signing_sheets()[:1]
     words = _load(opened, tmp_path / "other.txt", other, signing_key=True)
-    assert words == "Signing-key sheet 1 of another backup. It is not used."
+    assert words == "Signing-key shard 1 of another backup. It is not used."
     right = _load(opened, tmp_path / "right.txt", backup.signing_sheets(), signing_key=True)
     assert right is None
     assert opened.sheet_files == (tmp_path / "right.txt",)
@@ -148,7 +155,7 @@ def test_a_wrong_sheet_beside_the_sheets_that_opened_the_backup_is_named(tmp_pat
     _read(opened)
     assert (opened.phase, opened.end_trial()) == ("open", None)
     other = small_backup(seed=b"o" * 32).sheets()[:1]
-    assert _load(opened, tmp_path / "o.txt", other) == "Sheet 1 of another backup. It is not used."
+    assert _load(opened, tmp_path / "o.txt", other) == "Shard 1 of another backup. It is not used."
     assert opened.phase == "open"
 
 
@@ -191,7 +198,7 @@ def _add(opened: OpenBackup, folder: Path, **pages: Iterable[Frame]) -> str | No
     [
         (
             lambda other: {"sheet": other.sheets()[:1]},
-            "Sheet 1 of another backup. Nothing is added.",
+            "Shard 1 of another backup. Nothing is added.",
         ),
         (
             lambda other: {"page": other.original.pages[:1]},
@@ -203,7 +210,7 @@ def _add(opened: OpenBackup, folder: Path, **pages: Iterable[Frame]) -> str | No
         ),
         (
             lambda other: {"sign": other.signing_sheets()[:1]},
-            "Signing-key sheet 1 of another backup. Nothing is added.",
+            "Signing-key shard 1 of another backup. Nothing is added.",
         ),
     ],
     ids=["a sheet", "a part of its pages", "its pages", "a signing-key sheet"],
@@ -246,7 +253,7 @@ def test_a_wrong_sheet_among_good_pages_is_named(tmp_path: Path) -> None:
     _read(opened)
     more = {"page": backup.updates[0].signed, "sheet": other.sheets()[:1]}
     words = _add(opened, tmp_path / "later", **more)
-    assert words == "Sheet 1 of another backup. It is not used."
+    assert words == "Shard 1 of another backup. It is not used."
     assert opened.snapshot is not None and opened.snapshot.newest is not None
     assert (opened.phase, opened.snapshot.newest.index) == ("open", 1)
 

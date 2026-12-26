@@ -1,0 +1,146 @@
+"""Which pages photos show, told from the places of their codes. A wrong page is never named."""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Sequence
+
+import pytest
+
+from ethernity.page_sizes import PAPER_SIZES
+from ethernity.render.backend_dispatch import plan_qr_pages
+from ethernity.render.designs import list_design_definitions
+from ethernity.render.doc_types import DOC_TYPE_MAIN
+from ethernity.tasks.page_layouts import PageLayout, Pages, Seen, pages_shown, printed_layouts
+
+NINE, TWELVE = PageLayout(9, 9), PageLayout(12, 12)
+Codes = list[int]
+
+# What a camera can make of the pages of a backup: which pages, or parts of them, are in a photo.
+SHAPES = ("one", "pairs", "first, then pairs", "halves")
+# Which codes of a photo are lost.
+LOSSES = ("none", "some", "ends", "same end", "same start", "same end of full ones", "all but top")
+
+
+def test_the_layouts_are_those_that_the_designs_print() -> None:
+    assert {(layout.first, layout.later) for layout in printed_layouts()} == {
+        (12, 12),
+        (9, 9),
+        (4, 9),
+        (4, 4),
+        (3, 4),
+    }
+
+
+def test_the_codes_are_shared_out_as_the_core_prints_them() -> None:
+    layouts = printed_layouts()
+    for name, design in list_design_definitions().items():
+        for paper in PAPER_SIZES.values():
+            if not design.supports_page_size(DOC_TYPE_MAIN, paper):
+                continue
+            printed = plan_qr_pages(name, paper, DOC_TYPE_MAIN)
+            layout = PageLayout(printed.first.capacity, printed.later.capacity)
+            assert layout in layouts
+            for codes in range(1, 60):
+                assert tuple(map(len, layout.pages(codes))) == printed.split(codes)
+
+
+@pytest.mark.parametrize(
+    ("layout", "codes", "sizes"),
+    [(PageLayout(4, 9), 23, [4, 9, 9, 1]), (NINE, 18, [9, 9]), (NINE, 5, [5])],
+)
+def test_a_layout_fills_page_after_page(layout: PageLayout, codes: int, sizes: list[int]) -> None:
+    pages = layout.pages(codes)
+
+    assert [len(page) for page in pages] == sizes
+    assert [place for page in pages for place in page] == list(range(codes))
+
+
+def seen(codes: Sequence[int], *missing: int, layout: PageLayout) -> list[Seen]:
+    pages = layout.pages(len(codes))
+    return [(page[0], page[-1]) for n, page in enumerate(pages, 1) if n not in missing]
+
+
+@pytest.mark.parametrize("layout", printed_layouts(), ids=str)
+@pytest.mark.parametrize("missing", [(), (1,), (3,), (6,)], ids=str)
+def test_the_pages_of_every_design_are_known_from_most_of_them(
+    layout: PageLayout, missing: tuple[int, ...]
+) -> None:
+    codes = range(layout.first + 5 * layout.later)
+
+    assert pages_shown(len(codes), seen(codes, *missing, layout=layout), printed_layouts()) == (
+        layout.pages(len(codes))
+    )
+
+
+@pytest.mark.parametrize(
+    ("codes", "photos"),
+    [
+        (31, [(0, 11)]),
+        (9, [(0, 3), (4, 8)]),  # Pages 1, and 2 with 3, of a small paper.
+        (7, [(0, 3), (4, 6)]),  # Two halves of a page.
+        (36, [(0, 5), (12, 17), (24, 29)]),
+        (36, []),
+    ],
+    ids=["one page", "a page and a pair", "halves", "tops", "nothing"],
+)
+def test_photos_that_can_be_explained_in_two_ways_name_no_page(
+    codes: int, photos: list[Seen]
+) -> None:
+    assert pages_shown(codes, photos, printed_layouts()) is None
+
+
+def test_without_a_known_layout_no_page_is_named() -> None:
+    assert pages_shown(27, seen(range(27), layout=NINE), ()) is None
+
+
+def _photos_of(pages: Pages, shape: str) -> list[Codes]:
+    single = [list(page) for page in pages]
+    if shape == "halves":
+        halves = [(page[: (len(page) + 1) // 2], page[(len(page) + 1) // 2 :]) for page in single]
+        return [part for parts in halves for part in parts if part]
+    if shape == "one":
+        return single
+    alone = shape == "first, then pairs"
+    pairs = [
+        [code for page in single[start : start + 2] for code in page]
+        for start in range(alone, len(single), 2)
+    ]
+    return single[:alone] + pairs
+
+
+def _read(photo: Codes, loss: str, lost: int, full: int, chance: random.Random) -> Codes:
+    if loss == "some":
+        return [code for code in photo if chance.random() > lost / 10]
+    if loss == "ends":
+        return photo[chance.randint(0, 3) : len(photo) - chance.randint(0, 3)]
+    if loss == "same end" or (loss == "same end of full ones" and len(photo) == full):
+        return photo[:-lost]
+    if loss == "same start":
+        return photo[lost:]
+    return photo[:lost] if loss == "all but top" else photo
+
+
+@pytest.mark.parametrize("loss", LOSSES)
+@pytest.mark.parametrize("shape", SHAPES)
+def test_no_wrong_page_is_ever_named(shape: str, loss: str) -> None:
+    chance = random.Random(f"{shape} {loss}")
+    named = 0
+    for _ in range(3000):
+        layout = chance.choice(printed_layouts())
+        codes = chance.randint(1, 80)
+        pages = layout.pages(codes)
+        lost = chance.randint(1, 6)
+        read = [
+            _read(photo, loss, lost, layout.later, chance) for photo in _photos_of(pages, shape)
+        ]
+        kept = [photo for photo in read if photo and chance.random() > 0.2]
+        photos = [(photo[0], photo[-1]) for photo in kept]
+
+        shown = pages_shown(codes, photos, printed_layouts())
+
+        if shown is not None:
+            named += 1
+            assert shown == pages, (layout, codes, photos)
+    if shape == "one" and loss == "none":
+        assert named > 2000

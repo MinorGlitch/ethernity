@@ -73,7 +73,7 @@ class SheetTrial:
             found = replace(self.found, sheets=after.sheets)
             return TrialEnd(words, waiting, found)
         problem = after.problem.words if after.problem is not None else None
-        words = f"{fault or problem or 'These sheets are not enough'}. {still}"
+        words = f"{fault or problem or 'These shards are not enough'}. {still}"
         return TrialEnd(words, self.before, self.found)
 
 
@@ -125,7 +125,9 @@ def _fault_of(chosen: Iterable[CheckedSheet], kind: SheetKind) -> str | None:
     wrong = next((sheet.words for sheet in sheets if not sheet.fits), None)
     if wrong is not None or any(sheet.kind == kind for sheet in sheets):
         return wrong
-    return f"This is not a {'recovery' if kind == 'passphrase' else 'signing-key'} sheet"
+    if kind == "passphrase":
+        return "This is a signing-key shard"
+    return "This is not a signing-key shard"
 
 
 __all__ = ["PagesTrial", "SheetTrial", "TrialEnd"]
