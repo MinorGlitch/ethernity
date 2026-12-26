@@ -16,7 +16,10 @@ from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin
 from ethernity.workflows.execution import prepare_backup
 from ethernity.workflows.shared.requests import BackupRequest
-from ethernity.workflows.shared.standalone import encode_standalone_backup
+from ethernity.workflows.shared.standalone import (
+    encode_standalone_backup,
+    standalone_ciphertext_bytes,
+)
 
 
 class BackupTooLarge(ValueError):
@@ -63,7 +66,7 @@ def estimate_backup(request: BackupRequest) -> BackupEstimate:
         payload_codec_mode=prepared.config.cli_defaults.backup.payload_codec,
     )
     cancellation_point()
-    ciphertext_size = _estimated_age_size(len(document))
+    ciphertext_size = standalone_ciphertext_bytes(len(document))
     if ciphertext_size > MAX_CIPHERTEXT_BYTES:
         raise BackupTooLarge(ciphertext_size, MAX_CIPHERTEXT_BYTES)
     doc_id = bytes(framing.DOC_ID_LEN)
@@ -111,15 +114,6 @@ def estimate_backup(request: BackupRequest) -> BackupEstimate:
         qr_count=len(frames),
         encrypted_bytes=ciphertext_size,
     )
-
-
-def _estimated_age_size(plaintext_size: int) -> int:
-    # age v1: one scrypt stanza, a 16-byte payload nonce, and a 16-byte AEAD tag
-    # for each 64 KiB stream chunk. A two-digit work factor gives a 150-byte
-    # header. See https://age-encryption.org/v1, "Payload" and "scrypt recipient".
-    # This is an estimate because the backend chooses the stanza work factor.
-    stream_chunks = max(1, (plaintext_size + 65535) // 65536)
-    return plaintext_size + 150 + 16 + 16 * stream_chunks
 
 
 __all__ = ["BackupEstimate", "BackupTooLarge", "estimate_backup"]

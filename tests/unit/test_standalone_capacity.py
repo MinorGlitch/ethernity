@@ -82,6 +82,71 @@ def _scope(path: str, data: bytes) -> SelectedInputScope:
     )
 
 
+@pytest.fixture
+def encryptions(monkeypatch) -> list[int]:
+    """The length of every document that the capacity check encrypts."""
+
+    seen: list[int] = []
+
+    def encrypt(data: bytes, *, passphrase: str) -> tuple[bytes, str | None]:
+        seen.append(len(data))
+        return encrypt_bytes_with_passphrase(data, passphrase=passphrase)
+
+    monkeypatch.setattr(standalone, "encrypt_bytes_with_passphrase", encrypt)
+    return seen
+
+
+@pytest.mark.parametrize("size", [0, 1, 65_535, 65_536, 65_537, 131_072, 300_001])
+def test_the_expected_length_is_the_length_of_the_real_ciphertext(size: int) -> None:
+    document = random.Random(size).randbytes(size)
+    ciphertext, _passphrase = encrypt_bytes_with_passphrase(document, passphrase=PASSPHRASE)
+    assert standalone.standalone_ciphertext_bytes(size) == len(ciphertext)
+
+
+def test_a_state_well_below_the_ceiling_is_accepted_without_deriving_a_key(
+    encryptions: list[int],
+) -> None:
+    parts = (BackupFile(path="data.bin", data=random.Random(7).randbytes(200_000), mtime=1),)
+    document, _raw = standalone.encode_standalone_backup(
+        parts,
+        sealed=False,
+        signing_seed=SIGNING_SEED,
+        input_origin="directory",
+        input_roots=("reconstructed-state",),
+        created_at=0.1,
+    )
+    ciphertext, _passphrase = encrypt_bytes_with_passphrase(document, passphrase=PASSPHRASE)
+
+    assert _capacity(parts) == len(ciphertext)
+    assert encryptions == []
+
+
+def test_a_state_near_the_ceiling_is_encrypted_and_measured(encryptions: list[int]) -> None:
+    near = MAX_CIPHERTEXT_BYTES - 4096
+    parts = (BackupFile(path="data.bin", data=random.Random(11).randbytes(near), mtime=1),)
+
+    measured = _capacity(parts)
+
+    assert len(encryptions) == 1
+    assert measured == standalone.standalone_ciphertext_bytes(encryptions[0])
+    assert MAX_CIPHERTEXT_BYTES - 4096 < measured <= MAX_CIPHERTEXT_BYTES
+
+
+def test_a_state_above_the_ceiling_is_refused_with_its_measured_length(
+    encryptions: list[int],
+) -> None:
+    payload = random.Random(42).randbytes(MAX_CIPHERTEXT_BYTES - 1)
+    with pytest.raises(ValueError) as caught:
+        _capacity((BackupFile(path="data.bin", data=payload, mtime=1),))
+
+    assert len(encryptions) == 1
+    measured = standalone.standalone_ciphertext_bytes(encryptions[0])
+    assert str(caught.value) == (
+        f"standalone ciphertext exceeds MAX_CIPHERTEXT_BYTES ({MAX_CIPHERTEXT_BYTES}): "
+        f"{measured} bytes"
+    )
+
+
 def test_capacity_counts_manifest_and_encryption_overhead_for_incompressible_files() -> None:
     payload = random.Random(42).randbytes(MAX_CIPHERTEXT_BYTES - 1)
     assert len(payload) < MAX_CIPHERTEXT_BYTES

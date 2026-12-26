@@ -98,7 +98,10 @@ from ethernity.tasks.source_assessment import (
 from ethernity.workflows.execution import execute_rebuild
 from ethernity.workflows.recovery.planning import plan_from_request
 from ethernity.workflows.shared.requests import RebuildRequest
-from ethernity.workflows.shared.standalone import encode_standalone_backup
+from ethernity.workflows.shared.standalone import (
+    encode_standalone_backup,
+    standalone_ciphertext_bytes,
+)
 
 
 class RebuildTaskState(RecoveryTaskState):
@@ -473,8 +476,7 @@ def _estimate(contents: RebuiltContents, config: AppConfig) -> BackupEstimate | 
         sealed=manifest.sealed,
         signing_seed=manifest.signing_seed,
     )
-    # The header of age, a nonce, and a tag for each part of 64 KiB.
-    size = len(document) + 166 + 16 * max(1, -(-len(document) // 65536))
+    size = standalone_ciphertext_bytes(len(document))
     if size > MAX_CIPHERTEXT_BYTES:
         return None
     cancellation_point()
