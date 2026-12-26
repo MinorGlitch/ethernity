@@ -98,6 +98,12 @@ class _PageRows:
     lines: StandInLines | None = None
 
 
+# The stand-ins of the templates laid out last. Each is kept with its template, so that no other
+# template can come to stand at the same place in memory.
+_STAND_INS: dict[int, tuple[Template, Mapping[str, str | int]]] = {}
+_TEMPLATES_KEPT = 16
+
+
 class _NotGiven(str):
     """A word nobody gave: it prints as a dash, and shows nothing that waits for it."""
 
@@ -230,13 +236,23 @@ def _codes_shown(
     return counts[page_number - 1] if page_number <= len(counts) else 0
 
 
-def _stand_ins(template: Template) -> dict[str, str | int]:
-    """Return something to print for every word that a text of the template asks for."""
+def _stand_ins(template: Template) -> Mapping[str, str | int]:
+    """Return something to print for every word that a text of the template asks for.
+
+    Reading a whole template takes as long as laying out a page, so the answers for the
+    templates that were laid out last are kept.
+    """
+    kept = _STAND_INS.get(id(template))
+    if kept is not None and kept[0] is template:
+        return kept[1]
     words: dict[str, str | int] = {}
     for text in _strings(template.model_dump()):
         for name, is_number in _fields(text):
             if is_number or name not in words:
                 words[name] = 0 if is_number else _NotGiven("-")
+    if len(_STAND_INS) >= _TEMPLATES_KEPT:
+        _STAND_INS.clear()
+    _STAND_INS[id(template)] = (template, words)
     return words
 
 
