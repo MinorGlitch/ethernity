@@ -10,14 +10,21 @@ from textual.containers import VerticalScroll
 from textual.worker import WorkerFailed
 
 from ethernity.app.desk.dialogs import Confirm
-from ethernity.app.desk.run_screen import run_to_ending
+from ethernity.app.desk.run_screen import PacedReports, run_to_ending
 from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.tasks.reviewed import ReviewedTask
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import some_records
-from tests.support.desk_run import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
+from tests.support.desk_run import (
+    PASSPHRASE,
+    HeldClock,
+    OpenRun,
+    backup_job,
+    held_backup,
+    open_run,
+)
 
 
 def saved(tmp_path: Path) -> list[str]:
@@ -126,6 +133,58 @@ async def test_a_report_on_its_way_does_not_undo_stopping(tmp_path: Path) -> Non
         run.report_again(report)
         await run.desk.settle()
         assert run.sees("Stopping", "Nothing will be saved.")
+
+
+def files_written(done: int, total: int = 300, **more: object) -> RunProgress:
+    return RunProgress(stages=(), files_done=done, files_total=total, **more)
+
+
+def test_file_counts_reach_the_screen_with_a_pause_between_them() -> None:
+    clock, passed = HeldClock(), list[RunProgress]()
+    reports = PacedReports(passed.append, clock)
+
+    for done in range(1, 100):
+        reports(files_written(done))
+    assert [report.files_done for report in passed] == [1]
+
+    clock.now += 0.1
+    reports(files_written(100))
+    reports(files_written(101))
+    assert [report.files_done for report in passed] == [1, 100]
+
+
+def test_the_last_file_reaches_the_screen_without_a_pause() -> None:
+    passed = list[RunProgress]()
+    reports = PacedReports(passed.append, HeldClock())
+
+    for done in range(1, 301):
+        reports(files_written(done))
+
+    assert [report.files_done for report in passed] == [1, 300]
+
+
+@pytest.mark.parametrize("change", [{"can_stop": False}, {"stopping": True}, {"checked": 1}])
+def test_a_report_that_says_more_than_a_file_count_is_never_left_out(
+    change: dict[str, object],
+) -> None:
+    passed = list[RunProgress]()
+    reports = PacedReports(passed.append, HeldClock())
+
+    reports(files_written(1))
+    reports(files_written(2))
+    reports(files_written(3, **change))
+    reports(files_written(3, **change))
+
+    assert passed == [files_written(1), files_written(3, **change), files_written(3, **change)]
+
+
+def test_each_run_paces_its_own_reports() -> None:
+    clock, passed = HeldClock(), list[RunProgress]()
+    PacedReports(passed.append, clock)(files_written(1))
+
+    PacedReports(passed.append, clock)(files_written(2))
+
+    assert [report.files_done for report in passed] == [1, 2]
 
 
 @on_the_desk

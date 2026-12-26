@@ -81,6 +81,9 @@ _CHOOSE = Binding.Group("choose", compact=True)
 # So many seconds the button that starts the run is on screen before it takes a press.
 _TIME_TO_SEE = 0.25
 
+# Seconds from one report to the next while only the number of files changes.
+_BETWEEN_FILES = 0.08
+
 # With more PDFs than this, one bar stands for all of them.
 _BLOCKS = 12
 
@@ -199,6 +202,35 @@ class _Reports:
             arrived = True
         finally:
             self.failed = self.failed or not arrived
+
+
+class PacedReports:
+    """Hands the reports of a run on, but not each of hundreds of files.
+
+    Every report changes the large number in the panel. When one follows the other without a
+    pause, Textual paints nothing until the last one. So a report that only counts more files is
+    left out while the one before it is younger than ``_BETWEEN_FILES``. What it says is in the
+    next one, and the last file always arrives. Only the thread of the run calls this.
+    """
+
+    def __init__(self, publish: Publish, clock: Callable[[], float]) -> None:
+        self._publish = publish
+        self._clock = clock
+        self._passed: RunProgress | None = None
+        self._passed_at = 0.0
+
+    def __call__(self, progress: RunProgress) -> None:
+        now = self._clock()
+        if self._only_counts_files(progress) and now - self._passed_at < _BETWEEN_FILES:
+            return
+        self._passed, self._passed_at = progress, now
+        self._publish(progress)
+
+    def _only_counts_files(self, progress: RunProgress) -> bool:
+        passed = self._passed
+        if passed is None or progress.files_done in (passed.files_done, progress.files_total):
+            return False
+        return progress == replace(passed, files_done=progress.files_done)
 
 
 def run_to_ending(
@@ -845,7 +877,8 @@ class RunScreen(DeskScreen[RunEnding | None]):
 
     @work(thread=True, group="run", description="Make the files of the task")
     def _run_in_thread(self, reviewed: ReviewedTask, control: ExecutionControl) -> None:
-        ending = run_to_ending(self.job, reviewed, control, self._publish)
+        reports = PacedReports(self._publish, self._clock)
+        ending = run_to_ending(self.job, reviewed, control, reports)
         self.post_message(self.Ended(self.job.task, ending))
 
     def _publish(self, progress: RunProgress) -> None:
