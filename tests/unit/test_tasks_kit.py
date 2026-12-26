@@ -5,14 +5,17 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Iterator
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from pypdf import PdfReader
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.execution_control import ExecutionControl, OperationCancelled, execution_session
 from ethernity.page_sizes import paper_size_names
+from ethernity.run.cli import cli
 from ethernity.tasks.held_work import held_work
 from ethernity.tasks.kit import (
     KIT_KINDS,
@@ -25,6 +28,7 @@ from ethernity.tasks.kit import (
     look_at_kit_place,
 )
 from ethernity.tasks.models import TaskIssue, TaskValidationError
+from ethernity.tasks.saved_defaults import saved_default_values
 from ethernity.tasks.settings import SettingsTaskState
 
 DESIGNS = ("archive", "forge", "ledger", "maritime", "sentinel")
@@ -289,3 +293,76 @@ def test_the_last_look_leaves_the_words_about_the_old_file_to_the_story(tmp_path
     state = PrintKitTaskState(output_path=tmp_path / "kit.pdf", chunk_size=1024)
     codes = [warning.code for warning in ApprovedKit.of(state, may_replace=True).preview().warnings]
     assert codes == ["KIT_CUSTOM_QR_SIZING"]
+
+
+# The kit as a web page
+
+
+@pytest.mark.parametrize("variant", ("lean", "scanner"))
+def test_the_kit_is_saved_as_a_web_page_next_to_the_pdf(tmp_path: Path, variant: str) -> None:
+    state = PrintKitTaskState(
+        output_path=tmp_path / "new" / "my.kit.pdf", variant=variant, save_html=True
+    )
+    assert ("HTML file", str(tmp_path / "new" / "my.kit.html")) in [
+        (item.label, item.detail) for item in state.preview().items
+    ]
+    result = state.execute()
+    pdf, html = result.output_paths
+    assert (pdf.name, html.name) == ("my.kit.pdf", "my.kit.html")
+    assert set((tmp_path / "new").iterdir()) == {pdf, html}
+    name = "recovery_kit.bundle.html" if variant == "lean" else "recovery_kit.scanner.bundle.html"
+    assert html.read_bytes() == files("ethernity.resources").joinpath("kit", name).read_bytes()
+    assert any("HTML" in step for step in result.next_steps)
+
+
+def test_no_web_page_is_saved_unless_it_was_asked_for(tmp_path: Path) -> None:
+    result = PrintKitTaskState(output_path=tmp_path / "kit.pdf").execute()
+    assert result.output_paths == (tmp_path / "kit.pdf",)
+    assert list(tmp_path.iterdir()) == [tmp_path / "kit.pdf"]
+
+
+def test_a_web_page_that_is_there_is_named_before_it_is_replaced(tmp_path: Path) -> None:
+    (tmp_path / "kit.html").write_bytes(b"old")
+    state = PrintKitTaskState(output_path=tmp_path / "kit.pdf")
+    assert state.preview().warnings == ()
+    state.save_html = True
+    assert [warning.code for warning in state.preview().warnings] == ["KIT_HTML_EXISTS"]
+    assert state.validate_task().ready
+
+
+def test_a_folder_in_the_way_of_the_web_page_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "kit.html").mkdir()
+    state = PrintKitTaskState(output_path=tmp_path / "kit.pdf")
+    assert state.validate_task().ready
+    state.save_html = True
+    with pytest.raises(TaskValidationError, match="A folder is in the way"):
+        state.execute()
+    assert list(tmp_path.iterdir()) == [tmp_path / "kit.html"]
+
+
+def test_an_empty_name_is_refused_in_words_also_with_a_web_page() -> None:
+    state = PrintKitTaskState(output_path=Path(""), save_html=True)
+    assert [issue.code for issue in state.validate_task().issues] == ["KIT_OUTPUT_REQUIRED"]
+    assert state.preview().items[0].detail == "Choose a PDF file name."
+
+
+def test_the_command_asks_for_the_web_page(tmp_path: Path) -> None:
+    command = ["print-kit", "--output", "kit.pdf", "--preview"]
+    assert "kit.html" not in CliRunner().invoke(cli, command).output
+    result = CliRunner().invoke(cli, [*command, "--save-html"])
+    assert result.exit_code == 0
+    assert "kit.html" in result.output
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_counting_the_pages_saves_no_web_page(tmp_path: Path) -> None:
+    state = PrintKitTaskState(output_path=tmp_path / "kit.pdf", save_html=True)
+    assert count_kit(state).pages is not None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_app_never_asks_for_a_web_page() -> None:
+    # Its last look asks about the PDF only, so an HTML file would be replaced without a word.
+    state = PrintKitTaskState()
+    assert "save_html" not in {row.key for row in state.option_rows()}
+    assert "save_html" not in saved_default_values(PrintKitTaskState, SettingsTaskState())

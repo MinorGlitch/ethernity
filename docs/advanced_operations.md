@@ -248,6 +248,16 @@ camera input. In the app, press `k` on the first screen and choose **Paste text*
 **Paste text and scan QR codes**. Follow the generated PDF's instructions to recover the HTML file
 and open it in a browser offline.
 
+Add `--save-html` to also save the kit as an HTML file next to the PDF, under the same name:
+
+```sh
+ethernity run print-kit --output ./recovery-kit.pdf --save-html --yes
+```
+
+`recovery-kit.html` is the finished kit. Open it in a browser and nothing has to be scanned. Keep a
+copy on a USB drive with your backup, and keep the printed pages in case the file is lost. The option
+is on the command only; the app saves the PDF.
+
 The first two codes, marked START 01 and START 02, create the assembly page. Copy their complete
 text into a plain-text file in that order. Line breaks between them are allowed. Save as `start.html`
 and open it in a browser. Paste scans from QR 3 onwards into that page in any order, or import a

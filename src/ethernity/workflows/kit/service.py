@@ -61,6 +61,7 @@ class KitRequest:
     design: str
     variant: Literal["lean", "scanner"]
     chunk_size: int | None
+    save_html: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,7 @@ class KitResult:
     chunk_size: int
     bytes_total: int
     doc_id_hex: str
+    html_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -79,8 +81,14 @@ class KitBundleLoaderMetadata:
     alphabet: str = _BASE91_ALPHABET
 
 
+def kit_html_path(output_path: Path) -> Path:
+    """Return where the kit is saved as a web page: beside its PDF, under the same name."""
+
+    return output_path.with_suffix(".html")
+
+
 def create_kit(request: KitRequest) -> KitResult:
-    """Resolve user-facing kit settings and create one kit PDF."""
+    """Resolve user-facing kit settings and create one kit PDF, and its web page if asked for."""
 
     config = load_app_config(request.config_path, paper_size=request.paper_size)
     config = apply_render_style(config, request.design)
@@ -89,6 +97,7 @@ def create_kit(request: KitRequest) -> KitResult:
         config=config,
         variant=request.variant,
         chunk_size=request.chunk_size,
+        html_path=kit_html_path(request.output_path) if request.save_html else None,
     )
 
 
@@ -98,13 +107,18 @@ def render_kit_qr_document(
     config: AppConfig,
     variant: str,
     chunk_size: int | None,
+    html_path: Path | None = None,
     render_pdf: Callable[[RenderInputs], RenderResult] | None = None,
     bundle_loader: Callable[..., bytes] | None = None,
     payload_builder: Callable[..., list[bytes]] | None = None,
     capacity_resolver: Callable[[bytes, QrConfig], int] | None = None,
     render_service_factory: Callable[[AppConfig], RenderService] | None = None,
 ) -> KitResult:
-    """Render a recovery kit from already-resolved workflow inputs."""
+    """Render a recovery kit from already-resolved workflow inputs.
+
+    ``html_path`` also saves the kit itself, ready to open. It has to be in the folder of
+    ``output_path``. Neither file is touched until the PDF has passed its check.
+    """
 
     emit_phase(phase="prepare", label="Preparing recovery kit")
     normalized_variant = _normalize_kit_variant(variant)
@@ -163,7 +177,12 @@ def render_kit_qr_document(
         validate_rendered_pdf_document(
             inputs=inputs, result=result, document_label="rendered recovery kit"
         )
+        staged_html = Path(staging) / "kit.html"
+        if html_path is not None:
+            staged_html.write_bytes(bundle_bytes)
         emit_finalizing()
+        if html_path is not None:
+            staged_html.replace(html_path)
         staged_path.replace(output_path)
 
     return KitResult(
@@ -172,6 +191,7 @@ def render_kit_qr_document(
         chunk_size=resolved_chunk_size,
         bytes_total=len(bundle_bytes),
         doc_id_hex=doc_id.hex(),
+        html_path=html_path,
     )
 
 
@@ -378,5 +398,6 @@ __all__ = [
     "SCANNER_KIT_BUNDLE_NAME",
     "create_kit",
     "build_kit_qr_payloads",
+    "kit_html_path",
     "render_kit_qr_document",
 ]

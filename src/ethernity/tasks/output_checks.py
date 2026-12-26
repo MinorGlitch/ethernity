@@ -10,10 +10,11 @@ from ethernity.tasks.file_summary import display_path
 from ethernity.tasks.models import TaskIssue, TaskIssueSeverity, TaskSectionStatus
 from ethernity.workflows.shared.outputs import backup_output_path
 
-ExistingOutputTarget = Literal["pdf_file"]
+ExistingOutputTarget = Literal["pdf_file", "html_file"]
 
 _EXISTING_OUTPUT_WORDS: dict[ExistingOutputTarget, str] = {
     "pdf_file": "Selected PDF file already exists and may be replaced.",
+    "html_file": "The HTML file already exists and may be replaced.",
 }
 
 

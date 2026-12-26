@@ -23,7 +23,9 @@ _CONFIG = AppConfig(
 )
 
 
-def _create_kit(path: Path, *, config: AppConfig | None = None, renderer=None):
+def _create_kit(
+    path: Path, *, config: AppConfig | None = None, renderer=None, html_path: Path | None = None
+):
     return render_kit_qr_document(
         output_path=path,
         config=config or _CONFIG,
@@ -32,6 +34,7 @@ def _create_kit(path: Path, *, config: AppConfig | None = None, renderer=None):
         bundle_loader=lambda **_kwargs: b"test bundle",
         payload_builder=lambda *_args: [b"shell", b"chunk-one", b"chunk-two"],
         render_pdf=renderer,
+        html_path=html_path,
     )
 
 
@@ -108,3 +111,27 @@ def test_cancelled_kit_preserves_existing_output_and_removes_staging(tmp_path: P
             _create_kit(destination)
     assert destination.read_bytes() == b"original"
     assert set(tmp_path.iterdir()) == {destination}
+
+
+@pytest.mark.parametrize("existing", (False, True))
+def test_the_kit_is_also_saved_as_a_web_page(tmp_path: Path, existing: bool) -> None:
+    destination, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
+    if existing:
+        html.write_bytes(b"older kit")
+    result = _create_kit(destination, html_path=html)
+    assert result.html_path == html
+    assert html.read_bytes() == b"test bundle"
+    assert set(tmp_path.iterdir()) == {destination, html}
+
+
+@pytest.mark.parametrize("existing", (False, True))
+def test_a_kit_that_fails_its_check_saves_no_web_page(tmp_path: Path, existing: bool) -> None:
+    html = tmp_path / "kit.html"
+    if existing:
+        html.write_bytes(b"older kit")
+    unreadable = replace(_CONFIG, qr_config=QrConfig(dark="#fefefe", light="white"))
+    with pytest.raises(RenderValidationError, match="no usable QR"):
+        _create_kit(tmp_path / "kit.pdf", config=unreadable, html_path=html)
+    assert set(tmp_path.iterdir()) == ({html} if existing else set())
+    if existing:
+        assert html.read_bytes() == b"older kit"

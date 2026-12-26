@@ -69,6 +69,7 @@ from ethernity.workflows.kit.service import (
     KitRequest,
     build_kit_qr_payloads,
     create_kit,
+    kit_html_path,
     render_kit_qr_document,
 )
 
@@ -146,6 +147,8 @@ class PrintKitTaskState(BaseModel):
     paper_size: ValidatedPaperSizeName = DEFAULT_PAPER_SIZE_NAME
     design: str = "sentinel"
     chunk_size: int | None = None
+    # Only the command offers this. The app asks before it replaces the PDF, and only the PDF.
+    save_html: bool = False
 
     @model_validator(mode="after")
     def _validate_chunk_size(self) -> PrintKitTaskState:
@@ -163,6 +166,12 @@ class PrintKitTaskState(BaseModel):
         """The whole path of the PDF."""
 
         return absolute_path(self.output_path)
+
+    @property
+    def html_path(self) -> Path | None:
+        """Where the kit is saved as a web page, when that was asked for."""
+
+        return kit_html_path(self.output_path) if self.save_html else None
 
     def comparable_values(self, _settings: SettingsTaskState | None = None) -> dict[str, object]:
         """Return the fields so that the same file has the same value, however it was named."""
@@ -273,6 +282,7 @@ class PrintKitTaskState(BaseModel):
     def preview(self) -> TaskPreview:
         items = [
             PreviewItem(label="PDF file", detail=self._output_summary()),
+            *self._html_items(),
             PreviewItem(label="Kit type", detail=KIT_VARIANT_LABELS[self.variant]),
             PreviewItem(label="QR sizing", detail=self._qr_sizing_summary()),
         ]
@@ -298,17 +308,21 @@ class PrintKitTaskState(BaseModel):
                 design=self.design,
                 variant=self.variant,
                 chunk_size=self.chunk_size,
+                save_html=self.save_html,
             )
         )
+        saved_html = () if result.html_path is None else (result.html_path,)
+        open_html = () if result.html_path is None else (_KEEP_THE_HTML,)
         return TaskExecutionResult(
             status="succeeded",
             message=(
                 f"Offline recovery kit created with {format_count(result.chunk_count, 'QR code')} "
                 f"from {format_count(result.bytes_total, 'byte')}."
             ),
-            output_paths=(result.output_path,),
+            output_paths=(result.output_path, *saved_html),
             next_steps=(
                 "Print the PDF at 100% (actual size).",
+                *open_html,
                 "Keep the latest backup fingerprint separately to check for missing updates.",
             ),
         )
@@ -326,6 +340,12 @@ class PrintKitTaskState(BaseModel):
         if self.output_path.exists():
             return f"Existing PDF: {summary}"
         return summary
+
+    def _html_items(self) -> tuple[PreviewItem, ...]:
+        # The problem of a place that can't be used is in the output section.
+        if self._output_issue() is not None or self.html_path is None:
+            return ()
+        return (PreviewItem(label="HTML file", detail=str(self.html_path)),)
 
     def _output_status(self) -> TaskSectionStatus:
         if self._output_issue() is not None:
@@ -361,15 +381,28 @@ class PrintKitTaskState(BaseModel):
                 message="The PDF's parent path is not a folder.",
                 section="output",
             )
+        if self.html_path is not None and self.html_path.is_dir():
+            return TaskIssue(
+                code="KIT_HTML_IS_DIRECTORY",
+                message=f"A folder is in the way of the HTML file: {self.html_path}",
+                section="output",
+            )
         return None
 
     def _output_warnings(self) -> tuple[TaskIssue, ...]:
         if self._output_issue() is not None:
             return ()
-        return existing_output_warning(
-            self.output_path,
-            code="KIT_OUTPUT_EXISTS",
-            target="pdf_file",
+        return (
+            *existing_output_warning(
+                self.output_path,
+                code="KIT_OUTPUT_EXISTS",
+                target="pdf_file",
+            ),
+            *existing_output_warning(
+                self.html_path,
+                code="KIT_HTML_EXISTS",
+                target="html_file",
+            ),
         )
 
     def _qr_sizing_summary(self) -> str:
@@ -547,6 +580,7 @@ def _prints(design: str, paper_size: str) -> bool:
     return True
 
 
+_KEEP_THE_HTML = "Keep the HTML file too. It opens in a browser without scanning the pages."
 _FILE_APPEARED = TaskIssue(
     code="KIT_FILE_APPEARED", message="There is now a file with this name.", section="output"
 )

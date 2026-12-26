@@ -266,6 +266,8 @@ Options:
   --design TEXT                  Built-in render style. Defaults to the saved
                                  setting.
   --qr-chunk-size INTEGER RANGE  Payload bytes per QR chunk.  [x>=1]
+  --save-html                    Also save the kit as an HTML file next to the
+                                 PDF.
   --preview                      Preview the task without writing files.
   --yes                          Run without interactive confirmation.
   -h, --help                     Show this message and exit.

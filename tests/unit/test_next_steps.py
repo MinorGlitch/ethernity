@@ -20,7 +20,9 @@ from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 def test_a_printed_kit_names_the_print_size(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    saved = SimpleNamespace(output_path=tmp_path / "kit.pdf", chunk_count=2, bytes_total=9)
+    saved = SimpleNamespace(
+        output_path=tmp_path / "kit.pdf", html_path=None, chunk_count=2, bytes_total=9
+    )
     monkeypatch.setattr(kit, "create_kit", lambda _request: saved)
 
     result = PrintKitTaskState(output_path=tmp_path / "kit.pdf").execute()

@@ -37,6 +37,11 @@ from ethernity.tasks.kit import PrintKitTaskState
     type=click.IntRange(min=1),
     help="Payload bytes per QR chunk.",
 )
+@click.option(
+    "--save-html",
+    is_flag=True,
+    help="Also save the kit as an HTML file next to the PDF.",
+)
 @click.option("--preview", is_flag=True, help="Preview the task without writing files.")
 @click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
 @click.pass_context
@@ -47,6 +52,7 @@ def print_kit(
     paper_size: str | None,
     design: str | None,
     chunk_size: int | None,
+    save_html: bool,
     preview: bool,
     yes: bool,
 ) -> None:
@@ -60,6 +66,7 @@ def print_kit(
         paper_size=paper_size,
         design=design,
         chunk_size=chunk_size,
+        save_html=save_html,
     )
     run_task(
         state,
