@@ -85,7 +85,9 @@ def in_capitals_too(values: Mapping[str, str | int]) -> dict[str, str | int]:
 
 def qr_values(item: document_inputs.QrPayloadItem, *, is_kit: bool) -> dict[str, str | int]:
     values: dict[str, str | int] = {"segment_number": item.label_index}
-    if is_kit and item.payload_index < 2:
+    if item.label is not None:
+        values["copy_segment_prefix_upper"] = item.label.word
+    elif is_kit and item.payload_index < 2:
         values["copy_segment_prefix_upper"] = "START"
     return values
 

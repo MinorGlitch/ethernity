@@ -101,10 +101,11 @@ behavior. The frozen v1.2 update fixtures exercise both Python and browser recov
 
 New kit PDFs use two startup codes to create an offline assembly page, followed by numbered
 alphanumeric data fragments. The page accepts scans in any order and checks their completeness
-and checksums. Base44 packs 15 bytes into 22 characters; the print-set identifier includes the
-encoding and fragment size. Roadroller packing reduces the printed application size. These changes
-do not alter backup, update, or recovery-sheet formats. Existing printed kits still reconstruct
-through their own embedded loaders and do not need reprinting.
+and checksums. Two spare codes for every 32 data fragments let it rebuild any two that cannot be
+read, and the startup codes are printed twice. Base44 packs 15 bytes into 22 characters; the
+print-set identifier includes the encoding and fragment size. Roadroller packing reduces the printed
+application size. These changes do not alter backup, update, or recovery-sheet formats. Existing
+printed kits still reconstruct through their own embedded loaders and do not need reprinting.
 
 ## v1.1.0, 2026-03-29
 

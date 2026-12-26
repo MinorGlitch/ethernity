@@ -105,14 +105,15 @@ def qr_document(
     values = document_values(context)
     pages = qr_pages(painter, document, values, where=where)
     configs = inputs.qr_configs or [inputs.qr_config or QrConfig()] * len(payloads)
-    items = document_inputs.qr_payload_items(payloads, configs=configs)
+    items = document_inputs.qr_payload_items(payloads, configs=configs, labels=inputs.code_labels)
     batches = []
     cursor = 0
     for count in pages.split(len(items)):
         batches.append((document.page(len(batches) + 1), items[cursor : cursor + count]))
         cursor += count
     batches.extend((page, ()) for page in document.trailing)
-    values.update(page_count=len(batches), segment_count=len(items))
+    last_number = max((item.label_index for item in items), default=0)
+    values.update(page_count=len(batches), segment_count=last_number)
     return [
         painter.paint_plans(
             page, {**values, "page_number": number}, prefix=f"p{number}", items=batch

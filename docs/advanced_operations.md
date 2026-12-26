@@ -264,16 +264,22 @@ and open it in a browser. Paste scans from QR 3 onwards into that page in any or
 text file exported by your scanner. The page ignores identical duplicates and reports missing,
 damaged, conflicting, or wrong-kit fragments. It keeps accepted parts when a later scan fails.
 
-Once every part is present, choose **Save recovery kit**. Open the downloaded
+One or two codes that will not scan do no harm. The codes marked SPARE replace any two of the
+numbered codes, and the page says when it has enough. START 01 and START 02 are printed again at the
+end, marked START COPY, in case the first ones are damaged.
+
+When the page says **Ready to save**, choose **Save recovery kit**. Open the downloaded
 `recovery_kit.bundle.html` offline. Unpacking runs in a worker while a loading message remains visible;
 on slower computers this may take several seconds. Keep the downloaded file to skip reconstruction
 next time. The assembly page uses an external QR reader; the scanner variant's camera becomes
 available after the complete kit opens.
 
-`--qr-chunk-size` sets the maximum data characters per QR, including the fragment header. The
-automatic default is 1994 when the QR settings allow it. The startup codes have a fixed size.
+`--qr-chunk-size` sets the maximum data characters per QR, including the fragment header. It has to
+be more than 72. The automatic default is 2520 at the default QR error correction, M. The numbered
+codes are then printed with L, which makes room for the spares. If you set Q or H, they keep that
+level, the default is at most 1994, and the kit has more codes. The startup codes have a fixed size.
 If one does not fit at your QR error correction, it is printed with the highest lower level that
-holds it, and the other codes keep your setting. Previously printed kits still use the
+holds it. Previously printed kits still use the
 instructions printed with them.
 
 In the kit, add your backup pages and recovery sheets in any order. It shows which ones are missing,

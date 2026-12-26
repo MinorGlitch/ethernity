@@ -15,7 +15,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_KIT_INDEX,
     DOC_TYPE_RECOVERY,
 )
-from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
+from ethernity.render.types import CodeLabel, DocumentOrigin, RenderInputs, ShardPosition
 from ethernity.version import get_ethernity_version
 
 
@@ -47,10 +47,11 @@ class QrPayloadItem:
     payload_index: int
     payload: bytes | str
     image: bytes
+    label: CodeLabel | None = None
 
     @property
     def label_index(self) -> int:
-        return self.payload_index + 1
+        return self.payload_index + 1 if self.label is None else self.label.number
 
 
 def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> DocumentRenderContext:
@@ -175,17 +176,21 @@ def qr_payload_items(
     payloads: Sequence[bytes | str],
     *,
     configs: Sequence[QrConfig],
+    labels: Sequence[CodeLabel] | None = None,
 ) -> tuple[QrPayloadItem, ...]:
     """Build QR payload items with pre-rendered PNG images, each with its own QR settings."""
 
     if len(configs) != len(payloads):
         raise ValueError("qr_configs length must match QR payloads")
+    if labels is not None and len(labels) != len(payloads):
+        raise ValueError("code_labels length must match QR payloads")
 
     return tuple(
         QrPayloadItem(
             payload_index=index,
             payload=payload,
             image=qr_image(payload, config=config),
+            label=None if labels is None else labels[index],
         )
         for index, (payload, config) in enumerate(zip(payloads, configs, strict=True))
     )

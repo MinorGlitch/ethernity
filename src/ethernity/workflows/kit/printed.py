@@ -14,8 +14,13 @@ BASE44_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ$%*+-./:"
 _BASE44_BLOCK_BYTES = 15
 # ceil(log_44(256**n)) for each possible block length, without floating-point rounding.
 _BASE44_DIGIT_COUNTS = (0, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 22)
-_ENCODING_ID = b"base44-15"
+_ENCODING_ID = b"base44-15-spares"
 STARTUP_CODES = 2
+# Two spare codes rebuild any two lost codes among this many data codes.
+SPARE_GROUP = 32
+SPARES_PER_GROUP = 2
+# The second spare adds up its codes each one place further on, so it is this much longer.
+_SPARE_ROOM = SPARE_GROUP - 1
 _ERROR_LEVELS_HIGHEST_FIRST = ("H", "Q", "M", "L")
 HEADER_SIZE = len("EK1:000000000000:0000:0000:0000:00000000:")
 _ASSEMBLER_RESOURCE = "recovery_kit.assembler.html"
@@ -34,13 +39,54 @@ def encode_base44(data: bytes) -> str:
     return "".join(output)
 
 
+def spare_count(numbered: int) -> int:
+    """Return how many of the numbered codes, data and spares together, are spares."""
+
+    return SPARES_PER_GROUP * -(-numbered // (SPARE_GROUP + SPARES_PER_GROUP))
+
+
+def _spares(parts: list[str], part_size: int) -> list[str]:
+    """Return two spares for every group of parts. Every n-th part is of the same group.
+
+    Digits are added modulo 44. In the second spare, the parts of a group are shifted by 0, 1, 2
+    and so on, which is what tells two lost parts apart.
+    """
+
+    groups = -(-len(parts) // SPARE_GROUP)
+    spares: list[str] = []
+    for group in range(groups):
+        rows = [[BASE44_ALPHABET.index(char) for char in part] for part in parts[group::groups]]
+        plain = [0] * part_size
+        shifted = [0] * (part_size + len(rows) - 1)
+        for shift, row in enumerate(rows):
+            for place, digit in enumerate(row):
+                plain[place] += digit
+                shifted[place + shift] += digit
+        spares += [
+            "".join(BASE44_ALPHABET[digit % 44] for digit in digits) for digits in (plain, shifted)
+        ]
+    return spares
+
+
 def _startup_payloads(config: list[str | int]) -> list[bytes]:
     template = files("ethernity.resources").joinpath("kit", _ASSEMBLER_RESOURCE).read_text()
     html = template.replace("__KIT_CONFIG__", json.dumps(config, separators=(",", ":")))
     shell, separator, code = html.partition(_STARTUP_BOUNDARY)
     if not separator or not code:
         raise ValueError("invalid generated kit assembler; rebuild the kit resources")
-    return [(shell + separator).encode("ascii"), code.encode("ascii")]
+    # Two codes of the same size are easier to scan. Only the text after the boundary may be cut:
+    # the page ignores the line break that a scan adds there.
+    cut = max(len(shell + separator), (len(html) + 1) // 2)
+    return [html[:cut].encode("ascii"), html[cut:].encode("ascii")]
+
+
+def data_qr_config(config: QrConfig) -> QrConfig:
+    """Return the settings for the numbered codes, which the spares protect as well.
+
+    At M they use L, and the room pays for the spares. A higher level was chosen, so it is kept.
+    """
+
+    return config.model_copy(update={"error": "L"}) if config.error.upper() == "M" else config
 
 
 def startup_qr_config(payload: bytes, config: QrConfig) -> QrConfig:
@@ -60,15 +106,20 @@ def startup_qr_config(payload: bytes, config: QrConfig) -> QrConfig:
 def build_payloads(
     compressed: bytes, compression: str, chunk_size: int, config: QrConfig
 ) -> list[bytes]:
-    """Count headers inside the size budget, keeping data codes in alphanumeric mode."""
+    """Return the startup codes, the data codes and the spares, in the order of their numbers.
 
-    if chunk_size <= HEADER_SIZE:
-        raise ValueError(f"chunk_size must exceed the {HEADER_SIZE}-character fragment header")
+    Headers count inside the size budget. ``config`` is for the numbered codes, which stay in
+    alphanumeric mode.
+    """
+
+    if chunk_size <= HEADER_SIZE + _SPARE_ROOM:
+        raise ValueError(f"chunk_size must exceed {HEADER_SIZE + _SPARE_ROOM} characters")
     if chunk_size > 0xFFFF:
         raise ValueError("chunk_size exceeds the printed kit length field")
     encoded = encode_base44(compressed)
-    data_size = chunk_size - HEADER_SIZE
+    data_size = chunk_size - HEADER_SIZE - _SPARE_ROOM
     chunks = [encoded[offset : offset + data_size] for offset in range(0, len(encoded), data_size)]
+    chunks += _spares(chunks, data_size)
     total = len(chunks) + STARTUP_CODES
     if total > 0xFFFF:
         raise ValueError("too many printed kit fragments")
@@ -78,7 +129,7 @@ def build_payloads(
         .hexdigest()[:12]
         .upper()
     )
-    payloads = _startup_payloads([kit_id, total, len(encoded), compression])
+    payloads = _startup_payloads([kit_id, total, len(encoded), compression, data_size])
     for payload in payloads:
         startup_qr_config(payload, config)
     for index, data in enumerate(chunks, STARTUP_CODES + 1):

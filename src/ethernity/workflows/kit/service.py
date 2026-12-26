@@ -34,7 +34,7 @@ from ethernity.qr.capacity import fits_qr_payload
 from ethernity.qr.codec import QrConfig
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.service import RenderService
-from ethernity.render.types import DocumentOrigin, RenderInputs, RenderResult
+from ethernity.render.types import CodeLabel, DocumentOrigin, RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
 from ethernity.workflows.kit import printed
 from ethernity.workflows.shared.events import emit_finalizing, emit_phase, report_render_page
@@ -42,8 +42,10 @@ from ethernity.workflows.shared.events import emit_finalizing, emit_phase, repor
 DEFAULT_KIT_BUNDLE_NAME = "recovery_kit.bundle.html"
 SCANNER_KIT_BUNDLE_NAME = "recovery_kit.scanner.bundle.html"
 DEFAULT_KIT_OUTPUT = "recovery_kit_qr.pdf"
-# Fill a version-30 alphanumeric symbol at M; custom QR settings are probed below.
-DEFAULT_KIT_CHUNK_SIZE = 1994
+# Fill a version-30 alphanumeric symbol: at L, which the default setting prints the codes with, and
+# at M. Codes with more correction get no larger than the second. Custom settings are probed below.
+DEFAULT_KIT_CHUNK_SIZE = 2520
+HIGHER_CORRECTION_CHUNK_SIZE = 1994
 _MAX_QR_PROBE_BYTES = 4000
 _JS_IDENTIFIER_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 _BASE91_ALPHABET = (
@@ -127,11 +129,14 @@ def render_kit_qr_document(
     resolve_capacity = capacity_resolver or _max_qr_payload_bytes
     bundle_bytes = load_bundle(variant=normalized_variant)
     qr_config = config.qr_config
+    data_config = printed.data_qr_config(qr_config)
 
     resolved_chunk_size = chunk_size
     if resolved_chunk_size is None:
-        max_size = resolve_capacity(b"A" * _MAX_QR_PROBE_BYTES, qr_config)
-        resolved_chunk_size = min(DEFAULT_KIT_CHUNK_SIZE, max_size)
+        max_size = resolve_capacity(b"A" * _MAX_QR_PROBE_BYTES, data_config)
+        light = data_config.error.upper() == "L"
+        full = DEFAULT_KIT_CHUNK_SIZE if light else HIGHER_CORRECTION_CHUNK_SIZE
+        resolved_chunk_size = min(full, max_size)
 
     if resolved_chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
@@ -139,12 +144,14 @@ def render_kit_qr_document(
     qr_payloads = build_payloads(
         bundle_bytes,
         resolved_chunk_size,
-        qr_config,
+        data_config,
     )
     startup, data = qr_payloads[: printed.STARTUP_CODES], qr_payloads[printed.STARTUP_CODES :]
-    qr_configs = [printed.startup_qr_config(payload, qr_config) for payload in startup]
-    qr_configs += [qr_config] * len(data)
     doc_id = hashlib.blake2b(b"".join(qr_payloads), digest_size=DOC_ID_LEN).digest()
+    # No spare can stand in for a startup code, so both are printed again after the others.
+    qr_payloads = [*startup, *data, *startup]
+    startup_configs = [printed.startup_qr_config(payload, qr_config) for payload in startup]
+    qr_configs = [*startup_configs, *[data_config] * len(data), *startup_configs]
     frames = [
         Frame(
             version=VERSION,
@@ -170,7 +177,12 @@ def render_kit_qr_document(
             context=render_service.base_context(),
             origin=DocumentOrigin(kind="recovery_kit"),
         )
-        inputs = replace(inputs, qr_configs=qr_configs, on_page=report_render_page)
+        inputs = replace(
+            inputs,
+            qr_configs=qr_configs,
+            code_labels=_code_labels(len(startup), len(data)),
+            on_page=report_render_page,
+        )
         emit_phase(phase="render", label="Creating recovery kit PDF")
         result = (render_pdf or render_frames_to_pdf)(inputs)
         emit_phase(phase="verify", label="Checking recovery kit PDF")
@@ -193,6 +205,20 @@ def render_kit_qr_document(
         doc_id_hex=doc_id.hex(),
         html_path=html_path,
     )
+
+
+def _code_labels(startup: int, numbered: int) -> list[CodeLabel]:
+    """Name every code in the order it is printed in, with the numbers the start page uses."""
+
+    last_part = startup + numbered - printed.spare_count(numbered)
+    return [
+        *(CodeLabel("START", number) for number in range(1, startup + 1)),
+        *(
+            CodeLabel("PART" if number <= last_part else "SPARE", number)
+            for number in range(startup + 1, startup + numbered + 1)
+        ),
+        *(CodeLabel("START COPY", number) for number in range(1, startup + 1)),
+    ]
 
 
 def _normalize_kit_variant(value: str | None) -> str:
@@ -392,6 +418,7 @@ __all__ = [
     "DEFAULT_KIT_BUNDLE_NAME",
     "DEFAULT_KIT_CHUNK_SIZE",
     "DEFAULT_KIT_OUTPUT",
+    "HIGHER_CORRECTION_CHUNK_SIZE",
     "KitBundleLoaderMetadata",
     "KitRequest",
     "KitResult",

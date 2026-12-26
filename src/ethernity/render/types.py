@@ -82,6 +82,14 @@ class FallbackSection:
 
 
 @dataclass(frozen=True)
+class CodeLabel:
+    """What is printed over one code of a recovery kit, such as SPARE 21."""
+
+    word: str
+    number: int
+
+
+@dataclass(frozen=True)
 class RenderInputs:
     """Inputs consumed by the render pipeline for a single output document."""
 
@@ -95,6 +103,8 @@ class RenderInputs:
     qr_payloads: Sequence[bytes | str] | None = None
     # One per QR payload, for a document whose codes do not all use ``qr_config``.
     qr_configs: Sequence[QrConfig] | None = None
+    # One per QR payload, for a document whose codes are not simply counted.
+    code_labels: Sequence[CodeLabel] | None = None
     fallback_sections: Sequence[FallbackSection] | None = None
     render_qr: bool = True
     render_fallback: bool = True

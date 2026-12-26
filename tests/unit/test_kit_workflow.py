@@ -39,8 +39,8 @@ class TestKitFlowHelpers(unittest.TestCase):
             self.assertTrue(all(part.startswith(b"EK1:") for part in payloads[2:]))
             self.assertTrue(set(b"".join(payloads[2:]).decode()) <= set(printed.BASE44_ALPHABET))
         self.assertEqual(
-            b"".join(p[printed.HEADER_SIZE :] for p in first[2:]),
-            b"".join(p[printed.HEADER_SIZE :] for p in second[2:]),
+            b"".join(p[printed.HEADER_SIZE :] for p in first[2:-2]),
+            b"".join(p[printed.HEADER_SIZE :] for p in second[2:-2]),
         )
         self.assertNotEqual(len(first), len(second))
         self.assertNotEqual(first[2][4:16], second[2][4:16])
@@ -55,7 +55,7 @@ class TestKitFlowHelpers(unittest.TestCase):
 
     def test_startup_codes_use_the_highest_correction_that_holds_them(self) -> None:
         first, second = printed.build_payloads(b"abc", "gzip", 1800, QrConfig(error="H"))[:2]
-        for level, expected in (("L", "LL"), ("M", "MM"), ("Q", "QM"), ("H", "QM")):
+        for level, expected in (("L", "LL"), ("M", "MM"), ("Q", "MM"), ("H", "MM")):
             with self.subTest(level=level):
                 config = QrConfig(error=level, scale=7)
                 used = [printed.startup_qr_config(code, config) for code in (first, second)]
@@ -74,9 +74,45 @@ class TestKitFlowHelpers(unittest.TestCase):
         digest_input = data + size.to_bytes(4, "big")
 
         self.assertEqual(
+            identifier, hashlib.sha256(b"base44-15-spares" + digest_input).hexdigest()[:12].upper()
+        )
+        # A kit without spares, from an earlier version, is another kit.
+        self.assertNotEqual(
             identifier, hashlib.sha256(b"base44-15" + digest_input).hexdigest()[:12].upper()
         )
-        self.assertNotEqual(identifier, hashlib.sha256(digest_input).hexdigest()[:12].upper())
+
+    def test_startup_codes_are_cut_in_two_halves_after_the_page(self) -> None:
+        first, second = printed.build_payloads(b"abc", "gzip", 1800, QrConfig())[:2]
+        self.assertLessEqual(abs(len(first) - len(second)), 1)
+        self.assertRegex(first.decode(), r"<textarea hidden id=code>[A-Za-z0-9+/]+$")
+        self.assertRegex(second.decode(), r"^[A-Za-z0-9+/]+=*$")
+
+    def test_two_spares_are_added_for_every_32_data_codes(self) -> None:
+        for data_codes, spares in ((1, 2), (2, 2), (32, 2), (33, 4), (64, 4), (65, 6), (98, 8)):
+            with self.subTest(data_codes=data_codes):
+                size = printed.HEADER_SIZE + 31 + 22
+                payloads = printed.build_payloads(bytes(15 * data_codes), "gzip", size, QrConfig())
+                numbered = payloads[printed.STARTUP_CODES :]
+                self.assertEqual(len(numbered), data_codes + spares)
+                self.assertEqual(printed.spare_count(len(numbered)), spares)
+                self.assertTrue(all(len(payload) <= size for payload in numbered))
+                self.assertEqual(
+                    {payload.split(b":")[3] for payload in numbered},
+                    {f"{len(payloads):04X}".encode()},
+                )
+
+    def test_spares_are_sums_of_the_data_codes(self) -> None:
+        # 0+3+6, 1+4, 2+5; then 0, 1+3, 2+4+6, 5 and an empty last place. C is the digit 12.
+        self.assertEqual(printed._spares(["012", "345", "6"], 3), ["957", "04C50"])
+        # 43 + 43 is 86, which is 42 modulo 44: the slash.
+        self.assertEqual(printed._spares([":", ":"], 1), ["/", "::"])
+
+    def test_only_the_default_correction_is_lowered_for_the_numbered_codes(self) -> None:
+        for level, expected in (("L", "L"), ("M", "L"), ("m", "L"), ("Q", "Q"), ("H", "H")):
+            with self.subTest(level=level):
+                config = QrConfig(error=level, scale=7)
+                self.assertEqual(printed.data_qr_config(config).error, expected)
+                self.assertEqual(printed.data_qr_config(config).scale, 7)
 
     def test_max_qr_payload_bytes_binary_search(self) -> None:
         cfg = QrConfig()
@@ -165,7 +201,7 @@ class TestKitFlowHelpers(unittest.TestCase):
 
         self.assertEqual(metadata.payload, "abc")
         self.assertEqual(metadata.compression, "brotli")
-        self.assertIn(b',"brotli"]', shell)
+        self.assertIn(b',"brotli",', shell)
 
     def test_reusable_kit_shell_has_no_chain_specific_identity(self) -> None:
         shell = printed.build_payloads(b"abc", "gzip", 1800, QrConfig())[0]
@@ -227,16 +263,28 @@ class TestKitFlowHelpers(unittest.TestCase):
         self.assertEqual(new_qr.mode, "alphanumeric")
         self.assertEqual((new_qr.version, new_qr.error), (old_qr.version, old_qr.error))
 
-    def test_default_data_codes_fill_their_symbol_without_reducing_correction(self) -> None:
-        size = kit_module.DEFAULT_KIT_CHUNK_SIZE
-        payloads = printed.build_payloads(bytes(range(256)) * 8, "gzip", size, QrConfig())
-        payload = payloads[2]
-        current = make_qr(payload)
+    def test_default_sizes_fill_a_version_30_symbol(self) -> None:
+        for level, size in (
+            ("L", kit_module.DEFAULT_KIT_CHUNK_SIZE),
+            ("M", kit_module.HIGHER_CORRECTION_CHUNK_SIZE),
+        ):
+            with self.subTest(level=level):
+                current = make_qr(b"A" * size, error=level)
+                self.assertEqual(
+                    (current.version, current.error, current.mode), (30, level, "alphanumeric")
+                )
+                with self.assertRaisesRegex(ValueError, "does not fit"):
+                    make_qr(b"A" * (size + 1), version=30, error=level)
 
-        self.assertEqual(len(payload), size)
-        self.assertEqual((current.version, current.error, current.mode), (30, "M", "alphanumeric"))
-        with self.assertRaisesRegex(ValueError, "does not fit"):
-            make_qr(payload + b"A", version=30, error="M")
+    def test_every_default_code_stays_within_version_30(self) -> None:
+        size = kit_module.DEFAULT_KIT_CHUNK_SIZE
+        payloads = printed.build_payloads(
+            bytes(range(256)) * 220, "gzip", size, QrConfig(error="L")
+        )
+        numbered = payloads[printed.STARTUP_CODES :]
+        self.assertGreater(len(numbered), printed.SPARE_GROUP)
+        self.assertLessEqual(max(map(len, numbered)), size)
+        self.assertLessEqual(max(make_qr(code, error="L").version for code in numbered), 30)
 
     def test_capacity_probe_respects_custom_qr_version_and_correction(self) -> None:
         for config in (QrConfig(version=20), QrConfig(version=29, error="H")):
@@ -259,7 +307,7 @@ class TestKitFlowHelpers(unittest.TestCase):
                 kit_module.build_kit_qr_payloads(bundle, 1800, QrConfig())
 
     def test_kit_rejects_invalid_chunk_sizes(self) -> None:
-        for size in (0, -1):
+        for size in (0, -1, printed.HEADER_SIZE, printed.HEADER_SIZE + 31):
             with self.assertRaisesRegex(ValueError, "chunk_size must exceed"):
                 kit_module.build_kit_qr_payloads(
                     b'<script>const p="abc";</script>', size, QrConfig()

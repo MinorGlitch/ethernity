@@ -12,7 +12,8 @@ for (const item of JSON.parse(await readFile(process.argv[2], "utf8"))) {
       { value: "", textContent: "", disabled: id === "save" || id === "add" },
     ]),
   );
-  nodes.code.value = `\n ${item.code.match(/.{1,71}/g).join("\r\n")} \t`;
+  const [, firstHalf] = item.shell.split("<textarea hidden id=code>");
+  nodes.code.value = `${firstHalf}\n ${item.code.match(/.{1,71}/g).join("\r\n")} \t`;
   let load;
   let download;
   let decompressions = 0;
@@ -88,9 +89,12 @@ for (const item of JSON.parse(await readFile(process.argv[2], "utf8"))) {
       assert.ok(nodes.status.textContent.startsWith(`${item.collected} of`));
   } else if (item.missing) {
     assert.equal(nodes.save.disabled, true);
-    assert.match(nodes.status.textContent, /Missing QR:/);
+    assert.ok(nodes.status.textContent.includes(item.missing), nodes.status.textContent);
   } else {
     assert.equal(nodes.save.disabled, false, `${item.name}: ${nodes.notice.textContent}`);
+    if (item.status)
+      assert.ok(nodes.status.textContent.includes(item.status), nodes.status.textContent);
+    if (item.notice !== undefined) assert.equal(nodes.notice.textContent, item.notice, item.name);
     await nodes.save.onclick();
     if (item.save_error) {
       assert.equal(download, undefined);

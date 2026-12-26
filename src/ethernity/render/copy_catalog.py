@@ -133,11 +133,14 @@ def build_instruction_copy(
         )
     elif normalized_doc_type in {DOC_TYPE_KIT, DOC_TYPE_KIT_INDEX}:
         # The index also counts the codes of the main document, so it names the kit.
-        of_kit = " of the recovery kit" if normalized_doc_type == DOC_TYPE_KIT_INDEX else ""
+        # That kit may be an older print without spares.
+        is_index = normalized_doc_type == DOC_TYPE_KIT_INDEX
+        of_kit = " of the recovery kit" if is_index else ""
+        spares = "" if is_index else " Any two can be missing."
         lines = (
-            f"Copy QR 1, then QR 2{of_kit} into one plain-text file.",
+            f"Copy START 01, then START 02{of_kit} into one plain-text file.",
             "Save as start.html and open it in a browser.",
-            "Paste QR 3 onwards into the page in any order.",
+            f"Paste the other codes into the page in any order.{spares}",
             "Choose Save recovery kit, then open the downloaded HTML.",
         )
     elif normalized_doc_type in {DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD}:
@@ -383,19 +386,19 @@ def _recovery_document_copy(
 
 def _kit_guide_copy() -> dict[str, object]:
     scan = (
-        "Scan QR 1, then QR 2.",
+        "Scan START 01, then START 02. Both are printed twice.",
         "Copy both scans, in that order, into one plain-text file.",
         "Save as start.html and open it in a browser.",
-        "Paste QR 3 onwards into the page in any order.",
+        "Paste the other codes into the page in any order.",
     )
     open_steps = (
-        "When all parts are collected, choose Save recovery kit.",
+        "When the page says Ready to save, choose Save recovery kit.",
         "Open the downloaded HTML file.",
         "Disconnect before adding your backup and recovery secrets.",
     )
     help_steps = (
-        "Missing or damaged parts: rescan the QR numbers shown on the page.",
-        "Startup fails: recopy QR 1 and QR 2.",
+        "One or two codes will not scan: leave them out. The spares replace them.",
+        "Startup fails: use the START COPY codes.",
         "Browser support error: try a newer browser.",
     )
     storage = (
@@ -420,7 +423,7 @@ def _kit_guide_copy() -> dict[str, object]:
         "guide_security": security,
         "guide_checklist": (
             "Both startup codes saved in start.html.",
-            "Assembly page reports all parts collected.",
+            "Assembly page says Ready to save.",
             "Recovery kit downloaded as HTML.",
             "Kit opens without errors.",
             "Kit works while offline.",
@@ -443,14 +446,14 @@ def _kit_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
         "title": "Recovery Kit",
         "subtitle": "Browser app that restores your backup",
         "strip_notice": "This kit restores your backup. It holds none of your files",
-        **_guidance("Start with QR 1 and QR 2; add remaining scans in any order"),
+        **_guidance("Any two PART codes can be missing"),
         "warning_title": "This kit holds no backup data",
         "warning_body": (
             "It holds only the app that restores your files. Keep it apart from your backup "
             "documents."
         ),
         "checklist_label": "Check your kit",
-        "continuation_hint": "Create start.html from QR 1 and QR 2; paste the rest into that page.",
+        "continuation_hint": "Create start.html from START 01 and 02; paste the rest into it.",
     }
     if _origin_kind(context) == "recovery_kit":
         copy["origin_badge"] = "Recovery Kit"

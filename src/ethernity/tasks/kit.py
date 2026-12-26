@@ -66,6 +66,7 @@ from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.kit.service import (
     DEFAULT_KIT_CHUNK_SIZE,
     DEFAULT_KIT_OUTPUT,
+    HIGHER_CORRECTION_CHUNK_SIZE,
     KitRequest,
     build_kit_qr_payloads,
     create_kit,
@@ -79,7 +80,8 @@ KIT_VARIANT_LABELS: dict[KitVariant, str] = {
     "scanner": "Paste text + scan QR codes",
 }
 
-_DENSITY_STEPS = range(512, DEFAULT_KIT_CHUNK_SIZE, 256)
+# Every one of these fits a code at any error correction.
+_DENSITY_STEPS = range(512, HIGHER_CORRECTION_CHUNK_SIZE, 256)
 
 # Changing the design or the paper needs the same codes again, and making them takes a second.
 _codes = lru_cache(maxsize=4)(build_kit_qr_payloads)

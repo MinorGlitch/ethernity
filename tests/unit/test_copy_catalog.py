@@ -38,9 +38,9 @@ class TestCopyCatalog(unittest.TestCase):
                 "To restore, you also need the passphrase or enough shards. Keep them elsewhere.",
             ),
             "kit": (
-                "Copy QR 1, then QR 2 into one plain-text file.",
+                "Copy START 01, then START 02 into one plain-text file.",
                 "Save as start.html and open it in a browser.",
-                "Paste QR 3 onwards into the page in any order.",
+                "Paste the other codes into the page in any order. Any two can be missing.",
                 "Choose Save recovery kit, then open the downloaded HTML.",
             ),
         }
@@ -57,8 +57,10 @@ class TestCopyCatalog(unittest.TestCase):
         self.assertEqual(
             index.lines,
             (
-                "Copy QR 1, then QR 2 of the recovery kit into one plain-text file.",
-                *expected_lines["kit"][1:],
+                "Copy START 01, then START 02 of the recovery kit into one plain-text file.",
+                "Save as start.html and open it in a browser.",
+                "Paste the other codes into the page in any order.",
+                "Choose Save recovery kit, then open the downloaded HTML.",
             ),
         )
 
