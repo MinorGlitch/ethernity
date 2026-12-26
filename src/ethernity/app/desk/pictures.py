@@ -1519,6 +1519,10 @@ class _PlacedCodes(NamedTuple):
         if self.room is None:
             return False
         if kind != "words":
+            if region.height == 1 and region.width >= self.room.width:
+                # A line across the page, such as the one over its foot, is no part of a code.
+                # It is there while a half cell is free between it and the codes.
+                return _next_to(self.room, region)
             # The card of one code, or the box of its name. It lies mostly behind the codes.
             around = self.room.grow((_CARD_MARGIN,) * 4)
             holds = sum(region.contains_region(tile) for tile in self.tiles)
