@@ -9,6 +9,7 @@ from functools import cache
 from typing import get_args
 
 import pytest
+from textual.color import Color
 from textual.containers import Container, VerticalScroll
 
 from ethernity.app.desk.pictures import Document, PageWall, PaperState, Pile
@@ -303,6 +304,50 @@ def test_the_colours_of_the_states_come_from_the_theme() -> None:
             assert colours["doc-backup"].lower() in opened.desk.colours
             # The tick stays, but it promises nothing.
             assert colours["success"].lower() not in opened.desk.colours
+
+    asyncio.run(run())
+
+
+def test_the_look_of_a_wall_has_the_colours_of_the_theme_that_is_on() -> None:
+    names = {
+        "empty": "raised-quiet",
+        "empty_behind": "line",
+        "label": "muted",
+        "empty_label": "dim",
+        "making_label": "foreground",
+        "making": "accent",
+        "checked": "success",
+        "failed": "error",
+        "warning": "warning",
+    }
+    kinds: dict[DocumentKind, str] = {
+        "backup": "doc-backup",
+        "guide": "doc-guide",
+        "inventory": "doc-inventory",
+        "sheet": "doc-sheet",
+        "signing_sheet": "doc-key",
+        "kit": "doc-key",
+    }
+
+    async def run() -> None:
+        wall = PageWall()
+        async with stand(VerticalScroll(wall)) as opened:
+            app = opened.desk.app
+            looks = []
+            for theme in ("ethernity-desk", "textual-light"):
+                app.theme = theme
+                await opened.pilot.pause()
+                look, colours = wall.wall_look(), app.get_css_variables()
+                assert look.page.ground == wall.background_colors[1]
+                assert (look.page.paper, look.page.ink, look.page.shadow) == tuple(
+                    Color.parse(colours[name]) for name in ("paper", "ink", "dim")
+                )
+                for part, name in names.items():
+                    assert getattr(look, part) == Color.parse(colours[name]), part
+                for kind, name in kinds.items():
+                    assert look.of_kind(kind) == Color.parse(colours[name]), kind
+                looks.append(look)
+            assert looks[0] != looks[1]
 
     asyncio.run(run())
 
