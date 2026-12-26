@@ -31,7 +31,7 @@ async def test_first_it_has_to_be_known_whether_there_is_a_newer_update(tmp_path
 @on_the_desk
 async def test_a_sealed_backup_says_what_it_needs_and_can_not_go_on(tmp_path: Path) -> None:
     async with open_replace(tmp_path, open_snapshot(sealed=True), answered=False) as desk:
-        await desk.wait_to_see("Load signing-key sheets")
+        await desk.wait_to_see("Load signing-key shards")
         assert not desk.sees("Review pages")
 
 

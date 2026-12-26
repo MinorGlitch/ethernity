@@ -317,10 +317,6 @@ OpenDesk {
             width: 40;
             margin: 2 0 0 0;
         }
-        PageProgress {
-            width: 40;
-            margin: 2 0 0 0;
-        }
     }
     ProblemPanel {
         .what {
@@ -335,64 +331,25 @@ OpenDesk {
         }
     }
 
-    /* Unlock */
-    SheetRow {
-        height: 11;
+    /* The papers of a backup while it is read and unlocked */
+    PapersPanel {
+        Papers {
+            margin: 1 4 0 4;
+        }
+        .slab > WayList {
+            width: 40;
+            margin: 1 4 1 4;
+        }
+        &.-wrong {
+            .slab:focus-within {
+                border-left: wide $error;
 
-        .place {
-            width: 21;
-            height: 11;
-            margin: 0 1 0 0;
-        }
-        .paper {
-            width: 21;
-            height: 8;
-            color: $ink;
-            background: $paper;
-            border-top: outer $doc-sheet;
-            content-align: center middle;
-            text-style: bold;
-        }
-        .slot {
-            width: 21;
-            height: 8;
-            color: $warning;
-            border: dashed $warning;
-            content-align: center middle;
-            text-style: bold;
-        }
-        .caption {
-            height: auto;
-            max-height: 2;
-        }
-        .dot {
-            width: 2;
-            color: $doc-sheet;
-        }
-        .sheet-words {
-            width: 1fr;
-        }
-        .tick {
-            width: auto;
-            color: $success;
-        }
-        .unused {
-            padding: 0 0 0 2;
-            color: $muted;
-        }
-        .more {
-            margin: 4 2 0 0;
-            color: $muted;
-        }
-        .-wrong {
-            .paper {
-                tint: $error 30%;
-                border-top: outer $error;
+                .slab-title {
+                    background: $error;
+                }
             }
-            .dot,
-            .sheet-words {
+            .fact Words {
                 color: $error;
-                text-style: bold;
             }
         }
     }

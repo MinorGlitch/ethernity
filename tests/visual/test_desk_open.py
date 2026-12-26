@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +10,15 @@ from typing import Any
 
 import pytest
 
-from ethernity.tasks.backup_snapshot import BackupSource, OpenProblem, WayOn
+from ethernity.tasks.backup_snapshot import (
+    BackupReading,
+    BackupSource,
+    OpenBackupSnapshot,
+    OpenProblem,
+    OpenStep,
+    WayOn,
+)
+from ethernity.tasks.recovery_inputs import CheckedSheet
 from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
     WRONG_PASSPHRASE,
@@ -22,6 +30,7 @@ from tests.support.desk_open import (
     open_snapshot,
     sheet,
 )
+from tests.support.desk_papers import PAGES_MISSING, photos, steps_of
 from tests.support.desk_pictures import (
     ARCHIVE,
     LARGE,
@@ -36,7 +45,7 @@ from tests.support.desk_pictures import (
 from tests.support.desk_restore import pictured_restore
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
-OTHER_SHEET = sheet(1, "Sheet 1 of another backup", fits=False, file="other.png")
+OTHER_SHEET = sheet(2, "Shard 2 of another backup", fault="another_backup", file="other.png")
 WRONG_PAGE = OpenProblem(
     "SOURCE_PAGES_MISSING",
     "Some pages are missing",
@@ -44,13 +53,39 @@ WRONG_PAGE = OpenProblem(
     (WayOn("add_files", "Add a better scan"), WayOn("type_text", "Type its text")),
 )
 
+# Every page as a photo of its own, all read.
+STEPS = tuple(steps_of(photos()))
+
 Take = Callable[[Size], Awaitable[str]]
 
 
+class ToldPhotos(MadeUp):
+    """Tells the steps of reading made-up photos, and then finds what the test says."""
+
+    def __init__(
+        self, steps: Sequence[OpenStep], *found: OpenBackupSnapshot, held: bool = False
+    ) -> None:
+        super().__init__(*found, held=held)
+        self.steps = steps
+
+    def __call__(self, reading: BackupReading) -> OpenBackupSnapshot:
+        assert reading.tell is not None
+        for step in self.steps:
+            reading.tell(step)
+        return super().__call__(reading)
+
+
 @asynccontextmanager
-async def _pictured(size: Size, *found: Any, **options: Any) -> AsyncIterator[OpenBackupDesk]:
+async def _pictured(
+    size: Size, *found: Any, sheets: Sequence[Path] = (), **options: Any
+) -> AsyncIterator[OpenBackupDesk]:
+    """An opened backup. ``sheets`` are the files that were loaded as its sheets before."""
+
     options = {"read": MadeUp(*found or [open_snapshot()]), "source": PAGES} | options
     host = Host()
+    if sheets:
+        host.opened_backup.load(options.pop("source"))
+        host.opened_backup.add_sheets(sheets)
     # From the start: a bar that moved once could still be on screen when the picture is taken.
     host.animation_level = "none"
     with TemporaryDirectory() as folder:
@@ -78,13 +113,47 @@ async def _ready_to_restore(size: Size) -> str:
 
 
 async def _reading(size: Size) -> str:
-    read = MadeUp(open_snapshot(), held=True)
+    """Four photos were read, the fifth is being read, and three wait."""
+
+    steps = STEPS[: 1 + 2 * 4 + 1]
+    read = ToldPhotos(steps, open_snapshot(), held=True)
     async with _pictured(size, read=read) as opened:
-        await opened.wait_to_see("Reading the pages")
         try:
+            await opened.wait_to_see("Still reading it", "36 of 70 codes")
             return await photograph(opened.desk, at_work=["reading"])
         finally:
             read.end.set()
+
+
+async def _unlocking(size: Size) -> str:
+    """The passphrase was typed, and the key is computed."""
+
+    read = ToldPhotos(STEPS, _one_document(), open_snapshot(documents=1))
+    async with _pictured(size, read=read) as opened:
+        await opened.wait_to_see("No shards yet")
+        read.end.clear()
+        try:
+            await opened.type_passphrase(SECRET)
+            opened.tell_unlocking(_one_document())
+            await opened.wait_to_see("Unlocking it", "slow on purpose")
+            return await photograph(opened.desk, at_work=["reading"])
+        finally:
+            read.end.set()
+
+
+def _one_document(*sheets: CheckedSheet, **changes: Any) -> OpenBackupSnapshot:
+    """The backup of the photos, which has no updates."""
+
+    return locked_snapshot(*sheets, **{"documents": 1} | changes)
+
+
+def _locked(*found: CheckedSheet, words: Sequence[str], sheets: Sequence[Path] = ()) -> Take:
+    return _shows(*words, read=ToldPhotos(STEPS, _one_document(*found)), sheets=sheets)
+
+
+def _pages_missing(steps: Sequence[OpenStep], *words: str) -> Take:
+    failed = _one_document(phase="failed", problem=PAGES_MISSING)
+    return _shows(*words, read=ToldPhotos(steps, failed))
 
 
 async def _wrong_passphrase(size: Size) -> str:
@@ -124,11 +193,43 @@ PICTURES = [
     ),
     Picture("open-reading", USUAL, _reading),
     *(
-        Picture("open-locked", size, _shows("sheet 2 or 3", found=locked_snapshot(sheet(1))))
+        Picture("open-locked", size, _locked(sheet(1), words=["1 of 2 shards", "Backup 8 pages"]))
         for size in (USUAL, LARGE)
     ),
+    Picture("open-no-shards", USUAL, _locked(words=["any shard", "The first one shows how many"])),
     Picture(
-        "open-wrong-sheet", USUAL, _shows("Not used", found=locked_snapshot(sheet(1), OTHER_SHEET))
+        "open-many-shards",
+        USUAL,
+        _locked(
+            *(sheet(number, needed=12, total=20) for number in (1, 2, 3)),
+            words=["3 of 12 shards", "9 more"],
+        ),
+    ),
+    *(
+        Picture(
+            "open-wrong-sheet",
+            size,
+            _locked(
+                sheet(1),
+                OTHER_SHEET,
+                words=[why, "1 of 2 shards"],
+                sheets=[Path("other.png")],
+            ),
+        )
+        for size, why in ((USUAL, "Another backup"), (LARGE, "From another backup"))
+    ),
+    Picture("open-unlocking", USUAL, _unlocking),
+    Picture(
+        "open-missing-page",
+        USUAL,
+        _pages_missing(tuple(steps_of(photos(without=[4]))), "Page 4 is missing", "Add page 4"),
+    ),
+    Picture(
+        "open-partly-read",
+        USUAL,
+        _pages_missing(
+            tuple(steps_of(photos(partly={4: 7}))), "7 of 9", "Some codes could not be read"
+        ),
     ),
     Picture(
         "open-wrong-page",
@@ -145,7 +246,7 @@ PICTURES = [
         "open-refused",
         USUAL,
         _shows(
-            "Load signing-key sheets",
+            "Load signing-key shards",
             found=open_snapshot(sealed=True),
             task="replace_recovery_docs",
         ),

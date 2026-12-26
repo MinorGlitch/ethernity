@@ -34,11 +34,13 @@ from ethernity.tasks.backup_snapshot import (
     LoadedVersion,
     OpenBackupSnapshot,
     OpenProblem,
+    OpenStep,
     OpenTask,
+    Unlocks,
     WayOn,
 )
 from ethernity.tasks.file_scan import FolderListing, list_folder
-from ethernity.tasks.recovery_inputs import CheckedSheet
+from ethernity.tasks.recovery_inputs import CheckedSheet, SheetFault
 from ethernity.tasks.restore import chosen_version
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import PATIENCE, open_desk, wait_for_the_test
@@ -99,17 +101,28 @@ def locked_snapshot(*sheets: CheckedSheet, **changes: Any) -> OpenBackupSnapshot
     return open_snapshot(**facts | {"sheets": sheets} | changes)
 
 
-def sheet(number: int, words: str = "", *, fits: bool = True, file: str = "") -> CheckedSheet:
-    """A made-up recovery sheet of 3, of which 2 are needed."""
+def sheet(
+    number: int,
+    words: str = "",
+    *,
+    fits: bool = True,
+    file: str | Path = "",
+    needed: int = 2,
+    total: int = 3,
+    fault: SheetFault | None = None,
+) -> CheckedSheet:
+    """A made-up recovery sheet of 3, of which 2 are needed. One with a ``fault`` doesn't fit."""
+    fits = fits and fault is None
     return CheckedSheet(
         file=Path(file) if file else None,
         kind="passphrase",
         number=number,
-        needed=2,
-        total=3,
+        needed=needed,
+        total=total,
         fits=fits,
-        words=words or f"Sheet {number}",
+        words=words or f"Shard {number}",
         belongs_to=fingerprint_of(0) if fits else None,
+        fault=fault,
     )
 
 
@@ -320,6 +333,21 @@ class OpenBackupDesk(OpenDialog):
             lambda: sum(not worker.is_finished for worker in self.host.workers) == 1,
             "the end of all other work",
         )
+
+    def tell(self, *steps: OpenStep, number: int | None = None) -> None:
+        """Tell the screen what a worker has read, of the open backup or that with ``number``."""
+        number = self.host.opened_backup.number if number is None else number
+        for step in steps:
+            self.screen.post_message(OpenDesk.Told(number, step))
+
+    def tell_unlocking(self, found: OpenBackupSnapshot) -> None:
+        """Tell the screen that the worker unlocks the backup now. ``found`` is the locked one."""
+        self.tell(Unlocks(self.host.opened_backup.reading(), found))
+
+    @property
+    def panel(self) -> str:
+        """What is at the right of the slab "Backup"."""
+        return self.screen.panel
 
     async def go_home(self) -> None:
         """Leave the backup for Home, where it stays open."""

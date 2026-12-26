@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import open_backup
@@ -31,9 +33,9 @@ async def test_single_files_open_with_two_sheets(tmp_path: Path) -> None:
     names = [file.name for file in sorted(tmp_path.glob("*.png"))]
     async with open_backup(tmp_path) as opened:
         await opened.open(*names)
-        await opened.wait_to_see("signed, locked", "any sheet")
+        await opened.wait_to_see("signed, locked", "any shard")
         await opened.press("a")
-        await opened.wait_to_see("Load recovery sheets")
+        await opened.wait_to_see("Load shards")
         await opened.desk.until(lambda: opened.lit == "sheets", "the folder with sheets")
         await opened.press("right")
         await opened.wait_to_see("sheet-1.png")
@@ -53,7 +55,7 @@ async def test_one_sheet_is_enough_when_it_takes_only_one(tmp_path: Path) -> Non
         await opened.open("will")
         await opened.wait_to_see("signed, locked")
         await opened.press("a")
-        await opened.pick("Load recovery sheets", "first.txt")
+        await opened.pick("Load shards", "first.txt")
         await opened.wait_to_see("signed, unlocked", "original")
 
 
@@ -106,13 +108,40 @@ async def test_a_sheet_of_another_backup_is_not_used(tmp_path: Path) -> None:
         await opened.open("will")
         await opened.wait_to_see("signed, locked")
         await opened.press("a")
-        await opened.pick("Load recovery sheets", "other.txt")
-        await opened.wait_to_see("Sheet 1 of another", "Not used")
+        await opened.pick("Load shards", "other.txt")
+        await opened.wait_to_see("Shard 1", "From another backup", "No shards yet", "any shard")
         # The next sheets come in its place.
         await opened.press("a")
-        await opened.pick("Load recovery sheets", "right.txt")
-        await opened.wait_to_see("Sheet 1", "sheet 2 or 3")
-        assert not opened.sees("of another")
+        await opened.pick("Load shards", "right.txt")
+        await opened.wait_to_see("Shard 1", "1 of 2 shards", "shard 2 or 3")
+        assert not opened.sees("From another")
+
+
+@on_the_desk
+async def test_a_missing_page_can_be_added(tmp_path: Path) -> None:
+    folder = write_scans(tmp_path / "will", page=small_backup().signed)
+    (folder / "page-2.png").rename(tmp_path / "found.png")
+    async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
+        # No printed page holds one code, so which page is missing is not known.
+        await opened.wait_to_see("2 of 3 codes", "Some pages are missing", "Add the missing pages")
+        assert not opened.sees("page 2")
+        await opened.press("a")
+        await opened.pick("Load more pages", "found.png")
+        await opened.wait_to_see("signed, locked", "✓ Backup", "No shards yet")
+        assert not opened.sees("Some pages")
+
+
+@pytest.mark.parametrize("name", ["page-0.png", "page-2b.png", "zz.png"])
+@on_the_desk
+async def test_a_damaged_file_among_the_pages_is_named(tmp_path: Path, name: str) -> None:
+    folder = write_scans(tmp_path / "will", page=small_backup().signed)
+    (folder / name).write_bytes(b"no picture")
+    async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
+        await opened.wait_to_see("These pages can't be read", f"{name} can't be read.")
+        await opened.wait_to_see("Choose something else")
+        assert opened.panel == "problem"
+        assert opened.something_has_the_focus
+        assert not opened.sees("Some pages")
 
 
 @on_the_desk
@@ -138,13 +167,13 @@ async def test_sheets_that_do_not_suffice_leave_an_open_backup_open(tmp_path: Pa
     async with open_backup(tmp_path, source=source, task="rebuild") as opened:
         await opened.wait_to_see("signed, locked")
         await opened.type_passphrase()
-        await opened.wait_to_see("signed, unlocked", "Found 1 of the 3 sheets")
+        await opened.wait_to_see("signed, unlocked", "Found 1 of the 3 shards")
         await opened.press("a")
-        await opened.pick("Load recovery sheets", "second.txt")
-        await opened.wait_to_see("The passphrase still opens", "Found 2 of the 3 sheets")
+        await opened.pick("Load shards", "second.txt")
+        await opened.wait_to_see("The passphrase still opens", "Found 2 of the 3 shards")
         assert opened.tasks.rebuild.passphrase == PASSPHRASE
         await opened.press("a")
-        await opened.pick("Load recovery sheets", "third.txt")
+        await opened.pick("Load shards", "third.txt")
         # This line is only there when the task can use the backup.
         await opened.wait_to_see("signed, unlocked", "one new combined backup")
         assert opened.tasks.rebuild.passphrase is None
@@ -160,9 +189,9 @@ async def test_a_missing_signing_key_sheet_is_loaded_with_the_pages(tmp_path: Pa
     write_scans(tmp_path, missing=signing[1:])
     source = BackupSource("folder", (folder,))
     async with open_backup(tmp_path, source=source, task="rebuild") as opened:
-        await opened.wait_to_see("signed, unlocked", "Found 1 of the 2 signing-key sheets")
+        await opened.wait_to_see("signed, unlocked", "Found 1 of the 2 signing-key shards")
         await opened.press("a")
-        await opened.pick("Load signing-key sheets", "missing-1.png")
+        await opened.pick("Load signing-key shards", "missing-1.png")
         await opened.wait_to_see("signed, unlocked", "2 files", "one new combined backup")
 
 
@@ -196,7 +225,7 @@ async def test_a_sheet_of_another_backup_among_new_pages_leaves_the_backup_open(
         await opened.wait_to_see("signed, unlocked", "Did you ever print an update 01?")
         await opened.press("y")
         await opened.pick("Load the newer update", "later")
-        await opened.wait_to_see("Sheet 1 of another backup. Nothing is added.")
+        await opened.wait_to_see("Shard 1 of another backup. Nothing is added.")
         await opened.wait_to_see("signed, unlocked", "Did you ever print an update 01?")
         assert opened.host.opened_backup.source == source
 
@@ -209,11 +238,11 @@ async def test_a_signing_key_sheet_that_can_not_be_read_is_not_added(tmp_path: P
     (tmp_path / "bad.png").write_bytes(b"no picture")
     source = BackupSource("folder", (folder,))
     async with open_backup(tmp_path, source=source, task="rebuild") as opened:
-        await opened.wait_to_see("signed, unlocked", "Found 1 of the 2 signing-key sheets")
+        await opened.wait_to_see("signed, unlocked", "Found 1 of the 2 signing-key shards")
         await opened.press("a")
-        await opened.pick("Load signing-key sheets", "bad.png")
+        await opened.pick("Load signing-key shards", "bad.png")
         await opened.wait_to_see("bad.png can't be read. It is not added.")
-        await opened.wait_to_see("signed, unlocked", "Found 1 of the 2 signing-key sheets")
+        await opened.wait_to_see("signed, unlocked", "Found 1 of the 2 signing-key shards")
         assert opened.host.opened_backup.source == source
 
 
@@ -225,7 +254,7 @@ async def test_a_signing_key_sheet_of_another_backup_is_named(tmp_path: Path) ->
     async with open_backup(tmp_path, source=source, task="replace_recovery_docs") as opened:
         await opened.wait_to_see("signed, locked")
         await opened.type_passphrase()
-        await opened.wait_to_see("New sheets need its signing-key sheets")
+        await opened.wait_to_see("New shards need its signing-key shards")
         await opened.press("a")
-        await opened.pick("Load signing-key sheets", "other.txt")
+        await opened.pick("Load signing-key shards", "other.txt")
         await opened.wait_to_see("of another backup. It is not used.", "signed, unlocked")

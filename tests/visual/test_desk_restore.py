@@ -102,7 +102,7 @@ PICTURES = [
         Picture("restore-ready", size, _shows("Restore files  r"))
         for size in (USUAL, SMALLEST, LARGE)
     ),
-    Picture("restore-locked", USUAL, _shows("sheet 2 or 3", found=locked_snapshot(sheet(1)))),
+    Picture("restore-locked", USUAL, _shows("shard 2 or 3", found=locked_snapshot(sheet(1)))),
     Picture("restore-unsigned", USUAL, _unsigned),
     Picture("restore-no-place", USUAL, _shows("Can't save here", refusal=FULL)),
     *(

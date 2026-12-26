@@ -38,7 +38,7 @@ async def make_new_sheets(backup: Path, old: tuple[str, str]) -> None:
         await desk.open("qr_document.pdf")
         await wait_long_to_see(desk, "signed, locked")
         await desk.press("a")
-        await desk.pick("Load recovery sheets", *old)
+        await desk.pick("Load shards", *old)
         await wait_long_to_see(desk, "signed, unlocked", "3 PDFs, 3 pages", "Review pages  r")
         await desk.press("down", "right", "right", "down", "right")
         await wait_long_to_see(desk, "any 3 of 5", "5 PDFs, 5 pages", "Review pages  r")

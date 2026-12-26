@@ -189,7 +189,7 @@ async def test_what_a_panel_asks_for_is_done(tmp_path: Path) -> None:
         await opened.desk.until(lambda: opened.host.opened_backup.allow_unsigned, "the change")
         await opened.wait_to_see("picture at the right")
         await opened.press("f7")
-        await opened.wait_to_see("Load signing-key sheets", "enter choose")
+        await opened.wait_to_see("Load signing-key shards", "enter choose")
         await opened.press("escape")
         await opened.back()
         await opened.press("f9")

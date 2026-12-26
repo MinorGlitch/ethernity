@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import random
+from dataclasses import replace
 from pathlib import Path
 
+import pypdfium2 as pdfium
 import pytest
 from click.testing import CliRunner
 from textual import constants
 
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.run.cli import cli
+from ethernity.tasks.backup_reader import read_backup
+from ethernity.tasks.backup_snapshot import BackupSource
+from ethernity.tasks.open_backup import OpenBackup
+from ethernity.tasks.papers import Asked, PapersFacts
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import OpenBackupDesk, open_backup
 
@@ -54,11 +61,17 @@ async def restore(desk: OpenBackupDesk) -> None:
 
 @on_the_desk
 async def restore_with_sheets(backup: Path, names: tuple[str, str]) -> None:
+    """Load the first sheet of three and then the last one, as they turn up."""
+
     async with open_backup(backup) as desk:
         await desk.open("qr_document.pdf")
-        await wait_long_to_see(desk, "signed, locked")
+        await wait_long_to_see(desk, "signed, locked", "No shards yet")
+        first, second = names
         await desk.press("a")
-        await desk.pick("Load recovery sheets", *names)
+        await desk.pick("Load shards", first)
+        await wait_long_to_see(desk, "1 of 2 shards", "shard 2 or 3")
+        await desk.press("a")
+        await desk.pick("Load shards", second)
         await restore(desk)
 
 
@@ -117,3 +130,46 @@ def test_a_backup_is_restored_on_the_desk_with_a_passphrase_that_nothing_tells(
     said.append(log.read_text(encoding="utf-8", errors="replace"))
     assert "RunScreen" in said[-1]
     assert not [words for words in said if PASSPHRASE in words]
+
+
+def photograph(document: Path, folder: Path) -> tuple[Path, ...]:
+    """A picture of each page, with a name that does not say which page it is."""
+
+    folder.mkdir()
+    pictures = []
+    with pdfium.PdfDocument(document) as pages:
+        for number, page in enumerate(pages, 1):
+            picture = folder / f"photo-{number * 7 % 10}{number}.png"
+            page.render(scale=3).to_pil().save(picture)
+            pictures.append(picture)
+    return tuple(pictures)
+
+
+def look_at(photos: list[Path]) -> PapersFacts:
+    opened = OpenBackup()
+    opened.load(BackupSource.from_paths(photos))
+    reading = opened.reading()
+    found = read_backup(replace(reading, tell=opened.note))
+    assert opened.store(reading, found)
+    return opened.papers("problem" if found.problem else "locked")
+
+
+@pytest.mark.parametrize(("design", "paper"), [("forge", "A4"), ("archive", "A5")])
+def test_the_page_that_is_missing_from_a_printed_backup_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, design: str, paper: str
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
+    (tmp_path / "records").mkdir()
+    # Bytes without order do not get smaller, so the backup has several pages.
+    (tmp_path / "records" / "photo.raw").write_bytes(random.Random(5).randbytes(20_000))
+    back_up(tmp_path, "--design", design, "--paper", paper)
+    [backup] = (tmp_path / "backup").glob("backup-*")
+    photos = photograph(backup / "qr_document.pdf", tmp_path / "photos")
+    assert len(photos) >= 4
+    assert look_at(list(photos)).pages == len(photos)
+
+    for number in range(1, len(photos) + 1):
+        papers = look_at([photo for page, photo in enumerate(photos, 1) if page != number])
+
+        assert papers.asked == Asked(f"Page {number} is missing", f"Add page {number}")
+        assert papers.papers[number - 1].number == number

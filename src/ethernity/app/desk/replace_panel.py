@@ -308,7 +308,7 @@ class ReplacePanel(PrintingPanel):
     def ask_option(self, key: str) -> DeskDialog[tuple[Path, ...]]:
         assert self.facts is not None
         return Picker(
-            "Load signing-key sheets", takes="files", several=True, start=self.facts.folder
+            "Load signing-key shards", takes="files", several=True, start=self.facts.folder
         )
 
     def store_option(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:

@@ -7,7 +7,6 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
 from textual.widgets import Label
 
-from ethernity.app.desk.controls import PageProgress
 from ethernity.app.desk.parts import Words
 from ethernity.app.desk.task_panel import DeskFacts
 from ethernity.app.desk.versions_panel import NewestPanel, VersionList, VersionRow, version_rows
@@ -110,35 +109,6 @@ class OpeningPanel(Vertical):
                 yield WayList().data_bind(OpeningPanel.ways)
 
 
-class ReadingPanel(Vertical):
-    """In place of a task while the backup is being read."""
-
-    ways: reactive[tuple[Way, ...]] = reactive(())
-    unlocking: reactive[bool] = reactive(False)
-
-    what: reactive[str] = reactive("")
-    why: reactive[str] = reactive("")
-
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="slab"):
-            with Horizontal(classes="slab-head"):
-                yield Label("Opening", classes="slab-title")
-            with Vertical(classes="middle"):
-                yield Words(classes="what").data_bind(words=ReadingPanel.what)
-                yield Words(classes="why").data_bind(words=ReadingPanel.why)
-                yield PageProgress()
-                yield WayList().data_bind(ReadingPanel.ways)
-
-    def watch_unlocking(self, unlocking: bool) -> None:
-        self.what = "Unlocking the backup" if unlocking else "Reading the pages"
-        self.why = (
-            "This is slow on purpose, so that nobody can try many passphrases. "
-            "It can take 15 seconds."
-            if unlocking
-            else "Every code on them is looked at. Many pages take a while."
-        )
-
-
 class RefusedPanel(Vertical):
     """In place of a task that can't use this backup: the reason."""
 
@@ -189,4 +159,4 @@ def _note(facts: DeskFacts) -> str:
     return f"{format_count(foreign, 'document')} of another backup, not used" if foreign else ""
 
 
-__all__ = ["OpeningPanel", "ReadingPanel", "RefusedPanel", "SourcePanel"]
+__all__ = ["OpeningPanel", "RefusedPanel", "SourcePanel"]

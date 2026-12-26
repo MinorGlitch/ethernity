@@ -15,6 +15,7 @@ from math import ceil, floor
 from random import Random
 from typing import Literal, NamedTuple, Protocol, TypeAlias, get_args
 
+from rich.cells import split_graphemes
 from rich.segment import Segment
 from rich.style import Style
 from textual.color import Color, Gradient
@@ -338,7 +339,7 @@ _TICK_OF_CODE, _HOLD_OF_CODE = 0.12, 0.06
 _SMALL = 3
 
 
-class _Look(NamedTuple):
+class Look(NamedTuple):
     """The colours that don't belong to a page."""
 
     ground: Color
@@ -353,7 +354,7 @@ class _Letter(NamedTuple):
     bold: bool
 
 
-class _Canvas:
+class Canvas:
     """Half cells with a colour, and letters on top of them."""
 
     def __init__(self, width: int, height: int, ground: Color) -> None:
@@ -390,10 +391,16 @@ class _Canvas:
                     self.letters[column, row] = letter._replace(ink=_blend(letter.ink, shadow))
 
     def write(self, x: int, y: int, words: str, ink: Color, *, bold: bool = False) -> None:
-        """Write on the cells whose upper half is ``y``."""
-        for column, letter in enumerate(words, x):
-            if self.area.contains(column, y):
-                self.letters[column, y // 2] = _Letter(letter, ink, bold)
+        """Write on the cells whose upper half is ``y``.
+
+        A wide letter takes two cells. One that would stand half outside is left out.
+        """
+        for letter, cells in _letters_in(words):
+            if self.area.contains_region(Region(x, y, cells, 1)):
+                self.letters[x, y // 2] = _Letter(letter, ink, bold)
+                for column in range(x + 1, x + cells):
+                    self.letters[column, y // 2] = _Letter("", ink, bold)
+            x += cells
 
     def strips(self) -> tuple[Strip, ...]:
         return tuple(self._strip(row) for row in range(self.area.height // 2))
@@ -418,6 +425,13 @@ class _Canvas:
         )
 
 
+@lru_cache(maxsize=1024)
+def _letters_in(words: str) -> tuple[tuple[str, int], ...]:
+    """Each letter with the accents that belong to it, and how many cells it takes."""
+    spans, _ = split_graphemes(words)
+    return tuple((words[start:end], cells) for start, end, cells in spans if cells)
+
+
 def _blend(colour: Color, shadow: Color) -> Color:
     return colour.blend(shadow, shadow.a, 1)
 
@@ -432,8 +446,8 @@ def _shorten(words: str, room: int) -> str:
 
 
 @lru_cache(maxsize=16)
-def _draw_fan(fan: Fan, width: int, height: int, look: _Look) -> tuple[Strip, ...]:
-    canvas = _Canvas(width, height, look.ground)
+def _draw_fan(fan: Fan, width: int, height: int, look: Look) -> tuple[Strip, ...]:
+    canvas = Canvas(width, height, look.ground)
     papers = sorted(
         zip(_PLACES[fan.arrangement], fan.papers, strict=False), key=lambda lying: lying[0].layer
     )
@@ -443,7 +457,7 @@ def _draw_fan(fan: Fan, width: int, height: int, look: _Look) -> tuple[Strip, ..
         area = _area_of(place, page.height_mm / page.width_mm, unit, left, top)
         _draw_shadow(canvas, area, look)
         in_front = len(papers) - 1 - seed
-        _PageDrawing(canvas, area, in_front * _DARKER, look, beside=place.width < 1).draw(
+        PageDrawing(canvas, area, in_front * _DARKER, look, beside=place.width < 1).draw(
             page, _name_at(place, paper), seed
         )
     return canvas.strips()
@@ -473,13 +487,13 @@ def _area_of(place: _Place, ratio: float, unit: float, left: float, top: float) 
     return Region(round(left + place.x * unit), y, columns, rows)
 
 
-def _draw_shadow(canvas: _Canvas, area: Region, look: _Look) -> None:
+def _draw_shadow(canvas: Canvas, area: Region, look: Look) -> None:
     canvas.shade(Region(area.x + 1, area.y + 1, area.width, area.height), look.shadow)
 
 
 @lru_cache(maxsize=32)
-def _draw_setup(picture: SetupPicture, width: int, height: int, look: _Look) -> tuple[Strip, ...]:
-    canvas = _Canvas(width, height, look.ground)
+def _draw_setup(picture: SetupPicture, width: int, height: int, look: Look) -> tuple[Strip, ...]:
+    canvas = Canvas(width, height, look.ground)
     unit, left, top = _room_for(_SETUP_PLACES, width, height)
     # A small paper is drawn small, around the same middle, so that no size of paper stands lower.
     across, down = _paper_of(picture)
@@ -508,18 +522,18 @@ def _draw_setup(picture: SetupPicture, width: int, height: int, look: _Look) -> 
             for seed, (place, paper) in enumerate(lying):
                 darker = (len(lying) - 1 - seed) * _DARKER
                 name = _name_at(place, paper)
-                drawing = _PageDrawing(canvas, lay(place), darker, look, beside=place.width < 1)
+                drawing = PageDrawing(canvas, lay(place), darker, look, beside=place.width < 1)
                 drawing.draw(paper.page, name, seed)
         case SheetRow(page=page, sheets=sheets, needed=needed):
             # The numbers make each code look the same as on the question before.
             beside = lay(_SETUP_PLACES[0])
-            _PageDrawing(canvas, beside, 0, look).draw(page.page, page.name, 3)
+            PageDrawing(canvas, beside, 0, look).draw(page.page, page.name, 3)
             ratio = down / across
             shorter = _rows_of(round(unit), ratio) - _rows_of(round(_SHEET_WIDTH * unit), ratio)
             places = _sheet_places(len(sheets), shorter // 2, beside.y // 2)
             for number, (place, sheet) in enumerate(zip(places, sheets, strict=True), 1):
                 area = lay(place)
-                drawing = _PageDrawing(canvas, area, 0, look, beside=True)
+                drawing = PageDrawing(canvas, area, 0, look, beside=True)
                 drawing.draw(sheet.page, sheet.name, number)
                 if number > needed:
                     canvas.shade(area, look.ground.with_alpha(_LOSS_FADES))
@@ -565,7 +579,7 @@ def _sheet_places(count: int, lines: int, above: int) -> list[_Place]:
     ]
 
 
-def _write_size(canvas: _Canvas, area: Region, paper: BlankPapers, look: _Look) -> None:
+def _write_size(canvas: Canvas, area: Region, paper: BlankPapers, look: Look) -> None:
     """Write the name of the paper on it, and beside two of its edges how long they are."""
 
     words, line = look.paper.blend(look.ink, 0.6), look.paper.blend(look.ink, 0.25)
@@ -600,11 +614,11 @@ def _room_for(places: Sequence[_Place], width: int, height: int) -> tuple[float,
     )
 
 
-class _PageDrawing:
+class PageDrawing:
     """Draws one page into its place on the canvas."""
 
     def __init__(
-        self, canvas: _Canvas, area: Region, darker: float, look: _Look, *, beside: bool = False
+        self, canvas: Canvas, area: Region, darker: float, look: Look, *, beside: bool = False
     ) -> None:
         self.canvas = canvas
         self.area = area
@@ -834,7 +848,7 @@ class _Marks:
     """Draws what a design prints on a page. The thinner something is printed, the lighter."""
 
     def __init__(
-        self, canvas: _Canvas, area: Region, title: Region, paper: Color, light: float = 1.0
+        self, canvas: Canvas, area: Region, title: Region, paper: Color, light: float = 1.0
     ) -> None:
         self.canvas = canvas
         self.area = area
@@ -1717,7 +1731,7 @@ def _are_apart(one: Region, other: Region, gap: int) -> bool:
 
 
 def _draw_code(
-    canvas: _Canvas, square: Region, paper: Color, ink: Color, seed: int, *, calm: bool
+    canvas: Canvas, square: Region, paper: Color, ink: Color, seed: int, *, calm: bool
 ) -> None:
     """Draw a sign for a code: a light tile with three corners, always the same for one ``seed``.
 
@@ -1761,7 +1775,7 @@ def _is_corner_dot(x: int, y: int, size: int) -> bool:
     return {x, y} & {0, size - 1} != set() or 2 <= min(x, y) <= max(x, y) <= size - 3
 
 
-def _colours_of(widget: Widget, names: Sequence[str]) -> list[Color]:
+def colours_of(widget: Widget, names: Sequence[str]) -> list[Color]:
     """The colours that the stylesheet gives to these parts of a drawing."""
     return [widget.get_component_styles(name).color for name in names]
 
@@ -1781,10 +1795,10 @@ class PageFan(Widget):
             return Strip.blank(width, Style(bgcolor=look.ground.rich_color))
         return _draw_fan(self.fan, width, height, look)[y]
 
-    def _look(self) -> _Look:
-        return _Look(
+    def _look(self) -> Look:
+        return Look(
             self.background_colors[1],
-            *_colours_of(self, ("page-fan--paper", "page-fan--ink", "page-fan--shadow")),
+            *colours_of(self, ("page-fan--paper", "page-fan--ink", "page-fan--shadow")),
         )
 
 
@@ -1841,10 +1855,10 @@ def _draw_document(
     planned: bool,
     width: int,
     height: int,
-    look: _Look,
+    look: Look,
     warning: Color,
 ) -> tuple[Strip, ...]:
-    canvas = _Canvas(width, height, look.ground)
+    canvas = Canvas(width, height, look.ground)
     page, pages = document.page, document.pages
     # The room for the pile stays when it gets thinner, so that the page never moves.
     behind = _sheets_behind(pages)
@@ -1864,7 +1878,7 @@ def _draw_document(
         # Every other one is darker, so that each can be seen.
         shade = (0.35 if sheet % 2 else 0.75) + 0.04 * sheet
         canvas.fill(area.translate((sheet, sheet)), paper.blend(look.shadow, shade))
-    drawing = _PageDrawing(canvas, area, 0, look)
+    drawing = PageDrawing(canvas, area, 0, look)
     words = _number_words(number, pages, planned=planned)
     passphrase = warning if document.holds_passphrase else None
     drawing.draw(page, document.name, 0, kind=document.kind, number=words, passphrase=passphrase)
@@ -1915,13 +1929,13 @@ class PageView(Widget):
 
     def render_line(self, y: int) -> Strip:
         width, height = self.size
-        look = _Look(
+        look = Look(
             self.background_colors[1],
-            *_colours_of(self, ("page-view--paper", "page-view--ink", "page-view--behind")),
+            *colours_of(self, ("page-view--paper", "page-view--ink", "page-view--behind")),
         )
         if self.document is None or not 0 <= y < height:
             return Strip.blank(width, Style(bgcolor=look.ground.rich_color))
-        (warning,) = _colours_of(self, ("page-view--warning",))
+        (warning,) = colours_of(self, ("page-view--warning",))
         lines = _draw_document(
             self.document, self.number, self.planned, width, height, look, warning
         )
@@ -1952,7 +1966,7 @@ _KINDS: tuple[DocumentKind, ...] = get_args(DocumentKind)
 class _WallLook(NamedTuple):
     """The colours of a wall. ``kinds`` has one for each kind of document, in their order."""
 
-    page: _Look
+    page: Look
     empty: Color
     empty_behind: Color
     label: Color
@@ -2038,7 +2052,7 @@ def _wall_size(piles: Sequence[Pile], width: int, height: int) -> _WallSize:
 def _draw_wall(
     piles: tuple[Pile, ...], planned: bool, width: int, height: int, look: _WallLook
 ) -> tuple[Strip, ...]:
-    canvas = _Canvas(width, height, look.page.ground)
+    canvas = Canvas(width, height, look.page.ground)
     # A column on each side is for the mark around a pile.
     room = width - 2
     size = _wall_size(piles, room, height)
@@ -2072,7 +2086,7 @@ def _gap(row: Sequence[Pile], size: _WallSize, room: int) -> int:
 class _PileDrawing:
     """Draws one pile and its label into its place on the wall."""
 
-    def __init__(self, canvas: _Canvas, x: int, y: int, size: _WallSize, look: _WallLook) -> None:
+    def __init__(self, canvas: Canvas, x: int, y: int, size: _WallSize, look: _WallLook) -> None:
         self.canvas = canvas
         self.x = x
         self.lines = range(2 * y, 2 * (y + size.lines), 2)
@@ -2105,7 +2119,7 @@ class _PileDrawing:
 
     def _draw_page(self, pile: Pile, seed: int, planned: bool) -> None:
         document, look = pile.document, self.look.page
-        drawing = _PageDrawing(self.canvas, self.area, 0, look)
+        drawing = PageDrawing(self.canvas, self.area, 0, look)
         number: tuple[str, ...] = ()
         if drawing.wide:
             # Nobody has to guess whether one page is one.
@@ -2282,11 +2296,11 @@ class PageWall(Widget):
         ground = self.background_colors[1]
         if not self.piles or not 0 <= y < height:
             return Strip.blank(width, Style(bgcolor=ground.rich_color))
-        paper, ink, behind, *others = _colours_of(
+        paper, ink, behind, *others = colours_of(
             self, [f"page-wall--{part}" for part in _WALL_PARTS]
         )
-        kinds = _colours_of(self, [f"page-wall--{kind}" for kind in _KINDS])
-        look = _WallLook(_Look(ground, paper, ink, behind), *others, kinds=tuple(kinds))
+        kinds = colours_of(self, [f"page-wall--{kind}" for kind in _KINDS])
+        look = _WallLook(Look(ground, paper, ink, behind), *others, kinds=tuple(kinds))
         return _draw_wall(self.piles, self.planned, width, height, look)[y]
 
 
@@ -2339,7 +2353,7 @@ class Logo(Widget):
             self.frame = 0 if self.frame is None else (self.frame + 1) % _LOGO_FRAMES
 
     def render_line(self, y: int) -> Strip:
-        colours = _colours_of(self, ("logo--start", "logo--end", "logo--deep", "logo--light"))
+        colours = colours_of(self, ("logo--start", "logo--end", "logo--deep", "logo--light"))
         return _logo_line(y, self.size, self.frame, (self.background_colors[1], *colours))
 
 
@@ -2378,9 +2392,12 @@ def _logo_line(y: int, room: Size, frame: int | None, look: tuple[Color, ...]) -
 __all__ = [
     "Arrangement",
     "BlankPapers",
+    "Canvas",
     "Document",
     "Fan",
     "Logo",
+    "Look",
+    "PageDrawing",
     "PageFan",
     "PageView",
     "PageWall",
@@ -2394,4 +2411,5 @@ __all__ = [
     "SetupPapers",
     "SetupPicture",
     "SheetRow",
+    "colours_of",
 ]

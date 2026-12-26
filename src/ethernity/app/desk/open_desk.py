@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Literal, TypeVar
@@ -13,6 +14,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.content import Content
+from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import Button, ContentSwitcher, Footer, OptionList, Tab
 
@@ -22,22 +24,19 @@ from ethernity.app.desk.controls import DocTabs
 from ethernity.app.desk.dialogs import DeskDialog, Masthead, PassphraseDialog, TaskScreen
 from ethernity.app.desk.fingerprint import FingerprintDialog
 from ethernity.app.desk.home import TASK_NAMES
+from ethernity.app.desk.papers import PaperSketches, PapersPanel, sketch_papers
 from ethernity.app.desk.paste import PasteDialog
 from ethernity.app.desk.picker import FolderLine, Picker
 from ethernity.app.desk.rebuild_panel import RebuildPanel
 from ethernity.app.desk.replace_panel import ReplacePanel
 from ethernity.app.desk.restore_panel import RestorePanel
-from ethernity.app.desk.source_panel import (
-    OpeningPanel,
-    ReadingPanel,
-    RefusedPanel,
-    SourcePanel,
-)
+from ethernity.app.desk.source_panel import OpeningPanel, RefusedPanel, SourcePanel
 from ethernity.app.desk.task_panel import BarFacts, DeskFacts, TaskBar, TaskPanel, list_backups
-from ethernity.app.desk.unlock_panel import ProblemPanel, UnlockPanel, WrongPassphrase
+from ethernity.app.desk.unlock_panel import ProblemPanel, WrongPassphrase
 from ethernity.app.desk.versions_panel import VersionList
 from ethernity.app.desk.ways import KEYS, Way, WayKey, WayList
 from ethernity.core.execution_control import ExecutionControl
+from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_files import (
     PagesToAdd,
     check_pages,
@@ -51,13 +50,15 @@ from ethernity.tasks.backup_snapshot import (
     BackupSource,
     OpenBackupSnapshot,
     OpenProblem,
+    OpenStep,
     OpenTask,
     WayOn,
 )
 from ethernity.tasks.endings import StoryAct
 from ethernity.tasks.file_scan import FolderListing, list_folder
 from ethernity.tasks.fingerprint import FingerprintMatch
-from ethernity.tasks.open_backup import STILL_READING, OpenBackup
+from ethernity.tasks.open_backup import OpenBackup
+from ethernity.tasks.papers import PapersFacts
 from ethernity.tasks.readiness import Readiness
 from ethernity.tasks.restore import (
     RestoreTaskState,
@@ -169,7 +170,11 @@ class OpenDesk(TaskScreen):
     facts: reactive[DeskFacts | None] = reactive(None)
     snapshot: reactive[OpenBackupSnapshot | None] = reactive(None)
     problem: reactive[OpenProblem | None] = reactive(None)
-    unlocking: reactive[bool] = reactive(False)
+    # The papers of the backup while it is read and unlocked, and how they look in the design.
+    papers: reactive[PapersFacts] = reactive(PapersFacts())
+    sketches: reactive[PaperSketches] = reactive(PaperSketches())
+    # The panel in place of a task. The papers stay the same panel from reading to unlocking.
+    panel: reactive[str] = reactive("nothing")
     reasons: reactive[Mapping[str, str]] = reactive[Mapping[str, str]](dict)
     reason: reactive[str] = reactive("")
     stage: reactive[Stage] = reactive[Stage]("nothing")
@@ -177,6 +182,22 @@ class OpenDesk(TaskScreen):
     # What the user can do about the backup, beside the versions and in place of a task.
     answers: reactive[tuple[Way, ...]] = reactive((), bindings=True)
     ways: reactive[tuple[Way, ...]] = reactive((), bindings=True)
+
+    class Told(Message):
+        """The worker that reads the backup with this number has read on."""
+
+        def __init__(self, number: int | None, step: OpenStep) -> None:
+            super().__init__()
+            self.number = number
+            self.step = step
+
+    class ReadingEnded(Message):
+        """The worker is done. It comes after all steps, as they wait in the same queue."""
+
+        def __init__(self, reading: BackupReading, snapshot: OpenBackupSnapshot) -> None:
+            super().__init__()
+            self.reading = reading
+            self.snapshot = snapshot
 
     def __init__(
         self,
@@ -220,11 +241,12 @@ class OpenDesk(TaskScreen):
         yield FolderLine(classes="where").data_bind(OpenDesk.folder)
         with Horizontal(classes="panels"):
             yield SourcePanel().data_bind(OpenDesk.facts, ways=OpenDesk.answers)
-            with ContentSwitcher(initial=self.stage).data_bind(current=OpenDesk.stage):
+            with ContentSwitcher(initial=self.panel).data_bind(current=OpenDesk.panel):
                 yield OpeningPanel(id="nothing").data_bind(OpenDesk.ways)
-                yield ReadingPanel(id="reading").data_bind(OpenDesk.ways, OpenDesk.unlocking)
+                yield PapersPanel(id="papers").data_bind(
+                    OpenDesk.ways, OpenDesk.sketches, facts=OpenDesk.papers
+                )
                 yield ProblemPanel(id="problem").data_bind(OpenDesk.ways, OpenDesk.problem)
-                yield UnlockPanel(id="locked").data_bind(OpenDesk.ways, OpenDesk.snapshot)
                 yield RefusedPanel(id="refused").data_bind(OpenDesk.ways, OpenDesk.reason)
                 for panel in self._panels.values():
                     yield panel.data_bind(OpenDesk.facts)
@@ -232,6 +254,14 @@ class OpenDesk(TaskScreen):
         yield Footer(show_command_palette=False)
 
     # What is on screen
+
+    def on_mount(self) -> None:
+        new_backup = self._state("backup", BackupTaskState)
+        self.look_at_design(new_backup.design, new_backup.paper_size)
+
+    @work(group="design", exclusive=True, description="Read how the papers of a backup look")
+    async def look_at_design(self, design: str, paper_size: str) -> None:
+        self.sketches = await asyncio.to_thread(sketch_papers, design, paper_size)
 
     def on_screen_resume(self) -> None:
         # The app can have put other tasks in place meanwhile.
@@ -252,12 +282,10 @@ class OpenDesk(TaskScreen):
         self.folder = _folder_around(opened.source)
         self.snapshot = snapshot
         self.problem = snapshot.problem if snapshot is not None else None
-        self.unlocking = opened.has_passphrase or bool(opened.sheet_files)
         self.reasons = {key: opened.why_not(key) or "" for key in OPEN_TASKS}
-        self.reason = STILL_READING if self._checking else self.reasons[task]
         stage = self._stage_of(snapshot)
         self.answers = self._answers(asks=asks)
-        self.ways = self._ways_at(stage)
+        another_panel = self._show_papers(stage)
         self.facts = DeskFacts(
             task=task,
             opened=opened,
@@ -272,11 +300,40 @@ class OpenDesk(TaskScreen):
             folder=self.folder,
             visit=self._visit,
         )
-        moved, self.stage = stage != self.stage, stage
+        moved, self.stage = another_panel or stage != self.stage, stage
         self._show_bar()
         if moved or self.focused is None:
             self._light()
         self._read_if_needed()
+
+    def _show_papers(self, stage: Stage) -> bool:
+        """Work out the papers, and what follows from them: the panel, the ways, the words.
+
+        True when another panel is in front now. Then what had the focus can be hidden.
+        """
+
+        panel_before = self.panel
+        papers = PapersFacts()
+        if stage == "reading" or stage == "locked" or stage == "problem":
+            papers = self.opened.papers(stage, looks_at_pages=self._checking)
+        self.papers = papers
+        in_papers = stage in ("reading", "locked") or papers.asked is not None
+        self.panel = "papers" if in_papers else stage
+        self.reason = papers.doing or self.reasons[self.tab]
+        self.ways = self._ways_at(stage)
+        return self.panel != panel_before
+
+    @on(Told)
+    def take_step(self, message: Told) -> None:
+        """Show what was read. A step for a backup that is no longer open is for nobody."""
+
+        message.stop()
+        if message.number == self.opened.number:
+            self.opened.note(message.step)
+            another_panel = self._show_papers(self.stage)
+            self._show_bar()
+            if another_panel:
+                self._light()
 
     @property
     def _checking(self) -> bool:
@@ -336,12 +393,16 @@ class OpenDesk(TaskScreen):
             return (_ANOTHER,)
         if stage == "locked":
             return (
-                Way("add_sheets", "Load recovery sheets"),
+                Way("add_sheets", "Load shards"),
                 Way("type_passphrase", "Type the passphrase"),
                 _ANOTHER,
             )
         if stage == "problem" and self.problem is not None:
-            ways = tuple(Way(way.key, way.label) for way in self.problem.ways)
+            asked = self.papers.asked
+            ways = tuple(
+                Way(way.key, asked.button if asked and way.key == "add_files" else way.label)
+                for way in self.problem.ways
+            )
             return ways if any(way.letter == "o" for way in ways) else (*ways, _ANOTHER)
         if stage == "refused" and (refusal := self.opened.refusal(self.tab)) is not None:
             return (*(Way(way.key, way.label) for way in refusal.ways), _ANOTHER)
@@ -351,8 +412,10 @@ class OpenDesk(TaskScreen):
         bar = self._bars.get(self.tab, BarFacts())
         if self.stage == "problem" and self.problem is not None:
             first = self.ways[0]
+            asked = self.papers.asked
+            words = asked.words if asked is not None else self.problem.words
             self.bar = BarFacts(
-                readiness=Readiness(self.problem.words, "wrong", blocks=True),
+                readiness=Readiness(words, "wrong", blocks=True),
                 button=first.words,
                 letter=first.letter,
                 way_out=True,
@@ -434,23 +497,39 @@ class OpenDesk(TaskScreen):
         # Going from tab to tab changes nothing about a reading that has begun.
         if self.opened.needs_reading and self.opened.reading() != self._being_read:
             self._being_read = self.opened.reading()
-            self.read_pages(self._being_read)
+            self.read_pages(self._being_read, self.opened.number)
 
     @work(group="reading", exclusive=True, description="Read the opened backup")
-    async def read_pages(self, reading: BackupReading) -> None:
+    async def read_pages(self, reading: BackupReading, number: int | None = None) -> None:
         # Another reading ends first, also one of a screen that was closed.
         async with self.opened.turn:
             snapshot = OpenBackupSnapshot(
                 phase="failed", form=reading.source.form, problem=_NOT_READ
             )
+            told = replace(reading, tell=partial(self._tell, number))
             with Attempt():
-                snapshot = await ExecutionControl().run_in_thread(partial(self._read, reading))
+                snapshot = await ExecutionControl().run_in_thread(partial(self._read, told))
+        self.post_message(OpenDesk.ReadingEnded(reading, snapshot))
+
+    @on(ReadingEnded)
+    def take_reading(self, message: ReadingEnded) -> None:
+        """Take over what was found, unless another reading began since."""
+
+        message.stop()
+        if message.reading is not self._being_read:
+            return
         self._being_read = None
-        words = self.opened.end_trial() if self.opened.store(reading, snapshot) else None
+        stored = self.opened.store(message.reading, message.snapshot)
+        words = self.opened.end_trial() if stored else None
         self.show_backup()
         if words is not None:
             self.tell(words)
         self._ask_again_for_a_wrong_passphrase()
+
+    def _tell(self, number: int | None, step: OpenStep) -> None:
+        """Called from the worker's thread with each step of what it reads."""
+
+        self.post_message(OpenDesk.Told(number, step))
 
     @on(TaskPanel.BackupChanged)
     def take_change(self, message: TaskPanel.BackupChanged) -> None:
@@ -642,7 +721,7 @@ class OpenDesk(TaskScreen):
         self._ask_for_sheets(signing_key=message.signing_key)
 
     def _ask_for_sheets(self, *, signing_key: bool) -> None:
-        question = "Load signing-key sheets" if signing_key else "Load recovery sheets"
+        question = "Load signing-key shards" if signing_key else "Load shards"
         self._ask(
             Picker(
                 question,
