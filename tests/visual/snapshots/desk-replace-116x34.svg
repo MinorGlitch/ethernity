@@ -58,7 +58,7 @@
 .terminal-r24 { fill: #f59ac6 }
 .terminal-r25 { fill: #503d51 }
 .terminal-r26 { fill: #1b1e28;font-weight: bold }
-.terminal-r27 { fill: #ababab }
+.terminal-r27 { fill: #a7a7a7 }
 .terminal-r28 { fill: #b9a57f }
 .terminal-r29 { fill: #232838 }
 .terminal-r30 { fill: #434d70 }
