@@ -10,6 +10,7 @@ import pytest
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk_open import locked_snapshot, sheet
 from tests.support.desk_pictures import (
+    DOUBLE,
     LARGE,
     MANY_FILES,
     SMALLEST,
@@ -74,6 +75,35 @@ async def _look(size: Size) -> str:
         return await photograph(desk.desk)
 
 
+async def _look_at_many(size: Size) -> str:
+    async with pictured_restore(size, MANY) as desk:
+        await desk.look()
+        return await photograph(desk.desk)
+
+
+async def _all_written(size: Size) -> str:
+    async with pictured_restore(size) as desk:
+        await desk.start()
+        await desk.write_all()
+        return await photograph(desk.desk, at_work=["run"])
+
+
+async def _stopped(size: Size) -> str:
+    async with pictured_restore(size) as desk:
+        await desk.start()
+        await desk.write_all()
+        await desk.press("escape")
+        await desk.end("Stopped", "Nothing was saved")
+        return await photograph(desk.desk)
+
+
+async def _many_done(size: Size) -> str:
+    async with pictured_restore(size, MANY) as desk:
+        await desk.start()
+        await desk.end("Your files are back")
+        return await photograph(desk.desk)
+
+
 async def _restoring(size: Size) -> str:
     async with pictured_restore(size, MANY) as desk:
         await desk.start()
@@ -116,7 +146,11 @@ PICTURES = [
     ),
     Picture("options-restore", USUAL, _options),
     *(Picture("restore-confirm", size, _look) for size in (USUAL, SMALLEST)),
+    *(Picture("large-restore-confirm", size, _look_at_many) for size in (USUAL, SMALLEST)),
+    Picture("restoring", USUAL, _all_written),
     Picture("large-restoring", USUAL, _restoring),
+    Picture("restore-stopped", USUAL, _stopped),
+    *(Picture("large-restored", size, _many_done) for size in (USUAL, SMALLEST, DOUBLE)),
     *(Picture("restore-done", size, _done) for size in (USUAL, LARGE)),
     Picture("done-unsigned", USUAL, _done_unsigned),
 ]

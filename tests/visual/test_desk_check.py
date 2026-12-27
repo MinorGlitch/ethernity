@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, chdir
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 import pytest
 
+from ethernity.app.desk import check_dialog
+from ethernity.tasks.endings import StoryText
+from ethernity.tasks.page_test import PageTest, TestedPaper as Paper
 from ethernity.tasks.recovery_check import GeneratedRecoveryPassphraseRequired
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_check import (
     BACKUP,
     OTHER_BACKUP,
@@ -18,9 +25,11 @@ from tests.support.desk_check import (
     Check,
     OpenCheck,
     open_check,
+    papers_of,
     scan_of,
 )
 from tests.support.desk_pictures import (
+    DOUBLE,
     LARGE,
     SMALLEST,
     USUAL,
@@ -31,38 +40,84 @@ from tests.support.desk_pictures import (
 )
 
 _SCAN = "scan-of-monday.pdf"
+_GUIDE = BACKUP.with_name("recovery_document.pdf")
 
 
 @asynccontextmanager
-async def _page_tested(size: Size, *pages: tuple[Path, int]) -> AsyncIterator[OpenCheck]:
+async def _page_tested(
+    size: Size, *pages: tuple[Path, int], backup_pages: int = 10
+) -> AsyncIterator[OpenCheck]:
     """The dialog after a scan of these pages was picked."""
 
+    papers = papers_of(1, 2)
+    papers = replace(papers, backup=replace(papers.backup, pages=backup_pages))
     with TemporaryDirectory() as folder, chdir(folder):
         scan_of(Path(folder) / _SCAN, *pages)
-        async with open_check(size=size) as dialog:
+        async with open_check(papers=papers, size=size) as dialog:
+            # From the start, so that no code is on its way to its colour, and the light stands.
+            dialog.host.animation_level = "none"
             await dialog.test_a_page(_SCAN)
             yield dialog
 
 
 async def _asking(size: Size) -> str:
-    async with open_check(size=size) as dialog:
+    async with open_check(papers=papers_of(1, 2), size=size) as dialog:
         await dialog.wait_to_see("What do you want to test?")
         return await photograph(dialog.desk)
 
 
-def _page(words: str, *pages: tuple[Path, int]) -> Callable[[Size], Awaitable[str]]:
+async def _asking_for_pdfs(size: Size) -> str:
+    async with open_check(papers=papers_of(1, 2, 3), size=size) as dialog:
+        await dialog.wait_to_see("All the new PDFs")
+        await dialog.press("down")
+        await dialog.wait_to_see("Shard 3")
+        return await photograph(dialog.desk)
+
+
+def _page(
+    words: str, *pages: tuple[Path, int], backup_pages: int = 10
+) -> Callable[[Size], Awaitable[str]]:
     async def take(size: Size) -> str:
-        async with _page_tested(size, *pages) as dialog:
+        async with _page_tested(size, *pages, backup_pages=backup_pages) as dialog:
             await dialog.wait_to_see(words)
             return await photograph(dialog.desk)
 
     return take
 
 
-async def _pdfs(words: str, error: Exception | None, size: Size) -> str:
+def _answered(answer: PageTest, backup_pages: int = 10) -> Callable[[Size], Awaitable[str]]:
+    """The dialog after a scan with this in it, which no small PDF of the tests has."""
+
+    async def take(size: Size) -> str:
+        with mock.patch.object(check_dialog, "check_page", lambda _scan, _request: answer):
+            return await _page(answer.title, (BACKUP, 1), backup_pages=backup_pages)(size)
+
+    return take
+
+
+async def _reading(size: Size) -> str:
+    go_on = threading.Event()
+
+    def held(_scan: Path, _request: object) -> PageTest:
+        wait_for_the_test(go_on, "the test of the page")
+        return _BAD
+
+    with mock.patch.object(check_dialog, "check_page", held):
+        async with _page_tested(size, (BACKUP, 3)) as dialog:
+            await dialog.wait_to_see("Testing the page", "esc stop")
+            picture = await photograph(dialog.desk, at_work=["check"])
+            go_on.set()
+            return picture
+
+
+async def _pdfs(
+    words: str, error: Exception | None, size: Size, sheets: tuple[int, ...] = (1, 2, 3)
+) -> str:
     with Check.in_place_of_the_real_one() as check:
         check.error = error
-        async with open_check(size=size) as dialog:
+        check.sheets = sheets[:2]
+        async with open_check(papers=papers_of(*sheets), size=size) as dialog:
+            dialog.host.animation_level = "none"
             await dialog.test_the_pdfs()
             await dialog.wait_to_see(words)
             return await photograph(dialog.desk)
@@ -71,19 +126,52 @@ async def _pdfs(words: str, error: Exception | None, size: Size) -> str:
 async def _testing(size: Size) -> str:
     with Check.in_place_of_the_real_one() as check:
         check.answer.clear()
-        async with open_check(size=size) as dialog:
-            # From the start, so that the bar never moves.
-            dialog.desk.app.animation_level = "none"
+        check.sheets = (1,)
+        async with open_check(papers=papers_of(1, 2, 3), size=size) as dialog:
+            # From the start, so that the light never moves.
+            dialog.host.animation_level = "none"
             await dialog.test_the_pdfs()
-            await dialog.wait_to_see("Testing the PDFs", "esc stop")
+            await dialog.wait_to_see("Testing the PDFs", "✓ Shard 1", "esc stop")
             picture = await photograph(dialog.desk, at_work=["check"])
             check.answer.set()
             return picture
 
 
 _SEVERAL = _page(
-    "Not all of this", (BACKUP, 1), (BACKUP, 2), (BACKUP, 10), (SHEET, 1), (OTHER_BACKUP, 1)
+    "Not all of this", (BACKUP, 2), (BACKUP, 3), (BACKUP, 4), (SHEET, 1), (OTHER_BACKUP, 1)
 )
+_BAD = PageTest(
+    False,
+    "This page is not good yet",
+    "Scan it again, flat and sharp.",
+    (StoryText("Backup, page 3 of 10", "7 of 9 codes read", "failed"),),
+    (Paper("backup", 3, 10, 9, frozenset(range(9)) - {3, 7}, codes_in_all=90),),
+)
+
+
+def _many(pages: int, bad: tuple[int, ...]) -> PageTest:
+    """A scan of a whole backup, in which a code is missing on some pages."""
+
+    lines = [
+        StoryText(f"Backup, page {at} of {pages}", "8 of 9 codes read", "failed") for at in bad
+    ]
+    lines.append(StoryText(f"{pages - len(bad)} others are good", "All codes read", "done"))
+    papers = (
+        Paper(
+            "backup",
+            at,
+            pages,
+            9,
+            frozenset(range(8 if at in bad else 9)),
+            codes_in_all=9 * pages,
+        )
+        for at in range(1, pages + 1)
+    )
+    title = f"{len(bad)} of {pages} not good yet"
+    return PageTest(False, title, "Scan them again, flat and sharp.", tuple(lines), tuple(papers))
+
+
+_TEN, _HUNDREDS = _many(10, (4,)), _many(335, (12, 118))
 _NEEDS_PASSPHRASE = GeneratedRecoveryPassphraseRequired("Enter it")
 
 PICTURES = [
@@ -93,10 +181,27 @@ PICTURES = [
         for size in (USUAL, LARGE)
     ),
     *(Picture("check-pages-mixed", size, _SEVERAL) for size in (USUAL, SMALLEST, LARGE)),
+    *(Picture("check-page-bad", size, _answered(_BAD)) for size in (USUAL, SMALLEST, DOUBLE)),
+    Picture("check-pages-ten", USUAL, _answered(_TEN)),
+    *(Picture("check-pages-many", size, _answered(_HUNDREDS, 335)) for size in (USUAL, SMALLEST)),
+    Picture("check-no-codes", USUAL, _page("No codes found", (_GUIDE, 1))),
+    Picture("check-other-backup", USUAL, _page("not of the new PDFs", (OTHER_BACKUP, 1))),
+    Picture("check-reading", USUAL, _reading),
+    Picture("check-asking-pdfs", USUAL, _asking_for_pdfs),
     Picture("check-testing", USUAL, _testing),
-    Picture("check-pdfs-good", USUAL, partial(_pdfs, "The PDFs open the backup", None)),
+    *(
+        Picture("check-pdfs-good", size, partial(_pdfs, "The PDFs open the backup", None))
+        for size in (USUAL, SMALLEST)
+    ),
+    Picture(
+        "check-pdfs-phrase", USUAL, partial(_pdfs, "The PDFs open the backup", None, sheets=())
+    ),
     Picture("check-pdfs-failed", USUAL, partial(_pdfs, "The test failed", OSError("Not there"))),
-    Picture("check-passphrase", USUAL, partial(_pdfs, "needs the passphrase", _NEEDS_PASSPHRASE)),
+    Picture(
+        "check-passphrase",
+        USUAL,
+        partial(_pdfs, "needs the passphrase", _NEEDS_PASSPHRASE, sheets=()),
+    ),
 ]
 
 
