@@ -188,7 +188,7 @@ async def _pasting(size: Size) -> str:
 
 PICTURES = [
     *(
-        Picture("open-nothing", size, _shows("Open a folder or files", source=None))
+        Picture("open-nothing", size, _shows("Open a folder, scans or PDFs", source=None))
         for size in (USUAL, SMALLEST, LARGE)
     ),
     Picture("open-reading", USUAL, _reading),
