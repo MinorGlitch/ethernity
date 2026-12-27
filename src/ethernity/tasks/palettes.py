@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import stat
+import sys
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -19,6 +20,8 @@ from ethernity.tasks.shown_text import shown_text
 USUAL = "ethernity"
 READY_MADE = ("catppuccin", "catppuccin-latte", "gruvbox", "nord", "tokyo-night")
 TERMINAL = "terminal"
+# Whether a terminal here can be asked for its colours, so that this theme can be offered.
+TERMINAL_CAN_BE_ASKED = sys.platform != "win32"
 
 _READY_MADE_FOLDER = RESOURCES_ROOT / "themes"
 # A file with a dozen colours is far smaller, and reading a larger one can take seconds.
@@ -161,6 +164,7 @@ def _is_file_name(name: str) -> bool:
 __all__ = [
     "READY_MADE",
     "TERMINAL",
+    "TERMINAL_CAN_BE_ASKED",
     "USUAL",
     "Palette",
     "ThemeError",

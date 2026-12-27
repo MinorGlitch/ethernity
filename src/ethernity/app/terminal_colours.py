@@ -19,9 +19,6 @@ if sys.platform != "win32":
     import termios
     import tty
 
-# Whether a terminal here can be asked at all.
-CAN_BE_ASKED = sys.platform != "win32"
-
 # How long to wait, in seconds: for a sign that the terminal answers at all, for its background and
 # then for the other colours, and for the end of what a slow line still brings. The second one only
 # passes in full when a terminal keeps a colour to itself, and the third one only begins when the
@@ -146,7 +143,6 @@ def _byte(part: bytes) -> int:
 
 
 __all__ = [
-    "CAN_BE_ASKED",
     "COLOURS_WAIT",
     "END_WAIT",
     "FIRST_WAIT",

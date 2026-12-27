@@ -286,7 +286,7 @@ async def test_a_terminal_that_cannot_be_asked_is_not_offered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # As on Windows.
-    monkeypatch.setattr("ethernity.app.desk.settings.CAN_BE_ASKED", False)
+    monkeypatch.setattr("ethernity.app.desk.settings.TERMINAL_CAN_BE_ASKED", False)
 
     async with open_settings(tmp_path) as settings:
         await settings.light("Theme")

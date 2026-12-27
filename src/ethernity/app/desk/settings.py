@@ -31,7 +31,6 @@ from ethernity.app.desk.parts import Words
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.pictures import Document, PageView
 from ethernity.app.output_paths import open_folder
-from ethernity.app.terminal_colours import CAN_BE_ASKED
 from ethernity.page_sizes import paper_size_display_name
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.backup import BackupTaskState
@@ -40,6 +39,7 @@ from ethernity.tasks.file_summary import display_path
 from ethernity.tasks.models import DocumentKind, TaskIssue
 from ethernity.tasks.page_plan import DocumentRow, document_rows, documents_to_make
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
+from ethernity.tasks.palettes import TERMINAL_CAN_BE_ASKED
 from ethernity.tasks.saved_defaults import state_from_saved_defaults
 from ethernity.tasks.settings import (
     PICKED_SETTINGS,
@@ -301,7 +301,7 @@ class Settings(TaskScreen):
             read_settings_file,
             path,
             in_terminal=not self.app.is_web,
-            terminal_theme=CAN_BE_ASKED,
+            terminal_theme=TERMINAL_CAN_BE_ASKED,
         )
         self._take_file(await asyncio.to_thread(read))
 
