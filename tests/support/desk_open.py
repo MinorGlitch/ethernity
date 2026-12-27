@@ -28,7 +28,7 @@ from ethernity.tasks.backup_files import (
     signatures_in,
     source_from_files,
 )
-from ethernity.tasks.backup_reader import changes_between, read_backup
+from ethernity.tasks.backup_reader import changes_between, lacking_between, read_backup
 from ethernity.tasks.backup_snapshot import (
     BackupReading,
     BackupSource,
@@ -70,14 +70,16 @@ def fingerprint_of(index: int) -> str:
 
 
 def with_their_changes(versions: Iterable[LoadedVersion]) -> tuple[LoadedVersion, ...]:
-    """Versions that say what each one changed. The size of a file stands for what is in it."""
+    """Versions that say what each one changed or lacks. A file's size stands for what is in it."""
     before: dict[str, bytes] | None = None
+    earlier: dict[str, None] = {}
     told = []
     for version in versions:
         now = {path: str(size).encode() for path, size in version.files}
         changes = changes_between(before, now) if before is not None else ()
-        told.append(replace(version, changes=changes))
+        told.append(replace(version, changes=changes, lacking=lacking_between(earlier, now)))
         before = now
+        earlier |= dict.fromkeys(now)
     return tuple(told)
 
 

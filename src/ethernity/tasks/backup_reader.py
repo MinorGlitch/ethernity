@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -630,18 +630,23 @@ def _versions(
     versions = [_usable_version(0, original, read[0], newest_words if newest == 0 else None)]
     missing: int | None = None
     previous = usable = 0
+    # The paths of all usable versions so far. A dict keeps them in the order they came.
+    earlier = dict.fromkeys(_contents(read[0]))
     for update in updates:
         if update.index > previous + 1:
             versions.append(_gap(previous + 1, update.index - 1))
             missing = missing or previous + 1
         if update.index in read:
             words = newest_words if update.index == newest else None
+            before, after = _contents(read[usable]), _contents(read[update.index])
             version = replace(
                 _usable_version(update.index, update.doc_hash, read[update.index], words),
-                changes=changes_between(_contents(read[usable]), _contents(read[update.index])),
+                changes=changes_between(before, after),
                 compared_with=usable if usable < update.index - 1 else None,
+                lacking=lacking_between(earlier, after),
             )
             usable = update.index
+            earlier |= dict.fromkeys(after)
         else:
             alike = sum(other.index == update.index for other in updates) > 1
             signature, _ = pages.signatures[update.doc_hash]
@@ -680,8 +685,7 @@ def changes_between(
 ) -> tuple[tuple[str, Change], ...]:
     """What is new or changed ``after``. Both have the SHA-256 of each file by its path.
 
-    A file that is only in ``before`` is not told. Updates must not take one away, though a
-    cumulative one that was made without knowing an update before it can lack a file of that.
+    A file that is only in ``before`` is no change: ``lacking_between`` tells those.
     """
 
     return tuple(
@@ -689,6 +693,17 @@ def changes_between(
         for path, content in after.items()
         if before.get(path) != content
     )
+
+
+def lacking_between(earlier: Iterable[str], after: Container[str]) -> tuple[str, ...]:
+    """The paths of the versions ``earlier`` that are not among those ``after``.
+
+    Updates must not take a file away. A cumulative one that was made without knowing an update
+    before it lacks the files of that all the same, and so do the updates that were made on it.
+    Restoring one of them leaves those files out.
+    """
+
+    return tuple(path for path in earlier if path not in after)
 
 
 def _unusable_version(
@@ -716,4 +731,4 @@ def _gap(first: int, last: int) -> LoadedVersion:
     return LoadedVersion(index=first, name=name, state="not_loaded", words="not loaded")
 
 
-__all__ = ["changes_between", "read_backup"]
+__all__ = ["changes_between", "lacking_between", "read_backup"]

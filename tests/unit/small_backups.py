@@ -56,6 +56,8 @@ CHANGES = (
     {"legal/will.txt": b"To my brother", "legal/old/will.txt": b"To nobody"},
     {"notes.txt": b"Notes"},
 )
+# The file of the last of ``updates_on_another``.
+LATER = "letters/later.txt"
 _CHUNKING = ExtensionChunkingProfile(1, 16384, 4096, 65536)
 _ONE_CODE = 200
 
@@ -183,18 +185,48 @@ def _update(
 ) -> tuple[SmallDocument, AuthenticatedExtensionChainLink]:
     """Make update ``number`` on the ones before it, with the files that come at ``files``."""
 
-    manifest, payload, original = _original(sealed, seed)
     before = partial(_update, mode=mode, sealed=sealed, seed=seed, changing=changing)
+    links = tuple(before(each, each)[1] for each in range(1, number))
+    added = (CHANGES if changing else UPDATES)[files - 1]
+    return _made_on(links, added, mode=mode, sealed=sealed, seed=seed)
+
+
+@cache
+def updates_on_another(*, seed: bytes = b"s" * 32) -> tuple[SmallDocument, SmallDocument]:
+    """Updates 02 and 03, cumulative, made on an update 01 that is not the one of ``small_backup``.
+
+    Whoever made them did not know that 01, so they lack the file ``photos/a.jpg`` that it added.
+    They have ``photos/b.jpg`` of the other 01. Update 02 adds ``keys.txt``, and update 03, which
+    was made on it, adds ``LATER``.
+    """
+
+    made_on = partial(_made_on, mode=UpdateMode.CUMULATIVE, sealed=False, seed=seed)
+    _, other = _update(1, 2, mode=UpdateMode.CUMULATIVE, sealed=False, seed=seed, changing=False)
+    second, link = made_on((other,), UPDATES[2])
+    third, _ = made_on((other, link), {LATER: b"later"})
+    return second, third
+
+
+def _made_on(
+    links: tuple[AuthenticatedExtensionChainLink, ...],
+    added: Mapping[str, bytes],
+    *,
+    mode: UpdateMode,
+    sealed: bool,
+    seed: bytes,
+) -> tuple[SmallDocument, AuthenticatedExtensionChainLink]:
+    """Make the update that comes after ``links``, with the files ``added``."""
+
+    manifest, payload, original = _original(sealed, seed)
     chain = replay_authenticated_chain(
         manifest,
         payload,
         root_doc_hash=original.doc_hash,
         root_auth_payload=_auth(original.doc_hash, seed),
         expected_sign_pub=derive_public_key(seed),
-        extensions=tuple(before(each, each)[1] for each in range(1, number)),
+        extensions=links,
         root_chunking=_CHUNKING,
     )
-    added = (CHANGES if changing else UPDATES)[files - 1]
     plain = build_extension(chain, _scope(added), update_mode=mode).document
     document = _document(encode_extension_document(plain), seed)
     link = AuthenticatedExtensionChainLink(

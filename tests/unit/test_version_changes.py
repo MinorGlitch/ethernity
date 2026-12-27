@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.backup_reader import changes_between
+from ethernity.tasks.backup_reader import changes_between, lacking_between
 from ethernity.tasks.backup_snapshot import (
     BackupSource,
     Change,
@@ -18,8 +18,16 @@ from ethernity.tasks.backup_snapshot import (
     count_changes,
 )
 from ethernity.tasks.open_backup import OpenBackup, read_backup
-from ethernity.tasks.restore import changed_files, changes_inside, files_inside
-from tests.unit.small_backups import PASSPHRASE, SmallBackup, small_backup, write_codes
+from ethernity.tasks.restore import changed_files, changes_inside, files_inside, lacking_note
+from tests.unit.small_backups import (
+    LATER,
+    PASSPHRASE,
+    SmallBackup,
+    SmallDocument,
+    small_backup,
+    updates_on_another,
+    write_codes,
+)
 
 Changes = dict[str, Change]
 BOTH_MODES = pytest.mark.parametrize("mode", [UpdateMode.CUMULATIVE, UpdateMode.INCREMENTAL])
@@ -36,14 +44,24 @@ def changing(updates: int, mode: UpdateMode = UpdateMode.CUMULATIVE) -> SmallBac
 
 
 def versions_in(
-    folder: Path, backup: SmallBackup, loaded: Iterable[int], *, unsigned: int | None = None
+    folder: Path,
+    backup: SmallBackup,
+    loaded: Iterable[int],
+    *,
+    unsigned: int | None = None,
+    more: Iterable[SmallDocument] = (),
 ) -> tuple[LoadedVersion, ...]:
-    """Open the original with these updates. The one that is ``unsigned`` has no signature."""
+    """Open the original with these updates. The one that is ``unsigned`` has no signature.
+
+    ``more`` are updates that are not among those of ``backup``.
+    """
 
     frames = [*backup.original.signed]
     for index in loaded:
         document = backup.updates[index - 1]
         frames += document.pages if index == unsigned else document.signed
+    for document in more:
+        frames += document.signed
     opened = OpenBackup()
     opened.load(BackupSource("export", (write_codes(folder / "codes.txt", frames),)))
     opened.use_passphrase(PASSPHRASE)
@@ -84,6 +102,15 @@ def test_a_file_that_is_gone_is_no_change() -> None:
 
 def test_the_same_contents_at_another_path_are_a_new_file() -> None:
     assert changes_between({"a.txt": b"1"}, {"a.txt": b"1", "b.txt": b"1"}) == (("b.txt", "new"),)
+
+
+def test_the_files_that_are_only_in_the_version_before_are_lacking() -> None:
+    before = {"b.txt": b"2", "a.txt": b"1", "c.txt": b"3"}
+
+    assert lacking_between(before, {"b.txt": b"4", "d.txt": b"1"}) == ("a.txt", "c.txt")
+    assert lacking_between(["c.txt", "a.txt", "b.txt"], {"b.txt"}) == ("c.txt", "a.txt")
+    assert lacking_between(before, before | {"d.txt": b"1"}) == ()
+    assert lacking_between({}, {"a.txt": b"1"}) == ()
 
 
 # In a real backup
@@ -154,6 +181,59 @@ def test_updates_that_need_a_missing_one_have_no_changes(tmp_path: Path) -> None
 
 def test_the_paths_are_not_shown_when_a_version_is_printed(tmp_path: Path) -> None:
     assert "photos" not in repr(versions_in(tmp_path, changing(1), (1,)))
+    lacking = versions_in(tmp_path, small_backup(updates=1), (1,), more=updates_on_another())
+    assert "photos" not in repr(lacking)
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("loaded", [(1, 2, 3, 4), (2, 4), (1, 3), (4,)])
+def test_an_update_made_on_the_one_before_it_lacks_nothing(
+    tmp_path: Path, mode: UpdateMode, loaded: tuple[int, ...]
+) -> None:
+    versions = versions_in(tmp_path, changing(4, mode), loaded)
+
+    assert {(version.lacking, version.lack) for version in versions} == {((), "")}
+
+
+def test_an_update_made_without_the_one_before_it_lacks_what_that_one_added(
+    tmp_path: Path,
+) -> None:
+    backup = small_backup(updates=1)
+
+    versions = versions_in(tmp_path, backup, (1,), more=updates_on_another()[:1])
+
+    assert [(version.name, version.state) for version in versions] == [
+        ("original", "usable"),
+        ("update 01", "usable"),
+        ("update 02", "usable"),
+    ]
+    assert [(version.lacking, version.lack) for version in versions] == [
+        ((), ""),
+        ((), ""),
+        (("photos/a.jpg",), "1 not in this one"),
+    ]
+    # What it has that update 01 has not is new, as in every other update.
+    assert told(versions)[2] == ("update 02", {"photos/b.jpg": "new", "keys.txt": "new"}, "")
+    assert "photos/a.jpg" not in dict(versions[2].files)
+
+
+def test_an_update_made_on_one_that_lacks_a_file_lacks_it_too(tmp_path: Path) -> None:
+    backup = small_backup(updates=1)
+
+    *_, second, third = versions_in(tmp_path, backup, (1,), more=updates_on_another())
+
+    assert (third.name, third.state, third.is_newest) == ("update 03", "usable", True)
+    # It has all files of update 02. The one of update 01 is in neither.
+    assert told([third]) == [("update 03", {LATER: "new"}, "")]
+    assert second.lacking == third.lacking == ("photos/a.jpg",)
+
+
+def test_nothing_is_lacking_while_the_update_with_the_file_is_not_loaded(tmp_path: Path) -> None:
+    versions = versions_in(tmp_path, small_backup(updates=0), (), more=updates_on_another())
+
+    assert [version.state for version in versions] == ["usable", "not_loaded", "usable", "usable"]
+    assert {version.lacking for version in versions} == {()}
+    assert versions[2].since == "since the original"
 
 
 # In words
@@ -179,6 +259,54 @@ def test_nothing_is_said_about_a_gap_without_changes() -> None:
 
     assert version.change_counts == ()
     assert replace(version, compared_with=0).since == ""
+
+
+def test_what_is_lacking_is_counted() -> None:
+    version = version_with({"a.txt": 1}, {})
+
+    assert version.lack == ""
+    lacking = replace(version, lacking=("b.txt", "c/d.txt"))
+    assert lacking.lack == "2 not in this one"
+    # The files can be of any version before it, so nothing says since when.
+    assert replace(lacking, compared_with=0).since == ""
+
+
+@pytest.mark.parametrize(
+    ("lacking", "words"),
+    [
+        ((), ""),
+        (("a.txt",), "1 file of an earlier version is not in this one: a.txt."),
+        (
+            ("a.txt", "b/c.txt"),
+            "2 files of earlier versions are not in this one: a.txt, b/c.txt.",
+        ),
+        (
+            ("a.txt", "b/c.txt", "d.txt", "e.txt"),
+            "4 files of earlier versions are not in this one: a.txt, b/c.txt and 2 more.",
+        ),
+    ],
+)
+def test_the_files_that_a_version_lacks_are_named_under_its_files(
+    lacking: tuple[str, ...], words: str
+) -> None:
+    assert lacking_note(replace(version_with({"z.txt": 1}, {}), lacking=lacking)) == words
+
+
+def test_a_long_path_is_named_by_its_end() -> None:
+    fits, long = f"{'a' * 44}.txt", f"{'deep/' * 60}statement-2026.pdf"
+    version = replace(version_with({"z.txt": 1}, {}), lacking=(fits, long))
+
+    said = lacking_note(version)
+
+    assert said.endswith(f": {fits}, ...{long[-45:]}.")
+    assert long[-45:].endswith("/deep/statement-2026.pdf")
+
+
+def test_a_name_that_could_change_the_screen_is_shown_as_text() -> None:
+    version = replace(version_with({"z.txt": 1}, {}), lacking=("a\x1b[31m.txt",))
+
+    assert "\x1b" not in lacking_note(version)
+    assert "\N{REPLACEMENT CHARACTER}[31m.txt" in lacking_note(version)
 
 
 def test_a_folder_counts_the_changes_of_all_folders_in_it() -> None:

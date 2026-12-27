@@ -125,7 +125,8 @@ class OpenProblem:
     ways: tuple[WayOn, ...] = ()
 
 
-# What an update did with a file. The format has none for taking a file away.
+# What an update did with a file. The format has none for taking a file away, so a file that a
+# version lacks is not a change of it: see ``LoadedVersion.lacking``.
 Change = Literal["new", "changed"]
 
 
@@ -157,6 +158,10 @@ class LoadedVersion:
     - ``changes`` are the paths that are new or changed since the usable version before it.
     - ``compared_with`` is the index of that version, only when other updates lie between the two.
       What those did is among the ``changes`` then.
+    - ``lacking`` are the paths that a usable version before it has and this one lacks, whichever
+      of them it is. Updates must not take a file away, but one that was made without knowing an
+      update before it does not have the files of that, and neither do the updates made on it.
+      Restoring this version leaves them out.
     """
 
     index: int
@@ -168,12 +173,19 @@ class LoadedVersion:
     files: tuple[tuple[str, int], ...] = field(default=(), repr=False)
     changes: tuple[tuple[str, Change], ...] = field(default=(), repr=False)
     compared_with: int | None = None
+    lacking: tuple[str, ...] = field(default=(), repr=False)
 
     @property
     def change_counts(self) -> tuple[ChangeWords, ...]:
         """How many files are new, and how many changed."""
 
         return count_changes(change for _, change in self.changes)
+
+    @property
+    def lack(self) -> str:
+        """How many files of the versions before it this one lacks, such as "1 not in this one"."""
+
+        return f"{len(self.lacking)} not in this one" if self.lacking else ""
 
     @property
     def since(self) -> str:
