@@ -77,11 +77,18 @@ class ScannedFiles:
         with self._lock:
             self._files.pop(path.absolute(), None)
 
-    def keep_only(self, paths: Iterable[Path], *, among: Collection[Path] | None = None) -> None:
+    def keep_only(
+        self,
+        paths: Iterable[Path],
+        *,
+        among: Collection[Path] | None = None,
+        look_at_disk: bool = True,
+    ) -> None:
         """Forget all but these files and what is in these folders.
 
         A file that has changed or is gone is forgotten too. Files that are not in ``among``, when
-        it is given, stay as they are.
+        it is given, stay as they are. Without ``look_at_disk`` a file that has changed or is gone
+        stays too, until ``payloads_of`` is asked for it.
         """
 
         used = {path.expanduser().absolute() for path in paths}
@@ -90,7 +97,9 @@ class ScannedFiles:
         if among is not None:
             files = {file: files[file] for path in among if (file := path.absolute()) in files}
         for file, scanned in files.items():
-            if used.isdisjoint((file, *file.parents)) or _version_of(file) != scanned.version:
+            if used.isdisjoint((file, *file.parents)) or (
+                look_at_disk and _version_of(file) != scanned.version
+            ):
                 self.forget(file)
 
     def close(self) -> None:

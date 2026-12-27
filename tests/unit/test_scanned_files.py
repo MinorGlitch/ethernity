@@ -267,6 +267,32 @@ def test_nothing_is_kept_of_a_file_that_is_gone(page: Path, kept: ScannedFiles) 
     assert kept.payloads_of(page, lambda: [b"scanned"]) == [b"scanned"]
 
 
+def test_the_files_that_are_still_used_are_kept_without_a_look_at_the_disk(
+    page: Path, tmp_path: Path, kept: ScannedFiles, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unused = write_picture(tmp_path / "unused.png", b"one")
+    for path in (page, unused):
+        kept.payloads_of(path, lambda: [b"first"])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", lambda *_args, **_options: pytest.fail("It asked the disk"))
+        kept.keep_only([page.parent], look_at_disk=False)
+
+    assert kept.payloads_of(page, lambda: [b"again"]) == [b"first"]
+    assert kept.payloads_of(unused, lambda: [b"again"]) == [b"again"]
+
+
+def test_a_changed_file_that_was_kept_without_a_look_is_scanned_when_it_is_asked_for(
+    page: Path, kept: ScannedFiles
+) -> None:
+    kept.payloads_of(page, lambda: [b"first"])
+    page.write_bytes(b"something else")
+
+    kept.keep_only([page.parent], look_at_disk=False)
+
+    assert kept.payloads_of(page, lambda: [b"again"]) == [b"again"]
+
+
 def test_a_store_that_was_closed_gives_nothing_and_keeps_nothing(
     page: Path, kept: ScannedFiles, scans: CountedScans
 ) -> None:
