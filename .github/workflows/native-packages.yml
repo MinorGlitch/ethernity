@@ -184,11 +184,18 @@ jobs:
           if-no-files-found: error
           path: |
             ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.${{ matrix.archive_ext }}
-            ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.sbom.cdx.json
             ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.deb
             ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.rpm
             ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}-setup.exe
             ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.dmg
+
+      - name: Upload archive SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sboms-${{ matrix.target_os }}-${{ matrix.target_arch }}
+          retention-days: 30
+          if-no-files-found: error
+          path: ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.sbom.cdx.json
 
   winget:
     needs: build

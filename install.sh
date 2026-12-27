@@ -236,15 +236,16 @@ verify() {
         fail "SHA256SUMS does not list $release.tar.gz once"
     [ -n "$expected" ] && [ "$(digest "$package")" = "$expected" ] ||
         fail 'The download is damaged: its checksum does not match'
+    # The signature is on the list of checksums, which now stands for the package.
     if "$verify_signature"; then
-        download "$repo/releases/download/v$version/$release.tar.gz.sigstore.json" \
+        download "$repo/releases/download/v$version/SHA256SUMS.sigstore.json" \
             "$stage/bundle.json" || fail 'Could not download the signature'
         tag=$(say "$version" | sed 's/\./\\./g')
         workflow="$repo/\\.github/workflows/pyinstaller\\.yml"
         cosign verify-blob --bundle "$stage/bundle.json" \
             --certificate-identity-regexp "^$workflow@refs/(tags/v$tag|heads/master)\$" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            "$package" || fail 'The signature is not good'
+            "$stage/SHA256SUMS" || fail 'The signature is not good'
     fi
 }
 

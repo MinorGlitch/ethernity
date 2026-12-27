@@ -42,7 +42,7 @@ def test_packages_match_the_release_inventory(monkeypatch, source, tmp_path, arc
     results = linux_packages.build(source, tmp_path, "v1.2.0rc1", arch, Path("nfpm"))
     assert {path.name for path in results} == {
         name
-        for name in inventory.release_files("v1.2.0rc1", signed=False)
+        for name in inventory.release_files("v1.2.0rc1")
         if name.endswith((f"{arch}.deb", f"{arch}.rpm"))
     }
     for path, (command, options) in zip(results, calls, strict=True):

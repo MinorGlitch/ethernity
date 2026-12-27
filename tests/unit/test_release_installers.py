@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,7 +13,14 @@ from pathlib import Path
 
 import pytest
 from scripts import package_pyinstaller
-from tooling.release import install_smoke, installers, inventory, python_package, winget
+from tooling.release import (
+    checksums,
+    install_smoke,
+    installers,
+    inventory,
+    python_package,
+    winget,
+)
 from tooling.release.publish import digest
 
 
@@ -48,19 +57,54 @@ def test_windows_archive_preserves_tiny_files_without_dangerous_expansion(tmp_pa
 
 @pytest.mark.parametrize("tag", ["v1.2.0", "v1.2.0rc1"])
 def test_installer_assets_are_bound_to_the_same_release(tmp_path, tag):
-    generated = {"install.sh", "SHA256SUMS", *inventory.WINGET_MANIFESTS}
-    for name in inventory.release_files(tag, signed=False):
-        if name not in generated:
-            (tmp_path / name).write_bytes(name.encode())
-    installers.prepare(tmp_path, tag, "MinorGlitch/ethernity")
-    inventory.validate_files(tmp_path, inventory.release_files(tag, signed=False))
-    for line in (tmp_path / "SHA256SUMS").read_text().splitlines():
+    files, sboms, manifests = built(tmp_path, tag)
+    installers.prepare(files, tag, "MinorGlitch/ethernity", sboms=sboms, manifests=manifests)
+
+    unsigned = tuple(name for name in inventory.release_files(tag) if name != inventory.SIGNATURE)
+    inventory.validate_files(files, unsigned)
+    lines = (files / "SHA256SUMS").read_text().splitlines()
+    assert {line.split("  ")[1] for line in lines} == {*unsigned} - {"SHA256SUMS"}
+    for line in lines:
         checksum, name = line.split("  ")
-        assert checksum == hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+        assert checksum == hashlib.sha256((files / name).read_bytes()).hexdigest()
     version = tag.removeprefix("v")
-    assert f"version='{version}'" in (tmp_path / "install.sh").read_text()
-    written = {path.name for path in tmp_path.glob("*.yaml")}
+    assert f"version='{version}'" in (files / "install.sh").read_text()
+    written = {path.name for path in manifests.glob("*")}
     assert written == (set(inventory.WINGET_MANIFESTS) if tag == "v1.2.0" else set())
+
+
+def test_a_release_has_the_component_lists_in_one_zip_that_is_the_same_each_time(tmp_path):
+    archives = []
+    for name in ("first", "second"):
+        files, sboms, manifests = built(tmp_path / name, "v1.2.0")
+        installers.prepare(files, "v1.2.0", "a/b", sboms=sboms, manifests=manifests)
+        archives.append(files / "ethernity-v1.2.0-sboms.zip")
+        for path in sboms.iterdir():
+            os.utime(path, (0, 0))
+    assert archives[0].read_bytes() == archives[1].read_bytes()
+    with zipfile.ZipFile(archives[0]) as zipped:
+        assert sorted(zipped.namelist()) == sorted(inventory.sbom_files("v1.2.0"))
+        for name in zipped.namelist():
+            assert zipped.read(name) == name.encode()
+
+
+def built(directory, tag):
+    """What the build jobs leave for a release, before anything is added to it."""
+    files, sboms = directory / "files", directory / "sboms"
+    made_later = {
+        "install.sh",
+        inventory.CHECKSUMS,
+        inventory.SIGNATURE,
+        inventory.sboms_archive(tag),
+    }
+    for folder, names in (
+        (files, set(inventory.release_files(tag)) - made_later),
+        (sboms, inventory.sbom_files(tag)),
+    ):
+        folder.mkdir(parents=True)
+        for name in names:
+            (folder / name).write_bytes(name.encode())
+    return files, sboms, directory / "manifests"
 
 
 def test_winget_gets_a_set_of_three_manifests_for_the_published_archive(tmp_path):
@@ -93,15 +137,19 @@ def test_winget_takes_no_version_before_a_release(tmp_path):
 
 
 def test_incomplete_release_cannot_generate_checksums(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        installers.prepare(tmp_path, "v1.2.0", "MinorGlitch/ethernity")
-    assert not (tmp_path / "SHA256SUMS").exists()
+    files, sboms, manifests = built(tmp_path, "v1.2.0")
+    (files / "ethernity-v1.2.0-linux-x64.deb").unlink()
+    with pytest.raises(ValueError, match="mismatch"):
+        installers.prepare(files, "v1.2.0", "a/b", sboms=sboms, manifests=manifests)
+    assert not (files / "SHA256SUMS").exists()
 
 
 @pytest.fixture
 def python_release(monkeypatch):
     class Release:
         state = {"draft": False, "prerelease": False}
+        sources = ("ethernity-source-v1.2.0.tar.gz", "ethernity_backup-1.2.0-py3-none-any.whl")
+        listed = {name: hashlib.sha256(name.encode()).hexdigest() for name in sources}
 
         def __init__(self, repo):
             self.repo = repo
@@ -112,6 +160,8 @@ def python_release(monkeypatch):
         def download(self, tag, name, directory):
             path = directory / name
             path.write_bytes(name.encode())
+            if name == "SHA256SUMS":
+                path.write_text("".join(f"{sum}  {name}\n" for name, sum in self.listed.items()))
             return path
 
     monkeypatch.setattr(python_package, "GitHub", Release)
@@ -120,16 +170,34 @@ def python_release(monkeypatch):
 
 def test_pypi_uses_verified_release_bytes_without_rebuilding(tmp_path, monkeypatch, python_release):
     commands = []
-    monkeypatch.setattr(python_package, "run", lambda *args: commands.append(args))
+    monkeypatch.setattr(checksums, "run", lambda *args: commands.append(args))
     python_package.prepare("MinorGlitch/ethernity", "v1.2.0", tmp_path)
     assert (
         tmp_path / "ethernity_backup-1.2.0.tar.gz"
     ).read_bytes() == b"ethernity-source-v1.2.0.tar.gz"
     assert (tmp_path / "ethernity_backup-1.2.0-py3-none-any.whl").exists()
-    assert len(commands) == 2
-    assert all(command[:2] == ("cosign", "verify-blob") for command in commands)
-    assert all("--certificate-identity-regexp" in command for command in commands)
-    assert all("--certificate-oidc-issuer" in command for command in commands)
+    (command,) = commands
+    assert command[:2] == ("cosign", "verify-blob")
+    assert Path(command[-1]).name == "SHA256SUMS"
+    assert "--certificate-oidc-issuer" in command
+    identity = command[command.index("--certificate-identity-regexp") + 1]
+    workflow = "https://github.com/MinorGlitch/ethernity/.github/workflows/pyinstaller.yml"
+    for ref in ("tags/v1.2.0", "heads/master"):
+        assert re.search(identity, f"{workflow}@refs/{ref}")
+    for ref in ("tags/v1.2.01", "tags/v1x2.0", "heads/other"):
+        assert not re.search(identity, f"{workflow}@refs/{ref}")
+    assert not re.search(identity, f"https://example.org/{workflow}@refs/heads/master")
+
+
+@pytest.mark.parametrize("listed", [{}, {"ethernity-source-v1.2.0.tar.gz": "0" * 64}])
+def test_pypi_stops_when_the_signed_list_does_not_have_the_file(
+    tmp_path, monkeypatch, python_release, listed
+):
+    monkeypatch.setattr(checksums, "run", lambda *args: "")
+    python_release.listed = listed
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        python_package.prepare("MinorGlitch/ethernity", "v1.2.0", tmp_path)
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("state", [None, {"draft": True}, {"draft": False, "prerelease": True}])
@@ -144,7 +212,7 @@ def test_pypi_stops_on_bad_signature(tmp_path, monkeypatch, python_release):
     def bad_signature(*args):
         raise subprocess.CalledProcessError(1, args)
 
-    monkeypatch.setattr(python_package, "run", bad_signature)
+    monkeypatch.setattr(checksums, "run", bad_signature)
     with pytest.raises(subprocess.CalledProcessError):
         python_package.prepare("MinorGlitch/ethernity", "v1.2.0", tmp_path)
     assert not list(tmp_path.iterdir())
@@ -239,7 +307,7 @@ def test_a_failed_first_installation_leaves_nothing_to_clean_up(tmp_path, home):
 
 @unix_only
 def test_the_latest_version_comes_from_the_checksums(tmp_path, home):
-    listed = "\\n".join(f"abc  {name}" for name in inventory.release_files("v1.4.2", signed=False))
+    listed = "\\n".join(f"abc  {name}" for name in inventory.release_files("v1.4.2"))
     curl = f"""for word; do last=$word; done
 case "$last" in *latest/download/SHA256SUMS) ;; *) echo "asked for $last" >&2; exit 22 ;; esac
 while [ "$1" != --output ]; do shift; done
@@ -247,6 +315,30 @@ printf '{listed}\\n' > "$2\""""
     result = _pipe(home, _tools(tmp_path / "tools", **LINUX, curl=curl))
     asked = "releases/download/v1.4.2/ethernity-v1.4.2-linux-x64.tar.gz"
     assert asked.encode() in result.stderr
+
+
+@unix_only
+@pytest.mark.parametrize("good", [True, False])
+def test_the_signature_is_checked_on_the_list_of_checksums(tmp_path, home, good):
+    """The list has the checksum of the archive, so one signature is enough."""
+    archive = install_smoke.fixture(tmp_path, "v0.0.1", "linux", "x64")
+    served = tmp_path / "served"
+    served.mkdir()
+    shutil.copy(archive, served)
+    (served / "SHA256SUMS").write_text(f"{digest(archive)}  {archive.name}\n")
+    (served / "SHA256SUMS.sigstore.json").write_text("signature")
+    curl = f"""for word; do last=$word; done
+while [ "$1" != --output ]; do shift; done
+cp "{served}/${{last##*/}}" "$2\""""
+    log = tmp_path / "cosign.log"
+    cosign = f"""for word; do last=$word; done
+cp "$last" "{log}"
+exit {0 if good else 1}"""
+    tools = _tools(tmp_path / "tools", **LINUX, curl=curl, cosign=cosign)
+    result = _pipe(home, tools, "--verify-signature")
+    assert log.read_bytes() == (served / "SHA256SUMS").read_bytes()
+    assert (home / ".local/bin/ethernity").is_symlink() == good, result.stderr
+    assert (b"The signature is not good" in result.stderr) != good
 
 
 @unix_only

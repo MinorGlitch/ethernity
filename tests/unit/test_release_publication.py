@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from tooling.release import cli, github, inventory, precheck, smoke
+from tooling.release import checksums, cli, github, inventory, precheck, smoke
 from tooling.release.publish import highlights, publish
 
 TAG = "v1.2.0"
@@ -176,7 +176,7 @@ def test_release_tag_must_match_project_version(tag):
 
 def test_inventory_rejects_extra_missing_and_empty_files(tmp_path):
     names = inventory.release_files(TAG)
-    assert len(names) == 44
+    assert len(names) == 16
     assert f"ethernity-{TAG}-windows-x64-setup.exe" in names
     assert f"ethernity-{TAG}-macos-arm64.dmg" in names
     for arch in ("x64", "arm64"):
@@ -320,57 +320,80 @@ def test_published_precheck_requires_complete_inventory():
 
 
 def test_signing_verifies_exact_workflow_identity_and_issuer(monkeypatch, tmp_path):
-    for name in inventory.release_files(TAG, signed=False):
-        (tmp_path / name).write_bytes(b"content")
-    workflow = "example/repo/.github/workflows/pyinstaller.yml@refs/tags/v1.2.0"
-    monkeypatch.setenv("GITHUB_WORKFLOW_REF", workflow)
+    workflow = "https://github.com/example/repo/.github/workflows/pyinstaller.yml@refs/tags/v1.2.0"
     commands = []
-    monkeypatch.setattr(cli, "run", lambda *args: commands.append(args))
-    cli.sign(tmp_path, TAG)
-    verification = [args for args in commands if args[1] == "verify-blob"]
-    assert sorted(Path(args[-1]).name for args in verification) == sorted(
-        inventory.release_files(TAG, signed=False)
+    monkeypatch.setattr(checksums, "run", lambda *args: commands.append(args))
+    checksums.sign(tmp_path, workflow)
+    signing, verification = commands
+    assert signing[:3] == ("cosign", "sign-blob", "--yes")
+    assert verification[:2] == ("cosign", "verify-blob")
+    for command in commands:
+        assert command[command.index("--bundle") + 1] == str(tmp_path / "SHA256SUMS.sigstore.json")
+        assert command[-1] == str(tmp_path / "SHA256SUMS")
+    assert verification[verification.index("--certificate-identity") + 1] == workflow
+    assert (
+        verification[verification.index("--certificate-oidc-issuer") + 1]
+        == "https://token.actions.githubusercontent.com"
     )
-    for args in verification:
-        assert args[args.index("--certificate-identity") + 1] == f"https://github.com/{workflow}"
-        assert (
-            args[args.index("--certificate-oidc-issuer") + 1]
-            == "https://token.actions.githubusercontent.com"
-        )
 
 
-def test_existing_release_retry_verifies_all_signatures_before_success(monkeypatch):
+@pytest.fixture
+def release_directory(tmp_path):
+    """Every file of a release, with the right checksums."""
+    listed = [name for name in inventory.release_files(TAG) if not name.startswith("SHA256SUMS")]
+    for name in listed:
+        (tmp_path / name).write_bytes(name.encode())
+    (tmp_path / inventory.SIGNATURE).write_bytes(b"signature")
+    checksums.write(tmp_path, [tmp_path / name for name in listed])
+    return tmp_path
+
+
+@pytest.fixture
+def published(monkeypatch, release_directory):
     remote = FakeGitHub(
-        draft=False, assets={name: b"content" for name in inventory.release_files(TAG)}
-    )
-    monkeypatch.setenv("GITHUB_REPOSITORY", remote.repo)
-    monkeypatch.setenv("RELEASE_COMMIT_SHA", SHA)
-    monkeypatch.setattr(cli, "GitHub", lambda repo: remote)
-    checked = []
-    monkeypatch.setattr(cli, "check_master", lambda tag, sha: checked.append((tag, sha)))
-    commands = []
-    monkeypatch.setattr(cli, "run", lambda *args: commands.append(args))
-    cli.verify_published(TAG)
-    assert checked == [(TAG, SHA), (TAG, SHA)]
-    assert sorted(Path(command[-1]).name for command in commands) == sorted(
-        inventory.release_files(TAG, signed=False)
-    )
-    assert all(command[1] == "verify-blob" for command in commands)
-    assert remote.commands == []
-
-
-def test_existing_release_signature_failure_aborts_retry(monkeypatch):
-    remote = FakeGitHub(
-        draft=False, assets={name: b"content" for name in inventory.release_files(TAG)}
+        draft=False, assets={path.name: path.read_bytes() for path in release_directory.iterdir()}
     )
     monkeypatch.setenv("GITHUB_REPOSITORY", remote.repo)
     monkeypatch.setenv("RELEASE_COMMIT_SHA", SHA)
     monkeypatch.setattr(cli, "GitHub", lambda repo: remote)
     monkeypatch.setattr(cli, "check_master", lambda *args: None)
+    monkeypatch.setattr(checksums, "run", lambda *args: "")
+    return remote
 
+
+def test_existing_release_retry_verifies_everything_before_success(monkeypatch, published):
+    checked, commands = [], []
+    monkeypatch.setattr(cli, "check_master", lambda tag, sha: checked.append((tag, sha)))
+    monkeypatch.setattr(checksums, "run", lambda *args: commands.append(args))
+    cli.verify_published(TAG)
+    assert checked == [(TAG, SHA), (TAG, SHA)]
+    (command,) = commands
+    assert command[:2] == ("cosign", "verify-blob")
+    assert Path(command[-1]).name == "SHA256SUMS"
+    assert published.commands == []
+
+
+def test_existing_release_signature_failure_aborts_retry(monkeypatch, published):
     def invalid_signature(*args):
         raise subprocess.CalledProcessError(1, args)
 
-    monkeypatch.setattr(cli, "run", invalid_signature)
+    monkeypatch.setattr(checksums, "run", invalid_signature)
     with pytest.raises(subprocess.CalledProcessError):
         cli.verify_published(TAG)
+
+
+@pytest.mark.parametrize(
+    "name", [n for n in inventory.release_files(TAG) if not n.startswith("SHA256SUMS")]
+)
+def test_the_signed_list_covers_every_file_of_a_release(published, name):
+    published.assets[name] = b"replaced"
+    with pytest.raises(ValueError, match=f"checksum mismatch: {name}"):
+        cli.verify_published(TAG)
+
+
+def test_a_file_that_is_not_the_signed_one_is_not_published(monkeypatch, release_directory):
+    monkeypatch.setenv("RELEASE_COMMIT_SHA", SHA)
+    monkeypatch.setattr(cli, "publish", lambda *a, **kw: pytest.fail("published"))
+    (release_directory / "install.sh").write_bytes(b"built again")
+    with pytest.raises(ValueError, match="checksum mismatch: install.sh"):
+        cli.publish_release(release_directory, TAG)

@@ -28,6 +28,8 @@ TARGETS = (
     Target("windows-2022", "windows", "x64", "zip"),
 )
 LINUX_PACKAGES = ("deb", "rpm")
+CHECKSUMS = "SHA256SUMS"
+SIGNATURE = f"{CHECKSUMS}.sigstore.json"
 WINGET_PACKAGE = "MinorGlitch.Ethernity"
 # The version, the installer and the description, under the names that WinGet asks for.
 WINGET_MANIFESTS = tuple(
@@ -45,28 +47,45 @@ def validate_tag(tag: str, version: str) -> Version:
     return Version(version)
 
 
-def release_files(tag: str, *, signed: bool = True) -> tuple[str, ...]:
-    archives = [(target.stem(tag), target.archive_ext) for target in TARGETS]
-    archives.append((f"ethernity-source-{tag}", "tar.gz"))
-    files = tuple(
-        name for stem, ext in archives for name in (f"{stem}.{ext}", f"{stem}.sbom.cdx.json")
-    )
-    files += tuple(
+def is_stable(tag: str) -> bool:
+    """Whether Homebrew, PyPI and WinGet get this version."""
+    return re.fullmatch(r"v\d+\.\d+\.\d+", tag) is not None
+
+
+def archive_files(tag: str) -> tuple[str, ...]:
+    archives = tuple(f"{target.stem(tag)}.{target.archive_ext}" for target in TARGETS)
+    return (*archives, f"ethernity-source-{tag}.tar.gz")
+
+
+def sbom_files(tag: str) -> tuple[str, ...]:
+    """The list of components in each archive. A release has them in one ZIP."""
+    stems = (*(target.stem(tag) for target in TARGETS), f"ethernity-source-{tag}")
+    return tuple(f"{stem}.sbom.cdx.json" for stem in stems)
+
+
+def sboms_archive(tag: str) -> str:
+    return f"ethernity-{tag}-sboms.zip"
+
+
+def release_files(tag: str) -> tuple[str, ...]:
+    """Every file on the page of a release."""
+    linux_packages = tuple(
         f"{target.stem(tag)}.{packager}"
         for target in TARGETS
         if target.target_os == "linux"
         for packager in LINUX_PACKAGES
     )
-    files += (
+    return (
+        *archive_files(tag),
+        *linux_packages,
         f"ethernity-{tag}-windows-x64-setup.exe",
         f"ethernity-{tag}-macos-arm64.dmg",
         f"ethernity_backup-{tag.removeprefix('v')}-py3-none-any.whl",
         "install.sh",
-        "SHA256SUMS",
+        sboms_archive(tag),
+        CHECKSUMS,
+        SIGNATURE,
     )
-    if re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        files += WINGET_MANIFESTS
-    return files + tuple(f"{name}.sigstore.json" for name in files) if signed else files
 
 
 def validate_files(directory: Path, names: tuple[str, ...]) -> list[Path]:
