@@ -34,6 +34,20 @@ from ethernity.tasks.shown_text import shown_text
 # How often in a second a picture that moves is drawn.
 _FRAMES = 20
 
+# The key at its smallest. Every "#" is a half cell. The shaft goes on from the ring to the right
+# end, and the bit hangs from it.
+KEY_SIZE = Size(19, 8)
+_RING = (
+    "..#####..",
+    ".#######.",
+    "###...###",
+    "##.....##",
+    "##.....##",
+    "###...###",
+    ".#######.",
+    "..#####..",
+)
+
 
 class DrawPage(Protocol):
     """Tells how a page of a document looks. It reads files, so it is called in a thread."""
@@ -63,6 +77,42 @@ def faded(picture: SmallPicture, ground: Color, seen: float) -> SmallPicture:
     canvas = Canvas(picture.canvas.area.width, picture.canvas.area.height // 2, ground)
     canvas.put(0, 0, picture.canvas, rows=picture.rows, seen=seen, through=ground)
     return SmallPicture(canvas, picture.rows)
+
+
+def draw_key(canvas: Canvas, place: Region, colour: Color) -> None:
+    """Draw a key that fills its place. The height says how large it is."""
+
+    times = place.height / KEY_SIZE.height
+    across = _in_steps(len(_RING[0]), _rounded(len(_RING[0]) * times))
+    down = _in_steps(len(_RING), place.height)
+
+    def fill(left: int, top: int, right: int, bottom: int) -> None:
+        corner = place.offset + (left, top)
+        canvas.fill(Region.from_corners(*corner, *(place.offset + (right, bottom))), colour)
+
+    for row, dots in enumerate(_RING):
+        for column, dot in enumerate(dots):
+            if dot == "#":
+                fill(across[column], down[row], across[column + 1], down[row + 1])
+    # The shaft is a quarter as thick as the key is high, in the middle or just below it.
+    thick = _rounded(2 * times)
+    shaft = (place.height - thick + 1) // 2
+    fill(across[-1], shaft, place.width, shaft + thick)
+    # Two teeth, each with a gap at its right.
+    tooth, gap = thick, _rounded(times)
+    for right in (place.width - gap, place.width - 2 * gap - tooth):
+        fill(right - tooth, shaft + thick, right, _rounded(7 * times))
+
+
+def _rounded(length: float) -> int:
+    return int(length + 0.5)
+
+
+def _in_steps(count: int, length: int) -> list[int]:
+    """Where each of ``count`` dots begins over this length, the same from both ends."""
+
+    first = [_rounded(step * length / count) for step in range(count // 2 + 1)]
+    return first + [length - first[count - step] for step in range(len(first), count + 1)]
 
 
 def clipped(words: str, room: int) -> str:
@@ -208,12 +258,14 @@ class Drawing(PageWall, Ticking):
 
 
 __all__ = [
+    "KEY_SIZE",
     "DrawPage",
     "Drawing",
     "SmallPicture",
     "Ticking",
     "clipped",
     "clipped_middle",
+    "draw_key",
     "faded",
     "half_lines",
     "lay",

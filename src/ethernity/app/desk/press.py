@@ -23,10 +23,12 @@ from textual.message import Message
 from textual.reactive import reactive
 
 from ethernity.app.desk.drawing import (
+    KEY_SIZE,
     Drawing,
     SmallPicture,
     Ticking,
     clipped,
+    draw_key,
     half_lines,
     lay,
     paper_and_ink,
@@ -449,17 +451,6 @@ def _state_of_all(states: Set[PaperState]) -> PaperState:
 
 # The test of the key
 
-# Every "#" is a half cell.
-_KEY = (
-    "..#####............",
-    ".#######...........",
-    "###...###..........",
-    "##.....############",
-    "##.....############",
-    "###...###....##.##.",
-    ".#######.....##.##.",
-    "..#####............",
-)
 _KEY_MIDDLE = 4
 _CARD_BAND = 1
 _CORNERS = {
@@ -678,7 +669,7 @@ class KeyTestPicture(Drawing):
             _Cards(facts, read, Size(width, height), look) if facts.sheets else _Passphrase(look)
         )
         times = 1 + (width >= 110 and height >= 36) + (width >= 190 and height >= 56)
-        key = Size(len(_KEY[0]) * times, len(_KEY) * times)
+        key = Size(KEY_SIZE.width * times, KEY_SIZE.height * times)
         page = facts.backup.document.page
         ratio = page.height_mm / page.width_mm
         gap = max(5, min(14, (width - cards.width - key.width) // 9))
@@ -746,12 +737,10 @@ class KeyTestPicture(Drawing):
         has_failed = facts.failed and self._is_at(_KEY_STEP)
         if has_failed:
             colour = look.failed
-        for down, row in enumerate(_KEY):
-            for along, sign in enumerate(row):
-                if sign == "#":
-                    canvas.fill(Region(x + along * times, y + down * times, times, times), colour)
-        middle = x + len(_KEY[0]) * times // 2
-        below = (y + len(_KEY) * times) // 2 + 2
+        key = Region(x, y, KEY_SIZE.width * times, KEY_SIZE.height * times)
+        draw_key(canvas, key, colour)
+        middle = x + key.width // 2
+        below = key.bottom // 2 + 2
         is_back = bool(facts.sheets) and part > 0
         _write_label(canvas, middle, below, "Key", look, sign="×" if has_failed else "✓" * is_back)
 
