@@ -738,7 +738,7 @@ class SettingsTaskState(BaseModel):
             return "Only in a terminal. Here it is the usual look"
         if key == "ui_theme" and like_terminal and not self._terminal_theme:
             return "Not on Windows. Here it is the usual look"
-        if key == "ui_see_through" and like_terminal:
+        if key == "ui_see_through" and like_terminal and self._terminal_theme:
             return "This theme always shows the terminal"
         if key == "ui_see_through" and self._is_on(key):
             return "For a terminal as dark or light as the theme"

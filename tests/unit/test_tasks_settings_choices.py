@@ -326,6 +326,8 @@ def test_a_terminal_that_cannot_be_asked_can_still_show_behind(config_file: Path
 
     settings.set_setting_value("ui_theme", "terminal")
     assert _rows(settings)["ui_theme"].hint == "Not on Windows. Here it is the usual look"
+    # It is the usual look there, which the switch does change.
+    assert _rows(settings)["ui_see_through"].hint != "This theme always shows the terminal"
 
 
 def test_what_a_terminal_has_saved_is_kept_without_one(config_file: Path) -> None:
