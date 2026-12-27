@@ -32,7 +32,7 @@ from ethernity.app.desk.parts import (
 from ethernity.app.desk.paste import PasteDialog
 from ethernity.app.desk.pictures import Document, PageView
 from ethernity.app.desk.run_screen import RunJob
-from ethernity.core.execution_control import ExecutionControl
+from ethernity.core.execution_control import ExecutionControl, cancellation_point
 from ethernity.tasks.backup_files import mark_backup_files, signatures_in, source_from_files
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.endings import StoryAct
@@ -109,16 +109,22 @@ class BarFacts:
     value: str = ""
 
 
+def _as_it_is(look: Callable[[], _Answer]) -> Callable[[], _Answer]:
+    return look
+
+
 @dataclass(slots=True, eq=False)
 class _FolderLook:
     """A look at the folder to save in that goes on, and what is asked of it.
 
     ``again`` is True when the disk can have changed since the last look has begun.
+    ``around`` gets the look together with its repeats, as one.
     """
 
     wanted: Hashable
     look: Callable[[], Any]
     take: Callable[[Any], None]
+    around: Callable[[Callable[[], Any]], Callable[[], Any]]
     again: bool = True
     worker: Worker[None] | None = None
 
@@ -128,6 +134,16 @@ class _FolderLook:
 
         worker = self.worker
         return worker is not None and not (worker.is_finished or worker.is_cancelled)
+
+    def find_out(self) -> Any:
+        """Look until nothing asks for another look. Runs in a thread."""
+
+        while True:
+            cancellation_point()
+            self.again = False
+            found = self.look()
+            if not self.again:
+                return found
 
 
 class TaskPanel(Vertical):
@@ -288,6 +304,8 @@ class TaskPanel(Vertical):
         wanted: Hashable,
         look: Callable[[], _Answer],
         take: Callable[[_Answer | None], None],
+        *,
+        around: Callable[[Callable[[], _Answer]], Callable[[], _Answer]] = _as_it_is,
     ) -> None:
         """Look at the folder to save in, in a thread, and take what was found.
 
@@ -296,7 +314,8 @@ class TaskPanel(Vertical):
         ``take`` gets None when a look begins.
 
         A look at the same folder that still goes on is not stopped: at many pages it takes long.
-        It is done once more when it ends, and only what that finds is taken.
+        It is done once more when it ends, and only what that finds is taken. ``around`` can wrap
+        both as one look, to keep what the first has scanned for the second.
         """
 
         if (wanted, self._visit) == self._looked_at:
@@ -307,7 +326,7 @@ class TaskPanel(Vertical):
         if going_on is not None and going_on.goes_on and going_on.wanted == wanted:
             going_on.look, going_on.take, going_on.again = look, take, True
             return
-        self._folder_look = _FolderLook(wanted, look, take)
+        self._folder_look = _FolderLook(wanted, look, take, around)
         self._folder_look.worker = self._find_out(self._folder_look)
 
     def ask_for_review(self) -> None:
@@ -417,9 +436,10 @@ class TaskPanel(Vertical):
     @work(group="folder", exclusive=True, description="Look at the folder to save in")
     async def _find_out(self, asked: _FolderLook) -> None:
         try:
+            # The thread can have ended just before another look was asked for.
             while asked.again:
-                asked.again = False
-                found = await ExecutionControl().run_in_thread(asked.look)
+                look = asked.around(asked.find_out)
+                found = await ExecutionControl().run_in_thread(look)
                 if not asked.again:
                     asked.take(found)
         finally:

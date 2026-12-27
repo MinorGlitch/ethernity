@@ -176,7 +176,7 @@ class AddPanel(PrintingPanel):
         *,
         measure: MeasureFiles = measure_update,
         count: CountPages | None = None,
-        check_folder: Callable[[Path], UpdateFolderCheck] = check_update_folder,
+        check_folder: Callable[..., UpdateFolderCheck] = check_update_folder,
     ) -> None:
         super().__init__(id=id, classes="-empty")
         self._measure = measure
@@ -248,17 +248,22 @@ class AddPanel(PrintingPanel):
         self.sheet_words = state.sheet_words()
         self._count_again()
         if (folder := self._folder) is not None:
-            look = self._look_at_update(self.facts.opened, folder)
-            self.look_at_folder(folder, look, self._take_folder)
+            opened = self.facts.opened
+            self.look_at_folder(
+                # The scans are kept for one opened backup, and only that one can load them.
+                (folder, opened.number),
+                self._look_at_update(opened, folder),
+                self._take_folder,
+                around=opened.keeping_scans,
+            )
         self._show_count()
 
     def _look_at_update(self, opened: OpenBackup, folder: Path) -> LookAtUpdate:
-        """The look at the folder of the update. The pages in it can be loaded next."""
+        """The look at the folder of the update. Pages can't join a backup that was typed."""
 
-        look = partial(self._check_folder, folder)
-        # Pages can't join a backup that was typed.
-        takes_files = opened.source is not None and opened.source.takes_files
-        return opened.keeping_scans(look) if takes_files else look
+        if opened.source is not None and opened.source.takes_files:
+            return partial(self._check_folder, folder)
+        return partial(self._check_folder, folder, can_load=False)
 
     def _after(self, issue: TaskIssue | None) -> None:
         """Show what a choice has changed, and why it was refused."""
@@ -571,7 +576,7 @@ class AddPanel(PrintingPanel):
         snapshot, folder, known = self._usable, self._folder, self._known
         if snapshot is None or folder is None or known is None:
             return None
-        look = self._look_at_update(facts.opened, folder)
+        look = facts.opened.keeping_scans(self._look_at_update(facts.opened, folder))
         self._take_folder(await ExecutionControl().run_in_thread(look))
         if self.bar.way_out:
             return None

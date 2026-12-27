@@ -197,7 +197,9 @@ async def test_a_backup_that_came_as_text_can_not_load_the_folder(tmp_path: Path
     (tmp_path / FOLDER).mkdir()
     records = files_to_add(tmp_path)
 
-    def with_pages(folder: Path) -> UpdateFolderCheck:
+    def with_pages(folder: Path, *, can_load: bool) -> UpdateFolderCheck:
+        assert not can_load
+        # Even if somebody has looked for pages there, they are not offered.
         return check_update_folder(folder, look=lambda paths: tuple(paths))
 
     typed = BackupSource("text", text="made up")

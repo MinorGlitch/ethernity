@@ -9,14 +9,12 @@ from __future__ import annotations
 import shutil
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
-from functools import partial
 from pathlib import Path
 from threading import Event
 
 import pytest
 
 from ethernity.extensions.staging import extension_output_directory_name
-from ethernity.tasks.add_files import check_update_folder
 from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.counted_scans import CountedScans, count_scans
 from tests.support.desk import wait_for_the_test
@@ -155,24 +153,53 @@ async def test_going_on_to_the_last_look_while_the_folder_is_looked_at(
     assert held.too_many == dict.fromkeys(held.pages, 0)
 
 
+async def _visit_the_help(opened: OpenBackupDesk) -> None:
+    await opened.press("question_mark")
+    await opened.desk.until(lambda: opened.task is None, "the help")
+    await opened.press("escape")
+    await opened.back()
+
+
 @on_the_desk
-async def test_nothing_of_the_folder_is_kept_when_it_can_not_be_loaded(
+async def test_coming_back_during_the_look_scans_each_good_page_of_a_refused_folder_once(
+    tmp_path: Path, held: HeldScan
+) -> None:
+    """One bad file refuses the folder. The second look tries it again, but not the good pages."""
+
+    (held.folder / "torn.png").write_bytes(b"no picture")
+    async with adding(tmp_path) as opened:
+        await _look_is_held(opened, held)
+        await _visit_the_help(opened)
+        held.let_go()
+        await opened.nothing_at_work()
+        assert held.counts == dict.fromkeys(held.pages, 1)
+        assert held.scans.counts["torn.png"] == 2
+        # Nobody can load them, so none of them is kept after that.
+        await _visit_the_help(opened)
+        await opened.nothing_at_work()
+        assert held.counts == dict.fromkeys(held.pages, 2)
+
+
+@on_the_desk
+async def test_no_page_of_the_folder_is_scanned_when_it_can_not_be_loaded(
     tmp_path: Path, folder: Path, scans: CountedScans
 ) -> None:
-    """Pages can't join a backup that was typed. So nobody asks for what was scanned of them."""
+    """Pages can't join a backup that was typed. That an update is there is told all the same."""
 
-    small = small_backup(updates=1)
-    source = BackupSource("text", text=small.original.text)
-    async with open_backup(tmp_path, task="add_files", source=source) as opened:
+    keys = tmp_path / "keys.txt"
+    keys.write_bytes(b"k" * 500)
+    source = BackupSource("text", text=small_backup(updates=1).original.text)
+    host = AddHost([keys])
+    async with open_backup(tmp_path, task="add_files", source=source, host=host) as opened:
         await opened.wait_to_see("signed, locked")
         await opened.type_passphrase()
-        await opened.wait_to_see("Did you ever print an update 01?", "Choose files")
+        await opened.wait_to_see("Did you ever print an update 01?", IS_THERE)
+        await _visit_the_help(opened)
+        await opened.wait_to_see(IS_THERE)
         await opened.nothing_at_work()
-        assert scans.counts, "The folder was looked at"
-        before = len(scans.files)
-        opened.host.opened_backup.keeping_scans(partial(check_update_folder, folder))()
-        kept = len(list(folder.iterdir())) - (len(scans.files) - before)
-    assert kept == 0
+        assert not opened.sees("Load it first")
+    assert folder.is_dir()
+    assert scans.counts == {}
 
 
 # What has to be looked at again

@@ -1162,16 +1162,19 @@ def _usable_pages(paths: Sequence[Path]) -> tuple[Path, ...]:
 
 
 def check_update_folder(
-    folder: Path, *, look: Callable[[Sequence[Path]], tuple[Path, ...]] = _usable_pages
+    folder: Path,
+    *,
+    can_load: bool = True,
+    look: Callable[[Sequence[Path]], tuple[Path, ...]] = _usable_pages,
 ) -> UpdateFolderCheck:
     """Tell what is wrong with the folder. Reads the pages in one that is there already.
 
-    Call it from a worker.
+    Without ``can_load`` the backup can't take more pages, so none are read. Call it from a worker.
     """
 
     issue = check_save_folder(folder, must_be_new=True)
     there = issue is not None and issue.code == _IS_THERE and folder.is_dir()
-    return UpdateFolderCheck(issue, look((folder,)) if there else ())
+    return UpdateFolderCheck(issue, look((folder,)) if there and can_load else ())
 
 
 _IS_THERE = "SAVE_FOLDER_EXISTS"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -418,6 +418,19 @@ def test_pages_in_the_folder_that_is_there_can_be_loaded(tmp_path: Path) -> None
 
     assert asked == [(folder,)]
     assert check.pages == (folder,)
+
+
+def test_no_page_is_read_in_the_folder_when_the_backup_can_take_none(tmp_path: Path) -> None:
+    folder = tmp_path / "backup-x-update-03"
+    folder.mkdir()
+
+    def look(_paths: Sequence[Path]) -> tuple[Path, ...]:
+        raise AssertionError("Nobody can load these pages")
+
+    check = check_update_folder(folder, can_load=False, look=look)
+
+    assert check.issue == check_update_folder(folder).issue is not None
+    assert check.pages == ()
 
 
 def test_a_folder_that_cannot_be_written_to_asks_for_another(
