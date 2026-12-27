@@ -63,6 +63,7 @@ from ethernity.tasks.endings import StoryAct
 from ethernity.tasks.endings.add_files import AddFilesStories, SheetsLeftStory
 from ethernity.tasks.file_scan import FileRow, format_size
 from ethernity.tasks.file_summary import format_count
+from ethernity.tasks.kept_size import KeptSize
 from ethernity.tasks.models import DocumentKind, TaskIssue
 from ethernity.tasks.open_backup import OpenBackup, OpenBackupSnapshot
 from ethernity.tasks.page_plan import DocumentPages, PagePlan
@@ -79,6 +80,7 @@ _SHORT_NAMES: dict[DocumentKind, str] = {"backup": "UPDATE", "guide": "RECOVERY"
 _LOOK = Binding.Group("look", compact=True)
 _AS_TEXT = "This backup came as text. Open all its pages together, as files."
 
+LookAtUpdate = Callable[[], UpdateFolderCheck]
 MeasureFiles = Callable[[AddFilesTaskState], UpdateCount]
 CountPages = Callable[[AddFilesTaskState, OpenBackupSnapshot, UpdateCount], UpdateCount]
 
@@ -173,11 +175,13 @@ class AddPanel(PrintingPanel):
         id: str | None = None,
         *,
         measure: MeasureFiles = measure_update,
-        count: CountPages = count_update,
+        count: CountPages | None = None,
         check_folder: Callable[[Path], UpdateFolderCheck] = check_update_folder,
     ) -> None:
         super().__init__(id=id, classes="-empty")
-        self._measure, self._count_pages = measure, count
+        self._measure = measure
+        # How large the update is that was made last, for the counts of this panel.
+        self._count_pages: CountPages = count or partial(count_update, kept=KeptSize())
         self._check_folder = check_folder
         # What the workers were asked last, and what they found.
         self._counting: object = None
@@ -244,10 +248,17 @@ class AddPanel(PrintingPanel):
         self.sheet_words = state.sheet_words()
         self._count_again()
         if (folder := self._folder) is not None:
-            # The pages in it can be loaded next.
-            look = self.facts.opened.keeping_scans(partial(self._check_folder, folder))
+            look = self._look_at_update(self.facts.opened, folder)
             self.look_at_folder(folder, look, self._take_folder)
         self._show_count()
+
+    def _look_at_update(self, opened: OpenBackup, folder: Path) -> LookAtUpdate:
+        """The look at the folder of the update. The pages in it can be loaded next."""
+
+        look = partial(self._check_folder, folder)
+        # Pages can't join a backup that was typed.
+        takes_files = opened.source is not None and opened.source.takes_files
+        return opened.keeping_scans(look) if takes_files else look
 
     def _after(self, issue: TaskIssue | None) -> None:
         """Show what a choice has changed, and why it was refused."""
@@ -560,7 +571,7 @@ class AddPanel(PrintingPanel):
         snapshot, folder, known = self._usable, self._folder, self._known
         if snapshot is None or folder is None or known is None:
             return None
-        look = partial(self._check_folder, folder)
+        look = self._look_at_update(facts.opened, folder)
         self._take_folder(await ExecutionControl().run_in_thread(look))
         if self.bar.way_out:
             return None

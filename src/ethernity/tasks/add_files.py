@@ -29,13 +29,9 @@ from pypdf.errors import PdfReadError
 
 from ethernity.config import load_cli_defaults, resolve_config_snapshot_path
 from ethernity.crypto.sharding import MAX_SHARES
-from ethernity.encoding.framing import DOC_ID_LEN
-from ethernity.extensions.staging import StagedExtensionPaths, extension_output_directory_name
+from ethernity.extensions.staging import extension_output_directory_name
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.page_sizes import paper_size_names, resolve_paper_size
-from ethernity.render.backend_dispatch import plan_document_summary
-from ethernity.render.service import RenderService
-from ethernity.render.types import DocumentOrigin
 from ethernity.tasks import file_scan
 from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.backup_facts import SheetQuorum
@@ -54,6 +50,7 @@ from ethernity.tasks.file_summary import (
     format_count,
     selected_paths_summary,
 )
+from ethernity.tasks.kept_size import KeptSize
 from ethernity.tasks.models import (
     CreatedDocument,
     DocumentKind,
@@ -101,16 +98,8 @@ from ethernity.tasks.source_assessment import (
     ContentRecoveryTaskState,
     SourceSelection,
 )
-from ethernity.workflows.add_files.capacity import require_rebuildable_result
+from ethernity.tasks.update_estimate import lay_out_update, make_update, update_settings
 from ethernity.workflows.add_files.errors import AddFilesWorkflowError
-from ethernity.workflows.add_files.main_document_rendering import build_main_qr_payloads
-from ethernity.workflows.add_files.models import ExtensionPublication
-from ethernity.workflows.add_files.output_settings import resolve_add_files_output_settings
-from ethernity.workflows.add_files.prepare import (
-    encrypt_prepared_extension_document,
-    prepare_add_files_run,
-)
-from ethernity.workflows.add_files.recovery_rendering import build_recovery_inputs
 from ethernity.workflows.add_files.request import (
     AddFilesRequest,
     validate_recovery_sheet_counts,
@@ -964,20 +953,25 @@ def _with_shown_base(state: AddFilesTaskState, snapshot: OpenBackupSnapshot) -> 
 
 
 def count_update(
-    state: AddFilesTaskState, snapshot: OpenBackupSnapshot, measured: UpdateCount
+    state: AddFilesTaskState,
+    snapshot: OpenBackupSnapshot,
+    measured: UpdateCount,
+    *,
+    kept: KeptSize | None = None,
 ) -> UpdateCount:
     """Make the update in memory and count the pages it takes.
 
     It says no more than ``measured`` when that has a problem, and while the question whether the
     backup is the newest is open. This unlocks the backup: call it from a worker, with a copy of
-    the task, while nothing else uses its recovery session.
+    the task, while nothing else uses its recovery session. Give every count of one panel the same
+    ``kept``, and an update that is still the same is made only once.
     """
 
     if measured.measure is None or measured.problem is not None or not state.answered:
         return measured
     code = "ADD_FILES_PAGES_NOT_COUNTED"
     try:
-        return replace(measured, plan=_plan_update_pages(state, snapshot))
+        return replace(measured, plan=_plan_update_pages(state, snapshot, kept))
     except AddFilesWorkflowError as error:
         code = problem_code(error)
     except PagesDoNotFit as error:
@@ -988,57 +982,29 @@ def count_update(
     return replace(measured, problem=update_problem(code))
 
 
-def _plan_update_pages(state: AddFilesTaskState, snapshot: OpenBackupSnapshot) -> PagePlan:
+def _plan_update_pages(
+    state: AddFilesTaskState, snapshot: OpenBackupSnapshot, kept: KeptSize | None
+) -> PagePlan:
     """The pages of the update as it would be made now. Nothing is written."""
 
-    run = _with_shown_base(state, snapshot)
-    prepared = prepare_add_files_run(run.to_add_files_request(), session=state.recovery_session)
-    output = resolve_add_files_output_settings(prepared, create_layout_debug_dir=False)
-    encrypted = encrypt_prepared_extension_document(prepared)
-    require_rebuildable_result(prepared, encrypted.built)
-
-    nowhere = Path("unused-page-plan")
-    update = ExtensionPublication(
-        prepared=prepared,
-        encrypted=encrypted,
-        paths=StagedExtensionPaths(nowhere, nowhere, (0, 0), (0, 0), nowhere, nowhere),
-    )
-    service = RenderService(output.config)
-    origin = DocumentOrigin(
-        kind="extension",
-        extension_index=prepared.next_index,
-        update_mode=encrypted.built.document.header.update_mode,
-        root_doc_id=prepared.root_doc_hash[:DOC_ID_LEN].hex(),
-    )
-    frames, signature, codes, payloads = build_main_qr_payloads(
-        update, output_settings=output, render_service=service
-    )
-    main = service.qr_inputs(codes, nowhere, qr_payloads=payloads, origin=origin)
-    guide = build_recovery_inputs(
-        update,
-        output_settings=output,
-        render_service=service,
-        frames=frames,
-        auth_frame=signature,
-        layout_debug_json_path=lambda _folder, _name: None,
-        origin=origin,
-    )
+    request = _with_shown_base(state, snapshot).to_add_files_request()
+    made = make_update(request, state.recovery_session, kept)
+    config = update_settings(request)
+    pages = lay_out_update(made, config)
     return PagePlan(
         documents=(
-            DocumentPages(
-                kind="backup", pages=plan_document_summary(main).page_count, codes=len(payloads)
-            ),
-            DocumentPages(kind="guide", pages=plan_document_summary(guide).page_count),
+            DocumentPages(kind="backup", pages=pages.update, codes=pages.codes),
+            DocumentPages(kind="guide", pages=pages.guide),
             *_plan_new_sheets(
                 state.new_sheets,
                 PagePlanRequest(
                     estimate=_ANY_ESTIMATE,
                     recovery=state.new_sheets,
                     signing_recovery=None,
-                    design=output.config.design_name,
-                    paper_size=output.config.paper_size,
+                    design=config.design_name,
+                    paper_size=config.paper_size,
                     config_path=state.config_path,
-                    own_passphrase=prepared.encryption_passphrase,
+                    own_passphrase=made.passphrase,
                 ),
             ),
         ),
