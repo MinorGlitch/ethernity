@@ -23,6 +23,13 @@ NewsDialog {
     .big {
         height: 5;
         margin-top: 2;
+
+        & > .big--start {
+            color: $primary;
+        }
+        & > .big--end {
+            color: $secondary;
+        }
     }
     .command {
         width: 100%;

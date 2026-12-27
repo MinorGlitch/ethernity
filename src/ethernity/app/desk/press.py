@@ -33,6 +33,7 @@ from ethernity.app.desk.pictures import (
     PageDrawing,
     PageWall,
     PaperState,
+    PassphraseLook,
     Pile,
     WallLook,
     letters_of,
@@ -111,7 +112,7 @@ def _halves(columns: int, ratio: float) -> int:
 
 @lru_cache(maxsize=256)
 def _picture_of(
-    document: Document, columns: int, look: Look, warning: Color, named: bool = True
+    document: Document, columns: int, look: Look, passphrase: PassphraseLook, named: bool = True
 ) -> _Picture:
     page = document.page
     rows = _halves(columns, page.height_mm / page.width_mm)
@@ -125,7 +126,7 @@ def _picture_of(
         document.name if named else "",
         0,
         kind=document.kind,
-        passphrase=warning if document.holds_passphrase else None,
+        passphrase=passphrase if document.holds_passphrase else None,
     )
     return _Picture(canvas, rows)
 
@@ -490,7 +491,7 @@ class PageGrid(_Drawing):
         pdfs = self.pdfs[members.start : members.stop]
         pdf = pdfs[0] if len(pdfs) == 1 else _as_one(pdfs)
         pages = _pages(pdf)
-        picture = _picture_of(pdf.pile.document, layout.columns, look.page, look.warning, False)
+        picture = _picture_of(pdf.pile.document, layout.columns, look.page, look.passphrase, False)
         kept = _GIVEN_UP if pdf.pile.state == "given up" else 1.0
         for place in range(ceil(pages / layout.each)):
             last = min(pages, (place + 1) * layout.each)
@@ -500,7 +501,7 @@ class PageGrid(_Drawing):
             if last <= pdf.checked:
                 page = (members.start, last) if len(pdfs) == 1 else (members[last - 1], 1)
                 seen += (1 - seen) * self._whiteness(self._checked[page])
-            _lay(canvas, x, y, picture, look.empty, seen * kept)
+            _lay(canvas, x, y, picture, look.unchecked, seen * kept)
         self._draw_words(canvas, pdf, group.x, 2 * group.y, group.width, look)
 
     def _whiteness(self, when: float) -> float:
@@ -708,9 +709,10 @@ class _Cards:
     ) -> None:
         look, pile = self.look, self.sheets[index]
         rows = _halves(self.columns, self.ratio) // 2 * 2
-        picture = _picture_of(pile.document, self.columns, look.page, look.warning)
+        picture = _picture_of(pile.document, self.columns, look.page, look.passphrase)
         cut = _Picture(picture.canvas, min(rows, picture.rows))
-        _lay(canvas, x + (self.width - self.columns) // 2, 2 * y, cut, look.empty, seen)
+        through = look.unchecked if self.parts[index] == "spare" else look.unchecked + look.unread
+        _lay(canvas, x + (self.width - self.columns) // 2, 2 * y, cut, through, seen)
         words, middle = pile.short_label, x + self.width // 2
         if self.parts[index] == "spare":
             canvas.write(middle - len(words) // 2, 2 * (y + rows // 2), words, look.empty_label)
@@ -721,7 +723,9 @@ class _Cards:
         self, canvas: Canvas, index: int, x: int, y: int, seen: float, is_read: bool
     ) -> None:
         look = self.look
-        ground = look.page.ground
+        ground = look.unchecked_card
+        if self.parts[index] != "spare":
+            ground += look.unread
         canvas.fill(Region(x, 2 * y, 6, 4), ground.blend(look.page.paper, seen))
         band = look.checked if is_read else look.of_kind("sheet")
         canvas.fill(Region(x, 2 * y, 6, _CARD_BAND), ground.blend(band, seen))
@@ -934,10 +938,10 @@ class KeyTestPicture(_Drawing):
         opened = self._part(_BACKUP_STEP, _SWEEPS)
         files = self.facts.files
         if opened < 1 or not files:
-            picture = _picture_of(pile.document, columns, look.page, look.warning)
+            picture = _picture_of(pile.document, columns, look.page, look.passphrase)
             cut = _Picture(picture.canvas, min(rows, picture.rows))
             seen = _UNREAD + (1 - _UNREAD) * opened
-            _lay(canvas, room.x, 2 * top, cut, look.empty, seen)
+            _lay(canvas, room.x, 2 * top, cut, look.unchecked + look.unread, seen)
         if opened > 0 and files:
             _FileList(canvas, area, pile, look).draw(files, round(opened * rows / 2))
         middle, below = room.x + columns // 2, top + rows // 2 + 1

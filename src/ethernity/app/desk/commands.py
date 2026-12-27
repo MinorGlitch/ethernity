@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 def desk_commands(app: DeskApp, screen: Screen[object]) -> Iterable[SystemCommand]:
     """What works on ``screen``, the one below the palette.
 
-    Textual's own commands are left out: there is one theme, and a screenshot could show a
+    Textual's own commands are left out: Settings has the themes, and a screenshot could show a
     passphrase.
     """
 

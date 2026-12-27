@@ -380,8 +380,8 @@ def held_read() -> Iterator[tuple[Event, Event]]:
     """
     was_read, go_on = Event(), Event()
 
-    def read(path: Path | None) -> SettingsFile:
-        file = read_settings_file(path)
+    def read(path: Path | None, **offered: bool) -> SettingsFile:
+        file = read_settings_file(path, **offered)
         was_read.set()
         wait_for_the_test(go_on, "the read of the settings")
         return file

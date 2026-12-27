@@ -31,6 +31,7 @@ from ethernity.app.desk.parts import Words
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.pictures import Document, PageView
 from ethernity.app.output_paths import open_folder
+from ethernity.app.terminal_colours import CAN_BE_ASKED
 from ethernity.page_sizes import paper_size_display_name
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.backup import BackupTaskState
@@ -296,16 +297,25 @@ class Settings(TaskScreen):
 
     @work(group="read", exclusive=True, description="Read the settings file")
     async def read_file(self, path: Path | None) -> None:
-        self._take_file(await asyncio.to_thread(read_settings_file, path))
+        read = partial(
+            read_settings_file,
+            path,
+            in_terminal=not self.app.is_web,
+            terminal_theme=CAN_BE_ASKED,
+        )
+        self._take_file(await asyncio.to_thread(read))
 
     def _take_file(self, file: SettingsFile) -> None:
+        # Only the file has them all: the user's own themes are not looked for before.
+        options = {"options": file.settings.options}
         if self.settings is not None:
             # The last save ended during the read, and what it told is newer than ``file``.
+            self.settings = self.settings.model_copy(update=options)
             return
         known = self.app_settings
         if known.save_pending:
             # An earlier change could not be saved. It still counts.
-            self.settings = known.model_copy(deep=True)
+            self.settings = known.model_copy(deep=True, update=options)
             self._show_state("These settings are not saved yet.")
             return
         self.settings = file.settings

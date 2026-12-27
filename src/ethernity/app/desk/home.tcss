@@ -205,7 +205,7 @@ TaskMenu {
             text-style: bold;
         }
         .about {
-            color: $ink 80%;
+            color: $ink-quiet;
         }
     }
 }
@@ -222,7 +222,7 @@ PageFan {
         color: $paper;
     }
     & > .page-fan--ink {
-        color: $ink;
+        color: $paper-ink;
     }
     & > .page-fan--shadow {
         color: black 55%;

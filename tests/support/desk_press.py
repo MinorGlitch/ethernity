@@ -92,7 +92,7 @@ def _paper(grid: PageGrid, look: WallLook) -> Color:
 
 
 def _look_of(colour: Color, look: WallLook, paper: Color) -> str:
-    dark = _brightness(look.empty)
+    dark = _brightness(look.unchecked)
     seen = round((_brightness(colour) - dark) / (_brightness(paper) - dark), 2)
     return {0.0: "dark", 0.3: "grey", 1.0: "white"}.get(seen, "faded")
 

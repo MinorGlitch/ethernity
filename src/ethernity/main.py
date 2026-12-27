@@ -27,6 +27,7 @@ from ethernity import desktop
 from ethernity.app import bootstrap
 from ethernity.app.browser import run_browser
 from ethernity.app.desk.app import DeskApp
+from ethernity.app.terminal_colours import ask_terminal
 from ethernity.config import migrate_existing_user_config
 from ethernity.run.cli import cli as run_cli
 from ethernity.tasks.first_setup import NO_SETUP_ENV, FirstSetup
@@ -66,12 +67,16 @@ def run_app() -> None:
     migrate_existing_user_config()
     looks = not os.environ.get(NO_UPDATE_CHECK_ENV)
     asks = not os.environ.get(NO_SETUP_ENV)
-    bootstrap.run_app(
-        DeskApp(
+    try:
+        app = DeskApp(
             updates=UpdateCheck() if looks else None,
             setup=FirstSetup() if asks else None,
+            terminal=ask_terminal,
         )
-    )
+    except KeyboardInterrupt:
+        # A slow terminal can take seconds to tell its colours. Nothing has started by then.
+        raise SystemExit(130) from None
+    bootstrap.run_app(app)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

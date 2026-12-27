@@ -350,6 +350,13 @@ class Look(NamedTuple):
     shadow: Color
 
 
+class PassphraseLook(NamedTuple):
+    """The colours of the place on a page where the passphrase is printed."""
+
+    ground: Color
+    ink: Color
+
+
 def letters_of(words: str) -> list[tuple[str, int]]:
     """The words letter by letter, as a canvas writes them, each with the cells that it takes.
 
@@ -738,11 +745,11 @@ class PageDrawing:
         *,
         kind: DocumentKind | None = None,
         number: Sequence[str] = (),
-        passphrase: Color | None = None,
+        passphrase: PassphraseLook | None = None,
     ) -> None:
         """Draw it. ``number`` has the words for its last line: the first that fit are shown.
 
-        ``passphrase`` is the colour of the place where the passphrase is printed, if it is.
+        ``passphrase`` has the colours of the place where the passphrase is printed, if it is.
         """
 
         paper = self._colour(page.paper, self.look.paper)
@@ -771,7 +778,7 @@ class PageDrawing:
         end: int,
         *,
         kind: DocumentKind | None,
-        passphrase: Color | None,
+        passphrase: PassphraseLook | None,
     ) -> None:
         """Draw a page that is too narrow to show its print, or of which no print is known.
 
@@ -906,7 +913,7 @@ class PageDrawing:
         for y in range(top, end, 2):
             self._line(self.margin, y, room, grey)
 
-    def _draw_passphrase(self, end: int, ground: Color) -> int:
+    def _draw_passphrase(self, end: int, look: PassphraseLook) -> int:
         """Draw the place of the passphrase at the bottom. Returns where it starts.
 
         The words stand for it. What is on it is never drawn.
@@ -915,11 +922,12 @@ class PageDrawing:
         height = 8 if self.wide else 4
         top = (end - height) // 2 * 2
         room = self.area.width - 2 * self.margin
-        self.canvas.fill(Region(self.area.x + self.margin, self.area.y + top, room, height), ground)
+        place = Region(self.area.x + self.margin, self.area.y + top, room, height)
+        self.canvas.fill(place, look.ground)
         if self.wide:
-            self._write(self.margin + 1, top, "PASSPHRASE", self.look.ink, bold=True)
+            self._write(self.margin + 1, top, "PASSPHRASE", look.ink, bold=True)
             for y in range(top + 2, top + height, 2):
-                self._line(self.margin + 1, y, room - 2, self.look.ink)
+                self._line(self.margin + 1, y, room - 2, look.ink)
         return top - 1
 
     def _draw_table(self, top: int, end: int, grey: Color, light_grey: Color) -> None:
@@ -1958,7 +1966,7 @@ def _draw_document(
     width: int,
     height: int,
     look: Look,
-    warning: Color,
+    passphrase_look: PassphraseLook,
 ) -> tuple[Strip, ...]:
     canvas = Canvas(width, height, look.ground)
     page, pages = document.page, document.pages
@@ -1982,7 +1990,7 @@ def _draw_document(
         canvas.fill(area.translate((sheet, sheet)), paper.blend(look.shadow, shade))
     drawing = PageDrawing(canvas, area, 0, look)
     words = _number_words(number, pages, planned=planned)
-    passphrase = warning if document.holds_passphrase else None
+    passphrase = passphrase_look if document.holds_passphrase else None
     drawing.draw(page, document.name, 0, kind=document.kind, number=words, passphrase=passphrase)
     return canvas.strips()
 
@@ -2003,6 +2011,7 @@ class PageView(Widget):
         "page-view--ink",
         "page-view--behind",
         "page-view--warning",
+        "page-view--warning-ink",
     }
     DEFAULT_CSS = """
     PageView {
@@ -2013,13 +2022,16 @@ class PageView(Widget):
             color: $paper;
         }
         & > .page-view--ink {
-            color: $ink;
+            color: $paper-ink;
         }
         & > .page-view--behind {
             color: $dim;
         }
         & > .page-view--warning {
             color: $warning;
+        }
+        & > .page-view--warning-ink {
+            color: $ink;
         }
     }
     """
@@ -2037,9 +2049,15 @@ class PageView(Widget):
         )
         if self.document is None or not 0 <= y < height:
             return Strip.blank(width, Style(bgcolor=look.ground.rich_color))
-        (warning,) = colours_of(self, ("page-view--warning",))
+        passphrase = colours_of(self, ("page-view--warning", "page-view--warning-ink"))
         lines = _draw_document(
-            self.document, self.number, self.planned, width, height, look, warning
+            self.document,
+            self.number,
+            self.planned,
+            width,
+            height,
+            look,
+            PassphraseLook(*passphrase),
         )
         return lines[y]
 
@@ -2055,12 +2073,13 @@ _LINES_BETWEEN = 2
 # The bar across the pile that is being checked: where it is, as a part of the height of the paper,
 # and how much of its colour is on the lines above it, from the bar on.
 _BAR_PLACE, _BAR_TRAIL = 0.65, (0.4, 0.25, 0.12)
-# How much of the ground is seen through a pile that is not kept.
+# How far a pile that is not kept has faded.
 _FADED: Mapping[PaperState, float] = {"given up": 0.62, "unsaved": 0.8}
 
 _WALL_PARTS = (
-    *("paper", "ink", "behind", "empty", "empty-behind", "label", "empty-label", "making-label"),
-    *("making", "checked", "failed", "warning"),
+    *("paper", "ink", "behind", "empty", "empty-behind", "unchecked", "unchecked-card"),
+    *("unread", "given-up", "label", "empty-label", "making-label", "making", "checked"),
+    *("failed", "warning", "warning-ink"),
 )
 _KINDS: tuple[DocumentKind, ...] = get_args(DocumentKind)
 
@@ -2071,6 +2090,13 @@ class WallLook(NamedTuple):
     page: Look
     empty: Color
     empty_behind: Color
+    # What lies over a page, and over a small card for one, that nobody has checked yet.
+    unchecked: Color
+    unchecked_card: Color
+    # What paper that waits, and paper that is not kept, fades towards on a light desk. Both are
+    # transparent on a dark one, where paper goes towards what is behind it.
+    unread: Color
+    given_up: Color
     label: Color
     empty_label: Color
     making_label: Color
@@ -2078,7 +2104,12 @@ class WallLook(NamedTuple):
     checked: Color
     failed: Color
     warning: Color
+    warning_ink: Color
     kinds: tuple[Color, ...]
+
+    @property
+    def passphrase(self) -> PassphraseLook:
+        return PassphraseLook(self.warning, self.warning_ink)
 
     def of_kind(self, kind: DocumentKind) -> Color:
         return self.kinds[_KINDS.index(kind)]
@@ -2215,7 +2246,8 @@ class _PileDrawing:
                 for y in self.lines:
                     self.canvas.write(x, y, bar, look.failed)
         elif pile.state in _FADED:
-            self.canvas.shade(self._whole(pile), look.page.ground.with_alpha(_FADED[pile.state]))
+            towards = look.page.ground + look.given_up
+            self.canvas.shade(self._whole(pile), towards.with_alpha(_FADED[pile.state]))
         self._draw_label(pile)
 
     def _whole(self, pile: Pile) -> Region:
@@ -2236,7 +2268,7 @@ class _PileDrawing:
             seed,
             kind=document.kind,
             number=number,
-            passphrase=self.look.warning if document.holds_passphrase else None,
+            passphrase=self.look.passphrase if document.holds_passphrase else None,
         )
         own = document.page.paper
         paper = look.paper if own is None else Color.parse(own)
@@ -2336,7 +2368,7 @@ class PageWall(Widget):
             color: $paper;
         }
         & > .page-wall--ink {
-            color: $ink;
+            color: $paper-ink;
         }
         & > .page-wall--behind {
             color: $dim;
@@ -2346,6 +2378,18 @@ class PageWall(Widget):
         }
         & > .page-wall--empty-behind {
             color: $line;
+        }
+        & > .page-wall--unchecked {
+            color: $unchecked;
+        }
+        & > .page-wall--unchecked-card {
+            color: $unchecked-card;
+        }
+        & > .page-wall--unread {
+            color: $unread;
+        }
+        & > .page-wall--given-up {
+            color: $given-up;
         }
         & > .page-wall--label {
             color: $muted;
@@ -2367,6 +2411,9 @@ class PageWall(Widget):
         }
         & > .page-wall--warning {
             color: $warning;
+        }
+        & > .page-wall--warning-ink {
+            color: $ink;
         }
         & > .page-wall--backup {
             color: $doc-backup;
@@ -2514,6 +2561,7 @@ __all__ = [
     "PageWall",
     "Paper",
     "PaperState",
+    "PassphraseLook",
     "Pile",
     "PrintedBand",
     "PrintedCode",

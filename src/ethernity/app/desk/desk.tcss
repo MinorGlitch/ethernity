@@ -118,7 +118,7 @@ Backup {
             width: 6;
             height: 4;
             margin: 0 2 0 0;
-            color: $ink;
+            color: $paper-ink;
             background: $paper;
             border-top: outer $doc-sheet;
             text-align: center;
@@ -126,6 +126,11 @@ Backup {
         }
         .card.-spare {
             opacity: 50%;
+        }
+        /* Paper that lets a light ground through can't be seen on it. */
+        .card.-spare:light {
+            opacity: 100%;
+            tint: $unchecked-card 60%;
         }
         .more-cards {
             margin: 1 0 0 0;

@@ -347,3 +347,9 @@ Picker {
         max-height: 28;
     }
 }
+
+/* The help below each command. Dim words are too faint for a light theme. */
+CommandPalette > .command-palette--help-text {
+    color: $help-ink;
+    text-style: $help-style;
+}

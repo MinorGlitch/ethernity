@@ -81,6 +81,7 @@ _PARTS = (
     "backup",
     "sheet",
     "key",
+    "flag-ink",
 )
 _TITLES: dict[str, tuple[DocumentKind, str]] = {
     "page": ("backup", "MAIN"),
@@ -143,6 +144,7 @@ class _Colours(NamedTuple):
     backup: Color
     sheet: Color
     key: Color
+    flag_ink: Color
 
 
 class _Moment(NamedTuple):
@@ -597,7 +599,7 @@ class _PapersDrawing:
         line = place.y + 2 * ((place.height // 2 - 1) // 2)
         self.canvas.fill(Region(place.x, line, place.width, 2), self.look.asks)
         start = place.x + (place.width - cell_len(words)) // 2
-        self.canvas.write(start, line, words, self.look.page.ink, bold=True)
+        self.canvas.write(start, line, words, self.look.flag_ink, bold=True)
 
     def _light(self, place: Region, part: float) -> None:
         lines = place.height // 2
@@ -696,6 +698,9 @@ class Papers(Widget):
             color: $paper;
         }
         & > .papers--ink {
+            color: $paper-ink;
+        }
+        & > .papers--flag-ink {
             color: $ink;
         }
         & > .papers--behind, & > .papers--quiet {

@@ -48,6 +48,13 @@ _CELL_WIDTH, _CELL_HEIGHT = 12.2, 24.4
 _SVG_TEXT = re.compile(
     r'<text class="[\w-]+-r\d+" x="(?P<x>[\d.]+)" y="(?P<y>[\d.]+)"[^>]*>(?P<words>[^<]*)</text>'
 )
+_SVG_WORDS = re.compile(
+    r'<text class="(?P<look>[\w-]+)" x="(?P<x>[\d.]+)" y="(?P<y>[\d.]+)"[^>]*>'
+    r"(?P<words>[^<]*)</text>"
+)
+_SVG_GROUND = re.compile(
+    r'<rect fill="(#[0-9a-f]{6})" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="24.65"'
+)
 _SVG_COLOUR = re.compile(r"fill(?:=\"|: )(#[0-9a-f]{6})")
 _LOOK_AGAIN = 0.2  # seconds a waiting test trusts "nothing changed" before it looks again
 # Seconds a test waits for an outcome before it fails. A passing test never waits this long. On a
@@ -164,6 +171,28 @@ class Desk:
     def colours(self) -> set[str]:
         """Every colour on screen, of letters and of what is behind them."""
         return set(_SVG_COLOUR.findall(self.app.export_screenshot().lower()))
+
+    def colours_of(self, words: str) -> tuple[str, str]:
+        """The colour of these words, and the one behind the first of them.
+
+        They must stand in one colour, and only once on screen.
+        """
+        picture = self.app.export_screenshot().lower()
+        ((look, x, y),) = {
+            (part["look"], float(part["x"]), float(part["y"]))
+            for part in _SVG_WORDS.finditer(picture)
+            if words.lower() in html.unescape(part["words"]).replace("\xa0", " ")
+        }
+        ink = re.search(rf"\.{look} {{ fill: (#[0-9a-f]{{6}})", picture)
+        # The letters stand on the lower part of their line.
+        (behind,) = {
+            colour
+            for colour, left, top, width in _SVG_GROUND.findall(picture)
+            if float(left) <= x < float(left) + float(width)
+            and float(top) < y < float(top) + _CELL_HEIGHT
+        }
+        assert ink is not None
+        return ink[1], behind
 
     def sees(self, *words: str) -> bool:
         text = self.text

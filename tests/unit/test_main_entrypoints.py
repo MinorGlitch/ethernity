@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from ethernity import main as root
+
 
 class TestMainEntrypoints(unittest.TestCase):
     @mock.patch("ethernity.main.main")
@@ -35,6 +37,33 @@ class TestMainEntrypoints(unittest.TestCase):
 
     def test_cli_module_entrypoint_is_removed(self) -> None:
         self.assertFalse(Path("src/ethernity/cli/__main__.py").exists())
+
+    def test_the_app_can_ask_the_terminal_for_its_colours(self) -> None:
+        stand_ins = ("DeskApp", "bootstrap", "migrate_existing_user_config")
+        with mock.patch.multiple(root, **dict.fromkeys(stand_ins, mock.DEFAULT)) as made:
+            self.assertEqual(root.main([]), 0)
+        self.assertIs(made["DeskApp"].call_args.kwargs["terminal"], root.ask_terminal)
+
+    def test_ctrl_c_while_the_terminal_is_asked_just_ends(self) -> None:
+        with (
+            mock.patch.multiple(
+                root,
+                migrate_existing_user_config=mock.DEFAULT,
+                DeskApp=mock.Mock(side_effect=KeyboardInterrupt),
+            ),
+            mock.patch("ethernity.app.bootstrap.run_app") as run,
+            self.assertRaises(SystemExit) as ended,
+        ):
+            root.main([])
+        self.assertEqual(ended.exception.code, 130)
+        run.assert_not_called()
+
+    @mock.patch("ethernity.main.ask_terminal")
+    def test_a_script_never_asks_the_terminal(self, ask_terminal: mock.MagicMock) -> None:
+        with self.assertRaises(SystemExit) as ctx:
+            root.main(["run", "--help"])
+        self.assertEqual(ctx.exception.code, 0)
+        ask_terminal.assert_not_called()
 
 
 if __name__ == "__main__":

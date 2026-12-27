@@ -267,7 +267,7 @@ OpenDesk {
         }
         &.-choosing > VersionItem.-highlight .name {
             color: $ink;
-            background: $accent 60%;
+            background: $accent-quiet;
             text-style: bold;
         }
         &.-choosing:focus > VersionItem.-highlight .name {

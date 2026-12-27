@@ -10,6 +10,7 @@ from textual.content import Content
 from textual.message import Message
 from textual.reactive import reactive
 from textual.style import Style
+from textual.theme import Theme
 from textual.widgets import OptionList
 from textual.widgets.option_list import Option
 
@@ -98,6 +99,15 @@ class WayList(OptionList):
         if ways:
             self.highlighted = None if self._open_question else 0
             self.post_message(self.Shown(open_question=self._open_question))
+
+    def on_mount(self) -> None:
+        self.app.theme_changed_signal.subscribe(self, self._show_theme)
+
+    def _show_theme(self, _theme: Theme) -> None:
+        # A line keeps the colours it was made with, and another theme has others.
+        key = self.get_visual_style("way-list--key")
+        for way in self.ways:
+            self.replace_option_prompt(way.key, _prompt(way, key))
 
 
 def _prompt(way: Way, key: Style) -> Content:

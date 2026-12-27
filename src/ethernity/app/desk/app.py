@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+import asyncio
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from threading import Thread
 from time import monotonic
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import rich
 from rich.traceback import Traceback
-from textual import on
-from textual.app import SystemCommand
+from textual import on, work
+from textual.app import App, SystemCommand
 from textual.binding import Binding
+from textual.color import Color
+from textual.filter import LineFilter
 from textual.message import Message
+from textual.reactive import reactive
 from textual.screen import Screen
 
 from ethernity.app.desk.backup import Backup
@@ -25,7 +29,7 @@ from ethernity.app.desk.dialogs import DeskScreen, QuitDialog, ScreensApp, TaskS
 from ethernity.app.desk.help import Help
 from ethernity.app.desk.home import TASK_NAMES, Home
 from ethernity.app.desk.kit import Kit
-from ethernity.app.desk.look import DESK_THEME, OWN_COLOURS
+from ethernity.app.desk.look import DESK_THEME, OWN_COLOURS, WithoutGround, theme_of
 from ethernity.app.desk.open_desk import OpenDesk
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.app.desk.settings import Settings, SettingsSaves
@@ -38,6 +42,7 @@ from ethernity.app.desktop_session import (
 )
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.security.resource_worker import prepare_disposable_worker_runtime
+from ethernity.tasks import palettes
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.first_setup import FirstSetup, SetupAnswers
@@ -54,10 +59,26 @@ from ethernity.tasks.saved_defaults import (
     load_saved_settings_or_problem,
     state_from_saved_defaults,
 )
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.tasks.settings import SettingsTaskState, themes_folder
 from ethernity.tasks.task_types import TaskKey, TaskState
 from ethernity.tasks.update_check import Release, UpdateCheck
 from ethernity.tasks.update_ways import Installed
+
+
+class _WantedLook(NamedTuple):
+    """What the settings ask for."""
+
+    theme: str
+    folder: Path
+    see_through: bool
+
+
+class _FoundLook(NamedTuple):
+    """What to show for that. Without a ``palette`` it is the usual look."""
+
+    palette: palettes.Palette | None
+    see_through: bool
+    problem: str = ""
 
 
 @dataclass(slots=True)
@@ -111,7 +132,8 @@ class DeskApp(ScreensApp):
     desktop and browser shells and to tests. A screen that writes files brackets its worker with
     ``begin_run()`` and ``end_run()``. ``clock`` is for the button there that starts the run.
     Without ``updates`` the app neither looks for new versions nor asks whether it may, and without
-    ``setup`` it never shows the first setup.
+    ``setup`` it never shows the first setup. ``terminal`` asks the terminal for its colours. That
+    happens here at once, and only when the saved theme is the one that has them.
     """
 
     class UpdateStep(Message):
@@ -135,6 +157,10 @@ class DeskApp(ScreensApp):
         )
     ]
     BINDINGS = [Binding("ctrl+c", "quit", "Quit", show=False)]
+
+    # Whether the ground is left to the terminal, whose own background then shows.
+    see_through: reactive[bool] = reactive(False)
+
     # Textual puts this class on every screen that another one covers.
     SUSPENDED_SCREEN_CLASS = "-covered"
 
@@ -146,6 +172,7 @@ class DeskApp(ScreensApp):
         clock: Callable[[], float] = monotonic,
         updates: UpdateCheck | None = None,
         setup: FirstSetup | None = None,
+        terminal: Callable[[], palettes.Palette | None] | None = None,
     ) -> None:
         # A task runs part of its work in child processes. Without this none of them starts.
         prepare_disposable_worker_runtime()
@@ -180,6 +207,19 @@ class DeskApp(ScreensApp):
         self._asking = False
         self._leaving = False
 
+        self._look = self._wanted_look()
+        # The terminal can only be asked before the app has started.
+        asked = terminal is not None and self._look.theme == palettes.TERMINAL
+        self._terminal = terminal() if terminal is not None and asked else None
+        self._no_terminal_colours = (
+            "This terminal doesn't tell its colours, so this is the usual look."
+            if asked
+            else "The colours of this terminal show from the next start on."
+        )
+        # The theme that was told of last, and what is wrong with it.
+        self._told = ("", "")
+        self._first_look = self._find_look(self._look)
+        self._show_look(self._first_look)
         self._usual_animations = self.animation_level
         self._apply_animations()
 
@@ -198,7 +238,70 @@ class DeskApp(ScreensApp):
             self.scroll_sensitivity_x = self.scroll_sensitivity_y = 1
         if self._settings_problem is not None:
             self.notify(self._settings_problem.message, severity="warning", markup=False)
+        self._tell_theme_problem(self._look, self._first_look)
         self._offer_setup()
+
+    def get_line_filters(self) -> Sequence[LineFilter]:
+        # Public, although textual/filter.py calls filters internal. See it at each new Textual.
+        filters = super().get_line_filters()
+        top = self.screen
+        if top.is_modal and top.styles.background.a < 1:
+            # That dialog leaves the ground out, also of the screen that it lets through.
+            return filters
+        return [*filters, *self.ground_filters]
+
+    @property
+    def ground_filters(self) -> tuple[LineFilter, ...]:
+        if not self.see_through or self.is_web:
+            return ()
+        ground = Color.parse(self.current_theme.background)
+        return (WithoutGround((ground.monochrome if self.no_color else ground).rich_color),)
+
+    def _wanted_look(self) -> _WantedLook:
+        settings = self.tasks.settings
+        see_through = settings.setting_value("ui_see_through") is True
+        return _WantedLook(settings.theme, themes_folder(settings.config_path), see_through)
+
+    def _find_look(self, wanted: _WantedLook) -> _FoundLook:
+        """Read the colours of a theme. One that can't be used leaves the usual look."""
+
+        try:
+            if wanted.theme == palettes.USUAL:
+                return _FoundLook(None, wanted.see_through)
+            if wanted.theme != palettes.TERMINAL:
+                return _FoundLook(palettes.find(wanted.theme, wanted.folder), wanted.see_through)
+        except palettes.ThemeError as error:
+            return _FoundLook(None, wanted.see_through, str(error))
+        # A ground like that of the terminal is best left to the terminal itself.
+        if self._terminal is not None:
+            return _FoundLook(self._terminal, see_through=True)
+        return _FoundLook(None, wanted.see_through, self._no_terminal_colours)
+
+    def _show_look(self, found: _FoundLook) -> None:
+        theme = DESK_THEME if found.palette is None else theme_of(found.palette)
+        if theme != self.current_theme:
+            self.register_theme(theme)
+            if self.theme == theme.name:
+                # The name is the same, but the colours are not.
+                self.mutate_reactive(App.theme)
+            else:
+                self.theme = theme.name
+        self.see_through = found.see_through
+
+    def _tell_theme_problem(self, wanted: _WantedLook, found: _FoundLook) -> None:
+        # The background can change while the same theme is still wrong in the same way.
+        told, self._told = self._told, (wanted.theme, found.problem)
+        if told == self._told:
+            return
+        # The settings of the browser are those of the terminal, where this theme may work.
+        if found.problem and not (self.is_web and wanted.theme == palettes.TERMINAL):
+            self.notify(found.problem, severity="warning", markup=False)
+
+    @work(group="look", exclusive=True, description="Read the theme")
+    async def _change_look(self, wanted: _WantedLook) -> None:
+        found = await asyncio.to_thread(self._find_look, wanted)
+        self._show_look(found)
+        self._tell_theme_problem(wanted, found)
 
     def _apply_animations(self) -> None:
         still = self.tasks.settings.setting_value("ui_no_animations") is True
@@ -288,6 +391,9 @@ class DeskApp(ScreensApp):
             defaults,
         )
         self._apply_animations()
+        if (wanted := self._wanted_look()) != self._look:
+            self._look = wanted
+            self._change_look(wanted)
 
     @on(TaskScreen.SettingsChanged)
     def take_settings(self, message: TaskScreen.SettingsChanged) -> None:

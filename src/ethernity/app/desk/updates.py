@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.color import Color
 from textual.containers import Horizontal, Vertical
 from textual.content import Content
 from textual.screen import Screen
@@ -51,6 +50,8 @@ class UpdateNews:
 class BigVersion(Static):
     """A version in blocks, in the colours of the logo."""
 
+    COMPONENT_CLASSES = {"big--start", "big--end"}
+
     def __init__(self, version: str) -> None:
         super().__init__(classes="big")
         self.version = version
@@ -61,8 +62,8 @@ class BigVersion(Static):
         ]
         if len(rows[0]) > _MOST_DOTS:
             return Content.styled(self.version, "bold")
-        colours = self.app.theme_variables
-        start, end = Color.parse(colours["primary"]), Color.parse(colours["secondary"])
+        start = self.get_component_styles("big--start").color
+        end = self.get_component_styles("big--end").color
         last = len(rows[0]) - 1
         lines = [
             Content.assemble(

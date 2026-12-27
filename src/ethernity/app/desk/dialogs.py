@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -14,6 +14,7 @@ from textual.await_complete import AwaitComplete
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
+from textual.filter import LineFilter
 from textual.geometry import Size
 from textual.message import Message
 from textual.reactive import reactive
@@ -108,6 +109,12 @@ class ScreensApp(App[None]):
     def __init__(self) -> None:
         super().__init__()
         self.drawing_goes_on: Signal[None] = Signal(self, "drawing goes on")
+
+    @property
+    def ground_filters(self) -> tuple[LineFilter, ...]:
+        """What leaves the ground to the terminal, while the user wants to see through it."""
+
+        return ()
 
     @contextmanager
     def batch_update(self) -> Generator[None, None, None]:
@@ -291,6 +298,13 @@ class DeskDialog(ModalScreen[_Answer], DeskScreen[_Answer]):
     """
 
     BINDINGS = [Binding("ctrl+c", "app.quit", "Quit", show=False)]
+
+    def get_line_filters(self) -> Sequence[LineFilter]:
+        # What it lets through is darkened first, so only the dialog on top can find the ground.
+        filters = super().get_line_filters()
+        if isinstance(self.app, ScreensApp) and self.app.screen is self:
+            return [*filters, *self.app.ground_filters]
+        return filters
 
 
 class AnswerButton(Button, inherit_bindings=False):
