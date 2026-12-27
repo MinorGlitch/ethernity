@@ -6,6 +6,7 @@ backup. ``backup_reader`` makes it, and ``open_backup`` keeps it.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -124,6 +125,26 @@ class OpenProblem:
     ways: tuple[WayOn, ...] = ()
 
 
+# What an update did with a file. The format has none for taking a file away.
+Change = Literal["new", "changed"]
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeWords:
+    """What is new or changed, in words such as "2 new"."""
+
+    change: Change
+    words: str
+
+
+def count_changes(changes: Iterable[Change]) -> tuple[ChangeWords, ...]:
+    """Say how many files are new, and how many changed. Nothing is said about none."""
+
+    counts = Counter(changes)
+    kinds: tuple[Change, ...] = ("new", "changed")
+    return tuple(ChangeWords(kind, f"{counts[kind]} {kind}") for kind in kinds if counts[kind])
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LoadedVersion:
     """The original or an update, or a gap where updates are missing.
@@ -133,6 +154,9 @@ class LoadedVersion:
     - ``words`` say what is special about it, such as "newest you loaded".
     - ``is_newest`` marks the newest that can be used. Loaded ones after it are left out.
     - ``files`` are the paths and sizes of everything in it. Empty unless it is usable.
+    - ``changes`` are the paths that are new or changed since the usable version before it.
+    - ``compared_with`` is the index of that version, only when other updates lie between the two.
+      What those did is among the ``changes`` then.
     """
 
     index: int
@@ -142,6 +166,22 @@ class LoadedVersion:
     fingerprint: str | None = None
     is_newest: bool = False
     files: tuple[tuple[str, int], ...] = field(default=(), repr=False)
+    changes: tuple[tuple[str, Change], ...] = field(default=(), repr=False)
+    compared_with: int | None = None
+
+    @property
+    def change_counts(self) -> tuple[ChangeWords, ...]:
+        """How many files are new, and how many changed."""
+
+        return count_changes(change for _, change in self.changes)
+
+    @property
+    def since(self) -> str:
+        """Words for ``compared_with``, to stand after the counts."""
+
+        if self.compared_with is None or not self.changes:
+            return ""
+        return f"since {version_name(self.compared_with) if self.compared_with else 'the original'}"
 
     @property
     def size(self) -> int:
@@ -542,6 +582,8 @@ def version_name(index: int) -> str:
 __all__ = [
     "BackupReading",
     "BackupSource",
+    "Change",
+    "ChangeWords",
     "LeftOut",
     "LoadedVersion",
     "NewestAnswer",
@@ -556,6 +598,7 @@ __all__ = [
     "VersionState",
     "WayOn",
     "WayOnKey",
+    "count_changes",
     "exports_in",
     "files_to_use",
     "files_with",

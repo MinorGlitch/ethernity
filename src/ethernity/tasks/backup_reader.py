@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -16,6 +16,7 @@ from ethernity.formats.extension_mode import UpdateMode
 from ethernity.tasks.backup_snapshot import (
     BackupReading,
     BackupSource,
+    Change,
     LoadedVersion,
     OpenBackupSnapshot,
     OpenProblem,
@@ -628,14 +629,19 @@ def _versions(
     )
     versions = [_usable_version(0, original, read[0], newest_words if newest == 0 else None)]
     missing: int | None = None
-    previous = 0
+    previous = usable = 0
     for update in updates:
         if update.index > previous + 1:
             versions.append(_gap(previous + 1, update.index - 1))
             missing = missing or previous + 1
         if update.index in read:
             words = newest_words if update.index == newest else None
-            version = _usable_version(update.index, update.doc_hash, read[update.index], words)
+            version = replace(
+                _usable_version(update.index, update.doc_hash, read[update.index], words),
+                changes=changes_between(_contents(read[usable]), _contents(read[update.index])),
+                compared_with=usable if usable < update.index - 1 else None,
+            )
+            usable = update.index
         else:
             alike = sum(other.index == update.index for other in updates) > 1
             signature, _ = pages.signatures[update.doc_hash]
@@ -660,6 +666,28 @@ def _usable_version(
         fingerprint=doc_hash.hex(),
         is_newest=newest_words is not None,
         files=tuple((entry.path, len(data)) for entry, data in result.extracted),
+    )
+
+
+def _contents(result: ChainRecoveryResult) -> dict[str, bytes]:
+    """The SHA-256 of each file by its path, as the pages have it. Nothing is hashed for it."""
+
+    return {entry.path: entry.sha256 for entry, _ in result.extracted}
+
+
+def changes_between(
+    before: Mapping[str, bytes], after: Mapping[str, bytes]
+) -> tuple[tuple[str, Change], ...]:
+    """What is new or changed ``after``. Both have the SHA-256 of each file by its path.
+
+    A file that is only in ``before`` is not told. Updates must not take one away, though a
+    cumulative one that was made without knowing an update before it can lack a file of that.
+    """
+
+    return tuple(
+        (path, "changed" if path in before else "new")
+        for path, content in after.items()
+        if before.get(path) != content
     )
 
 
@@ -688,4 +716,4 @@ def _gap(first: int, last: int) -> LoadedVersion:
     return LoadedVersion(index=first, name=name, state="not_loaded", words="not loaded")
 
 
-__all__ = ["read_backup"]
+__all__ = ["changes_between", "read_backup"]

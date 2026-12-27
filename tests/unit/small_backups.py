@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -49,6 +49,13 @@ PASSPHRASE = "zulu marmalade 4471"
 SETTINGS = DEFAULT_CONFIG_PATH
 FILES = {"legal/will.txt": b"To my sister", "legal/deed.txt": b"A house", "notes.txt": b"Notes"}
 UPDATES = ({"photos/a.jpg": b"one"}, {"photos/b.jpg": b"two two"}, {"keys.txt": b"three"})
+# Updates that also put another file in the place of one, once of the same size, or the same again.
+CHANGES = (
+    {"notes.txt": b"Nodes", "photos/a.jpg": b"one"},
+    {"legal/deed.txt": b"A house", "photos/a.jpg": b"one more"},
+    {"legal/will.txt": b"To my brother", "legal/old/will.txt": b"To nobody"},
+    {"notes.txt": b"Notes"},
+)
 _CHUNKING = ExtensionChunkingProfile(1, 16384, 4096, 65536)
 _ONE_CODE = 200
 
@@ -142,16 +149,19 @@ def small_backup(
     sealed: bool = False,
     seed: bytes = b"s" * 32,
     twice: bool = False,
+    changing: bool = False,
 ) -> SmallBackup:
     """Make an original with three files, and up to three updates that add one file each.
 
     ``twice`` makes the last update a second time with another file, so two have the same number.
+    With ``changing`` there are up to four updates, with the files in ``CHANGES``.
     """
 
     _, _, original = _original(sealed, seed)
-    made = [_update(number, number, mode, sealed, seed) for number in range(1, updates + 1)]
+    make = partial(_update, mode=mode, sealed=sealed, seed=seed, changing=changing)
+    made = [make(number, number) for number in range(1, updates + 1)]
     if twice:
-        made.append(_update(updates, updates + 1, mode, sealed, seed))
+        made.append(make(updates, updates + 1))
     return SmallBackup(original, tuple(document for document, _ in made), seed)
 
 
@@ -169,21 +179,23 @@ def _original(sealed: bool, seed: bytes) -> tuple[BackupManifest, bytes, SmallDo
 
 @cache
 def _update(
-    number: int, files: int, mode: UpdateMode, sealed: bool, seed: bytes
+    number: int, files: int, *, mode: UpdateMode, sealed: bool, seed: bytes, changing: bool
 ) -> tuple[SmallDocument, AuthenticatedExtensionChainLink]:
     """Make update ``number`` on the ones before it, with the files that come at ``files``."""
 
     manifest, payload, original = _original(sealed, seed)
+    before = partial(_update, mode=mode, sealed=sealed, seed=seed, changing=changing)
     chain = replay_authenticated_chain(
         manifest,
         payload,
         root_doc_hash=original.doc_hash,
         root_auth_payload=_auth(original.doc_hash, seed),
         expected_sign_pub=derive_public_key(seed),
-        extensions=tuple(_update(each, each, mode, sealed, seed)[1] for each in range(1, number)),
+        extensions=tuple(before(each, each)[1] for each in range(1, number)),
         root_chunking=_CHUNKING,
     )
-    plain = build_extension(chain, _scope(UPDATES[files - 1]), update_mode=mode).document
+    added = (CHANGES if changing else UPDATES)[files - 1]
+    plain = build_extension(chain, _scope(added), update_mode=mode).document
     document = _document(encode_extension_document(plain), seed)
     link = AuthenticatedExtensionChainLink(
         document.doc_hash, plain, _auth(document.doc_hash, seed), derive_public_key(seed)

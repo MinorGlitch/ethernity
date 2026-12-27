@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import count
 from pathlib import Path
@@ -25,7 +25,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, PrivateAttr
 
-from ethernity.tasks.backup_snapshot import Signatures
+from ethernity.tasks.backup_snapshot import Change, ChangeWords, Signatures, count_changes
 from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
 from ethernity.tasks.common_sections import unlock_section
 from ethernity.tasks.file_scan import (
@@ -428,14 +428,40 @@ def files_inside(version: LoadedVersion) -> FilesInside:
     )
 
 
+def changes_inside(version: LoadedVersion) -> dict[str, tuple[ChangeWords, ...]]:
+    """What the version did with its files, for each file and folder, by the path in the backup."""
+
+    around: dict[str, list[Change]] = {}
+    for path, change in version.changes:
+        folder = path
+        while folder := folder.rpartition("/")[0]:
+            around.setdefault(folder, []).append(change)
+    folders = {folder: count_changes(changes) for folder, changes in around.items()}
+    return folders | {path: (ChangeWords(change, change),) for path, change in version.changes}
+
+
+def changed_files(version: LoadedVersion) -> tuple[FileRow, ...]:
+    """The files that the version added or changed, from all folders."""
+
+    changed = dict(version.changes)
+    return _flat_rows((path, size) for path, size in version.files if path in changed)
+
+
 def find_files(version: LoadedVersion, part: str) -> tuple[FileRow, ...]:
     """The files that have ``part`` in their name, from all folders."""
 
-    rows = (
-        FileRow(key=path, name=path.rpartition("/")[2], folder=False, size=size, marked="yes")
+    return _flat_rows(
+        (path, size)
         for path, size in version.files
+        if part.casefold() in path.rpartition("/")[2].casefold()
     )
-    return with_shares(row for row in rows if part.casefold() in row.name.casefold())
+
+
+def _flat_rows(files: Iterable[tuple[str, int]]) -> tuple[FileRow, ...]:
+    return with_shares(
+        FileRow(key=path, name=path.rpartition("/")[2], folder=False, size=size, marked="yes")
+        for path, size in files
+    )
 
 
 def _listed_folders(
