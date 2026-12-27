@@ -439,8 +439,13 @@ class OpenRun(OpenDialog):
     async def wait_for_button(self) -> None:
         """Wait until the button that starts is on, and drawn. It takes no press yet."""
         await self.desk.until(
-            lambda: "go" in self.footer and self.clock.looks > 0, "the button that starts"
+            lambda: "go" in self.footer and self._start_is_drawn(), "the button that starts"
         )
+
+    def _start_is_drawn(self) -> bool:
+        # Its time starts when it is drawn. Moving the clock before that would lose the press.
+        starts = [answer for answer in self.host.screen.query(Answer) if answer.act == "create"]
+        return any(not start.disabled and str(start.label) in self.desk.text for start in starts)
 
     def press_enter_with_the_focus(self) -> None:
         """Press enter at the moment when a button gets the focus, before it is drawn."""

@@ -8,8 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from textual.app import App, ComposeResult
+from textual.widgets import Static
 
-from ethernity.app.desk.run_screen import RunJob, RunScreen
+from ethernity.app.desk.run_screen import RunJob, RunScreen, Scroller
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import some_records
@@ -66,6 +68,24 @@ async def test_a_file_is_shown_without_a_slash(tmp_path: Path) -> None:
     async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
         await last_look.wait_for_look()
         assert last_look.place_lines("/home") == ["/home/ada/", "kit.pdf"]
+
+
+class GrowingText(App[None]):
+    CSS = "Scroller { height: 5; }"
+
+    def compose(self) -> ComposeResult:
+        with Scroller():
+            yield Static("one line")
+
+
+@on_the_desk
+async def test_text_that_grows_out_of_sight_can_be_read_on() -> None:
+    app = GrowingText()
+    async with app.run_test(size=(40, 10)) as pilot:
+        assert not app.query_one(Scroller).below
+        app.query_one(Static).update("\n".join("ten lines."))
+        await pilot.pause()
+        assert app.query_one(Scroller).below
 
 
 @on_the_desk

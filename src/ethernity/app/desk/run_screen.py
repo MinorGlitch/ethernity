@@ -519,6 +519,10 @@ class Scroller(VerticalScroll):
     def on_resize(self) -> None:
         self._look_for_more()
 
+    def watch_virtual_size(self) -> None:
+        # What is in it can grow while its own size stays, and then there is no resize.
+        self._look_for_more()
+
     def _look_for_more(self) -> None:
         self.above = self.scroll_y > 0
         self.below = self.scroll_y < self.max_scroll_y
