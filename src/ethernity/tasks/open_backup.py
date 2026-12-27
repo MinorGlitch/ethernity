@@ -64,7 +64,8 @@ class OpenBackup:
     """The backup that is open now. The app keeps one, and every task works on it.
 
     Changing what is loaded makes a new reading necessary: hand ``reading()`` to a worker that
-    calls ``read_backup``, and give what it returns to ``store``. Then call ``end_trial``.
+    calls ``read_backup`` and then ``forget_lost_scans``, and give what was read to ``store``.
+    Then call ``end_trial``.
 
     Only one worker may read at a time, because the sessions are not made for two. Whoever reads
     holds ``turn``, also when another backup is opened or another screen asks meanwhile.
@@ -316,6 +317,19 @@ class OpenBackup:
         pages = source.paths if source is not None else ()
         return (*pages, *self._sheet_files)
 
+    def forget_lost_scans(self) -> None:
+        """Keep nothing of files that have changed or are gone. They can have shares of the key.
+
+        It looks at every scanned file on the disk, so call it from the worker that has read.
+        """
+
+        self._keep_used_scans(look_at_disk=True)
+
+    def _keep_used_scans(self, *, look_at_disk: bool) -> None:
+        # A look that goes on forgets its own files in the end.
+        scans, used = self._scans, (*self._loaded_files(), *self._looks.files())
+        scans.keep_only(used, look_at_disk=look_at_disk)
+
     def store(self, reading: BackupReading, snapshot: OpenBackupSnapshot) -> bool:
         """Take over what a worker found. False when it is late: something changed since."""
 
@@ -324,11 +338,9 @@ class OpenBackup:
         if reading.session is not self._session:
             return False
         self._read, self._snapshot, self._unlocks = reading, snapshot, None
-        # A shard that is no longer loaded must not stay in memory.
-        # This is the thread of the screen, so it does not ask the disk whether a file has changed.
-        # Whatever asks for its scan does. A look that goes on forgets its own files in the end.
-        used = (*self._loaded_files(), *self._looks.files())
-        self._scans.keep_only(used, look_at_disk=False)
+        # A shard that is no longer loaded must not stay in memory. This is the thread of the
+        # screen, so the disk is not asked here: ``forget_lost_scans`` has done that.
+        self._keep_used_scans(look_at_disk=False)
         self._files = self._files.with_shards(reading.sheet_files)
         newest = snapshot.newest.fingerprint if snapshot.newest is not None else None
         if self._answer is not None and newest is not None and self._answer[1] != newest:

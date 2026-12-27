@@ -65,6 +65,7 @@ class Opened:
         self.steps = []
         reading = self.backup.reading()
         found = read_backup(replace(reading, tell=self._hear))
+        self.backup.forget_lost_scans()
         assert self.backup.store(reading, found)
         return found
 
@@ -399,6 +400,24 @@ def test_a_shard_that_is_no_longer_loaded_is_forgotten(
 
     assert loaded == [["stray-1.png"], ["right-1.png"], ["right-1.png", "stray-1.png"]]
     assert scans.counts["stray-1.png"] == 2
+
+
+def test_a_shard_that_is_gone_is_forgotten_with_the_next_reading(
+    small: SmallBackup, will: Path, tmp_path: Path, scans: CountedScans
+) -> None:
+    """It comes back with the same version when its folder does. So only a new scan shows it."""
+
+    shards = write_scans(tmp_path / "shards", shard=small.sheets()[:1])
+    desk = opened(files_in(will))
+    desk.backup.load_sheets([shards / "shard-1.png"])
+    assert [sheet.number for sheet in desk.read().sheets] == [1]
+
+    away = shards.rename(tmp_path / "away")
+    desk.read_again()
+    away.rename(shards)
+
+    assert [sheet.number for sheet in desk.read_again().sheets] == [1]
+    assert scans.counts["shard-1.png"] == 2
 
 
 def test_an_exported_shard_that_is_no_longer_loaded_is_forgotten_too(

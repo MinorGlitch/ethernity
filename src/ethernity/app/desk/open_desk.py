@@ -509,6 +509,8 @@ class OpenDesk(TaskScreen):
             told = replace(reading, tell=partial(self._tell, number))
             with Attempt():
                 snapshot = await ExecutionControl().run_in_thread(partial(self._read, told))
+            with Attempt():
+                await ExecutionControl().run_in_thread(self.opened.forget_lost_scans)
         self.post_message(OpenDesk.ReadingEnded(reading, snapshot))
 
     @on(ReadingEnded)

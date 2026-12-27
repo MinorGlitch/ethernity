@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.task_panel import TaskPanel
 from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.counted_scans import CountedScans, count_scans
 from tests.support.desk_backup import on_the_desk
@@ -198,6 +199,36 @@ async def test_sheets_that_do_not_suffice_leave_an_open_backup_open(tmp_path: Pa
         # This line is only there when the task can use the backup.
         await opened.wait_to_see("signed, unlocked", "one new combined backup")
         assert opened.tasks.rebuild.passphrase is None
+
+
+@on_the_desk
+async def test_the_scan_of_a_shard_whose_file_is_gone_is_forgotten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shard comes back with the same version when its folder does. Only a new scan shows it."""
+
+    scans, backup = count_scans(monkeypatch), small_backup()
+    folder = write_scans(tmp_path / "will", page=backup.signed)
+    shards = write_scans(tmp_path / "shards", first=backup.sheets(needed=3, total=3)[:1])
+    others = write_scans(tmp_path / "others", second=backup.sheets(needed=3, total=3)[1:2])
+    first, second = shards / "first-1.png", others / "second-1.png"
+    async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
+
+        async def load(shard: Path) -> None:
+            opened.host.opened_backup.load_sheets([shard])
+            opened.screen.post_message(TaskPanel.BackupChanged())
+            await opened.desk.until(
+                lambda: opened.host.opened_backup.snapshot is not None, "the reading"
+            )
+
+        await opened.wait_to_see("signed, locked")
+        await load(first)
+        away = shards.rename(tmp_path / "away")
+        await load(second)
+        away.rename(shards)
+        await load(first)
+        assert opened.host.opened_backup.sheet_files == (second, first)
+    assert scans.counts["first-1.png"] == 2
 
 
 @on_the_desk
