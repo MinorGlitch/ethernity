@@ -1,0 +1,48 @@
+"""A look at the folder to save in holds the task, so the panel must not keep it when it ends."""
+
+import gc
+from pathlib import Path
+
+import pytest
+
+from ethernity.extensions.recovery import ChainRecoveryResult
+from ethernity.tasks.backup_snapshot import BackupSource
+from ethernity.tasks.source_assessment import RecoveryTaskState
+from tests.support.desk_backup import on_the_desk
+from tests.support.desk_open import open_backup
+from tests.unit.small_backups import PASSPHRASE, small_backup, write_scans
+
+
+def _kept() -> tuple[int, int]:
+    """How many tasks with the passphrase are alive, and how many decrypted backups."""
+
+    gc.collect()
+    alive = gc.get_objects()
+    tasks = [
+        task
+        for task in alive
+        if isinstance(task, RecoveryTaskState) and task.passphrase == PASSPHRASE
+    ]
+    return len(tasks), sum(1 for found in alive if type(found) is ChainRecoveryResult)
+
+
+@pytest.mark.parametrize("task", ["restore", "rebuild"])
+@on_the_desk
+async def test_nothing_of_a_backup_stays_when_another_one_is_opened(
+    task: str, tmp_path: Path
+) -> None:
+    pages = write_scans(tmp_path / "will", page=small_backup().original.signed)
+    write_scans(tmp_path / "other", page=small_backup(seed=b"o" * 32).original.signed)
+
+    async with open_backup(tmp_path, task=task, source=BackupSource("folder", (pages,))) as opened:
+        await opened.wait_to_see("signed, locked")
+        await opened.type_passphrase()
+        await opened.wait_to_see("signed, unlocked")
+        await opened.nothing_at_work()
+        assert _kept()[0] > 0
+
+        await opened.open("other")
+        await opened.wait_to_see("signed, locked")
+        await opened.nothing_at_work()
+
+        assert _kept() == (0, 0)

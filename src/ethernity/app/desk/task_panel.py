@@ -416,11 +416,16 @@ class TaskPanel(Vertical):
 
     @work(group="folder", exclusive=True, description="Look at the folder to save in")
     async def _find_out(self, asked: _FolderLook) -> None:
-        while asked.again:
-            asked.again = False
-            found = await ExecutionControl().run_in_thread(asked.look)
-            if not asked.again:
-                asked.take(found)
+        try:
+            while asked.again:
+                asked.again = False
+                found = await ExecutionControl().run_in_thread(asked.look)
+                if not asked.again:
+                    asked.take(found)
+        finally:
+            # The look holds the task, with its passphrase and what it has decrypted.
+            if self._folder_look is asked:
+                self._folder_look = None
 
     @on(Worker.StateChanged)
     def wait_for_change(self, event: Worker.StateChanged) -> None:
