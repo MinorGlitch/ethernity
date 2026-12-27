@@ -16,7 +16,10 @@ class KeptSize:
     It never keeps what was packed. Whoever counts for a screen owns one, so it ends with that.
     Several counts can use it at once.
 
-    A name tells everything that decides the size, and holds nothing secret.
+    A name tells everything that decides the size, and holds nothing secret. Files are named by
+    what the disk says of them, such as their size and the time of their last change. A program
+    that writes through a memory map can change a file without the disk saying so until it lets go
+    of the map. Until then the size is that of before. What is made is always read anew.
     """
 
     def __init__(self) -> None:
