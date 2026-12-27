@@ -34,6 +34,9 @@ OWN_COLOURS = {
     "doc-sheet": "#F59AC6",
     "doc-key": "#BDA2FF",
     "doc-inventory": "#A9B0CC",
+    # Words about a file. They are read on the lit row too, which is paler than a slab.
+    "file-new": "#7FE0B2",
+    "file-changed": "#8FA8FF",
     "paper": "#F2EFE8",
     "paper-ink": "#1D1F27",
     # What lies over a printed page that nobody has checked yet.
@@ -196,6 +199,8 @@ def theme_of(palette: Palette) -> Theme:
         "doc-sheet": shown(palette.magenta, "doc-sheet", 3),
         "doc-key": shown(palette.key, "doc-key", 3),
         "doc-inventory": muted,
+        "file-new": _readable(green, raised, 4.5, towards=end),
+        "file-changed": _readable(accent, raised, 4.5, towards=end),
         # On a light desk a page that is as pale as the ground would not be seen at all.
         "unchecked": quiet if dark else step(0.45),
         "unchecked-card": ground if dark else step(0.45),

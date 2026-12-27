@@ -63,6 +63,8 @@ USUAL_VARIABLES = {
     "doc-sheet": "#F59AC6",
     "doc-key": "#BDA2FF",
     "doc-inventory": "#A9B0CC",
+    "file-new": "#7FE0B2",
+    "file-changed": "#8FA8FF",
     "paper": "#F2EFE8",
     "paper-ink": "#1D1F27",
     "border": "#8FA8FF",
@@ -127,6 +129,11 @@ _WRITTEN = [
     *(("foreground", ground, 4.5) for ground in ("background", "surface", "slab-lit", "raised")),
     *(("ink", ground, 4.5) for ground in ("accent", "warning", "success", "error", "muted")),
     *((mark, "slab-lit", 4.5) for mark in ("accent", "warning", "success", "error", "muted")),
+    *(
+        (words, ground, 4.5)
+        for words in ("file-new", "file-changed")
+        for ground in ("surface", "slab-lit", "raised-quiet", "raised")
+    ),
     ("ink-quiet", "accent", 4.5),
     ("ink", "accent-quiet", 3.4),
     ("muted", "raised", 4.5),

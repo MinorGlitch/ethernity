@@ -54,6 +54,14 @@ FileTree {
         color: $error;
         text-style: strike;
     }
+    & > .file-tree--new {
+        color: $file-new;
+        text-style: not bold;
+    }
+    & > .file-tree--changed {
+        color: $file-changed;
+        text-style: not bold;
+    }
     & > .file-tree--bar {
         color: $accent;
     }

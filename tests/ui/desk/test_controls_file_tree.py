@@ -10,6 +10,7 @@ import pytest
 from textual.widgets import Input, Tree
 
 from ethernity.app.desk.controls import FileTree
+from ethernity.tasks.backup_snapshot import ChangeWords
 from ethernity.tasks.file_scan import FileRow
 from tests.support.desk_sampler import OpenStand, stand
 
@@ -260,6 +261,44 @@ def test_a_long_name_is_cut_and_keeps_its_size_in_line() -> None:
         strips = [tree.render_line(y) for y in range(3)]
         assert {strip.cell_length for strip in strips} == {tree.size.width}
         assert all(strip.text.rstrip().endswith("1.4 KB") for strip in strips)
+
+    with_tree(check, tree)
+
+
+def test_a_long_folder_gives_way_to_the_name_of_its_file_and_what_changed() -> None:
+    folders = ("a", "folder/" * 30, "folder/" * 30, "資料/" * 40)
+    names = ("short.txt", "short.txt", "x" * 40, "x" * 300)
+    tree = FileTree(mode="viewing")
+    tree.rows = tuple(
+        FileRow(key=str(place), name=name, folder=False, size=1_400)
+        for place, name in enumerate(names)
+    )
+
+    async def check(opened: OpenStand, tree: FileTree) -> None:
+        tree.facts = {str(place): folder for place, folder in enumerate(folders)}
+        tree.changes = {str(place): (ChangeWords("changed", "changed"),) for place in range(4)}
+        await opened.pilot.pause()
+        strips = [tree.render_line(y) for y in range(4)]
+        assert {strip.cell_length for strip in strips} == {tree.size.width}
+        near, far, longer, longest = (strip.text.split() for strip in strips)
+        assert near == ["short.txt", "a", "changed", "1.4", "KB"]
+        for name, said in (("short.txt", far), ("x" * 40, longer)):
+            assert [said[0], *said[2:]] == [name, "changed", "1.4", "KB"]
+            assert said[1].startswith("folder/") and said[1].endswith("…")
+        # With no room for the folder at all, the name is cut too.
+        assert longest[0].endswith("x…") and longest[1:] == ["changed", "1.4", "KB"]
+
+    with_tree(check, tree)
+
+
+def test_the_number_of_files_does_not_give_way_to_the_name_of_a_folder() -> None:
+    tree = FileTree(mode="viewing")
+    tree.rows = (FileRow(key="1", name="x" * 300, folder=True, size=1_400, count=12),)
+
+    async def check(opened: OpenStand, tree: FileTree) -> None:
+        tree.changes = {"1": (ChangeWords("new", "2 new"), ChangeWords("changed", "1 changed"))}
+        await opened.pilot.pause()
+        assert "x… 12 files  2 new, 1 changed " in lines(tree)[0]
 
     with_tree(check, tree)
 
@@ -785,6 +824,23 @@ def test_the_first_row_seen_takes_over_when_the_one_at_the_top_is_gone() -> None
         tree.rows = LONG[: top - 5] + LONG[top + 2 :]
         await opened.pilot.pause()
         assert place(tree, f"row-{top + 2:03}")[1] == line
+
+    with_tree(check, long_list())
+
+
+def test_a_lit_row_in_view_stays_there_when_rows_come_between_it_and_the_first_one() -> None:
+    async def check(opened: OpenStand, tree: FileTree) -> None:
+        await opened.press("end")
+        await opened.pilot.wait_for_animation()
+        last, line = LONG[-1], tree.cursor_line
+        top = tree.scroll_offset.y
+        assert top <= line < top + tree.size.height
+        tree.rows = (*LONG[:-1], *(replace(LONG[0], key=f"/n/{n}") for n in range(5)), last)
+        await opened.pilot.pause()
+        assert under_cursor(tree) == last.key
+        assert tree.cursor_line == line + 5
+        top = tree.scroll_offset.y
+        assert top <= tree.cursor_line < top + tree.size.height
 
     with_tree(check, long_list())
 

@@ -23,6 +23,7 @@ from textual.renderables.bar import Bar
 from textual.widgets import Button, Label, ListItem, ListView, ProgressBar, Tabs, Tree
 from textual.widgets.tree import TreeNode
 
+from ethernity.tasks.backup_snapshot import ChangeWords
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.file_scan import PROBLEM_WORDS, FileRow, MarkState, format_size
 from ethernity.tasks.file_summary import format_count
@@ -60,6 +61,8 @@ _SIZE_WIDTH, _GAP, _BAR_WIDTH = 9, 2, 12
 # Where something is chosen, what is known about a row stands right after the names. The names get
 # this much room, and more when one is longer, as long as this much is left for the facts.
 _USUAL_NAMES, _LEAST_FACTS = 32, 18
+# The least room for the folder after a name: a gap, a letter and the sign that more was cut.
+_LEAST_WORDS = 3
 # The least width in which files are viewed with their bars.
 _ROOM_FOR_BARS = 50
 
@@ -81,10 +84,14 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
     ``rows`` is the top level. ``inside`` has the rows of each folder that was listed, by the key of
     the folder. A folder opens when its rows first come in, unless the user closed it before; after
     that the user decides. Stock ``Tree.NodeExpanded`` tells the screen which folder to list. New
-    rows never move what the user looks at, also when the row under the cursor is not in view.
+    rows don't move what the user looks at, also when the row under the cursor is not in view. When
+    it is, the list moves only as far as it must to keep it there.
 
     ``facts`` has a few words about a row, by its key, such as "2 PDFs". They take the place of the
     number of files. Where something is chosen, the problem of a row takes the place of both.
+    ``changes`` has what is new or changed about a row, by its key, and stands after them.
+    What is known about a file is the folder it is in, when the files of many folders are listed.
+    That gives way to a long name. The number of files in a folder does not.
 
     Code that opens or closes a folder uses ``action_open_folder`` and ``action_close_folder``. The
     ``expand`` and ``collapse`` of a node don't tell the tree what the user wants before the next
@@ -102,6 +109,8 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
         "file-tree--reason",
         "file-tree--refused",
         "file-tree--gone",
+        "file-tree--new",
+        "file-tree--changed",
         "file-tree--size",
         "file-tree--bar",
         "file-tree--rest",
@@ -138,6 +147,7 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
     rows: reactive[tuple[FileRow, ...]] = reactive(())
     inside: reactive[Mapping[str, tuple[FileRow, ...]]] = reactive(dict)
     facts: reactive[Mapping[str, str]] = reactive(dict)
+    changes: reactive[Mapping[str, tuple[ChangeWords, ...]]] = reactive(dict)
     mode: reactive[Literal["marking", "viewing", "choosing"]] = reactive("marking", bindings=True)
 
     def __init__(
@@ -171,6 +181,9 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
     def watch_facts(self) -> None:
         self._draw_again()
 
+    def watch_changes(self) -> None:
+        self._draw_again()
+
     def watch_mode(self) -> None:
         self.set_class(self.mode == "choosing", "-choosing")
         self._draw_again()
@@ -185,6 +198,20 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
         for node in self._nodes_below(self.root):
             if node.data is not None and node.data.key == key:
                 self.move_cursor(node)
+
+    def light_first(self, keys: Sequence[str]) -> None:
+        """Light the first of these rows that is listed. One in a closed folder is not."""
+
+        # Asking for the last line gives the rows their lines. Those in a closed folder have none.
+        if self.last_line < 0:
+            return
+        listed = {
+            node.data.key
+            for node in self._nodes_below(self.root)
+            if node.data is not None and node.line >= 0
+        }
+        if (key := next((key for key in keys if key in listed), None)) is not None:
+            self.light(key)
 
     def _show_rows(self) -> None:
         nodes = list(self._nodes_below(self.root))
@@ -216,9 +243,13 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
             self._draw_again()
 
     def _rebuild(self, nodes: list[TreeNode[FileRow]]) -> None:
-        """List all rows anew. The cursor, the open folders and the place in the list stay."""
+        """List all rows anew. The cursor, the open folders and the place in the list stay.
+
+        A lit row that was in view stays in view, also when the place has to move for that.
+        """
 
         row, cursor, top = self._row, self.cursor_line, self.scroll_offset.y
+        height = self.scrollable_content_region.height
         in_view = [self.get_node_at_line(line) for line in range(top, top + self.size.height)]
         self._note_open_folders(nodes)
         self.unselect()
@@ -243,8 +274,12 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
         )
         beside = min(max(cursor + moved, 0), self.last_line)
         self.cursor_line = beside if row is None else lines.get(row.key, beside)
-        if moved:
-            self.scroll_to(y=top + moved, animate=False)
+        place = top + moved
+        if top <= cursor < top + height:
+            # The lit row can have moved further than the first one in view. It stays in view.
+            place = min(max(place, self.cursor_line - height + 1), self.cursor_line)
+        if place != top:
+            self.scroll_to(y=place, animate=False)
 
     def _note_open_folders(self, nodes: list[TreeNode[FileRow]]) -> None:
         """Remember which folders the user closed, also of those that are not listed now.
@@ -376,13 +411,26 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
             name = Text.assemble(("  ", style), name)
         fact = self._fact(row)
         about = Text(f" {fact}" if fact and fact != shown_text(row.problem or "") else "", off)
+        changes = self._changes(row, style)
         right = self._right_columns(row, style, words)
 
         room = self.scrollable_content_region.width - _depth(node) * self.guide_depth
-        room -= left.cell_len + about.cell_len + right.cell_len
+        room -= left.cell_len + changes.cell_len + right.cell_len
+        if not row.folder:
+            about = _cut_words(about, room - name.cell_len)
+        room -= about.cell_len
         name.truncate(max(room, 1), overflow="ellipsis")
         gap = Text(" " * max(room - name.cell_len, 0), style)
-        return Text.assemble(left, name, about, gap, right)
+        return Text.assemble(left, name, about, changes, gap, right)
+
+    def _changes(self, row: FileRow, style: Style) -> Text:
+        """What is new or changed, with a gap before it."""
+
+        words = Text(style=self._part("off", style))
+        for number, found in enumerate(self.changes.get(row.key, ())):
+            words.append(", " if number else "  ")
+            words.append(found.words, self._part(found.change, style))
+        return words
 
     def _fact(self, row: FileRow) -> str:
         """What is known about a row, or else how many files are in it."""
@@ -478,6 +526,15 @@ class FileTree(Tree[FileRow], inherit_bindings=False):
         """The look that the style sheet gives to one part of a row."""
 
         return style + self.get_component_rich_style(f"file-tree--{part}", partial=True)
+
+
+def _cut_words(words: Text, room: int) -> Text:
+    """As much of the words as there is room for. Less than a letter of them says nothing."""
+
+    if room < _LEAST_WORDS:
+        return Text()
+    words.truncate(room, overflow="ellipsis")
+    return words
 
 
 def _place(node: TreeNode[FileRow]) -> tuple[str | None, str | None]:
