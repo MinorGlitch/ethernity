@@ -450,6 +450,8 @@ def _migrate_user_config(path: Path) -> bool:
     newline = "\r\n" if b"\r\n" in path.read_bytes() else "\n"
     temp_path = target.with_name(f"{target.name}.tmp")
     temp_path.write_text(updated, encoding="utf-8", newline=newline)
+    # A file that only its owner may read stays one.
+    shutil.copymode(target, temp_path)
     temp_path.replace(target)
     return True
 

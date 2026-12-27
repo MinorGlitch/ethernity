@@ -546,6 +546,21 @@ qr_payload_codec = "raw"
                 self.assertEqual(migrated.replace(ending, ""), "".join(migrated.splitlines()))
                 self.assertEqual(sorted(kept.parent.iterdir()), [kept])
 
+    @unittest.skipIf(sys.platform == "win32", "Windows keeps no such rights")
+    def test_a_migrated_file_keeps_who_may_read_it(self) -> None:
+        for rights in (0o600, 0o640, 0o644):
+            with self.subTest(oct(rights)), tempfile.TemporaryDirectory() as tmpdir:
+                path = Path(tmpdir) / "ethernity" / "config.toml"
+                path.parent.mkdir()
+                path.write_text('[page]\nsize = "A5"\n', encoding="utf-8")
+                path.chmod(rights)
+
+                with mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmpdir}):
+                    installer.migrate_existing_user_config()
+
+                self.assertIn('theme = "ethernity"', path.read_text(encoding="utf-8"))
+                self.assertEqual(path.stat().st_mode & 0o777, rights)
+
     @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "Nothing is locked here")
     def test_a_link_into_a_locked_folder_is_replaced(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
