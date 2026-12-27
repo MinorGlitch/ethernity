@@ -263,6 +263,25 @@ async def test_a_wrong_theme_is_told_once_and_not_for_every_other_setting(tmp_pa
 
 
 @on_the_desk
+async def test_another_mistake_in_the_same_theme_is_told(tmp_path: Path) -> None:
+    (tmp_path / "themes").mkdir()
+    mine = tmp_path / "themes" / "mine.toml"
+    mine.write_text("", encoding="utf-8")
+
+    async with _themed(tmp_path, "mine") as desk:
+        await desk.until(lambda: desk.sees("background is missing"), "the first mistake")
+        desk.app.clear_notifications()
+        mine.write_text('background = "#203040"\n', encoding="utf-8")
+        await desk.press("comma")
+        await desk.until(lambda: desk.sees("Background"), "the settings")
+        settings = OpenSettings(desk, tmp_path / "config.toml")
+
+        await settings.light("Background")
+        await desk.press("right")
+        await desk.until(lambda: desk.sees("foreground is missing"), "the other mistake")
+
+
+@on_the_desk
 async def test_a_terminal_that_cannot_be_asked_is_not_offered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
