@@ -125,18 +125,18 @@ def test_a_new_folder_is_made_and_lit(tmp_path: Path) -> None:
     with_picker(tmp_path, check, takes="folders")
 
 
-@pytest.mark.parametrize("name", [".", "..", "one/two", " "])
-def test_a_new_folder_needs_a_plain_name(tmp_path: Path, name: str) -> None:
+def test_a_new_folder_needs_a_plain_name(tmp_path: Path) -> None:
     async def check(opened: OpenDialog, records: Path) -> None:
         before = sorted(tmp_path.rglob("*"))
-        await opened.press("n")
-        await opened.type(name)
-        await opened.press("enter")
-        await opened.wait_to_see("Type a name, without a folder in it.")
-        assert sorted(tmp_path.rglob("*")) == before
-        await opened.press("escape")
-        await opened.wait_until_gone("Type a name")
-        assert opened.answers == []
+        for name in (".", "..", "one/two", " "):
+            await opened.press("n")
+            await opened.type(name)
+            await opened.press("enter")
+            await opened.wait_to_see("Type a name, without a folder in it.")
+            assert sorted(tmp_path.rglob("*")) == before, name
+            await opened.press("escape")
+            await opened.wait_until_gone("Type a name")
+            assert opened.answers == [], name
 
     with_picker(tmp_path, check, takes="folders")
 
@@ -287,7 +287,8 @@ def test_a_file_gives_its_name_and_its_folder_to_the_new_one(tmp_path: Path) -> 
 )
 def test_a_name_that_no_file_can_have_is_refused(tmp_path: Path, name: str, words: str) -> None:
     async def check(opened: OpenDialog, records: Path) -> None:
-        await opened.type(name)
+        if name:
+            await opened.type(name)
         await opened.press("enter")
         await opened.wait_to_see(words)
         assert opened.answers == []

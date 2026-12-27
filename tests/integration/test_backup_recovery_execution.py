@@ -15,8 +15,12 @@
 
 import hashlib
 import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from ethernity.config import AppConfig
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
 from ethernity.core.models import DocumentPlan
 from ethernity.crypto import decrypt_bytes, encrypt_bytes_with_passphrase
@@ -34,6 +38,9 @@ from ethernity.formats.document_codec import (
     extract_payloads,
 )
 from ethernity.formats.manifest import PAYLOAD_CODEC_GZIP, PAYLOAD_CODEC_RAW, BackupFile
+from ethernity.qr.codec import QrConfig
+from ethernity.render.types import DocumentOrigin
+from ethernity.workflows.backup import execution
 from ethernity.workflows.backup.execution import (
     _create_auth_frame,
     _prepare_backup_document,
@@ -42,6 +49,8 @@ from ethernity.workflows.recovery.execution import decrypt_manifest_extract_sele
 from ethernity.workflows.recovery.models import RecoveryUnlockStatus
 from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource, RecoverySourceFields
+from ethernity.workflows.shared.operation_types import InputFile
+from tests.support.quick_age import encrypt_quickly
 
 
 class StubInputFile:
@@ -267,7 +276,7 @@ class TestCompressedBackupSizeLimits(unittest.TestCase):
         plan = DocumentPlan(sealed=False, sharding=None, signing_seed_sharding=None)
 
         backup_document, _ = _prepare_backup_document(input_files, plan, sign_priv, "file", [])
-        ciphertext, _ = encrypt_bytes_with_passphrase(backup_document, passphrase="test passphrase")
+        ciphertext = encrypt_quickly(backup_document, "test passphrase")
         self.assertLessEqual(len(ciphertext), MAX_CIPHERTEXT_BYTES)
 
         plaintext = decrypt_bytes(ciphertext, passphrase="test passphrase")
@@ -276,15 +285,40 @@ class TestCompressedBackupSizeLimits(unittest.TestCase):
         self.assertEqual(len(extracted), 1)
         self.assertEqual(extracted[0][1], raw_payload)
 
-    def test_incompressible_payload_still_exceeds_ciphertext_limit(self) -> None:
-        sign_priv, _ = generate_signing_keypair()
+    def test_incompressible_payload_that_exceeds_the_limit_is_neither_saved_nor_read(self) -> None:
         raw_payload = os.urandom(MAX_CIPHERTEXT_BYTES + 50_000)
-        input_files = [StubInputFile("large.bin", raw_payload)]
-        plan = DocumentPlan(sealed=False, sharding=None, signing_seed_sharding=None)
+        encrypted: list[bytes] = []
 
-        backup_document, _ = _prepare_backup_document(input_files, plan, sign_priv, "file", [])
-        ciphertext, _ = encrypt_bytes_with_passphrase(backup_document, passphrase="test passphrase")
+        def encrypt(data: bytes, *, passphrase: str, passphrase_words: int | None):
+            encrypted.append(encrypt_quickly(data, passphrase))
+            return encrypted[-1], passphrase
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(execution, "encrypt_bytes_with_passphrase", encrypt),
+        ):
+            output_dir = Path(folder) / "backup"
+            with self.assertRaisesRegex(ValueError, "^ciphertext exceeds MAX_CIPHERTEXT_BYTES "):
+                execution.run_backup(
+                    input_files=[InputFile(None, "large.bin", raw_payload, 0)],
+                    base_dir=None,
+                    output_dir=output_dir,
+                    plan=DocumentPlan(sealed=False, sharding=None, signing_seed_sharding=None),
+                    passphrase="test passphrase",
+                    config=AppConfig(
+                        design_name="sentinel",
+                        paper_size="A4",
+                        qr_config=QrConfig(),
+                        qr_chunk_size=1024,
+                    ),
+                    render_origin=DocumentOrigin(kind="root_backup"),
+                )
+            self.assertFalse(output_dir.exists())
+
+        [ciphertext] = encrypted
         self.assertGreater(len(ciphertext), MAX_CIPHERTEXT_BYTES)
+        with self.assertRaisesRegex(ValueError, "^ciphertext exceeds the hard limit "):
+            decrypt_bytes(ciphertext, passphrase="test passphrase")
 
 
 if __name__ == "__main__":

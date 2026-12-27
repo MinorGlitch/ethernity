@@ -3,7 +3,8 @@
 ``python desk_terminal_write_app.py <folder> <rendering | saving | idle>``. It backs up
 ``input.txt`` of the folder to its ``out``, on the usual screens. It makes the file ``started``
 when it writes, and waits for the file ``release``. When it was told to end, it makes the file
-``ending``.
+``ending``, and before that ``told-by-signal`` or ``told-by-server``. The server of the browser
+mode tells it only when it has stopped itself, and then waits for it.
 """
 
 from __future__ import annotations
@@ -80,7 +81,9 @@ class WriteDesk(DeskApp):
             self.screen.post_message(Home.Opened("backup"))
 
     @on(DesktopShutdownRequested)
-    def tell_the_test(self) -> None:
+    def tell_the_test(self, event: DesktopShutdownRequested) -> None:
+        # The server never asks to cancel the write.
+        (DIRECTORY / ("told-by-signal" if event.cancel_write else "told-by-server")).touch()
         (DIRECTORY / "ending").touch()
 
     @on(Tree.NodeHighlighted)

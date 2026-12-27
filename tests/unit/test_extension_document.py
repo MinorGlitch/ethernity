@@ -46,18 +46,10 @@ from ethernity.formats.extension_document import (
     build_extension_header,
     derive_chain_id,
 )
+from tests.unit.extension_samples import CHUNKING
 
 TEST_DOC_HASH = b"\x22" * 32
 TEST_ROOT_DOC_HASH = b"\x33" * 32
-
-
-def _make_profile() -> ExtensionChunkingProfile:
-    return ExtensionChunkingProfile(
-        algorithm_id=CHUNK_ALGORITHM_FASTCDC,
-        target_size=16 * 1024,
-        min_size=4 * 1024,
-        max_size=64 * 1024,
-    )
 
 
 def _make_test_document() -> ExtensionDocument:
@@ -68,7 +60,7 @@ def _make_test_document() -> ExtensionDocument:
             index=1,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         ),
         files=(
@@ -133,7 +125,7 @@ class TestExtensionDocument(unittest.TestCase):
             index=127,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         )
         self.assertEqual(header.index, 127)
@@ -142,7 +134,7 @@ class TestExtensionDocument(unittest.TestCase):
                 index=128,
                 parent_doc_hash=TEST_DOC_HASH,
                 root_doc_hash=TEST_ROOT_DOC_HASH,
-                chunking=_make_profile(),
+                chunking=CHUNKING,
                 created_at=123,
             )
 
@@ -152,7 +144,7 @@ class TestExtensionDocument(unittest.TestCase):
                 index=1,
                 parent_doc_hash=TEST_DOC_HASH,
                 root_doc_hash=TEST_ROOT_DOC_HASH,
-                chunking=_make_profile(),
+                chunking=CHUNKING,
                 created_at=MAX_JS_SAFE_INTEGER + 1,
             )
         with self.assertRaisesRegex(ValueError, "JavaScript safe integer range"):
@@ -183,7 +175,7 @@ class TestExtensionDocument(unittest.TestCase):
             index=1,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         )
         document = ExtensionDocument(
@@ -225,7 +217,7 @@ class TestExtensionDocument(unittest.TestCase):
             index=1,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         )
         document = ExtensionDocument(
@@ -259,7 +251,7 @@ class TestExtensionDocument(unittest.TestCase):
             index=1,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         )
         document = ExtensionDocument(
@@ -321,7 +313,7 @@ class TestExtensionDocument(unittest.TestCase):
                 index=1,
                 parent_doc_hash=TEST_DOC_HASH,
                 root_doc_hash=TEST_ROOT_DOC_HASH,
-                chunking=_make_profile(),
+                chunking=CHUNKING,
                 created_at=123,
             ),
             files=(
@@ -350,20 +342,9 @@ class TestExtensionDocument(unittest.TestCase):
                 ExtensionHeader.from_cbor({**header, key: None})
 
     def test_rejects_unknown_header_keys(self) -> None:
+        header = _make_test_document().header.to_cbor()
         with self.assertRaisesRegex(ValueError, "unknown keys"):
-            ExtensionHeader.from_cbor(
-                {
-                    1: 1,
-                    2: 1,
-                    4: TEST_DOC_HASH,
-                    5: TEST_ROOT_DOC_HASH,
-                    7: 123,
-                    10: _make_profile().to_cbor(),
-                    11: "file",
-                    12: [],
-                    99: "unexpected",
-                }
-            )
+            ExtensionHeader.from_cbor({**header, 99: "unexpected"})
 
     def test_decode_rejects_header_without_required_mode(self) -> None:
         document = _make_test_document()
@@ -381,7 +362,7 @@ class TestExtensionDocument(unittest.TestCase):
                 index=1,
                 parent_doc_hash=TEST_DOC_HASH,
                 root_doc_hash=TEST_ROOT_DOC_HASH,
-                chunking=_make_profile(),
+                chunking=CHUNKING,
                 created_at=123,
             ),
             files=(
@@ -414,7 +395,7 @@ class TestExtensionDocument(unittest.TestCase):
             4: TEST_DOC_HASH,
             5: TEST_ROOT_DOC_HASH,
             7: 123,
-            10: _make_profile().to_cbor(),
+            10: CHUNKING.to_cbor(),
             11: "file",
             12: [],
         }
@@ -441,7 +422,7 @@ class TestExtensionDocument(unittest.TestCase):
                 index=1,
                 parent_doc_hash=TEST_DOC_HASH,
                 root_doc_hash=TEST_ROOT_DOC_HASH,
-                chunking=_make_profile(),
+                chunking=CHUNKING,
                 created_at=123,
             ),
             files=(
@@ -539,7 +520,7 @@ class TestExtensionDocument(unittest.TestCase):
                 index=1,
                 parent_doc_hash=TEST_DOC_HASH,
                 root_doc_hash=TEST_ROOT_DOC_HASH,
-                chunking=_make_profile(),
+                chunking=CHUNKING,
                 created_at=123,
             ),
             files=(
@@ -591,7 +572,7 @@ class TestExtensionDocument(unittest.TestCase):
             index=1,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         )
         document = ExtensionDocument(
@@ -631,7 +612,7 @@ class TestExtensionDocument(unittest.TestCase):
             index=1,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         )
         document = ExtensionDocument(
@@ -671,7 +652,7 @@ class TestExtensionDocument(unittest.TestCase):
             index=1,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         )
         document = ExtensionDocument(
@@ -711,7 +692,7 @@ class TestExtensionDocument(unittest.TestCase):
                 index=1,
                 parent_doc_hash=TEST_DOC_HASH,
                 root_doc_hash=TEST_ROOT_DOC_HASH,
-                chunking=_make_profile(),
+                chunking=CHUNKING,
                 created_at=123,
             ),
             files=(
@@ -781,7 +762,7 @@ class TestExtensionDocument(unittest.TestCase):
             index=2,
             parent_doc_hash=TEST_DOC_HASH,
             root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=_make_profile(),
+            chunking=CHUNKING,
             created_at=123,
         )
         with self.assertRaisesRegex(ValueError, "ordered by normalized path"):
@@ -842,7 +823,7 @@ class TestExtensionDocument(unittest.TestCase):
                     index=2,
                     parent_doc_hash=TEST_DOC_HASH,
                     root_doc_hash=TEST_ROOT_DOC_HASH,
-                    chunking=_make_profile(),
+                    chunking=CHUNKING,
                     created_at=123,
                 ),
                 files=(
@@ -1071,7 +1052,7 @@ class TestExtensionDocument(unittest.TestCase):
                 index=1,
                 parent_doc_hash=TEST_DOC_HASH,
                 root_doc_hash=TEST_ROOT_DOC_HASH,
-                chunking=_make_profile(),
+                chunking=CHUNKING,
                 created_at=123,
             ),
             files=(

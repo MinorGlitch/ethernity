@@ -14,9 +14,18 @@
 # If not, see <https://www.gnu.org/licenses/>.
 
 import unittest
+from functools import cache
 from unittest import mock
 
 from ethernity.crypto import AgeError, age_runtime, decrypt_bytes, encrypt_bytes_with_passphrase
+
+
+@cache
+def _encrypted_with_secret() -> bytes:
+    """A real backup that opens with "secret", for the tests about opening one."""
+
+    ciphertext, _passphrase = encrypt_bytes_with_passphrase(b"payload", passphrase="secret")
+    return ciphertext
 
 
 class TestAgeCli(unittest.TestCase):
@@ -86,10 +95,8 @@ class TestAgeCli(unittest.TestCase):
         decrypt_candidate.assert_called_once_with(b"malformed", exact)
 
     def test_decrypt_wrong_passphrase_raises(self) -> None:
-        data = b"payload"
-        ciphertext, _ = encrypt_bytes_with_passphrase(data, passphrase="secret")
         with self.assertRaises(ValueError):
-            decrypt_bytes(ciphertext, passphrase="other")
+            decrypt_bytes(_encrypted_with_secret(), passphrase="other")
 
     def test_decrypt_preserves_resource_policy_rejection(self) -> None:
         with mock.patch.object(
@@ -104,10 +111,8 @@ class TestAgeCli(unittest.TestCase):
                 decrypt_bytes(b"age document", passphrase="secret")
 
     def test_decrypt_wrong_passphrase_debug_includes_details(self) -> None:
-        data = b"payload"
-        ciphertext, _ = encrypt_bytes_with_passphrase(data, passphrase="secret")
         with self.assertRaises(AgeError):
-            decrypt_bytes(ciphertext, passphrase="other", debug=True)
+            decrypt_bytes(_encrypted_with_secret(), passphrase="other", debug=True)
 
     def test_encrypt_wraps_pyrage_error(self) -> None:
         data = b"payload"
@@ -119,7 +124,7 @@ class TestAgeCli(unittest.TestCase):
         self.assertIn("boom", str(ctx.exception))
 
     def test_decrypt_wraps_pyrage_error(self) -> None:
-        ciphertext, _passphrase = encrypt_bytes_with_passphrase(b"payload", passphrase="secret")
+        ciphertext = _encrypted_with_secret()
         with mock.patch.object(
             age_runtime,
             "run_disposable_worker",
@@ -130,7 +135,7 @@ class TestAgeCli(unittest.TestCase):
         self.assertIn("boom", str(ctx.exception))
 
     def test_decrypt_non_debug_is_generic(self) -> None:
-        ciphertext, _passphrase = encrypt_bytes_with_passphrase(b"payload", passphrase="secret")
+        ciphertext = _encrypted_with_secret()
         with mock.patch.object(
             age_runtime,
             "run_disposable_worker",

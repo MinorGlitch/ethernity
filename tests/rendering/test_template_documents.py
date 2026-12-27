@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import shutil
 from dataclasses import replace
+from pathlib import Path
+from tempfile import mkdtemp
 
 import pytest
+from pypdf import PdfReader
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import plan_document_summary, render_frames_to_pdf
@@ -15,8 +18,7 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.template import Template
-from ethernity.render.types import DocumentOrigin, ShardPosition
+from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.template_samples import SIZES, inputs_for
 
@@ -27,6 +29,11 @@ ROUTES = tuple(
     for design in list_design_definitions().values()
     for kind in sorted(design.documents)
 )
+
+UPDATES_TO_KEEP = {
+    UpdateMode.CUMULATIVE: "original backup and this update. you need no earlier update",
+    UpdateMode.INCREMENTAL: "original backup and every update through this one",
+}
 
 
 @pytest.mark.parametrize("design,kind", ROUTES)
@@ -42,32 +49,40 @@ def test_every_template_document_and_geometry_preserves_content(tmp_path, design
 
 @pytest.mark.parametrize("design", tuple(list_design_definitions()))
 @pytest.mark.parametrize("size", (*SIZES[:2], SIZES[-1]), ids=lambda size: size.name)
-@pytest.mark.parametrize("kind", ("main", "recovery"))
-@pytest.mark.parametrize("origin", ("rebuilt_backup", "extension"))
-def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, kind, origin):
+@pytest.mark.parametrize(
+    ("kind", "mode"),
+    (
+        ("main", None),
+        ("main", UpdateMode.CUMULATIVE),
+        ("main", UpdateMode.INCREMENTAL),
+        ("recovery", None),
+        ("recovery", UpdateMode.CUMULATIVE),
+    ),
+)
+def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, kind, mode):
+    """Print an update of this mode, or a rebuilt backup."""
     inputs = inputs_for(tmp_path, design, kind, size=size, phrase=None)
     frame = inputs.frames[0]
     if kind == "main":
         inputs = replace(
             inputs, frames=tuple(replace(frame, index=index, total=14) for index in range(14))
         )
-    extension = origin == "extension"
-    result = render_frames_to_pdf(
-        inputs := replace(
-            inputs,
-            origin=DocumentOrigin(
-                kind=origin,
-                extension_index=2 if extension else None,
-                update_mode=UpdateMode.CUMULATIVE if extension else None,
-                root_doc_id="11" * 8 if extension else None,
-            ),
-        )
+    origin = (
+        DocumentOrigin("extension", extension_index=2, update_mode=mode, root_doc_id="11" * 8)
+        if mode is not None
+        else DocumentOrigin("rebuilt_backup")
     )
+    inputs = replace(inputs, origin=origin)
+    result = render_frames_to_pdf(inputs)
     if kind == "main":
         assert result.document_summary.page_count > 1
     validate_rendered_pdf_document(
-        inputs=inputs, result=result, document_label=f"{design}/{kind}/{origin}/{size.name}"
+        inputs=inputs, result=result, document_label=f"{design}/{kind}/{mode}/{size.name}"
     )
+    if mode is not None:
+        text = PdfReader(inputs.output_path).pages[0].extract_text().lower()
+        assert "update 02" in text
+        assert UPDATES_TO_KEEP[mode] in " ".join(text.split())
 
 
 @pytest.mark.parametrize("design", tuple(list_design_definitions()))
@@ -79,21 +94,6 @@ def test_recovery_document_without_a_printed_passphrase_fits(tmp_path, design, s
         recovery_meta=build_recovery_meta(
             passphrase=None, quorum_threshold=quorum, quorum_shares=quorum, signing_pub=None
         ),
-    )
-    validate_rendered_pdf_document(
-        inputs=inputs, result=render_frames_to_pdf(inputs), document_label=f"{design}/{size.name}"
-    )
-
-
-@pytest.mark.parametrize("design", tuple(list_design_definitions()))
-@pytest.mark.parametrize("size", (*SIZES[:2], SIZES[-1]), ids=lambda size: size.name)
-@pytest.mark.parametrize("kind", ("shard", "signing_key_shard"))
-@pytest.mark.parametrize("threshold, total", ((1, 3), (2, 3), (255, 255)))
-def test_replacement_shard_warnings_fit(tmp_path, design, size, kind, threshold, total):
-    inputs = replace(
-        inputs_for(tmp_path, design, kind, size=size, payload_size=120),
-        origin=DocumentOrigin(kind="replacement_recovery"),
-        shard=ShardPosition(index=total, total=total, threshold=threshold),
     )
     validate_rendered_pdf_document(
         inputs=inputs, result=render_frames_to_pdf(inputs), document_label=f"{design}/{size.name}"
@@ -147,20 +147,61 @@ def test_inventory_wraps_long_rows_and_paginates_without_loss(tmp_path, size):
     )
 
 
+BODY = ("documents", "recovery", "first", "elements", 1, "stack", "children")
+
+
+def _load_forge(root, path=(), value=None):
+    """Load a copy of Forge with the setting at this path of its template changed, if any."""
+    directory = Path(mkdtemp(dir=root)) / "forge"
+    shutil.copytree(list_design_definitions()["forge"].directory, directory)
+    style = json.loads((directory / "style.json").read_text())
+    if path:
+        *parents, setting = path
+        node = style["template"]
+        for name in parents:
+            node = node[name]
+        node[setting] = value
+    (directory / "style.json").write_text(json.dumps(style))
+    return load_design_style(directory)
+
+
 @pytest.mark.parametrize(
-    "change",
+    ("path", "value", "message"),
     (
-        {"page": {"margin_mm": float("nan")}},
-        {"main": {"columns": 0}},
-        {"palette": {"paper": "blue"}},
-        {"typography": {"mono_pt": 2}},
-        {"page": {"header": "forge"}},
-        {"unknown": True},
+        (
+            (*BODY, 1, "margin"),
+            [float("nan"), 0, 0, 0],
+            r"margin\.0 \(element 'metadata-heading'\): Input should be a finite number",
+        ),
+        (
+            (*BODY, 0, "stack", "lines", "sizes", 0, "columns"),
+            0,
+            r"columns \(element 'fallback'\): Input should be greater than or equal to 1",
+        ),
+        (
+            ("styles", "footer-caption", "color"),
+            "blue",
+            r"template\.styles\.footer-caption\.color: String should match pattern",
+        ),
+        (
+            ("styles", "footer-caption", "size_pt"),
+            2,
+            r"template\.styles\.footer-caption\.size_pt: .* greater than or equal to 6",
+        ),
+        (
+            ("documents", "main", "first", "elements", 0, "ref"),
+            "no-such-header",
+            "template: .*unknown component: no-such-header",
+        ),
+        (("unknown",), True, r"template\.unknown: Extra inputs are not permitted"),
     ),
+    ids=("not-a-number", "no-columns", "colour", "small-type", "header", "unknown-key"),
 )
-def test_invalid_templates_fail_before_drawing(change):
-    with pytest.raises(ValueError):
-        Template.model_validate(change)
+def test_one_wrong_setting_in_a_template_fails_before_drawing(tmp_path, path, value, message):
+    assert _load_forge(tmp_path).template
+
+    with pytest.raises(ValueError, match=message):
+        _load_forge(tmp_path, path, value)
 
 
 def test_impossible_inventory_row_fails_instead_of_looping(tmp_path):

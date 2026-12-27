@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -41,40 +43,31 @@ def with_the_new_update() -> OpenBackupSnapshot:
     )
 
 
-async def ready(desk: AddDesk) -> None:
-    """Add a file, and say that nothing newer was printed."""
+@asynccontextmanager
+async def open_ready(
+    records: Path, *found: OpenBackupSnapshot, **options: Any
+) -> AsyncIterator[AddDesk]:
+    """Add files with one that was chosen before, and say that nothing newer was printed."""
 
-    await desk.wait_to_see("Choose files  r")
-    await desk.add("keys.txt")
-    await desk.say_newest()
-    await desk.wait_to_see("Review pages  r")
+    async with open_add(records, *found, added=[records / "keys.txt"], **options) as desk:
+        await desk.say_newest()
+        await desk.wait_to_see("Review pages  r")
+        yield desk
 
 
 @on_the_desk
-async def test_the_last_look_says_what_the_update_is(tmp_path: Path) -> None:
-    async with open_add(files_to_add(tmp_path)) as desk:
-        await ready(desk)
+async def test_the_last_look_says_what_the_update_is_and_asks_nothing_again(tmp_path: Path) -> None:
+    async with open_ready(files_to_add(tmp_path)) as desk:
         await desk.last_look()
         assert desk.sees("Create update 03?", "1 file, 500 B, on top of update 02")
         assert desk.sees("2 PDFs", "7 pages", "Once printed, update 03 is the newest.")
         assert desk.sees("Create 2 PDFs", "Go back")
-
-
-@on_the_desk
-async def test_the_last_look_does_not_ask_again_what_was_just_answered(tmp_path: Path) -> None:
-    async with open_add(files_to_add(tmp_path)) as desk:
-        await ready(desk)
-        await desk.last_look()
+        # That it is the newest was just answered.
         assert not desk.sees("may omit a newer")
-
-
-@on_the_desk
-async def test_the_last_look_calls_the_new_pages_an_update(tmp_path: Path) -> None:
-    async with open_add(files_to_add(tmp_path)) as desk:
-        await ready(desk)
-        await desk.last_look()
+        # The new pages are called an update.
         await desk.wait_to_see("■ Update 03", "■ Recovery guide")
         assert not desk.sees("■ Backup")
+        assert not desk.sees("may omit a newer")
 
 
 @on_the_desk
@@ -83,7 +76,9 @@ async def test_a_finished_update_says_where_to_keep_it_and_leaves_nothing_behind
 ) -> None:
     records = files_to_add(tmp_path)
     async with open_add(records) as desk:
-        await ready(desk)
+        await desk.wait_to_see("Choose files  r")
+        await desk.add("keys.txt")
+        await desk.say_newest()
         await desk.run("Update 03 is ready", "2 PDFs, 7 pages, all checked")
         await desk.wait_to_see("Made on your word that 02 was the last update")
         assert (records / FOLDER).is_dir()
@@ -97,8 +92,7 @@ async def test_a_finished_update_says_where_to_keep_it_and_leaves_nothing_behind
 @on_the_desk
 async def test_pressing_twice_opens_one_last_look(tmp_path: Path) -> None:
     asked: list[Any] = []
-    async with open_add(files_to_add(tmp_path), run=lambda state: asked.append(state)) as desk:
-        await ready(desk)
+    async with open_ready(files_to_add(tmp_path), run=lambda state: asked.append(state)) as desk:
         await desk.press("r", "r")
         await desk.wait_to_see("Create update 03?", "enter go")
         await desk.press("escape")
@@ -117,9 +111,8 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
         made.append(state.output_dir)
         return saved_at_once(state)
 
-    async with open_add(files_to_add(tmp_path), check_folder=look, run=run) as desk:
+    async with open_ready(files_to_add(tmp_path), check_folder=look, run=run) as desk:
         try:
-            await ready(desk)
             await desk.nothing_at_work()
             look.hold()
             await desk.press("r")
@@ -174,8 +167,7 @@ async def test_a_file_that_is_left_out_after_r_is_not_in_the_update(tmp_path: Pa
 @on_the_desk
 async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) -> None:
     look = HeldChecks(UpdateFolderCheck())
-    async with open_add(files_to_add(tmp_path), check_folder=look) as desk:
-        await ready(desk)
+    async with open_ready(files_to_add(tmp_path), check_folder=look) as desk:
         await desk.nothing_at_work()
         await desk.look_behind_the_help(look)
         await desk.wait_to_see("Create update 03?", "enter go")
@@ -184,8 +176,7 @@ async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) ->
 @on_the_desk
 async def test_a_folder_that_came_meanwhile_stops_the_last_look(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
-    async with open_add(records) as desk:
-        await ready(desk)
+    async with open_ready(records) as desk:
         (records / FOLDER).mkdir()
         await desk.press("r")
         await desk.wait_to_see("Update 03 is already here", "Change folder  w")
@@ -199,8 +190,7 @@ async def test_a_folder_that_was_refused_is_changed_without_adding_the_files_aga
     tmp_path: Path,
 ) -> None:
     records = files_to_add(tmp_path)
-    async with open_add(records, run=refused_at_the_end) as desk:
-        await ready(desk)
+    async with open_ready(records, run=refused_at_the_end) as desk:
         await desk.run("Update 03 was not made", "Nothing was saved")
         await desk.click("Choose another folder")
         await desk.wait_to_see("Save the update in")
@@ -212,8 +202,7 @@ async def test_a_folder_that_was_refused_is_changed_without_adding_the_files_aga
 @on_the_desk
 async def test_codes_that_can_not_be_read_back_lead_to_the_options(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
-    async with open_add(records, run=unreadable_codes) as desk:
-        await ready(desk)
+    async with open_ready(records, run=unreadable_codes) as desk:
         await desk.run("Update 03 was not made", "Use larger codes")
         await desk.click("Use larger codes")
         await desk.wait_to_see("More options", "QR code density", "esc close")
@@ -225,10 +214,9 @@ async def test_codes_that_can_not_be_read_back_lead_to_the_options(tmp_path: Pat
 async def test_sheets_that_were_drawn_but_not_saved_have_no_tick(
     tmp_path: Path, drawn: int
 ) -> None:
-    async with open_add(
+    async with open_ready(
         files_to_add(tmp_path), WITH_SHEETS, run=partial(saved_without_sheets, drawn=drawn)
     ) as desk:
-        await ready(desk)
         await desk.press("tab", "tab", "right", "down", "right")
         await desk.wait_to_see("5 PDFs, 10 pages")
         await desk.run("Update 03 is saved, but its new sheets", "3 new sheets")
@@ -238,13 +226,12 @@ async def test_sheets_that_were_drawn_but_not_saved_have_no_tick(
 @on_the_desk
 async def test_sheets_that_were_not_made_are_made_alone(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
-    async with open_add(
+    async with open_ready(
         records,
         WITH_SHEETS,
         with_the_new_update(),
         run=saved_without_sheets,
     ) as desk:
-        await ready(desk)
         await desk.press("tab", "tab", "right", "down", "right")
         await desk.wait_to_see("All 3 new sheets open it.", "5 PDFs, 10 pages")
         await desk.run("Update 03 is saved, but its new sheets", "3 new sheets")

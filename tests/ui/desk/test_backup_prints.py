@@ -31,13 +31,22 @@ async def test_design_and_paper_change_and_survive_a_visit_elsewhere(tmp_path: P
 @on_the_desk
 async def test_the_design_before_the_first_is_the_last(tmp_path: Path) -> None:
     async with open_backup(some_records(tmp_path)) as backup:
-        before = backup.state.design
-        await backup.press("shift+tab", "shift+tab", "right")
-        await backup.desk.until(lambda: backup.state.design != before, "another design")
-        await backup.press("left")
-        await backup.desk.until(lambda: backup.state.design == before, "the first design")
-        await backup.press("left")
-        await backup.desk.until(lambda: backup.state.design != before, "the last design")
+        designs = backup.host.tasks.settings.available_designs
+        assert len(designs) > 2
+        start = designs.index(backup.state.design)
+        after = designs[(start + 1) % len(designs)]
+        back_to_the_first = reversed(designs[: start + 1])
+        await backup.press("shift+tab", "shift+tab")
+        for key, design in (
+            ("right", after),
+            *(("left", design) for design in back_to_the_first),
+            ("left", designs[-1]),
+            ("right", designs[0]),
+        ):
+            await backup.press(key)
+            await backup.desk.until(
+                lambda design=design: backup.state.design == design, f"the design {design}"
+            )
 
 
 @on_the_desk

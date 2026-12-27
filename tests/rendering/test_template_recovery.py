@@ -11,7 +11,6 @@ from pypdf import PdfReader
 
 from ethernity.encoding.framing import encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
-from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
 from ethernity.render.direct_pdf import document_inputs, engine
@@ -24,11 +23,9 @@ from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.rendering.fallback_lines import MONO, ROW_MM, lay_out, lines_of, plain, width_for
-from tests.support.template_samples import DESIGNS, SIZES, inputs_for
+from tests.support.template_samples import A4, A5, DESIGNS, LARGE, SIZES, inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
-
-A5 = PaperSize("A5", "A5", 148, 210)
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -73,7 +70,7 @@ def _page_values(inputs, number):
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (SIZES[0], A5, SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize("size", (A4, A5, LARGE), ids=lambda size: size.name)
 def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, design, size):
     inputs = inputs_for(tmp_path, design, "recovery", size=size)
     template = load_page_template(design, size)

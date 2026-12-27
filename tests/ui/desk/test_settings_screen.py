@@ -137,9 +137,14 @@ async def test_own_sheets_for_the_signing_key_bring_rows_of_their_own(tmp_path: 
 @on_the_desk
 async def test_every_row_is_reached_with_the_keyboard_and_is_whole_in_view(tmp_path: Path) -> None:
     async with open_settings(tmp_path, size=(116, 34)) as settings:
-        for name in ("Largest chunk", "Colour", "Put everything back"):
-            await settings.light(name)
+        names = settings.names
+        assert {"Largest chunk", "Colour"} < set(names)
+        assert names[-1] == "Put everything back"
+        for name in names:
+            assert settings.lit == name
+            assert settings.lit_is_whole_in_view
             assert settings.row(name)
+            await settings.press("down")
 
 
 @on_the_desk
@@ -438,7 +443,8 @@ async def test_how_a_late_save_ended_is_shown_under_a_dialog_too(
             await settings.wait_until_gone("Type a whole number")
 
             await settings.wait_until_gone("not saved yet")
-            assert settings.desk.sees("not saved", "s save again") == bool(refused)
+            for words in ("not saved", "s save again"):
+                assert settings.desk.sees(words) == bool(refused)
 
 
 @on_the_desk

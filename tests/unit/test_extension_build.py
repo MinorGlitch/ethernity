@@ -21,7 +21,6 @@ from ethernity.core.bounds import MAX_DECOMPRESSED_PAYLOAD_BYTES, MAX_MANIFEST_F
 from ethernity.extensions.build import _build_extension_document
 from ethernity.formats.extension_chunking import default_extension_chunker
 from ethernity.formats.extension_constants import (
-    CHUNK_ALGORITHM_FASTCDC,
     CHUNK_CODEC_GZIP,
     CHUNK_CODEC_RAW,
 )
@@ -29,15 +28,7 @@ from ethernity.formats.extension_document import (
     ExtensionChunkingProfile,
 )
 from ethernity.workflows.shared.operation_types import InputFile
-
-
-def _profile() -> ExtensionChunkingProfile:
-    return ExtensionChunkingProfile(
-        algorithm_id=CHUNK_ALGORITHM_FASTCDC,
-        target_size=16 * 1024,
-        min_size=4 * 1024,
-        max_size=64 * 1024,
-    )
+from tests.unit.extension_samples import CHUNKING
 
 
 def _chunk_map(data: bytes, profile: ExtensionChunkingProfile) -> dict[bytes, bytes]:
@@ -70,7 +61,7 @@ class TestExtensionBuild(unittest.TestCase):
                         index=1,
                         parent_doc_hash=b"\x11" * 32,
                         root_doc_hash=b"\x11" * 32,
-                        chunking=_profile(),
+                        chunking=CHUNKING,
                         input_files=(
                             InputFile(
                                 source_path=None,
@@ -84,7 +75,7 @@ class TestExtensionBuild(unittest.TestCase):
                     )
 
     def test_default_extension_chunker_matches_algorithm_1_conformance_vectors(self) -> None:
-        profile = _profile()
+        profile = CHUNKING
         vectors = (
             (b"", [], []),
             (
@@ -132,8 +123,8 @@ class TestExtensionBuild(unittest.TestCase):
                 self.assertEqual(hashes, expected_hashes)
 
     def test_default_extension_chunker_is_deterministic_and_honors_bounds(self) -> None:
-        profile = _profile()
-        data = bytes(range(256)) * 2048
+        profile = CHUNKING
+        data = bytes(range(256)) * 1100
 
         first = default_extension_chunker(data, profile)
         second = default_extension_chunker(data, profile)
@@ -145,8 +136,8 @@ class TestExtensionBuild(unittest.TestCase):
         self.assertTrue(all(end - start >= profile.min_size for start, end in first[:-1]))
 
     def test_default_extension_chunker_reuses_chunks_after_small_prefix_insert(self) -> None:
-        profile = _profile()
-        base = b"".join(hashlib.sha256(index.to_bytes(4, "big")).digest() for index in range(16000))
+        profile = CHUNKING
+        base = b"".join(hashlib.sha256(index.to_bytes(4, "big")).digest() for index in range(8000))
         updated = b"prefix-" + base
         existing_chunks = _chunk_map(base, profile)
 
@@ -177,7 +168,7 @@ class TestExtensionBuild(unittest.TestCase):
             index=2,
             parent_doc_hash=b"\x11" * 32,
             root_doc_hash=b"\x22" * 32,
-            chunking=_profile(),
+            chunking=CHUNKING,
             input_files=(
                 InputFile(
                     source_path=None,
@@ -216,7 +207,7 @@ class TestExtensionBuild(unittest.TestCase):
             index=2,
             parent_doc_hash=b"\x11" * 32,
             root_doc_hash=b"\x22" * 32,
-            chunking=_profile(),
+            chunking=CHUNKING,
             input_files=(
                 InputFile(
                     source_path=None,
@@ -241,7 +232,7 @@ class TestExtensionBuild(unittest.TestCase):
             index=1,
             parent_doc_hash=b"\x10" * 32,
             root_doc_hash=b"\x20" * 32,
-            chunking=_profile(),
+            chunking=CHUNKING,
             input_files=(
                 InputFile(
                     source_path=None,
@@ -267,7 +258,7 @@ class TestExtensionBuild(unittest.TestCase):
             index=2,
             parent_doc_hash=b"\x10" * 32,
             root_doc_hash=b"\x20" * 32,
-            chunking=_profile(),
+            chunking=CHUNKING,
             input_files=(
                 InputFile(
                     source_path=None,
@@ -292,7 +283,7 @@ class TestExtensionBuild(unittest.TestCase):
             index=1,
             parent_doc_hash=b"\x10" * 32,
             root_doc_hash=b"\x20" * 32,
-            chunking=_profile(),
+            chunking=CHUNKING,
             input_files=(
                 InputFile(
                     source_path=None,
@@ -319,7 +310,7 @@ class TestExtensionBuild(unittest.TestCase):
             index=1,
             parent_doc_hash=b"\x10" * 32,
             root_doc_hash=b"\x20" * 32,
-            chunking=_profile(),
+            chunking=CHUNKING,
             input_files=(
                 InputFile(
                     source_path=None,
@@ -344,7 +335,7 @@ class TestExtensionBuild(unittest.TestCase):
                 index=2,
                 parent_doc_hash=b"\x10" * 32,
                 root_doc_hash=b"\x20" * 32,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 input_files=(
                     InputFile(
                         source_path=None,
@@ -363,7 +354,7 @@ class TestExtensionBuild(unittest.TestCase):
                 index=2,
                 parent_doc_hash=b"\x10" * 32,
                 root_doc_hash=b"\x20" * 32,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 input_files=(
                     InputFile(
                         source_path=None,
@@ -387,7 +378,7 @@ class TestExtensionBuild(unittest.TestCase):
                 index=2,
                 parent_doc_hash=b"\x10" * 32,
                 root_doc_hash=b"\x20" * 32,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 input_files=(
                     InputFile(
                         source_path=None,
@@ -406,7 +397,7 @@ class TestExtensionBuild(unittest.TestCase):
                 index=2,
                 parent_doc_hash=b"\x10" * 32,
                 root_doc_hash=b"\x20" * 32,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 input_files=(
                     InputFile(
                         source_path=None,
@@ -428,7 +419,7 @@ class TestExtensionBuild(unittest.TestCase):
                 index=2,
                 parent_doc_hash=b"\x10" * 32,
                 root_doc_hash=b"\x20" * 32,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 input_files=(
                     InputFile(
                         source_path=None,
@@ -447,7 +438,7 @@ class TestExtensionBuild(unittest.TestCase):
                 index=2,
                 parent_doc_hash=b"\x10" * 32,
                 root_doc_hash=b"\x20" * 32,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 input_files=(
                     InputFile(
                         source_path=None,
@@ -478,7 +469,7 @@ class TestExtensionBuild(unittest.TestCase):
                 index=2,
                 parent_doc_hash=b"\x10" * 32,
                 root_doc_hash=b"\x20" * 32,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 input_files=(
                     InputFile(
                         source_path=None,
@@ -503,7 +494,7 @@ class TestExtensionBuild(unittest.TestCase):
                 index=2,
                 parent_doc_hash=b"\x10" * 32,
                 root_doc_hash=b"\x20" * 32,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 input_files=(
                     InputFile(
                         source_path=None,
@@ -523,7 +514,7 @@ class TestExtensionBuild(unittest.TestCase):
             index=2,
             parent_doc_hash=b"\x10" * 32,
             root_doc_hash=b"\x20" * 32,
-            chunking=_profile(),
+            chunking=CHUNKING,
             input_files=(
                 InputFile(
                     source_path=None,

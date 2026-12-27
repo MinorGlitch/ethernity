@@ -16,6 +16,7 @@
 import hashlib
 import random
 import unittest
+from dataclasses import replace
 
 import cbor2
 
@@ -942,42 +943,49 @@ class TestSharding(unittest.TestCase):
             decode_shard_payload(nondeterministic)
 
     def test_decode_rejects_threshold_or_index_exceeds_total(self) -> None:
+        base_payload = {
+            "version": SHARD_VERSION,
+            "type": KEY_TYPE_PASSPHRASE,
+            "threshold": 1,
+            "share_count": 2,
+            "share_index": 1,
+            "length": 16,
+            "share": b"\x01" * 16,
+            "hash": b"\x00" * 32,
+            "pub": b"\x00" * 32,
+            "set_id": TEST_SHARD_SET_ID,
+            "sig": b"\x00" * 64,
+        }
+        # Only the numbers are wrong below: without them the same bytes are a payload.
+        decode_shard_payload(cbor2.dumps(base_payload, canonical=True))
         cases = (
-            {
-                "name": "threshold-exceeds-total",
-                "payload": ShardPayload(
-                    share_index=1,
-                    threshold=3,
-                    share_count=2,
-                    key_type=KEY_TYPE_PASSPHRASE,
-                    share=b"\x01" * 16,
-                    secret_len=16,
-                    doc_hash=b"\x00" * 32,
-                    sign_pub=b"\x00" * 32,
-                    signature=b"\x00" * 64,
-                    shard_set_id=TEST_SHARD_SET_ID,
-                ),
-            },
-            {
-                "name": "index-exceeds-total",
-                "payload": ShardPayload(
-                    share_index=3,
-                    threshold=1,
-                    share_count=2,
-                    key_type=KEY_TYPE_PASSPHRASE,
-                    share=b"\x01" * 16,
-                    secret_len=16,
-                    doc_hash=b"\x00" * 32,
-                    sign_pub=b"\x00" * 32,
-                    signature=b"\x00" * 64,
-                    shard_set_id=TEST_SHARD_SET_ID,
-                ),
-            },
+            ({"threshold": 3}, "shard threshold cannot exceed share_count"),
+            ({"share_index": 3}, "shard share_index cannot exceed share_count"),
         )
-        for case in cases:
-            with self.subTest(case=case["name"]):
-                with self.assertRaises(ValueError):
-                    decode_shard_payload(encode_shard_payload(case["payload"]))
+        for override, message in cases:
+            with self.subTest(override=override):
+                encoded = cbor2.dumps(base_payload | override, canonical=True)
+                with self.assertRaisesRegex(ValueError, message):
+                    decode_shard_payload(encoded)
+
+    def test_encode_rejects_threshold_or_index_exceeds_total(self) -> None:
+        payload = ShardPayload(
+            share_index=1,
+            threshold=1,
+            share_count=2,
+            key_type=KEY_TYPE_PASSPHRASE,
+            share=b"\x01" * 16,
+            secret_len=16,
+            doc_hash=b"\x00" * 32,
+            sign_pub=b"\x00" * 32,
+            signature=b"\x00" * 64,
+            shard_set_id=TEST_SHARD_SET_ID,
+        )
+        encode_shard_payload(payload)
+        with self.assertRaisesRegex(ValueError, "shard threshold cannot exceed share_count"):
+            encode_shard_payload(replace(payload, threshold=3))
+        with self.assertRaisesRegex(ValueError, "shard share_index cannot exceed share_count"):
+            encode_shard_payload(replace(payload, share_index=3))
 
     def test_signing_seed_payload_roundtrip(self) -> None:
         doc_hash = hashlib.blake2b(b"payload", digest_size=32).digest()
@@ -1114,7 +1122,7 @@ class TestSharding(unittest.TestCase):
             total=1,
             data=encode_shard_payload(shares[0]),
         )
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, r"need at least 2 shard\(s\)"):
             passphrase_from_shard_frames(
                 [frame],
                 expected_doc_id=b"\x22" * DOC_ID_LEN,
@@ -1135,17 +1143,21 @@ class TestSharding(unittest.TestCase):
             sign_priv=sign_priv,
             sign_pub=sign_pub,
         )
-        frame = Frame(
-            version=VERSION,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=b"\x33" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=encode_shard_payload(shares[0]),
-        )
-        with self.assertRaises(ValueError):
+        # Enough of them, so that nothing but the document ID is wrong.
+        frames = [
+            Frame(
+                version=VERSION,
+                frame_type=FrameType.KEY_DOCUMENT,
+                doc_id=b"\x33" * DOC_ID_LEN,
+                index=0,
+                total=1,
+                data=encode_shard_payload(share),
+            )
+            for share in shares[:2]
+        ]
+        with self.assertRaisesRegex(ValueError, "shard payload doc_id does not match ciphertext"):
             passphrase_from_shard_frames(
-                [frame],
+                frames,
                 expected_doc_id=b"\x44" * DOC_ID_LEN,
                 expected_doc_hash=doc_hash,
                 expected_sign_pub=sign_pub,

@@ -35,6 +35,13 @@ _CHAIN = _FIXTURES / "v1_2/extension_golden/raw/large_raw_two_extension_chain/ch
 # Its ten pages have 6, 9, 9, 9, 9, 9, 9, 9, 9 and 4 codes. The last one is the signature.
 _LONG = _CHAIN / "qr_document.pdf"
 _UPDATE = _CHAIN / "extensions/01/qr_document-01-67281d951145f2e5.pdf"
+_SIGNING = _GOLDEN / "sharded_signing_sharded/backup"
+# The full fingerprint of the backup in each folder.
+_FINGERPRINTS = {
+    _CHAIN: "9eddfa8d7936a0b4276ab8ef7b2f8834a45aac9a15e935d51a00df8c21ce43f5",
+    _SMALL: "0522006797413275e7c272fdee459c211fc9dcf3468b7485ff2679c4c4c2d1aa",
+    _SIGNING: "d7f460c1b2974b4e197c994e6545e4bde6a8148b0092d0910bc1cacf92b426f5",
+}
 
 
 def _sheets(folder: Path) -> tuple[Path, ...]:
@@ -44,7 +51,10 @@ def _sheets(folder: Path) -> tuple[Path, ...]:
 def _request(folder: Path = _CHAIN) -> GeneratedRecoveryCheckRequest:
     """What the result of a backup gives to the test."""
 
-    return GeneratedRecoveryCheckRequest((folder / "qr_document.pdf", *_sheets(folder)))
+    return GeneratedRecoveryCheckRequest(
+        (folder / "qr_document.pdf", *_sheets(folder)),
+        expected_head_doc_hash=_FINGERPRINTS[folder],
+    )
 
 
 def _scan(folder: Path, *pages: tuple[Path, int]) -> Path:
@@ -131,9 +141,8 @@ def test_a_sheet_says_which_one_it_is(tmp_path: Path) -> None:
 
 
 def test_a_sheet_for_the_signing_key_is_told_from_the_others(tmp_path: Path) -> None:
-    folder = _GOLDEN / "sharded_signing_sharded/backup"
-    (sheet,) = folder.glob("signing-key-shard-*-1-of-*.pdf")
-    answer = check_page(_scan(tmp_path, (sheet, 1)), _request(folder))
+    (sheet,) = _SIGNING.glob("signing-key-shard-*-1-of-*.pdf")
+    answer = check_page(_scan(tmp_path, (sheet, 1)), _request(_SIGNING))
     assert answer.passed
     assert answer.pages[0].text.startswith("Signing-key sheet 1 of ")
 
@@ -146,6 +155,19 @@ def test_paper_of_another_backup_is_told_with_its_id(tmp_path: Path, source: Pat
     assert [(line.detail, line.state) for line in answer.pages] == [
         ("Its ID is 0522006797413275", "failed")
     ]
+
+
+def test_without_a_fingerprint_the_saved_pdfs_tell_which_backup_it_is(tmp_path: Path) -> None:
+    request = replace(_request(), expected_head_doc_hash=None)
+    own = check_page(_scan(tmp_path, (_LONG, 1), (_sheets(_CHAIN)[0], 1)), request)
+    assert (own.passed, own.title) == (True, "All 2 are good")
+    other = check_page(
+        _scan(tmp_path, (_SMALL / "qr_document.pdf", 1), (_sheets(_SMALL)[0], 1)), request
+    )
+    assert (other.passed, other.title) == (False, "Not all of this is of the new PDFs")
+    assert [(line.detail, line.state) for line in other.pages] == [
+        ("Its ID is 0522006797413275", "failed")
+    ] * 2
 
 
 def test_an_update_has_its_own_pages_and_the_sheets_of_the_first_backup(tmp_path: Path) -> None:

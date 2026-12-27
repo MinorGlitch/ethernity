@@ -35,7 +35,7 @@ from ethernity.encoding.qr_payloads import (
 )
 from ethernity.formats.document_codec import decode_backup_document
 from ethernity.qr.scan import scan_qr_payloads
-from tests.test_support import (
+from tests.support.process import (
     build_cli_env,
     cli_subprocess_timeout_seconds,
 )
@@ -517,11 +517,18 @@ class TestStableV1Baseline(unittest.TestCase):
         relative_paths: list[str],
     ) -> None:
         self.assertTrue(restored_root.exists(), msg=f"missing restored output: {restored_root}")
+        self.assertEqual(
+            sorted(
+                path.relative_to(restored_root).as_posix()
+                for path in restored_root.rglob("*")
+                if path.is_file()
+            ),
+            sorted(relative_paths),
+        )
         for relative in relative_paths:
             source_path = source_root / relative
             restored_path = restored_root / relative
             self.assertTrue(source_path.exists(), msg=f"missing source fixture: {source_path}")
-            self.assertTrue(restored_path.exists(), msg=f"missing restored file: {restored_path}")
             self.assertEqual(
                 restored_path.read_bytes(),
                 source_path.read_bytes(),

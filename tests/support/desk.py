@@ -21,6 +21,7 @@ from typing import Any
 
 from rich.color import Color
 from textual import events
+from textual.keys import _character_to_key
 from textual.message import Message
 from textual.pilot import Pilot
 from textual.screen import Screen
@@ -201,9 +202,15 @@ class Desk:
     async def settle(self) -> None:
         """Wait until the screen stops changing. Only for pictures: a test waits for an outcome."""
         before = None
-        while (now := self.text) != before:
-            before = now
-            await self._pilot.pause()
+        try:
+            async with asyncio.timeout(PATIENCE):
+                while (now := self.text) != before:
+                    before = now
+                    await self._pilot.pause()
+        except TimeoutError:
+            raise AssertionError(
+                f"The screen still changes after {PATIENCE} seconds. Screen:\n{self.text}"
+            ) from None
 
     async def until(
         self, condition: Callable[[], bool], what: str, *, timeout: float = PATIENCE
@@ -244,7 +251,17 @@ class Desk:
         await self._pilot.pause()
 
     async def type(self, words: str) -> None:
-        await self._pilot.press(*words)
+        """Type into a field, as fast as it goes. Each letter is a key of its own.
+
+        A press waits until the app has nothing to do, which is a tenth of a second, or two seconds
+        while the app works in the background. The last letter alone waits for that.
+        """
+        for letter in words[:-1]:
+            key = letter if letter.isalnum() else _character_to_key(letter)
+            event = events.Key(key, letter)
+            event.set_sender(self.app)
+            self.app.post_message(event)
+        await self.press(*words[-1:])
 
     async def click(self, words: str) -> None:
         """Click on words. They must stand by themselves, in one style, exactly once."""

@@ -104,8 +104,7 @@ class HeldFiles(HeldRun):
         try:
             for point, events in self._script.items():
                 self._reached[point].set()
-                if not self._gates[point].wait(10):
-                    raise TimeoutError(f"The test never went on to {point!r}")
+                wait_for_the_test(self._gates[point], f"the run to {point!r}")
                 if self.error is not None:
                     raise self.error
                 cancellation_point()

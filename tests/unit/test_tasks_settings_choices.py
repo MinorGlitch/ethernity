@@ -9,7 +9,7 @@ import pytest
 
 from ethernity.app.desk.app import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.choices import ChoiceRow
+from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.settings import (
     SETTING_DESCRIPTORS,
@@ -136,12 +136,21 @@ def test_own_sheets_for_the_signing_key_bring_all_their_numbers_and_take_them_aw
 
 def test_every_design_on_every_paper_can_be_taken_over_by_every_task() -> None:
     options = _built_in().options
-    for design, paper in product(options["render_styles"], options["page_sizes"]):
+    designs, papers = options["render_styles"], options["page_sizes"]
+    for design, paper in product(designs, papers):
         settings = _built_in(render_style=design, page_size=paper)
-        for key, step in product(("render_style", "page_size"), (1, -1)):
+        for (key, values), step in product(
+            (("render_style", designs), ("page_size", papers)), (1, -1)
+        ):
             stepped = settings.stepped(key, step)
-            if isinstance(stepped, SettingsTaskState):
-                TaskModels.fresh(stepped)
+            place = values.index(settings.setting_value(key)) + step
+            if place in range(len(values)):
+                changed = _changed(stepped)
+                assert changed.setting_value(key) == values[place]
+                TaskModels.fresh(changed)
+            else:
+                # Only the ends of the two lists refuse a step.
+                assert stepped == CANNOT_STEP
 
 
 def test_a_typed_number_is_kept_as_it_is_and_steps_go_on_from_there() -> None:

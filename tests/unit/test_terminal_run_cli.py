@@ -185,7 +185,10 @@ def test_root_rejects_old_top_level_commands(capsys) -> None:
     assert "unknown command 'backup'" in captured.err
 
 
-def test_run_backup_preview_uses_task_model() -> None:
+def test_run_backup_preview_uses_task_model(tmp_path: Path, monkeypatch) -> None:
+    folder = tmp_path / "work"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
     runner = CliRunner()
 
     result = runner.invoke(
@@ -204,7 +207,7 @@ def test_run_backup_preview_uses_task_model() -> None:
     assert "Files" in result.output
     assert "Documents to create" in result.output
     assert "3 recovery sheets" in result.output
-    assert "Nothing will be written until final review." not in result.output
+    assert list(folder.iterdir()) == []
 
 
 def test_run_backup_preview_uses_automatic_output_folder_when_unset() -> None:

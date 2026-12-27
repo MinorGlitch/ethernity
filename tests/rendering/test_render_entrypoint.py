@@ -15,7 +15,6 @@
 
 import tempfile
 import unittest
-from itertools import product
 from pathlib import Path
 
 import pytest
@@ -43,70 +42,67 @@ def _frame() -> Frame:
     )
 
 
-class TestRenderEntrypoint(unittest.TestCase):
-    def test_all_designs_print_update_dependencies(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            for design, mode, doc_type, paper_size in product(
-                ("sentinel", "forge", "archive", "ledger", "maritime"),
-                UpdateMode,
-                ("main", "recovery"),
-                ("A4", "Letter", "A5"),
-            ):
-                with self.subTest(design=design, mode=mode, doc_type=doc_type, paper=paper_size):
-                    output_path = Path(tmpdir) / f"{design}-{mode}-{doc_type}.pdf"
-                    recovery = doc_type == "recovery"
-                    inputs = RenderInputs(
-                        frames=(_frame(),),
-                        output_path=output_path,
-                        context={"paper_size": paper_size},
-                        doc_type=doc_type,
-                        design_name=design,
-                        origin=DocumentOrigin(
-                            kind="extension",
-                            extension_index=3,
-                            update_mode=mode,
-                            root_doc_id="0123456789abcdef",
-                        ),
-                        render_qr=not recovery,
-                        render_fallback=recovery,
-                        # What Add files sends: no passphrase, no quorum, the key only.
-                        recovery_meta=build_recovery_meta(
-                            passphrase=None,
-                            quorum_threshold=None,
-                            quorum_shares=None,
-                            signing_pub=b"\x31" * 32,
-                            quorum_label="Root Backup Recovery",
-                        )
-                        if recovery
-                        else None,
-                        fallback_sections=(
-                            FallbackSection(label=AUTH_FALLBACK_LABEL, frame=_frame()),
-                            FallbackSection(label=MAIN_FALLBACK_LABEL, frame=_frame()),
-                        )
-                        if recovery
-                        else (),
-                    )
-                    result = render_frames_to_pdf(inputs)
-                    validate_rendered_pdf_document(
-                        inputs=inputs,
-                        result=result,
-                        document_label=f"{design} {mode} {doc_type}",
-                    )
-                    reader = validate_pdf_has_pages(output_path)
-                    text = " ".join(extract_pdf_text(reader).lower().split())
-                    required = (
-                        "original backup and this update. you need no earlier update"
-                        if mode == UpdateMode.CUMULATIVE
-                        else "original backup and every update through this one"
-                    )
-                    self.assertIn(required, text)
-                    for page in reader.pages:
-                        page_text = " ".join(page.extract_text().lower().split())
-                        self.assertIn("original backup id: 0123456789abcdef", page_text)
-                        self.assertIn("update 03", page_text)
-                        self.assertIn("update id", page_text)
-                        self.assertIn("5555555555555555", page_text)
+@pytest.mark.parametrize("paper_size", ("A4", "Letter", "A5"))
+@pytest.mark.parametrize("doc_type", ("main", "recovery"))
+@pytest.mark.parametrize("mode", UpdateMode)
+@pytest.mark.parametrize("design", ("sentinel", "forge", "archive", "ledger", "maritime"))
+def test_all_designs_print_update_dependencies(
+    tmp_path: Path, design: str, mode: UpdateMode, doc_type: str, paper_size: str
+) -> None:
+    output_path = tmp_path / "update.pdf"
+    recovery = doc_type == "recovery"
+    inputs = RenderInputs(
+        frames=(_frame(),),
+        output_path=output_path,
+        context={"paper_size": paper_size},
+        doc_type=doc_type,
+        design_name=design,
+        origin=DocumentOrigin(
+            kind="extension",
+            extension_index=3,
+            update_mode=mode,
+            root_doc_id="0123456789abcdef",
+        ),
+        render_qr=not recovery,
+        render_fallback=recovery,
+        # What Add files sends: no passphrase, no quorum, the key only.
+        recovery_meta=build_recovery_meta(
+            passphrase=None,
+            quorum_threshold=None,
+            quorum_shares=None,
+            signing_pub=b"\x31" * 32,
+            quorum_label="Root Backup Recovery",
+        )
+        if recovery
+        else None,
+        fallback_sections=(
+            FallbackSection(label=AUTH_FALLBACK_LABEL, frame=_frame()),
+            FallbackSection(label=MAIN_FALLBACK_LABEL, frame=_frame()),
+        )
+        if recovery
+        else (),
+    )
+    result = render_frames_to_pdf(inputs)
+    validate_rendered_pdf_document(
+        inputs=inputs, result=result, document_label=f"{design} {mode} {doc_type}"
+    )
+    reader = validate_pdf_has_pages(output_path)
+    text = " ".join(extract_pdf_text(reader).lower().split())
+    required = (
+        "original backup and this update. you need no earlier update"
+        if mode == UpdateMode.CUMULATIVE
+        else "original backup and every update through this one"
+    )
+    assert required in text
+    for page in reader.pages:
+        page_text = " ".join(page.extract_text().lower().split())
+        assert "original backup id: 0123456789abcdef" in page_text
+        assert "update 03" in page_text
+        assert "update id" in page_text
+        assert "5555555555555555" in page_text
 
+
+class TestRenderEntrypoint(unittest.TestCase):
     def test_render_frames_to_pdf_rejects_empty_frames_when_qr_or_fallback_enabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             inputs = RenderInputs(

@@ -61,6 +61,8 @@ class Ending(NamedTuple):
     words: tuple[str, ...]
     buttons: tuple[str, ...]
     keys: tuple[str, ...]
+    # A PDF may be gone, so no paper has a tick.
+    maybe_gone: bool = False
 
 
 _READY = ("Your backup is ready", "all checked", "Fingerprint", "Open and print at 100% size")
@@ -85,6 +87,7 @@ _ENDINGS = (
         ("Your backup is not complete", "drawn 6.pdf is missing.", _NO_SECOND_RUN),
         ("Open the folder", "Back to the files"),
         (_FOLDER, "back"),
+        maybe_gone=True,
     ),
     Ending(
         "save_unknown",
@@ -93,6 +96,7 @@ _ENDINGS = (
         ("Your PDFs may be there", "This folder can't be reached.", _NO_SECOND_RUN),
         ("Open the folder", "Back to the files"),
         (_FOLDER, "back"),
+        maybe_gone=True,
     ),
     Ending(
         "saved_not_found",
@@ -101,6 +105,7 @@ _ENDINGS = (
         ("Your PDFs are not where they were saved", "gone or empty", _NO_SECOND_RUN),
         ("Back to the files",),
         ("back",),
+        maybe_gone=True,
     ),
     Ending(
         "failed_before_saving",
@@ -153,6 +158,8 @@ async def test_an_ending_says_why_and_offers_a_way_on(tmp_path: Path, ending: En
 
         assert run.ending is not None
         assert run.ending.kind == ending.kind
+        if ending.maybe_gone:
+            assert run.papers == ["inked"] * 6
         # The buttons are there one refresh before the panel has its words.
         await run.desk.until(lambda: run.says(*ending.words), "the words of the ending")
         assert run.buttons == list(ending.buttons)
@@ -272,18 +279,6 @@ async def test_the_whole_pdf_that_failed_is_marked(tmp_path: Path) -> None:
         run.run.error = LookupError("no page is named")
         await run.go_to_the_end()
         assert run.papers == ["unsaved", "failed", *["unmade"] * 4]
-
-
-@pytest.mark.parametrize("afterwards", [_one_gone, _drive_gone, _all_gone])
-@on_the_desk
-async def test_no_paper_has_a_tick_when_it_may_be_gone(
-    tmp_path: Path, afterwards: Callable[[TaskExecutionResult], Any]
-) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        run.run.afterwards = afterwards
-        await run.start()
-        await run.go_to_the_end()
-        assert run.papers == ["inked"] * 6
 
 
 @on_the_desk

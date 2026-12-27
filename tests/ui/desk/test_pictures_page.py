@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from itertools import combinations
+from functools import cache
+from itertools import combinations, product
 
 import pytest
 from textual.color import Color
@@ -16,27 +17,36 @@ from textual.geometry import Region
 from ethernity.app.desk.pictures import Document, Fan, PageFan, PageView, Paper, PrintedPage
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from tests.support.desk import Band, CodeSlot, Drawing, SamplePage, drawing
+from tests.support.desk_pictures import draw_together, shades
 from tests.support.desk_sampler import stand
 
 ORANGE, PAPER, INK = "#f2a20d", "#fbf6ef", "#0b1a26"
 # The room for the page in the smallest, the usual and a large window.
 SIZES = [(38, 14), (38, 17), (52, 26)]
+# The room for the papers of a new backup on Home in the usual and in a large window.
+WINDOWS = [(56, 30), (96, 39)]
 PLAIN_PAGE = SamplePage(paper=PAPER, ink=INK, rule=None)
 BACKUP = Document(kind="backup", page=PLAIN_PAGE, name="MAIN", pages=14)
 
 
-def _drawn(
-    document: Document | None, size: tuple[int, int] = (38, 17), *, planned: bool = False
-) -> Drawing:
-    async def run() -> Drawing:
+def _draw(asked: Iterable[tuple[Document, tuple[int, int]]]) -> list[Drawing]:
+    """Draw the first page of documents in one app, each in a room of its own size."""
+    views = []
+    for document, size in asked:
         view = PageView()
-        view.document, view.planned = document, planned
-        view.styles.width, view.styles.height = size
-        async with stand(Container(view)):
-            assert view.size == size
-            return drawing(view)
+        view.document = document
+        views.append((view, size))
+    return draw_together(views)
 
-    return asyncio.run(run())
+
+@cache
+def _drawn(
+    document: Document, size: tuple[int, int] = (38, 17), *, planned: bool = False
+) -> Drawing:
+    view = PageView()
+    view.document, view.planned = document, planned
+    (picture,) = draw_together([(view, size)])
+    return picture
 
 
 def _words(picture: Drawing) -> str:
@@ -56,14 +66,15 @@ def _sheets_behind(picture: Drawing) -> int:
     return sum(colour != picture.halves[0][0] for colour in right_of_page)
 
 
-@pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("paper_size", ["A4", "Letter", "A5"])
-def test_the_page_has_the_proportions_of_its_paper(paper_size: str, size: tuple[int, int]) -> None:
+def test_the_page_has_the_proportions_of_its_paper(paper_size: str) -> None:
     real = page_sketch("sentinel", paper_size, PrintedDocument("backup"))
     page = replace(PLAIN_PAGE, width_mm=real.width_mm, height_mm=real.height_mm)
-    width, height = _page_box(_drawn(replace(BACKUP, page=page), size))
-    # Half a line more or less is as close as cells can come.
-    assert abs(height - width * real.height_mm / real.width_mm) <= 1.01
+    pictures = _draw((replace(BACKUP, page=page), size) for size in SIZES)
+    for size, picture in zip(SIZES, pictures, strict=True):
+        width, height = _page_box(picture)
+        # Half a line more or less is as close as cells can come.
+        assert abs(height - width * real.height_mm / real.width_mm) <= 1.01, size
 
 
 @pytest.mark.parametrize("size", [*SIZES, (12, 5), (3, 2), (1, 1)])
@@ -105,21 +116,15 @@ def test_a_planned_number_is_never_shown_as_a_sure_one() -> None:
 
 
 def test_the_next_pages_lie_behind_it() -> None:
-    behind = [
-        _sheets_behind(_drawn(replace(BACKUP, pages=pages))) for pages in (1, 2, 14, 54, None)
-    ]
-    assert behind == [0, 1, 2, 5, 2]
+    pictures = _draw((replace(BACKUP, pages=pages), (38, 17)) for pages in (1, 2, 14, 54, None))
+    assert list(map(_sheets_behind, pictures)) == [0, 1, 2, 5, 2]
 
 
 def test_nothing_lies_behind_the_last_page_and_the_page_stays_where_it_is() -> None:
-    async def run(number: int) -> Drawing:
-        view = PageView()
+    views = [PageView() for _ in range(3)]
+    for view, number in zip(views, (12, 13, 14), strict=True):
         view.document, view.number = BACKUP, number
-        view.styles.width, view.styles.height = 38, 17
-        async with stand(Container(view)):
-            return drawing(view)
-
-    shown = [asyncio.run(run(number)) for number in (12, 13, 14)]
+    shown = draw_together([(view, (38, 17)) for view in views])
     assert [_sheets_behind(picture) for picture in shown] == [2, 1, 0]
     assert len({tuple(picture.halves[2]).index(PAPER) for picture in shown}) == 1
     assert len({_page_box(picture) for picture in shown}) == 1
@@ -186,32 +191,18 @@ def test_the_guide_that_holds_the_passphrase_shows_it() -> None:
 
 # The codes of a page
 
-# How much of the ink of the page a code has: its light tile, its loose dots and its corners. On a
-# page with more than a few codes the dots are fainter.
-TILE, DOT, CALM_DOT, CORNER = 0.1, 0.36, 0.22, 0.62
-FEW_CODES = 4
-
-
-def _shades(page: PrintedPage) -> tuple[str, str, str]:
-    """The colours of the tile, the loose dots and the corners of the codes on a page."""
-    assert page.paper is not None and page.ink is not None
-    paper, ink = Color.parse(page.paper), Color.parse(page.ink)
-    of_dots = DOT if len(page.codes) <= FEW_CODES else CALM_DOT
-    tile, dot, corner = (paper.blend(ink, part).hex.lower() for part in (TILE, of_dots, CORNER))
-    return tile, dot, corner
-
 
 def _codes(picture: Drawing, page: PrintedPage) -> list[Region]:
     """Find the codes: each starts with a corner, and goes on as long as the colours of codes do."""
-    shades, halves = _shades(page), picture.halves
+    of_codes, halves = shades(page), picture.halves
     codes: list[Region] = []
     for y, row in enumerate(halves):
         for x, colour in enumerate(row):
-            if colour != shades[-1] or any(code.contains(x, y) for code in codes):
+            if colour != of_codes[-1] or any(code.contains(x, y) for code in codes):
                 continue
-            right = next((i for i in range(x, len(row)) if row[i] not in shades), len(row))
+            right = next((i for i in range(x, len(row)) if row[i] not in of_codes), len(row))
             end = next(
-                (i for i in range(y, len(halves)) if halves[i][x] not in shades), len(halves)
+                (i for i in range(y, len(halves)) if halves[i][x] not in of_codes), len(halves)
             )
             codes.append(Region(x, y, right - x, end - y))
     return codes
@@ -223,7 +214,7 @@ def _sign(picture: Drawing, code: Region) -> list[list[str]]:
 
 def _have_three_corners(sign: Sequence[Sequence[str]], page: PrintedPage) -> bool:
     """The fourth one is as light as the rest, as on a real code. A loose dot can be there."""
-    corner = _shades(page)[-1]
+    corner = shades(page)[-1]
     corners = [sign[0][0], sign[0][-1], sign[-1][0], sign[-1][-1]]
     are_dark = [colour == corner for colour in corners]
     return len(sign) == len(sign[0]) and are_dark == [True, True, True, False]
@@ -234,42 +225,42 @@ def _are_apart(codes: Sequence[Region]) -> bool:
     return not any(one.grow((1, 1, 1, 1)).overlaps(other) for one, other in combinations(codes, 2))
 
 
-def _drawn_on_home(papers: Sequence[Paper], size: tuple[int, int]) -> Drawing:
-    async def run() -> Drawing:
+def _draw_on_home(asked: Iterable[tuple[Sequence[Paper], tuple[int, int]]]) -> list[Drawing]:
+    """Draw the papers of Home in one app, each time in a room of its own size."""
+    views = []
+    for papers, size in asked:
         fan = PageFan()
         fan.fan = Fan("backup", tuple(papers))
-        fan.styles.width, fan.styles.height = size
-        async with stand(Container(fan), size=(max(size[0], 116), max(size[1] + 1, 34))):
-            return drawing(fan)
-
-    return asyncio.run(run())
+        views.append((fan, size))
+    return draw_together(views)
 
 
-@pytest.mark.parametrize("size", [(56, 30), (52, 28), (96, 39)])
-def test_codes_on_a_small_page_do_not_run_into_one_block(size: tuple[int, int]) -> None:
-    page = page_sketch("sentinel", "A5", PrintedDocument("backup"))
-    codes = _codes(_drawn_on_home([Paper(page, "MAIN")], size), page)
-    # One large code stands above two small ones.
-    large, *small = codes
-    assert len(small) == 2 == len(page.codes) - 1
-    assert all(code.width < large.width and code.y > large.bottom for code in small)
-    assert _are_apart(codes)
+def test_codes_on_a_small_page_do_not_run_into_one_block() -> None:
+    page, sizes = page_sketch("sentinel", "A5", PrintedDocument("backup")), (*WINDOWS, (52, 28))
+    pictures = _draw_on_home(([Paper(page, "MAIN")], size) for size in sizes)
+    for size, picture in zip(sizes, pictures, strict=True):
+        codes = _codes(picture, page)
+        # One large code stands above two small ones.
+        large, *small = codes
+        assert len(small) == 2 == len(page.codes) - 1, size
+        assert all(code.width < large.width and code.y > large.bottom for code in small), size
+        assert _are_apart(codes), size
 
 
-# The papers of a new backup on Home in the usual and in a large window.
-@pytest.mark.parametrize("size", [(56, 30), (96, 39)])
-@pytest.mark.parametrize("paper", ["A4", "Letter"])
 @pytest.mark.parametrize("design", ["sentinel", "archive", "forge", "ledger", "maritime"])
-def test_every_code_is_a_light_tile_with_three_darker_corners(
-    design: str, paper: str, size: tuple[int, int]
-) -> None:
-    page = page_sketch(design, paper, PrintedDocument("backup"))
-    guide = Paper(page_sketch(design, paper, PrintedDocument("guide")), "RECOVERY")
-    picture = _drawn_on_home([Paper(page, "MAIN"), *[guide] * 3], size)
-    codes = _codes(picture, page)
-    assert len(codes) == len(page.codes)
-    assert _are_apart(codes)
-    assert all(_have_three_corners(_sign(picture, code), page) for code in codes)
+def test_every_code_is_a_light_tile_with_three_darker_corners(design: str) -> None:
+    cases = list(product(("A4", "Letter"), WINDOWS))
+    pages = {paper: page_sketch(design, paper, PrintedDocument("backup")) for paper, _ in cases}
+    asked = []
+    for paper, size in cases:
+        guide = Paper(page_sketch(design, paper, PrintedDocument("guide")), "RECOVERY")
+        asked.append(([Paper(pages[paper], "MAIN"), *[guide] * 3], size))
+    for case, picture in zip(cases, _draw_on_home(asked), strict=True):
+        page = pages[case[0]]
+        codes = _codes(picture, page)
+        assert len(codes) == len(page.codes), case
+        assert _are_apart(codes), case
+        assert all(_have_three_corners(_sign(picture, code), page) for code in codes), case
 
 
 @pytest.mark.parametrize(
@@ -288,18 +279,21 @@ def test_a_tiny_code_still_has_its_three_corners(
     assert all(_have_three_corners(_sign(picture, code), page) for code in codes)
 
 
-@pytest.mark.parametrize("part", [0.1, 0.2, 0.3, 0.44])
-@pytest.mark.parametrize("size", [(16, 12), (38, 17), (60, 43), (110, 80)])
-def test_no_corner_is_as_wide_as_the_one_of_a_real_code(part: float, size: tuple[int, int]) -> None:
+def test_no_corner_is_as_wide_as_the_one_of_a_real_code() -> None:
     """The corners of a real code are 7 dots wide. A camera would look for one here."""
-    page = replace(PLAIN_PAGE, codes=(CodeSlot(0.2, 0.4, part, part * 210 / 297),))
-    picture = _drawn(replace(BACKUP, page=page, pages=1), size)
-    (code,) = _codes(picture, page)
-    sign, corner = _sign(picture, code), _shades(page)[-1]
-    assert _have_three_corners(sign, page)
-    for line in (*sign, *zip(*sign, strict=True)):
-        runs = "".join("#" if colour == corner else " " for colour in line).split()
-        assert max(map(len, runs), default=0) < 7
+    sizes = ((16, 12), (38, 17), (60, 43), (110, 80))
+    cases = [
+        (replace(PLAIN_PAGE, codes=(CodeSlot(0.2, 0.4, part, part * 210 / 297),)), size)
+        for part, size in product((0.1, 0.2, 0.3, 0.44), sizes)
+    ]
+    pictures = _draw((replace(BACKUP, page=page, pages=1), size) for page, size in cases)
+    for (page, size), picture in zip(cases, pictures, strict=True):
+        (code,) = _codes(picture, page)
+        sign, corner = _sign(picture, code), shades(page)[-1]
+        assert _have_three_corners(sign, page), (page.codes, size)
+        for line in (*sign, *zip(*sign, strict=True)):
+            runs = "".join("#" if colour == corner else " " for colour in line).split()
+            assert max(map(len, runs), default=0) < 7, (page.codes, size)
 
 
 def test_a_code_always_looks_the_same_and_the_next_one_looks_different() -> None:
@@ -310,7 +304,7 @@ def test_a_code_always_looks_the_same_and_the_next_one_looks_different() -> None
         return [_sign(picture, code) for code in _codes(picture, page)]
 
     first, second = signs(replace(BACKUP, page=page, pages=1))
-    assert any(_shades(page)[1] in row for row in first)
+    assert any(shades(page)[1] in row for row in first)
     assert signs(replace(BACKUP, page=page, pages=1, name="ANOTHER")) == [first, second]
     assert len(first) == len(second)
     assert first != second

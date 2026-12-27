@@ -218,9 +218,10 @@ def test_ordinary_names_in_any_language_are_shown_as_they_are(name: str) -> None
     with_tree(check, tree)
 
 
-@pytest.mark.parametrize(
-    "code",
-    [
+def test_codes_that_would_change_the_screen_are_replaced() -> None:
+    """Also half of a character that could not be read: a terminal can't be sent that."""
+
+    codes = (
         "\t",
         "\r",
         "\x1b",
@@ -231,17 +232,17 @@ def test_ordinary_names_in_any_language_are_shown_as_they_are(name: str) -> None
         *"\u202a\u202b\u202c\u202d\u202e",
         *"\u2066\u2067\u2068\u2069",
         "\udcff",
-    ],
-    ids=ascii,
-)
-def test_codes_that_would_change_the_screen_are_replaced(code: str) -> None:
-    """Also half of a character that could not be read: a terminal can't be sent that."""
-
+    )
     tree = FileTree()
-    tree.rows = (FileRow(key="1", name=f"photo{code}gpj.exe", folder=False, size=1),)
+    tree.rows = tuple(
+        FileRow(key=ascii(code), name=f"photo{code}gpj.exe", folder=False, size=1) for code in codes
+    )
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
-        assert "photo\N{REPLACEMENT CHARACTER}gpj.exe" in tree.render_line(0).text
+        assert tree.size.height >= len(codes)
+        shown = {ascii(code): tree.render_line(y).text for y, code in enumerate(codes)}
+        replaced = "photo\N{REPLACEMENT CHARACTER}gpj.exe"
+        assert {code: line for code, line in shown.items() if replaced not in line} == {}
 
     with_tree(check, tree)
 

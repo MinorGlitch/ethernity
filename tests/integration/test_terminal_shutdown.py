@@ -26,6 +26,14 @@ TERMINAL_ENDINGS = pytest.mark.parametrize(
 )
 
 
+def check_waits(session: TerminalSession, ending: str, told: str) -> None:
+    """The process stays for its write after it heard the ending, which the file ``told`` says."""
+    wait_until((session.directory / told).exists)
+    # The file says nothing about a second hangup, so that one gets more time to do harm.
+    with pytest.raises(subprocess.TimeoutExpired):
+        session.process.wait(1 if ending == "SIGHUP-twice" else 0.2)
+
+
 @TERMINAL_ENDINGS
 def test_ending_the_session_cancels_the_write_and_removes_its_files(tmp_path, ending) -> None:
     with terminal_session(tmp_path, "desk_terminal_write_app.py", "rendering") as session:
@@ -41,8 +49,7 @@ def test_ending_the_session_during_the_final_save_finishes_it(tmp_path, ending) 
     with terminal_session(tmp_path, "desk_terminal_write_app.py", "saving") as session:
         wait_until((tmp_path / "started").exists)
         end_session(session, ending)
-        with pytest.raises(subprocess.TimeoutExpired):
-            session.process.wait(1)
+        check_waits(session, ending, "told-by-signal")
         (tmp_path / "release").touch()
         check_exit(session, ending)
     assert_saved(tmp_path)
@@ -87,8 +94,7 @@ def test_ending_browser_mode_from_its_terminal_finishes_the_save(tmp_path, endin
     async def check() -> None:
         async with browser_session(tmp_path, "saving") as session:
             await asyncio.to_thread(end_session, session, ending)
-            with pytest.raises(subprocess.TimeoutExpired):
-                await asyncio.to_thread(session.process.wait, 1)
+            await asyncio.to_thread(check_waits, session, ending, "told-by-server")
             (tmp_path / "release").touch()
             await asyncio.to_thread(check_exit, session, ending)
         # The server exits last, so its sessions are over and their output is complete.
@@ -112,8 +118,7 @@ def test_stopping_browser_mode_twice_does_not_wait_for_the_save(tmp_path) -> Non
         async with browser_session(tmp_path, "saving") as session:
             sessions = psutil.Process(session.process.pid).children(recursive=True)
             end_session(session, "SIGTERM")
-            with pytest.raises(subprocess.TimeoutExpired):
-                await asyncio.to_thread(session.process.wait, 1)
+            await asyncio.to_thread(check_waits, session, "SIGTERM", "told-by-server")
             end_session(session, "SIGTERM")
             await asyncio.to_thread(session.process.wait, 30)
             _, alive = await asyncio.to_thread(psutil.wait_procs, sessions, 10)

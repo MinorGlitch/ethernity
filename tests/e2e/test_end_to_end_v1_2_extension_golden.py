@@ -28,7 +28,7 @@ from typing import Any, cast
 
 from ethernity.encoding.framing import Frame, decode_frame, encode_frame
 from ethernity.encoding.qr_payloads import decode_qr_payload
-from tests.test_support import build_cli_env, cli_subprocess_timeout_seconds
+from tests.support.process import build_cli_env, cli_subprocess_timeout_seconds
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FIXTURE_ROOT = _REPO_ROOT / "tests" / "fixtures" / "v1_2" / "extension_golden"

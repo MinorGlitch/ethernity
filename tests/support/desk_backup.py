@@ -179,6 +179,20 @@ class OpenBackup(OpenDialog):
         await self.desk.until(lambda: not button.has_class("-active"), "the button to come up")
         await self.click(words)
 
+    async def wait_for_counts_at_work(self, number: int) -> None:
+        """Wait until so many counts are not over yet. One for old files is over when its answer
+        has come, whatever the desk does with that."""
+        await self.desk.until(
+            lambda: (
+                sum(
+                    worker.group == "count" and not worker.is_finished
+                    for worker in self.host.workers
+                )
+                == number
+            ),
+            f"{number} counts at work",
+        )
+
     async def go_to(self, screen: DeskScreen[None]) -> None:
         self.host.call_later(self.host.push_screen, screen)
         await self.desk.until(lambda: self.host.screen is screen, "the other screen")

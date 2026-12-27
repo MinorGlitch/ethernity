@@ -1,41 +1,10 @@
-"""Small deterministic SVG snapshot harness built on Textual's screenshot API."""
+"""Compare an SVG screenshot with the one that was looked at and accepted."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import os
 import re
-from collections.abc import Awaitable, Callable
 from pathlib import Path
-from unittest.mock import patch
-
-from ethernity.app.desk.app import DeskApp
-from tests.support.desk import Desk, open_desk
-
-
-def capture_desk_svg(
-    make_app: Callable[[], DeskApp],
-    *,
-    title: str,
-    size: tuple[int, int] = (120, 36),
-    run_before: Callable[[Desk], Awaitable[None]] | None = None,
-) -> str:
-    """Open the desk, let ``run_before`` do what the user does, and return the picture as SVG."""
-
-    with patch.dict(os.environ, {"COLORTERM": "truecolor", "TERM": "xterm-256color"}):
-        os.environ.pop("NO_COLOR", None)
-        app = make_app()
-
-    async def capture() -> str:
-        app.animation_level = "none"
-        async with open_desk(app, size=size) as opened:
-            if run_before is not None:
-                await run_before(opened)
-            await opened.settle()
-            return app.export_screenshot(title=title, simplify=True)
-
-    return _normalize_svg(asyncio.run(capture()))
 
 
 def assert_svg_snapshot(

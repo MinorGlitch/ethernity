@@ -37,18 +37,15 @@ async def is_open(opened: Desk, task: str) -> None:
 
 @pytest.mark.parametrize(("key", "task"), KEYS.items())
 @on_the_desk
-async def test_a_task_opens_from_home_and_esc_leaves_it(key: str, task: str) -> None:
+async def test_a_task_opens_from_home_esc_leaves_it_and_help_leads_back_to_it(
+    key: str, task: str
+) -> None:
     async with desk() as opened:
         await opened.press(key)
         await is_open(opened, task)
         await opened.press("escape")
         await is_home(opened)
 
-
-@pytest.mark.parametrize(("key", "task"), KEYS.items())
-@on_the_desk
-async def test_help_over_a_task_leads_back_to_it(key: str, task: str) -> None:
-    async with desk() as opened:
         await opened.press(key)
         await is_open(opened, task)
         await opened.press_at_once("question_mark", "question_mark")

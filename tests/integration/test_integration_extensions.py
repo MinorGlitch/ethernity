@@ -29,18 +29,30 @@ from ethernity.workflows.shared.requests import (
     BackupRequest,
     RecoveryRequest,
 )
-from tests.test_support import suppress_output, temp_env
+from tests.support.process import suppress_output, temp_env
 
 TEST_PASSPHRASE = "extension-integration-passphrase"
+
+
+@pytest.fixture(scope="module")
+def small_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A backup of one file, ``alpha.txt``. Copy it: it is made once for all modes."""
+    folder = tmp_path_factory.mktemp("small-root")
+    source = folder / "source"
+    source.mkdir()
+    (source / "alpha.txt").write_text("root-alpha", encoding="utf-8")
+    with temp_env({"XDG_CONFIG_HOME": str(folder / "xdg")}):
+        return _run_backup(source, folder / "original")
 
 
 @pytest.mark.parametrize("mode", list(UpdateMode))
 def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
     tmp_path: Path,
+    small_root: Path,
     mode: UpdateMode,
 ) -> None:
     source = tmp_path / "source"
-    original = tmp_path / "original"
+    original = tmp_path / "original" / small_root.name
     scans = tmp_path / "scans"
     first_output = tmp_path / "independent-first-update"
     second_output = tmp_path / "unrelated-second-update"
@@ -48,10 +60,9 @@ def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
     debug = tmp_path / "layout-debug"
     source.mkdir()
     scans.mkdir()
-    (source / "alpha.txt").write_text("root-alpha", encoding="utf-8")
+    shutil.copytree(small_root, original)
 
     with temp_env({"XDG_CONFIG_HOME": str(tmp_path / "xdg")}):
-        original = _run_backup(source, original)
         root_snapshot = _snapshot_tree(original)
         renamed_root = scans / "camera-page.pdf"
         shutil.copy2(original / "qr_document.pdf", renamed_root)

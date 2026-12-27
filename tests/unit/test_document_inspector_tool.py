@@ -3,6 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 import unittest
+from collections.abc import Iterable
+from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from unittest import mock
 
@@ -10,7 +13,6 @@ import tooling.document_inspector as inspector
 from tooling.document_inspector_app.analysis import _parse_text_to_frames
 from tooling.document_inspector_app.constants import MODE_AUTO
 
-from ethernity.crypto import encrypt_bytes_with_passphrase
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import derive_public_key, encode_auth_payload, sign_auth
 from ethernity.encoding.chunking import chunk_payload
@@ -18,11 +20,11 @@ from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import QR_PAYLOAD_CODEC_BASE64, encode_qr_payload
 from ethernity.extensions.build import _build_extension_document
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
-from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC
-from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.manifest import BackupFile
 from ethernity.workflows.recovery import frame_inputs
 from ethernity.workflows.shared.operation_types import InputFile
+from tests.support.quick_age import encrypt_quickly
+from tests.unit.extension_samples import CHUNKING
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _V1_0_FIXTURES_ROOT = _REPO_ROOT / "tests" / "fixtures" / "v1_0" / "golden" / "base64"
@@ -30,22 +32,15 @@ _V1_1_FIXTURES_ROOT = _REPO_ROOT / "tests" / "fixtures" / "v1_1" / "golden" / "b
 _V1_0_PASSPHRASE = "stable-v1-baseline-passphrase"
 _V1_1_PASSPHRASE = "stable-v1_1-golden-passphrase"
 _EXTENSION_TEST_PASSPHRASE = "document-inspector-extension-passphrase"
+_ROOT_SEED = b"\x41" * 32
+_OTHER_SEED = b"\x42" * 32
 
 
 def _backup_shards(scenario_root: Path) -> list[Path]:
     return sorted((scenario_root / "backup").glob("shard-*.pdf"))
 
 
-def _profile() -> ExtensionChunkingProfile:
-    return ExtensionChunkingProfile(
-        algorithm_id=CHUNK_ALGORITHM_FASTCDC,
-        target_size=16 * 1024,
-        min_size=4 * 1024,
-        max_size=64 * 1024,
-    )
-
-
-def _payload_text_from_frames(frames: list[Frame]) -> str:
+def _payload_text_from_frames(frames: Iterable[Frame]) -> str:
     lines: list[str] = []
     for frame in frames:
         payload = encode_qr_payload(encode_frame(frame), codec=QR_PAYLOAD_CODEC_BASE64)
@@ -53,8 +48,32 @@ def _payload_text_from_frames(frames: list[Frame]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _encrypted_main_frames(plaintext: bytes, *, passphrase: str) -> tuple[list[Frame], bytes]:
-    ciphertext, _ = encrypt_bytes_with_passphrase(plaintext, passphrase=passphrase)
+@dataclass(frozen=True)
+class _Document:
+    """The codes of an encrypted document, without a signature."""
+
+    frames: tuple[Frame, ...]
+    doc_hash: bytes
+
+    def signed(self, signing_seed: bytes) -> tuple[Frame, ...]:
+        sign_pub = derive_public_key(signing_seed)
+        auth_frame = Frame(
+            version=VERSION,
+            frame_type=FrameType.AUTH,
+            doc_id=self.frames[0].doc_id,
+            index=0,
+            total=1,
+            data=encode_auth_payload(
+                self.doc_hash,
+                sign_pub=sign_pub,
+                signature=sign_auth(self.doc_hash, sign_pub=sign_pub, sign_priv=signing_seed),
+            ),
+        )
+        return (*self.frames, auth_frame)
+
+
+def _encrypted(plaintext: bytes) -> _Document:
+    ciphertext = encrypt_quickly(plaintext, _EXTENSION_TEST_PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     frames = chunk_payload(
         ciphertext,
@@ -62,30 +81,66 @@ def _encrypted_main_frames(plaintext: bytes, *, passphrase: str) -> tuple[list[F
         frame_type=FrameType.MAIN_DOCUMENT,
         chunk_size=400,
     )
-    return frames, doc_hash
+    return _Document(tuple(frames), doc_hash)
 
 
-def _extension_frames_with_auth(
-    plaintext: bytes,
-    *,
-    passphrase: str,
-    signing_seed: bytes,
-) -> list[Frame]:
-    frames, doc_hash = _encrypted_main_frames(plaintext, passphrase=passphrase)
-    sign_pub = derive_public_key(signing_seed)
-    auth_frame = Frame(
-        version=VERSION,
-        frame_type=FrameType.AUTH,
-        doc_id=frames[0].doc_id,
-        index=0,
-        total=1,
-        data=encode_auth_payload(
-            doc_hash,
-            sign_pub=sign_pub,
-            signature=sign_auth(doc_hash, sign_pub=sign_pub, sign_priv=signing_seed),
-        ),
+@cache
+def _root(path: str, data: bytes, mtime: int) -> _Document:
+    """An original with one file, which holds the signing seed ``_ROOT_SEED``."""
+
+    manifest, payload = build_manifest_and_payload(
+        (BackupFile(path=path, data=data, mtime=mtime),),
+        sealed=False,
+        signing_seed=_ROOT_SEED,
+        input_origin="directory",
+        input_roots=("demo",),
     )
-    return [*frames, auth_frame]
+    return _encrypted(encode_backup_document(payload, manifest))
+
+
+@cache
+def _extension(
+    path: str,
+    data: bytes,
+    mtime: int,
+    *,
+    parent_doc_hash: bytes,
+    root_doc_hash: bytes,
+    reuses_chunk: bool = False,
+) -> _Document:
+    """Extension 1 with one file. With ``reuses_chunk`` it only names what the file holds."""
+
+    extension = _build_extension_document(
+        index=1,
+        parent_doc_hash=parent_doc_hash,
+        root_doc_hash=root_doc_hash,
+        chunking=CHUNKING,
+        input_files=(InputFile(source_path=None, relative_path=path, data=data, mtime=mtime),),
+        existing_file_sizes={},
+        existing_chunks={hashlib.sha256(data).digest(): data} if reuses_chunk else {},
+    )
+    return _encrypted(extension.document.encode())
+
+
+def _alpha_root() -> _Document:
+    return _root("alpha.txt", b"root-alpha\n", 1712666401)
+
+
+def _docs_root() -> _Document:
+    return _root("docs/root.txt", b"root\n", 1712666400)
+
+
+def _extension_of(
+    root: _Document, path: str, data: bytes, mtime: int, *, reuses_chunk: bool = False
+) -> _Document:
+    return _extension(
+        path,
+        data,
+        mtime,
+        parent_doc_hash=root.doc_hash,
+        root_doc_hash=root.doc_hash,
+        reuses_chunk=reuses_chunk,
+    )
 
 
 class TestDocumentInspectorTool(unittest.TestCase):
@@ -213,30 +268,16 @@ class TestDocumentInspectorTool(unittest.TestCase):
         self.assertIn("Decrypted via: recovered passphrase shards", result.summary_text)
 
     def test_inspect_extension_payloads_require_root_backup_key(self) -> None:
-        extension = _build_extension_document(
-            index=1,
+        extension = _extension(
+            "docs/notes.txt",
+            b"extension-only file\n",
+            1712666400,
             parent_doc_hash=b"\x10" * 32,
             root_doc_hash=b"\x20" * 32,
-            chunking=_profile(),
-            input_files=(
-                InputFile(
-                    source_path=None,
-                    relative_path="docs/notes.txt",
-                    data=b"extension-only file\n",
-                    mtime=1712666400,
-                ),
-            ),
-            existing_file_sizes={},
-        )
-        extension_signing_seed = b"\x41" * 32
-        extension_frames = _extension_frames_with_auth(
-            extension.document.encode(),
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-            signing_seed=extension_signing_seed,
         )
 
         result = inspector.inspect_pasted_text(
-            _payload_text_from_frames(extension_frames),
+            _payload_text_from_frames(extension.signed(_ROOT_SEED)),
             selected_mode=inspector.MODE_AUTO,
             passphrase=_EXTENSION_TEST_PASSPHRASE,
             source_label="extension payloads",
@@ -260,38 +301,8 @@ class TestDocumentInspectorTool(unittest.TestCase):
         self.assertEqual(result.trust_diagnostic.details["latest_head_index"], 1)
 
     def test_inspect_root_payloads_rejects_invalid_auth(self) -> None:
-        manifest, payload = build_manifest_and_payload(
-            [BackupFile(path="alpha.txt", data=b"root-alpha\n", mtime=1712666401)],
-            sealed=False,
-            signing_seed=b"\x41" * 32,
-            input_origin="directory",
-            input_roots=("demo",),
-        )
-        root_plaintext = encode_backup_document(payload, manifest)
-        root_frames, root_doc_hash = _encrypted_main_frames(
-            root_plaintext,
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-        )
-        mismatched_sign_pub = derive_public_key(b"\x42" * 32)
-        root_auth = Frame(
-            version=VERSION,
-            frame_type=FrameType.AUTH,
-            doc_id=root_frames[0].doc_id,
-            index=0,
-            total=1,
-            data=encode_auth_payload(
-                root_doc_hash,
-                sign_pub=mismatched_sign_pub,
-                signature=sign_auth(
-                    root_doc_hash,
-                    sign_pub=mismatched_sign_pub,
-                    sign_priv=b"\x42" * 32,
-                ),
-            ),
-        )
-
         result = inspector.inspect_pasted_text(
-            _payload_text_from_frames([*root_frames, root_auth]),
+            _payload_text_from_frames(_alpha_root().signed(_OTHER_SEED)),
             selected_mode=inspector.MODE_AUTO,
             passphrase=_EXTENSION_TEST_PASSPHRASE,
             source_label="root payloads",
@@ -314,41 +325,11 @@ class TestDocumentInspectorTool(unittest.TestCase):
         self.assertEqual(result.trust_diagnostic.details["validated_head_index"], None)
 
     def test_chain_recovery_requires_verified_root_auth(self) -> None:
-        root_manifest, root_payload = build_manifest_and_payload(
-            (BackupFile(path="docs/root.txt", data=b"root\n", mtime=1712666400),),
-            sealed=False,
-            signing_seed=b"\x41" * 32,
-            input_origin="directory",
-            input_roots=("demo",),
-        )
-        root_plaintext = encode_backup_document(root_payload, root_manifest)
-        root_frames, root_doc_hash = _encrypted_main_frames(
-            root_plaintext,
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-        )
-        extension = _build_extension_document(
-            index=1,
-            parent_doc_hash=root_doc_hash,
-            root_doc_hash=root_doc_hash,
-            chunking=_profile(),
-            input_files=(
-                InputFile(
-                    source_path=None,
-                    relative_path="docs/root.txt",
-                    data=b"root!\n",
-                    mtime=1712666401,
-                ),
-            ),
-            existing_file_sizes={},
-        )
-        extension_frames = _extension_frames_with_auth(
-            extension.document.encode(),
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-            signing_seed=b"\x41" * 32,
-        )
+        root = _docs_root()
+        extension = _extension_of(root, "docs/root.txt", b"root!\n", 1712666401)
 
         result = inspector.inspect_pasted_text(
-            _payload_text_from_frames([*root_frames, *extension_frames]),
+            _payload_text_from_frames([*root.frames, *extension.signed(_ROOT_SEED)]),
             selected_mode=inspector.MODE_AUTO,
             passphrase=_EXTENSION_TEST_PASSPHRASE,
             source_label="root plus extension payloads",
@@ -371,58 +352,11 @@ class TestDocumentInspectorTool(unittest.TestCase):
         self.assertEqual(result.trust_diagnostic.details["validated_head_index"], None)
 
     def test_chain_recovery_rejects_root_signing_key_mismatch(self) -> None:
-        root_manifest, root_payload = build_manifest_and_payload(
-            (BackupFile(path="docs/root.txt", data=b"root\n", mtime=1712666400),),
-            sealed=False,
-            signing_seed=b"\x41" * 32,
-            input_origin="directory",
-            input_roots=("demo",),
-        )
-        root_plaintext = encode_backup_document(root_payload, root_manifest)
-        root_frames, root_doc_hash = _encrypted_main_frames(
-            root_plaintext,
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-        )
-        mismatched_root_sign_pub = derive_public_key(b"\x42" * 32)
-        root_auth = Frame(
-            version=VERSION,
-            frame_type=FrameType.AUTH,
-            doc_id=root_frames[0].doc_id,
-            index=0,
-            total=1,
-            data=encode_auth_payload(
-                root_doc_hash,
-                sign_pub=mismatched_root_sign_pub,
-                signature=sign_auth(
-                    root_doc_hash,
-                    sign_pub=mismatched_root_sign_pub,
-                    sign_priv=b"\x42" * 32,
-                ),
-            ),
-        )
-        extension = _build_extension_document(
-            index=1,
-            parent_doc_hash=root_doc_hash,
-            root_doc_hash=root_doc_hash,
-            chunking=_profile(),
-            input_files=(
-                InputFile(
-                    source_path=None,
-                    relative_path="docs/root.txt",
-                    data=b"root!\n",
-                    mtime=1712666401,
-                ),
-            ),
-            existing_file_sizes={},
-        )
-        extension_frames = _extension_frames_with_auth(
-            extension.document.encode(),
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-            signing_seed=b"\x41" * 32,
-        )
+        root = _docs_root()
+        extension = _extension_of(root, "docs/root.txt", b"root!\n", 1712666401)
 
         result = inspector.inspect_pasted_text(
-            _payload_text_from_frames([*root_frames, root_auth, *extension_frames]),
+            _payload_text_from_frames([*root.signed(_OTHER_SEED), *extension.signed(_ROOT_SEED)]),
             selected_mode=inspector.MODE_AUTO,
             passphrase=_EXTENSION_TEST_PASSPHRASE,
             source_label="root plus extension payloads",
@@ -444,35 +378,21 @@ class TestDocumentInspectorTool(unittest.TestCase):
         self.assertEqual(result.trust_diagnostic.details["latest_head_index"], 1)
         self.assertEqual(result.trust_diagnostic.details["validated_head_index"], None)
 
-    def test_inspect_extension_payloads_requiring_reused_chunks_fails_closed(self) -> None:
-        root_chunk = b"root and extension-only data\n"
-        extension = _build_extension_document(
-            index=1,
-            parent_doc_hash=b"\x10" * 32,
-            root_doc_hash=b"\x20" * 32,
-            chunking=_profile(),
-            input_files=(
-                InputFile(
-                    source_path=None,
-                    relative_path="docs/notes.txt",
-                    data=root_chunk,
-                    mtime=1712666400,
-                ),
-            ),
-            existing_file_sizes={},
-            existing_chunks={hashlib.sha256(root_chunk).digest(): root_chunk},
-        )
-        extension_frames = _extension_frames_with_auth(
-            extension.document.encode(),
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-            signing_seed=b"\x41" * 32,
+    def test_chain_recovery_without_the_reused_chunks_fails_closed(self) -> None:
+        root = _alpha_root()
+        extension = _extension_of(
+            root,
+            "docs/notes.txt",
+            b"data that the root does not have\n",
+            1712666400,
+            reuses_chunk=True,
         )
 
         result = inspector.inspect_pasted_text(
-            _payload_text_from_frames(extension_frames),
+            _payload_text_from_frames([*root.signed(_ROOT_SEED), *extension.signed(_ROOT_SEED)]),
             selected_mode=inspector.MODE_AUTO,
             passphrase=_EXTENSION_TEST_PASSPHRASE,
-            source_label="extension payloads with reused chunks",
+            source_label="root plus extension with reused chunks",
         )
 
         self.assertIsNone(result.document_json_text)
@@ -480,71 +400,25 @@ class TestDocumentInspectorTool(unittest.TestCase):
         self.assertIn(
             (
                 "Document decode failed: latest supplied recovery head could not be trusted: "
-                "extension preview requires the root backup to validate the root signing key"
+                "extension file references unresolved chunk_id: docs/notes.txt"
             ),
             result.diagnostics_text,
         )
         self.assertIn("Trust status: refused", result.trust_diagnostics_text)
-        self.assertIn("Failure stage: root_key_context", result.trust_diagnostics_text)
+        self.assertIn("Failure stage: files", result.trust_diagnostics_text)
+        self.assertIn("Validated head: index=0", result.trust_diagnostics_text)
         self._decoded_trust_report(result)
         self.assertIsNotNone(result.trust_diagnostic)
         self.assertEqual(result.trust_diagnostic.code, "RECOVERY_HEAD_UNTRUSTED")
+        self.assertEqual(result.trust_diagnostic.details["latest_head_index"], 1)
+        self.assertEqual(result.trust_diagnostic.details["validated_head_index"], 0)
 
     def test_inspect_root_and_extension_payloads_reconstructs_latest_state(self) -> None:
-        manifest, payload = build_manifest_and_payload(
-            [
-                BackupFile(path="alpha.txt", data=b"root-alpha\n", mtime=1712666401),
-            ],
-            sealed=False,
-            signing_seed=b"\x41" * 32,
-            input_origin="directory",
-            input_roots=("demo",),
-        )
-        root_signing_seed = b"\x41" * 32
-        root_frames, root_doc_hash = _encrypted_main_frames(
-            encode_backup_document(payload, manifest),
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-        )
-        root_sign_pub = derive_public_key(root_signing_seed)
-        root_auth = Frame(
-            version=VERSION,
-            frame_type=FrameType.AUTH,
-            doc_id=root_frames[0].doc_id,
-            index=0,
-            total=1,
-            data=encode_auth_payload(
-                root_doc_hash,
-                sign_pub=root_sign_pub,
-                signature=sign_auth(
-                    root_doc_hash,
-                    sign_pub=root_sign_pub,
-                    sign_priv=root_signing_seed,
-                ),
-            ),
-        )
-        extension = _build_extension_document(
-            index=1,
-            parent_doc_hash=root_doc_hash,
-            root_doc_hash=root_doc_hash,
-            chunking=_profile(),
-            input_files=(
-                InputFile(
-                    source_path=None,
-                    relative_path="beta.txt",
-                    data=b"extension-beta\n",
-                    mtime=1712666402,
-                ),
-            ),
-            existing_file_sizes={},
-        )
-        extension_frames = _extension_frames_with_auth(
-            extension.document.encode(),
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-            signing_seed=root_signing_seed,
-        )
+        root = _alpha_root()
+        extension = _extension_of(root, "beta.txt", b"extension-beta\n", 1712666402)
 
         result = inspector.inspect_pasted_text(
-            _payload_text_from_frames([*root_frames, root_auth, *extension_frames]),
+            _payload_text_from_frames([*root.signed(_ROOT_SEED), *extension.signed(_ROOT_SEED)]),
             selected_mode=inspector.MODE_AUTO,
             passphrase=_EXTENSION_TEST_PASSPHRASE,
             source_label="root plus extension payloads",
@@ -576,60 +450,11 @@ class TestDocumentInspectorTool(unittest.TestCase):
         )
 
     def test_chain_recovery_extension_signing_key_mismatch_fails_closed(self) -> None:
-        manifest, payload = build_manifest_and_payload(
-            [
-                BackupFile(path="alpha.txt", data=b"root-alpha\n", mtime=1712666401),
-            ],
-            sealed=False,
-            signing_seed=b"\x41" * 32,
-            input_origin="directory",
-            input_roots=("demo",),
-        )
-        root_signing_seed = b"\x41" * 32
-        root_frames, root_doc_hash = _encrypted_main_frames(
-            encode_backup_document(payload, manifest),
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-        )
-        root_sign_pub = derive_public_key(root_signing_seed)
-        root_auth = Frame(
-            version=VERSION,
-            frame_type=FrameType.AUTH,
-            doc_id=root_frames[0].doc_id,
-            index=0,
-            total=1,
-            data=encode_auth_payload(
-                root_doc_hash,
-                sign_pub=root_sign_pub,
-                signature=sign_auth(
-                    root_doc_hash,
-                    sign_pub=root_sign_pub,
-                    sign_priv=root_signing_seed,
-                ),
-            ),
-        )
-        extension = _build_extension_document(
-            index=1,
-            parent_doc_hash=root_doc_hash,
-            root_doc_hash=root_doc_hash,
-            chunking=_profile(),
-            input_files=(
-                InputFile(
-                    source_path=None,
-                    relative_path="beta.txt",
-                    data=b"extension-beta\n",
-                    mtime=1712666402,
-                ),
-            ),
-            existing_file_sizes={},
-        )
-        extension_frames = _extension_frames_with_auth(
-            extension.document.encode(),
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-            signing_seed=b"\x42" * 32,
-        )
+        root = _alpha_root()
+        extension = _extension_of(root, "beta.txt", b"extension-beta\n", 1712666402)
 
         result = inspector.inspect_pasted_text(
-            _payload_text_from_frames([*root_frames, root_auth, *extension_frames]),
+            _payload_text_from_frames([*root.signed(_ROOT_SEED), *extension.signed(_OTHER_SEED)]),
             selected_mode=inspector.MODE_AUTO,
             passphrase=_EXTENSION_TEST_PASSPHRASE,
             source_label="root plus extension payloads",
@@ -653,72 +478,11 @@ class TestDocumentInspectorTool(unittest.TestCase):
         self.assertEqual(result.trust_diagnostic.details["validated_head_index"], 0)
 
     def test_inspect_valid_root_and_bad_extension_refuses_partial_recovery(self) -> None:
-        manifest, payload = build_manifest_and_payload(
-            [
-                BackupFile(path="alpha.txt", data=b"root-alpha\n", mtime=1712666401),
-            ],
-            sealed=False,
-            signing_seed=b"\x41" * 32,
-            input_origin="directory",
-            input_roots=("demo",),
-        )
-        root_plaintext = encode_backup_document(payload, manifest)
-        root_frames, root_doc_hash = _encrypted_main_frames(
-            root_plaintext,
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-        )
-        root_sign_pub = derive_public_key(b"\x41" * 32)
-        root_auth = Frame(
-            version=VERSION,
-            frame_type=FrameType.AUTH,
-            doc_id=root_frames[0].doc_id,
-            index=0,
-            total=1,
-            data=encode_auth_payload(
-                root_doc_hash,
-                sign_pub=root_sign_pub,
-                signature=sign_auth(
-                    root_doc_hash,
-                    sign_pub=root_sign_pub,
-                    sign_priv=b"\x41" * 32,
-                ),
-            ),
-        )
-        bad_extension_ciphertext, _ = encrypt_bytes_with_passphrase(
-            b"not-an-extension-document",
-            passphrase=_EXTENSION_TEST_PASSPHRASE,
-        )
-        bad_extension_doc_id, bad_extension_doc_hash = doc_id_and_hash_from_ciphertext(
-            bad_extension_ciphertext
-        )
-        bad_extension_frames = list(
-            chunk_payload(
-                bad_extension_ciphertext,
-                doc_id=bad_extension_doc_id,
-                frame_type=FrameType.MAIN_DOCUMENT,
-                chunk_size=400,
-            )
-        )
-        bad_extension_auth = Frame(
-            version=VERSION,
-            frame_type=FrameType.AUTH,
-            doc_id=bad_extension_doc_id,
-            index=0,
-            total=1,
-            data=encode_auth_payload(
-                bad_extension_doc_hash,
-                sign_pub=root_sign_pub,
-                signature=sign_auth(
-                    bad_extension_doc_hash,
-                    sign_pub=root_sign_pub,
-                    sign_priv=b"\x41" * 32,
-                ),
-            ),
-        )
+        bad_extension = _encrypted(b"not-an-extension-document")
 
         result = inspector.inspect_pasted_text(
             _payload_text_from_frames(
-                [*root_frames, root_auth, *bad_extension_frames, bad_extension_auth]
+                [*_alpha_root().signed(_ROOT_SEED), *bad_extension.signed(_ROOT_SEED)]
             ),
             selected_mode=inspector.MODE_AUTO,
             passphrase=_EXTENSION_TEST_PASSPHRASE,

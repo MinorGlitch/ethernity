@@ -23,6 +23,8 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any, cast
@@ -42,7 +44,7 @@ from tests.e2e._replacement_fixture_support import (
     replacement_cases_for_scenario,
     replacement_cli_args,
 )
-from tests.test_support import (
+from tests.support.process import (
     build_cli_env,
     cli_subprocess_timeout_seconds,
 )
@@ -64,12 +66,51 @@ def _scan_unchanged_pdf(path: str, _sha256: str) -> tuple[bytes | str, ...]:
     return tuple(scan_qr_payloads([path]))
 
 
+@dataclass(frozen=True)
+class FrozenSheets:
+    """What the sheets of a frozen v1.0 backup hold. Its snapshot does not say that."""
+
+    doc_hash: str
+    sign_pub: str
+    # How many sheets are needed, how many there are, and the length of the secret.
+    passphrase: tuple[int, int, int]
+    signing_key: tuple[int, int, int] | None = None
+
+    def details_by_file(self) -> dict[str, list[dict[str, Any]]]:
+        """Return the same as ``backup_shard_projections`` in the snapshots of later versions."""
+        details: dict[str, list[dict[str, Any]]] = {}
+        for prefix, key_type, sheets in (
+            ("shard", "passphrase", self.passphrase),
+            ("signing-key-shard", "signing-seed", self.signing_key),
+        ):
+            if sheets is None:
+                continue
+            threshold, count, secret_len = sheets
+            for index in range(1, count + 1):
+                name = f"{prefix}-{self.doc_hash[:16]}-{index}-of-{count}.pdf"
+                details[name] = [
+                    {
+                        "doc_id": self.doc_hash[:16],
+                        "share_index": index,
+                        "threshold": threshold,
+                        "share_count": count,
+                        "key_type": key_type,
+                        "secret_len": secret_len,
+                        "doc_hash": self.doc_hash,
+                        "sign_pub": self.sign_pub,
+                    }
+                ]
+        return details
+
+
 class FrozenProfileTestCase(unittest.TestCase):
     __test__ = False
     FIXTURE_VERSION = "v1_0"
     PROFILE_NAME = ""
     QR_PAYLOAD_CODEC = ""
     INCLUDE_SHARD_SET_FIELDS = False
+    # For the snapshots that do not say what their sheets hold.
+    FROZEN_SHEETS: Mapping[str, FrozenSheets] = {}
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -115,15 +156,11 @@ class FrozenProfileTestCase(unittest.TestCase):
                 snapshot = self._snapshot(scenario)
                 scenario_root = self._profile_root() / str(scenario["id"])
                 backup_shard_pdfs = self._backup_shard_pdfs(scenario_root)
-                expected_shard_details = cast(
-                    dict[str, list[dict[str, Any]]] | None,
-                    snapshot.get("backup_shard_projections"),
+                expected_shard_details = self._expected_shard_details(scenario, snapshot)
+                self.assertEqual(
+                    {path.name for path in backup_shard_pdfs},
+                    set(expected_shard_details),
                 )
-                if expected_shard_details is not None:
-                    self.assertEqual(
-                        {path.name for path in backup_shard_pdfs},
-                        set(expected_shard_details),
-                    )
                 self.assertEqual(
                     len([path for path in backup_shard_pdfs if path.name.startswith("shard-")]),
                     int(snapshot["expected_shard_pdfs"]),
@@ -138,16 +175,15 @@ class FrozenProfileTestCase(unittest.TestCase):
                     ),
                     int(snapshot["expected_signing_key_shard_pdfs"]),
                 )
-                if expected_shard_details is not None:
-                    for shard_records in expected_shard_details.values():
-                        self.assertGreaterEqual(len(shard_records), 1)
-                        for shard_record in shard_records:
-                            if self.INCLUDE_SHARD_SET_FIELDS:
-                                self.assertEqual(shard_record["version"], expected_version)
-                                self.assertIsNotNone(shard_record["set_id"])
-                            else:
-                                self.assertNotIn("version", shard_record)
-                                self.assertNotIn("set_id", shard_record)
+                for shard_records in expected_shard_details.values():
+                    self.assertGreaterEqual(len(shard_records), 1)
+                    for shard_record in shard_records:
+                        if self.INCLUDE_SHARD_SET_FIELDS:
+                            self.assertEqual(shard_record["version"], expected_version)
+                            self.assertIsNotNone(shard_record["set_id"])
+                        else:
+                            self.assertNotIn("version", shard_record)
+                            self.assertNotIn("set_id", shard_record)
 
     def test_recover_from_frozen_backups(self) -> None:
         for scenario in self._scenarios():
@@ -276,10 +312,7 @@ class FrozenProfileTestCase(unittest.TestCase):
             with self.subTest(scenario=scenario["id"]):
                 scenario_root = self._profile_root() / str(scenario["id"])
                 snapshot = self._snapshot(scenario)
-                expected_shard_details = cast(
-                    dict[str, list[dict[str, Any]]] | None,
-                    snapshot.get("backup_shard_projections"),
-                )
+                expected_shard_details = self._expected_shard_details(scenario, snapshot)
                 shard_set_labels: dict[str, str] = {}
                 self._assert_shard_binary_fixture_matches_snapshot(
                     scenario_root / "shard_payloads_threshold.bin",
@@ -538,15 +571,8 @@ class FrozenProfileTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-            first_output = tmp_path / "replacement-signing-first"
+            first_output = self._prepared_replacement_output(scenario_id, replacement_case)
             second_output = tmp_path / "replacement-signing-second"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    *self._replacement_args(replacement_case, scenario_root, first_output),
-                ),
-                env=env,
-            )
             self._run_cli_command(
                 self._run_task_args(
                     self._profile_config_path(tmp_path),
@@ -618,15 +644,8 @@ class FrozenProfileTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-            first_output = tmp_path / "replacement-first"
+            first_output = self._prepared_replacement_output(scenario_id, replacement_case)
             second_output = tmp_path / "replacement-second"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    *self._replacement_args(replacement_case, scenario_root, first_output),
-                ),
-                env=env,
-            )
             self._run_cli_command(
                 self._run_task_args(
                     self._profile_config_path(tmp_path),
@@ -680,6 +699,20 @@ class FrozenProfileTestCase(unittest.TestCase):
     def _profile_root(self) -> Path:
         return self._golden_root() / self.PROFILE_NAME
 
+    def _expected_shard_details(
+        self, scenario: dict[str, object], snapshot: dict[str, object]
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Return what each sheet of a frozen backup holds, by file name."""
+        recorded = snapshot.get("backup_shard_projections")
+        if recorded is not None:
+            return cast(dict[str, list[dict[str, Any]]], recorded)
+        if not snapshot["expected_shard_pdfs"] and not snapshot["expected_signing_key_shard_pdfs"]:
+            return {}
+        sheets = self.FROZEN_SHEETS.get(str(scenario["id"]))
+        if sheets is None:
+            self.fail(f"nothing says what the sheets of {scenario['id']} hold")
+        return sheets.details_by_file()
+
     def _backup_shard_pdfs(self, scenario_root: Path) -> list[Path]:
         backup_dir = scenario_root / "backup"
         return sorted(backup_dir.glob("shard-*.pdf")) + sorted(
@@ -715,8 +748,10 @@ class FrozenProfileTestCase(unittest.TestCase):
         if prepared is not None:
             return prepared
 
-        workspace = self._prepared_output_root / scenario_id / case.case_id
-        workspace.mkdir(parents=True)
+        # A new folder each time. If the command fails, the next test that needs its output fails
+        # for the same reason, and not over what the first try left behind.
+        prefix = f"{scenario_id}-{case.case_id}-"
+        workspace = Path(tempfile.mkdtemp(prefix=prefix, dir=self._prepared_output_root))
         output_dir = workspace / "replacement"
         scenario_root = self._profile_root() / scenario_id
         env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(workspace / "xdg")})
@@ -906,7 +941,7 @@ class FrozenProfileTestCase(unittest.TestCase):
         pdf_paths: list[Path],
         *,
         expected_version: int,
-        expected_shard_details: dict[str, list[dict[str, Any]]] | None,
+        expected_shard_details: dict[str, list[dict[str, Any]]],
         shard_set_labels: dict[str, str],
     ) -> None:
         if not binary_path.exists():
@@ -925,14 +960,13 @@ class FrozenProfileTestCase(unittest.TestCase):
         self._assert_shard_frame_versions(frames, expected_version=expected_version)
         expected_pdf_paths = pdf_paths[: len(frames)]
         self.assertEqual(len(expected_pdf_paths), len(frames))
-        if expected_shard_details is not None:
-            self.assertEqual(
-                self._shard_details_from_frames(
-                    frames,
-                    shard_set_labels=shard_set_labels,
-                ),
-                [expected_shard_details[path.name][0] for path in expected_pdf_paths],
-            )
+        self.assertEqual(
+            self._shard_details_from_frames(
+                frames,
+                shard_set_labels=shard_set_labels,
+            ),
+            [expected_shard_details[path.name][0] for path in expected_pdf_paths],
+        )
 
     def _assert_shard_frame_versions(self, frames: list[Any], *, expected_version: int) -> None:
         for frame in frames:

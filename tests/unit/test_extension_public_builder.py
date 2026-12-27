@@ -23,24 +23,14 @@ from ethernity.extensions import (
 from ethernity.extensions.build import _build_extension_document
 from ethernity.extensions.chain import replay_authenticated_chain
 from ethernity.formats.document_codec import build_manifest_and_payload
-from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC
-from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.manifest import BackupFile
 from ethernity.workflows.shared.input_scope import SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
+from tests.unit.extension_samples import CHUNKING
 
 ROOT_DOC_HASH = b"\x10" * 32
 EXTENSION_DOC_HASH = b"\x20" * 32
 SIGNING_SEED = b"\x30" * 32
-
-
-def _profile() -> ExtensionChunkingProfile:
-    return ExtensionChunkingProfile(
-        algorithm_id=CHUNK_ALGORITHM_FASTCDC,
-        target_size=16 * 1024,
-        min_size=4 * 1024,
-        max_size=64 * 1024,
-    )
 
 
 def _auth(doc_hash: bytes) -> AuthPayload:
@@ -97,7 +87,7 @@ def test_builder_replays_candidate_and_resolves_authenticated_historical_referen
         input_origin="file",
         input_roots=(),
     )
-    profile = _profile()
+    profile = CHUNKING
     extension = _build_extension_document(
         index=1,
         parent_doc_hash=ROOT_DOC_HASH,

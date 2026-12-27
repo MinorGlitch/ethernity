@@ -8,6 +8,7 @@ import re
 import shutil
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, replace
+from functools import cache
 from pathlib import Path
 from statistics import median
 
@@ -59,6 +60,8 @@ EVERY_DOCUMENT = [
 # What the engine names the parts of a line of the text to type, and its words.
 PART_OF_A_LINE = re.compile(r"p\d+-fallback-")
 WORDS_OF_A_LINE = re.compile(r"p\d+-fallback-[\d-]+-words$")
+# Pages are only planned here, so nothing is ever written to this folder.
+NOT_WRITTEN = Path("not-written")
 # How far a mark may reach over the edge of the page, as a part of the page.
 OVERHANG = 0.02
 
@@ -94,41 +97,46 @@ def _inputs(tmp_path: Path, design: str, paper: str, name: str) -> RenderInputs:
     return replace(inputs, origin=DocumentOrigin(kind="recovery_kit")) if name == "kit" else inputs
 
 
-def _full_guide(
-    tmp_path: Path,
+@cache
+def _printed_guide(
     design: str,
     paper: str,
     *,
     passphrase: str | None = None,
     sheets: int | None = 3,
-) -> RenderInputs:
-    """A guide of three pages or more, of a backup with sheets unless told otherwise."""
-    inputs = inputs_for(tmp_path, design, "recovery", size=PAPER_SIZES[paper], payload_size=12_000)
+) -> tuple[tuple[object, ...], ...]:
+    """The pages of a guide of three or more, of a backup with sheets unless told otherwise."""
+    inputs = inputs_for(
+        NOT_WRITTEN, design, "recovery", size=PAPER_SIZES[paper], payload_size=12_000
+    )
     details = build_recovery_meta(
         passphrase=passphrase,
         quorum_threshold=2 if sheets else None,
         quorum_shares=sheets,
         signing_pub=b"\x31" * 32,
     )
-    return replace(inputs, recovery_meta=details)
+    return _printed_pages(replace(inputs, recovery_meta=details))
 
 
-def _printed(inputs: RenderInputs, page_number: int = 1) -> tuple[object, ...]:
-    """Everything that the PDF engine puts on one page."""
+def _printed_pages(inputs: RenderInputs) -> tuple[tuple[object, ...], ...]:
+    """Everything that the PDF engine puts on each page."""
     surface = build_document_surface(inputs)
     try:
         plan = plan_document(surface, inputs)
     finally:
         surface.close()
-    return tuple(plan.page_plans[page_number - 1].plans)
+    return tuple(tuple(page.plans) for page in plan.page_plans)
 
 
-def _printed_when_full(
-    tmp_path: Path, design: str, paper: str, name: str, page_number: int
-) -> tuple[object, ...]:
+def _printed(inputs: RenderInputs, page_number: int = 1) -> tuple[object, ...]:
+    return _printed_pages(inputs)[page_number - 1]
+
+
+@cache
+def _printed_when_full(design: str, paper: str, name: str, page_number: int) -> tuple[object, ...]:
     """What is on a page of a document that has codes in all places up to there."""
     pages = (page_sketch(design, paper, DOCUMENTS[name], n) for n in range(1, page_number + 1))
-    inputs = _inputs(tmp_path, design, paper, name)
+    inputs = _inputs(NOT_WRITTEN, design, paper, name)
     return _printed(_with_codes(inputs, sum(len(page.codes) for page in pages)), page_number)
 
 
@@ -313,9 +321,9 @@ def test_a_page_has_the_paper_the_words_the_inks_and_the_lines_that_are_printed(
 @pytest.mark.parametrize("paper", PAPER_SIZES)
 @pytest.mark.parametrize("name", ["main", "kit"])
 def test_a_page_of_codes_is_painted_as_it_is_printed(
-    tmp_path: Path, design: str, paper: str, name: str, number: int
+    design: str, paper: str, name: str, number: int
 ) -> None:
-    page = _printed_when_full(tmp_path, design, paper, name, number)
+    page = _printed_when_full(design, paper, name, number)
     field = _painted_field(page)
     printed = _printed_paint(tuple(plan for plan in page if plan not in field), paper)
     around_field = _printed_paint(field, paper)
@@ -333,13 +341,9 @@ def test_a_page_of_codes_is_painted_as_it_is_printed(
 
 @pytest.mark.parametrize("design,paper", WITH_FIELD)
 @pytest.mark.parametrize("name", ["main", "kit"])
-def test_the_field_behind_the_codes_is_left_out(
-    tmp_path: Path, design: str, paper: str, name: str
-) -> None:
+def test_the_field_behind_the_codes_is_left_out(design: str, paper: str, name: str) -> None:
     """The codes are drawn larger than printed, so a field ruled for them would not fit them."""
-    field = _printed_paint(
-        _painted_field(_printed_when_full(tmp_path, design, paper, name, 1)), paper
-    )
+    field = _printed_paint(_painted_field(_printed_when_full(design, paper, name, 1)), paper)
     drawn = _paint(page_sketch(design, paper, DOCUMENTS[name]))
 
     assert field
@@ -351,9 +355,9 @@ def test_the_field_behind_the_codes_is_left_out(
 @pytest.mark.parametrize("paper", PAPER_SIZES)
 @pytest.mark.parametrize("name", ["main", "kit"])
 def test_every_printed_text_is_a_mark_but_for_the_title_and_the_words_on_the_band(
-    tmp_path: Path, design: str, paper: str, name: str, number: int
+    design: str, paper: str, name: str, number: int
 ) -> None:
-    page = _printed_when_full(tmp_path, design, paper, name, number)
+    page = _printed_when_full(design, paper, name, number)
     sketch = page_sketch(design, paper, DOCUMENTS[name], number)
     title = _printed_title(page, sketch.title)
     below_band = max((plan.rect.bottom_mm for plan in _printed_bands(page, paper)), default=0)
@@ -410,10 +414,10 @@ def test_every_mark_can_be_drawn_on_the_first_a_middle_and_the_last_page(
 @pytest.mark.parametrize("paper", PAPER_SIZES)
 @pytest.mark.parametrize("number", [1, 2])
 def test_a_recovery_document_has_words_in_every_column_of_its_text(
-    tmp_path: Path, design: str, paper: str, number: int
+    design: str, paper: str, number: int
 ) -> None:
     size = PAPER_SIZES[paper]
-    plans = _printed(_full_guide(tmp_path, design, paper), number)
+    plans = _printed_guide(design, paper)[number - 1]
     printed = _lines_to_type(plans)
 
     page = page_sketch(design, paper, DOCUMENTS["recovery"], number)
@@ -437,16 +441,14 @@ def test_a_recovery_document_has_words_in_every_column_of_its_text(
 
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("paper", PAPER_SIZES)
-def test_the_text_of_a_guide_starts_about_where_it_is_printed(
-    tmp_path: Path, design: str, paper: str
-) -> None:
+def test_the_text_of_a_guide_starts_about_where_it_is_printed(design: str, paper: str) -> None:
     """It stands below the details, and a guide has more or fewer of them."""
 
     def start(document: PrintedDocument) -> float:
         return page_sketch(design, paper, document).marks[-1].y * PAPER_SIZES[paper].height_mm
 
     def printed(**details: object) -> float:
-        lines = _lines_to_type(_printed(_full_guide(tmp_path, design, paper, **details)))
+        lines = _lines_to_type(_printed_guide(design, paper, **details)[0])
         return lines[0][0].y_mm
 
     words = " ".join(["velvet"] * 24)
@@ -458,8 +460,8 @@ def test_the_text_of_a_guide_starts_about_where_it_is_printed(
     assert 0 < printed(sheets=None, passphrase=words) - usual < 18
 
 
-def test_a_design_with_two_columns_of_text_is_checked_above(tmp_path: Path) -> None:
-    guides = [_printed(_full_guide(tmp_path, design, "A4")) for design in DESIGNS]
+def test_a_design_with_two_columns_of_text_is_checked_above() -> None:
+    guides = [_printed_guide(design, "A4")[0] for design in DESIGNS]
 
     assert {len(_lines_to_type(guide)) for guide in guides} == {1, 2}
 
@@ -554,7 +556,7 @@ def test_later_pages_have_their_own_places_for_codes(
     tmp_path: Path, design: str, paper: str, name: str
 ) -> None:
     second = page_sketch(design, paper, DOCUMENTS[name], 2)
-    page = _printed_when_full(tmp_path, design, paper, name, 2)
+    page = _printed_when_full(design, paper, name, 2)
 
     assert second.codes
     assert _places(second) == pytest.approx(_code_places(page, paper), abs=1e-6)

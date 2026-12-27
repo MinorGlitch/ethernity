@@ -201,6 +201,8 @@ def test_a_list_higher_than_its_place_scrolls_with_the_page_keys(kind: type[Valu
     values.styles.max_height = 10
 
     async def check(opened: OpenStand, values: ValueList) -> None:
+        # This is about where the list ends up. Moving there takes a while in a long one.
+        opened.desk.app.animation_level = "none"
         for key, row in (("end", "89"), ("home", "00")):
             await opened.press(key)
             await opened.pilot.wait_for_animation()

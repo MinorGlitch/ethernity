@@ -38,7 +38,7 @@ from ethernity.extensions.chain import (
     extract_root_files,
 )
 from ethernity.formats.document_codec import build_manifest_and_payload
-from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC, CHUNK_CODEC_RAW
+from ethernity.formats.extension_constants import CHUNK_CODEC_RAW
 from ethernity.formats.extension_document import (
     ExtensionChunkingProfile,
     ExtensionChunkRecord,
@@ -48,6 +48,7 @@ from ethernity.formats.extension_document import (
     build_extension_header,
 )
 from ethernity.formats.manifest import BackupFile, ManifestFile
+from tests.unit.extension_samples import CHUNKING
 
 ROOT_DOC_HASH = b"\x10" * 32
 EXT1_DOC_HASH = b"\x20" * 32
@@ -94,7 +95,7 @@ def _replay_chain(
         root_auth_payload=_auth_payload(root_doc_hash),
         expected_sign_pub=derive_public_key(SIGNING_SEED),
         extensions=_authenticated_links(extensions),
-        root_chunking=extensions[0].document.header.chunking if extensions else _profile(),
+        root_chunking=extensions[0].document.header.chunking if extensions else CHUNKING,
     )
 
 
@@ -131,15 +132,6 @@ def validate_extension_chain(
         root_doc_hash=root_doc_hash,
         extensions=extensions,
     ).chunking
-
-
-def _profile() -> ExtensionChunkingProfile:
-    return ExtensionChunkingProfile(
-        algorithm_id=CHUNK_ALGORITHM_FASTCDC,
-        target_size=16384,
-        min_size=4096,
-        max_size=65536,
-    )
 
 
 def _raw_chunk(data: bytes) -> tuple[bytes, ExtensionChunkRecord]:
@@ -210,7 +202,7 @@ class TestExtensionChain(unittest.TestCase):
                         index=1,
                         parent_doc_hash=ROOT_DOC_HASH,
                         root_doc_hash=ROOT_DOC_HASH,
-                        chunking=_profile(),
+                        chunking=CHUNKING,
                         created_at=2,
                     ),
                     files=(
@@ -287,7 +279,7 @@ class TestExtensionChain(unittest.TestCase):
                 index=1,
                 parent_doc_hash=ROOT_DOC_HASH,
                 root_doc_hash=ROOT_DOC_HASH,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 created_at=2,
             ),
             files=(
@@ -330,7 +322,7 @@ class TestExtensionChain(unittest.TestCase):
                 index=1,
                 parent_doc_hash=ROOT_DOC_HASH,
                 root_doc_hash=ROOT_DOC_HASH,
-                chunking=_profile(),
+                chunking=CHUNKING,
                 created_at=2,
             ),
             files=(
@@ -384,7 +376,7 @@ class TestExtensionChain(unittest.TestCase):
             root_auth_payload=root_auth,
             expected_sign_pub=sign_pub,
             extensions=(link,),
-            root_chunking=_profile(),
+            root_chunking=CHUNKING,
         )
         self.assertEqual(
             {item.path: item.data for item in validated.files}["new.txt"],
@@ -433,7 +425,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -473,7 +465,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=2,
                     parent_doc_hash=EXT1_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=3,
                 ),
                 files=(
@@ -556,7 +548,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -583,7 +575,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=2,
                     parent_doc_hash=EXT1_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=3,
                 ),
                 files=(
@@ -637,7 +629,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -664,7 +656,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=2,
                     parent_doc_hash=EXT1_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=3,
                 ),
                 files=(
@@ -723,7 +715,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -750,7 +742,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=2,
                     parent_doc_hash=EXT1_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=3,
                 ),
                 files=(
@@ -800,7 +792,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=b"\x99" * 32,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -836,7 +828,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -884,7 +876,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -934,7 +926,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -974,7 +966,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -1021,7 +1013,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(
@@ -1076,7 +1068,7 @@ class TestExtensionChain(unittest.TestCase):
                     index=1,
                     parent_doc_hash=ROOT_DOC_HASH,
                     root_doc_hash=ROOT_DOC_HASH,
-                    chunking=_profile(),
+                    chunking=CHUNKING,
                     created_at=2,
                 ),
                 files=(

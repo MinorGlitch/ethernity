@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import cache
 from importlib import import_module
 from pathlib import Path
 from pkgutil import iter_modules
@@ -34,29 +38,51 @@ async def open_help(opened: Desk) -> str:
     return " ".join(opened.text.split())
 
 
-@on_the_desk
-async def test_it_tells_what_every_paper_is_and_what_to_do_when_one_is_lost() -> None:
-    async with desk(size=WHOLE) as opened:
-        words = await open_help(opened)
-        for paper in ("Backup", "Update", "Recovery guide", "Recovery sheet", "Recovery kit"):
-            assert paper in words
-        assert "Keep the original and the newest update" in words
-        for trouble in ("A sheet is lost", "A page won't scan", "Someone has a sheet"):
-            assert trouble in words
+@dataclass(frozen=True)
+class WholeHelp:
+    """The help over Home, all of it on screen."""
+
+    text: str
+    # What the app calls a key.
+    key_name: Callable[[Binding], str]
+
+    @property
+    def words(self) -> str:
+        """All words, with one space between them."""
+        return " ".join(self.text.split())
 
 
-@on_the_desk
-async def test_it_tells_the_story_of_every_task_as_home_does() -> None:
-    async with desk(size=WHOLE) as opened:
-        words = await open_help(opened)
-        for row in HOME_TASKS:
-            assert f"{row.name} {task_story(row.task, None).lines[0]}" in words
+@cache
+def whole_help() -> WholeHelp:
+    """Open the help once for all tests that only read it."""
+
+    async def read() -> WholeHelp:
+        async with desk(size=WHOLE) as opened:
+            await open_help(opened)
+            return WholeHelp(opened.text, opened.app.get_key_display)
+
+    return asyncio.run(read())
 
 
-def told(opened: Desk) -> dict[str, dict[str, str]]:
+def test_it_tells_what_every_paper_is_and_what_to_do_when_one_is_lost() -> None:
+    words = whole_help().words
+    for paper in ("Backup", "Update", "Recovery guide", "Recovery sheet", "Recovery kit"):
+        assert paper in words
+    assert "Keep the original and the newest update" in words
+    for trouble in ("A sheet is lost", "A page won't scan", "Someone has a sheet"):
+        assert trouble in words
+
+
+def test_it_tells_the_story_of_every_task_as_home_does() -> None:
+    words = whole_help().words
+    for row in HOME_TASKS:
+        assert f"{row.name} {task_story(row.task, None).lines[0]}" in words
+
+
+def told() -> dict[str, dict[str, str]]:
     """What the help says each key does, by place."""
     places: dict[str, dict[str, str]] = {}
-    lines = opened.text.splitlines()
+    lines = whole_help().text.splitlines()
     begin = next(at for at, line in enumerate(lines) if line.split() == ["Keys"])
     for line in lines[begin + 1 :]:
         key, *does = re.split(r" {2,}", line.strip(" ▎█▁▂▃▄▅▆▇"))
@@ -67,38 +93,29 @@ def told(opened: Desk) -> dict[str, dict[str, str]]:
     return places
 
 
-@on_the_desk
-async def test_it_says_that_ctrl_c_quits_and_has_no_words_of_textuals_own() -> None:
-    async with desk(size=WHOLE) as opened:
-        await open_help(opened)
-        everywhere = told(opened)["Everywhere"]
-        assert everywhere["ctrl+c"] == "quit"
-        assert everywhere["tab"] == "next"
-        assert everywhere["esc"] == "home"
-        assert not opened.sees("Copy selected text")
-        assert not opened.sees("Focus")
+def test_it_says_that_ctrl_c_quits_and_has_no_words_of_textuals_own() -> None:
+    everywhere = told()["Everywhere"]
+    assert everywhere["ctrl+c"] == "quit"
+    assert everywhere["tab"] == "next"
+    assert everywhere["esc"] == "home"
+    assert "Copy selected text" not in whole_help().text
+    assert "Focus" not in whole_help().text
 
 
-@on_the_desk
-async def test_the_keys_beside_the_next_steps_of_a_result_are_in_the_help() -> None:
-    async with desk(size=WHOLE) as opened:
-        await open_help(opened)
-        keys = told(opened)["While it works, and the result"]
-        assert keys["o"] == "open the PDFs"
-        assert keys["t"] == "test a printed page"
-        assert keys["y"] == "copy the fingerprint"
+def test_the_keys_beside_the_next_steps_of_a_result_are_in_the_help() -> None:
+    keys = told()["While it works, and the result"]
+    assert keys["o"] == "open the PDFs"
+    assert keys["t"] == "test a printed page"
+    assert keys["y"] == "copy the fingerprint"
 
 
-@on_the_desk
-async def test_the_keys_for_choosing_a_file_are_in_the_help() -> None:
-    async with desk(size=WHOLE) as opened:
-        await open_help(opened)
-        keys = told(opened)["Choosing a file or folder"]
-        assert keys["n"] == "new folder"
-        assert keys["u"] == "folder above"
-        assert keys["."] == "this folder"
-        assert keys["x"] == "none"
-        assert keys["/"] == "type a path"
+def test_the_keys_for_choosing_a_file_are_in_the_help() -> None:
+    keys = told()["Choosing a file or folder"]
+    assert keys["n"] == "new folder"
+    assert keys["u"] == "folder above"
+    assert keys["."] == "this folder"
+    assert keys["x"] == "none"
+    assert keys["/"] == "type a path"
 
 
 def classes_with_keys() -> list[type[DOMNode]]:
@@ -123,24 +140,21 @@ def classes_with_keys() -> list[type[DOMNode]]:
 
 
 @pytest.mark.parametrize("kind", classes_with_keys(), ids=lambda kind: kind.__name__)
-@on_the_desk
-async def test_every_key_of_the_desk_is_in_the_help(kind: type[DOMNode]) -> None:
+def test_every_key_of_the_desk_is_in_the_help(kind: type[DOMNode]) -> None:
     """When this fails for a new key, its class is missing in the places that help.py lists."""
-    async with desk(size=WHOLE) as opened:
-        await open_help(opened)
-        rows = [(key, does) for place in told(opened).values() for key, does in place.items()]
-        for binding in Binding.make_bindings(kind.BINDINGS):
-            key = binding.key if "+" in binding.key else opened.app.get_key_display(binding)
-            if binding.group is not None:
-                words = binding.group.description
-                assert any(key in keys and words in does.split(", ") for keys, does in rows)
-            elif binding.description:
-                words = binding.description
-                assert any(
-                    key == own and words.lower() in does.lower().split(", ") for own, does in rows
-                ), f"{key} {words}"
-            else:
-                assert key in [own for own, _ in rows]
+    rows = [(key, does) for place in told().values() for key, does in place.items()]
+    for binding in Binding.make_bindings(kind.BINDINGS):
+        key = binding.key if "+" in binding.key else whole_help().key_name(binding)
+        if binding.group is not None:
+            words = binding.group.description
+            assert any(key in keys and words in does.split(", ") for keys, does in rows)
+        elif binding.description:
+            words = binding.description
+            assert any(
+                key == own and words.lower() in does.lower().split(", ") for own, does in rows
+            ), f"{key} {words}"
+        else:
+            assert key in [own for own, _ in rows]
 
 
 @on_the_desk

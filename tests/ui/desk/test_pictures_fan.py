@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
-from functools import lru_cache
-from itertools import combinations, groupby
+from functools import cache, lru_cache
+from itertools import combinations, groupby, product
 from typing import get_args
 
 import pytest
@@ -18,6 +18,7 @@ from textual.geometry import Region
 from ethernity.app.desk.pictures import Arrangement, Fan, PageFan, Paper, PrintedPage
 from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
 from tests.support.desk import Band, CodeSlot, Drawing, SamplePage, drawing
+from tests.support.desk_pictures import CORNER, DOT, TILE, draw_together, mixed
 from tests.support.desk_sampler import stand
 
 ORANGE = "#f2a20d"
@@ -44,8 +45,6 @@ SIZES = [(52, 28), (56, 30), (96, 39)]
 ROOMS = [*SIZES, (90, 40), (104, 55)]
 # From this width on a paper is drawn as it is printed.
 WIDE = 22
-# How much of the ink the light tile of a code has, a loose dot in it, and its three corners.
-TILE, DOT, CORNER = 0.1, 0.36, 0.62
 
 # Papers of one colour each, so that every half cell tells which paper it belongs to.
 _PURE = {(1, 0, 0): "#ff0000", (0, 1, 0): "#00ff00", (0, 0, 1): "#0000ff", (1, 1, 0): "#ffff00"}
@@ -70,20 +69,26 @@ _FEET: dict[Arrangement, tuple[int, ...]] = {
 _LOOKS_OUT: dict[Arrangement, tuple[int, int]] = {"backup": (3, 2), "rebuild": (2, 3)}
 
 
-def _drawn(fan: Fan | None, size: tuple[int, int] = (56, 30), theme: str = "") -> Drawing:
-    async def run() -> Drawing:
+def _draw(asked: Iterable[tuple[Fan | None, tuple[int, int]]], theme: str = "") -> list[Drawing]:
+    """Draw fans in one app, each in a room of its own size."""
+    views = []
+    for fan, size in asked:
         papers = PageFan()
         papers.fan = fan
-        width, height = size
-        async with stand(Container(papers), size=(max(width, 116), max(height + 1, 34))) as opened:
-            papers.styles.width, papers.styles.height = width, height
-            if theme:
-                opened.desk.app.theme = theme
-            await opened.pilot.pause()
-            assert papers.size == size
-            return drawing(papers)
+        views.append((papers, size))
+    return draw_together(views, theme)
 
-    return asyncio.run(run())
+
+@cache
+def _drawn(fan: Fan | None, size: tuple[int, int] = (56, 30), theme: str = "") -> Drawing:
+    (picture,) = _draw([(fan, size)], theme)
+    return picture
+
+
+def _drawn_at(sizes: Iterable[tuple[int, int]], *fans: Fan) -> Iterator[tuple[Drawing, ...]]:
+    """Draw all fans at every size in one app. For each size come the drawings of all fans."""
+    pictures = iter(_draw([(fan, size) for size in sizes for fan in fans]))
+    return zip(*[pictures] * len(fans), strict=True)
 
 
 def _cells_of(picture: Drawing, *colours: str) -> set[tuple[int, int]]:
@@ -104,10 +109,6 @@ def _lit(picture: Drawing) -> set[tuple[int, int]]:
 
 def _parts(colour: str) -> tuple[int, int, int]:
     return Color.parse(colour).rgb
-
-
-def _mix(paper: str, ink: str, part: float) -> str:
-    return Color.parse(paper).blend(Color.parse(ink), part).hex.lower()
 
 
 def _one(page: PrintedPage, name: str = "") -> Fan:
@@ -139,30 +140,36 @@ def _seen(picture: Drawing) -> dict[str, set[tuple[int, int]]]:
 
 
 @lru_cache
+def _all_lying() -> dict[tuple[Arrangement, tuple[int, int]], list[set[tuple[int, int]]]]:
+    papers = tuple(map(_blank, _PURE.values()))
+    cases = list(product(get_args(Arrangement), ROOMS))
+    pictures = _draw([(Fan(arrangement, papers), room) for arrangement, room in cases])
+    seen = map(_seen, pictures)
+    return {
+        case: [cells[colour] for colour in _PURE.values() if colour in cells]
+        for case, cells in zip(cases, seen, strict=True)
+    }
+
+
 def _lying(arrangement: Arrangement, size: tuple[int, int]) -> list[set[tuple[int, int]]]:
     """The half cells on which each paper can be seen, in the order in which the fan has them."""
-    seen = _seen(_drawn(Fan(arrangement, tuple(map(_blank, _PURE.values()))), size))
-    return [seen[colour] for colour in _PURE.values() if colour in seen]
+    return _all_lying()[arrangement, size]
 
 
-@pytest.mark.parametrize("size", [*SIZES, (20, 9), (3, 2), (1, 1)])
 @pytest.mark.parametrize("arrangement", get_args(Arrangement))
-def test_every_line_is_as_wide_as_the_picture(
-    arrangement: Arrangement, size: tuple[int, int]
+def test_every_line_is_as_wide_as_the_picture_and_no_paper_is_cut_off(
+    arrangement: Arrangement,
 ) -> None:
-    picture = _drawn(Fan(arrangement, BACKUP.papers), size)
-    assert len(picture.letters) == size[1]
-    assert {len(line) for line in picture.letters} == {size[0]}
-
-
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("arrangement", get_args(Arrangement))
-def test_no_paper_is_cut_off_at_the_edge(arrangement: Arrangement, size: tuple[int, int]) -> None:
-    picture = _drawn(Fan(arrangement, BACKUP.papers), size)
-    edge = picture.halves[0] + picture.halves[-1]
-    edge += [row[0] for row in picture.halves] + [row[-1] for row in picture.halves]
-    # The desk is there, or a shadow on it. Every paper is brighter than that.
-    assert max(int(colour[1:3], 16) for colour in edge) < 0x20
+    sizes = [*SIZES, (20, 9), (3, 2), (1, 1)]
+    pictures = _drawn_at(sizes, Fan(arrangement, BACKUP.papers))
+    for size, (picture,) in zip(sizes, pictures, strict=True):
+        assert len(picture.letters) == size[1]
+        assert {len(line) for line in picture.letters} == {size[0]}
+        if size in SIZES:
+            edge = picture.halves[0] + picture.halves[-1]
+            edge += [row[0] for row in picture.halves] + [row[-1] for row in picture.halves]
+            # The desk is there, or a shadow on it. Every paper is brighter than that.
+            assert max(int(colour[1:3], 16) for colour in edge) < 0x20, size
 
 
 def test_without_papers_nothing_is_drawn() -> None:
@@ -223,57 +230,57 @@ def test_the_second_sheet_looks_out_behind_the_first(room: tuple[int, int]) -> N
     assert len(_lying("backup", room)[3]) < second.area / 2
 
 
-@pytest.mark.parametrize("room", ROOMS)
-def test_the_older_update_looks_out_by_its_band_only(room: tuple[int, int]) -> None:
+def test_the_older_update_looks_out_by_its_band_only() -> None:
     paper, band = "#ff0000", "#0000ff"
     older = Paper(SamplePage("OLDER UPDATE", Band(band), paper=paper), "OLDER")
     others = [_blank("#00ff00")] * 2
-    picture = _drawn(Fan("rebuild", (*others, older, _blank("#ffff00"))), room)
-    seen = _seen(picture)
-    shown, newer = _around(seen[band]), _around(seen["#ffff00"])
-    assert (shown.x, shown.width) == (newer.x, newer.width)
-    assert shown.bottom == newer.y
-    assert "OLDER" not in "\n".join(picture.letters)
+    pictures = _drawn_at(ROOMS, Fan("rebuild", (*others, older, _blank("#ffff00"))))
+    for room, (picture,) in zip(ROOMS, pictures, strict=True):
+        seen = _seen(picture)
+        shown, newer = _around(seen[band]), _around(seen["#ffff00"])
+        assert (shown.x, shown.width) == (newer.x, newer.width), room
+        assert shown.bottom == newer.y, room
+        assert "OLDER" not in "\n".join(picture.letters), room
 
 
-@pytest.mark.parametrize("room", ROOMS)
 @pytest.mark.parametrize("arrangement", _LOOKS_OUT)
-def test_a_paper_that_only_looks_out_has_no_name(
-    arrangement: Arrangement, room: tuple[int, int]
-) -> None:
+def test_a_paper_that_only_looks_out_has_no_name(arrangement: Arrangement) -> None:
     """Not even a part of its name stands beside the paper in front of it."""
 
     behind, _ = _LOOKS_OUT[arrangement]
 
-    def letters(paper: Paper) -> list[str]:
+    def with_paper(paper: Paper) -> Fan:
         papers = [SHEET] * 4
         papers[behind] = paper
-        return _drawn(Fan(arrangement, tuple(papers)), room).letters
+        return Fan(arrangement, tuple(papers))
 
     # A name this long would reach the part of the paper that can be seen.
-    named = letters(replace(SHEET, name="LONGEST NAME"))
-    assert named == letters(Paper(SamplePage("", band=BAND), ""))
-    assert "SHARD" in "\n".join(named)
+    long_name = with_paper(replace(SHEET, name="LONGEST NAME"))
+    no_name = with_paper(Paper(SamplePage("", band=BAND), ""))
+    pictures = _drawn_at(ROOMS, long_name, no_name)
+    for room, (named, nameless) in zip(ROOMS, pictures, strict=True):
+        assert named.letters == nameless.letters, room
+        assert "SHARD" in "\n".join(named.letters), room
 
 
-@pytest.mark.parametrize("room", ROOMS)
-def test_a_shadow_is_one_half_cell_wide_to_the_right_and_below(room: tuple[int, int]) -> None:
-    picture = _drawn(Fan("kit", (_blank("#ff0000"),)), room)
-    ground = picture.halves[0][0]
-    paper = _around(_cells_of(picture, "#ff0000"))
-    (shadow,) = picture.colours() - {ground, "#ff0000"}
-    assert int(shadow[1:3], 16) < int(ground[1:3], 16)
-    assert _cells_of(picture, shadow) == {
-        *((paper.right, y) for y in range(paper.y + 1, paper.bottom + 1)),
-        *((x, paper.bottom) for x in range(paper.x + 1, paper.right + 1)),
-    }
+def test_a_shadow_is_one_half_cell_wide_to_the_right_and_below() -> None:
+    pictures = _drawn_at(ROOMS, Fan("kit", (_blank("#ff0000"),)))
+    for room, (picture,) in zip(ROOMS, pictures, strict=True):
+        ground = picture.halves[0][0]
+        paper = _around(_cells_of(picture, "#ff0000"))
+        (shadow,) = picture.colours() - {ground, "#ff0000"}
+        assert int(shadow[1:3], 16) < int(ground[1:3], 16), room
+        assert _cells_of(picture, shadow) == {
+            *((paper.right, y) for y in range(paper.y + 1, paper.bottom + 1)),
+            *((x, paper.bottom) for x in range(paper.x + 1, paper.right + 1)),
+        }, room
 
 
 def test_the_colours_of_a_paper_are_those_of_its_design() -> None:
     band, paper, ink, rule = "#224466", "#fbf6ef", "#0b1a26", "#2b3f46"
     page = SamplePage(band=Band(band), paper=paper, ink=ink, rule=rule, codes=CODES)
-    codes = {_mix(paper, ink, part) for part in (TILE, DOT, CORNER)}
-    assert {band, paper, _mix(paper, rule, 0.4), *codes} <= _drawn(_one(page)).colours()
+    codes = {mixed(paper, ink, part) for part in (TILE, DOT, CORNER)}
+    assert {band, paper, mixed(paper, rule, 0.4), *codes} <= _drawn(_one(page)).colours()
     assert paper not in _drawn(BACKUP).colours()
 
 
@@ -283,15 +290,15 @@ def test_only_a_page_with_a_band_shows_one() -> None:
     assert ORANGE not in _drawn(Fan("kit", (plain,))).colours()
 
 
-@pytest.mark.parametrize("size", [(24, 18), *ROOMS])
 @pytest.mark.parametrize(
     "page", [MAIN.page, SENTINEL, LEDGER], ids=["sample", "sentinel", "ledger"]
 )
-def test_a_paper_says_its_title_and_nothing_else(page: PrintedPage, size: tuple[int, int]) -> None:
+def test_a_paper_says_its_title_and_nothing_else(page: PrintedPage) -> None:
     """No words stand on the band, and there is no second line below the title."""
-    picture = _drawn(_one(page, "MAIN"), size)
-    title = page.title if _around(_lit(picture)).width >= WIDE else "MAIN"
-    assert " ".join(picture.letters).split() == title.split()
+    sizes = [(24, 18), *ROOMS]
+    for size, (picture,) in zip(sizes, _drawn_at(sizes, _one(page, "MAIN")), strict=True):
+        title = page.title if _around(_lit(picture)).width >= WIDE else "MAIN"
+        assert " ".join(picture.letters).split() == title.split(), size
 
 
 def test_a_paper_beside_the_large_one_says_its_short_name_until_it_is_drawn_as_printed() -> None:
@@ -319,43 +326,45 @@ def test_a_title_that_is_too_long_ends_after_a_whole_word(title: str, shown: str
     assert "".join(_drawn(_one(SamplePage(title))).letters).strip() == shown
 
 
-@pytest.mark.parametrize("size", [(45, 33), (56, 30), (90, 40)])
 @pytest.mark.parametrize("page", [SENTINEL, LEDGER], ids=["sentinel", "ledger"])
-def test_a_wide_page_of_a_design_is_drawn_as_it_is_printed(
-    page: PageSketch, size: tuple[int, int]
-) -> None:
-    picture = _drawn(_one(page, "MAIN"), size)
-    area = _around(_lit(picture))
-    assert area.width >= WIDE
-    assert page.title in "\n".join(picture.letters)
-    first = set(picture.halves[area.y][area.x : area.right])
-    assert first == {page.paper if page.band is None else page.band.fill}
-    # The codes are a light tile with darker corners. Nothing is as dark as the ink.
-    assert page.paper is not None and page.ink is not None
-    assert {_mix(page.paper, page.ink, part) for part in (TILE, CORNER)} <= picture.colours()
-    assert page.ink not in picture.colours()
-    # Without what the design prints beside them it is another drawing.
-    assert picture.halves != _drawn(_one(replace(page, marks=()), "MAIN"), size).halves
+def test_a_wide_page_of_a_design_is_drawn_as_it_is_printed(page: PageSketch) -> None:
+    sizes = [(45, 33), (56, 30), (90, 40)]
+    pictures = _drawn_at(sizes, _one(page, "MAIN"), _one(replace(page, marks=()), "MAIN"))
+    for size, (picture, without_marks) in zip(sizes, pictures, strict=True):
+        area = _around(_lit(picture))
+        assert area.width >= WIDE, size
+        assert page.title in "\n".join(picture.letters), size
+        first = set(picture.halves[area.y][area.x : area.right])
+        assert first == {page.paper if page.band is None else page.band.fill}, size
+        # The codes are a light tile with darker corners. Nothing is as dark as the ink.
+        assert page.paper is not None and page.ink is not None
+        of_codes = {mixed(page.paper, page.ink, part) for part in (TILE, CORNER)}
+        assert of_codes <= picture.colours(), size
+        assert page.ink not in picture.colours(), size
+        # Without what the design prints beside them it is another drawing.
+        assert picture.halves != without_marks.halves, size
 
 
-@pytest.mark.parametrize("size", [(18, 14), (27, 20)])
 @pytest.mark.parametrize("page", [SENTINEL, LEDGER], ids=["sentinel", "ledger"])
-def test_a_narrow_page_of_a_design_is_drawn_simply(page: PageSketch, size: tuple[int, int]) -> None:
-    picture = _drawn(_one(page, "MAIN"), size)
-    area = _around(_lit(picture))
-    assert area.width < WIDE
-    assert "".join(picture.letters).split() == ["MAIN"]
-    assert page.paper is not None and page.rule is not None
-    top = page.paper if page.band is None else page.band.fill
-    rows = [set(row[area.x : area.right]) for row in picture.halves[area.y : area.y + 5]]
-    # The band, the line of the name and the rule. All of them go from edge to edge.
-    assert rows == [{top}] * 2 + [{page.paper}] * 2 + [{_mix(page.paper, page.rule, 0.4)}]
-    assert picture == _drawn(_one(replace(page, marks=()), "MAIN"), size)
+def test_a_narrow_page_of_a_design_is_drawn_simply(page: PageSketch) -> None:
+    sizes = [(18, 14), (27, 20)]
+    pictures = _drawn_at(sizes, _one(page, "MAIN"), _one(replace(page, marks=()), "MAIN"))
+    for size, (picture, without_marks) in zip(sizes, pictures, strict=True):
+        area = _around(_lit(picture))
+        assert area.width < WIDE, size
+        assert "".join(picture.letters).split() == ["MAIN"], size
+        assert page.paper is not None and page.rule is not None
+        top = page.paper if page.band is None else page.band.fill
+        rows = [set(row[area.x : area.right]) for row in picture.halves[area.y : area.y + 5]]
+        # The band, the line of the name and the rule. All of them go from edge to edge.
+        ruled = mixed(page.paper, page.rule, 0.4)
+        assert rows == [{top}] * 2 + [{page.paper}] * 2 + [{ruled}], size
+        assert picture == without_marks, size
 
 
 def test_the_papers_have_no_page_numbers() -> None:
-    for size in SIZES:
-        text = "\n".join(_drawn(BACKUP, size).letters)
+    for (picture,) in _drawn_at(SIZES, BACKUP):
+        text = "\n".join(picture.letters)
         assert not re.search(r"\d\s*/\s*\d|PAGE", text)
 
 
@@ -387,10 +396,11 @@ def test_a_backup_without_sheets_shows_none() -> None:
 def test_a_code_can_never_be_scanned() -> None:
     """Around the three corners of a real code runs a ring 7 wide. Here is none, at any size."""
     ring = ["#######", *["#     #"] * 5, "#######"]
-    dark = {_mix("#ffffff", "#000000", part) for part in (DOT, CORNER)}
-    for size in (*SIZES, (110, 48)):
-        for page in (MAIN.page, SHEET.page, SENTINEL):
-            picture = _drawn(_one(page), size)
+    dark = {mixed("#ffffff", "#000000", part) for part in (DOT, CORNER)}
+    sizes = (*SIZES, (110, 48))
+    pictures = _drawn_at(sizes, *map(_one, (MAIN.page, SHEET.page, SENTINEL)))
+    for size, of_pages in zip(sizes, pictures, strict=True):
+        for picture in of_pages:
             assert dark & picture.colours()
             rows = ["".join("#" if c in dark else " " for c in r) for r in picture.halves]
             for y in range(len(rows) - 6):
@@ -403,7 +413,7 @@ def test_a_code_can_never_be_scanned() -> None:
 def test_every_code_of_the_page_is_drawn() -> None:
     kit = tuple(CodeSlot(x, y, 0.24, 0.17) for y in (0.21, 0.43, 0.65) for x in (0.09, 0.38, 0.67))
     picture = _drawn(_one(SamplePage("RECOVERY KIT", codes=kit)))
-    tiles = _cells_of(picture, *(_mix("#ffffff", "#000000", part) for part in (TILE, CORNER)))
+    tiles = _cells_of(picture, *(mixed("#ffffff", "#000000", part) for part in (TILE, CORNER)))
     # Nine codes in three rows: from top to bottom and across they come and go three times.
     for taken in ({y for _, y in tiles}, {x for x, _ in tiles}):
         runs = [there for there, _ in groupby(range(max(taken) + 1), key=taken.__contains__)]

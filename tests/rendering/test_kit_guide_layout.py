@@ -3,10 +3,8 @@
 import re
 
 import pytest
-from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
 from ethernity.page_sizes import resolve_paper_size
-from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
 from ethernity.render.design_style import load_page_template
 from ethernity.render.validation import validate_rendered_pdf_document
@@ -16,11 +14,14 @@ pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 @pytest.mark.parametrize("design", ("archive", "ledger", "maritime"))
 @pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
-def test_kit_guide_cards_preserve_instructions_and_contain_their_text(tmp_path, design, paper):
-    inputs = build_sample_inputs(VisualBaselineCase(design, "kit", paper), tmp_path / "kit.pdf")
-    result = render_frames_to_pdf(inputs)
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="kit guide")
-    guide = result.layout_report.pages[-1]
+def test_kit_guide_cards_preserve_instructions_and_contain_their_text(
+    printed_sample, design, paper
+):
+    sample = printed_sample(design, "kit", paper)
+    validate_rendered_pdf_document(
+        inputs=sample.inputs, result=sample.result, document_label="kit guide"
+    )
+    guide = sample.result.layout_report.pages[-1]
     # Validation matches these exact lines and positions to the PDF paint operations.
     text = " ".join(line.text for component in guide.components for line in component.text_lines)
     assert_guide_copy(text, design, paper)
@@ -47,11 +48,12 @@ def assert_guide_copy(text, design, paper):
 
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
 @pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
-def test_kit_guide_other_designs_fit_the_same_reconstruction_steps(tmp_path, design, paper):
-    inputs = build_sample_inputs(VisualBaselineCase(design, "kit", paper), tmp_path / "kit.pdf")
-    result = render_frames_to_pdf(inputs)
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="kit guide")
-    guide = result.layout_report.pages[-1]
+def test_kit_guide_other_designs_fit_the_same_reconstruction_steps(printed_sample, design, paper):
+    sample = printed_sample(design, "kit", paper)
+    validate_rendered_pdf_document(
+        inputs=sample.inputs, result=sample.result, document_label="kit guide"
+    )
+    guide = sample.result.layout_report.pages[-1]
     text = " ".join(line.text for component in guide.components for line in component.text_lines)
     copy = build_copy_bundle(doc_type="kit", context={})
     if paper == "A5":

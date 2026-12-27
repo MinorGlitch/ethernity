@@ -6,9 +6,6 @@ from pathlib import Path
 import pypdfium2 as pdfium
 import pytest
 from PIL import Image, ImageChops
-from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
-
-from ethernity.render.backend_dispatch import render_frames_to_pdf
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -29,12 +26,10 @@ CASES.update(
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_original_artwork_is_preserved(tmp_path, case):
+def test_original_artwork_is_preserved(tmp_path, printed_sample, case):
     design, kind, paper = case.split("-")
     reference_root, stem, page_count, scale = CASES[case]
-    inputs = build_sample_inputs(VisualBaselineCase(design, kind, paper), tmp_path / "document.pdf")
-    render_frames_to_pdf(inputs)
-    with pdfium.PdfDocument(str(inputs.output_path)) as pdf:
+    with pdfium.PdfDocument(str(printed_sample(design, kind, paper).path)) as pdf:
         assert len(pdf) == page_count
         for index, page in enumerate(pdf, 1):
             actual = page.render(scale=scale).to_pil().convert("RGB")

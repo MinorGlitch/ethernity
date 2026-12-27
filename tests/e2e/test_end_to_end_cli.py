@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tests.test_support import build_cli_env, cli_subprocess_timeout_seconds
+from tests.support.process import build_cli_env, cli_subprocess_timeout_seconds
 
 
 def _run_cli(repo_root: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import replace
 from functools import cache
 
@@ -109,13 +110,18 @@ def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design,
         and "image" in c.component_id.lower()
     ]
     assert qr_sizes and min(qr_sizes) >= baselines.MINIMUM_QR_IMAGE_SIZE_MM
-    expected = encode_frame(frame)
-    assert scan_qr_payloads((inputs.output_path,)) == [expected]
+    assert scan_qr_payloads((inputs.output_path,)) == [encode_frame(frame)]
+
+
+@pytest.mark.skipif(shutil.which("pdftoppm") is None, reason="pdftoppm not found")
+@pytest.mark.parametrize("design,kind,size", tuple(_shard_cases()))
+def test_code_of_a_maximum_shard_is_read_from_its_whole_page(rendered_shard, design, kind, size):
+    inputs, _ = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
+
     composited, skipped = baselines.scan_composited_pdf_qr_payloads(inputs.output_path)
-    if skipped is None:
-        assert composited == (expected,)
-    else:
-        assert skipped == "pdftoppm not found"
+
+    assert skipped is None
+    assert composited == (encode_frame(inputs.frames[0]),)
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -160,11 +166,29 @@ def test_shard_fallback_panel_is_full_width_and_bottom_anchored(rendered_shard, 
 
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("kind", ("shard", "signing_key_shard"))
-@pytest.mark.parametrize("origin", ("rebuilt_backup", "replacement_recovery"))
+@pytest.mark.parametrize(
+    ("origin", "payload_size", "shard"),
+    (
+        ("rebuilt_backup", 400, ShardPosition(index=1, total=3, threshold=2)),
+        ("replacement_recovery", 400, ShardPosition(index=1, total=3, threshold=2)),
+        ("replacement_recovery", 120, ShardPosition(index=3, total=3, threshold=1)),
+        ("replacement_recovery", 120, ShardPosition(index=3, total=3, threshold=2)),
+        ("replacement_recovery", 120, ShardPosition(index=255, total=255, threshold=255)),
+    ),
+    ids=(
+        "rebuilt",
+        "replacement",
+        "replacement-one-needed",
+        "replacement-two-needed",
+        "replacement-all-255-needed",
+    ),
+)
 @pytest.mark.parametrize("size", (SIZES[0], SIZES[1], SIZES[-1]), ids=lambda size: size.name)
-def test_reissued_shard_captions_fit_and_preserve_origin(tmp_path, design, kind, origin, size):
-    inputs = inputs_for(tmp_path, design, kind, size=size)
-    inputs = replace(inputs, origin=DocumentOrigin(kind=origin))
+def test_reissued_shard_captions_fit_and_preserve_origin(
+    tmp_path, design, kind, origin, payload_size, shard, size
+):
+    inputs = inputs_for(tmp_path, design, kind, size=size, payload_size=payload_size)
+    inputs = replace(inputs, origin=DocumentOrigin(kind=origin), shard=shard)
     result = render_frames_to_pdf(inputs)
     assert result.document_summary.page_count == 1
     validate_rendered_pdf_document(

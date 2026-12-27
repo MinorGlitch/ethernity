@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import re
+from functools import partial
 from pathlib import Path
 
 import pytest
 from textual import events
 from textual.color import Color
 
-from ethernity.app.desk import home
+from ethernity.app.desk import app as desk_app, home
 from ethernity.app.desk.app import DeskApp, TaskModels
+from ethernity.app.desk.kit import Kit
 from ethernity.app.desk.pictures import Logo, PrintedPage
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.page_sizes import PAPER_SIZES
@@ -22,6 +24,7 @@ from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, desk, open_desk
+from tests.support.desk_kit import quick_kit_count
 
 SECRET = "correct horse battery staple"
 
@@ -66,6 +69,12 @@ async def _pages(opened: Desk) -> list[PrintedPage]:
     return [paper.page for paper in opened.fan.papers]
 
 
+@pytest.fixture
+def quick_kit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make up the pages of a kit. To count them it is laid out, which takes a while."""
+    monkeypatch.setattr(desk_app, "Kit", partial(Kit, count=quick_kit_count))
+
+
 # Opening a task
 
 
@@ -86,6 +95,7 @@ def test_home_is_the_first_screen_and_names_its_keys_in_order() -> None:
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("quick_kit")
 @pytest.mark.parametrize(("key", "name"), KEYS.items())
 def test_a_letter_opens_its_task_and_esc_comes_back(key: str, name: str) -> None:
     async def run() -> None:
@@ -98,6 +108,7 @@ def test_a_letter_opens_its_task_and_esc_comes_back(key: str, name: str) -> None
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("quick_kit")
 @pytest.mark.parametrize(("steps", "name"), list(enumerate(ROWS)))
 def test_arrows_and_enter_open_a_task(steps: int, name: str) -> None:
     async def run() -> None:
@@ -108,6 +119,7 @@ def test_arrows_and_enter_open_a_task(steps: int, name: str) -> None:
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("quick_kit")
 def test_the_arrows_stop_at_both_ends() -> None:
     async def run() -> None:
         for keys, name in ((["up"], "New backup"), (["down"] * 9, "Recovery kit")):
@@ -396,17 +408,30 @@ _WIDTHS = (116, 140, 199, 200, 205, 300)
 _HEIGHTS = (34, 43, 44, 53, 54, 90)
 
 
-@pytest.mark.parametrize("size", [(width, height) for width in _WIDTHS for height in _HEIGHTS])
-def test_everything_on_home_is_in_view_at_every_size(size: tuple[int, int]) -> None:
+@pytest.mark.parametrize("width", _WIDTHS)
+def test_everything_on_home_is_in_view_at_every_size(width: int) -> None:
+    """In one window for each width, which gets higher."""
+
+    words = ("MAIN DOCUMENT", "RECOVERY", "SHARD", *ROWS, "sheets open it.", "q quit")
+
+    def is_laid_out(opened: Desk, height: int) -> bool:
+        """Whether Home has the look for this size, and not still the one for the size before."""
+        broad = "-broad" if width >= 200 else "-narrow"
+        high = "-tall" if height >= 54 else "-mid" if height >= 44 else "-low"
+        screen = opened.app.screen
+        return screen.size == (width, height) and screen.has_class(broad, high)
+
     async def run() -> None:
-        async with desk(size=size) as opened:
-            await _is_home(opened)
-            # The papers and the words below them come one after the other.
-            papers = ("MAIN DOCUMENT", "RECOVERY", "SHARD")
-            await opened.until(
-                lambda: opened.sees(*papers, *ROWS, "sheets open it.", "q quit"), "all of Home"
-            )
-            assert len(await _pages(opened)) == 4
+        async with desk(size=(width, _HEIGHTS[0])) as opened:
+            for height in _HEIGHTS:
+                await opened.resize(width, height)
+                await _is_home(opened)
+                # The papers and the words below them come one after the other.
+                await opened.until(
+                    lambda height=height: is_laid_out(opened, height) and opened.sees(*words),
+                    f"all of Home at {width}x{height}",
+                )
+                assert len(await _pages(opened)) == 4
 
     asyncio.run(run())
 

@@ -26,7 +26,7 @@ from ethernity.workflows.backup import execution
 from ethernity.workflows.rebuild.service import execute_rebuild_operation
 from ethernity.workflows.recovery.frame_inputs import frames_from_scan
 from ethernity.workflows.shared import events
-from ethernity.workflows.shared.operation_types import InputFile
+from ethernity.workflows.shared.operation_types import BackupResult, InputFile
 from ethernity.workflows.shared.requests import RebuildRequest
 
 _CONFIG = AppConfig(
@@ -34,7 +34,7 @@ _CONFIG = AppConfig(
 )
 
 
-def _create_backup(path: Path, *, sealed: bool = False, sharded: bool = False):
+def _create_backup(path: Path, *, sealed: bool = False, sharded: bool = False) -> BackupResult:
     return execution.run_backup(
         input_files=[InputFile(None, "hello.txt", b"paper-first backup", 0)],
         base_dir=None,
@@ -48,6 +48,30 @@ def _create_backup(path: Path, *, sealed: bool = False, sharded: bool = False):
         config=_CONFIG,
         render_origin=DocumentOrigin(kind="root_backup"),
     )
+
+
+@pytest.fixture(scope="module")
+def plain_backup(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, BackupResult]:
+    """The folder it was made in, and one backup that prints its passphrase. Nothing changes it."""
+    folder = tmp_path_factory.mktemp("plain")
+    return folder, _create_backup(folder)
+
+
+@pytest.fixture(scope="module")
+def sharded_backup(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[BackupResult, mock.MagicMock, mock.MagicMock]:
+    """One backup with sheets, and how both secrets were put together. Nothing changes it."""
+    with (
+        mock.patch.object(
+            sharding, "recover_passphrase", wraps=sharding.recover_passphrase
+        ) as passphrase,
+        mock.patch.object(
+            sharding, "recover_signing_seed", wraps=sharding.recover_signing_seed
+        ) as signing,
+    ):
+        result = _create_backup(tmp_path_factory.mktemp("sharded"), sharded=True)
+    return result, passphrase, signing
 
 
 def _backup_identity(result):
@@ -92,11 +116,15 @@ def test_cancelled_backup_never_publishes_and_removes_staging(tmp_path: Path, st
 
 
 @pytest.mark.parametrize("sealed", (False, True))
-def test_create_and_rebuild_publish_only_backup_documents(tmp_path: Path, sealed: bool) -> None:
-    original = _create_backup(tmp_path / "original", sealed=sealed)
-    assert (
-        Path(original.qr_path).parent == tmp_path / "original" / f"backup-{original.doc_id.hex()}"
-    )
+def test_create_and_rebuild_publish_only_backup_documents(
+    tmp_path: Path, plain_backup: tuple[Path, BackupResult], sealed: bool
+) -> None:
+    if sealed:
+        folder = tmp_path / "original"
+        original = _create_backup(folder, sealed=True)
+    else:
+        folder, original = plain_backup
+    assert Path(original.qr_path).parent == folder / f"backup-{original.doc_id.hex()}"
     first = _backup_identity(original)
     rebuilt = execute_rebuild_operation(
         RebuildRequest(
@@ -114,16 +142,10 @@ def test_create_and_rebuild_publish_only_backup_documents(tmp_path: Path, sealed
         assert first[1] == second[1]
 
 
-def test_sharded_create_reconstructs_both_secrets_from_staged_carriers(tmp_path: Path) -> None:
-    with (
-        mock.patch.object(
-            sharding, "recover_passphrase", wraps=sharding.recover_passphrase
-        ) as passphrase,
-        mock.patch.object(
-            sharding, "recover_signing_seed", wraps=sharding.recover_signing_seed
-        ) as signing,
-    ):
-        result = _create_backup(tmp_path / "root", sharded=True)
+def test_sharded_create_reconstructs_both_secrets_from_staged_carriers(
+    sharded_backup: tuple[BackupResult, mock.MagicMock, mock.MagicMock],
+) -> None:
+    result, passphrase, signing = sharded_backup
     assert passphrase.call_count == signing.call_count == 1
     assert len(passphrase.call_args.args[0]) == len(signing.call_args.args[0]) == 2
     assert len(result.shard_paths) == len(result.signing_key_shard_paths) == 3
@@ -131,9 +153,11 @@ def test_sharded_create_reconstructs_both_secrets_from_staged_carriers(tmp_path:
 
 @pytest.mark.parametrize("sharded", (False, True))
 def test_kit_index_says_whether_the_recovery_document_prints_the_passphrase(
-    tmp_path: Path, sharded: bool
+    plain_backup: tuple[Path, BackupResult],
+    sharded_backup: tuple[BackupResult, mock.MagicMock, mock.MagicMock],
+    sharded: bool,
 ) -> None:
-    result = _create_backup(tmp_path / "root", sharded=sharded)
+    result = sharded_backup[0] if sharded else plain_backup[1]
     assert result.kit_index_path is not None
     index, recovery = (
         " ".join(_page_text(path).split()) for path in (result.kit_index_path, result.recovery_path)

@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.crypto import encrypt_bytes_with_passphrase
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
@@ -13,6 +12,7 @@ from ethernity.workflows.recovery.models import RecoveryUnlockStatus
 from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.service import execute_recover_plan
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource, RecoverySourceFields
+from tests.support.quick_age import encrypt_quickly
 
 
 @pytest.mark.parametrize(
@@ -41,9 +41,8 @@ def test_root_recovery_reports_only_the_trust_established_by_verification(
         input_origin="file",
         input_roots=[],
     )
-    ciphertext, passphrase = encrypt_bytes_with_passphrase(
-        encode_backup_document(payload, manifest), passphrase="trust-reporting-test"
-    )
+    passphrase = "trust-reporting-test"
+    ciphertext = encrypt_quickly(encode_backup_document(payload, manifest), passphrase)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     sign_pub = derive_public_key(seed)
     auth = AuthPayload(

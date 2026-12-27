@@ -40,16 +40,16 @@ async def test_files_and_folders_are_listed_with_what_they_are(tmp_path: Path) -
         await desk.wait_to_see("insurance.pdf", "from records/", "1.0 KB")
         await desk.wait_to_see("photos/", "2 files", "5.0 KB", "6.0 KB")
         await desk.add("keys.txt")
-        await desk.wait_to_see("keys.txt", "6.5 KB")
+        # The list has the focus then, so that a file can be taken off again.
+        await desk.wait_to_see("keys.txt", "6.5 KB", "x remove")
         await desk.add("[red] tax [2026].txt")
         await desk.wait_to_see("+ [red] tax [2026].txt")
 
 
 @on_the_desk
 async def test_there_are_no_page_counts_before_the_question_is_answered(tmp_path: Path) -> None:
-    async with open_add(files_to_add(tmp_path)) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("keys.txt")
+    records = files_to_add(tmp_path)
+    async with open_add(records, added=[records / "keys.txt"]) as desk:
         await desk.wait_to_see("1 question left", "Update 03", FOLDER[:20])
         assert not desk.sees("Review pages  r")
         await desk.press("r")
@@ -61,9 +61,8 @@ async def test_there_are_no_page_counts_before_the_question_is_answered(tmp_path
 
 @on_the_desk
 async def test_more_files_are_added_wherever_the_focus_is(tmp_path: Path) -> None:
-    async with open_add(files_to_add(tmp_path)) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("keys.txt")
+    records = files_to_add(tmp_path)
+    async with open_add(records, added=[records / "keys.txt"]) as desk:
         await desk.say_newest()
         await desk.press("shift+tab", "shift+tab")
         await desk.wait_until_gone("a add")
@@ -75,9 +74,8 @@ async def test_more_files_are_added_wherever_the_focus_is(tmp_path: Path) -> Non
 @on_the_desk
 async def test_a_file_that_is_gone_is_marked_and_left_out(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
-    async with open_add(records) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("insurance.pdf")
+    async with open_add(records, added=[records / "insurance.pdf"]) as desk:
+        await desk.wait_to_see("insurance.pdf", "1.0 KB")
         (records / "insurance.pdf").unlink()
         await desk.add("keys.txt")
         await desk.say_newest()
@@ -90,9 +88,10 @@ async def test_a_file_that_is_gone_is_marked_and_left_out(tmp_path: Path) -> Non
 
 @on_the_desk
 async def test_the_lit_file_is_taken_off_the_list(tmp_path: Path) -> None:
-    async with open_add(files_to_add(tmp_path)) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("insurance.pdf", "keys.txt")
+    records = files_to_add(tmp_path)
+    added = [records / "insurance.pdf", records / "keys.txt"]
+    async with open_add(records, added=added) as desk:
+        await desk.say_newest()
         await desk.wait_to_see("keys.txt", "x remove")
         await desk.press("down", "x")
         await desk.wait_until_gone("keys.txt")
@@ -108,9 +107,8 @@ async def test_files_without_anything_new_say_so(tmp_path: Path) -> None:
     ) -> UpdateCount:
         return replace(measured, problem=update_problem("ADD_FILES_NO_CHANGES"))
 
-    async with open_add(files_to_add(tmp_path), count=nothing_new) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("keys.txt")
+    records = files_to_add(tmp_path)
+    async with open_add(records, added=[records / "keys.txt"], count=nothing_new) as desk:
         await desk.say_newest()
         await desk.wait_to_see("Nothing new in these files")
         assert not desk.sees("Review pages  r")
@@ -118,16 +116,14 @@ async def test_files_without_anything_new_say_so(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_the_run_waits_for_the_pages(tmp_path: Path) -> None:
-    end = Event()
+    records, end = files_to_add(tmp_path), Event()
 
     def wait(*asked) -> UpdateCount:
         wait_for_the_test(end, "the count")
         return quick_count(*asked)
 
     try:
-        async with open_add(files_to_add(tmp_path), count=wait) as desk:
-            await desk.wait_to_see("Choose files  r")
-            await desk.add("keys.txt")
+        async with open_add(records, added=[records / "keys.txt"], count=wait) as desk:
             await desk.say_newest()
             await desk.wait_to_see("Counting pages", "2 PDFs")
             await desk.press("r")
@@ -141,9 +137,9 @@ async def test_the_run_waits_for_the_pages(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_new_sheets_are_printed_with_the_update(tmp_path: Path) -> None:
-    async with open_add(files_to_add(tmp_path)) as desk:
-        await desk.wait_to_see("Your old sheets open it too.", "Choose files  r")
-        await desk.add("keys.txt")
+    records = files_to_add(tmp_path)
+    async with open_add(records, added=[records / "keys.txt"]) as desk:
+        await desk.wait_to_see("Your old sheets open it too.")
         await desk.say_newest()
         await desk.wait_to_see("Review pages  r")
         await desk.press("tab", "tab", "right")
@@ -161,11 +157,12 @@ async def test_the_pages_of_an_update_that_is_there_are_loaded(tmp_path: Path) -
 
     pages.mkdir()
     async with open_add(
-        tmp_path, backup_with_updates(), backup_with_updates(3), check_folder=with_pages
+        tmp_path,
+        backup_with_updates(),
+        backup_with_updates(3),
+        added=[files_to_add(tmp_path)],
+        check_folder=with_pages,
     ) as desk:
-        files_to_add(tmp_path)
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("records")
         await desk.wait_to_see("Update 03 is already here", "won't be replaced", "Load it first  r")
         await desk.press("r")
         await desk.wait_to_see("records/", "Update 04")
@@ -179,10 +176,7 @@ async def test_the_pages_of_an_update_that_is_there_are_loaded(tmp_path: Path) -
 async def test_a_folder_that_is_no_update_makes_way_for_another(tmp_path: Path) -> None:
     (tmp_path / FOLDER).mkdir()
     (tmp_path / "elsewhere").mkdir()
-    files_to_add(tmp_path)
-    async with open_add(tmp_path) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("records")
+    async with open_add(tmp_path, added=[files_to_add(tmp_path)]) as desk:
         await desk.say_newest()
         await desk.wait_to_see("Update 03 is already here", "  w")
         assert not desk.sees("Load it first")
@@ -201,15 +195,13 @@ async def test_a_folder_that_is_no_update_makes_way_for_another(tmp_path: Path) 
 @on_the_desk
 async def test_a_backup_that_came_as_text_can_not_load_the_folder(tmp_path: Path) -> None:
     (tmp_path / FOLDER).mkdir()
-    files_to_add(tmp_path)
+    records = files_to_add(tmp_path)
 
     def with_pages(folder: Path) -> UpdateFolderCheck:
         return check_update_folder(folder, look=lambda paths: tuple(paths))
 
     typed = BackupSource("text", text="made up")
-    async with open_add(tmp_path, source=typed, check_folder=with_pages) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("records")
+    async with open_add(tmp_path, source=typed, added=[records], check_folder=with_pages) as desk:
         await desk.wait_to_see("Update 03 is already here", "  w")
         assert not desk.sees("Load it first")
 
@@ -217,9 +209,7 @@ async def test_a_backup_that_came_as_text_can_not_load_the_folder(tmp_path: Path
 @on_the_desk
 async def test_the_base_folder_is_chosen_in_the_options(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
-    async with open_add(tmp_path) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.add("records")
+    async with open_add(tmp_path, added=[records]) as desk:
         await desk.say_newest()
         await desk.wait_to_see("Review pages  r")
         await desk.options()

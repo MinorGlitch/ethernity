@@ -15,7 +15,6 @@
 
 import unittest
 
-from ethernity.crypto import encrypt_bytes_with_passphrase
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
@@ -26,6 +25,7 @@ from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource, RecoverySourceFields
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
+from tests.support.quick_age import encrypt_quickly
 
 
 class TestRecoverExecution(unittest.TestCase):
@@ -38,10 +38,7 @@ class TestRecoverExecution(unittest.TestCase):
             input_roots=(),
         )
         plaintext = encode_backup_document(payload, manifest)
-        ciphertext, _resolved_passphrase = encrypt_bytes_with_passphrase(
-            plaintext,
-            passphrase="secret",
-        )
+        ciphertext = encrypt_quickly(plaintext, "secret")
         doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
         wrong_seed = b"\x77" * 32
         wrong_sign_pub = derive_public_key(wrong_seed)
@@ -96,10 +93,7 @@ class TestRecoverExecution(unittest.TestCase):
             input_roots=(),
         )
         plaintext = encode_backup_document(payload, manifest)
-        ciphertext, _resolved_passphrase = encrypt_bytes_with_passphrase(
-            plaintext,
-            passphrase="secret",
-        )
+        ciphertext = encrypt_quickly(plaintext, "secret")
         doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
         sign_pub = derive_public_key(signing_seed)
         plan = RecoveryPlan(

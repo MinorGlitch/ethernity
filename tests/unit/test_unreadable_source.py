@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -12,7 +13,9 @@ from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.rebuild import RebuildTaskState
 from ethernity.tasks.restore import RestoreTaskState
 
-pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="nothing is closed to the administrator")
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that can be closed"
+)
 
 
 @pytest.fixture

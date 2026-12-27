@@ -13,7 +13,7 @@ from tests.support.environment import home_environment
 os.environ["ETHERNITY_NO_UPDATE_CHECK"] = "1"
 os.environ["ETHERNITY_NO_SETUP"] = "1"
 
-pytest_plugins = ("tests.support.rendering",)
+pytest_plugins = ("tests.support.decryption", "tests.support.rendering")
 
 
 @pytest.fixture

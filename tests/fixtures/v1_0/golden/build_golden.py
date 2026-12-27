@@ -40,6 +40,7 @@ from ethernity.encoding.qr_payloads import (
     encode_qr_payload,
 )
 from ethernity.formats.document_codec import decode_backup_document
+from ethernity.formats.document_constants import LEGACY_VERSION, VERSION as DOCUMENT_VERSION
 from ethernity.qr.scan import scan_qr_payloads
 
 PASS_PHRASE = "stable-v1-baseline-passphrase"
@@ -598,7 +599,17 @@ def _clear_golden_outputs(golden_root: Path) -> None:
             child.unlink()
 
 
+def _refuse_to_replace_them_with_newer_backups() -> None:
+    """Stop before anything is deleted: only an app of that time makes what is frozen here."""
+    if DOCUMENT_VERSION != LEGACY_VERSION:
+        raise SystemExit(
+            f"These are backups of v1.0, with document version {LEGACY_VERSION}. This app makes "
+            f"version {DOCUMENT_VERSION}, so it can't make them again. Nothing was changed."
+        )
+
+
 def main() -> None:
+    _refuse_to_replace_them_with_newer_backups()
     parser = argparse.ArgumentParser()
     parser.add_argument("--mint-only", action="store_true")
     args = parser.parse_args()

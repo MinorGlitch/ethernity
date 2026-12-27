@@ -16,23 +16,14 @@
 import io
 import unittest
 
+import zxingcpp
 from PIL import Image
 
 from ethernity.qr.codec import QrConfig, qr_bytes
 
-# Try to import zxingcpp for QR decoding verification
-try:
-    import zxingcpp
-
-    HAS_ZXING = True
-except ImportError:
-    HAS_ZXING = False
-
 
 def decode_qr_from_bytes(png_data: bytes) -> list[bytes]:
     """Decode QR code(s) from PNG bytes, returning list of payloads."""
-    if not HAS_ZXING:
-        return []
     with Image.open(io.BytesIO(png_data)) as img:
         results = zxingcpp.read_barcodes(img)
         payloads = []
@@ -103,7 +94,6 @@ class TestQrCodec(unittest.TestCase):
 
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
 
-    @unittest.skipUnless(HAS_ZXING, "zxingcpp not available")
     def test_payload_decodable_cases(self) -> None:
         """Binary and text payloads should round-trip through QR encode/decode."""
         cases = (
@@ -122,14 +112,12 @@ class TestQrCodec(unittest.TestCase):
         with self.assertRaises(TypeError):
             qr_bytes(b"data", module_shape="rounded")  # type: ignore[call-arg]
 
-    @unittest.skipUnless(HAS_ZXING, "zxingcpp not available")
     def test_unicode_text_payloads_decode_as_utf8_bytes(self) -> None:
         for payload in ("unicode recovery caf\u00e9", "recovery \u6f22\u5b57 \u2603"):
             with self.subTest(payload=payload):
                 png = qr_bytes(payload, micro=False)
                 self.assertEqual(decode_qr_from_bytes(png), [payload.encode("utf-8")])
 
-    @unittest.skipUnless(HAS_ZXING, "zxingcpp not available")
     def test_binary_all_bytes_decodable(self) -> None:
         """Test QR code with all possible byte values can be decoded."""
         data = bytes(range(256))
@@ -145,7 +133,6 @@ class TestQrCodec(unittest.TestCase):
         self.assertTrue(svg.startswith(b"<?xml") or svg.startswith(b"<svg"))
         self.assertIn(b"</svg>", svg)
 
-    @unittest.skipUnless(HAS_ZXING, "zxingcpp not available")
     def test_option_variants_remain_decodable(self) -> None:
         data = b"option-test"
         cases = (

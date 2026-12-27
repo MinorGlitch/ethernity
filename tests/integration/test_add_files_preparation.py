@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.crypto import decrypt_bytes, encrypt_bytes_with_passphrase
+from ethernity.crypto import decrypt_bytes
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import (
     decode_auth_payload,
@@ -42,6 +42,10 @@ from ethernity.workflows.add_files.prepare import prepare_add_files_run_from_sta
 from ethernity.workflows.add_files.request import AddFilesRequest
 from ethernity.workflows.recovery.frame_inputs import frames_from_payloads
 from ethernity.workflows.shared import issue_codes
+from tests.support.quick_age import encrypt_quickly
+
+# These tests open the same few frozen backups again and again.
+pytestmark = pytest.mark.usefixtures("remember_decryption")
 
 FIXTURE_ROOT = Path(__file__).parents[1] / "fixtures" / "v1_2" / "extension_golden"
 GZIP_CHAIN = FIXTURE_ROOT / "base64" / "gzip_replacement_chain"
@@ -75,7 +79,7 @@ def _request(**kwargs) -> AddFilesRequest:
 
 
 def _signed_frames(plaintext: bytes, signing_seed: bytes) -> tuple[Frame, ...]:
-    ciphertext, _ = encrypt_bytes_with_passphrase(plaintext, passphrase=PASSPHRASE)
+    ciphertext = encrypt_quickly(plaintext, PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     sign_pub = derive_public_key(signing_seed)
     auth_data = encode_auth_payload(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from functools import lru_cache
 
 import pytest
 from textual.color import Color
@@ -47,6 +48,7 @@ def _seen(logo: Logo, opened: OpenStand) -> _Seen:
     return _Seen(rows, drawn, colours)
 
 
+@lru_cache
 def _drawn(theme: str = "ethernity-desk", room: tuple[int, int] = (58, 11)) -> _Seen:
     async def run() -> _Seen:
         logo = Logo()

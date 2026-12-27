@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.run_screen import RunJob
+from ethernity.app.desk.run_screen import RunJob, RunScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import some_records
@@ -30,30 +30,33 @@ async def test_it_shows_documents_destination_and_warnings_with_nothing_on_disk(
         assert list((tmp_path / "paper").iterdir()) == []
 
 
-@pytest.mark.parametrize(
-    ("place", "lines"),
-    [
-        (
-            "/a/very-very-long-folder-name-of-forty-one-x/new",
-            ["/a/", "very-very-long-folder-name-of-forty-one-", "x/", "new/"],
-        ),
-        (
-            "/Users/ada/Documents/Papers/the_house_on_the_hill/new",
-            ["/Users/ada/Documents/Papers/", "the_house_on_the_hill/", "new/"],
-        ),
-        ("/" + "x" * 50 + "/new", ["/" + "x" * 40, "x" * 10 + "/", "new/"]),
-        ("/home/" + "\u5bb6" * 21 + "/new", ["/home/", "\u5bb6" * 20, "\u5bb6/", "new/"]),
+_LONG_PATHS = {
+    "/a/very-very-long-folder-name-of-forty-one-x/new": [
+        "/a/",
+        "very-very-long-folder-name-of-forty-one-",
+        "x/",
+        "new/",
     ],
-)
+    "/Users/ada/Documents/Papers/the_house_on_the_hill/new": [
+        "/Users/ada/Documents/Papers/",
+        "the_house_on_the_hill/",
+        "new/",
+    ],
+    "/" + "x" * 50 + "/new": ["/" + "x" * 40, "x" * 10 + "/", "new/"],
+    "/home/" + "\u5bb6" * 21 + "/new": ["/home/", "\u5bb6" * 20, "\u5bb6/", "new/"],
+}
+
+
 @on_the_desk
-async def test_a_long_path_is_broken_between_names_where_that_is_possible(
-    tmp_path: Path, place: str, lines: list[str]
-) -> None:
-    look = {"folder": Path(place)}
-    state = held_backup(some_records(tmp_path))
-    async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
+async def test_a_long_path_is_broken_between_names_where_that_is_possible(tmp_path: Path) -> None:
+    async with open_run(held_backup(some_records(tmp_path))) as last_look:
         await last_look.wait_for_look()
-        assert last_look.place_lines(place[:3]) == lines
+        screen = last_look.host.screen
+        assert isinstance(screen, RunScreen)
+        for place, lines in _LONG_PATHS.items():
+            screen.story = replace(screen.story, folder=Path(place))
+            await last_look.wait_to_see(*lines[:2])
+            assert last_look.place_lines(place[:3]) == lines
 
 
 @on_the_desk

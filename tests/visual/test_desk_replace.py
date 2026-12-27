@@ -12,7 +12,7 @@ import pytest
 
 from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.replace_recovery_docs import check_new_sheets_folder, count_new_sheets
+from ethernity.tasks.replace_recovery_docs import check_new_sheets_folder
 from tests.support.desk_dialogs import Host
 from tests.support.desk_pictures import (
     ARCHIVE,
@@ -46,9 +46,8 @@ async def _pictured(size: Size, **options: Any) -> AsyncIterator[ReplaceDesk]:
     host.animation_level = "none"
     options = {"source": PAGES, "check_folder": _new_folder} | options
     with TemporaryDirectory() as folder:
-        async with open_replace(
-            Path(folder).resolve(), size=size, host=host, count=count_new_sheets, **options
-        ) as desk:
+        # The pages are counted by ``quick_count``: one for each sheet.
+        async with open_replace(Path(folder).resolve(), size=size, host=host, **options) as desk:
             yield desk
 
 

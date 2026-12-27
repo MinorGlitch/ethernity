@@ -1,10 +1,14 @@
 import ast
+import json
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
+from ethernity.config.paths import DESIGNS_RESOURCE_ROOT
+from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.components import TextAlign, TextBox
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitError, TextFitPolicy
@@ -14,6 +18,30 @@ _DIRECT_PDF_ROOT = (
     Path(__file__).resolve().parents[2] / "src" / "ethernity" / "render" / "direct_pdf"
 )
 _MINIMUM_TEXT_FONT_SIZE_PT = 6.0
+
+
+# The settings of a design that are font sizes in points.
+_DESIGN_FONT_SIZES = ("size_pt", "font_size", "title_size", "min_size")
+
+
+def _below_the_floor(sizes: dict[str, float]) -> dict[str, float]:
+    return {place: size for place, size in sizes.items() if size < _MINIMUM_TEXT_FONT_SIZE_PT}
+
+
+def _json_font_sizes(path: Path) -> dict[str, float]:
+    """Return each font size in a file of a design, by the file and the path to its setting."""
+
+    def sizes(node: object, place: str) -> Iterator[tuple[str, float]]:
+        if isinstance(node, dict):
+            for name, value in node.items():
+                if name in _DESIGN_FONT_SIZES and value is not None:
+                    yield f"{place}.{name}", float(value)
+                yield from sizes(value, f"{place}.{name}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                yield from sizes(value, f"{place}.{index}")
+
+    return dict(sizes(json.loads(path.read_text(encoding="utf-8")), path.name))
 
 
 def _is_font_size_config_name(name: str | None) -> bool:
@@ -181,29 +209,41 @@ class TestDirectPdfTextBox(unittest.TestCase):
         self.assertGreaterEqual(plan.layout.font_size_pt, 6.0)
 
     def test_all_direct_pdf_font_size_literals_respect_six_point_floor(self) -> None:
-        violations: list[str] = []
-        for path in sorted(_DIRECT_PDF_ROOT.glob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                for name, value in _font_size_literals(node):
-                    if value < _MINIMUM_TEXT_FONT_SIZE_PT:
-                        violations.append(
-                            f"{path.relative_to(_DIRECT_PDF_ROOT)}:{node.lineno} {name}={value:g}pt"
-                        )
+        # One line may hold several sizes.
+        found = [
+            (f"{path.name}:{getattr(node, 'lineno', 0)} {name}", value)
+            for path in sorted(_DIRECT_PDF_ROOT.glob("*.py"))
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+            for name, value in _font_size_literals(node)
+        ]
 
-        self.assertEqual(violations, [])
+        self.assertTrue(found, "the scanner knows no name of a font size in the renderer")
+        small = [(place, size) for place, size in found if size < _MINIMUM_TEXT_FONT_SIZE_PT]
+        self.assertEqual(small, [])
 
-    def test_static_floor_scanner_includes_theme_dataclass_tokens(self) -> None:
-        for name in (
-            "top_strip_min_pt",
-            "header_meta_min_pt",
-            "footer_min_pt",
-            "body_small_pt",
-            "section_title_pt",
-        ):
+    def test_all_font_sizes_of_the_designs_respect_six_point_floor(self) -> None:
+        for name, design in list_design_definitions().items():
+            with self.subTest(design=name):
+                found = _json_font_sizes(design.directory / "style.json")
+                names = {place.rsplit(".", 1)[-1] for place in found}
+                self.assertLessEqual({"size_pt", "min_size", "font_size"}, names)
+                self.assertEqual(_below_the_floor(found), {})
+
+        shared = {
+            place: size
+            for path in sorted((DESIGNS_RESOURCE_ROOT / "_shared").glob("*.json"))
+            for place, size in _json_font_sizes(path).items()
+        }
+        self.assertTrue(shared)
+        self.assertEqual(_below_the_floor(shared), {})
+
+    def test_static_floor_scanner_knows_the_names_of_font_sizes(self) -> None:
+        for name in ("size_pt", "min_size_pt"):
             with self.subTest(name=name):
                 self.assertTrue(_is_font_size_config_name(name))
-        self.assertFalse(_is_font_size_config_name("page_margin_mm"))
+        for name in ("char_spacing_pt", "width_mm"):
+            with self.subTest(name=name):
+                self.assertFalse(_is_font_size_config_name(name))
 
     def test_center_alignment_positions_line_inside_rect(self) -> None:
         box = TextBox(

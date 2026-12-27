@@ -23,7 +23,7 @@ import pytest
 import segno
 
 from ethernity.config.install import DEFAULT_CONFIG_PATH
-from ethernity.crypto import encrypt_bytes_with_passphrase
+from ethernity.crypto import encrypt_bytes_with_passphrase, generate_passphrase
 from ethernity.crypto.sharding import encode_shard_payload, split_passphrase
 from ethernity.crypto.signing import (
     derive_public_key,
@@ -49,7 +49,8 @@ from ethernity.workflows.recovery.service import (
     prepare_recover_plan,
 )
 from ethernity.workflows.shared.requests import RecoveryRequest
-from tests.test_support import suppress_output
+from tests.support.process import suppress_output
+from tests.support.quick_age import encrypt_quickly
 
 TEST_SIGNING_SEED = b"\x11" * 32
 
@@ -73,13 +74,22 @@ def _auth_frame(*, doc_id: bytes, doc_hash: bytes, sign_priv: bytes, sign_pub: b
     )
 
 
+def _encrypt_with_new_passphrase(backup_document: bytes) -> tuple[bytes, str]:
+    """Generate the passphrase as a backup does, but make a key that is quick to compute.
+
+    ``test_recover_from_payloads_file`` uses the encryption of the product.
+    """
+    passphrase = generate_passphrase()
+    return encrypt_quickly(backup_document, passphrase), passphrase
+
+
 def _run_recover(args: RecoveryRequest) -> None:
     plan = prepare_recover_plan(args)
     execute_recover_plan(plan)
 
 
 class TestIntegrationRecover(unittest.TestCase):
-    def test_recover_from_frames_via_cli(self) -> None:
+    def test_recover_from_payloads_file(self) -> None:
         payload = b"hello integration"
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
@@ -120,7 +130,7 @@ class TestIntegrationRecover(unittest.TestCase):
                 _run_recover(args)
             self.assertEqual(output_path.read_bytes(), payload)
 
-    def test_recover_from_fallback_via_cli(self) -> None:
+    def test_recover_from_recovery_text(self) -> None:
         payload = b"fallback integration"
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
@@ -130,7 +140,7 @@ class TestIntegrationRecover(unittest.TestCase):
                 signing_seed=TEST_SIGNING_SEED,
             )
             backup_document = encode_backup_document(payload, manifest)
-            ciphertext, passphrase = encrypt_bytes_with_passphrase(backup_document, passphrase=None)
+            ciphertext, passphrase = _encrypt_with_new_passphrase(backup_document)
             doc_hash = hashlib.blake2b(ciphertext, digest_size=32).digest()
             doc_id = doc_hash[:DOC_ID_LEN]
             frame = Frame(
@@ -176,7 +186,7 @@ class TestIntegrationRecover(unittest.TestCase):
                 signing_seed=TEST_SIGNING_SEED,
             )
             backup_document = encode_backup_document(payload, manifest)
-            ciphertext, passphrase = encrypt_bytes_with_passphrase(backup_document, passphrase=None)
+            ciphertext, passphrase = _encrypt_with_new_passphrase(backup_document)
             doc_hash = hashlib.blake2b(ciphertext, digest_size=32).digest()
             doc_id = doc_hash[:DOC_ID_LEN]
             frames = chunk_payload(
@@ -217,7 +227,7 @@ class TestIntegrationRecover(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             backup_document = encode_backup_document(payload, manifest)
-            ciphertext, passphrase = encrypt_bytes_with_passphrase(backup_document, passphrase=None)
+            ciphertext, passphrase = _encrypt_with_new_passphrase(backup_document)
             doc_hash = hashlib.blake2b(ciphertext, digest_size=32).digest()
             doc_id = doc_hash[:DOC_ID_LEN]
             frame = Frame(
@@ -276,7 +286,7 @@ class TestIntegrationRecover(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             backup_document = encode_backup_document(encoded_payload + b"junk", manifest)
-            ciphertext, passphrase = encrypt_bytes_with_passphrase(backup_document, passphrase=None)
+            ciphertext, passphrase = _encrypt_with_new_passphrase(backup_document)
             doc_hash = hashlib.blake2b(ciphertext, digest_size=32).digest()
             doc_id = doc_hash[:DOC_ID_LEN]
             frames = chunk_payload(
@@ -308,97 +318,6 @@ class TestIntegrationRecover(unittest.TestCase):
                     _run_recover(args)
             self.assertFalse(output_path.exists())
 
-    def test_recover_with_multiple_key_document_frames_same_doc_id(self) -> None:
-        payload = b"integration shard payloads"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            manifest = build_single_file_manifest(
-                "payload.bin",
-                payload,
-                signing_seed=TEST_SIGNING_SEED,
-            )
-            backup_document = encode_backup_document(payload, manifest)
-            ciphertext, passphrase = encrypt_bytes_with_passphrase(backup_document, passphrase=None)
-            doc_hash = hashlib.blake2b(ciphertext, digest_size=32).digest()
-            doc_id = doc_hash[:DOC_ID_LEN]
-            sign_priv = TEST_SIGNING_SEED
-            sign_pub = derive_public_key(sign_priv)
-            auth_frame = _auth_frame(
-                doc_id=doc_id,
-                doc_hash=doc_hash,
-                sign_priv=sign_priv,
-                sign_pub=sign_pub,
-            )
-
-            frames = chunk_payload(
-                ciphertext,
-                doc_id=doc_id,
-                frame_type=FrameType.MAIN_DOCUMENT,
-                chunk_size=8,
-            )
-            frames_path = tmp_path / "frames.txt"
-            frames_path.write_text(
-                "\n".join(_qr_payload_text(frame) for frame in frames),
-                encoding="utf-8",
-            )
-
-            if passphrase is None:
-                self.fail("expected generated passphrase")
-
-            shares = split_passphrase(
-                passphrase,
-                threshold=2,
-                shares=3,
-                doc_hash=doc_hash,
-                sign_priv=sign_priv,
-                sign_pub=sign_pub,
-            )
-            shard_frames = [
-                Frame(
-                    version=VERSION,
-                    frame_type=FrameType.KEY_DOCUMENT,
-                    doc_id=doc_id,
-                    index=0,
-                    total=1,
-                    data=encode_shard_payload(shares[0]),
-                ),
-                Frame(
-                    version=VERSION,
-                    frame_type=FrameType.KEY_DOCUMENT,
-                    doc_id=doc_id,
-                    index=0,
-                    total=1,
-                    data=encode_shard_payload(shares[1]),
-                ),
-            ]
-            shard_frames_path = tmp_path / "shard_frames.txt"
-            shard_frames_path.write_text(
-                "\n".join(_qr_payload_text(frame) for frame in shard_frames),
-                encoding="utf-8",
-            )
-            frames_path.write_text(
-                "\n".join(
-                    [*(_qr_payload_text(frame) for frame in frames), _qr_payload_text(auth_frame)]
-                ),
-                encoding="utf-8",
-            )
-            output_path = tmp_path / "out.bin"
-
-            args = RecoveryRequest(
-                recovery_text_file=None,
-                payloads_file=str(frames_path),
-                scan_paths=[],
-                passphrase=None,
-                shard_text_files=[],
-                shard_payload_files=[str(shard_frames_path)],
-                output_path=str(output_path),
-                allow_unsigned=False,
-                config_path=str(DEFAULT_CONFIG_PATH),
-            )
-            with suppress_output():
-                _run_recover(args)
-            self.assertEqual(output_path.read_bytes(), payload)
-
 
 if __name__ == "__main__":
     unittest.main()
@@ -408,7 +327,8 @@ def test_restore_task_creates_a_folder_for_a_single_file_backup(tmp_path: Path) 
     payload = b"restore folder semantics"
     manifest = build_single_file_manifest("note.txt", payload, signing_seed=TEST_SIGNING_SEED)
     document = encode_backup_document(payload, manifest)
-    ciphertext, phrase = encrypt_bytes_with_passphrase(document, passphrase="restore test phrase")
+    phrase = "restore test phrase"
+    ciphertext = encrypt_quickly(document, phrase)
     doc_hash = hashlib.blake2b(ciphertext, digest_size=32).digest()
     doc_id = doc_hash[:DOC_ID_LEN]
     frames = chunk_payload(
@@ -446,3 +366,101 @@ def test_restore_task_creates_a_folder_for_a_single_file_backup(tmp_path: Path) 
     assert any(
         issue.code == "RESTORE_DESTINATION_INVALID" for issue in state.validate_task().issues
     )
+
+
+def _signed_backup_with_sheets(
+    folder: Path, payload: bytes, *, chunk_size: int
+) -> tuple[Path, list[Frame]]:
+    """Write the codes of a signed backup to a file. Return it with 3 sheets, of which 2 open it."""
+    manifest = build_single_file_manifest("payload.bin", payload, signing_seed=TEST_SIGNING_SEED)
+    ciphertext, passphrase = _encrypt_with_new_passphrase(encode_backup_document(payload, manifest))
+    doc_hash = hashlib.blake2b(ciphertext, digest_size=32).digest()
+    doc_id = doc_hash[:DOC_ID_LEN]
+    sign_pub = derive_public_key(TEST_SIGNING_SEED)
+    frames = chunk_payload(
+        ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT, chunk_size=chunk_size
+    )
+    auth_frame = _auth_frame(
+        doc_id=doc_id, doc_hash=doc_hash, sign_priv=TEST_SIGNING_SEED, sign_pub=sign_pub
+    )
+    frames_path = folder / "frames.txt"
+    frames_path.write_text(
+        "\n".join(_qr_payload_text(frame) for frame in [*frames, auth_frame]), encoding="utf-8"
+    )
+    shares = split_passphrase(
+        passphrase,
+        threshold=2,
+        shares=3,
+        doc_hash=doc_hash,
+        sign_priv=TEST_SIGNING_SEED,
+        sign_pub=sign_pub,
+    )
+    sheets = [
+        Frame(
+            version=VERSION,
+            frame_type=FrameType.KEY_DOCUMENT,
+            doc_id=doc_id,
+            index=0,
+            total=1,
+            data=encode_shard_payload(share),
+        )
+        for share in shares
+    ]
+    return frames_path, sheets
+
+
+@pytest.mark.parametrize(
+    ("chunk_size", "supplied"), [(8, 2), (12, 3)], ids=["just-enough-sheets", "one-sheet-extra"]
+)
+def test_recover_with_the_codes_of_recovery_sheets(
+    tmp_path: Path, chunk_size: int, supplied: int
+) -> None:
+    payload = b"integration shard payloads"
+    frames_path, sheets = _signed_backup_with_sheets(tmp_path, payload, chunk_size=chunk_size)
+    sheets_path = tmp_path / "shard_frames.txt"
+    sheets_path.write_text(
+        "\n".join(_qr_payload_text(sheet) for sheet in sheets[:supplied]), encoding="utf-8"
+    )
+    output_path = tmp_path / "recovered.bin"
+
+    with suppress_output():
+        _run_recover(
+            RecoveryRequest(
+                payloads_file=str(frames_path),
+                passphrase=None,
+                shard_payload_files=[str(sheets_path)],
+                output_path=str(output_path),
+                allow_unsigned=False,
+                config_path=str(DEFAULT_CONFIG_PATH),
+            )
+        )
+
+    assert output_path.read_bytes() == payload
+
+
+def test_recover_with_the_text_of_recovery_sheets(tmp_path: Path) -> None:
+    payload = b"shard fallback recovery"
+    frames_path, sheets = _signed_backup_with_sheets(tmp_path, payload, chunk_size=10)
+    text_paths = []
+    for number, sheet in enumerate(sheets[:2], start=1):
+        lines = format_zbase32_lines(
+            encode_zbase32(encode_frame(sheet)), group_size=4, line_length=80, line_count=None
+        )
+        text_path = tmp_path / f"shard_{number}.txt"
+        text_path.write_text("\n".join(lines), encoding="utf-8")
+        text_paths.append(str(text_path))
+    output_path = tmp_path / "recovered.bin"
+
+    with suppress_output():
+        _run_recover(
+            RecoveryRequest(
+                payloads_file=str(frames_path),
+                passphrase=None,
+                shard_text_files=text_paths,
+                output_path=str(output_path),
+                allow_unsigned=False,
+                config_path=str(DEFAULT_CONFIG_PATH),
+            )
+        )
+
+    assert output_path.read_bytes() == payload

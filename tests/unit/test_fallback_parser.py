@@ -73,10 +73,10 @@ class TestFilterFallbackLines(unittest.TestCase):
         filtered = filter_fallback_lines(lines)
         self.assertEqual(len(filtered), 2)
 
-    def test_short_lines_filtered_except_final(self) -> None:
+    def test_short_final_line_kept(self) -> None:
         lines = ["ybnr fghj kmnp qrst", "yb"]  # short final line
         filtered = filter_fallback_lines(lines)
-        self.assertEqual(len(filtered), 2)  # final short line kept
+        self.assertEqual(len(filtered), 2)
 
     def test_short_line_alone_kept(self) -> None:
         lines = ["yb"]  # short line with no prior content

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -135,18 +136,17 @@ def test_the_question_names_unsaved_settings() -> None:
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("first", QUIT_KEYS)
-@pytest.mark.parametrize("second", QUIT_KEYS)
-def test_a_second_key_neither_quits_nor_asks_twice(first: str, second: str) -> None:
+def test_a_second_key_neither_quits_nor_asks_twice() -> None:
     async def run() -> None:
         async with desk(tasks=_held()) as opened:
-            await opened.press(first)
-            await _asked(opened)
-            await opened.press(second)
-            assert opened.sees(QUESTION)
-            assert not opened.closed
-            await opened.press("escape")
-            await _gone(opened)
+            for first, second in product(QUIT_KEYS, repeat=2):
+                await opened.press(first)
+                await _asked(opened)
+                await opened.press(second)
+                assert opened.sees(QUESTION), (first, second)
+                assert not opened.closed, (first, second)
+                await opened.press("escape")
+                await _gone(opened)
 
     asyncio.run(run())
 

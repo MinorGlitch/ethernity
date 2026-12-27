@@ -1,22 +1,39 @@
-"""A recovery document that is only fallback lines, and what a layout of it prints."""
+"""Recovery documents for tests of fallback lines, and what a layout of one prints.
+
+``plain`` and ``lay_out`` make a document that is only fallback lines. ``long_recovery`` makes
+the recovery document of a built-in design with a main frame of any size.
+"""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, replace
+from pathlib import Path
 
+from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
+from ethernity.page_sizes import PaperSize, resolve_paper_size
+from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import engine
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan, build_document_surface
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.surface import PdfSurface
+from ethernity.render.doc_types import DOC_TYPE_RECOVERY
+from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import Template
-from ethernity.render.types import FallbackSection, RenderInputs
+from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
 from tests.support.template_samples import SIZES, inputs_for
 
 MONO = {"family": "Courier", "size_pt": 7, "color": "#000000"}
 ROW_MM = 4
 GAP_MM = 1.5
+RECOVERY_DESIGNS = tuple(
+    name
+    for name, design in list_design_definitions().items()
+    if DOC_TYPE_RECOVERY in design.documents
+)
+# The papers of ``long_recovery``; the last is the smallest one that a design declares.
+RECOVERY_PAPERS = ("A4", "LETTER", "MINIMUM")
 # What a line of a core font is higher than its size.
 _CORE_LINE = 1.055
 
@@ -129,3 +146,58 @@ def lay_out(
     inputs = replace(inputs, frames=frames, fallback_sections=sections)
     surface = build_document_surface(inputs)
     return LaidOut(inputs, surface, engine.plan_document(surface, inputs))
+
+
+def characters_of(byte_count: int) -> int:
+    """Return how many characters the fallback text of this many bytes has."""
+    return (byte_count * 8 + 4) // 5
+
+
+def characters_in(line: str) -> int:
+    """Return how many characters of the fallback text one printed line holds."""
+    return sum(character not in {" ", "-"} for character in line)
+
+
+def _recovery_paper(design: str, name: str) -> PaperSize:
+    if name != "MINIMUM":
+        return resolve_paper_size(name)
+    support = list_design_definitions()[design].page_support_for(DOC_TYPE_RECOVERY)
+    return PaperSize(
+        "MINIMUM",
+        f"{design} minimum recovery page",
+        support.minimum_width_mm,
+        support.minimum_height_mm,
+    )
+
+
+def long_recovery(design: str, paper: str, *, main_bytes: int = 12_000) -> RenderInputs:
+    """Return a recovery document with a main frame of this size. It is laid out, not written."""
+    page_size = _recovery_paper(design, paper)
+    doc_id = b"\x33" * DOC_ID_LEN
+    auth = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, b"a" * 500)
+    main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, b"m" * main_bytes)
+    return RenderInputs(
+        frames=(auth, main),
+        output_path=Path("not-written.pdf"),
+        context={
+            "paper_size": page_size.name,
+            "doc_id": doc_id.hex(),
+            "created_timestamp_utc": "2026-07-13 12:00 UTC",
+        },
+        doc_type=DOC_TYPE_RECOVERY,
+        design_name=design,
+        origin=DocumentOrigin(kind="root_backup"),
+        render_qr=False,
+        render_fallback=True,
+        recovery_meta=build_recovery_meta(
+            passphrase="alpha bravo charlie delta echo foxtrot",
+            quorum_threshold=2,
+            quorum_shares=3,
+            signing_pub=b"\x31" * 32,
+        ),
+        fallback_sections=(
+            FallbackSection(label="AUTH FRAME", frame=auth),
+            FallbackSection(label="MAIN FRAME", frame=main),
+        ),
+        page_size=page_size,
+    )

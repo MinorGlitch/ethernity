@@ -19,6 +19,7 @@ from ethernity.tasks.recovery_check import (
     GeneratedRecoveryCheckRequest,
     GeneratedRecoveryCheckResult,
 )
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import OpenDialog, open_dialog
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -79,8 +80,7 @@ class Check:
     def __call__(self, request: GeneratedRecoveryCheckRequest) -> GeneratedRecoveryCheckResult:
         self.requests.append(request)
         try:
-            if not self.answer.wait(10):
-                raise TimeoutError("The test case never let the check answer")
+            wait_for_the_test(self.answer, "the check of the PDFs")
             cancellation_point()
             if self.error is not None:
                 raise self.error

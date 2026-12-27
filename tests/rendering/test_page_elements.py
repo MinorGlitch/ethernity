@@ -72,14 +72,16 @@ def sample(tmp_path, design, kind, size):
     return baselines.build_sample_inputs(case, tmp_path / "document.pdf")
 
 
+def parts_of_pages(layout):
+    """Return what each page of a printed document paints, by the name of the part."""
+    return [{part["component_id"]: part for part in page["components"]} for page in layout["pages"]]
+
+
 def printed_pages(tmp_path, inputs):
     """Print a document and return what each of its pages paints, by the name of the part."""
     report = tmp_path / "layout.json"
     render_frames_to_pdf(replace(inputs, layout_debug_json_path=report))
-    return [
-        {part["component_id"]: part for part in page["components"]}
-        for page in json.loads(report.read_text())["pages"]
-    ]
+    return parts_of_pages(json.loads(report.read_text()))
 
 
 def words_of(inputs, design, size):
@@ -116,13 +118,17 @@ def holds(outer, inner):
 
 @pytest.mark.parametrize("size", (A4, A5), ids=("A4", "A5"))
 @pytest.mark.parametrize(("design", "kind"), PAGES_WITH_ROOM_OF_THEIR_OWN)
-def test_elements_of_a_page_are_what_is_printed_and_where(tmp_path, design, kind, size):
-    inputs = sample(tmp_path, design, kind, size)
+def test_elements_of_a_page_are_what_is_printed_and_where(
+    tmp_path, printed_sample, design, kind, size
+):
     codes = None
     if kind in ("main", "kit"):
         codes = plan_qr_pages(design, size, kind).first.capacity + 1
-        inputs = with_codes(inputs, codes)
-    printed = printed_pages(tmp_path, inputs)
+        inputs = with_codes(sample(tmp_path, design, kind, size), codes)
+        printed = printed_pages(tmp_path, inputs)
+    else:
+        unchanged = printed_sample(design, kind, size)
+        inputs, printed = unchanged.inputs, parts_of_pages(unchanged.layout())
     words = words_of(inputs, design, size)
 
     roles = []
@@ -145,9 +151,12 @@ def test_elements_of_a_page_are_what_is_printed_and_where(tmp_path, design, kind
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
 @pytest.mark.parametrize("kind", SHEETS)
 @pytest.mark.parametrize("design", DESIGNS)
-def test_sheet_has_its_printed_elements_and_the_room_its_rows_take(tmp_path, design, kind, size):
-    inputs = sample(tmp_path, design, kind, size)
-    (parts,) = printed_pages(tmp_path, inputs)
+def test_sheet_has_its_printed_elements_and_the_room_its_rows_take(
+    printed_sample, design, kind, size
+):
+    printed = printed_sample(design, kind, size)
+    inputs = printed.inputs
+    (parts,) = parts_of_pages(printed.layout())
     rows = [sides(part["rect"]) for key, part in parts.items() if ROWS.match(key)]
 
     page = plan_page_elements(design, size, kind, words_of(inputs, design, size))
@@ -184,9 +193,10 @@ def assert_columns_hold_their_lines(columns, parts):
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
 @pytest.mark.parametrize("kind", SHEETS)
 @pytest.mark.parametrize("design", DESIGNS)
-def test_sheet_with_the_count_of_its_lines_is_what_is_printed(tmp_path, design, kind, size):
-    inputs = sample(tmp_path, design, kind, size)
-    (parts,) = printed_pages(tmp_path, inputs)
+def test_sheet_with_the_count_of_its_lines_is_what_is_printed(printed_sample, design, kind, size):
+    printed = printed_sample(design, kind, size)
+    inputs = printed.inputs
+    (parts,) = parts_of_pages(printed.layout())
     lines = sum(1 for key in parts if FALLBACK_WORDS.match(key))
 
     page = plan_page_elements(design, size, kind, words_of(inputs, design, size), rows=lines)
@@ -204,9 +214,9 @@ def test_sheet_that_cannot_hold_its_lines_is_refused():
 
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
 @pytest.mark.parametrize("design", DESIGNS)
-def test_guide_has_the_columns_of_its_text_below_its_recovery_details(tmp_path, design, size):
-    inputs = sample(tmp_path, design, "recovery", size)
-    printed = printed_pages(tmp_path, inputs)
+def test_guide_has_the_columns_of_its_text_below_its_recovery_details(printed_sample, design, size):
+    guide = printed_sample(design, "recovery", size)
+    inputs, printed = guide.inputs, parts_of_pages(guide.layout())
     context = document_inputs.build_document_render_context(inputs, doc_type="recovery")
 
     for number, parts in enumerate(printed[:2], start=1):
@@ -248,10 +258,10 @@ def test_guide_with_the_count_of_its_lines_has_columns_that_hold_them(design, si
 
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
-def test_inventory_has_its_rows(tmp_path, design, size):
-    inputs = sample(tmp_path, design, "kit_index", size)
-    (parts, *_) = printed_pages(tmp_path, inputs)
-    count = len(inputs.context["inventory_rows"])
+def test_inventory_has_its_rows(printed_sample, design, size):
+    index = printed_sample(design, "kit_index", size)
+    (parts, *_) = parts_of_pages(index.layout())
+    count = len(index.inputs.context["inventory_rows"])
 
     page = plan_page_elements(design, size, "kit_index", rows=count)
     full = plan_page_elements(design, size, "kit_index")

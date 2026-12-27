@@ -29,6 +29,7 @@ from ethernity.formats.document_codec import build_single_file_manifest, encode_
 from ethernity.tasks import recovery_check
 from ethernity.tasks.recovery_check import (
     GeneratedRecoveryCheckRequest,
+    GeneratedRecoveryPassphraseRefused,
     GeneratedRecoveryPassphraseRequired,
     check_generated_recovery,
 )
@@ -298,14 +299,13 @@ def test_generated_check_cleans_temporary_storage_after_wrong_passphrase(
     main, _, _ = signed_frames
     _scan_frames(monkeypatch, main)
 
-    with pytest.raises(Exception) as failure:
+    with pytest.raises(GeneratedRecoveryPassphraseRefused, match="^decryption failed$"):
         check_generated_recovery(
             GeneratedRecoveryCheckRequest(
                 documents=(Path("document.pdf"),), passphrase="incorrect phrase"
             )
         )
 
-    assert not isinstance(failure.value, GeneratedRecoveryPassphraseRequired)
     assert temporary_checks
     assert all(not path.exists() for path in temporary_checks)
 

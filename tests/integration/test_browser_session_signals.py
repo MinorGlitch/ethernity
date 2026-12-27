@@ -98,7 +98,10 @@ def test_sigterm_during_the_final_save_finishes_it(tmp_path, target) -> None:
         async with writing_session(tmp_path, "saving") as (server, sessions):
             assert sessions
             terminate(target, server, sessions)
-            ended, _ = await asyncio.to_thread(psutil.wait_procs, sessions, 1)
+            await wait_for_file(tmp_path / "told-by-signal")
+            if target == "every-process":
+                await wait_for_file(tmp_path / "told-by-server")
+            ended, _ = await asyncio.to_thread(psutil.wait_procs, sessions, 0.2)
             assert not ended
             (tmp_path / "release").touch()
             await check_ended(target, server, sessions)

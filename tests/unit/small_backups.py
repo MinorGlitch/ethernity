@@ -1,7 +1,7 @@
 """Small real backups, made with the core: signed or not, sealed or not, with updates and sheets.
 
-Reading one takes as long as a real one, because the key is as slow to compute. So the backups are
-made once and shared, and nothing changes them.
+Only the key is quicker to compute than that of a real one, so that opening one takes no time. They
+are made once and shared, and nothing changes them.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from functools import cache
 from pathlib import Path
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.crypto import encrypt_bytes_with_passphrase
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.sharding import (
     ShardPayload,
@@ -40,10 +39,11 @@ from ethernity.formats.document_codec import (
 )
 from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.formats.manifest import BackupFile
+from ethernity.formats.manifest import BackupFile, BackupManifest
 from ethernity.qr.codec import qr_bytes
 from ethernity.workflows.shared.input_scope import SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
+from tests.support.quick_age import encrypt_quickly
 
 PASSPHRASE = "zulu marmalade 4471"
 SETTINGS = DEFAULT_CONFIG_PATH
@@ -148,6 +148,15 @@ def small_backup(
     ``twice`` makes the last update a second time with another file, so two have the same number.
     """
 
+    _, _, original = _original(sealed, seed)
+    made = [_update(number, number, mode, sealed, seed) for number in range(1, updates + 1)]
+    if twice:
+        made.append(_update(updates, updates + 1, mode, sealed, seed))
+    return SmallBackup(original, tuple(document for document, _ in made), seed)
+
+
+@cache
+def _original(sealed: bool, seed: bytes) -> tuple[BackupManifest, bytes, SmallDocument]:
     manifest, payload = build_manifest_and_payload(
         tuple(BackupFile(path, data, 1) for path, data in FILES.items()),
         sealed=sealed,
@@ -155,30 +164,31 @@ def small_backup(
         input_origin="directory",
         input_roots=("papers",),
     )
-    original = _document(encode_backup_document(payload, manifest), seed)
-    made: list[SmallDocument] = []
-    links: list[AuthenticatedExtensionChainLink] = []
-    for number, files in enumerate(UPDATES[: updates + twice], start=1):
-        if number > updates:
-            links.pop()
-        chain = replay_authenticated_chain(
-            manifest,
-            payload,
-            root_doc_hash=original.doc_hash,
-            root_auth_payload=_auth(original.doc_hash, seed),
-            expected_sign_pub=derive_public_key(seed),
-            extensions=tuple(links),
-            root_chunking=_CHUNKING,
-        )
-        plain = build_extension(chain, _scope(files), update_mode=mode).document
-        document = _document(encode_extension_document(plain), seed)
-        made.append(document)
-        links.append(
-            AuthenticatedExtensionChainLink(
-                document.doc_hash, plain, _auth(document.doc_hash, seed), derive_public_key(seed)
-            )
-        )
-    return SmallBackup(original, tuple(made), seed)
+    return manifest, payload, _document(encode_backup_document(payload, manifest), seed)
+
+
+@cache
+def _update(
+    number: int, files: int, mode: UpdateMode, sealed: bool, seed: bytes
+) -> tuple[SmallDocument, AuthenticatedExtensionChainLink]:
+    """Make update ``number`` on the ones before it, with the files that come at ``files``."""
+
+    manifest, payload, original = _original(sealed, seed)
+    chain = replay_authenticated_chain(
+        manifest,
+        payload,
+        root_doc_hash=original.doc_hash,
+        root_auth_payload=_auth(original.doc_hash, seed),
+        expected_sign_pub=derive_public_key(seed),
+        extensions=tuple(_update(each, each, mode, sealed, seed)[1] for each in range(1, number)),
+        root_chunking=_CHUNKING,
+    )
+    plain = build_extension(chain, _scope(UPDATES[files - 1]), update_mode=mode).document
+    document = _document(encode_extension_document(plain), seed)
+    link = AuthenticatedExtensionChainLink(
+        document.doc_hash, plain, _auth(document.doc_hash, seed), derive_public_key(seed)
+    )
+    return document, link
 
 
 def write_codes(path: Path, frames: Iterable[Frame]) -> Path:
@@ -205,7 +215,7 @@ def _code_text(frame: Frame) -> str:
 
 
 def _document(plain: bytes, seed: bytes) -> SmallDocument:
-    ciphertext, _ = encrypt_bytes_with_passphrase(plain, passphrase=PASSPHRASE)
+    ciphertext = encrypt_quickly(plain, PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     pages = chunk_payload(
         ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT, chunk_size=_ONE_CODE

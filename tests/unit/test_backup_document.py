@@ -17,6 +17,7 @@ import gzip
 import hashlib
 import unicodedata
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 import cbor2
@@ -697,13 +698,17 @@ class TestBackupDocument(unittest.TestCase):
             encode_manifest(manifest)
 
     def test_encode_manifest_rejects_invalid_file_entry_fields(self) -> None:
-        manifest = BackupManifest(
-            created_at=0.0,
-            signing_seed=None,
-            files=(ManifestFile(path="payload.bin", size=True, sha256=b"\x00" * 31, mtime=True),),
-        )
-        with self.assertRaisesRegex(ValueError, "manifest file size"):
-            encode_manifest(manifest)
+        valid = ManifestFile(path="payload.bin", size=1, sha256=b"\x00" * 32, mtime=1)
+        encode_manifest(BackupManifest(created_at=0.0, signing_seed=None, files=(valid,)))
+        for file, message in (
+            (replace(valid, size=True), "manifest file size must be a non-negative int"),
+            (replace(valid, sha256=b"\x00" * 31), "manifest file hash must be 32 raw bytes"),
+            (replace(valid, mtime=True), "manifest file mtime must be an int"),
+        ):
+            with self.subTest(message=message):
+                manifest = BackupManifest(created_at=0.0, signing_seed=None, files=(file,))
+                with self.assertRaisesRegex(ValueError, message):
+                    encode_manifest(manifest)
 
     def test_manifest_rejects_direct_file_entry_with_trailing_values(self) -> None:
         data = _make_manifest_cbor(files=[["payload.bin", 4, b"\x00" * 32, None, "extra"]])

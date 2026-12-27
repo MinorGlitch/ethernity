@@ -38,6 +38,7 @@ from ethernity.tasks.page_plan import (
 )
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.readiness import backup_readiness
+from tests.support.locked_folder import locked_folder
 
 SECRET = "zulu-marmalade-4471"
 FILE_KINDS: dict[str, DocumentKind] = {
@@ -69,17 +70,8 @@ def state(tmp_path: Path, settings_file: Path) -> BackupTaskState:
 
 @pytest.fixture
 def locked(tmp_path: Path) -> Iterator[Path]:
-    """A folder that can't be opened, with a folder inside it."""
-
-    folder = tmp_path / "private"
-    (folder / "inside").mkdir(parents=True)
-    folder.chmod(0)
-    try:
-        if os.access(folder, os.R_OK):
-            pytest.skip("this user can read everything")
+    with locked_folder(tmp_path) as folder:
         yield folder
-    finally:
-        folder.chmod(0o700)
 
 
 def _planned(count: BackupCount) -> PagePlan:
@@ -105,9 +97,12 @@ def test_a_real_backup_has_exactly_the_planned_pages(state: BackupTaskState, des
     state.design = design
     state.set_sheet_count(2)
     state.set_signing_key("sharded")
-    # Enough of them to give the inventory of Sentinel a third page.
-    state.step_choice("signing_sheets", 1)
+    if design == "sentinel":
+        # Enough of them to give its inventory a third page.
+        state.step_choice("signing_sheets", 1)
     plan = _planned(count_backup(state))
+    if design == "sentinel":
+        assert _expected(plan)["inventory", 3] == 1
 
     result = state.execute()
 

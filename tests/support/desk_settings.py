@@ -6,6 +6,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from textual.widget import Widget
+from textual.widgets import Label
+
 from ethernity.app.desk.app import DeskApp
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.settings import SettingsTaskState, read_settings_file
@@ -46,19 +49,36 @@ class OpenSettings:
         return self.desk.tasks.settings
 
     async def light(self, name: str) -> None:
-        """Go down the list to a setting."""
+        """Go through the list to a setting, with all the keys at once."""
+        # It shows the top of the list. Another row is not lit by it.
         await self.press("home")
-        for _ in range(40):
-            if self.lit == name:
-                return
-            await self.press("down")
-        raise AssertionError(f"{name!r} is not in the list. Screen:\n{self.desk.text}")
+        names = self.names
+        if name not in names or self.lit is None:
+            raise AssertionError(f"{name!r} is not in the list. Screen:\n{self.desk.text}")
+        rows = names.index(name) - names.index(self.lit)
+        await self.desk.press_at_once(*["down" if rows > 0 else "up"] * abs(rows))
+        await self.desk.until(lambda: self.lit == name, f"{name!r} to be lit")
 
     @property
     def lit(self) -> str | None:
         """The name of the setting under the cursor."""
         lit = self.desk.app.screen.query("ValueRow.-highlight .name")
         return str(lit.first().visual) if lit else None
+
+    @property
+    def names(self) -> list[str]:
+        """The names of all settings, from the top. A heading is none."""
+        return [
+            str(name.visual) for name in self.desk.app.screen.query("ValueRow .name").results(Label)
+        ]
+
+    @property
+    def lit_is_whole_in_view(self) -> bool:
+        """Whether no line or column of the lit row is cut off by the edge of its list."""
+        row = self.desk.app.screen.query_one("ValueRow.-highlight")
+        around = row.parent
+        assert isinstance(around, Widget)
+        return row.region.area > 0 and around.content_region.contains_region(row.region)
 
     def row(self, name: str) -> str:
         """The line of a setting, with one space between its words."""
@@ -71,6 +91,8 @@ class OpenSettings:
         await self.desk.until(lambda: self.desk.sees("Search for commands"), "the commands")
         await self.desk.type(words)
         await self.wait_to_see(words)
+        # This one is in the list until the search has ended.
+        await self.wait_until_gone("Close Ethernity")
         await self.press("down", "enter")
 
 

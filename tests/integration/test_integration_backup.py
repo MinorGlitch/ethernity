@@ -13,50 +13,73 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
-import tempfile
-import unittest
+from __future__ import annotations
+
 from pathlib import Path
 
-from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.workflows.execution import execute_backup
+import pytest
+from click.testing import CliRunner
+
+from ethernity.run.cli import cli
+from ethernity.tasks import backup as backup_task
+from ethernity.workflows.execution import BackupExecutionResult, execute_backup
 from ethernity.workflows.shared.requests import BackupRequest
-from tests.test_support import suppress_output, temp_env
+
+PASSPHRASE = "correct horse battery staple"
 
 
-class TestIntegrationBackup(unittest.TestCase):
-    def test_backup_command_passphrase(self) -> None:
-        payload = b"backup integration payload"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            config_path = DEFAULT_CONFIG_PATH
-            env_overrides = {
-                "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
-            }
-            with temp_env(env_overrides):
-                input_path = tmp_path / "input.bin"
-                input_path.write_bytes(payload)
-                output_dir = tmp_path / "backup"
+def test_backup_command_with_a_passphrase_makes_pdfs_that_it_opens(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = b"backup integration payload\n"
+    input_path = tmp_path / "secret.txt"
+    input_path.write_bytes(payload)
+    output_dir = tmp_path / "backup"
+    restored_dir = tmp_path / "restored"
+    results: list[BackupExecutionResult] = []
 
-                request = BackupRequest(
-                    config_path=config_path,
-                    input_paths=(input_path,),
-                    output_dir=output_dir,
-                )
-                with suppress_output():
-                    result = execute_backup(request)
+    def execute(request: BackupRequest) -> BackupExecutionResult:
+        results.append(execute_backup(request))
+        return results[-1]
 
-                backup_dir = result.qr_path.parent
-                self.assertEqual(backup_dir.parent, output_dir)
-                self.assertTrue(backup_dir.name.startswith("backup-"))
-                qr_path = backup_dir / "qr_document.pdf"
-                recovery_path = backup_dir / "recovery_document.pdf"
-                self.assertEqual(result.qr_path, qr_path)
-                self.assertEqual(result.recovery_path, recovery_path)
-                self.assertTrue(qr_path.exists())
-                self.assertTrue(recovery_path.exists())
-                self.assertTrue(qr_path.read_bytes().startswith(b"%PDF"))
-                self.assertTrue(recovery_path.read_bytes().startswith(b"%PDF"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(backup_task, "execute_backup", execute)
+    runner = CliRunner()
+    backup = runner.invoke(
+        cli,
+        [
+            "backup",
+            "--input",
+            str(input_path),
+            "--output-dir",
+            str(output_dir),
+            "--passphrase",
+            PASSPHRASE,
+            "--yes",
+        ],
+    )
+    assert backup.exit_code == 0, backup.output
 
+    [backup_dir] = output_dir.glob("backup-*")
+    [result] = results
+    assert result.qr_path == backup_dir / "qr_document.pdf"
+    assert result.recovery_path == backup_dir / "recovery_document.pdf"
+    assert result.qr_path.read_bytes().startswith(b"%PDF")
+    assert result.recovery_path.read_bytes().startswith(b"%PDF")
+    assert any(backup_dir.glob("shard-*-1-of-3.pdf"))
 
-if __name__ == "__main__":
-    unittest.main()
+    restore = runner.invoke(
+        cli,
+        [
+            "restore",
+            "--scan",
+            str(backup_dir),
+            "--passphrase",
+            PASSPHRASE,
+            "--output",
+            str(restored_dir),
+            "--yes",
+        ],
+    )
+    assert restore.exit_code == 0, restore.output
+    assert (restored_dir / input_path.name).read_bytes() == payload

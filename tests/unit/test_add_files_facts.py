@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -30,6 +31,7 @@ from ethernity.tasks.add_files import (
 )
 from ethernity.tasks.held_work import held_work
 from ethernity.tasks.open_backup import BackupSource, OpenBackup, OpenBackupSnapshot, read_backup
+from ethernity.tasks.page_plan import DocumentPages, PagePlan
 from ethernity.tasks.saved_defaults import state_from_saved_defaults
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.add_files.prepare import prepare_add_files_run
@@ -58,7 +60,7 @@ def pages(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def shared_backup(pages: Path) -> OpenBackup:
-    """Opening one takes seconds, so it is done once."""
+    """The backup that all tests share. ``backup`` takes back what a test answered about it."""
 
     return opened(pages)
 
@@ -95,6 +97,13 @@ def task(backup: OpenBackup, *paths: Path, answered: bool = True) -> AddFilesTas
 
 def counted(state: AddFilesTaskState, backup: OpenBackup) -> UpdateCount:
     return count_update(state, snapshot_of(backup), measure_update(state))
+
+
+def made_up_count(state: AddFilesTaskState) -> UpdateCount:
+    """What a real count says, without making the update, for tests about what follows from it."""
+
+    documents = (DocumentPages(kind="backup", pages=1), DocumentPages(kind="guide", pages=2))
+    return replace(measure_update(state), plan=PagePlan(documents=documents, exact=True))
 
 
 # The files
@@ -327,7 +336,7 @@ def test_it_says_what_is_missing_first(backup: OpenBackup, new_files: Path) -> N
 def test_a_counted_update_is_ready(backup: OpenBackup, new_files: Path) -> None:
     state = task(backup, new_files / "tax.pdf")
     counting = update_readiness(state, backup, measure_update(state), None)
-    ready = update_readiness(state, backup, counted(state, backup), None)
+    ready = update_readiness(state, backup, made_up_count(state), None)
 
     assert (counting.words, counting.blocks) == ("2 PDFs, counting pages", False)
     assert (ready.words, ready.kind, ready.blocks) == ("2 PDFs, 3 pages", "ready", False)
@@ -335,7 +344,7 @@ def test_a_counted_update_is_ready(backup: OpenBackup, new_files: Path) -> None:
 
 def test_a_count_of_other_files_does_not_count(backup: OpenBackup, new_files: Path) -> None:
     state = task(backup, new_files / "tax.pdf")
-    count = counted(state, backup)
+    count = made_up_count(state)
     state.add_new_files([new_files / "receipts"])
 
     assert update_readiness(state, backup, count, None).kind == "counting"
@@ -354,6 +363,9 @@ def test_a_file_that_is_gone_can_be_left_out(backup: OpenBackup, new_files: Path
     assert [row.problem for row in count.rows] == ["gone", None]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that can be closed"
+)
 def test_an_unreadable_folder_is_told_and_does_no_harm(backup: OpenBackup, new_files: Path) -> None:
     folder = new_files / "receipts"
     state = task(backup, folder)
@@ -413,7 +425,7 @@ def test_a_folder_that_cannot_be_written_to_asks_for_another(
 ) -> None:
     state = task(backup, new_files / "tax.pdf")
     file = new_files / "tax.pdf" / "update"
-    readiness = update_readiness(state, backup, counted(state, backup), check_update_folder(file))
+    readiness = update_readiness(state, backup, made_up_count(state), check_update_folder(file))
 
     assert (readiness.words, readiness.kind) == ("Can't save here", "wrong")
 

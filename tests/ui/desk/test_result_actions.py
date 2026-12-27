@@ -9,6 +9,7 @@ import pytest
 
 from ethernity.app.desk import run_screen
 from ethernity.app.output_paths import ViewerLaunchError
+from tests.support.desk import wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import some_records
 from tests.support.desk_run import FINGERPRINT, held_backup, open_run
@@ -25,8 +26,7 @@ class Viewer:
 
     def __call__(self, paths: tuple[Path, ...]) -> None:
         self.opened.append(paths)
-        if not self.answer.wait(10):
-            raise TimeoutError("The test never let the viewer answer")
+        wait_for_the_test(self.answer, "the viewer")
         if self.error is not None:
             raise self.error
 

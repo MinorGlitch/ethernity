@@ -215,16 +215,19 @@ class TestInputFiles(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "duplicate relative path 'data.txt'"):
                     load_input_files([str(file_path), "-"], [], None, allow_stdin=True)
 
-    def test_input_file_accepts_size_previously_over_early_limit(self) -> None:
+    def test_input_file_accepts_size_at_payload_bound(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "big.bin"
             file_path.write_bytes(b"abcde")
-            entries, _, _, _ = load_input_files([str(file_path)], [], None, allow_stdin=False)
+            with mock.patch(
+                "ethernity.workflows.shared.file_inputs.MAX_DECOMPRESSED_PAYLOAD_BYTES", 5
+            ):
+                entries, _, _, _ = load_input_files([str(file_path)], [], None, allow_stdin=False)
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0].relative_path, "big.bin")
         self.assertEqual(entries[0].data, b"abcde")
 
-    def test_input_files_accept_cumulative_size_previously_over_early_limit(self) -> None:
+    def test_input_files_are_read_whole_and_in_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             first = Path(tmpdir) / "one.bin"
             second = Path(tmpdir) / "two.bin"
@@ -236,7 +239,7 @@ class TestInputFiles(unittest.TestCase):
                 None,
                 allow_stdin=False,
             )
-        self.assertEqual(sum(len(entry.data) for entry in entries), 6)
+        self.assertEqual([entry.data for entry in entries], [b"abc", b"def"])
 
     def test_input_files_accept_exact_cumulative_size(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -244,12 +247,15 @@ class TestInputFiles(unittest.TestCase):
             second = Path(tmpdir) / "two.bin"
             first.write_bytes(b"abc")
             second.write_bytes(b"de")
-            entries, _, _, _ = load_input_files(
-                [str(first), str(second)],
-                [],
-                None,
-                allow_stdin=False,
-            )
+            with mock.patch(
+                "ethernity.workflows.shared.file_inputs.MAX_DECOMPRESSED_PAYLOAD_BYTES", 5
+            ):
+                entries, _, _, _ = load_input_files(
+                    [str(first), str(second)],
+                    [],
+                    None,
+                    allow_stdin=False,
+                )
         self.assertEqual(sum(len(entry.data) for entry in entries), 5)
 
     def test_input_file_rejects_size_over_payload_bound_before_read(self) -> None:

@@ -19,6 +19,7 @@ from scripts import render_visual_baselines as baselines
 from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
 from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_public_key
+from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import plan_qr_pages, render_frames_to_pdf
 from ethernity.render.checks import validate_fallback_text_in_pdf
 from ethernity.render.designs import list_design_definitions
@@ -30,10 +31,11 @@ from tests.support.template_samples import A5, LARGE, NARROW, PRINTED_SIZES, wit
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 SIZES = PRINTED_SIZES[:4]
-KINDS = ("main", "recovery", "shard", "signing_key_shard", "kit", "kit_index")
 SHARDS = ("shard", "signing_key_shard")
 # The documents that print fallback text.
 TYPED = ("recovery", *SHARDS)
+# The documents that print values of a backup. A kit is the same for every backup.
+LONG = ("main", *TYPED, "kit_index")
 # How many QR codes a backup or a kit is printed with; a page is the first page of the document.
 CODES = ("one", "a-page", "a-page-and-one", "120")
 # Patterns that a design draws behind its text on purpose: no fault while they are painted first.
@@ -71,7 +73,7 @@ COMPACT = (A5, NARROW)
 TWO_LINE_NAMES = {("forge", LARGE): ("no-break",)}
 
 
-def _cases(kinds=KINDS, sizes=SIZES):
+def _cases(kinds, sizes=SIZES):
     for design in list_design_definitions().values():
         for kind in kinds:
             if kind in design.page_support:
@@ -133,7 +135,17 @@ def _long_values(tmp_path, design, kind, size):
         )
     if kind == "kit_index":
         return replace(made, context={**made.context, "inventory_rows": _largest_inventory()})
-    return made
+    assert kind == "main"
+    return replace(
+        made,
+        origin=DocumentOrigin(
+            "extension",
+            extension_index=127,
+            root_doc_id="ab" * 8,
+            # What it says of the other updates to keep takes more words than an incremental one.
+            update_mode=UpdateMode.CUMULATIVE,
+        ),
+    )
 
 
 def _layout(tmp_path, inputs):
@@ -222,7 +234,10 @@ def _over_shape(name, is_image, rect, order, shape):
 
 def _whole(tmp_path, inputs):
     """Print a document: nothing is cut off, and its fallback text reads back as it was given."""
-    result, layout = _printed(tmp_path, inputs)
+    _is_whole(inputs, *_printed(tmp_path, inputs))
+
+
+def _is_whole(inputs, result, layout):
     assert _faults(layout) == []
     if inputs.doc_type in TYPED:
         validate_fallback_text_in_pdf(
@@ -241,23 +256,30 @@ def _faults(layout):
     ]
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases()))
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(LONG)))
 def test_long_values_are_printed_whole(tmp_path, design, kind, size):
+    inputs = _long_values(tmp_path, design, kind, size)
+    _whole(tmp_path, inputs)
+
+    if kind == "main":
+        first, *_ = PdfReader(inputs.output_path).pages
+        text = " ".join(first.extract_text().lower().split())
+        assert "update 127" in text
+        assert f"original backup id: {'ab' * 8}" in text
+        assert "you need no earlier update" in text
+
+
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(TYPED, (LARGE,))))
+def test_long_fallback_text_is_printed_whole_on_large_paper(tmp_path, design, kind, size):
     _whole(tmp_path, _long_values(tmp_path, design, kind, size))
 
 
-@pytest.mark.parametrize("values", ("sample", "longest"))
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(TYPED, (LARGE,))))
-def test_rows_of_fallback_text_are_printed_whole_on_large_paper(
-    tmp_path, design, kind, size, values
-):
-    make = _sample if values == "sample" else _long_values
-    _whole(tmp_path, make(tmp_path, design, kind, size))
-
-
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(TYPED)))
-def test_fallback_text_of_a_sample_is_printed_whole(tmp_path, design, kind, size):
-    _whole(tmp_path, _sample(tmp_path, design, kind, size))
+@pytest.mark.parametrize(
+    "design,kind,size", (*_cases((*TYPED, "main", "kit")), *_cases(TYPED, (LARGE,)))
+)
+def test_sample_is_printed_whole(printed_sample, design, kind, size):
+    sample = printed_sample(design, kind, size)
+    _is_whole(sample.inputs, sample.result, sample.layout())
 
 
 @pytest.mark.parametrize("codes", CODES)

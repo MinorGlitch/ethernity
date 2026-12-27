@@ -23,9 +23,10 @@ from ethernity.tasks.held_work import held_work
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
+from tests.support import desk_pictures
 from tests.support.desk import desk, open_desk
+from tests.support.desk_pictures import USUAL, Picture, Size, check_picture, photograph
 from tests.support.desk_sampler import stand
-from tests.visual.snapshot_support import capture_desk_svg
 
 SECRET = "correct horse battery staple"
 
@@ -127,17 +128,6 @@ def test_the_panel_that_takes_the_keys_is_the_lit_one(lit: int) -> None:
     asyncio.run(run())
 
 
-def test_the_commands_offer_no_other_theme_and_no_screenshot() -> None:
-    async def run() -> None:
-        async with desk() as opened:
-            await opened.press("ctrl+p")
-            await opened.until(lambda: opened.sees("Close Ethernity"), "the commands")
-            assert not opened.sees("Theme")
-            assert not opened.sees("Screenshot")
-
-    asyncio.run(run())
-
-
 class BrowserDesk(DeskApp):
     """The desk as the browser shows it. Only the driver of a real page says so."""
 
@@ -155,23 +145,28 @@ def test_a_wheel_step_scrolls_one_line_in_the_browser() -> None:
 
 
 def test_a_picture_shows_the_desk_once_it_is_complete() -> None:
-    picture = capture_desk_svg(
-        lambda: DeskApp(settings_file=DEFAULT_CONFIG_PATH), title="The empty desk"
-    )
-    assert "quit" in picture
+    async def run() -> str:
+        async with open_desk(DeskApp(settings_file=DEFAULT_CONFIG_PATH)) as opened:
+            return await photograph(opened)
+
+    assert "quit" in asyncio.run(run())
 
 
-def test_pictures_of_the_desk_are_the_same_each_time() -> None:
-    first, second = (
-        capture_desk_svg(
-            lambda: DeskApp(settings_file=DEFAULT_CONFIG_PATH),
-            title="The empty desk",
-            run_before=lambda opened: opened.show(Field()),
-        )
-        for _ in range(2)
-    )
-    assert first == second
-    assert "The&#160;field" in first
+def test_pictures_of_the_desk_are_the_same_each_time(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(desk_pictures, "SNAPSHOTS", tmp_path)
+
+    async def take(size: Size) -> str:
+        async with open_desk(DeskApp(settings_file=DEFAULT_CONFIG_PATH), size=size) as opened:
+            await opened.show(Field())
+            return await photograph(opened)
+
+    picture = Picture("field", USUAL, take)
+    check_picture(picture, update=True)
+    # It is taken again, and compared with the first one.
+    check_picture(picture, update=False)
+    assert "The&#160;field" in (tmp_path / picture.file).read_text(encoding="utf-8")
 
 
 # Settings

@@ -40,10 +40,14 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
     backup.design = design
     backup.input_paths = [records]
     backup.output_dir = tmp_path / "backup"
-    saved = backup.execute().documents
+    result = backup.execute()
+    saved = result.documents
     (pdf,) = (document.path for document in saved if document.kind == "backup")
     sheet, *_ = (document.path for document in saved if document.kind == "sheet")
-    request = GeneratedRecoveryCheckRequest((pdf, sheet))
+    # The app knows the fingerprint after a backup too, so the PDFs need no reading again.
+    (fingerprint,) = (detail.value for detail in result.details if detail.key == "doc_hash")
+    assert isinstance(fingerprint, str)
+    request = GeneratedRecoveryCheckRequest((pdf, sheet), expected_head_doc_hash=fingerprint)
 
     pages = [page.images for page in PdfReader(pdf).pages]
     assert len(pages) > 1

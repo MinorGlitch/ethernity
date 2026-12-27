@@ -182,25 +182,36 @@ def _changed(backup: BackupTaskState, saved: SettingsTaskState) -> list[str]:
     return [row.key for row in rows if row.changed]
 
 
-@pytest.mark.parametrize("saved", [_saved(choices) for choices in SAVED_CHOICES])
+# Where the signing key has sheets of its own in the settings, and where it has none.
+OWN_SHEETS, NO_OWN_SHEETS = {2, 3, 4, 5}, {0, 1, 6}
+
+
+@pytest.mark.parametrize("saved_choices", range(len(SAVED_CHOICES)))
 @pytest.mark.parametrize(
-    "steps",
+    ("steps", "refused_with"),
     [
-        [("passphrase", -1), ("passphrase", 1)],
-        [("sheets", 1), ("sheets", -1)],
-        [("sheets", -3), ("sheets", 3)],
-        [("signing_sheets", 1), ("signing_sheets", -1)],
-        [("signing_needed", -1), ("signing_needed", 1)],
-        [("signing_key", 1), ("signing_key", -1)],
-        [("signing_key", -1), ("signing_key", 1)],
-        [("qr_chunk_size", 1), ("qr_chunk_size", -1)],
+        ([("passphrase", -1), ("passphrase", 1)], set()),
+        ([("sheets", 1), ("sheets", -1)], set()),
+        ([("sheets", -3), ("sheets", 3)], set()),
+        ([("signing_sheets", 1), ("signing_sheets", -1)], NO_OWN_SHEETS),
+        ([("signing_needed", -1), ("signing_needed", 1)], NO_OWN_SHEETS),
+        ([("signing_key", 1), ("signing_key", -1)], OWN_SHEETS),
+        ([("signing_key", -1), ("signing_key", 1)], NO_OWN_SHEETS),
+        ([("qr_chunk_size", 1), ("qr_chunk_size", -1)], set()),
     ],
 )
-def test_a_choice_that_was_put_back_is_not_held(steps, saved: SettingsTaskState) -> None:
+def test_a_choice_that_was_put_back_is_not_held(
+    steps: list[tuple[str, int]], refused_with: set[int], saved_choices: int
+) -> None:
+    """``refused_with`` are the places in SAVED_CHOICES with which there is no first step."""
+
+    saved = _saved(SAVED_CHOICES[saved_choices])
     backup = state_from_saved_defaults(BackupTaskState, {}, saved)
     key = backup_count_key(backup)
     first, back = steps
-    if backup.step_choice(*first, saved) is None:
+    refused = backup.step_choice(*first, saved) is not None
+    assert refused == (saved_choices in refused_with)
+    if not refused:
         assert _changed(backup, saved)
         assert held_work({"backup": backup}, saved) != ()
         assert backup.step_choice(*back, saved) is None

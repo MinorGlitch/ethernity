@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Awaitable, Callable
+from itertools import product
 from pathlib import Path
 from threading import Event
 
@@ -143,22 +144,6 @@ async def test_esc_goes_back_and_keeps_the_answers(computer: NewComputer) -> Non
     assert computer.values == {**USUAL, "page_size": "LETTER", "render_style": "archive"}
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36), (150, 44), (200, 46), (200, 54), (214, 57)])
-@on_the_desk
-async def test_nothing_moves_from_one_question_to_the_next(
-    computer: NewComputer, size: tuple[int, int]
-) -> None:
-    async with computer.start(size) as opened:
-        places = []
-        for question in (PAPER, DESIGN, SHEETS):
-            if places:
-                await opened.press("enter")
-            await see(opened, question)
-            screen = opened.app.screen
-            places.append([screen.query_one(part).region for part in (Logo, Claim, GoOnButton)])
-        assert places[0] == places[1] == places[2]
-
-
 @on_the_desk
 async def test_the_logo_of_the_setup_stands_still(computer: NewComputer) -> None:
     async with computer.start() as opened:
@@ -193,14 +178,16 @@ _IN_VIEW = {
 # Around every size at which the column changes, and a window of every shape.
 _WIDTHS = (116, 199, 200, 300)
 _HEIGHTS = (34, 43, 44, 53, 54, 90)
+_BETWEEN = ((120, 36), (150, 44), (200, 46), (214, 57))
 
 
-@pytest.mark.parametrize("size", [(width, height) for width in _WIDTHS for height in _HEIGHTS])
+@pytest.mark.parametrize("size", [*product(_WIDTHS, _HEIGHTS), *_BETWEEN])
 @on_the_desk
-async def test_everything_of_the_setup_is_in_view_at_every_size(
+async def test_everything_of_the_setup_is_in_view_at_every_size_and_nothing_moves(
     computer: NewComputer, size: tuple[int, int]
 ) -> None:
     async with computer.start(size) as opened:
+        places = []
         for question, words in _IN_VIEW.items():
             await see(opened, question, *words, "q quit")
             screen = opened.app.screen
@@ -208,8 +195,10 @@ async def test_everything_of_the_setup_is_in_view_at_every_size(
             answers = screen.query_one(f"#{screen.step} Choices", Choices)
             assert answers.max_scroll_y == 0
             assert screen.region.contains_region(screen.query_one(GoOnButton).region)
+            places.append([screen.query_one(part).region for part in (Logo, Claim, GoOnButton)])
             if question != SHEETS:
                 await opened.press("enter")
+        assert places[0] == places[1] == places[2]
 
 
 @pytest.mark.parametrize(

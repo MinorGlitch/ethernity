@@ -72,9 +72,9 @@ def test_archive_partial_pages_keep_full_grid_positions(
 
 
 @pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard", "kit"))
-def test_archive_a5_metadata_and_shared_footer(tmp_path, kind):
-    inputs = build_sample_inputs(VisualBaselineCase("archive", kind, "A5"), tmp_path / "doc.pdf")
-    result = render_frames_to_pdf(inputs)
+def test_archive_a5_metadata_and_shared_footer(printed_sample, kind):
+    sample = printed_sample("archive", kind, "A5")
+    inputs, result = sample.inputs, sample.result
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive A5")
     for page in result.layout_report.pages:
         metadata = [
@@ -105,9 +105,9 @@ def test_archive_a5_metadata_and_shared_footer(tmp_path, kind):
 
 
 @pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
-def test_archive_kit_keeps_instructions_on_the_final_page(tmp_path, paper):
-    inputs = build_sample_inputs(VisualBaselineCase("archive", "kit", paper), tmp_path / "kit.pdf")
-    result = render_frames_to_pdf(inputs)
+def test_archive_kit_keeps_instructions_on_the_final_page(printed_sample, paper):
+    sample = printed_sample("archive", "kit", paper)
+    inputs, result = sample.inputs, sample.result
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive kit")
     texts = [page.extract_text() or "" for page in PdfReader(inputs.output_path).pages]
     for text in texts:
@@ -228,11 +228,9 @@ def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mo
 
 
 @pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
-def test_archive_recovery_reclaims_space_and_preserves_numbered_content(tmp_path, paper):
-    inputs = build_sample_inputs(
-        VisualBaselineCase("archive", "recovery", paper), tmp_path / "recovery.pdf"
-    )
-    result = render_frames_to_pdf(inputs)
+def test_archive_recovery_reclaims_space_and_preserves_numbered_content(printed_sample, paper):
+    sample = printed_sample("archive", "recovery", paper)
+    inputs, result = sample.inputs, sample.result
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive recovery")
     texts = [p.extract_text() or "" for p in PdfReader(inputs.output_path).pages]
     assert len(texts) >= 2
@@ -313,7 +311,7 @@ def test_archive_shard_types_share_the_document_layout(paper):
 
 
 @pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
-def test_archive_instruction_cards_keep_consistent_text_insets(tmp_path, paper):
+def test_archive_instruction_cards_keep_consistent_text_insets(printed_sample, paper):
     kinds = (
         ("main", "recovery")
         if paper == "A5"
@@ -321,11 +319,7 @@ def test_archive_instruction_cards_keep_consistent_text_insets(tmp_path, paper):
     )
     insets = []
     for kind in kinds:
-        inputs = build_sample_inputs(
-            VisualBaselineCase("archive", kind, paper), tmp_path / f"{kind}.pdf"
-        )
-        result = render_frames_to_pdf(inputs)
-        page = result.layout_report.pages[0]
+        page = printed_sample("archive", kind, paper).result.layout_report.pages[0]
         card = next(
             c
             for c in page.components

@@ -51,6 +51,7 @@ def _design_and_paper() -> list[tuple[str, str]]:
     ]
 
 
+@pytest.mark.usefixtures("reuse_qr_images")
 @pytest.mark.parametrize(("design", "paper"), _design_and_paper())
 def test_estimate_has_the_pages_that_the_real_codes_need(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, design: str, paper: str

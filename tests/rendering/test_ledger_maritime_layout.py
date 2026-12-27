@@ -7,11 +7,9 @@ import pytest
 from pypdf import PdfReader
 from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
-from ethernity.formats.extension_mode import UpdateMode
 from ethernity.page_sizes import resolve_paper_size
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
-from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.template_samples import A5, NARROW
 
@@ -22,18 +20,16 @@ PAPERS = ("A4", "LETTER", "A5")
 
 
 @pytest.fixture(scope="module", params=[(d, p) for d in DESIGNS for p in PAPERS])
-def documents(request, tmp_path_factory):
+def documents(request, printed_sample):
     design, paper = request.param
-    folder = tmp_path_factory.mktemp(f"{design}-{paper}")
     rendered = {}
     for kind in ("main", "recovery", "shard", "signing_key_shard", "kit"):
-        inputs = build_sample_inputs(
-            VisualBaselineCase(design, kind, paper), folder / f"{kind}.pdf"
+        sample = printed_sample(design, kind, paper)
+        validate_rendered_pdf_document(
+            inputs=sample.inputs, result=sample.result, document_label=kind
         )
-        result = render_frames_to_pdf(inputs)
-        validate_rendered_pdf_document(inputs=inputs, result=result, document_label=kind)
-        texts = [page.extract_text() or "" for page in PdfReader(inputs.output_path).pages]
-        rendered[kind] = result, texts
+        texts = [page.extract_text() or "" for page in PdfReader(sample.path).pages]
+        rendered[kind] = sample.result, texts
     return design, paper, rendered
 
 
@@ -187,10 +183,9 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
 @pytest.mark.parametrize("size", (A5, NARROW), ids=lambda size: f"{size.width_mm:g}")
 @pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard"))
 @pytest.mark.parametrize("design", DESIGNS)
-def test_header_values_of_small_pages_stand_clear_of_their_box(tmp_path, design, kind, size):
+def test_header_values_of_small_pages_stand_clear_of_their_box(printed_sample, design, kind, size):
     """A value that ends on the border of its box looks cut off by it."""
-    case = VisualBaselineCase(design, kind, size.name, size)
-    result = render_frames_to_pdf(build_sample_inputs(case, tmp_path / "document.pdf"))
+    result = printed_sample(design, kind, size).result
     values = 0
     for page in result.layout_report.pages:
         parts = {c.component_id: c for c in page.components}
@@ -204,31 +199,6 @@ def test_header_values_of_small_pages_stand_clear_of_their_box(tmp_path, design,
             assert value.font_size_pt >= 6.5
             values += 1
     assert values >= 2 * len(result.layout_report.pages)
-
-
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPERS)
-@pytest.mark.parametrize("mode", (UpdateMode.CUMULATIVE, UpdateMode.INCREMENTAL))
-def test_update_identity_and_dependencies_survive_compact_instructions(
-    tmp_path, design, paper, mode
-):
-    inputs = build_sample_inputs(VisualBaselineCase(design, "main", paper), tmp_path / "update.pdf")
-    inputs = replace(
-        inputs,
-        origin=DocumentOrigin(
-            kind="extension", extension_index=2, update_mode=mode, root_doc_id="11" * 8
-        ),
-    )
-    result = render_frames_to_pdf(inputs)
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Update")
-    text = PdfReader(inputs.output_path).pages[0].extract_text()
-    assert "UPDATE 02" in text.upper()
-    assert "original" in text.lower()
-    assert (
-        "every update through this one" in text.lower()
-        if mode == UpdateMode.INCREMENTAL
-        else "you need no earlier update" in text.lower()
-    )
 
 
 @pytest.mark.parametrize("design", DESIGNS)

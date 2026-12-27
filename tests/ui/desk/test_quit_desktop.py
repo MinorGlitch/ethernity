@@ -16,7 +16,7 @@ from ethernity.app.desk import app as desk_app
 from ethernity.app.desk.app import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.saved_defaults import load_saved_settings
-from tests.support.desk import desk
+from tests.support.desk import PATIENCE, desk
 
 QUESTION = "Quit and lose this?"
 
@@ -60,9 +60,9 @@ def test_q_in_one_window_ends_the_desktop_app_and_every_window(
                 await expect_screen(second, "New backup")
                 assert not server.quit_requested.is_set()
                 await second.send_json(["stdin", "q"])
-                await asyncio.wait_for(server.quit_requested.wait(), 10)
+                await asyncio.wait_for(server.quit_requested.wait(), PATIENCE)
                 assert len(server.services) == 2
-                await asyncio.wait_for(server.shutdown_desktop(), 10)
+                await asyncio.wait_for(server.shutdown_desktop(), PATIENCE)
             assert not server.services
 
     asyncio.run(run())

@@ -92,7 +92,8 @@ async def test_sheets_in_the_folder_count_also_after_a_passphrase(tmp_path: Path
 async def test_a_locked_backup_says_so(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path, locked_snapshot()) as desk:
         await desk.wait_to_see("Unlock it first", "Review pages")
-        assert not desk.sees("Review pages  r", "Your passphrase will be")
+        assert not desk.sees("Review pages  r")
+        assert not desk.sees("Your passphrase will be")
 
 
 @on_the_desk

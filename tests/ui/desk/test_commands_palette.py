@@ -16,6 +16,7 @@ from tests.support.desk_settings import BUILT_IN, open_settings
 
 SECRET = "quincemarbleotter"
 INSIDE = "Backup diagnostics"
+WHAT_INSIDE_IS = "What the new backup will hold"
 
 
 async def open_commands(opened: Desk) -> str:
@@ -47,6 +48,7 @@ async def with_a_backup(
 async def test_it_offers_to_quit_and_nothing_of_textuals_own() -> None:
     async with desk() as opened:
         offered = await open_commands(opened)
+        assert "Close Ethernity" in offered
         # A picture could show a passphrase, and there is one theme.
         for words in ("Theme", "Screenshot", "Keys", "Maximize", INSIDE):
             assert words not in offered
@@ -117,8 +119,13 @@ async def test_diagnostics_need_the_setting_and_files(
 async def look_inside(opened: Desk) -> None:
     await open_commands(opened)
     await opened.type(INSIDE)
+    # What was offered before the typing goes when the search has found something.
+    await opened.until(
+        lambda: opened.sees(WHAT_INSIDE_IS) and not opened.sees("Close Ethernity"), "what is found"
+    )
     await opened.press("down", "enter")
-    await opened.until(lambda: opened.sees("esc back", f"› {INSIDE}".strip("› ")), INSIDE)
+    # The palette has the name too, but only the screen has it at its top.
+    await opened.until(lambda: opened.sees("esc back", f"›  {INSIDE}"), INSIDE)
 
 
 @on_the_desk
@@ -156,9 +163,11 @@ async def test_diagnostics_open_only_once(tmp_path: Path) -> None:
         await look_inside(opened)
         await opened.until(lambda: opened.sees("Input entries"), "what is in it")
         await opened.press("ctrl+p")
-        await opened.until(lambda: opened.sees("Search for commands"), "the commands")
+        await opened.until(
+            lambda: opened.sees("Search for commands", "Close Ethernity"), "the commands"
+        )
         await opened.settle()
-        assert "What the new backup will hold" not in opened.text
+        assert WHAT_INSIDE_IS not in opened.text
         await opened.press("escape")
 
         await opened.press("escape")

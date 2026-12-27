@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from itertools import combinations, pairwise
+from itertools import chain, combinations, islice, pairwise, product
 from math import ceil
-from typing import TypeAlias, get_args
+from typing import TypeAlias, TypeVar, get_args
 
 import pytest
 from textual.color import Color
@@ -31,6 +31,7 @@ from ethernity.render.types import ShardPosition
 from ethernity.tasks.models import DocumentKind, MarkKind
 from ethernity.tasks.page_sketch import CodeSlot, Mark, PageSketch, PrintedDocument, page_sketch
 from tests.support.desk import Drawing, drawing
+from tests.support.desk_pictures import FEW_CODES, draw_together, shades
 from tests.support.desk_sampler import stand
 
 DESIGNS = ("sentinel", "archive", "forge", "ledger", "maritime")
@@ -45,10 +46,6 @@ PAPERS = ("A4", "Letter", "A5")
 KINDS: tuple[DocumentKind, ...] = get_args(DocumentKind)
 SHEET = ShardPosition(index=1, total=3, threshold=2)
 NEW_SHEET = PrintedDocument("sheet", "replace_recovery_docs", sheet=SHEET)
-# How much of the ink of the page a code has: its light tile, its loose dots and its corners. On a
-# page with more than a few codes the dots are fainter.
-TILE, DOT, CALM_DOT, CORNER = 0.1, 0.36, 0.22, 0.62
-FEW_CODES = 4
 # From this size on a code has loose dots.
 DOTS_FROM = 9
 # How much of its colour a frame has.
@@ -60,6 +57,10 @@ TOLD_APART, HARDLY_SEEN = 0.05 * 255, 10
 PAINTS = ("#ff0000", "#0000ff")
 
 Cell: TypeAlias = tuple[int, int]
+# What tells one of several pages from the others.
+Case = TypeVar("Case", bound=Hashable)
+# Where a list starts, in half cells: on one, and on several parts of one.
+STARTS = (12.0, 12.3, 12.45, 12.8)
 # A mark that is too small to be seen. With it a page has marks, but nothing of them is drawn.
 UNSEEN = Mark(kind="fill", x=0, y=0, width=0, height=0, colour="#000000")
 
@@ -107,6 +108,13 @@ def _draw(pages: Iterable[Asked]) -> list[Drawing]:
     return asyncio.run(run())
 
 
+def _draw_apart(*lists: Iterable[Asked]) -> list[list[Drawing]]:
+    """Draw several lists of pages in one app, and keep them apart."""
+    asked = [list(pages) for pages in lists]
+    pictures = iter(_draw(chain.from_iterable(asked)))
+    return [list(islice(pictures, len(pages))) for pages in asked]
+
+
 def _draw_into(view: PageView, asked: Asked) -> Drawing:
     view.document = Document(
         kind=asked.kind,
@@ -126,22 +134,13 @@ def _draw_into(view: PageView, asked: Asked) -> Drawing:
     )
 
 
-def _shades(page: PageSketch) -> tuple[str, str, str]:
-    """The colours of the tile, the loose dots and the corners of the codes on a page."""
-    assert page.paper is not None and page.ink is not None
-    paper, ink = Color.parse(page.paper), Color.parse(page.ink)
-    of_dots = DOT if len(page.codes) <= FEW_CODES else CALM_DOT
-    tile, dot, corner = (paper.blend(ink, part).hex.lower() for part in (TILE, of_dots, CORNER))
-    return tile, dot, corner
-
-
 def _codes(picture: Drawing, page: PageSketch) -> list[Region]:
     """Find the codes: the fields with the colours of codes, from the top and from the left."""
-    shades = _shades(page)
-    cells = {place: colour for place, colour in _cells(picture).items() if colour in shades}
+    of_codes = shades(page)
+    cells = {place: colour for place, colour in _cells(picture).items() if colour in of_codes}
     fields = _fields(dict.fromkeys(cells, "code"))
     # Text can have the colour of a corner, but it has no tile.
-    return [_block(field) for field in fields if any(cells[cell] == shades[0] for cell in field)]
+    return [_block(field) for field in fields if any(cells[cell] == of_codes[0] for cell in field)]
 
 
 def _cells(picture: Drawing) -> dict[Cell, str]:
@@ -204,6 +203,10 @@ def _with_only_cards(page: PageSketch, width: int) -> PageSketch:
     return replace(page, marks=(*cards, UNSEEN))
 
 
+def _only_cards_of(asked: Asked) -> Asked:
+    return replace(asked, page=_with_only_cards(asked.page, asked.width))
+
+
 # The codes
 
 
@@ -243,15 +246,14 @@ def test_no_text_touches_the_codes_that_stand_in_rows_and_columns(design: str, p
     pages = [page for page in sketches if page.codes and _have_rows_and_columns(page)]
     assert pages
     asked = [Asked(page, width) for page in pages for width in WIDTHS]
-    pictures = _draw(asked)
-    bare = _draw(replace(each, page=_with_only_cards(each.page, each.width)) for each in asked)
+    pictures, bare = _draw_apart(asked, map(_only_cards_of, asked))
     touched = set()
     for each, picture, cards in zip(asked, pictures, bare, strict=True):
-        shades = _shades(each.page)
+        of_codes = set(shades(each.page))
         for code in _codes(picture, each.page):
             for edge in _edges_around(code):
                 beside = _colours_in(picture, edge)
-                is_free = not {colour for row in beside for colour in row} & set(shades)
+                is_free = not {colour for row in beside for colour in row} & of_codes
                 if not is_free or beside != _colours_in(cards, edge):
                     touched.add((each.page.title, each.page.page_number, each.width, edge))
     assert not touched
@@ -297,62 +299,66 @@ def _by_printed_size(page: PageSketch, codes: Sequence[Region]) -> list[list[Reg
     return [[code for size, code in pairs if size == one] for one in sorted(set(sizes))]
 
 
-@pytest.mark.parametrize("side", range(3, 31))
-def test_the_corners_and_dots_of_a_code_follow_its_size(side: int) -> None:
-    width = 60
-    page = _sketch("archive", "sheet")
-    slot = replace(page.codes[0], x=0.2, y=0.3, width=side / width)
-    page = replace(page, codes=(slot,), marks=(UNSEEN,))
-    (picture,) = _draw([Asked(page, width)])
-    ((x, y, *size),) = _codes(picture, page)
-    assert size == [side, side]
-    _, dot, corner = _shades(page)
-    sign = [row[x : x + side] for row in picture.halves[y : y + side]]
-    wide = next((i for i, colour in enumerate(sign[0]) if colour != corner), side)
-    assert wide == (1 if side < 5 else 2 if side < 7 else 3 if side < 14 else 5)
-    if wide >= 3:
-        # It is a ring.
-        assert sign[1][:wide] == [corner, *sign[1][1 : wide - 1], corner]
-        assert corner not in sign[1][1 : wide - 1]
-    assert any(dot in row for row in sign) == (side >= DOTS_FROM)
+def test_the_corners_and_dots_of_a_code_follow_its_size() -> None:
+    width, sides = 60, range(3, 31)
+    sheet = replace(_sketch("archive", "sheet"), marks=(UNSEEN,))
+    slots = [replace(sheet.codes[0], x=0.2, y=0.3, width=side / width) for side in sides]
+    pages = [replace(sheet, codes=(slot,)) for slot in slots]
+    pictures = _draw(Asked(page, width) for page in pages)
+    for side, page, picture in zip(sides, pages, pictures, strict=True):
+        ((x, y, *size),) = _codes(picture, page)
+        assert size == [side, side]
+        _, dot, corner = shades(page)
+        sign = [row[x : x + side] for row in picture.halves[y : y + side]]
+        wide = next((i for i, colour in enumerate(sign[0]) if colour != corner), side)
+        assert wide == (1 if side < 5 else 2 if side < 7 else 3 if side < 14 else 5), side
+        if wide >= 3:
+            # It is a ring.
+            assert sign[1][:wide] == [corner, *sign[1][1 : wide - 1], corner], side
+            assert corner not in sign[1][1 : wide - 1], side
+        assert any(dot in row for row in sign) == (side >= DOTS_FROM), side
 
 
-@pytest.mark.parametrize("count", [4, 12])
-@pytest.mark.parametrize("width", [30, 40, 60])
-def test_only_large_codes_have_loose_dots(count: int, width: int) -> None:
+def test_only_large_codes_have_loose_dots() -> None:
     page = _sketch("archive")
-    page = replace(page, codes=page.codes[:count])
-    (picture,) = _draw([Asked(page, width)])
-    codes = _codes(picture, page)
-    assert len(codes) == count
-    assert all((code.width >= DOTS_FROM) == (width >= 40) for code in codes)
-    dot = _shades(page)[1]
-    has_dots = [any(dot in row for row in _colours_in(picture, code)) for code in codes]
-    assert has_dots == [width >= 40] * count
+    asked = [
+        Asked(replace(page, codes=page.codes[:count]), width)
+        for count in (4, 12)
+        for width in (30, 40, 60)
+    ]
+    for each, picture in zip(asked, _draw(asked), strict=True):
+        count, width = len(each.page.codes), each.width
+        codes = _codes(picture, each.page)
+        assert len(codes) == count, width
+        assert all((code.width >= DOTS_FROM) == (width >= 40) for code in codes), (count, width)
+        dot = shades(each.page)[1]
+        has_dots = [any(dot in row for row in _colours_in(picture, code)) for code in codes]
+        assert has_dots == [width >= 40] * count, width
 
 
 @pytest.mark.parametrize("design", ["archive", "ledger", "maritime"])
-@pytest.mark.parametrize("width", [40, 60, 100])
-def test_the_dots_of_a_page_full_of_codes_are_fewer_and_fainter(design: str, width: int) -> None:
+def test_the_dots_of_a_page_full_of_codes_are_fewer_and_fainter(design: str) -> None:
     """It would be a wall of dots."""
+    widths = (40, 60, 100)
     many = _sketch(design)
     few = replace(many, codes=many.codes[:FEW_CODES])
     assert many.paper is not None
-    contrasts, shares = [], []
-    for page, other in ((few, many), (many, few)):
-        (picture,) = _draw([Asked(page, width)])
-        tile, dot, _ = _shades(page)
-        assert _shades(other)[1] not in picture.colours()
-        cells = Counter(
-            colour
-            for code in _codes(picture, page)
-            for row in _colours_in(picture, code)
-            for colour in row
-        )
-        contrasts.append(Color.parse(many.paper).brightness - Color.parse(dot).brightness)
-        shares.append(cells[dot] / (cells[dot] + cells[tile]))
-    assert contrasts[0] > contrasts[1]
-    assert shares[0] > shares[1] > 0
+    pictures = _draw_apart(*([Asked(page, width) for width in widths] for page in (few, many)))
+    for width, *both in zip(widths, *pictures, strict=True):
+        contrasts, shares = [], []
+        for page, other, picture in zip((few, many), (many, few), both, strict=True):
+            tile, dot, _ = shades(page)
+            assert shades(other)[1] not in picture.colours(), width
+            cells = Counter(
+                colour
+                for code in _codes(picture, page)
+                for row in _colours_in(picture, code)
+                for colour in row
+            )
+            contrasts.append(Color.parse(many.paper).brightness - Color.parse(dot).brightness)
+            shares.append(cells[dot] / (cells[dot] + cells[tile]))
+        assert contrasts[0] > contrasts[1], width
+        assert shares[0] > shares[1] > 0, width
 
 
 # What is printed around one code
@@ -412,11 +418,9 @@ def _without(page: PageSketch, marks: Collection[Mark]) -> PageSketch:
 def _find(page: PageSketch, wanted: Collection[Mark], widths: Sequence[int]) -> list[Found]:
     """What is drawn of these marks at each width. All other frames are left out for it."""
     frames = [mark for mark in page.marks if mark.kind == "frame"]
-    shown = _draw(
-        Asked(_without(page, [mark for mark in frames if mark not in wanted]), width)
-        for width in widths
-    )
-    bare = _draw(Asked(_without(page, [*frames, *wanted]), width) for width in widths)
+    with_them = _without(page, [mark for mark in frames if mark not in wanted])
+    without = _without(page, [*frames, *wanted])
+    shown, bare = _draw_apart(*([Asked(each, w) for w in widths] for each in (with_them, without)))
     found = []
     for picture, other in zip(shown, bare, strict=True):
         before = _cells(other)
@@ -723,9 +727,16 @@ def _half_cells(
 
 def _blocks(*marks: Mark) -> list[Region]:
     """Draw a page with these marks only, and find what is on it, from the top and from the left."""
-    page = replace(_sketch("archive"), codes=(), marks=marks)
-    (picture,) = _draw([Asked(page, 50)])
-    return _blocks_of(picture, page)
+    return _blocks_of_each({"the page": marks})["the page"]
+
+
+def _blocks_of_each(pages: Mapping[Case, Sequence[Mark]]) -> dict[Case, list[Region]]:
+    """Draw pages in one app, each with only its own marks, and find what is on each of them."""
+    empty = replace(_sketch("archive"), codes=())
+    asked = [Asked(replace(empty, marks=tuple(marks)), 50) for marks in pages.values()]
+    pictures = zip(asked, _draw(asked), strict=True)
+    blocks = [_blocks_of(picture, each.page) for each, picture in pictures]
+    return dict(zip(pages, blocks, strict=True))
 
 
 def _blocks_of(picture: Drawing, page: PageSketch) -> list[Region]:
@@ -734,26 +745,32 @@ def _blocks_of(picture: Drawing, page: PageSketch) -> list[Region]:
     return [_block(field) for field in _fields(cells)]
 
 
-@pytest.mark.parametrize("side", [0.9, 1.4, 1.5, 1.6, 2.2, 2.5, 2.9])
-def test_the_same_small_squares_are_the_same_squares_everywhere(side: float) -> None:
+def test_the_same_small_squares_are_the_same_squares_everywhere() -> None:
     starts = [5 + 7.3 * place for place in range(6)]
-    blocks = _blocks(*(_half_cells(at, at + 5, side, side) for at in starts))
-    assert len(blocks) == len(starts)
-    assert {size for block in blocks for size in block.size} == {round(side)}
+    pages = {
+        side: [_half_cells(at, at + 5, side, side) for at in starts]
+        for side in (0.9, 1.4, 1.5, 1.6, 2.2, 2.5, 2.9)
+    }
+    for side, blocks in _blocks_of_each(pages).items():
+        assert len(blocks) == len(starts), side
+        assert {size for block in blocks for size in block.size} == {round(side)}
 
 
-@pytest.mark.parametrize("step", [3.3, 3.56, 4.53, 4.7, 5.0, 6.2, 9.54])
-@pytest.mark.parametrize("count", [3, 4])
-def test_the_rows_of_a_short_list_have_one_step(step: float, count: int) -> None:
+def test_the_rows_of_a_short_list_have_one_step() -> None:
     """Whatever the step is. In a longer list a row could be too far from where it is printed."""
-    for start in (12.0, 12.3, 12.45, 12.8):
-        rows = [
+    steps = (3.3, 3.56, 4.53, 4.7, 5.0, 6.2, 9.54)
+    pages = {
+        (count, step, start): [
             _half_cells(6, start + place * step, 30, 1, kind="words", line=1)
             for place in range(count)
         ]
-        tops = [block.y for block in _blocks(*rows)]
-        assert len(tops) == count
-        assert {below - above for above, below in pairwise(tops)} == {round(step)}
+        for count, step, start in product((3, 4), steps, STARTS)
+    }
+    for (count, step, start), blocks in _blocks_of_each(pages).items():
+        tops = [block.y for block in blocks]
+        assert len(tops) == count, (step, start)
+        steps_drawn = {below - above for above, below in pairwise(tops)}
+        assert steps_drawn == {round(step)}, (count, step, start)
 
 
 def test_the_rows_of_a_long_list_stay_where_they_are_printed() -> None:
@@ -763,29 +780,26 @@ def test_the_rows_of_a_long_list_stay_where_they_are_printed() -> None:
     assert all(abs(top - y) <= 0.5 for top, y in zip(tops, printed, strict=True))
 
 
-@pytest.mark.parametrize("step", [5.3, 5.7, 6.4])
-@pytest.mark.parametrize("below", [0, 0.4, 0.8, 1.3])
-def test_the_text_of_every_row_of_a_list_is_as_far_below_the_box_of_its_row(
-    step: float, below: float
-) -> None:
+def test_the_text_of_every_row_of_a_list_is_as_far_below_the_box_of_its_row() -> None:
     """The text of a row can have more lines than that of the others."""
-    for start in (12.0, 12.3, 12.45, 12.8):
+    pages = {}
+    for step, below, start in product((5.3, 5.7, 6.4), (0, 0.4, 0.8, 1.3), STARTS):
         tops = [start + place * step for place in range(3)]
         boxes = [_half_cells(6, top, 2, 2) for top in tops]
         text = [
             _half_cells(12, top + below, 20, 2 * lines, kind="words", line=2)
             for top, lines in zip(tops, (1, 2, 1), strict=True)
         ]
-        blocks = _blocks(*boxes, *text)
+        pages[step, below, start] = [*boxes, *text]
+    for case, blocks in _blocks_of_each(pages).items():
         drawn = [block.y for block in blocks if block.width == 2]
         lines = [block.y for block in blocks if block.width > 2]
-        assert (len(drawn), len(lines)) == (3, 4)
+        assert (len(drawn), len(lines)) == (3, 4), case
         # The third line is the second one of its row.
         firsts = [lines[0], lines[1], lines[3]]
-        assert len({line - box for line, box in zip(firsts, drawn, strict=True)}) == 1
+        assert len({line - box for line, box in zip(firsts, drawn, strict=True)}) == 1, case
 
 
-@pytest.mark.parametrize("heading", [10.9, 11.16, 11.4])
 @pytest.mark.parametrize(
     "start,drawn",
     [
@@ -797,35 +811,41 @@ def test_the_text_of_every_row_of_a_list_is_as_far_below_the_box_of_its_row(
     ],
 )
 def test_a_box_of_a_list_is_never_drawn_without_the_text_of_its_row(
-    heading: float, start: float, drawn: Sequence[int]
+    start: float, drawn: Sequence[int]
 ) -> None:
     """Nearest to where it is printed, the first text would touch the heading above the list."""
     tops = [start + place * 4.53 for place in range(4)]
     boxes = [_half_cells(6, top, 1.2, 1.2) for top in tops]
     texts = [_half_cells(10, top, 20, 1, kind="words", line=1) for top in tops]
-    alone = _blocks(*boxes, *texts)
-    blocks = _blocks(_half_cells(6, heading, 14, 1, kind="words", line=1), *boxes, *texts)
+    pages = {
+        heading: [_half_cells(6, heading, 14, 1, kind="words", line=1), *boxes, *texts]
+        for heading in (10.9, 11.16, 11.4)
+    }
+    alone, *others = _blocks_of_each({None: [*boxes, *texts], **pages}).items()
 
-    assert [block.y for block in alone] == [top for top in (12, 17, 22, 27) for _ in range(2)]
-    assert [(block.y, block.width) for block in blocks] == [
-        (11, 14),
-        *((top, wide) for top in drawn for wide in (1, 20)),
-    ]
+    assert [block.y for block in alone[1]] == [top for top in (12, 17, 22, 27) for _ in range(2)]
+    assert len(others) == 3
+    for heading, blocks in others:
+        assert [(block.y, block.width) for block in blocks] == [
+            (11, 14),
+            *((top, wide) for top in drawn for wide in (1, 20)),
+        ], heading
 
 
-@pytest.mark.parametrize("step", [5.3, 5.7, 6.4])
-def test_all_the_text_of_a_row_goes_with_its_row(step: float) -> None:
+def test_all_the_text_of_a_row_goes_with_its_row() -> None:
     """Two of the rows have a second text, which is too few for a list of its own."""
-    for start in (12.0, 12.3, 12.45, 12.8):
+    pages = {}
+    for step, start in product((5.3, 5.7, 6.4), STARTS):
         tops = [start + place * step for place in range(3)]
-        blocks = _blocks(
+        pages[step, start] = [
             *(_half_cells(6, top, 2, 2) for top in tops),
             *(_half_cells(12, top, 10, 1, kind="words", line=1) for top in tops),
             *(_half_cells(28, top + 2.4, 6, 1, kind="words", line=1) for top in tops[:2]),
-        )
+        ]
+    for case, blocks in _blocks_of_each(pages).items():
         boxes, seconds = ([block.y for block in blocks if block.width == wide] for wide in (2, 6))
-        assert (len(boxes), len(seconds)) == (3, 2)
-        assert seconds[0] - boxes[0] == seconds[1] - boxes[1]
+        assert (len(boxes), len(seconds)) == (3, 2), case
+        assert seconds[0] - boxes[0] == seconds[1] - boxes[1], case
 
 
 @pytest.mark.parametrize("design", ["sentinel", "forge"])
@@ -860,11 +880,11 @@ def _text_lines(
 
 def test_a_list_stays_where_it_is_printed_when_one_step_would_hide_a_line_beside_it() -> None:
     rows = [_half_cells(6, y, 30, 1, kind="words", line=1) for y in (12, 15.4, 18.8)]
-    even = _blocks(*rows)
-    assert [block.y for block in even] == [12, 15, 18]
     # A half cell is free between this one and where the rows above and below it are printed.
-    blocks = _blocks(*rows, _half_cells(8, 17, 20, 1, kind="words", line=1))
-    assert [block.y for block in blocks] == [12, 15, 17, 19]
+    beside = _half_cells(8, 17, 20, 1, kind="words", line=1)
+    drawn = _blocks_of_each({"alone": rows, "beside": [*rows, beside]})
+    assert [block.y for block in drawn["alone"]] == [12, 15, 18]
+    assert [block.y for block in drawn["beside"]] == [12, 15, 17, 19]
 
 
 UPDATE = PrintedDocument("backup", "add_files")
@@ -917,49 +937,53 @@ def _texts(page: PageSketch) -> list[Mark]:
     return [mark for mark in page.marks if mark.kind == "words"]
 
 
-@pytest.mark.parametrize("printed", [(12, 16.4, 22), (12.4, 18, 22.4), (12, 15, 18.6, 22)])
-def test_rows_at_uneven_distances_stay_where_they_are_printed(printed: Sequence[float]) -> None:
-    rows = [_half_cells(6, y, 30, 1, kind="words", line=1) for y in printed]
-    assert [block.y for block in _blocks(*rows)] == [round(y) for y in printed]
+def test_rows_at_uneven_distances_stay_where_they_are_printed() -> None:
+    pages = {
+        printed: [_half_cells(6, y, 30, 1, kind="words", line=1) for y in printed]
+        for printed in ((12, 16.4, 22), (12.4, 18, 22.4), (12, 15, 18.6, 22))
+    }
+    for printed, blocks in _blocks_of_each(pages).items():
+        assert [block.y for block in blocks] == [round(y) for y in printed]
 
 
-@pytest.mark.parametrize("high", [4.4, 4.6, 5.4, 5.6])
-def test_rows_that_touch_in_print_touch_here_and_do_not_overlap(high: float) -> None:
-    for start in (12.0, 12.3, 12.45, 12.8):
-        rows = [_half_cells(6, start + place * high, 30, high) for place in range(3)]
+def test_rows_that_touch_in_print_touch_here_and_do_not_overlap() -> None:
+    pages = {
+        (high, start): [_half_cells(6, start + place * high, 30, high) for place in range(3)]
+        for high, start in product((4.4, 4.6, 5.4, 5.6), STARTS)
+    }
+    for (high, start), blocks in _blocks_of_each(pages).items():
         # A gap would make several fields of them, and an overlap would be darker.
-        blocks = _blocks(*rows)
-        assert len(blocks) == 1
-        assert blocks[0].height == 3 * round(high)
+        assert len(blocks) == 1, (high, start)
+        assert blocks[0].height == 3 * round(high), (high, start)
 
 
-@pytest.mark.parametrize("words_first", [False, True])
-@pytest.mark.parametrize("wide", [1, 2])
-@pytest.mark.parametrize("gap", [0, 0.4, 1])
-def test_text_after_a_small_box_or_a_stripe_leaves_a_half_cell_free(
-    wide: int, gap: float, words_first: bool
-) -> None:
+def test_text_after_a_small_box_or_a_stripe_leaves_a_half_cell_free() -> None:
     """The signing sheet of Forge lists the words before their box, other pages after it."""
-    boxes = [_half_cells(6, 12, wide, wide), _half_cells(6, 20, wide, 8)]
-    lines = [_half_cells(6 + wide + gap, y, 20, 1, kind="words", line=1) for y in (12, 23)]
-    blocks = _blocks(*(lines + boxes if words_first else boxes + lines))
-    text = [block for block in blocks if block.width > 2]
-    assert len(blocks) == 4
-    assert [block.x for block in text] == [6 + wide + 1] * 2
-    # It ends where it is printed.
-    assert {block.right for block in text} == {round(6 + wide + gap) + 20}
+    pages = {}
+    for wide, gap in product((1, 2), (0, 0.4, 1)):
+        boxes = [_half_cells(6, 12, wide, wide), _half_cells(6, 20, wide, 8)]
+        lines = [_half_cells(6 + wide + gap, y, 20, 1, kind="words", line=1) for y in (12, 23)]
+        pages[wide, gap, "words first"] = lines + boxes
+        pages[wide, gap, "boxes first"] = boxes + lines
+    for case, blocks in _blocks_of_each(pages).items():
+        wide, gap, _ = case
+        text = [block for block in blocks if block.width > 2]
+        assert len(blocks) == 4, case
+        assert [block.x for block in text] == [6 + wide + 1] * 2, case
+        # It ends where it is printed.
+        assert {block.right for block in text} == {round(6 + wide + gap) + 20}, case
 
 
-@pytest.mark.parametrize(("printed", "drawn"), [(2, 2), (3, 2), (4, 3), (12, 11)])
-def test_short_text_against_a_small_box_starts_later_and_stays_a_line(
-    printed: int, drawn: int
-) -> None:
+def test_short_text_against_a_small_box_starts_later_and_stays_a_line() -> None:
     """One half cell of it would be a dot."""
-    box, text = _blocks(
-        _half_cells(6, 12, 2, 2), _half_cells(8, 12, printed, 1, kind="words", line=1)
-    )
-    assert (box.x, box.right) == (6, 8)
-    assert (text.x, text.width) == (9, drawn)
+    widths = {2: 2, 3: 2, 4: 3, 12: 11}
+    box = _half_cells(6, 12, 2, 2)
+    pages = {
+        printed: [box, _half_cells(8, 12, printed, 1, kind="words", line=1)] for printed in widths
+    }
+    for printed, (square, text) in _blocks_of_each(pages).items():
+        assert (square.x, square.right) == (6, 8), printed
+        assert (text.x, text.width) == (9, widths[printed]), printed
 
 
 @pytest.mark.parametrize("paper", PAPERS)
@@ -971,19 +995,20 @@ def test_the_long_text_of_a_sheet_is_seen(design: str, paper: str) -> None:
     assert all(_text_lines(page, [text], widths))
 
 
-@pytest.mark.parametrize("heading", [12, 13, 14])
-def test_a_heading_that_runs_into_the_first_box_of_a_list_gives_way_to_the_list(
-    heading: int,
-) -> None:
+def test_a_heading_that_runs_into_the_first_box_of_a_list_gives_way_to_the_list() -> None:
     tops = (13, 18, 23)
-    blocks = _blocks(
-        _half_cells(6, heading, 20, 1, kind="words", line=1),
-        *(_half_cells(6, top, 2, 2) for top in tops),
-        *(_half_cells(10, top, 15, 1, kind="words", line=1) for top in tops),
-    )
-    assert [(block.y, block.width) for block in blocks] == [
-        (top, wide) for top in tops for wide in (2, 15)
-    ]
+    pages = {
+        heading: [
+            _half_cells(6, heading, 20, 1, kind="words", line=1),
+            *(_half_cells(6, top, 2, 2) for top in tops),
+            *(_half_cells(10, top, 15, 1, kind="words", line=1) for top in tops),
+        ]
+        for heading in (12, 13, 14)
+    }
+    for heading, blocks in _blocks_of_each(pages).items():
+        assert [(block.y, block.width) for block in blocks] == [
+            (top, wide) for top in tops for wide in (2, 15)
+        ], heading
 
 
 def test_text_right_below_a_small_box_stays() -> None:
@@ -1019,11 +1044,11 @@ def test_each_of_the_numbered_steps_has_its_text(paper: str) -> None:
 def test_no_text_is_drawn_on_the_last_half_cell_of_a_paper() -> None:
     """There it reads as the edge of the paper."""
     end = _rows_of(_sketch("archive"), 50)
-    before, last = (
-        _blocks(_half_cells(6, y, 30, 1, kind="words", line=1)) for y in (end - 2, end - 1)
+    drawn = _blocks_of_each(
+        {y: [_half_cells(6, y, 30, 1, kind="words", line=1)] for y in (end - 2, end - 1)}
     )
-    assert [block.y for block in before] == [end - 2]
-    assert not last
+    assert [block.y for block in drawn[end - 2]] == [end - 2]
+    assert not drawn[end - 1]
 
 
 @pytest.mark.parametrize("paper", PAPERS)
@@ -1038,28 +1063,37 @@ def test_the_footer_of_a_design_is_not_on_the_edge_of_the_paper(design: str, pap
     assert not on_edge
 
 
-@pytest.mark.parametrize(
-    ("colour", "height", "is_seen"),
-    [
-        ("#f8f7f5", 10, False),
+def test_a_pale_box_or_line_is_left_out() -> None:
+    are_seen = {
+        ("#f8f7f5", 10): False,
         # The paper is white. These two are on both sides of the least difference that is drawn.
-        ("#f3f3f3", 10, False),
-        ("#f1f1f1", 10, True),
+        ("#f3f3f3", 10): False,
+        ("#f1f1f1", 10): True,
         # What is seen as a box can still be too pale for a line.
-        ("#e5e7eb", 10, True),
-        ("#e5e7eb", 2, True),
-        ("#e5e7eb", 1, False),
-        ("#000000", 1, True),
-        ("#000000", 0.1, True),
-    ],
-)
-def test_a_pale_box_or_line_is_left_out(colour: str, height: float, is_seen: bool) -> None:
-    assert bool(_blocks(_half_cells(5, 20, 30, height, colour=colour))) == is_seen
+        ("#e5e7eb", 10): True,
+        ("#e5e7eb", 2): True,
+        ("#e5e7eb", 1): False,
+        ("#000000", 1): True,
+        ("#000000", 0.1): True,
+    }
+    drawn = _blocks_of_each(
+        {
+            (colour, height): [_half_cells(5, 20, 30, height, colour=colour)]
+            for colour, height in are_seen
+        }
+    )
+    assert {case: bool(blocks) for case, blocks in drawn.items()} == are_seen
 
 
-@pytest.mark.parametrize(("colour", "is_seen"), [("#e5e7eb", False), ("#000000", True)])
-def test_a_pale_frame_is_left_out(colour: str, is_seen: bool) -> None:
-    assert bool(_blocks(_half_cells(5, 20, 30, 20, kind="frame", colour=colour))) == is_seen
+def test_a_pale_frame_is_left_out() -> None:
+    drawn = _blocks_of_each(
+        {
+            colour: [_half_cells(5, 20, 30, 20, kind="frame", colour=colour)]
+            for colour in ("#e5e7eb", "#000000")
+        }
+    )
+    assert not drawn["#e5e7eb"]
+    assert drawn["#000000"]
 
 
 @pytest.mark.parametrize(
@@ -1084,40 +1118,38 @@ def test_a_panel_is_seen_at_every_width(design: str, kind: DocumentKind, paper: 
     assert [width for width, each in zip(widths, found, strict=True) if not each.cells] == []
 
 
-@pytest.mark.parametrize("high", [2.6, 3, 3.4, 4.5])
-def test_a_pale_panel_is_seen_wherever_its_edges_are(high: float) -> None:
+def test_a_pale_panel_is_seen_wherever_its_edges_are() -> None:
     """The paper is white. The panel is only just dark enough to be told from it."""
-    hidden = [
-        top
-        for top in (20, 20.2, 20.4, 20.6, 20.8)
-        if not _blocks(_half_cells(5, top, 30, high, colour="#f2f2f2"))
-    ]
-    assert not hidden
+    pages = {
+        (high, top): [_half_cells(5, top, 30, high, colour="#f2f2f2")]
+        for high, top in product((2.6, 3, 3.4, 4.5), (20, 20.2, 20.4, 20.6, 20.8))
+    }
+    assert [case for case, blocks in _blocks_of_each(pages).items() if not blocks] == []
 
 
-@pytest.mark.parametrize("size", [(58, 28), (78, 34), (90, 42)])
-@pytest.mark.parametrize("kind", ["kit", "inventory", "sheet", "backup"])
+def _draw_fans(asked: Iterable[tuple[Fan, tuple[int, int]]]) -> list[Drawing]:
+    """Draw the papers of Home in one app, each fan in a room of its own size."""
+    views = []
+    for fan, size in asked:
+        view = PageFan()
+        view.fan = fan
+        views.append((view, size))
+    return draw_together(views)
+
+
 @pytest.mark.parametrize("design", DESIGNS)
-def test_the_second_of_two_equal_pages_shows_all_that_the_first_one_does(
-    design: str, kind: DocumentKind, size: tuple[int, int]
-) -> None:
+def test_the_second_of_two_equal_pages_shows_all_that_the_first_one_does(design: str) -> None:
     """It lies further back, so all its colours are a little darker."""
-    page = _sketch(design, kind)
-    fan = PageFan()
-    fan.fan = Fan("kit", (Paper(page, ""),) * 2)
-    fan.styles.width, fan.styles.height = size
-
-    async def run() -> Drawing:
-        async with stand(Container(fan)):
-            return drawing(fan)
-
-    halves = asyncio.run(run()).halves
-    first, second = (
-        _off_the_paper([row[part] for row in halves])
-        for part in (slice(size[0] // 2), slice(size[0] // 2, None))
-    )
-    assert first == second
-    assert first
+    kinds: tuple[DocumentKind, ...] = ("kit", "inventory", "sheet", "backup")
+    cases = list(product(kinds, ((58, 28), (78, 34), (90, 42))))
+    fans = [(Fan("kit", (Paper(_sketch(design, kind), ""),) * 2), size) for kind, size in cases]
+    for (kind, size), picture in zip(cases, _draw_fans(fans), strict=True):
+        first, second = (
+            _off_the_paper([row[part] for row in picture.halves])
+            for part in (slice(size[0] // 2), slice(size[0] // 2, None))
+        )
+        assert first == second, (kind, size)
+        assert first, (kind, size)
 
 
 def _off_the_paper(halves: Sequence[Sequence[str]]) -> set[Cell]:
@@ -1168,10 +1200,9 @@ def _apart(one: str, other: str) -> int:
 # The title and the last line
 
 
-def _struck_through(asked: list[Asked]) -> set[tuple[str, int, int]]:
+def _struck_through(asked: list[Asked]) -> set[tuple[DocumentKind, int, int]]:
     """The pages with more than paper or a card behind the title or right beside it."""
-    pictures = _draw(asked)
-    bare = _draw(replace(each, page=_with_only_cards(each.page, each.width)) for each in asked)
+    pictures, bare = _draw_apart(asked, map(_only_cards_of, asked))
     struck = set()
     for each, picture, cards in zip(asked, pictures, bare, strict=True):
         (title,) = _titles(picture, each.page)
@@ -1221,20 +1252,13 @@ def test_no_code_stands_in_the_line_of_the_title(
 
 @pytest.mark.parametrize("design", DESIGNS)
 def test_the_long_title_of_a_new_sheet_stays_clear_on_three_small_papers(design: str) -> None:
-    page, size = page_sketch(design, "A4", NEW_SHEET, 1, 1), (85, 30)
-    fans: list[PageFan] = []
-
-    async def run() -> list[Drawing]:
-        for shown in (page, _with_only_cards(page, 25)):
-            fan = PageFan()
-            fan.fan = Fan("replace", (Paper(shown, "SHEET"),) * 3)
-            fan.styles.width, fan.styles.height = size
-            fan.styles.position = "absolute"
-            fans.append(fan)
-        async with stand(Container(*fans)):
-            return [drawing(fan) for fan in fans]
-
-    picture, cards = asyncio.run(run())
+    page = page_sketch(design, "A4", NEW_SHEET, 1, 1)
+    picture, cards = _draw_fans(
+        [
+            (Fan("replace", (Paper(shown, "SHEET"),) * 3), (85, 30))
+            for shown in (page, _with_only_cards(page, 25))
+        ]
+    )
     titles = _titles(picture, page)
     assert len(titles) == 3
     # It takes most of the 25 columns, so that whatever is printed beside it is close.
@@ -1277,8 +1301,9 @@ def test_a_narrow_page_is_drawn_as_a_plain_one(design: str) -> None:
     page = _sketch(design)
     assert page.marks
     widths = (12, WIDE - 1, WIDE, 40)
-    printed = _draw(Asked(page, width) for width in widths)
-    plain = _draw(Asked(replace(page, marks=()), width) for width in widths)
+    printed, plain = _draw_apart(
+        *([Asked(each, width) for width in widths] for each in (page, replace(page, marks=())))
+    )
     are_plain = [one == other for one, other in zip(printed, plain, strict=True)]
     assert are_plain == [True, True, False, False]
 
@@ -1299,60 +1324,51 @@ def _sheet_beside(page: PageSketch) -> SetupPicture:
     return SheetRow(MAIN, (Paper(page, "SHARD 1"), *SHEETS), 2)
 
 
-def _show(pictures: Sequence[SetupPicture], unit: int) -> list[Drawing]:
-    """Draw the papers of the first setup, the largest of them ``unit`` columns wide."""
-    # The papers of a new backup are 1.66 times as wide together, and 5 columns stay free.
-    width, height = 5 + ceil(1.66 * unit), unit + 5
-
-    async def run() -> list[Drawing]:
-        views = [SetupPapers() for _ in pictures]
-        for view, picture in zip(views, pictures, strict=True):
-            view.picture = picture
-            view.styles.width, view.styles.height = width, height
-            view.styles.max_height, view.styles.margin = height, 0
-            view.styles.position = "absolute"
-        async with stand(Container(*views), size=(width, height + 1)):
-            assert {view.size for view in views} == {(width, height)}
-            return [drawing(view) for view in views]
-
-    return asyncio.run(run())
+def _show(asked: Iterable[tuple[SetupPicture, int]]) -> list[Drawing]:
+    """Draw papers of the first setup in one app. The largest of each has the given width."""
+    views = []
+    for picture, unit in asked:
+        view = SetupPapers()
+        view.picture = picture
+        # The papers of a new backup are 1.66 times as wide together, and 5 columns stay free.
+        views.append((view, (5 + ceil(1.66 * unit), unit + 5)))
+    return draw_together(views)
 
 
-@pytest.mark.parametrize(
-    ("show", "kind", "unit", "columns", "is_printed"),
-    [
-        (_first_paper, "backup", WIDE - 1, WIDE - 1, False),
-        (_first_paper, "backup", WIDE, WIDE, True),
-        (_paper_beside, "guide", 60, 28, False),
-        (_paper_beside, "guide", 85, WIDE_BESIDE - 1, False),
-        (_paper_beside, "guide", 86, WIDE_BESIDE, True),
-        (_sheet_beside, "sheet", 60, 30, False),
-        (_sheet_beside, "sheet", 78, WIDE_BESIDE - 1, False),
-        (_sheet_beside, "sheet", 80, WIDE_BESIDE, True),
-    ],
+# How a paper is shown, which one it is, how wide the largest paper is, how wide this one is then,
+# and whether it is drawn as it is printed.
+_SHOWN: tuple[tuple[Callable[[PageSketch], SetupPicture], DocumentKind, int, int, bool], ...] = (
+    (_first_paper, "backup", WIDE - 1, WIDE - 1, False),
+    (_first_paper, "backup", WIDE, WIDE, True),
+    (_paper_beside, "guide", 60, 28, False),
+    (_paper_beside, "guide", 85, WIDE_BESIDE - 1, False),
+    (_paper_beside, "guide", 86, WIDE_BESIDE, True),
+    (_sheet_beside, "sheet", 60, 30, False),
+    (_sheet_beside, "sheet", 78, WIDE_BESIDE - 1, False),
+    (_sheet_beside, "sheet", 80, WIDE_BESIDE, True),
 )
+
+
 @pytest.mark.parametrize("design", DESIGNS)
-def test_a_paper_beside_the_large_one_is_drawn_as_a_plain_one_for_longer(
-    design: str,
-    show: Callable[[PageSketch], SetupPicture],
-    kind: DocumentKind,
-    unit: int,
-    columns: int,
-    is_printed: bool,
-) -> None:
-    page = _sketch(design, kind)
-    assert page.marks
-    shown = (page, replace(page, marks=()), *(replace(page, paper=each) for each in PAINTS))
-    printed, plain, *painted = _show([show(each) for each in shown], unit)
-    assert (printed != plain) == is_printed
-    # Only the paper itself changes with its colour.
-    changed = {
-        x
-        for one, other in zip(*(picture.halves for picture in painted), strict=True)
-        for x, pair in enumerate(zip(one, other, strict=True))
-        if len(set(pair)) > 1
-    }
-    assert len(changed) == columns
+def test_a_paper_beside_the_large_one_is_drawn_as_a_plain_one_for_longer(design: str) -> None:
+    asked = []
+    for show, kind, unit, _, _ in _SHOWN:
+        page = _sketch(design, kind)
+        assert page.marks
+        shown = (page, replace(page, marks=()), *(replace(page, paper=each) for each in PAINTS))
+        asked += [(show(each), unit) for each in shown]
+    pictures = iter(_show(asked))
+    for _, kind, unit, columns, is_printed in _SHOWN:
+        printed, plain, *painted = islice(pictures, 2 + len(PAINTS))
+        assert (printed != plain) == is_printed, (kind, unit)
+        # Only the paper itself changes with its colour.
+        changed = {
+            x
+            for one, other in zip(*(picture.halves for picture in painted), strict=True)
+            for x, pair in enumerate(zip(one, other, strict=True))
+            if len(set(pair)) > 1
+        }
+        assert len(changed) == columns, (kind, unit)
 
 
 @pytest.mark.parametrize("arrangement", ["backup", "restore", "add_files", "rebuild"])
@@ -1360,37 +1376,31 @@ def test_the_small_papers_on_home_are_drawn_as_plain_ones(arrangement: Arrangeme
     """In a large window they have 28 columns or fewer. The large paper shows its print."""
     sheet = _sketch("sentinel", "sheet")
 
-    def fan(*, large: bool, small: bool) -> PageFan:
+    def fan(*, large: bool, small: bool) -> Fan:
         place = {"add_files": 2}.get(arrangement, 0)
         papers = [
             Paper(sheet if keeps else replace(sheet, marks=()), "SHARD")
             for keeps in (large if at == place else small for at in range(3))
         ]
-        view = PageFan()
-        view.fan = Fan(arrangement, tuple(papers))
-        view.styles.width, view.styles.height = 100, 50
-        view.styles.position = "absolute"
-        return view
+        return Fan(arrangement, tuple(papers))
 
-    async def run() -> list[Drawing]:
-        views = [
-            fan(large=large, small=small)
+    all_printed, large_printed, none_printed = _draw_fans(
+        [
+            (fan(large=large, small=small), (100, 50))
             for large, small in ((True, True), (True, False), (False, False))
         ]
-        async with stand(Container(*views)):
-            return [drawing(view) for view in views]
-
-    all_printed, large_printed, none_printed = asyncio.run(run())
+    )
     assert all_printed == large_printed != none_printed
 
 
-@pytest.mark.parametrize("width", [WIDE - 1, *WIDTHS])
-def test_a_page_without_marks_is_drawn_as_a_plain_one_at_any_width(width: int) -> None:
+def test_a_page_without_marks_is_drawn_as_a_plain_one_at_any_width() -> None:
     """A plain page has its title in one place, wherever the design prints it."""
+    widths = (WIDE - 1, *WIDTHS)
     page = replace(_sketch("ledger"), marks=())
     moved = replace(page, title_at=(0.4, 0.4))
-    one, other = _draw(Asked(each, width) for each in (page, moved))
-    assert one == other
+    pictures = _draw_apart(*([Asked(each, width) for width in widths] for each in (page, moved)))
+    for width, one, other in zip(widths, *pictures, strict=True):
+        assert one == other, width
 
 
 def _numbered_boxes(picture: Drawing, page: PageSketch) -> list[Region]:
@@ -1427,19 +1437,19 @@ def test_the_numbered_boxes_are_equal_squares_with_one_step(paper: str) -> None:
     assert not uneven
 
 
-@pytest.mark.parametrize("width", [31, 40, 46, 60])
-def test_a_small_box_with_a_number_is_a_grey_dot(width: int) -> None:
-    page = _sketch("sentinel")
+def test_a_small_box_with_a_number_is_a_grey_dot() -> None:
+    page, widths = _sketch("sentinel"), (31, 40, 46, 60)
     assert page.paper is not None and page.ink is not None
-    (picture,) = _draw([Asked(page, width)])
-    boxes = _numbered_boxes(picture, page)
-    # The steps on the first page.
-    assert len(boxes) == 4
     paper, ink = Color.parse(page.paper), Color.parse(page.ink)
-    for box in boxes:
-        ((colour,),) = {tuple({c for row in _colours_in(picture, box) for c in row})}
-        assert ink.brightness + 0.2 < Color.parse(colour).brightness < paper.brightness - 0.2
-    assert page.ink not in picture.colours()
+    for width, picture in zip(widths, _draw(Asked(page, each) for each in widths), strict=True):
+        boxes = _numbered_boxes(picture, page)
+        # The steps on the first page.
+        assert len(boxes) == 4, width
+        for box in boxes:
+            ((colour,),) = {tuple({c for row in _colours_in(picture, box) for c in row})}
+            brightness = Color.parse(colour).brightness
+            assert ink.brightness + 0.2 < brightness < paper.brightness - 0.2, width
+        assert page.ink not in picture.colours(), width
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -1448,9 +1458,11 @@ def test_a_printed_sheet_shows_the_place_of_the_passphrase_and_its_number(design
     with_it = [
         Asked(sheet, width, "sheet", numbered=True, holds_passphrase=True) for width in WIDTHS
     ]
-    pictures = _draw(with_it)
-    without = _draw(replace(each, holds_passphrase=False) for each in with_it)
-    plain = _draw(replace(each, page=replace(sheet, marks=())) for each in with_it)
+    pictures, without, plain = _draw_apart(
+        with_it,
+        [replace(each, holds_passphrase=False) for each in with_it],
+        [replace(each, page=replace(sheet, marks=())) for each in with_it],
+    )
     for picture, bare, simple in zip(pictures, without, plain, strict=True):
         assert picture != simple
         (line,) = [y for y, words in enumerate(picture.letters) if "PASSPHRASE" in words]

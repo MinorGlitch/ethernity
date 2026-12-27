@@ -277,6 +277,8 @@ async def test_escape_waits_for_a_mark_that_is_still_being_stored(tmp_path: Path
             await backup.desk.until(storing.is_set, "the mark to be stored")
             await backup.press("escape")
             await backup.desk.settle()
+            assert not backup.answers
+            assert backup.desk.open_task == "backup"
             go_on.set()
             assert await backup.answer() is None
         assert backup.marked == {"notes.txt"}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -26,6 +25,7 @@ from ethernity.tasks.readiness import (
     is_counting,
     review_waits_for_count,
 )
+from tests.support.locked_folder import locked_folder
 
 READ_ONLY = TaskIssue(code="SAVE_FOLDER_READ_ONLY", message="this folder is read-only")
 CHANGE_FOLDER = WayOut("change_folder", "Change folder")
@@ -39,17 +39,8 @@ def state(tmp_path: Path) -> BackupTaskState:
 
 @pytest.fixture
 def locked(tmp_path: Path) -> Iterator[Path]:
-    """A folder that can't be opened, with a folder inside it."""
-
-    folder = tmp_path / "private"
-    (folder / "inside").mkdir(parents=True)
-    folder.chmod(0)
-    try:
-        if os.access(folder, os.R_OK):
-            pytest.skip("this user can read everything")
+    with locked_folder(tmp_path) as folder:
         yield folder
-    finally:
-        folder.chmod(0o700)
 
 
 def _count(state: BackupTaskState, *pages: int) -> BackupCount:

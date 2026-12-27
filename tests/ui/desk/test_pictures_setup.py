@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable
 from dataclasses import replace
+from itertools import product
 
 import pytest
 from textual.containers import Container
@@ -24,6 +25,7 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY
 from ethernity.tasks.task_story import task_story
 from tests.support.desk import Band, CodeSlot, Drawing, SamplePage, drawing
+from tests.support.desk_pictures import draw_together
 from tests.support.desk_sampler import stand
 
 BAND = Band("#f2a20d")
@@ -65,20 +67,18 @@ def _drawn(papers: PageFan, *pictures: SetupPicture, size: tuple[int, int] = (56
     return asyncio.run(run())
 
 
-def _drawn_together(asked: Sequence[tuple[SetupPicture, tuple[int, int]]]) -> list[Drawing]:
+def _drawn_together(asked: Iterable[tuple[SetupPicture, tuple[int, int]]]) -> list[Drawing]:
     """Draw several pictures in one app, each in a room of its own size."""
+    views = []
+    for picture, size in asked:
+        papers = SetupPapers()
+        papers.picture = picture
+        views.append((papers, size))
+    return draw_together(views)
 
-    async def run() -> list[Drawing]:
-        views = [SetupPapers() for _ in asked]
-        for view, (picture, (width, height)) in zip(views, asked, strict=True):
-            view.picture = picture
-            view.styles.width, view.styles.height = width, height
-            view.styles.position = "absolute"
-        async with stand(Container(*views), size=(120, 70)):
-            assert [view.size for view in views] == [size for _, size in asked]
-            return [drawing(view) for view in views]
 
-    return asyncio.run(run())
+def _words(picture: Drawing) -> str:
+    return "\n".join(picture.letters)
 
 
 def _ground(picture: Drawing) -> str:
@@ -118,7 +118,7 @@ def test_the_printed_papers_are_those_of_home(size: tuple[int, int]) -> None:
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("blank", [A4, A5])
 def test_blank_paper_says_its_name_and_size(blank: BlankPapers, size: tuple[int, int]) -> None:
-    words = "\n".join(_drawn(SetupPapers(), blank, size=size).letters)
+    words = _words(_drawn(SetupPapers(), blank, size=size))
     assert all(words.count(each) == 1 for each in (blank.name, blank.width, blank.height))
 
 
@@ -130,39 +130,39 @@ def test_a_small_paper_is_drawn_small_around_the_middle_of_the_others() -> None:
     assert abs((small[0] + small[-1]) - (large[0] + large[-1])) <= 4
 
 
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("count", [1, 2, 3, 5, 7])
-def test_the_name_of_every_sheet_can_be_read(count: int, size: tuple[int, int]) -> None:
-    words = "\n".join(_drawn(SetupPapers(), _sheets(count, 1), size=size).letters)
-    assert [words.count(f"SHARD {number}") for number in range(1, count + 1)] == [1] * count
+def test_the_name_of_every_sheet_can_be_read() -> None:
+    cases = list(product((1, 2, 3, 5, 7), SIZES))
+    pictures = _drawn_together((_sheets(count, 1), size) for count, size in cases)
+    for (count, size), picture in zip(cases, pictures, strict=True):
+        names = [_words(picture).count(f"SHARD {number}") for number in range(1, count + 1)]
+        assert names == [1] * count, (count, size)
 
 
 # What the setup offers, on each paper that it offers.
-_OFFERED = pytest.mark.parametrize("count", [quorum.total for quorum in SUGGESTED_RECOVERY])
+_COUNTS = [quorum.total for quorum in SUGGESTED_RECOVERY]
+_OFFERED = pytest.mark.parametrize("count", _COUNTS)
 _ON_EACH_PAPER = pytest.mark.parametrize("paper", PAPER_SIZES)
 
 
-@pytest.mark.parametrize("size", [*SIZES, *BETWEEN])
-@_OFFERED
 @_ON_EACH_PAPER
-def test_the_name_of_every_sheet_can_be_read_on_every_paper(
-    paper: str, count: int, size: tuple[int, int]
-) -> None:
-    words = "\n".join(_drawn(SetupPapers(), _sheets(count, 1, paper), size=size).letters)
-    assert [n for n in range(1, count + 1) if f"SHARD {n}" not in words] == []
+def test_the_name_of_every_sheet_can_be_read_on_every_paper(paper: str) -> None:
+    cases = list(product(_COUNTS, (*SIZES, *BETWEEN)))
+    pictures = _drawn_together((_sheets(count, 1, paper), size) for count, size in cases)
+    for (count, size), picture in zip(cases, pictures, strict=True):
+        words = _words(picture)
+        assert [n for n in range(1, count + 1) if f"SHARD {n}" not in words] == [], (count, size)
 
 
-@pytest.mark.parametrize("size", LARGE)
-@_OFFERED
 @_ON_EACH_PAPER
-def test_the_head_of_every_sheet_can_be_read_in_a_large_window(
-    paper: str, count: int, size: tuple[int, int]
-) -> None:
+def test_the_head_of_every_sheet_can_be_read_in_a_large_window(paper: str) -> None:
     """A sheet that is wide enough has its whole title, which is the same on all of them."""
-    words = "\n".join(_drawn(SetupPapers(), _sheets(count, 1, paper), size=size).letters)
-    names = [words.count(f"SHARD {number}") for number in range(1, count + 1)]
-    titles = words.count("SHARD DOCUMENT")
-    assert (names, titles) in (([1] * count, 0), ([0] * count, count))
+    cases = list(product(_COUNTS, LARGE))
+    pictures = _drawn_together((_sheets(count, 1, paper), size) for count, size in cases)
+    for (count, size), picture in zip(cases, pictures, strict=True):
+        words = _words(picture)
+        names = [words.count(f"SHARD {number}") for number in range(1, count + 1)]
+        titles = words.count("SHARD DOCUMENT")
+        assert (names, titles) in (([1] * count, 0), ([0] * count, count)), (count, size)
 
 
 @_OFFERED
@@ -192,29 +192,30 @@ def test_the_rule_under_the_name_of_every_sheet_is_seen(paper: str, count: int) 
     assert not hidden
 
 
-@pytest.mark.parametrize("size", [*SIZES, HIGH])
-@_OFFERED
 @_ON_EACH_PAPER
-def test_the_sheets_are_whole_and_end_with_the_page_beside_them(
-    paper: str, count: int, size: tuple[int, int]
-) -> None:
-    picture = _drawn(SetupPapers(), _sheets(count, count, paper), size=size)
-    ground, middle = _ground(picture), size[0] * 3 // 5
-    # Not even a shadow reaches an edge.
-    rows, columns = picture.halves, list(zip(*picture.halves, strict=True))
-    assert {*rows[0], *rows[-1], *columns[0], *columns[-1]} == {ground}
-    page = _last_drawn([row[:middle] for row in picture.halves], ground)
-    sheets = _last_drawn([row[-size[0] // 3 :] for row in picture.halves], ground)
-    assert sheets == page
+def test_the_sheets_are_whole_and_end_with_the_page_beside_them(paper: str) -> None:
+    cases = list(product(_COUNTS, (*SIZES, HIGH)))
+    pictures = _drawn_together((_sheets(count, count, paper), size) for count, size in cases)
+    for (count, size), picture in zip(cases, pictures, strict=True):
+        ground, middle = _ground(picture), size[0] * 3 // 5
+        # Not even a shadow reaches an edge.
+        rows, columns = picture.halves, list(zip(*picture.halves, strict=True))
+        assert {*rows[0], *rows[-1], *columns[0], *columns[-1]} == {ground}, (count, size)
+        page = _last_drawn([row[:middle] for row in picture.halves], ground)
+        sheets = _last_drawn([row[-size[0] // 3 :] for row in picture.halves], ground)
+        assert sheets == page, (count, size)
 
 
-@pytest.mark.parametrize("design", list_design_definitions())
-@_ON_EACH_PAPER
-def test_every_printed_paper_says_its_name_in_the_smallest_window(paper: str, design: str) -> None:
+def test_every_printed_paper_says_its_name_in_the_smallest_window() -> None:
     papers = task_story("backup", RECOMMENDED_RECOVERY).papers
-    fan = Fan("backup", tuple(Paper(p.first_page(design, paper), p.name) for p in papers))
-    words = "\n".join(_drawn(SetupPapers(), fan, size=SIZES[0]).letters)
-    assert [name for name in ("MAIN", "RECOVERY", "SHARD 1") if name not in words] == []
+    cases = list(product(PAPER_SIZES, list_design_definitions()))
+    fans = [
+        Fan("backup", tuple(Paper(p.first_page(design, paper), p.name) for p in papers))
+        for paper, design in cases
+    ]
+    for case, picture in zip(cases, _drawn_together((fan, SIZES[0]) for fan in fans), strict=True):
+        words = _words(picture)
+        assert [name for name in ("MAIN", "RECOVERY", "SHARD 1") if name not in words] == [], case
 
 
 def test_the_sheets_that_may_get_lost_are_dim() -> None:
