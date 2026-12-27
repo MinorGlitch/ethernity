@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from rich.cells import cell_len
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.tasks.backup_reader import changes_between, lacking_between
@@ -323,14 +324,23 @@ def test_nothing_is_left_out_of_a_backup_without_a_version_to_use() -> None:
     assert left_out_note(opened_with(lacks)) == ""
 
 
-def test_a_long_path_is_named_by_its_end() -> None:
+def test_a_long_path_is_named_by_its_ends() -> None:
     fits, long = f"{'a' * 44}.txt", f"{'deep/' * 60}statement-2026.pdf"
     version = replace(version_with({"z.txt": 1}, {}), lacking=(fits, long))
 
-    said = lacking_note(version)
+    assert lacking_note(version).endswith(f": {fits}, deep/deep/.../deep/statement-2026.pdf.")
+    # One letter more than fits is enough.
+    longer = replace(version, lacking=(f"b{fits}",))
+    assert lacking_note(longer).endswith(f": b{'a' * 21}...{'a' * 19}.txt.")
 
-    assert said.endswith(f": {fits}, ...{long[-45:]}.")
-    assert long[-45:].endswith("/deep/statement-2026.pdf")
+
+def test_a_path_in_wide_letters_takes_no_more_room_on_screen() -> None:
+    wide = f"{chr(0x6587) * 40}.txt"
+    version = replace(version_with({"z.txt": 1}, {}), lacking=(wide,))
+
+    named = lacking_note(version).removesuffix(".").split(": ")[1]
+
+    assert named.endswith(".txt") and cell_len(named) in (47, 48)
 
 
 def test_a_name_that_could_change_the_screen_is_shown_as_text() -> None:

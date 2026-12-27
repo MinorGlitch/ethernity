@@ -286,7 +286,7 @@ async def test_long_paths_leave_the_list_of_files_its_room(tmp_path: Path) -> No
     snapshot = replace(with_versions(FEW | long, FEW), signatures="missing", unsigned=True)
     async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
         await desk.wait_to_see("Restore files  r", LACKS_BEGINS, "Nobody can tell")
-        assert desk.sees("...p/deep/deep/") and desk.sees("down/down/scan.pdf.")
+        assert desk.sees("deep/deep/.../deep/scan.pdf,", "down/down/.../down/scan.pdf.")
         said = [line for line in desk.desk.text.splitlines() if "deep/" in line or "down/" in line]
         assert len(said) <= 3
         # All files of the version are still in view.

@@ -147,10 +147,10 @@ def count_changes(changes: Iterable[Change]) -> tuple[ChangeWords, ...]:
     return tuple(ChangeWords(kind, f"{counts[kind]} {kind}") for kind in kinds if counts[kind])
 
 
-# How many of the files that a version lacks are named, and with how many letters at most. The
-# others are counted, and a longer path is named by its end.
+# How many of the files that a version lacks are named, and in how many cells of the screen at
+# most. The others are counted, and a longer path is shortened in its middle.
 _NAMED_LACKING = 2
-_NAMED_LETTERS = 48
+_NAMED_CELLS = 48
 
 
 class LackingWords(NamedTuple):
@@ -178,8 +178,7 @@ def lacking_words(version: LoadedVersion) -> LackingWords | None:
 
 
 def _named(path: str) -> str:
-    shown = shown_text(path)
-    return shown if len(shown) <= _NAMED_LETTERS else f"...{shown[3 - _NAMED_LETTERS :]}"
+    return display_path(shown_text(path), max_chars=_NAMED_CELLS)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
