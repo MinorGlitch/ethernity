@@ -1,0 +1,12 @@
+# Catppuccin Mocha, github.com/catppuccin/palette
+background = "#1e1e2e"
+foreground = "#cdd6f4"
+red = "#f38ba8"
+orange = "#fab387"
+green = "#a6e3a1"
+cyan = "#94e2d5"
+blue = "#89b4fa"
+magenta = "#f5c2e7"
+accent = "#cba6f7"
+second = "#f5c2e7"
+key = "#cba6f7"

@@ -90,6 +90,7 @@ ethernity = [
     "app/browser/static/*.css",
     "app/browser/static/*.txt",
     "resources/config/*.toml",
+    "resources/themes/*.toml",
     "resources/kit/recovery_kit.bundle.html",
     "resources/kit/recovery_kit.scanner.bundle.html",
     "resources/kit/recovery_kit.assembler.html",
