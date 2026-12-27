@@ -20,13 +20,16 @@ from tests.support.desk_pictures import (
     check_picture,
     photograph,
 )
-from tests.support.desk_restore import PICTURED, pictured_restore, with_files
+from tests.support.desk_restore import PICTURED, pictured_restore, with_files, with_versions
 
 Take = Callable[[Size], Awaitable[str]]
 
 MANY = with_files(MANY_FILES)
 # Without signatures only the original can be opened, so there are no updates.
 UNSIGNED = with_files(PICTURED, updates=0, signatures="missing", unsigned=True)
+# Update 02 was made without update 01, so it lacks the photos that came with that one.
+_WITH_PHOTOS = MANY_FILES | {"photos/summer.jpg": 70_000, "photos/winter.jpg": 80_000}
+LACKING = with_versions(MANY_FILES, _WITH_PHOTOS, MANY_FILES | {"will-2026.pdf": 5_000})
 # Down to the folder with the letters, into it, and to one of them.
 _LETTERS = (*["down"] * 4, "right", *["down"] * 5)
 FULL = TaskIssue(
@@ -134,6 +137,10 @@ PICTURES = [
     ),
     Picture("restore-locked", USUAL, _shows("shard 2 or 3", found=locked_snapshot(sheet(1)))),
     Picture("restore-unsigned", USUAL, _unsigned),
+    *(
+        Picture("restore-lacking", size, _shows("not in this one:", "winter.jpg.", found=LACKING))
+        for size in (USUAL, SMALLEST)
+    ),
     Picture("restore-no-place", USUAL, _shows("Can't save here", refusal=FULL)),
     *(
         Picture("large-restore", size, _shows("letter-04.pdf", found=MANY, keys=_LETTERS))

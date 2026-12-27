@@ -75,6 +75,17 @@ def said_under(desk: RestoreDesk, version: str) -> list[str]:
     return said[:end]
 
 
+def rows_between(desk: RestoreDesk, version: str, following: str) -> int:
+    """How many rows the list of versions has between these two, empty ones too."""
+
+    lines = [line.split("▎")[1] for line in desk.desk.text.splitlines() if line.count("▎") > 1]
+    first, second = (
+        next(number for number, line in enumerate(lines) if name in line)
+        for name in (version, following)
+    )
+    return second - first - 1
+
+
 async def wait_to_light_in_view(desk: RestoreDesk, key: str) -> None:
     """Wait until this file or folder is lit, and its line is one of those in view."""
 
@@ -219,6 +230,12 @@ async def test_an_update_that_only_lacks_files_says_only_that(tmp_path: Path) ->
         assert said_under(desk, "update 02") == ["1 not in this one", "newest you loaded"]
         assert desk.sees("1 file of an earlier version is not in this one: notes.txt.")
         assert OFFERED not in key_row(desk)
+    # Nor is there an empty line under one that is not the newest.
+    later = with_versions(FEW, FEW, fewer, fewer | {"more.txt": 9})
+    async with open_restore(tmp_path, later, size=(116, 34)) as desk:
+        await desk.wait_to_see("Restore files  r")
+        assert said_under(desk, "update 02") == ["1 not in this one"]
+        assert rows_between(desk, "update 02", "update 03") == 1
 
 
 @on_the_desk
@@ -252,6 +269,7 @@ async def test_many_lacking_files_are_counted_and_the_words_fit_the_smallest_win
 async def test_the_lacking_files_stand_with_what_is_said_about_unsigned_pages(
     tmp_path: Path,
 ) -> None:
+    # Made up, for the most words the place can meet: without signatures only the original is read.
     snapshot = replace(many(), signatures="missing", unsigned=True)
     async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
         await desk.wait_to_see("Restore files  r", LACKS_BEGINS, "Nobody can tell")
@@ -264,6 +282,7 @@ async def test_the_lacking_files_stand_with_what_is_said_about_unsigned_pages(
 @on_the_desk
 async def test_long_paths_leave_the_list_of_files_its_room(tmp_path: Path) -> None:
     long = {f"{folder * 50}scan.pdf": 5 for folder in ("deep/", "down/")}
+    # Made up as well: both sentences at once leave the files the least room.
     snapshot = replace(with_versions(FEW | long, FEW), signatures="missing", unsigned=True)
     async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
         await desk.wait_to_see("Restore files  r", LACKS_BEGINS, "Nobody can tell")
