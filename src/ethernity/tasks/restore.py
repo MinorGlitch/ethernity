@@ -25,7 +25,13 @@ from typing import Literal
 
 from pydantic import ConfigDict, PrivateAttr
 
-from ethernity.tasks.backup_snapshot import Change, ChangeWords, Signatures, count_changes
+from ethernity.tasks.backup_snapshot import (
+    Change,
+    ChangeWords,
+    Signatures,
+    count_changes,
+    lacking_words,
+)
 from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
 from ethernity.tasks.common_sections import unlock_section
 from ethernity.tasks.file_scan import (
@@ -65,7 +71,6 @@ from ethernity.tasks.recovery_inputs import (
     has_unlock_inputs,
 )
 from ethernity.tasks.settings import SettingsTaskState
-from ethernity.tasks.shown_text import shown_text
 from ethernity.tasks.source_assessment import (
     ContentRecoveryTaskState,
     SourceSelection,
@@ -434,31 +439,17 @@ def changes_inside(version: LoadedVersion) -> dict[str, tuple[ChangeWords, ...]]
     return folders | {path: (ChangeWords(change, change),) for path, change in version.changes}
 
 
-# How many of the files that a version lacks are named, and with how many letters at most. The
-# others are counted, and a longer path is named by its end.
-_NAMED_LACKING = 2
-_NAMED_LETTERS = 48
-
-
 def lacking_note(version: LoadedVersion) -> str:
     """Which files of the versions before it this one lacks, to stand under its files.
 
     Empty when it lacks none. Restoring this version leaves them out.
     """
 
-    lacking = version.lacking
-    if not lacking:
+    lacking = lacking_words(version)
+    if lacking is None:
         return ""
-    names = ", ".join(map(_named, lacking[:_NAMED_LACKING]))
-    more = f" and {len(lacking) - _NAMED_LACKING} more" if len(lacking) > _NAMED_LACKING else ""
-    if len(lacking) == 1:
-        return f"1 file of an earlier version is not in this one: {names}."
-    return f"{len(lacking)} files of earlier versions are not in this one: {names}{more}."
-
-
-def _named(path: str) -> str:
-    shown = shown_text(path)
-    return shown if len(shown) <= _NAMED_LETTERS else f"...{shown[3 - _NAMED_LETTERS :]}"
+    verb = "is" if len(version.lacking) == 1 else "are"
+    return f"{lacking.files} {verb} not in this one: {lacking.names}."
 
 
 def changed_files(version: LoadedVersion) -> tuple[FileRow, ...]:

@@ -49,6 +49,7 @@ from ethernity.tasks.rebuild import (
     check_rebuild_folder,
     count_rebuild,
     documents_to_rebuild,
+    left_out_note,
     read_contents,
     rebuild_choices,
     rebuild_count_key,
@@ -108,6 +109,7 @@ class RebuildPanel(PrintingPanel):
         Mapping[str, tuple[FileRow, ...]]
     ](dict)
     file_words: reactive[str] = reactive("")
+    left_out: reactive[str] = reactive("")
     size_words: reactive[str] = reactive("")
 
     documents: reactive[tuple[DocumentRow, ...]] = reactive(
@@ -153,6 +155,7 @@ class RebuildPanel(PrintingPanel):
                     Words().data_bind(words=RebuildPanel.size_words),
                 )
                 yield FileTree(mode="viewing").data_bind(RebuildPanel.rows, RebuildPanel.inside)
+                yield Words(classes="below").data_bind(words=RebuildPanel.left_out)
         documents = RebuildDocuments().data_bind(lit=RebuildPanel.lit_document)
         # The guide can still grow by a page when it is made.
         yield self.prints(documents, planned=True)
@@ -190,6 +193,7 @@ class RebuildPanel(PrintingPanel):
             self.contents = files_inside(newest)
             self.file_words = f"{format_count(len(newest.files), 'file')}, "
             self.size_words = format_size(newest.size)
+            self.left_out = left_out_note(snapshot)
             waiting = snapshot.sheet_count("passphrase")
             self.old_sheets = waiting.words if waiting is not None else "no old shards"
             self.agreed = state.may_print_passphrase(snapshot)

@@ -108,6 +108,13 @@ RebuildPanel {
         FileTree {
             height: 1fr;
         }
+        /* The files of earlier versions that the new backup will not have. */
+        .below {
+            width: 100%;
+            height: auto;
+            padding: 1 2 0 2;
+            color: $warning;
+        }
     }
 
     .prints {

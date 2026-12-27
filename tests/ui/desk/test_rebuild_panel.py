@@ -8,13 +8,15 @@ from threading import Event
 
 import pytest
 
-from ethernity.tasks.backup_snapshot import BackupSource
+from ethernity.app.desk.versions_panel import version_rows
+from ethernity.tasks.backup_snapshot import BackupSource, OpenTask
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.rebuild import DOES_NOT_FIT, RebuildCount
 from tests.support.desk import PATIENCE, wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import locked_snapshot, open_snapshot, sheet
 from tests.support.desk_rebuild import BARE, WITH_SHEETS, open_rebuild, quick_count
+from tests.support.desk_restore import with_versions
 
 FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
 
@@ -86,6 +88,41 @@ async def test_sheets_in_the_folder_count_also_after_a_passphrase(tmp_path: Path
         await desk.say_newest()
         await desk.wait_to_see("New shards", "Review pages  r")
         assert not desk.sees("Your passphrase will be")
+
+
+# The newest version was made without update 01, and so was the one before it.
+_FEW = {"legal/deed.txt": 100, "notes.txt": 300}
+_WITHOUT_PHOTO = _FEW | {"keys.txt": 8}
+_LACKING = (_FEW, _FEW | {"photos/a.jpg": 7}, _WITHOUT_PHOTO, _WITHOUT_PHOTO | {"more.txt": 9})
+
+
+@on_the_desk
+async def test_files_that_the_newest_version_lacks_are_said_to_be_left_out(tmp_path: Path) -> None:
+    found = with_versions(*_LACKING, sheets=(sheet(1), sheet(2), sheet(3)))
+    async with open_rebuild(tmp_path, found) as desk:
+        await desk.wait_to_see("Files inside", "1 file of an earlier version", "will be left out.")
+        assert desk.desk.text.count("1 not in this one") == 1
+    async with open_rebuild(tmp_path, found, size=(116, 34)) as desk:
+        await desk.wait_to_see("Files inside", "will be left out.", "more.txt")
+
+
+@on_the_desk
+async def test_a_newest_version_with_all_files_leaves_nothing_out(tmp_path: Path) -> None:
+    async with open_rebuild(tmp_path) as desk:
+        await desk.wait_to_see("Files inside", "will-2026.pdf")
+        assert not desk.sees("left out") and not desk.sees("not in this one")
+
+
+def test_only_the_newest_version_says_what_it_lacks_in_rebuild() -> None:
+    found = with_versions(*_LACKING)
+
+    def said(task: OpenTask) -> list[str]:
+        rows = version_rows(found, task, asks_newest=False)
+        return [row.lack for row in rows if row.index is not None]
+
+    assert said("restore") == ["", "", "1 not in this one", "1 not in this one"]
+    assert said("rebuild") == ["", "", "", "1 not in this one"]
+    assert said("add_files") == said("replace_recovery_docs") == [""] * 4
 
 
 @on_the_desk

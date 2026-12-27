@@ -10,12 +10,13 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.tasks.file_summary import display_path, format_count
 from ethernity.tasks.read_files import ReadFiles, ReadStep
 from ethernity.tasks.recovery_inputs import CheckedSheet, SheetCount, SheetKind, count_sheets
+from ethernity.tasks.shown_text import shown_text
 from ethernity.workflows.recovery.session import RecoverySession
 
 OpenTask = Literal["restore", "add_files", "replace_recovery_docs", "rebuild"]
@@ -146,6 +147,41 @@ def count_changes(changes: Iterable[Change]) -> tuple[ChangeWords, ...]:
     return tuple(ChangeWords(kind, f"{counts[kind]} {kind}") for kind in kinds if counts[kind])
 
 
+# How many of the files that a version lacks are named, and with how many letters at most. The
+# others are counted, and a longer path is named by its end.
+_NAMED_LACKING = 2
+_NAMED_LETTERS = 48
+
+
+class LackingWords(NamedTuple):
+    """The files that a version lacks, for a sentence about them.
+
+    ``files`` counts them, such as "2 files of earlier versions". ``names`` are the first of them
+    and how many more there are, such as "a.txt, b.txt and 3 more".
+    """
+
+    files: str
+    names: str
+
+
+def lacking_words(version: LoadedVersion) -> LackingWords | None:
+    """Words for the files of earlier versions that this one lacks. None when it lacks none."""
+
+    lacking = version.lacking
+    if not lacking:
+        return None
+    names = ", ".join(map(_named, lacking[:_NAMED_LACKING]))
+    more = f" and {len(lacking) - _NAMED_LACKING} more" if len(lacking) > _NAMED_LACKING else ""
+    one = len(lacking) == 1
+    files = "1 file of an earlier version" if one else f"{len(lacking)} files of earlier versions"
+    return LackingWords(files, f"{names}{more}")
+
+
+def _named(path: str) -> str:
+    shown = shown_text(path)
+    return shown if len(shown) <= _NAMED_LETTERS else f"...{shown[3 - _NAMED_LETTERS :]}"
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LoadedVersion:
     """The original or an update, or a gap where updates are missing.
@@ -189,7 +225,7 @@ class LoadedVersion:
 
     @property
     def since(self) -> str:
-        """Words for ``compared_with``, to stand after the counts."""
+        """Words for ``compared_with``, to stand after the counts of the changes."""
 
         if self.compared_with is None or not self.changes:
             return ""
@@ -596,6 +632,7 @@ __all__ = [
     "BackupSource",
     "Change",
     "ChangeWords",
+    "LackingWords",
     "LeftOut",
     "LoadedVersion",
     "NewestAnswer",
@@ -614,6 +651,7 @@ __all__ = [
     "exports_in",
     "files_to_use",
     "files_with",
+    "lacking_words",
     "scans_in",
     "version_name",
 ]

@@ -18,6 +18,7 @@ from ethernity.app.desk.parts import Words
 from ethernity.app.desk.ways import Way, WayList
 from ethernity.tasks.backup_snapshot import (
     ChangeWords,
+    LoadedVersion,
     NewestQuestion,
     OpenBackupSnapshot,
     OpenTask,
@@ -54,12 +55,17 @@ class VersionRow:
     since: str = ""
 
 
+def _says_lack(task: OpenTask, version: LoadedVersion) -> bool:
+    return task == "restore" or (task == "rebuild" and version.is_newest)
+
+
 def version_rows(
     snapshot: OpenBackupSnapshot, task: OpenTask, *, asks_newest: bool
 ) -> tuple[VersionRow, ...]:
     """What is loaded, from the original on, and what the task adds to it.
 
-    What each update changed is for Restore, where the user goes from one to the next.
+    What each update changed is for Restore, where the user goes from one to the next. What a
+    version lacks is said there too, and in Rebuild for the newest one, which the new backup holds.
     """
 
     rows = [
@@ -69,7 +75,7 @@ def version_rows(
             "newest" if version.is_newest else "gap" if version.fingerprint is None else "loaded",
             version.index if version.state == "usable" else None,
             changes=version.change_counts if task == "restore" else (),
-            lack=version.lack if task == "restore" else "",
+            lack=version.lack if _says_lack(task, version) else "",
             since=version.since if task == "restore" else "",
         )
         for version in snapshot.versions

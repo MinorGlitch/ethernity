@@ -15,9 +15,11 @@ from ethernity.tasks.backup_snapshot import (
     Change,
     ChangeWords,
     LoadedVersion,
+    OpenBackupSnapshot,
     count_changes,
 )
 from ethernity.tasks.open_backup import OpenBackup, read_backup
+from ethernity.tasks.rebuild import left_out_note
 from ethernity.tasks.restore import changed_files, changes_inside, files_inside, lacking_note
 from tests.unit.small_backups import (
     LATER,
@@ -72,6 +74,10 @@ def told(versions: Iterable[LoadedVersion]) -> list[tuple[str, Changes, str]]:
     """The name of each version, what is new or changed in it, and since when."""
 
     return [(version.name, dict(version.changes), version.since) for version in versions]
+
+
+def opened_with(*versions: LoadedVersion) -> OpenBackupSnapshot:
+    return OpenBackupSnapshot(phase="open", form="folder", versions=versions)
 
 
 def version_with(files: Mapping[str, int], changes: Changes) -> LoadedVersion:
@@ -290,6 +296,31 @@ def test_the_files_that_a_version_lacks_are_named_under_its_files(
     lacking: tuple[str, ...], words: str
 ) -> None:
     assert lacking_note(replace(version_with({"z.txt": 1}, {}), lacking=lacking)) == words
+
+
+@pytest.mark.parametrize(
+    ("lacking", "words"),
+    [
+        ((), ""),
+        (("a.txt",), "1 file of an earlier version will be left out."),
+        (("a.txt", "b.txt", "c.txt"), "3 files of earlier versions will be left out."),
+    ],
+)
+def test_a_new_backup_says_how_many_files_of_earlier_versions_it_leaves_out(
+    lacking: tuple[str, ...], words: str
+) -> None:
+    newest = replace(version_with({"z.txt": 1}, {}), lacking=lacking, is_newest=True)
+    older = replace(version_with({"z.txt": 1}, {}), index=0, name="original", lacking=("y.txt",))
+
+    assert left_out_note(opened_with(older, newest)) == words
+    # What an older version lacks says nothing about the new backup.
+    assert left_out_note(opened_with(replace(newest, lacking=()), older)) == ""
+
+
+def test_nothing_is_left_out_of_a_backup_without_a_version_to_use() -> None:
+    lacks = replace(version_with({"z.txt": 1}, {}), lacking=("a.txt",))
+
+    assert left_out_note(opened_with(lacks)) == ""
 
 
 def test_a_long_path_is_named_by_its_end() -> None:

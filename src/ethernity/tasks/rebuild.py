@@ -39,6 +39,7 @@ from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin
 from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.backup_facts import SheetQuorum
+from ethernity.tasks.backup_snapshot import lacking_words
 from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
 from ethernity.tasks.common_sections import (
     advanced_section,
@@ -415,6 +416,17 @@ def rebuild_count_key(
         state.paper_size,
         state.qr_chunk_size or saved_density(settings),
     )
+
+
+def left_out_note(snapshot: OpenBackupSnapshot) -> str:
+    """How many files of earlier versions the new backup will not have, to stand under its files.
+
+    The new backup holds the newest version alone. Empty when that one lacks none. Restore names
+    the files; here the list of files has little room.
+    """
+
+    lacking = lacking_words(snapshot.newest) if snapshot.newest is not None else None
+    return f"{lacking.files} will be left out." if lacking is not None else ""
 
 
 def read_contents(state: RebuildTaskState) -> RebuiltContents:
