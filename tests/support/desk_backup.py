@@ -10,7 +10,7 @@ from functools import wraps
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from typing import ParamSpec
+from typing import Any, ParamSpec
 from unittest import mock
 
 from textual import on
@@ -209,18 +209,22 @@ async def open_backup(
     marked: Iterable[Path] = (),
     save_in: Path | None = None,
     keep_paths_from: Path | None = None,
-    count: Callable[[BackupTaskState], BackupCount] = quick_count,
+    count: Callable[[BackupTaskState], BackupCount] | None = quick_count,
     check_folder: Callable[[Path], TaskIssue | None] = check_save_folder,
     open_pdfs: Callable[[tuple[Path, ...]], None] | None = None,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[OpenBackup]:
-    """Start the desk in ``folder`` and open New backup."""
+    """Start the desk in ``folder`` and open New backup.
+
+    Without a ``count`` the screen counts as it does for a user.
+    """
     host = BackupHost()
     for path in marked:
         host.tasks.backup.mark(path)
     host.tasks.backup.output_dir = save_in
     host.tasks.backup.set_base_dir(keep_paths_from)
-    more = {} if open_pdfs is None else {"open_pdfs": open_pdfs}
+    more: dict[str, Any] = {"count": count, "open_pdfs": open_pdfs}
+    more = {name: act for name, act in more.items() if act is not None}
     with (
         chdir(folder),
         TemporaryDirectory() as cache,
@@ -229,7 +233,7 @@ async def open_backup(
     ):
         async with open_desk(host, size=size) as desk:
             opened = OpenBackup(desk, host)
-            screen = Backup(host.task_states, count=count, check_folder=check_folder, **more)
+            screen = Backup(host.task_states, check_folder=check_folder, **more)
             host.call_later(host.push_screen, screen, opened.answers.append)
             await desk.until(lambda: host.screen is screen, "New backup")
             await desk.until(lambda: opened.lit is not None, "the files")

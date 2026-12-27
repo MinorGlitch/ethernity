@@ -86,6 +86,7 @@ from ethernity.tasks.file_scan import (
     with_shares,
 )
 from ethernity.tasks.file_summary import display_path, format_count
+from ethernity.tasks.kept_size import KeptSize
 from ethernity.tasks.models import DocumentKind, TaskIssue
 from ethernity.tasks.output_checks import check_save_folder
 from ethernity.tasks.page_plan import (
@@ -221,12 +222,14 @@ class Backup(TaskScreen):
         self,
         read_states: Callable[[], Mapping[TaskKey, TaskState]],
         *,
-        count: Callable[[BackupTaskState], BackupCount] = count_backup,
+        count: Callable[[BackupTaskState], BackupCount] | None = None,
         check_folder: Callable[[Path], TaskIssue | None] = check_save_folder,
         open_pdfs: Callable[[tuple[Path, ...]], None] = open_documents,
     ) -> None:
         super().__init__(read_states)
-        self._count = count
+        # How large the marked files are when they are packed, for the counts of this screen.
+        self._kept_size = KeptSize()
+        self._count = count or partial(count_backup, kept=self._kept_size)
         self._check_folder = check_folder
         self._open_pdfs = open_pdfs
         self._tree = BackupFiles()
@@ -330,6 +333,7 @@ class Backup(TaskScreen):
         if self._review == "passed on":
             # The files can have changed since the user went on from here.
             self._counted = ""
+            self._kept_size.forget()
             self._review = "no"
         self.show_task()
 

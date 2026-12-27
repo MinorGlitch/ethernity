@@ -49,6 +49,7 @@ from ethernity.tasks.file_scan import (
     measure_inputs,
 )
 from ethernity.tasks.file_summary import format_count
+from ethernity.tasks.kept_size import KeptSize
 from ethernity.tasks.models import DocumentKind, TaskIssue
 
 # How large the files are that the first setup counts pages for.
@@ -220,10 +221,11 @@ def documents_to_make(state: BackupTaskState) -> PagePlan:
     )
 
 
-def count_backup(state: BackupTaskState) -> BackupCount:
+def count_backup(state: BackupTaskState, *, kept: KeptSize | None = None) -> BackupCount:
     """Read the marked files and count the pages of the backup.
 
-    This takes seconds for larger backups: call it from a worker, with a copy of the state.
+    This takes seconds for larger backups: call it from a worker, with a copy of the state. Give
+    every count of a screen the same ``kept``, and files that are still the same are read once.
     """
 
     key = backup_count_key(state)
@@ -241,7 +243,7 @@ def count_backup(state: BackupTaskState) -> BackupCount:
             key=key, measure=measure, problem=problem, problem_paths=measure.problem_paths
         )
     try:
-        estimate = estimate_backup(request)
+        estimate = estimate_backup(request, kept)
     except BackupTooLarge as error:
         over_by = error.size - error.limit
         return BackupCount(

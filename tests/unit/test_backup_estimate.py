@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from random import Random
@@ -16,6 +17,8 @@ from ethernity.render.service import RenderService
 from ethernity.render.types import RenderedDocumentSummary, RenderInputs
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_estimate import BackupEstimate, BackupTooLarge, estimate_backup
+from ethernity.tasks.kept_size import KeptSize
+from ethernity.workflows.shared.requests import BackupRequest
 
 
 def test_backup_estimate_counts_nested_files_and_uses_compression_without_encryption(
@@ -181,3 +184,63 @@ def test_estimate_matches_generated_main_pages_and_result_reports_final_counts(
     assert page_counts[main_path] == estimate.backup_pages == details["backup_pages"]
     assert details["printed_pages"] == sum(page_counts.values())
     assert details["documents"] == len(result.output_paths)
+
+
+# With a size that was kept
+
+
+def _marked(folder: Path) -> BackupRequest:
+    """Ask for the pages of a folder with one file. The folder has a long name."""
+
+    marked = folder / ("m" * 90)
+    marked.mkdir()
+    (marked / "data.bin").write_bytes(Random(5).randbytes(600) * 10)
+    return BackupRequest(input_dirs=(marked,))
+
+
+def _raw_settings(request: BackupRequest) -> BackupRequest:
+    settings = Path(request.input_dirs[0]).with_name("settings.toml")
+    text = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
+    raw = text.replace('\npayload_codec = "auto"', '\npayload_codec = "raw"')
+    assert raw != text
+    settings.write_text(raw, encoding="utf-8")
+    return replace(request, config_path=settings)
+
+
+def _the_file_itself(request: BackupRequest) -> BackupRequest:
+    """Mark the file and not its folder, so that the name of the folder is not in the backup."""
+
+    marked = Path(request.input_dirs[0])
+    return replace(request, input_dirs=(), input_paths=(marked / "data.bin",))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda request: replace(request, sealed=True),
+        lambda request: replace(request, base_dir=Path(request.input_dirs[0]).parent),
+        _raw_settings,
+        _the_file_itself,
+    ],
+    ids=["sealed", "base dir", "codec", "marks"],
+)
+def test_a_kept_size_is_not_used_for_a_backup_that_is_packed_another_way(
+    tmp_path: Path, change: Callable[[BackupRequest], BackupRequest]
+) -> None:
+    kept = KeptSize()
+    request = _marked(tmp_path)
+    first = estimate_backup(request, kept)
+    other = change(request)
+
+    assert estimate_backup(other, kept) == estimate_backup(other) != first
+
+
+def test_a_kept_size_does_not_hide_a_choice_that_is_not_allowed(tmp_path: Path) -> None:
+    kept = KeptSize()
+    request = _marked(tmp_path)
+    estimate_backup(request, kept)
+
+    with pytest.raises(ValueError, match="qr chunk size"):
+        estimate_backup(replace(request, qr_chunk_size=0), kept)
+    with pytest.raises(ValueError, match="recovery threshold"):
+        estimate_backup(replace(request, shard_threshold=2), kept)
