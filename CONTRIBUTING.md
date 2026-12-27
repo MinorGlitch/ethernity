@@ -78,6 +78,10 @@ uv run --locked --extra dev python -m tooling.check_tests core
 uv run --locked --extra dev python -m tooling.check_tests ui-1
 ```
 
+On macOS and Linux only one run of this command is at work at a time, across all checkouts and
+worktrees of a user: a second one says which run it waits for and starts when that one ends. Direct
+`pytest` commands do not wait, so keep them small while a check is running.
+
 Use targeted `pytest` commands during development, then the full command before pushing. UI
 copy also appears in task results and integration tests, so a passing UI suite alone does not
 verify a wording change. Report which suites ran; do not describe a selection as "all tests".
