@@ -28,6 +28,7 @@ from ethernity.app.desk.task_panel import (
     list_backups,
 )
 from ethernity.tasks.backup_files import describe_backup_files
+from ethernity.tasks.backup_snapshot import ChangeWords
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.endings import StoryAct, place_name
 from ethernity.tasks.endings.restore import RestoreStories
@@ -42,6 +43,8 @@ from ethernity.tasks.readiness import Readiness
 from ethernity.tasks.restore import (
     FilesInside,
     RestoreTaskState,
+    changed_files,
+    changes_inside,
     check_restore_folder,
     chosen_version,
     files_inside,
@@ -92,12 +95,15 @@ class RestorePanel(TaskPanel):
         Binding("escape", "close_find", "close find", key_display="esc"),
     ]
 
-    # ``opened_folders`` has the folders of ``contents`` that were opened, when there are many
-    # files. All others are listed at once.
+    # ``backup`` is the number of the opened backup. ``opened_folders`` has the folders of
+    # ``contents`` that were opened, when there are many files. All others are listed at once.
+    backup: reactive[int | None] = reactive[int | None](None, init=False)
     version: reactive[LoadedVersion | None] = reactive(None, init=False)
     contents: reactive[FilesInside] = reactive(FilesInside, init=False, bindings=True)
     opened_folders: reactive[frozenset[str]] = reactive(frozenset, init=False)
-    view: reactive[Literal["folders", "find"]] = reactive("folders", init=False, bindings=True)
+    view: reactive[Literal["folders", "changes", "find"]] = reactive(
+        "folders", init=False, bindings=True
+    )
     sought: reactive[str] = reactive("", init=False)
 
     rows: reactive[tuple[FileRow, ...]] = reactive(())
@@ -105,6 +111,9 @@ class RestorePanel(TaskPanel):
         Mapping[str, tuple[FileRow, ...]]
     ](dict)
     places: reactive[Mapping[str, str]] = reactive[Mapping[str, str]](dict)
+    changes: reactive[Mapping[str, tuple[ChangeWords, ...]]] = reactive[
+        Mapping[str, tuple[ChangeWords, ...]]
+    ](dict)
     flat: reactive[bool] = reactive(False)
     above_files: reactive[str | None] = reactive(None)
     below_files: reactive[str] = reactive("")
@@ -152,6 +161,7 @@ class RestorePanel(TaskPanel):
                 RestorePanel.rows,
                 RestorePanel.inside,
                 RestorePanel.flat,
+                RestorePanel.changes,
                 facts=RestorePanel.places,
             )
             yield Words(classes="below").data_bind(words=RestorePanel.below_files)
@@ -171,6 +181,7 @@ class RestorePanel(TaskPanel):
         if (facts := self.facts) is None:
             return
         snapshot = facts.snapshot
+        self.backup = facts.opened.number
         self.version = chosen_version(self._state, snapshot) if snapshot is not None else None
         if facts.source is not None:
             state = self._state.model_copy()
@@ -276,13 +287,25 @@ class RestorePanel(TaskPanel):
 
     # The files
 
+    def watch_backup(self) -> None:
+        """Forget what was open in the last backup, and that only its changes were listed.
+
+        Another one can have been opened and read while another task was in front. An empty list
+        in between makes the tree forget its open folders too.
+        """
+
+        self.version = None
+        self.view = "folders"
+
     def watch_version(self, version: LoadedVersion | None) -> None:
         self.contents = files_inside(version) if version is not None else FilesInside()
+        self.changes = changes_inside(version) if version is not None else {}
         self._tree.searched = self.contents.many
-        self.file_words = f"{format_count(len(version.files), 'file')}, " if version else ""
-        self.size_words = format_size(version.size) if version else ""
-        self.opened_folders = frozenset()
-        self.view = "folders"
+        # Going from one version to the next keeps the folders open that both have, and the list
+        # of changes on.
+        self.opened_folders = self.opened_folders.intersection(self.contents.listed)
+        if self.view == "find":
+            self.view = "folders"
         self._show_files()
 
     def watch_opened_folders(self) -> None:
@@ -292,19 +315,53 @@ class RestorePanel(TaskPanel):
         self._show_files()
 
     def watch_view(self) -> None:
-        self.flat = self.view == "find"
         self._show_files()
 
+    def offers_changes(self, *, only: bool) -> bool:
+        # A few files are all in view, and so is what is new or changed.
+        has_list = self.contents.many and bool(self.changes)
+        return has_list and self.view == ("folders" if only else "changes")
+
+    def show_changes(self, *, only: bool) -> None:
+        lit = self._tree.lit_row
+        self.view = "changes" if only else "folders"
+        if not only and lit is not None:
+            # The folders around it can be closed, but the one at the top is always listed.
+            around = [str(folder) for folder in PurePosixPath(lit.key).parents]
+            self._tree.light_first((lit.key, *around))
+
     def _show_files(self) -> None:
-        contents = self.contents
-        if self.view == "find" and self.version is not None:
+        version = self.version
+        # The original has no changes, so it shows its folders while the list of them is on.
+        only_changes = self.offers_changes(only=False)
+        self.flat = self.view == "find" or only_changes
+        count = format_count(len(version.files), "file") if version is not None else ""
+        if version is None:
+            self.file_words = self.size_words = ""
+        elif only_changes:
+            self.file_words, self.size_words = f"{len(version.changes)} of {count}", ""
+        else:
+            self.file_words, self.size_words = f"{count}, ", format_size(version.size)
+        if version is not None and self.view == "find":
             self.above_files = "find"
-            found = find_files(self.version, self.sought)
+            found = find_files(version, self.sought)
             self.found_words = f"{len(found)} found"
-            self.places = {row.key: _folder_words(row) for row in found}
-            self.inside = {}
-            self.rows = found
-            return
+            self._show_flat(found)
+        elif version is not None and only_changes:
+            self.above_files = "around"
+            self._show_flat(changed_files(version))
+        else:
+            self._show_folders()
+
+    def _show_flat(self, files: tuple[FileRow, ...]) -> None:
+        self.places = {row.key: _folder_words(row) for row in files}
+        # The rows come first. Without the open folders the lit file would be gone for a moment,
+        # and the tree would light another one.
+        self.rows = files
+        self.inside = {}
+
+    def _show_folders(self) -> None:
+        contents = self.contents
         self.above_files = "around" if contents.many else None
         self.places = {}
         self.inside = {

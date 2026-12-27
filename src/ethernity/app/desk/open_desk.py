@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal, TypeVar
 
-from textual import on, work
+from textual import events, on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
@@ -98,6 +98,8 @@ PANELS: Mapping[OpenTask, type[TaskPanel]] = {
     "rebuild": RebuildPanel,
 }
 
+# From this width on, the line of keys has room for all keys of every panel.
+_WIDE = 150
 _LETTERS = "".join(dict.fromkeys(KEYS.values()))
 _BUTTON_LETTERS = "rbx"
 _CHOOSE = Binding.Group("do what stands beside that letter", compact=True)
@@ -141,7 +143,7 @@ class OpenDesk(TaskScreen):
     ]
     # The screen gives the focus itself. Textual would also give it to a list that isn't shown.
     AUTO_FOCUS = ""
-    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (120, "-usual"), (150, "-wide")]
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (120, "-usual"), (_WIDE, "-wide")]
     BINDINGS = [
         Binding("1", "show_task('restore')", "task", key_display="1-4"),
         Binding("2", "show_task('add_files')", "Add files", show=False),
@@ -158,13 +160,18 @@ class OpenDesk(TaskScreen):
         ),
         # The panels name this key, each in its own words, so it has none here.
         Binding("a", "add", show=False),
-        Binding("w", "change_folder", "change folder"),
+        Binding("w", "change_folder('told')", "change folder"),
+        # The same key where the line of keys has no room to tell it.
+        Binding("w", "change_folder", "change folder", show=False),
+        Binding("c", "changes(True)", "changes"),
+        Binding("c", "changes(False)", "all files"),
         Binding("m", "more_options", "more options"),
         Binding("escape", "leave", "home", key_display="esc"),
         Binding("question_mark", "help", "help", key_display="?"),
     ]
 
     tab: reactive[OpenTask] = reactive[OpenTask]("restore", init=False)
+    wide: reactive[bool] = reactive(False, bindings=True)
     here: reactive[str] = reactive("")
     folder: reactive[Path] = reactive(Path)
     facts: reactive[DeskFacts | None] = reactive(None)
@@ -254,6 +261,10 @@ class OpenDesk(TaskScreen):
         yield Footer(show_command_palette=False)
 
     # What is on screen
+
+    @on(events.Resize)
+    def see_what_fits(self, event: events.Resize) -> None:
+        self.wide = event.size.width >= _WIDE
 
     def on_mount(self) -> None:
         new_backup = self._state("backup", BackupTaskState)
@@ -576,8 +587,11 @@ class OpenDesk(TaskScreen):
         way = next((way for way in self._offered if way.letter == letter), None)
         self._take_way(way or _ANOTHER)
 
-    def action_change_folder(self) -> None:
+    def action_change_folder(self, _told: str = "") -> None:
         self._panel_in_front.change_folder()
+
+    def action_changes(self, only: bool) -> None:
+        self._panel_in_front.show_changes(only=only)
 
     def action_add(self) -> None:
         self._panel_in_front.add()
@@ -592,7 +606,9 @@ class OpenDesk(TaskScreen):
         elif action == "press":
             offered = parameters == (self.bar.letter,)
         elif action == "change_folder":
-            offered = bool(self.bar.folder_name)
+            offered = bool(self.bar.folder_name) and (not parameters or self._has_room_for_all_keys)
+        elif action == "changes":
+            offered = self._offers_changes(only=parameters == (True,))
         elif action == "more_options":
             offered = panel.offers_options
         elif action == "add":
@@ -602,6 +618,15 @@ class OpenDesk(TaskScreen):
         else:
             offered = True
         return offered and super().check_action(action, parameters)
+
+    def _offers_changes(self, *, only: bool) -> bool:
+        return self.stage == self.tab and self._panel_in_front.offers_changes(only=only)
+
+    @property
+    def _has_room_for_all_keys(self) -> bool:
+        """Whether the line of keys has room for the folder beside the key for the changes."""
+
+        return self.wide or not any(self._offers_changes(only=only) for only in (True, False))
 
     @property
     def _offered(self) -> tuple[Way, ...]:

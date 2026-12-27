@@ -221,6 +221,17 @@ class TaskPanel(Vertical):
     def add(self) -> None:
         """The key ``a`` was pressed somewhere on the desk, while this panel is on screen."""
 
+    def offers_changes(self, *, only: bool) -> bool:
+        """Whether the key ``c`` can list ``only`` what is new or changed, or else all files again.
+
+        Announce a change of it with a reactive.
+        """
+
+        return False
+
+    def show_changes(self, *, only: bool) -> None:
+        """That key was pressed somewhere on the desk, while this panel is on screen."""
+
     @property
     def just_typed(self) -> str:
         """Words for what was typed here and no task has yet, as in DeskScreen."""

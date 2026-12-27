@@ -36,7 +36,15 @@ from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_event
 from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import Host
-from tests.support.desk_open import MadeUp, OpenBackupDesk, Pages, open_backup, open_snapshot
+from tests.support.desk_open import (
+    Checker,
+    MadeUp,
+    OpenBackupDesk,
+    Pages,
+    open_backup,
+    open_snapshot,
+    with_their_changes,
+)
 from tests.support.desk_pictures import ARCHIVE, CHOSEN, FILES, Size, photograph
 from tests.support.desk_run import HeldRun, Told
 
@@ -47,15 +55,23 @@ VERIFIED = "Signatures valid; newer updates may be missing"
 NOT_VERIFIED = "Restored without verifying authenticity"
 
 
-def with_files(files: Mapping[str, int], **changes: Any) -> OpenBackupSnapshot:
-    """An opened backup whose newest version has these files, by their size."""
+def with_versions(*versions: Mapping[str, int], **changes: Any) -> OpenBackupSnapshot:
+    """An opened backup whose versions, from the original on, have these files, by their size."""
 
-    snapshot = open_snapshot(**changes)
-    versions = (
-        replace(version, files=tuple(files.items())) if version.is_newest else version
-        for version in snapshot.versions
+    snapshot = open_snapshot(len(versions) - 1, **changes)
+    made = (
+        replace(version, files=tuple(files.items()))
+        for version, files in zip(snapshot.versions, versions, strict=True)
     )
-    return replace(snapshot, versions=tuple(versions))
+    return replace(snapshot, versions=with_their_changes(made))
+
+
+def with_files(files: Mapping[str, int], *, updates: int = 2, **changes: Any) -> OpenBackupSnapshot:
+    """An opened backup whose newest version has these files. Each update added the next one."""
+
+    each = list(files.items())
+    versions = (dict(each[: len(each) - later]) for later in range(updates, -1, -1))
+    return with_versions(*versions, **changes)
 
 
 def _written(done: int, total: int) -> Told:
@@ -244,11 +260,12 @@ async def open_restore(
     folder: Path,
     *found: OpenBackupSnapshot,
     source: BackupSource | None = None,
+    check: Checker | None = None,
     check_folder: Callable[[Path], TaskIssue | None] | None = None,
     save_in: Path | None = None,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[RestoreDesk]:
-    """Restore a made-up backup that lies in ``folder``."""
+    """Restore a made-up backup that lies in ``folder``. ``check`` looks at more pages for it."""
 
     snapshots = found or (open_snapshot(),)
     host = RestoreHost(save_in)
@@ -260,6 +277,7 @@ async def open_restore(
     async with open_backup(
         folder,
         read=MadeUp(*snapshots),
+        check=check,
         source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
         panels={"restore": panel},
         size=size,
@@ -350,4 +368,5 @@ __all__ = [
     "pictured_restore",
     "unplugged_restore",
     "with_files",
+    "with_versions",
 ]

@@ -188,7 +188,7 @@ OpenDesk {
         }
         & > VersionItem {
             layout: horizontal;
-            height: 2;
+            height: auto;
             padding: 0 0 0 1;
             background: transparent;
             opacity: 100%;
@@ -196,7 +196,7 @@ OpenDesk {
 
             .rail {
                 width: 2;
-                height: 2;
+                height: auto;
                 color: $accent;
             }
             .link {
@@ -204,7 +204,7 @@ OpenDesk {
             }
             .version {
                 width: 1fr;
-                height: 2;
+                height: auto;
             }
             .name {
                 padding: 0 1;
@@ -212,6 +212,18 @@ OpenDesk {
             .words {
                 padding: 0 1;
                 color: $muted;
+            }
+            .changes {
+                height: 1;
+                padding: 0 1;
+                color: $dim;
+
+                .-new {
+                    color: $file-new;
+                }
+                .-changed {
+                    color: $file-changed;
+                }
             }
             &.-newest .name {
                 text-style: bold;

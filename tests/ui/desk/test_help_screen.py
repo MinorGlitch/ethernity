@@ -109,6 +109,13 @@ def test_the_keys_beside_the_next_steps_of_a_result_are_in_the_help() -> None:
     assert keys["y"] == "copy the fingerprint"
 
 
+def test_the_folder_and_the_changes_have_one_line_each_for_an_opened_backup() -> None:
+    keys = told()
+    assert keys["An opened backup"]["w"] == "change folder"
+    assert keys["An opened backup"]["c"] == "changes, all files"
+    assert "w" not in keys["Restore"]
+
+
 def test_the_keys_for_choosing_a_file_are_in_the_help() -> None:
     keys = told()["Choosing a file or folder"]
     assert keys["n"] == "new folder"

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from textual import events, on
@@ -15,7 +16,12 @@ from textual.widgets import Label, ListItem, ListView
 
 from ethernity.app.desk.parts import Words
 from ethernity.app.desk.ways import Way, WayList
-from ethernity.tasks.backup_snapshot import NewestQuestion, OpenBackupSnapshot, OpenTask
+from ethernity.tasks.backup_snapshot import (
+    ChangeWords,
+    NewestQuestion,
+    OpenBackupSnapshot,
+    OpenTask,
+)
 from ethernity.tasks.shown_text import shown_text
 
 _LOOK = Binding.Group("version", compact=True)
@@ -31,19 +37,28 @@ _MADE: dict[OpenTask, str] = {
 
 @dataclass(frozen=True, slots=True)
 class VersionRow:
-    """One line of the graph. ``index`` is None when it is not a version to choose."""
+    """One line of the graph. ``index`` is None when it is not a version to choose.
+
+    ``changes`` are how many files are new or changed. ``since`` says from where on, where that is
+    not the version right before it.
+    """
 
     name: str
     words: str
     look: RowLook
     index: int | None = None
     last: bool = False
+    changes: tuple[ChangeWords, ...] = ()
+    since: str = ""
 
 
 def version_rows(
     snapshot: OpenBackupSnapshot, task: OpenTask, *, asks_newest: bool
 ) -> tuple[VersionRow, ...]:
-    """What is loaded, from the original on, and what the task adds to it."""
+    """What is loaded, from the original on, and what the task adds to it.
+
+    What each update changed is for Restore, where the user goes from one to the next.
+    """
 
     rows = [
         VersionRow(
@@ -51,6 +66,8 @@ def version_rows(
             version.words,
             "newest" if version.is_newest else "gap" if version.fingerprint is None else "loaded",
             version.index if version.state == "usable" else None,
+            changes=version.change_counts if task == "restore" else (),
+            since=version.since if task == "restore" else "",
         )
         for version in snapshot.versions
     ]
@@ -64,8 +81,7 @@ def version_rows(
         elif task in _MADE:
             rows.append(VersionRow(_MADE[task], "", "making"))
     if rows:
-        last = rows[-1]
-        rows[-1] = VersionRow(last.name, last.words, last.look, last.index, last=True)
+        rows[-1] = replace(rows[-1], last=True)
     return tuple(rows)
 
 
@@ -87,12 +103,26 @@ class VersionItem(ListItem):
         self.row = row
 
     def compose(self) -> ComposeResult:
+        row = self.row
+        below = [Label(row.since, classes="words")] if row.since else []
+        # Without anything to say, the line is there for the link to the next version.
+        if row.words or not row.changes:
+            below.append(Label(shown_text(row.words), classes="words", markup=False))
+        lines = len(below) + bool(row.changes)
         with Vertical(classes="rail"):
-            yield Label(_RAILS[self.row.look])
-            yield Label("" if self.row.last else "│", classes="link")
+            yield Label(_RAILS[row.look])
+            yield Label("" if row.last else "\n".join("│" * lines), classes="link")
         with Vertical(classes="version"):
-            yield Label(shown_text(self.row.name), classes="name", markup=False)
-            yield Label(shown_text(self.row.words), classes="words", markup=False)
+            yield Label(shown_text(row.name), classes="name", markup=False)
+            if row.changes:
+                yield Horizontal(*self._change_labels(), classes="changes")
+            yield from below
+
+    def _change_labels(self) -> Iterator[Label]:
+        for number, change in enumerate(self.row.changes):
+            if number:
+                yield Label(", ")
+            yield Label(change.words, classes=f"-{change.change}")
 
 
 class VersionList(ListView):
