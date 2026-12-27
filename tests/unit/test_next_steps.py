@@ -1,7 +1,7 @@
 """What `ethernity run` tells the user to do after new documents were saved.
 
 Backup and restore are held by ``tests/integration/run_output_real.txt``, and Add files by
-``tests/integration/test_add_files_review_execution.py``.
+``tests/unit/test_add_files_review_execution.py``.
 """
 
 from __future__ import annotations
