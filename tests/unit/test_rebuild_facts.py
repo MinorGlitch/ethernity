@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from random import Random
 
 import pytest
 from pypdf import PdfReader
 
+from ethernity.formats.manifest import BackupFile
 from ethernity.tasks.backup_snapshot import SourceForm
 from ethernity.tasks.held_work import held_work
+from ethernity.tasks.kept_size import KeptSize
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.open_backup import (
     BackupSource,
@@ -182,6 +185,24 @@ def test_a_real_rebuild_makes_what_was_counted(tmp_path: Path) -> None:
     assert sheets_to_make(snapshot).passphrase_is_printed
     assert "marmalade" in printed.lower()
     assert PASSPHRASE not in repr((count, key, read_contents(run)))
+
+
+def test_a_kept_size_belongs_to_the_version_that_was_read(tmp_path: Path) -> None:
+    """The pages on the disk can be those of another version than the snapshot tells."""
+
+    held = opened(write_scans(tmp_path / "old", backup=small_backup().signed))
+    state = RebuildTaskState()
+    held.fill("rebuild", state)
+    snapshot = held.snapshot
+    assert snapshot is not None
+    contents, kept = read_contents(state), KeptSize()
+    first = count_rebuild(state, snapshot, contents, kept=kept)
+    much = (BackupFile("photo.bin", Random(1).randbytes(12_000), 1),)
+    other = replace(contents, files=much, fingerprint="0" * 64)
+
+    found = count_rebuild(state, snapshot, other, kept=kept)
+
+    assert found == count_rebuild(state, snapshot, other) != first
 
 
 # What is made

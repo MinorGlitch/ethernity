@@ -32,6 +32,7 @@ from ethernity.tasks.endings import StoryAct, place_name
 from ethernity.tasks.endings.rebuild import RebuildStories
 from ethernity.tasks.file_scan import FileRow, format_size
 from ethernity.tasks.file_summary import format_count
+from ethernity.tasks.kept_size import KeptSize
 from ethernity.tasks.models import DocumentKind, TaskIssue
 from ethernity.tasks.open_backup import OpenBackupSnapshot
 from ethernity.tasks.output_checks import planned_backup_output
@@ -118,10 +119,12 @@ class RebuildPanel(PrintingPanel):
         *,
         check_folder: Callable[[RebuildTaskState, Path], TaskIssue | None] = check_rebuild_folder,
         read: ReadContents = read_contents,
-        count: CountPages = count_rebuild,
+        count: CountPages | None = None,
     ) -> None:
         super().__init__(id=id)
-        self._read, self._lay_out = read, count
+        self._read = read
+        # How large the newest version is when it is packed again, for the counts of this panel.
+        self._lay_out: CountPages = count or partial(count_rebuild, kept=KeptSize())
         self._check_folder = check_folder
         # What the workers were asked last, and what they found.
         self._counting: Hashable = None
@@ -322,11 +325,11 @@ class RebuildPanel(PrintingPanel):
         count = RebuildCount(problem=BACKUP_NOT_READ)
         with Attempt():
             async with facts.opened.turn:
-                run = await asyncio.to_thread(rebuild_to_run, state, facts.folder)
-                contents = await ExecutionControl().run_in_thread(partial(self._read, run))
+                # Not ``rebuild_to_run``: that looks at every page for sheets, for the run.
+                contents = await ExecutionControl().run_in_thread(partial(self._read, state))
             count = RebuildCount(problem=PAGES_NOT_COUNTED)
             count = await ExecutionControl().run_in_thread(
-                partial(self._lay_out, run, snapshot, contents)
+                partial(self._lay_out, state, snapshot, contents)
             )
         if key == self._counting:
             self._count = count

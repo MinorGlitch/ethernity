@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -50,6 +51,7 @@ from ethernity.tasks.common_sections import (
     unlock_section,
 )
 from ethernity.tasks.file_summary import display_path, format_count
+from ethernity.tasks.kept_size import COUNTED_AS_MADE_AT, KeptSize
 from ethernity.tasks.models import (
     DocumentKind,
     PreviewItem,
@@ -370,8 +372,12 @@ def _newest_fingerprint(snapshot: OpenBackupSnapshot) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class RebuiltContents:
-    """What goes into the new backup. It is decrypted, so don't keep it."""
+    """What goes into the new backup. It is decrypted, so don't keep it.
 
+    ``fingerprint`` is that of the version it was read from.
+    """
+
+    fingerprint: str
     manifest: BackupManifest = field(repr=False)
     files: tuple[BackupFile, ...] = field(repr=False)
     passphrase: str = field(repr=False)
@@ -423,6 +429,7 @@ def read_contents(state: RebuildTaskState) -> RebuiltContents:
     plan = plan_from_request(replace(request.recovery_request(), scan_paths=pages), session=session)
     newest = session.recover_chain(plan)
     return RebuiltContents(
+        newest.head.doc_hash.hex(),
         newest.manifest,
         tuple(BackupFile(entry.path, data, entry.mtime) for entry, data in newest.extracted),
         plan.passphrase,
@@ -433,8 +440,13 @@ def count_rebuild(
     state: RebuildTaskState,
     snapshot: OpenBackupSnapshot,
     contents: RebuiltContents,
+    *,
+    kept: KeptSize | None = None,
 ) -> RebuildCount:
-    """Lay the new backup out and count its pages. Call it from a worker."""
+    """Lay the new backup out and count its pages. Call it from a worker.
+
+    Give every count of one panel the same ``kept``, and each version is packed only once.
+    """
 
     sheets = sheets_to_make(snapshot)
     try:
@@ -442,9 +454,12 @@ def count_rebuild(
         config = apply_render_style(config, state.design)
         if state.qr_chunk_size is not None:
             config = replace(config, qr_chunk_size=state.qr_chunk_size)
-        estimate = _estimate(contents, config)
-        if estimate is None:
+        pack = partial(_packed_bytes, contents)
+        # What a version holds never changes, so its fingerprint alone decides the size.
+        size = pack() if kept is None else kept.of(lambda: contents.fingerprint, pack)
+        if size > MAX_CIPHERTEXT_BYTES:
             return RebuildCount(problem=TOO_LARGE)
+        estimate = _estimate(size, config)
         plan = plan_backup_pages(
             PagePlanRequest(
                 estimate=estimate,
@@ -465,8 +480,8 @@ def count_rebuild(
     return RebuildCount(plan=replace(plan, documents=documents))
 
 
-def _estimate(contents: RebuiltContents, config: AppConfig) -> BackupEstimate | None:
-    """Pack the files as the core does and lay out as many codes. None when it is too much."""
+def _packed_bytes(contents: RebuiltContents) -> int:
+    """Pack the files as the core does. Returns only how large they are after encryption."""
 
     manifest = contents.manifest
     document, _ = encode_standalone_backup(
@@ -475,11 +490,15 @@ def _estimate(contents: RebuiltContents, config: AppConfig) -> BackupEstimate | 
         input_roots=manifest.input_roots,
         sealed=manifest.sealed,
         signing_seed=manifest.signing_seed,
+        created_at=COUNTED_AS_MADE_AT,
     )
-    size = standalone_ciphertext_bytes(len(document))
-    if size > MAX_CIPHERTEXT_BYTES:
-        return None
     cancellation_point()
+    return standalone_ciphertext_bytes(len(document))
+
+
+def _estimate(size: int, config: AppConfig) -> BackupEstimate:
+    """Lay out as many codes as an encrypted backup of this size has."""
+
     main, no_id = framing.FrameType.MAIN_DOCUMENT, bytes(framing.DOC_ID_LEN)
     frames = chunk_payload(
         bytes(size),
