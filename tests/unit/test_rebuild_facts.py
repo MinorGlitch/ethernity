@@ -33,6 +33,7 @@ from ethernity.tasks.rebuild import (
     check_rebuild_folder,
     count_rebuild,
     documents_to_rebuild,
+    left_out_note,
     read_contents,
     rebuild_choices,
     rebuild_count_key,
@@ -46,7 +47,13 @@ from ethernity.tasks.rebuild import (
 )
 from ethernity.tasks.recovery_inputs import CheckedSheet
 from ethernity.tasks.settings import SettingsTaskState
-from tests.unit.small_backups import PASSPHRASE, SETTINGS, small_backup, write_scans
+from tests.unit.small_backups import (
+    PASSPHRASE,
+    SETTINGS,
+    small_backup,
+    updates_on_another,
+    write_scans,
+)
 
 ORIGINAL, MIDDLE, NEWEST = "aa" * 32, "bb" * 32, "cc" * 32
 SNAPSHOT = OpenBackupSnapshot(
@@ -185,6 +192,23 @@ def test_a_real_rebuild_makes_what_was_counted(tmp_path: Path) -> None:
     assert sheets_to_make(snapshot).passphrase_is_printed
     assert "marmalade" in printed.lower()
     assert PASSPHRASE not in repr((count, key, read_contents(run)))
+
+
+def test_a_real_rebuild_leaves_out_the_files_that_the_newest_version_lacks(tmp_path: Path) -> None:
+    # Updates 02 and 03 were made without update 01, which added a photo.
+    forked = [frame for document in updates_on_another() for frame in document.signed]
+    pages = write_scans(tmp_path / "old", backup=small_backup(updates=1).signed, fork=forked)
+    held, state = opened(pages), RebuildTaskState()
+    held.fill("rebuild", state)
+    snapshot = held.snapshot
+    assert snapshot is not None and snapshot.newest is not None
+
+    rebuilt = {file.path for file in read_contents(state).files}
+
+    earlier = {path for version in snapshot.versions[:-1] for path, _ in version.files}
+    assert earlier - rebuilt == set(snapshot.newest.lacking) == {"photos/a.jpg"}
+    assert rebuilt == {path for path, _ in snapshot.newest.files}
+    assert left_out_note(snapshot) == "1 file of an earlier version will be left out."
 
 
 def test_a_kept_size_belongs_to_the_version_that_was_read(tmp_path: Path) -> None:

@@ -18,12 +18,17 @@ from tests.support.desk_pictures import (
     photograph,
 )
 from tests.support.desk_rebuild import RebuildDesk, pictured_rebuild
-from tests.support.desk_restore import PICTURED, with_files
+from tests.support.desk_restore import PICTURED, with_files, with_versions
 
 Take = Callable[[Size], Awaitable[str]]
 
 WITH_SHEETS = with_files(PICTURED, sheets=(sheet(1), sheet(2), sheet(3)))
 BARE = with_files(PICTURED, by_passphrase=True)
+# The newest version was made without update 01, so it lacks the photo that came with that one.
+_FILES = dict(PICTURED)
+LACKING = with_versions(
+    _FILES, _FILES | {"photos/summer.jpg": 70_000}, _FILES | {"notes.txt": 300}, by_passphrase=True
+)
 
 
 async def _asked(size: Size) -> str:
@@ -36,6 +41,13 @@ async def _bare(size: Size) -> str:
     async with pictured_rebuild(size, BARE) as desk:
         await desk.say_newest()
         await desk.wait_to_see("1 question left", "g print in guide", "about 2")
+        return await photograph(desk.desk)
+
+
+async def _lacking(size: Size) -> str:
+    async with pictured_rebuild(size, LACKING) as desk:
+        await desk.say_newest()
+        await desk.wait_to_see("g print in guide", "not in this one", "left out.")
         return await photograph(desk.desk)
 
 
@@ -94,6 +106,7 @@ PICTURES = [
     *(Picture("rebuild", size, _asked) for size in (USUAL, SMALLEST, LARGE)),
     *(Picture("bare", size, _bare) for size in (USUAL, SMALLEST, LARGE)),
     Picture("bare-agreed", USUAL, _bare_agreed),
+    *(Picture("rebuild-lacking", size, _lacking) for size in (USUAL, SMALLEST)),
     *(Picture("options-rebuild", size, _options("down", "left")) for size in (USUAL, LARGE)),
     Picture("rebuild-confirm", USUAL, _look(MAKE_IT, WITH_SHEETS)),
     *(Picture("bare-confirm", size, _look(PRINT_IT, BARE)) for size in (USUAL, SMALLEST, LARGE)),
