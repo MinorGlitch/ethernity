@@ -36,7 +36,7 @@ from ethernity.tasks.backup_snapshot import (
 )
 from ethernity.tasks.file_looks import RunningLooks
 from ethernity.tasks.fingerprint import FingerprintMatch
-from ethernity.tasks.papers import STILL_READING, PapersFacts, Stage, papers_facts
+from ethernity.tasks.papers import STILL_READING, TO_OPEN, PapersFacts, Stage, papers_facts
 from ethernity.tasks.read_files import FileCodes, ReadFiles
 from ethernity.tasks.recovery_inputs import CheckedSheet
 from ethernity.tasks.sheet_trial import PagesTrial, SheetTrial
@@ -151,6 +151,7 @@ class OpenBackup:
     def papers(self, stage: Stage, *, looks_at_pages: bool = False) -> PapersFacts:
         """The papers of the backup for the screen: while it is read, locked, or has a problem.
 
+        While nothing is open they tell what a backup needs, whatever the stage.
         While it is read again for a shard or a passphrase, the pages are the ones of before.
         Only missing pages are a problem that the papers can show.
 
@@ -159,7 +160,7 @@ class OpenBackup:
         """
 
         if self._source is None:
-            return PapersFacts()
+            return TO_OPEN
         found, read, last = self.snapshot, self._read, self._snapshot
         unlocking = False
         if stage == "reading" and read is not None and read.source == self._source:

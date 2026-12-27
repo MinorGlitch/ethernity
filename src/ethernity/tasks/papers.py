@@ -26,7 +26,7 @@ PaperState = FileState
 PaperKind = Literal["page", "shard", "signing_shard", "empty", "gap"]
 # What a paper says about itself: nothing yet, being read, fine, less than it should have, unused.
 Tone = Literal["quiet", "busy", "good", "asks", "wrong"]
-Stage = Literal["reading", "locked", "problem"]
+Stage = Literal["nothing", "reading", "locked", "problem"]
 
 STILL_READING = "Still reading it"
 UNLOCKING = "Unlocking it"
@@ -80,6 +80,15 @@ class Asked:
 
 
 @dataclass(frozen=True, slots=True)
+class Needed:
+    """What it takes to open a backup, in words: every page, and the shards or the passphrase."""
+
+    pages: str = "Every page"
+    shards: str = "Shards"
+    passphrase: str = "Passphrase"
+
+
+@dataclass(frozen=True, slots=True)
 class PapersFacts:
     """Everything the screen shows of the papers.
 
@@ -90,6 +99,7 @@ class PapersFacts:
     - ``title`` and ``fact`` are the heading. ``wrong`` is whether pages are missing.
     - ``doing`` says what goes on now, for the bar. Empty while nothing does.
     - ``asked`` is None when nothing better can be said than the app says anyway.
+    - ``needed`` is there only while nothing is open.
     """
 
     papers: tuple[Paper, ...] = ()
@@ -103,6 +113,10 @@ class PapersFacts:
     unlocking: bool = False
     wrong: bool = False
     asked: Asked | None = None
+    needed: Needed | None = None
+
+
+TO_OPEN = PapersFacts(title="Open a backup", needed=Needed())
 
 
 def papers_facts(
@@ -611,8 +625,10 @@ def listed(numbers: Sequence[int], joined: str) -> str:
 
 __all__ = [
     "STILL_READING",
+    "TO_OPEN",
     "UNLOCKING",
     "Asked",
+    "Needed",
     "Paper",
     "PaperKind",
     "PaperState",

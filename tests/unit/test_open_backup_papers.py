@@ -10,7 +10,7 @@ import pytest
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenProblem, Unlocks
 from ethernity.tasks.open_backup import OpenBackup
 from ethernity.tasks.page_layouts import PageLayout
-from ethernity.tasks.papers import Asked, PapersFacts
+from ethernity.tasks.papers import TO_OPEN, Asked, PapersFacts
 from ethernity.tasks.read_files import (
     Began,
     DocumentCodes,
@@ -340,14 +340,44 @@ def test_a_closed_backup_leaves_no_papers_behind() -> None:
 
     backup.close()
 
-    assert backup.papers("reading") == PapersFacts()
+    assert backup.papers("nothing") == TO_OPEN
 
 
-def test_the_next_backup_begins_without_the_papers_of_the_last() -> None:
+def test_nothing_open_shows_what_a_backup_needs() -> None:
+    facts = OpenBackup().papers("nothing")
+
+    assert facts.needed is not None
+    assert (facts.needed.pages, facts.needed.shards) == ("Every page", "Shards")
+    assert facts.needed.passphrase == "Passphrase"
+    assert facts == PapersFacts(title="Open a backup", needed=facts.needed)
+
+
+def test_what_a_backup_needs_is_not_shown_once_one_is_loaded() -> None:
+    backup = OpenBackup()
+    backup.load(BackupSource("files", PHOTOS))
+    assert backup.papers("reading") == PapersFacts(doing="Still reading it")
+
+    for step in (Expected(PHOTOS), photo(1)):
+        backup.note(step)
+        assert backup.papers("reading").needed is None
+    store(backup, LOCKED)
+    assert backup.papers("locked").needed is None
+
+
+@pytest.mark.parametrize("closed_between", [False, True])
+def test_the_next_backup_begins_without_the_papers_of_the_last(closed_between: bool) -> None:
     backup = opened(1, 2, 3)
     store(backup, LOCKED)
+    load_shard(backup, 1)
+    last = backup.papers("reading")
+    assert (last.gathered, last.pages, len(last.papers)) == (True, 3, 4)
 
+    if closed_between:
+        backup.close()
     backup.load(BackupSource("files", (Path("other.jpg"),)))
 
-    assert backup.reading().read_before == ReadFiles()
+    # No paper, no place, no pile, no word and no count of the last one.
     assert backup.papers("reading") == PapersFacts(doing="Still reading it")
+    assert backup.reading().read_before == ReadFiles()
+    backup.note(Expected((Path("other.jpg"),)))
+    assert names(backup.papers("reading")) == ["other"]
