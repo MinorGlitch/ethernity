@@ -59,7 +59,7 @@ def test_the_app_looks_for_updates_unless_that_is_switched_off(
     monkeypatch.setattr(
         root_entrypoint,
         "DeskApp",
-        lambda *, updates, setup: started.append(updates is not None),
+        lambda *, updates, setup, terminal: started.append(updates is not None),
     )
     monkeypatch.setattr(root_entrypoint.bootstrap, "run_app", lambda _app: None)
     if switched_off:
@@ -83,7 +83,9 @@ def test_the_app_offers_the_first_setup_unless_that_is_switched_off(
 ) -> None:
     started = []
     monkeypatch.setattr(
-        root_entrypoint, "DeskApp", lambda *, updates, setup: started.append(setup is not None)
+        root_entrypoint,
+        "DeskApp",
+        lambda *, updates, setup, terminal: started.append(setup is not None),
     )
     monkeypatch.setattr(root_entrypoint.bootstrap, "run_app", lambda _app: None)
     if switched_off:
@@ -106,7 +108,7 @@ def test_nothing_the_command_starts_loads_the_old_app() -> None:
         [sys.executable, "-c", script], check=True, capture_output=True, text=True
     ).stdout.split()
     assert "ethernity.app.desk.app" in loaded
-    shell = ("bootstrap", "browser", "desktop_session", "desktop_tray")
+    shell = ("bootstrap", "browser", "desktop_session", "desktop_tray", "terminal_colours")
     shared = ("desk", "output_paths", "path_selection")
     kept = {f"ethernity.app.{name}" for name in (*shell, *shared)}
     assert [
