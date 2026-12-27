@@ -225,6 +225,24 @@ def test_ctrl_c_leaves_the_terminal_as_it_was(monkeypatch: pytest.MonkeyPatch) -
         assert _state(terminal) == before
 
 
+def test_a_terminal_that_goes_away_leaves_no_signal_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def gone(*_: object) -> None:
+        raise termios.error(5, "Input/output error")
+
+    with _terminal() as (terminal, _):
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+        monkeypatch.setattr(terminal_colours, "FIRST_WAIT", 0.05)
+        monkeypatch.setattr(terminal_colours.termios, "tcflush", gone)
+        try:
+            assert ask_colours(terminal, terminal) is None
+            assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == before
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
+            monkeypatch.undo()
+
+
 def test_what_is_no_terminal_tells_nothing() -> None:
     source, target = os.pipe()
     try:

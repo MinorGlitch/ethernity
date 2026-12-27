@@ -112,10 +112,13 @@ def _reading_keys(source: int) -> Iterator[None]:
         tty.setcbreak(source, termios.TCSANOW)
         yield
     finally:
-        # Drop what came too late to be read.
-        termios.tcflush(source, termios.TCIFLUSH)
-        termios.tcsetattr(source, termios.TCSANOW, before)
-        signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+        try:
+            # Drop what came too late to be read.
+            termios.tcflush(source, termios.TCIFLUSH)
+            termios.tcsetattr(source, termios.TCSANOW, before)
+        finally:
+            # Also when the terminal has gone meanwhile, and the lines above raise.
+            signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
 
 
 def _read(
