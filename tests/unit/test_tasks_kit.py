@@ -247,7 +247,7 @@ def test_a_kit_with_high_qr_correction_is_counted(tmp_path: Path, level: str) ->
 
 
 def test_a_density_that_no_code_holds_is_named_as_the_reason() -> None:
-    count = count_kit(PrintKitTaskState(chunk_size=3900))
+    count = count_kit(PrintKitTaskState(chunk_size=8000))
     assert count.problem is not None
     assert "More options" in count.problem.message
 
