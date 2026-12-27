@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -30,7 +30,9 @@ from ethernity.tasks.replace_recovery_docs import (
     step_replace_choice,
 )
 from ethernity.tasks.restore import RestoreTaskState
+from ethernity.workflows.recovery import scanned_files
 from ethernity.workflows.shared.events import event_session
+from ethernity.workflows.shared.source_files import source_files_version
 from tests.support.counted_scans import CountedScans, count_scans, write_pdf, write_picture
 from tests.unit.small_backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
@@ -492,6 +494,154 @@ def test_a_refused_look_takes_nothing_from_the_open_backup_or_from_another_look(
     desk.read()
 
     assert scans.counts == once(*PAGES, "torn.png", "later.pdf")
+
+
+def test_a_look_that_was_stopped_leaves_nothing_while_another_goes_on(
+    small: SmallBackup, will: Path, tmp_path: Path, scans: CountedScans
+) -> None:
+    """Each look takes back what it scanned itself, and leaves the other its pages."""
+
+    folder = write_scans(tmp_path / "shards", shard=small.sheets(needed=2, total=3))
+    stopped, other = (folder / f"shard-{number}.png" for number in (1, 2))
+    desk = opened(files_in(will))
+
+    def stop() -> PagesToAdd:
+        check_pages([stopped])
+        raise InterruptedError
+
+    def look() -> PagesToAdd:
+        found = check_pages([other])
+        with pytest.raises(InterruptedError):
+            desk.backup.keeping_scans(stop)()
+        return found
+
+    assert desk.backup.keeping_scans(look)().usable == (other,)
+    desk.backup.load_sheets([stopped, other])
+    desk.read()
+
+    assert scans.counts == once(*PAGES, "shard-2.png") | {"shard-1.png": 2}
+
+
+def test_a_look_that_was_stopped_leaves_another_one_the_same_pages(
+    will: Path, later: Path, scans: CountedScans
+) -> None:
+    desk = opened(files_in(will))
+
+    def stop() -> PagesToAdd:
+        check_pages([later])
+        raise InterruptedError
+
+    def look() -> PagesToAdd:
+        found = check_pages([later])
+        with pytest.raises(InterruptedError):
+            desk.backup.keeping_scans(stop)()
+        return found
+
+    assert desk.backup.keeping_scans(look)().usable == (later,)
+    desk.backup.add_pages([later])
+
+    assert desk.read().documents == 2
+    assert scans.counts == once(*PAGES, "later.pdf")
+
+
+def test_a_reading_leaves_a_look_that_goes_on_its_pages(
+    small: SmallBackup, will: Path, later: Path, tmp_path: Path, scans: CountedScans
+) -> None:
+    """The user loads a shard while the folder of the update is looked at."""
+
+    shard = write_scans(tmp_path / "shards", shard=small.sheets(needed=2, total=3)) / "shard-1.png"
+    desk = opened(files_in(will))
+
+    def look() -> PagesToAdd:
+        found = check_pages([later])
+        desk.backup.load_sheets([shard])
+        desk.read()
+        return found
+
+    assert desk.backup.keeping_scans(look)().usable == (later,)
+    desk.backup.add_pages([later])
+
+    assert desk.read().documents == 2
+    assert scans.counts == once(*PAGES, "shard-1.png", "later.pdf")
+
+
+def test_a_reading_after_a_look_forgets_what_was_not_loaded(
+    small: SmallBackup, will: Path, later: Path, tmp_path: Path, scans: CountedScans
+) -> None:
+    shard = write_scans(tmp_path / "shards", shard=small.sheets(needed=2, total=3)) / "shard-1.png"
+    desk = opened(files_in(will))
+    assert desk.backup.keeping_scans(partial(check_pages, [later]))().usable == (later,)
+    desk.backup.load_sheets([shard])
+    desk.read()
+
+    desk.backup.add_pages([later])
+    desk.read()
+
+    assert scans.counts == once(*PAGES, "shard-1.png") | {"later.pdf": 2}
+
+
+def test_two_looks_at_a_refused_folder_leave_nothing(
+    small: SmallBackup, will: Path, tmp_path: Path, scans: CountedScans
+) -> None:
+    """A look that ends within another one at the same folder. Both find the bad file."""
+
+    folder = write_scans(tmp_path / "shards", shard=small.sheets(needed=2, total=3))
+    (folder / "torn.png").write_bytes(b"no picture")
+    desk = opened(files_in(will))
+    look = partial(check_update_folder, folder)
+
+    def look_twice() -> UpdateFolderCheck:
+        desk.backup.keeping_scans(look)()
+        return look()
+
+    assert desk.backup.keeping_scans(look_twice)().usable == ()
+    before = scans.counts["shard-1.png"]
+    desk.backup.load_sheets([folder / "shard-1.png"])
+    desk.read()
+
+    assert scans.counts["shard-1.png"] == before + 1
+
+
+def test_a_page_that_changed_after_the_look_is_scanned_again_when_it_is_loaded(
+    small: SmallBackup, will: Path, later: Path, scans: CountedScans
+) -> None:
+    desk = opened(files_in(will), PASSPHRASE)
+    assert desk.backup.keeping_scans(partial(check_pages, [later]))().usable == (later,)
+    other = small_backup(updates=1, seed=b"o" * 32).updates[0].signed
+    write_pdf(later.with_name("other.pdf"), map(encode_frame, other)).replace(later)
+
+    desk.backup.add_pages([later])
+
+    assert desk.read().documents == 1
+    assert desk.words
+    assert scans.counts == once(*PAGES) | {"later.pdf": 2}
+
+
+def test_taking_over_a_reading_looks_at_no_file(
+    will: Path, scans: CountedScans, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``store`` is called on the thread of the screen, where a slow disk would stop everything."""
+
+    looked_at: list[str] = []
+
+    def noted(paths: Iterable[str | Path | None]) -> str:
+        files = tuple(paths)
+        looked_at.extend(Path(file).name for file in files if file is not None)
+        return source_files_version(files)
+
+    desk = opened(files_in(will))
+    reading = desk.backup.reading()
+    found = read_backup(reading)
+    monkeypatch.setattr(scanned_files, "source_files_version", noted)
+
+    assert desk.backup.store(reading, found)
+    in_store = tuple(looked_at)
+    looked_at.clear()
+    desk.backup.keeping_scans(partial(check_pages, [will / "page-1.png"]))()
+
+    assert looked_at, "What asks for a kept scan looks at the file, and that is counted here"
+    assert in_store == ()
+    assert scans.counts == once(*PAGES)
 
 
 @pytest.mark.usefixtures("scans")

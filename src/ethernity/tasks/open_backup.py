@@ -34,6 +34,7 @@ from ethernity.tasks.backup_snapshot import (
     files_with,
     scans_in,
 )
+from ethernity.tasks.file_looks import RunningLooks
 from ethernity.tasks.fingerprint import FingerprintMatch
 from ethernity.tasks.papers import STILL_READING, PapersFacts, Stage, papers_facts
 from ethernity.tasks.read_files import FileCodes, ReadFiles
@@ -93,6 +94,7 @@ class OpenBackup:
         # The tasks have copies of the sessions, which go on with the scans they had.
         self._scans.close()
         self._scans = ScannedFiles()
+        self._looks = RunningLooks(self._scans)
         self._session = RecoverySession(scans=self._scans)
         self._unsigned_session = RecoverySession(scans=self._scans)
         self._read: BackupReading | None = None
@@ -285,21 +287,27 @@ class OpenBackup:
 
         What it scans is kept for the backup that is open now, also when another one is opened
         before the look begins or ends. Nothing stays of what can't be used, nor of a look that
-        is stopped.
+        is stopped before its last file. When it is stopped after that, what can be used stays
+        until ``store`` takes over the next reading or the backup is closed. What another look has
+        asked for stays while that one goes on.
         """
 
-        return partial(self._look_with, self._scans, look)
+        return partial(self._look_with, self._scans, self._looks, look)
 
-    def _look_with(self, scans: ScannedFiles, look: Callable[[], _Found]) -> _Found:
-        asked = _AskedScans(scans)
+    def _look_with(
+        self, scans: ScannedFiles, looks: RunningLooks, look: Callable[[], _Found]
+    ) -> _Found:
+        asked = looks.begin()
         usable: tuple[Path, ...] = ()
         try:
             with frame_inputs.scan_store(asked):
                 found = look()
             usable = tuple(found.usable)
         finally:
+            looks.end(asked)
             # Another look or a reading can go on beside this one, and keeps what it scanned.
-            scans.keep_only((*self._loaded_files(), *usable), among=asked.files)
+            used = (*self._loaded_files(), *looks.files(), *usable)
+            scans.keep_only(used, among=asked.files)
         return found
 
     def _loaded_files(self) -> tuple[Path, ...]:
@@ -317,7 +325,10 @@ class OpenBackup:
             return False
         self._read, self._snapshot, self._unlocks = reading, snapshot, None
         # A shard that is no longer loaded must not stay in memory.
-        self._scans.keep_only(self._loaded_files())
+        # This is the thread of the screen, so it does not ask the disk whether a file has changed.
+        # Whatever asks for its scan does. A look that goes on forgets its own files in the end.
+        used = (*self._loaded_files(), *self._looks.files())
+        self._scans.keep_only(used, look_at_disk=False)
         self._files = self._files.with_shards(reading.sheet_files)
         newest = snapshot.newest.fingerprint if snapshot.newest is not None else None
         if self._answer is not None and newest is not None and self._answer[1] != newest:
@@ -492,21 +503,6 @@ class OpenBackup:
         if fingerprint is None:
             raise ValueError("The backup is not open yet.")
         return fingerprint
-
-
-class _AskedScans:
-    """The scans of the open backup for one look, which notes the files that the look asks for."""
-
-    def __init__(self, scans: ScannedFiles) -> None:
-        self.files: set[Path] = set()
-        self._scans = scans
-
-    def payloads_of(self, path: Path, scan: Callable[[], list[bytes]]) -> list[bytes]:
-        self.files.add(path)
-        return self._scans.payloads_of(path, scan)
-
-    def forget(self, path: Path) -> None:
-        self._scans.forget(path)
 
 
 def look_for_sheets_among_pages(state: RecoveryTaskState) -> None:

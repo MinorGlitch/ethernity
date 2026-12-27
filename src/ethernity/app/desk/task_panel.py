@@ -7,7 +7,7 @@ from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import ClassVar, Literal, TypeVar
+from typing import Any, ClassVar, Literal, TypeVar
 
 from textual import on, work
 from textual.app import ComposeResult
@@ -109,6 +109,27 @@ class BarFacts:
     value: str = ""
 
 
+@dataclass(slots=True, eq=False)
+class _FolderLook:
+    """A look at the folder to save in that goes on, and what is asked of it.
+
+    ``again`` is True when the disk can have changed since the last look has begun.
+    """
+
+    wanted: Hashable
+    look: Callable[[], Any]
+    take: Callable[[Any], None]
+    again: bool = True
+    worker: Worker[None] | None = None
+
+    @property
+    def goes_on(self) -> bool:
+        """Whether it will still take what it finds. A stopped one can have never begun."""
+
+        worker = self.worker
+        return worker is not None and not (worker.is_finished or worker.is_cancelled)
+
+
 class TaskPanel(Vertical):
     """One task on an opened backup: everything at the right of the slab "Backup".
 
@@ -157,6 +178,7 @@ class TaskPanel(Vertical):
         self._options: OptionsDialog | None = None
         # What the look at the folder was for.
         self._looked_at: Hashable = None
+        self._folder_look: _FolderLook | None = None
         self._review: Literal["no", "asked", "passed on"] = "no"
 
     @property
@@ -272,12 +294,21 @@ class TaskPanel(Vertical):
         This is called at each change of the task, and looks only when ``wanted`` is something
         else, or when the user comes back from another screen: the disk can have changed then.
         ``take`` gets None when a look begins.
+
+        A look at the same folder that still goes on is not stopped: at many pages it takes long.
+        It is done once more when it ends, and only what that finds is taken.
         """
 
-        if (wanted, self._visit) != self._looked_at:
-            self._looked_at = wanted, self._visit
-            take(None)
-            self._find_out(look, take)
+        if (wanted, self._visit) == self._looked_at:
+            return
+        self._looked_at = wanted, self._visit
+        take(None)
+        going_on = self._folder_look
+        if going_on is not None and going_on.goes_on and going_on.wanted == wanted:
+            going_on.look, going_on.take, going_on.again = look, take, True
+            return
+        self._folder_look = _FolderLook(wanted, look, take)
+        self._folder_look.worker = self._find_out(self._folder_look)
 
     def ask_for_review(self) -> None:
         """The user wants to go on to the last look. A second press changes nothing."""
@@ -384,10 +415,12 @@ class TaskPanel(Vertical):
         self._options = None
 
     @work(group="folder", exclusive=True, description="Look at the folder to save in")
-    async def _find_out(
-        self, look: Callable[[], _Answer], take: Callable[[_Answer | None], None]
-    ) -> None:
-        take(await ExecutionControl().run_in_thread(look))
+    async def _find_out(self, asked: _FolderLook) -> None:
+        while asked.again:
+            asked.again = False
+            found = await ExecutionControl().run_in_thread(asked.look)
+            if not asked.again:
+                asked.take(found)
 
     @on(Worker.StateChanged)
     def wait_for_change(self, event: Worker.StateChanged) -> None:
