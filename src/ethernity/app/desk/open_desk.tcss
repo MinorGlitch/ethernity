@@ -213,6 +213,10 @@ OpenDesk {
                 padding: 0 1;
                 color: $muted;
             }
+            .lack {
+                padding: 0 1;
+                color: $warning;
+            }
             .changes {
                 height: 1;
                 padding: 0 1;

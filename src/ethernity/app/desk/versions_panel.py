@@ -39,7 +39,8 @@ _MADE: dict[OpenTask, str] = {
 class VersionRow:
     """One line of the graph. ``index`` is None when it is not a version to choose.
 
-    ``changes`` are how many files are new or changed. ``since`` says from where on, where that is
+    ``changes`` are how many files are new or changed. ``lack`` says how many files of the
+    version before it are not in it. ``since`` says from where on both are counted, where that is
     not the version right before it.
     """
 
@@ -49,6 +50,7 @@ class VersionRow:
     index: int | None = None
     last: bool = False
     changes: tuple[ChangeWords, ...] = ()
+    lack: str = ""
     since: str = ""
 
 
@@ -67,6 +69,7 @@ def version_rows(
             "newest" if version.is_newest else "gap" if version.fingerprint is None else "loaded",
             version.index if version.state == "usable" else None,
             changes=version.change_counts if task == "restore" else (),
+            lack=version.lack if task == "restore" else "",
             since=version.since if task == "restore" else "",
         )
         for version in snapshot.versions
@@ -104,9 +107,11 @@ class VersionItem(ListItem):
 
     def compose(self) -> ComposeResult:
         row = self.row
-        below = [Label(row.since, classes="words")] if row.since else []
+        below = [Label(row.lack, classes="lack")] if row.lack else []
+        if row.since:
+            below.append(Label(row.since, classes="words"))
         # Without anything to say, the line is there for the link to the next version.
-        if row.words or not row.changes:
+        if row.words or not (row.changes or below):
             below.append(Label(shown_text(row.words), classes="words", markup=False))
         lines = len(below) + bool(row.changes)
         with Vertical(classes="rail"):

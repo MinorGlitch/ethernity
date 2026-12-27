@@ -35,6 +35,10 @@ DEEP = SECOND | {
 }
 # The keys while the changes are offered, and while they are listed.
 OFFERED, LISTED = "c changes", "c all files"
+# What stands under the files of the last update of ``many``, and how it begins in a window
+# where it takes two lines.
+LACKS_PHOTOS = "2 files of earlier versions are not in this one: photos/a.jpg, photos/b.jpg."
+LACKS_BEGINS = "2 files of earlier versions are not in this one:"
 FOLDER = "w change folder"
 
 
@@ -168,6 +172,90 @@ async def test_the_other_tasks_show_the_versions_without_their_changes(tmp_path:
         await desk.go_to("2", "add_files")
         await desk.wait_until_gone("2 changed")
         assert desk.sees("update 01")
+    async with open_restore(tmp_path, many(), size=(160, 45)) as desk:
+        await desk.wait_to_see("2 not in this one", LACKS_PHOTOS)
+        await desk.go_to("2", "add_files")
+        await desk.wait_until_gone("not in this one")
+        assert desk.sees("update 02")
+
+
+# What a version lacks
+
+
+@on_the_desk
+async def test_an_update_says_how_many_files_of_the_one_before_it_has_not(tmp_path: Path) -> None:
+    async with open_restore(tmp_path, many(), size=(116, 34)) as desk:
+        await desk.wait_to_see("Restore files  r", LACKS_BEGINS)
+        assert said_under(desk, "update 02") == ["6 new", "2 not in this one", "newest you loaded"]
+        assert said_under(desk, "update 01") == ["2 new, 1 changed"]
+        # The words under the files are those of the chosen version.
+        await choose(desk, "update 01")
+        await desk.wait_until_gone("are not in this one")
+        await choose(desk, "update 02")
+        await desk.wait_to_see(LACKS_BEGINS, "photos/b.jpg.")
+
+
+@on_the_desk
+async def test_an_update_that_only_lacks_files_says_only_that(tmp_path: Path) -> None:
+    fewer = {path: size for path, size in FEW.items() if path != "notes.txt"}
+    async with open_restore(tmp_path, with_a_gap(FEW, fewer), size=(116, 34)) as desk:
+        await desk.wait_to_see("Restore files  r")
+        assert said_under(desk, "update 02") == ["1 not in this one", "newest you loaded"]
+        assert desk.sees("1 file of an earlier version is not in this one: notes.txt.")
+        assert OFFERED not in key_row(desk)
+
+
+@on_the_desk
+async def test_an_update_made_on_one_that_lacks_a_file_says_it_too(tmp_path: Path) -> None:
+    first, second = FEW | {"photos/a.jpg": 7}, FEW | {"keys.txt": 8}
+    snapshot = with_versions(FEW, first, second, second | {"more.txt": 9})
+    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+        # The newest version is the chosen one, and it has all files of the one before it.
+        await desk.wait_to_see("Restore files  r", "more.txt")
+        assert said_under(desk, "update 03") == ["1 new", "1 not in this one", "newest you loaded"]
+        assert said_under(desk, "update 02") == ["1 new", "1 not in this one"]
+        assert desk.sees("1 file of an earlier version is not in this one: photos/a.jpg.")
+
+
+@on_the_desk
+async def test_many_lacking_files_are_counted_and_the_words_fit_the_smallest_window(
+    tmp_path: Path,
+) -> None:
+    kept = {path: size for path, size in MANY_FILES.items() if path.startswith("accounts/")}
+    lost = len(MANY_FILES) - len(kept)
+    assert lost > 100 and len(str(lost)) == len(str(lost - 2))
+    async with open_restore(tmp_path, with_versions(MANY_FILES, kept), size=(116, 34)) as desk:
+        await desk.wait_to_see("Restore files  r", f"{lost} not in this one")
+        assert said_under(desk, "update 01") == [f"{lost} not in this one", "newest you loaded"]
+        assert desk.sees(f"{lost} files of earlier versions are not in this one:")
+        # The names take the next line, and nothing is cut off.
+        assert line_with(desk, "more.").split("▎")[-1].strip().endswith(f"{lost - 2} more.")
+
+
+@on_the_desk
+async def test_the_lacking_files_stand_with_what_is_said_about_unsigned_pages(
+    tmp_path: Path,
+) -> None:
+    snapshot = replace(many(), signatures="missing", unsigned=True)
+    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+        await desk.wait_to_see("Restore files  r", LACKS_BEGINS, "Nobody can tell")
+        lines = desk.desk.text.splitlines()
+        (lacks,) = (number for number, line in enumerate(lines) if LACKS_BEGINS in line)
+        (pages,) = (number for number, line in enumerate(lines) if "Nobody can tell" in line)
+        assert pages < lacks
+
+
+@on_the_desk
+async def test_long_paths_leave_the_list_of_files_its_room(tmp_path: Path) -> None:
+    long = {f"{folder * 50}scan.pdf": 5 for folder in ("deep/", "down/")}
+    snapshot = replace(with_versions(FEW | long, FEW), signatures="missing", unsigned=True)
+    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+        await desk.wait_to_see("Restore files  r", LACKS_BEGINS, "Nobody can tell")
+        assert desk.sees("...p/deep/deep/") and desk.sees("down/down/scan.pdf.")
+        said = [line for line in desk.desk.text.splitlines() if "deep/" in line or "down/" in line]
+        assert len(said) <= 3
+        # All files of the version are still in view.
+        assert desk.sees("legal/") and desk.sees("notes.txt")
 
 
 @on_the_desk
@@ -476,16 +564,17 @@ async def test_open_folders_stay_open_in_the_next_version(tmp_path: Path) -> Non
 
 @on_the_desk
 async def test_a_folder_opens_after_another_one_was_lost(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, many(), size=(120, 70)) as desk:
+    async with open_restore(tmp_path, many(), size=(160, 70)) as desk:
         await desk.wait_to_see("Restore files  r")
         await choose(desk, "update 01")
         await desk.wait_to_see("photos/")
         await desk.click("photos/")
         await desk.press("right")
         await desk.wait_to_see("a.jpg")
-        # The next version has no ``photos``.
+        # The next version has no ``photos``. Only the words under its files name them.
         await choose(desk, "update 02")
-        await desk.wait_until_gone("photos/")
+        await desk.wait_until_gone("a.jpg  ")
+        assert LACKS_PHOTOS in line_with(desk, "photos/")
         await desk.press("tab", "home", "right")
         await desk.wait_to_see("statement-01.pdf")
 

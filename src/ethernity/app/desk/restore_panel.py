@@ -50,6 +50,7 @@ from ethernity.tasks.restore import (
     files_inside,
     files_to_restore,
     find_files,
+    lacking_note,
     new_restore_folder,
     restore_choices,
     restore_folder_in,
@@ -117,6 +118,7 @@ class RestorePanel(TaskPanel):
     flat: reactive[bool] = reactive(False)
     above_files: reactive[str | None] = reactive(None)
     below_files: reactive[str] = reactive("")
+    lacking_files: reactive[str] = reactive("")
     file_words: reactive[str] = reactive("")
     size_words: reactive[str] = reactive("")
     around: reactive[str] = reactive("")
@@ -165,6 +167,7 @@ class RestorePanel(TaskPanel):
                 facts=RestorePanel.places,
             )
             yield Words(classes="below").data_bind(words=RestorePanel.below_files)
+            yield Words(classes="below").data_bind(words=RestorePanel.lacking_files)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Offer only the keys that do something now."""
@@ -213,6 +216,7 @@ class RestorePanel(TaskPanel):
         )
         unsigned = facts.snapshot is not None and facts.snapshot.unsigned
         self.below_files = (readiness.detail or "") if can_go_on and unsigned and readiness else ""
+        self.lacking_files = lacking_note(self.version) if self.version is not None else ""
 
     def _readiness(self, facts: DeskFacts) -> Readiness | None:
         """Whether the files can be restored. None while nobody has looked at the folder."""
