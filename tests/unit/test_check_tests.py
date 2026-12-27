@@ -1,10 +1,19 @@
 """A partial or failed local test run must not masquerade as a complete CI check."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from tooling import check_tests
+
+
+@pytest.fixture(autouse=True)
+def own_lock(monkeypatch, tmp_path_factory):
+    """These tests run inside a test run, which holds the real lock: waiting for it never ends."""
+    path = tmp_path_factory.mktemp("lock") / "new" / "check-tests.lock"
+    monkeypatch.setattr(check_tests, "LOCK", path)
+    return path
 
 
 @pytest.fixture
@@ -127,3 +136,57 @@ def test_snapshot_tests_cannot_contribute_to_coverage(commands, tmp_path):
         check_tests.main(["visual", "--coverage", "--results-dir", str(tmp_path)])
     assert error.value.code == 2
     assert not commands
+
+
+def test_only_slow_files_are_shared_between_workers(commands, tmp_path):
+    assert check_tests.main(["--results-dir", str(tmp_path)]) == 0
+    distribution = {
+        next(arg for arg in cmd if arg.startswith("tests/")): next(
+            arg for arg in cmd if arg.startswith("--dist=")
+        )
+        for cmd, _ in commands
+        if cmd[2] == "pytest"
+    }
+    assert distribution == {
+        "tests/unit": "--dist=loadfile",
+        "tests/ui": "--dist=loadfile",
+        "tests/rendering": "--dist=worksteal",
+        "tests/e2e": "--dist=loadfile",
+        "tests/visual": "--dist=load",
+    }
+
+
+_SECOND_RUN = """
+import sys
+from pathlib import Path
+from tooling import check_tests
+check_tests.LOCK = Path(sys.argv[1])
+with check_tests.one_run_at_a_time("core"):
+    print("started", flush=True)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no lock")
+def test_a_second_run_waits_for_the_first_and_says_for_which(own_lock):
+    with check_tests.one_run_at_a_time("rendering"):
+        second = subprocess.Popen(
+            [sys.executable, "-c", _SECOND_RUN, str(own_lock)],
+            cwd=check_tests.ROOT,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert second.stdout is not None
+        waiting = second.stdout.readline()
+        assert waiting.startswith("Waiting for another test run to end: rendering in ")
+        assert second.poll() is None
+    rest, _ = second.communicate(timeout=60)
+    assert rest == "started\n"
+    assert second.returncode == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no lock")
+def test_a_failed_run_lets_the_next_one_start(own_lock):
+    with pytest.raises(RuntimeError), check_tests.one_run_at_a_time("rendering"):
+        raise RuntimeError
+    with check_tests.one_run_at_a_time("core"):
+        assert own_lock.read_text(encoding="utf-8").startswith("core in ")

@@ -8,11 +8,19 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from tooling.release_resources import REQUIRED_KIT_ENTRIES
 
+if sys.platform != "win32":
+    import fcntl
+
 ROOT = Path(__file__).resolve().parents[1]
+# One file for all checkouts and worktrees of a user. Not in the temporary folder, which can
+# differ from one shell to the next.
+LOCK = Path.home() / ".cache/ethernity/check-tests.lock"
 UI_SPLIT = (
     "tests/ui",
     "--splits=2",
@@ -35,12 +43,39 @@ SUITES = {
         "portability",
     ),
 }
+# Most suites keep a file on one worker. A few rendering files take many minutes, so there an idle
+# worker takes over tests that wait on another one. Plain "load" never takes a test back.
+DISTRIBUTION = {"rendering": "worksteal", "visual": "load"}
 COVERAGE_SUITES = ("core", "rendering", "ui-1", "ui-2")
 COVERAGE_GATES = {
     "src/ethernity/*": 85,
     "src/ethernity/app/desk/*": 85,
     "tooling/document_inspector_app/*": 45,
 }
+
+
+@contextmanager
+def one_run_at_a_time(suite: str) -> Iterator[None]:
+    """Wait until no other test run of this user is at work on this machine.
+
+    Runs that overlap take several times as long, and tests that wait for the app time out. The
+    system frees the lock when a run ends in any way, so a file that is left over blocks nobody.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK.open("a+", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.seek(0)
+            print(f"Waiting for another test run to end: {lock.read().strip()}", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        lock.truncate(0)
+        lock.write(f"{suite} in {ROOT}, process {os.getpid()}\n")
+        lock.flush()
+        yield
 
 
 def run_module(module: str, *args: str, env: dict[str, str] | None = None) -> int:
@@ -56,7 +91,7 @@ def run_suite(suite: str, results: Path, *, coverage: bool = False) -> int:
         "-n",
         "logical",
         f"--maxprocesses={workers}",
-        "--dist=load" if suite == "visual" else "--dist=loadfile",
+        f"--dist={DISTRIBUTION.get(suite, 'loadfile')}",
         "--durations=30",
         f"--junitxml={results / (suite + '.xml')}",
     ]
@@ -128,12 +163,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--coverage is only for core, rendering, ui-1 and ui-2; all includes it")
     results = args.results_dir.resolve()
     results.mkdir(parents=True, exist_ok=True)
-    if args.suite == "all":
-        return run_all(results)
     if args.suite == "coverage":
         return check_coverage(results)
-    print(f"Partial check: {args.suite} only. Run without a suite name for the full Python check.")
-    return run_suite(args.suite, results, coverage=args.coverage)
+    with one_run_at_a_time(args.suite):
+        if args.suite == "all":
+            return run_all(results)
+        print(f"Partial check: {args.suite} only. Run without a suite name for the full check.")
+        return run_suite(args.suite, results, coverage=args.coverage)
 
 
 if __name__ == "__main__":
