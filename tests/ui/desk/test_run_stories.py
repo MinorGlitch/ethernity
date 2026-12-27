@@ -6,7 +6,6 @@ from pathlib import Path
 
 from ethernity.app.desk.run_screen import RunJob
 from ethernity.tasks.endings import StoryButton, StoryText
-from ethernity.tasks.file_scan import FileRow
 from ethernity.tasks.page_plan import PagePlan
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import some_records
@@ -74,14 +73,14 @@ async def test_a_note_shows_its_detail(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_files_are_shown_when_the_story_asks_for_them(tmp_path: Path) -> None:
-    files = (FileRow(key="will.pdf", name="will.pdf", folder=False, size=900),)
+    files = (("will.pdf", 900),)
     look = {"left": "files", "outcomes": (StoryText("1 file", "900 bytes"),)}
     state = held_backup(some_records(tmp_path))
 
     def restore(state: HeldBackup) -> RunJob:
         nothing = PagePlan(documents=(), exact=True)
         return backup_job(
-            state, look=look, runs={"left": "files"}, files=files, plan=nothing, draw=None
+            state, look=look, runs={"left": "files"}, restored=files, plan=nothing, draw=None
         )
 
     async with open_run(state, job=restore) as run:

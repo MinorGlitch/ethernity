@@ -14,23 +14,26 @@ from rich.cells import cell_len, chop_cells
 from textual import on, work
 from textual.app import ComposeResult, RenderResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical
 from textual.content import Content
 from textual.geometry import Size
 from textual.message import Message
 from textual.reactive import reactive
-from textual.widgets import Button, Digits, Footer, Label, ListItem, ListView, Static, Tree
+from textual.widgets import Button, Digits, Footer, Label, ListItem, ListView, Static
 
 from ethernity.app.desk.attempt import Attempt
-from ethernity.app.desk.check_dialog import CheckDialog
+from ethernity.app.desk.check_dialog import CheckDialog, CheckPapers
 from ethernity.app.desk.controls import (
     DocumentList,
-    FileTree,
     LoudButton,
+    Overflow,
     PageProgress,
+    Scroller,
     words_label,
 )
 from ethernity.app.desk.dialogs import DeskScreen, ErrorDetail, Masthead
+from ethernity.app.desk.drawing import DrawPage
+from ethernity.app.desk.files_picture import FilesFacts, FilesPicture, FilesState
 from ethernity.app.desk.home import TASK_NAMES
 from ethernity.app.desk.picker import FolderLine
 from ethernity.app.desk.pictures import Document, PageWall, PaperState, Pile
@@ -50,11 +53,11 @@ from ethernity.tasks.endings import (
     StoryStep,
     StoryText,
 )
-from ethernity.tasks.file_scan import FileRow
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.models import DocumentKind, TaskExecutionResult
 from ethernity.tasks.page_plan import DocumentPages, PagePlan, document_rows
 from ethernity.tasks.recovery_check_requests import generated_recovery_request
+from ethernity.tasks.recovery_inputs import SheetCount
 from ethernity.tasks.reviewed import ReviewedTask
 from ethernity.tasks.run_ending import (
     EndingKind,
@@ -150,9 +153,9 @@ class RunJob:
     - ``plan`` has the PDFs, and ``draw`` tells how one of them looks. It reads files, so it is
       called in a thread, also during the run. It must not raise, which would close the app, and it
       needs its own copy of the task, or the papers can differ from what runs.
-    - ``files`` are shown instead of the PDFs when the story asks for files.
-    - ``inside`` has the rows of each folder in ``files``, by its key. They are listed once the
-      user opens the folder.
+    - ``restored`` has the path and the size of every file that is restored, in the order in which
+      the run writes them. Each has a small paper, and they are shown instead of the PDFs when the
+      story asks for files.
     - ``told`` are the codes of warnings that the last look leaves out, because its story has them
       in its own words or the user has answered them before.
     - ``names`` has the kinds of PDF that this task calls something else. Below a narrow paper
@@ -161,7 +164,9 @@ class RunJob:
     - ``new_sheets`` is True when an update also makes new recovery sheets.
     - ``here`` is what the first line of the screen names, for example "backup 8d44f129". Without
       it that is the name of the task.
-    - ``needed`` is how many recovery sheets open the backup. 0 without sheets.
+    - ``needed`` is how many of the sheets that this task makes open the backup. 0 without sheets.
+    - ``older_sheets`` are the sheets of the original that open an update without sheets of its
+      own. None when that takes the passphrase.
     - ``tested`` gives the name and the size of each file that goes into the backup, for the
       picture of the test that opens it. They come from what the task already knows, and not from
       another look at the disk. There can be many, so it is called in a thread. It must not raise.
@@ -173,15 +178,15 @@ class RunJob:
     stories: TaskStories = field(repr=False)
     secrets: tuple[str | None, ...] = field(repr=False)
     plan: PagePlan = PagePlan(documents=(), exact=True)
-    draw: Callable[[DocumentPages], Document] | None = field(default=None, repr=False)
-    files: tuple[FileRow, ...] = ()
-    inside: Mapping[str, tuple[FileRow, ...]] = field(default_factory=dict)
+    draw: DrawPage | None = field(default=None, repr=False)
+    restored: tuple[tuple[str, int], ...] = ()
     told: frozenset[str] = frozenset()
     names: Mapping[DocumentKind, str] = field(default_factory=dict)
     places: tuple[Path, ...] = ()
     new_sheets: bool = False
     here: str = ""
     needed: int = 0
+    older_sheets: SheetCount | None = None
     tested: Callable[[], Sequence[tuple[str, int]]] | None = field(default=None, repr=False)
 
 
@@ -281,9 +286,10 @@ class StoryPart(Vertical):
 
 
 class Heading(StoryPart):
-    """What this is about. After the run it has a sign, and says when there are notes."""
+    """What this is about. After the run it has a sign, and says when there are notes below."""
 
     ending: reactive[RunEnding | None] = reactive(None, recompose=True)
+    beside: reactive[RunStory] = reactive(RunStory(title="", sentence=""), recompose=True)
 
     def compose(self) -> ComposeResult:
         with Horizontal():
@@ -292,10 +298,11 @@ class Heading(StoryPart):
             with Vertical():
                 yield words_label(self.story.title, "title")
                 yield words_label(self.story.sentence, "sentence")
-                if self.ending is not None and (notes := len(self.story.notes)):
-                    beside = "files" if self.story.left == "files" else "pages"
+                notes = len(self.story.notes) - len(self.beside.notes)
+                if self.ending is not None and notes:
+                    above = "files" if self.story.left == "files" else "pages"
                     known = format_count(notes, "thing")
-                    yield words_label(f"{known} to know, below the {beside}", "notes")
+                    yield words_label(f"{known} to know, below the {above}", "notes")
 
 
 class Reason(StoryPart):
@@ -378,13 +385,17 @@ class SavedIn(StoryPart):
 
 
 class Notes(StoryPart):
-    """Things to know: those of the story, and before the run those of the snapshot."""
+    """Things to know: those of the story, and before the run those of the snapshot.
+
+    Those that are ``over`` keep their room, but are not seen.
+    """
 
     warnings: reactive[tuple[str, ...]] = reactive((), recompose=True)
+    over: reactive[tuple[StoryText, ...]] = reactive((), recompose=True)
 
     def compose(self) -> ComposeResult:
         for note in (*self.story.notes, *map(StoryText, self.warnings)):
-            with Horizontal(classes="note"):
+            with Horizontal(classes="note -over" if note in self.over else "note"):
                 yield Label("!", classes="sign")
                 with Vertical():
                     yield words_label(note.text, "text")
@@ -506,28 +517,6 @@ class NextStep(ListItem):
         self.set_class(done, "-done")
 
 
-class Scroller(VerticalScroll):
-    """A place that tells the line of keys whether there is more in it than is in view."""
-
-    above: reactive[bool] = reactive(False, bindings=True)
-    below: reactive[bool] = reactive(False, bindings=True)
-
-    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
-        super().watch_scroll_y(old_value, new_value)
-        self._look_for_more()
-
-    def on_resize(self) -> None:
-        self._look_for_more()
-
-    def watch_virtual_size(self) -> None:
-        # What is in it can grow while its own size stays, and then there is no resize.
-        self._look_for_more()
-
-    def _look_for_more(self) -> None:
-        self.above = self.scroll_y > 0
-        self.below = self.scroll_y < self.max_scroll_y
-
-
 class StepList(ListView, Scroller, inherit_bindings=False):
     BINDINGS = [
         Binding("up", "cursor_up", "up", group=_CHOOSE),
@@ -607,13 +596,6 @@ def _bar(done: int, total: int) -> PageProgress:
 
 class Documents(DocumentList, can_focus=False):
     """The PDFs that will be made, only to read."""
-
-
-class Overflow(Scroller):
-    """A place that takes the keys only while there is more in it than fits."""
-
-    def allow_focus(self) -> bool:
-        return self.show_vertical_scrollbar and super().allow_focus()
 
 
 class StoryPanel(Vertical):
@@ -705,6 +687,12 @@ class RunScreen(DeskScreen[RunEnding | None]):
     progress: reactive[RunProgress] = reactive(RunProgress(stages=()), bindings=True, init=False)
     ending: reactive[RunEnding | None] = reactive(None)
     story: reactive[RunStory] = reactive(RunStory(title="", sentence=""))
+    # What the notes below the papers say. Files that are restored must not move, so there the
+    # notes of the last look have their room from the start and keep it: see ``run.tcss``. An
+    # ending that knows more says it in the panel, ``beside`` the files.
+    below: reactive[RunStory] = reactive(RunStory(title="", sentence=""))
+    over: reactive[tuple[StoryText, ...]] = reactive(())
+    beside: reactive[RunStory] = reactive(RunStory(title="", sentence=""))
     drawn: reactive[Mapping[tuple[DocumentKind, int | None], Document]] = reactive(
         dict[tuple[DocumentKind, int | None], Document]
     )
@@ -714,9 +702,7 @@ class RunScreen(DeskScreen[RunEnding | None]):
     test: reactive[TestFacts] = reactive(TestFacts())
     testing: reactive[bool] = reactive(False)
     tested: reactive[tuple[TestedFile, ...]] = reactive(())
-    opened_folders: reactive[Mapping[str, tuple[FileRow, ...]]] = reactive(
-        dict[str, tuple[FileRow, ...]]
-    )
+    restored: reactive[FilesFacts] = reactive(FilesFacts())
     ticked: reactive[frozenset[StoryAct]] = reactive(frozenset[StoryAct]())
 
     def __init__(self, job: RunJob, runs: Runs, *, clock: Callable[[], float] = monotonic) -> None:
@@ -744,12 +730,10 @@ class RunScreen(DeskScreen[RunEnding | None]):
                 yield Press(self._clock).data_bind(
                     RunScreen.pdfs, RunScreen.test, RunScreen.testing
                 )
-                files = FileTree(mode="viewing", classes="files")
-                files.rows = self.job.files
-                yield files.data_bind(inside=RunScreen.opened_folders)
-                yield Notes(classes="below").data_bind(RunScreen.story)
+                yield FilesPicture(self._clock).data_bind(facts=RunScreen.restored)
+                yield Notes(classes="below").data_bind(RunScreen.over, story=RunScreen.below)
             with StoryPanel(classes="panel"):
-                yield Heading().data_bind(RunScreen.story, RunScreen.ending)
+                yield Heading().data_bind(RunScreen.story, RunScreen.ending, RunScreen.beside)
                 with self._facts:
                     yield Reason().data_bind(RunScreen.story)
                     documents = Documents()
@@ -763,6 +747,7 @@ class RunScreen(DeskScreen[RunEnding | None]):
                     yield Steps().data_bind(RunScreen.story)
                     yield SavedIn().data_bind(RunScreen.story)
                     yield Notes().data_bind(RunScreen.story, RunScreen.warnings)
+                    yield Notes(classes="beside").data_bind(story=RunScreen.beside)
                     yield RunRefusal().data_bind(RunScreen.refusal)
                 yield Hint().data_bind(RunScreen.story)
                 yield Answers(self._clock).data_bind(
@@ -773,16 +758,9 @@ class RunScreen(DeskScreen[RunEnding | None]):
         yield Footer(show_command_palette=False)
 
     def on_mount(self) -> None:
-        self.story = self.job.stories.confirm()
+        self.story = self.below = self.job.stories.confirm()
         self._show_papers()
         self.take_snapshot()
-
-    @on(Tree.NodeExpanded)
-    def list_folder(self, event: Tree.NodeExpanded[FileRow]) -> None:
-        event.stop()
-        row = event.node.data
-        if row is not None and row.key in self.job.inside:
-            self.opened_folders = {**self.opened_folders, row.key: self.job.inside[row.key]}
 
     # The last look
 
@@ -869,6 +847,8 @@ class RunScreen(DeskScreen[RunEnding | None]):
             return
         # Nothing of an earlier run stays.
         self.ending = None
+        self.below, self.over = self.job.stories.confirm(), ()
+        self.beside = RunStory(title="", sentence="")
         self.ticked = frozenset()
         self._was_read = False
         self.set_reactive(RunScreen.progress, RunProgress(stages=()))
@@ -905,7 +885,14 @@ class RunScreen(DeskScreen[RunEnding | None]):
     @on(Ended)
     def show_ending(self, message: Ended) -> None:
         self.ending = message.ending
-        self.story = message.ending.story
+        self.story = story = message.ending.story
+        if story.left == "files":
+            known = self.below.notes
+            self.over = tuple(note for note in known if note not in story.notes)
+            more = tuple(note for note in story.notes if note not in known)
+            self.beside = replace(story, notes=more)
+        elif story.notes:
+            self.below = story
         self.mode = "ended"
         self._show_papers()
         # The app may close now, so this comes last.
@@ -939,7 +926,28 @@ class RunScreen(DeskScreen[RunEnding | None]):
             self._open(act, "The PDFs", partial(open_documents, ending.result.output_paths))
         elif act == "test_pdfs" and ending.result is not None and self._reviewed is not None:
             request = partial(generated_recovery_request, self._reviewed, ending.result)
-            self.app.push_screen(CheckDialog(request), self._note_test)
+            papers = self._papers_to_test(ending)
+            dialog = CheckDialog(request, papers, clock=self._clock)
+            self.app.push_screen(dialog, self._note_test)
+
+    def _papers_to_test(self, ending: RunEnding) -> CheckPapers | None:
+        """The papers that the test of this result takes: what was saved, and what opens it."""
+
+        made = self.progress.finished
+        backup = next((paper for paper in made if paper.kind == "backup"), None)
+        if backup is None or self.job.draw is None:
+            return None
+        pile_of = partial(_checked_pile, self.job.draw, self.job.names)
+        sheets = tuple(paper for paper in made if paper.kind == "sheet")
+        if sheets and not _lacks_its_sheets(ending):
+            return CheckPapers(self.job.draw, pile_of, backup, sheets, self.job.needed)
+        if (older := self.job.older_sheets) is None:
+            return CheckPapers(self.job.draw, pile_of, backup)
+        sheets = tuple(
+            DocumentPages(kind="sheet", pages=1, number=number, total=older.total)
+            for number in older.loaded
+        )
+        return CheckPapers(self.job.draw, pile_of, backup, sheets, older.needed)
 
     def action_close(self) -> None:
         self._leave(None)
@@ -1022,6 +1030,7 @@ class RunScreen(DeskScreen[RunEnding | None]):
         for tone in _TONE_SIGNS:
             self.set_class(tone == now, f"-{tone}")
         self.set_class(ending is not None and ending.saved != "nothing", "-kept")
+        self.set_class(ending is not None and bool(ending.story.notes), "-noted")
 
     def watch_story(self) -> None:
         self.set_class(self.story.left == "files", "-files")
@@ -1057,9 +1066,23 @@ class RunScreen(DeskScreen[RunEnding | None]):
             if (place := (document.kind, document.number)) in self.drawn
         )
         self._show_press(papers)
+        files, state = self.job.restored, self._files_state()
+        done = len(files) if state == "saved" else self.progress.files_done
+        self.restored = FilesFacts(files, done, state)
         missing = [paper for paper, _ in papers if (paper.kind, paper.number) not in self.drawn]
         if missing and self.job.draw is not None:
             self.draw_documents(self.job.draw, missing)
+
+    def _files_state(self) -> FilesState:
+        """What is known about the files that are restored. One that may be gone has no tick."""
+
+        if self.ending is None:
+            running: FilesState = "given up" if self.progress.stopping else "running"
+            return "waiting" if self.mode == "look" else running
+        if ended_well(self.ending):
+            return "saved"
+        gone = self.ending.saved == "nothing" or self.ending.kind == "saved_not_found"
+        return "given up" if gone else "ready"
 
     def _show_press(self, papers: Sequence[tuple[DocumentPages, PaperState]]) -> None:
         """Give the press what the run says, and show it while that is more than the piles say."""
@@ -1172,7 +1195,7 @@ class RunScreen(DeskScreen[RunEnding | None]):
 
         progress = self.progress
         gone = ending.kind == "partly_done" and ending.saved == "there"
-        partly = ending.result is not None and ending.result.status == "partially_succeeded"
+        partly = _lacks_its_sheets(ending)
         if ending.saved == "nothing":
             made: PaperState = "unsaved"
         elif ending.saved == "unknown" or (gone and ending.result is not None and not partly):
@@ -1196,9 +1219,7 @@ class RunScreen(DeskScreen[RunEnding | None]):
         yield from ((document, "unmade") for document in waiting)
 
     @work(group="papers", exclusive=True, description="Read how the pages look")
-    async def draw_documents(
-        self, draw: Callable[[DocumentPages], Document], documents: list[DocumentPages]
-    ) -> None:
+    async def draw_documents(self, draw: DrawPage, documents: list[DocumentPages]) -> None:
         def draw_all() -> dict[tuple[DocumentKind, int | None], Document]:
             return {(document.kind, document.number): draw(document) for document in documents}
 
@@ -1224,6 +1245,12 @@ def _tone(ending: RunEnding) -> Tone:
     return "careful" if tone == "good" and ending.story.careful else tone
 
 
+def _lacks_its_sheets(ending: RunEnding) -> bool:
+    """Whether the backup is saved, but none of the sheets that were to go with it."""
+
+    return ending.result is not None and ending.result.status == "partially_succeeded"
+
+
 def _messages(messages: Iterable[str]) -> tuple[str, ...]:
     """Each message once, in order."""
     return tuple(dict.fromkeys(messages))
@@ -1247,6 +1274,12 @@ def _pile(drawn: Document, document: DocumentPages, state: PaperState, name: str
         short_label=f"{short_label}{number}",
         state=state,
     )
+
+
+def _checked_pile(
+    draw: DrawPage, names: Mapping[DocumentKind, str], document: DocumentPages
+) -> Pile:
+    return _pile(draw(document), document, "checked", names.get(document.kind, ""))
 
 
 __all__ = ["RunJob", "RunScreen", "Runs", "TaskStories"]

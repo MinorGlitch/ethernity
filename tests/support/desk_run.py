@@ -18,7 +18,6 @@ from textual.widgets import Button, Digits, Label
 
 from ethernity.app.desk import backup as new_backup
 from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.controls import FileTree
 from ethernity.app.desk.pictures import PageWall
 from ethernity.app.desk.run_screen import Answer, NextStep, RunJob, RunScreen, StoryPanel
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -371,14 +370,15 @@ class OpenRun(OpenDialog):
     @property
     def papers(self) -> list[str]:
         """How each PDF looks on the wall."""
-        return [pile.state for pile in self.host.screen.query_one(PageWall).piles]
+        return [
+            pile.state for pile in self.host.screen.query_one(".pages PageWall", PageWall).piles
+        ]
 
     @property
     def free_beside_the_papers(self) -> tuple[int, int]:
         """How many columns are empty at the left and at the right of all papers on the wall."""
-        wall = self.host.screen.query_one(PageWall)
-        around = wall.screen.query_one(FileTree).parent
-        assert isinstance(around, Widget)
+        wall = self.host.screen.query_one(".pages PageWall", PageWall)
+        around = wall.screen.query_one(".left")
         rows = drawing(wall).halves
         ground = rows[0][0]
         used = [at for at in range(wall.size.width) if any(row[at] != ground for row in rows)]
@@ -413,22 +413,11 @@ class OpenRun(OpenDialog):
             if label.region.grow((0, 1, 0, 0)).overlaps(bar.region)
         ]
 
-    def says(self, *words: str) -> bool:
-        """Whether the screen shows these words, also when the panel breaks them into lines."""
-        text = self.desk.text
-        panel = " ".join(" ".join(self._panel_lines(text)).split())
-        return all(word in panel or word in text for word in words)
-
     def place_lines(self, start: str) -> list[str]:
         """The lines of the panel from the one that begins with ``start`` to the next empty one."""
-        lines = self._panel_lines(self.desk.text)
+        lines = self.panel_lines(self.desk.text)
         first = next(at for at, line in enumerate(lines) if line.startswith(start))
         return [*takewhile(bool, lines[first:])]
-
-    def _panel_lines(self, text: str) -> list[str]:
-        """What the panel has of each line of the screen."""
-        region = self.host.screen.query_one(StoryPanel).region
-        return [line[region.x + 1 : region.right].strip() for line in text.splitlines()]
 
     @property
     def footer(self) -> list[str]:

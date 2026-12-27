@@ -16,6 +16,7 @@ from textual import on
 
 from ethernity.app.desk.app import TaskModels
 from ethernity.app.desk.dialogs import TaskScreen
+from ethernity.app.desk.files_picture import FilesFacts, FilesPicture
 from ethernity.app.desk.restore_panel import RestorePanel
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.core.execution_control import begin_final_write, cancellation_point
@@ -236,6 +237,18 @@ class RestoreDesk(OpenBackupDesk):
     def ending(self) -> RunEnding | None:
         screen = self.host.screen
         return screen.ending if isinstance(screen, RunScreen) else None
+
+    @property
+    def papers(self) -> FilesFacts:
+        """What the picture of the files is made from."""
+        return self.host.screen.query_one(FilesPicture).facts
+
+    async def write_all(self) -> None:
+        """Let the run write every file, and wait until the picture knows. None is saved yet."""
+
+        total = len(self.papers.files)
+        self.run.go_on_to(f"written {total}")
+        await self.desk.until(lambda: self.papers.done == total, f"{total} files")
 
     async def look(self) -> None:
         """Go on to the last look, and wait until the run can be started."""

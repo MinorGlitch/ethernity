@@ -12,16 +12,28 @@ from textual.color import Color
 from textual.containers import Container, VerticalScroll
 
 from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.files_picture import FilesFacts, FilesPicture
 from ethernity.app.desk.look import contrast, theme_of
 from ethernity.app.desk.pictures import PageView, PageWall, PaperState
 from ethernity.app.desk.press import KeyTestPicture
+from ethernity.app.desk.scan_picture import ScanFacts, ScanPicture, ShownPaper
 from ethernity.app.desk.ways import Way, WayList
 from ethernity.tasks import palettes
+from ethernity.tasks.page_test import TestedPaper as Paper
 from tests.support.desk import Desk, drawing, open_desk
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_replace import open_replace
 from tests.support.desk_sampler import stand
-from tests.support.press_drawing import SMALL, USUAL, cells_of, draw, hex_of, key_test, pile
+from tests.support.press_drawing import (
+    LARGE,
+    SMALL,
+    USUAL,
+    cells_of,
+    draw,
+    hex_of,
+    key_test,
+    pile,
+)
 
 READY_MADE = [name for name in palettes.names() if name not in (palettes.USUAL, palettes.TERMINAL)]
 EVERY_LOOK = [palettes.USUAL, *READY_MADE]
@@ -103,6 +115,69 @@ async def test_the_place_of_the_passphrase_can_be_read(name: str) -> None:
         # The piles and the pages of a run have the same place, with the same two colours.
         look = wall.wall_look().passphrase
         assert (hex_of(look.ink), hex_of(look.ground)) == own
+
+
+@pytest.mark.parametrize("name", EVERY_LOOK)
+@pytest.mark.parametrize(
+    ("count", "size"), [(3, USUAL), (100, LARGE), (100, USUAL), (300, USUAL)], ids=str
+)
+@on_the_desk
+async def test_a_file_that_is_back_can_be_told_from_one_that_waits(
+    name: str, count: int, size: tuple[int, int]
+) -> None:
+    """On papers with their names, on cards, on blank cards and on dots."""
+
+    picture = FilesPicture()
+    files = tuple((f"box/{number:03}.pdf", 1000) for number in range(count))
+
+    async with stand(Container(picture)) as opened:
+        opened.desk.app.animation_level = "none"
+        await _wear(opened.desk, name)
+        opened.desk.app.animation_level = "none"
+        ground = hex_of(picture.wall_look().page.ground)
+        papers, seen = [], []
+        for facts in (FilesFacts(files), FilesFacts(files, count, "ready")):
+            picture.facts = facts
+            halves = [
+                half
+                for line in draw(picture, size)
+                for cell in line
+                if cell.letter == " "
+                for half in (cell.upper, cell.lower)
+            ]
+            if facts.state == "waiting":
+                assert _faint(halves, ground) == {}
+            # Fresh paper is as pale as a light desk. Then what is printed on it is seen.
+            found = Counter(half for half in halves if half != ground)
+            seen.append(max(_contrast(half, ground) for half in found if found[half] >= count))
+            assert seen[-1] >= 1.5 or facts.state == "waiting"
+            papers.append(found.most_common(1)[0][0])
+        waiting, back = papers
+        assert _contrast(waiting, back) >= 1.5
+        # The files that are back are what one sees first, on a light desk too.
+        assert seen[1] > 1.2 * seen[0]
+
+
+@pytest.mark.parametrize("name", EVERY_LOOK)
+@on_the_desk
+async def test_the_tick_on_a_green_paper_can_be_read(name: str) -> None:
+    picture = ScanPicture()
+    found = tuple(
+        ShownPaper(Paper("backup", number, 60, 9, frozenset(range(9))), None)
+        for number in range(1, 61)
+    )
+
+    async with stand(Container(picture)) as opened:
+        await _wear(opened.desk, name)
+        opened.desk.app.animation_level = "none"
+        picture.facts = ScanFacts(papers=found, over=True)
+        ticks = {
+            (cell.ink, cell.lower)
+            for line in draw(picture, USUAL)
+            for cell in line
+            if cell.letter == "\u2713"
+        }
+        assert ticks and all(_contrast(*tick) >= 4.5 for tick in ticks)
 
 
 # The spare sheets, which are paler than the others

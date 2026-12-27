@@ -388,13 +388,6 @@ def choose_version(
     return None
 
 
-def files_to_restore(state: RestoreTaskState, snapshot: OpenBackupSnapshot) -> tuple[FileRow, ...]:
-    """One row for each folder and file at the top of the chosen version."""
-
-    version = chosen_version(state, snapshot)
-    return with_shares(_folders_first(version.files)) if version is not None else ()
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FilesInside:
     """The files of a version, folder by folder.

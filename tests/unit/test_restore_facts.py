@@ -23,7 +23,6 @@ from ethernity.tasks.restore import (
     choose_version,
     chosen_version,
     files_inside,
-    files_to_restore,
     find_files,
     follow_opened_backup,
     new_restore_folder,
@@ -209,20 +208,6 @@ def test_another_backup_starts_at_its_newest_version(updated: OpenBackup) -> Non
     other.load(BackupSource("files", (Path("other.pdf"),)))
     follow_opened_backup(state, other)
     assert (state.target, state.extension_index) == ("latest", None)
-
-
-def test_the_files_are_listed_by_their_top_folder(updated: OpenBackup) -> None:
-    state, snapshot = restore_from(updated), snapshot_of(updated)
-
-    rows = files_to_restore(state, snapshot)
-    assert [(row.name, row.count, row.size) for row in rows] == [
-        ("legal", 2, 19),
-        ("photos", 2, 10),
-        ("notes.txt", None, 5),
-    ]
-
-    choose_version(state, snapshot, 0)
-    assert [row.name for row in files_to_restore(state, snapshot)] == ["legal", "notes.txt"]
 
 
 def version_with(*files: tuple[str, int]) -> LoadedVersion:
