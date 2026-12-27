@@ -299,6 +299,8 @@ Homebrew installs the locked platform wheel so page validation works without a s
 Wheels and PyInstaller distributions must also include `resources/designs/_shared/*.json`.
 The built-in A5 layouts use these files together with each design's `design.json` and `style.json`.
 
+Both must also include `resources/themes/*.toml`, the ready-made color themes of the app.
+
 The generated default bundles must support extensions and pass the Chromium and WebKit tests for
 local-file loading and recovery worker execution before release. Offline browser recovery kit
 bundles are generated during the release build.

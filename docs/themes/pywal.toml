@@ -1,0 +1,7 @@
+# pywal template for an Ethernity theme. See docs/themes.md.
+# color1 to color6 come from the picture, so color1 may not be red. Red, green and orange have a
+# meaning in Ethernity. They are left out here and stay the usual ones.
+background = "{background}"
+foreground = "{foreground}"
+accent = "{color4}"
+second = "{color5}"

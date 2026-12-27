@@ -270,6 +270,21 @@ many recovery sheets to make. You can skip it, and change the answers later unde
 stays away if you already changed any setting. The environment variable `ETHERNITY_NO_SETUP=1` turns
 it off.
 
+## Theme and background
+
+The app has five other color themes, one that takes the colors of your terminal, and room for your
+own. Choose one under **Settings**, in the row **Theme**. The row **Background** can let the
+background of your terminal show behind the app. In the settings file they are:
+
+```toml
+[ui]
+theme = "ethernity"
+see_through = false
+```
+
+Settings files from older versions get both options, with the usual look, the next time the app
+opens. See [themes](themes.md) for the names and for making your own.
+
 ## After installing or upgrading
 
 Run `ethernity --version` to check which copy your terminal finds. If it is the wrong one,
