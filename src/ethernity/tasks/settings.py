@@ -39,6 +39,7 @@ from ethernity.page_sizes import (
     paper_size_display_name,
     resolve_paper_size,
 )
+from ethernity.tasks import palettes
 from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY
 from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
 from ethernity.tasks.file_summary import display_path
@@ -237,6 +238,8 @@ SETTING_DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         "bool",
         False,
     ),
+    SettingDescriptor("ui_theme", ("ui", "theme"), "Theme", "enum", palettes.USUAL),
+    SettingDescriptor("ui_see_through", ("ui", "see_through"), "Background", "bool", False),
     SettingDescriptor(
         "check_for_updates",
         ("updates", "check"),
@@ -280,6 +283,8 @@ _ROW_GROUPS: dict[str, dict[str, str]] = {
     },
     "This app": {
         "recover_output": "Restore to",
+        "ui_theme": "Theme",
+        "ui_see_through": "Background",
         "ui_no_animations": "Animations",
         "check_for_updates": "New versions",
     },
@@ -315,6 +320,7 @@ _ROW_HINTS = {
     "extension_chunk_target": "For the first update of a backup",
     "extension_chunk_max": "For the first update of a backup",
     "ui_show_internals": "On: ctrl+p shows what a new backup holds",
+    "ui_see_through": "Shows what is behind the terminal",
     "check_for_updates": "Asks GitHub for the version number",
     "debug_max_bytes": "How much a command shows of what it packs",
 }
@@ -333,6 +339,7 @@ _CHOICE_WORDS = {
 }
 _CHOSEN_FROM = {
     "render_style": "render_styles",
+    "ui_theme": "themes",
     "page_size": "page_sizes",
     "qr_error": "qr_error_correction",
     "backup_signing_key_mode": "signing_key_modes",
@@ -347,8 +354,13 @@ _SWITCHES = {
     "ui_quiet": False,
     "ui_show_internals": False,
     "check_for_updates": False,
+    "ui_see_through": False,
 }
-_SWITCH_WORDS = {"check_for_updates": ("don't look", "look once a day")}
+_SOLID, _SEE_THROUGH = "solid", "see-through"
+_SWITCH_WORDS = {
+    "check_for_updates": ("don't look", "look once a day"),
+    "ui_see_through": (_SOLID, _SEE_THROUGH),
+}
 _DEFAULTS = {descriptor.key: descriptor.default for descriptor in SETTING_DESCRIPTORS}
 _SHEETS = ("backup_shard_threshold", "backup_shard_count")
 _KEY_SHEETS = ("backup_signing_key_shard_threshold", "backup_signing_key_shard_count")
@@ -365,6 +377,24 @@ _NUMBER_STEPS: dict[str, Sequence[int]] = {
 }
 TYPED_SETTINGS = frozenset(_NUMBER_STEPS)
 PICKED_SETTINGS = frozenset(_NO_FOLDER)
+
+
+_THEME_WORDS = {
+    "ethernity": "Ethernity",
+    "catppuccin": "Catppuccin",
+    "catppuccin-latte": "Catppuccin Latte",
+    "gruvbox": "Gruvbox",
+    "nord": "Nord",
+    "tokyo-night": "Tokyo Night",
+    "terminal": "like this terminal",
+}
+
+
+def themes_folder(config_path: Path | None = None) -> Path:
+    """Where the user keeps own themes, beside the settings file."""
+
+    file = config_path or Path(user_config_file_path(DEFAULT_CONFIG_FILENAME))
+    return file.parent / "themes"
 
 
 class SettingsTaskState(BaseModel):
@@ -395,12 +425,19 @@ class SettingsTaskState(BaseModel):
         return cls(
             config_path=config_path,
             values=copy.deepcopy(snapshot.values),
-            options=_snapshot_options(snapshot.options),
+            options={**_snapshot_options(snapshot.options), **_look_options()},
         )
 
     @property
     def design(self) -> str:
         return str(self.setting_value("render_style") or "sentinel")
+
+    @property
+    def theme(self) -> str:
+        """The name of the theme. That of one of ours counts in capitals too."""
+
+        name = str(self.setting_value("ui_theme") or palettes.USUAL)
+        return name.lower() if name.lower() in palettes.names() else name
 
     @property
     def paper_size(self) -> PaperSizeName:
@@ -552,7 +589,7 @@ class SettingsTaskState(BaseModel):
             rows += [
                 self._choice_row(key, name, steps.get(key), wrong=key in wrong)
                 for key, name in names.items()
-                if key not in _KEY_SHEETS or key in steps
+                if key in steps or key not in (*_KEY_SHEETS, "ui_see_through")
             ]
         return tuple(rows)
 
@@ -676,6 +713,8 @@ class SettingsTaskState(BaseModel):
             return _NO_FOLDER[key] if folder is None else shown_text(display_path(folder))
         if key in _SWITCHES:
             return _SWITCH_WORDS.get(key, ("off", "on"))[self._is_on(key)]
+        if key == "ui_theme":
+            return _THEME_WORDS.get(self.theme, shown_text(self.theme))
         if key == "render_style":
             return self.design.title()
         if key == "page_size":
@@ -694,6 +733,15 @@ class SettingsTaskState(BaseModel):
             return "Recovery kits can't be printed with this setting"
         if key == "qr_chunk_size" and self._number(key) > DEFAULT_CHUNK_SIZE:
             return "Harder to scan. Test a printed page"
+        like_terminal = self.theme == palettes.TERMINAL
+        if key == "ui_theme" and like_terminal and not self._in_terminal:
+            return "Only in a terminal. Here it is the usual look"
+        if key == "ui_theme" and like_terminal and not self._terminal_theme:
+            return "Not on Windows. Here it is the usual look"
+        if key == "ui_see_through" and like_terminal:
+            return "This theme always shows the terminal"
+        if key == "ui_see_through" and self._is_on(key):
+            return "For a terminal as dark or light as the theme"
         return _ROW_HINTS.get(key)
 
     def _is_changed(self, key: str) -> bool:
@@ -704,6 +752,16 @@ class SettingsTaskState(BaseModel):
         if key == "backup_signing_key_mode":
             return self.setting_value(key) not in (None, "", "embedded")
         return not self.setting_is_default(key)
+
+    @property
+    def _in_terminal(self) -> bool:
+        """Whether a terminal could show behind the app."""
+
+        return _SEE_THROUGH in self.options.get("grounds", ())
+
+    @property
+    def _terminal_theme(self) -> bool:
+        return palettes.TERMINAL in self.options.get("themes", ())
 
     @property
     def _own_key_sheets(self) -> bool:
@@ -770,6 +828,7 @@ class SettingsTaskState(BaseModel):
             **{
                 key: ChoiceSteps((0, 1), int(self._is_on(key)), partial(self._switch, key))
                 for key in _SWITCHES
+                if key != "ui_see_through" or self._in_terminal
             },
             **{
                 key: self._number_steps(key)
@@ -780,7 +839,8 @@ class SettingsTaskState(BaseModel):
 
     def _word_steps(self, key: str) -> ChoiceSteps:
         words = [word for word in self.options.get(_CHOSEN_FROM[key], ()) if self._fits(key, word)]
-        current = self.setting_value(key) or _DEFAULTS[key] or "embedded"
+        saved = self.theme if key == "ui_theme" else self.setting_value(key)
+        current = saved or _DEFAULTS[key] or "embedded"
 
         def store(place: int) -> None:
             if key == "backup_signing_key_mode":
@@ -856,9 +916,35 @@ class SettingsFile:
     problem: TaskIssue | None = None
 
 
-def read_settings_file(config_path: Path | None = None) -> SettingsFile:
-    """Read the settings to change them, also from a file that no task can use."""
+def read_settings_file(
+    config_path: Path | None = None, *, in_terminal: bool = True, terminal_theme: bool = True
+) -> SettingsFile:
+    """Read the settings to change them, also from a file that no task can use.
 
+    The user's own themes are only looked for here, because no task needs them. Without
+    ``in_terminal`` the settings don't offer what only a terminal can show. ``terminal_theme`` is
+    False where a terminal can't be asked for its colours.
+    """
+
+    file = _read_settings(config_path)
+    file.settings.options |= _look_options(
+        themes_folder(config_path),
+        in_terminal=in_terminal,
+        terminal_theme=in_terminal and terminal_theme,
+    )
+    return file
+
+
+def _look_options(
+    folder: Path | None = None, *, in_terminal: bool = True, terminal_theme: bool = True
+) -> dict[str, tuple[str, ...]]:
+    return {
+        "themes": palettes.names(folder, terminal_theme=terminal_theme),
+        "grounds": (_SOLID, _SEE_THROUGH) if in_terminal else (_SOLID,),
+    }
+
+
+def _read_settings(config_path: Path | None) -> SettingsFile:
     unreadable = "The settings file can't be read, so these are the built-in settings."
     try:
         snapshot = get_config_snapshot(config_path)

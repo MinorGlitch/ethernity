@@ -281,3 +281,73 @@ def test_a_file_that_is_gone_is_named_and_the_built_in_settings_are_shown(tmp_pa
 
     assert file.problem is not None and "can't be read" in file.problem.message
     assert file.settings.design == "sentinel"
+
+
+def _own_theme(config_file: Path, name: str) -> None:
+    folder = config_file.parent / "themes"
+    folder.mkdir(exist_ok=True)
+    (folder / f"{name}.toml").write_text("", encoding="utf-8")
+
+
+def _steps_through(settings: SettingsTaskState, key: str) -> list[str]:
+    """What the row says at each step, from its first value to its last."""
+
+    said = [_rows(settings)[key].value]
+    while _rows(settings)[key].can_go_up:
+        settings = _changed(settings.stepped(key, 1))
+        said.append(_rows(settings)[key].value)
+    return said
+
+
+def test_the_themes_are_ours_that_of_the_terminal_and_those_of_the_user(config_file: Path) -> None:
+    ours = ["Ethernity", "Catppuccin", "Catppuccin Latte", "Gruvbox", "Nord", "Tokyo Night"]
+    assert _steps_through(_built_in(), "ui_theme") == [*ours, "like this terminal"]
+
+    _own_theme(config_file, "zebra")
+    own = read_settings_file(config_file).settings
+    assert _steps_through(own, "ui_theme") == [*ours, "like this terminal", "zebra"]
+    assert _steps_through(own, "ui_see_through") == ["solid", "see-through"]
+
+
+def test_without_a_terminal_nothing_is_offered_that_only_it_can_show(config_file: Path) -> None:
+    _own_theme(config_file, "zebra")
+    settings = read_settings_file(config_file, in_terminal=False).settings
+
+    assert "like this terminal" not in _steps_through(settings, "ui_theme")
+    assert _steps_through(settings, "ui_theme")[-1] == "zebra"
+    assert "ui_see_through" not in _rows(settings)
+
+
+def test_a_terminal_that_cannot_be_asked_can_still_show_behind(config_file: Path) -> None:
+    settings = read_settings_file(config_file, terminal_theme=False).settings
+
+    assert "like this terminal" not in _steps_through(settings, "ui_theme")
+    assert _steps_through(settings, "ui_see_through") == ["solid", "see-through"]
+
+    settings.set_setting_value("ui_theme", "terminal")
+    assert _rows(settings)["ui_theme"].hint == "Not on Windows. Here it is the usual look"
+
+
+def test_what_a_terminal_has_saved_is_kept_without_one(config_file: Path) -> None:
+    words = config_file.read_text(encoding="utf-8")
+    saved = words.replace('"ethernity"', '"Terminal"').replace("through = false", "through = true")
+    config_file.write_text(saved, encoding="utf-8")
+
+    settings = read_settings_file(config_file, in_terminal=False).settings
+    row = _rows(settings)["ui_theme"]
+    assert (row.value, row.hint) == (
+        "like this terminal",
+        "Only in a terminal. Here it is the usual look",
+    )
+
+    assert save_settings(_changed(settings.stepped("page_size", 1))).problem is None
+    kept = read_settings_file(config_file).settings
+    assert (kept.theme, kept.setting_value("ui_see_through")) == ("terminal", True)
+    assert _rows(kept)["ui_see_through"].hint == "This theme always shows the terminal"
+
+
+def test_a_theme_that_is_gone_still_has_its_name_in_the_row() -> None:
+    gone = _built_in(ui_theme="gone\x1b[31m")
+
+    assert _rows(gone)["ui_theme"].value == "gone\N{REPLACEMENT CHARACTER}[31m"
+    assert _rows(_changed(gone.stepped("ui_theme", 1)))["ui_theme"].value == "Catppuccin"
