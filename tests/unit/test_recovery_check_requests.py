@@ -7,9 +7,11 @@ import pytest
 
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
+from ethernity.tasks.backup_snapshot import LoadedVersion, OpenBackupSnapshot
 from ethernity.tasks.models import TaskExecutionResult, TaskResultDetail
 from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.recovery_check_requests import generated_recovery_request
+from ethernity.tasks.recovery_check_requests import generated_recovery_request, older_sheets_of
+from ethernity.tasks.recovery_inputs import CheckedSheet
 from ethernity.tasks.reviewed import ReviewedTask
 
 
@@ -94,6 +96,52 @@ def test_root_document_checks_pin_new_result_identity(
     )
     generated = generated_recovery_request(reviewed, result)
     assert generated.expected_head_doc_hash == new_hash
+
+
+_ORIGINAL, _UPDATE = "11" * 32, "22" * 32
+
+
+def _sheet(number: int, file: Path | None = None, of: str = _ORIGINAL) -> CheckedSheet:
+    return CheckedSheet(
+        file=file,
+        kind="passphrase",
+        number=number,
+        needed=2,
+        total=3,
+        fits=True,
+        words=f"Shard {number} of 3",
+        belongs_to=of,
+    )
+
+
+def _opened(*sheets: CheckedSheet) -> OpenBackupSnapshot:
+    versions = (
+        LoadedVersion(index=0, name="Original", state="usable", fingerprint=_ORIGINAL),
+        LoadedVersion(index=1, name="01", state="usable", fingerprint=_UPDATE, is_newest=True),
+    )
+    return OpenBackupSnapshot(phase="open", form="files", versions=versions, sheets=sheets)
+
+
+def test_an_update_is_checked_with_the_sheets_of_the_original_that_opened_it() -> None:
+    scans = [Path("three.pdf"), Path("one.pdf")]
+    state = AddFilesTaskState(recovery_documents=scans)
+    sheets = older_sheets_of(state, _opened(_sheet(3, scans[0]), _sheet(1, scans[1])))
+    assert sheets is not None
+    assert (sheets.loaded, sheets.needed, sheets.total) == ((1, 3), 2, 3)
+    among_the_pages = older_sheets_of(AddFilesTaskState(), _opened(_sheet(2), _sheet(3)))
+    assert among_the_pages is not None and among_the_pages.loaded == (2, 3)
+
+
+@pytest.mark.parametrize(
+    "sheet",
+    [None, _sheet(1, Path("waits.pdf")), _sheet(1, of=_UPDATE)],
+    ids=["no sheet", "one that waits beside the passphrase", "one that an update made"],
+)
+def test_an_update_is_checked_with_the_passphrase_when_no_sheet_opened_it(
+    sheet: CheckedSheet | None,
+) -> None:
+    state = AddFilesTaskState(passphrase="plum orbit")
+    assert older_sheets_of(state, _opened(*(() if sheet is None else (sheet,)))) is None
 
 
 def _reviewed(state: AddFilesTaskState) -> ReviewedTask:

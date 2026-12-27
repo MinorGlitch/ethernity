@@ -9,9 +9,10 @@ from __future__ import annotations
 import filecmp
 import os
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import accumulate
 from pathlib import Path
+from typing import Literal
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -31,7 +32,6 @@ from ethernity.workflows.recovery.frame_inputs import frame_from_scanned_payload
 # A scan can have hundreds of pages. Those that need attention come first, and get the room.
 _MOST_LINES = 8
 
-_DAMAGED = "Damaged shard"
 _ANOTHER_ID = (
     "The new PDFs have another ID. "
     "Paper like this comes from an earlier backup, or from another one."
@@ -42,8 +42,34 @@ _SCAN_AGAIN = (
 
 
 @dataclass(frozen=True, slots=True)
+class TestedPaper:
+    """One page or sheet in the scan, and which of its codes were read.
+
+    ``number`` of ``total`` is the page in its PDF, or the sheet among the sheets. Both are None
+    when that is not known, as with a page of another backup. All codes that a scan has of one
+    other backup are one paper, because they don't say on which pages they stood. ``read`` has the
+    places of the codes that were read, from 0 in the order in which they are printed, out of
+    ``codes``. The whole PDF has ``codes_in_all``.
+    """
+
+    kind: Literal["backup", "sheet", "signing_sheet"]
+    number: int | None = None
+    total: int | None = None
+    codes: int = 1
+    read: frozenset[int] = frozenset()
+    fault: Literal["another", "damaged"] | None = None
+    codes_in_all: int | None = None
+
+    @property
+    def good(self) -> bool:
+        return self.fault is None and len(self.read) == self.codes
+
+
+@dataclass(frozen=True, slots=True)
 class PageTest:
-    """What a scan holds, in words. ``pages`` has a line for each page or sheet in it.
+    """What a scan holds, in words. ``pages`` has a line for each page or sheet that needs one.
+
+    ``papers`` has all of them one by one, in the order of the backup and then of the sheets.
 
     ``passed`` is True when there is a page, every one is of this backup, and no code of them is
     known to be missing.
@@ -53,19 +79,15 @@ class PageTest:
     title: str
     detail: str
     pages: tuple[StoryText, ...] = ()
+    papers: tuple[TestedPaper, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class _Found:
-    """A page or a sheet in the scan. ``ours`` is False when it is not of the saved PDFs."""
+    """A page or a sheet in the scan, and the words for it."""
 
     line: StoryText
-    is_sheet: bool = False
-    ours: bool = True
-
-    @property
-    def good(self) -> bool:
-        return self.line.state == "done"
+    paper: TestedPaper
 
 
 class _NothingToCompare(Exception):
@@ -95,7 +117,31 @@ def check_page(path: Path, request: GeneratedRecoveryCheckRequest) -> PageTest:
         found = tuple(_Saved(request).find(frames))
     except _NothingToCompare:
         return _NOTHING_TO_COMPARE
-    return _told(found)
+    told = _told(found)
+    without = _pages_of(path) - len(found)
+    if without < 1 or any(page.paper.fault == "another" for page in found):
+        # All codes of another backup are one paper, however many pages they are on.
+        return told
+    return replace(told, detail=f"{told.detail} {_not_told(without)}")
+
+
+def _pages_of(scan: Path) -> int:
+    """How many pages a scan has. A picture has one, and one that can't be counted has none."""
+
+    if scan.suffix.lower() != ".pdf":
+        return 1
+    try:
+        return len(PdfReader(scan).pages)
+    except (OSError, ValueError, PdfReadError):
+        return 0
+
+
+def _not_told(pages: int) -> str:
+    """The backs of pages are blank, so this is no fault. But a page can be among them."""
+
+    if pages == 1:
+        return "One more page of the scan has no code that could be read, or is there twice."
+    return f"{pages} more pages of the scan have no code that could be read, or are there twice."
 
 
 _NOT_A_SCAN = PageTest(
@@ -176,18 +222,24 @@ class _Saved:
         sheets = {frame for frame in different if frame.frame_type == FrameType.KEY_DOCUMENT}
         codes = different - sheets
         for doc_id in sorted({frame.doc_id for frame in codes}):
+            of_document = [frame for frame in codes if frame.doc_id == doc_id]
             if self._is_of_backup(doc_id):
-                yield from self._pages([frame for frame in codes if frame.doc_id == doc_id])
+                yield from self._pages(of_document)
             else:
-                yield _Found(_other_id("Backup page", doc_id), ours=False)
-        for name, doc_id in sorted((_sheet_name(sheet), sheet.doc_id) for sheet in sheets):
-            if name == _DAMAGED:
-                line = StoryText(name, "What its code holds was changed", "failed")
-                yield _Found(line, is_sheet=True)
-            elif self._is_of_sheets(doc_id):
-                yield _Found(StoryText(name, "Its code reads", "done"), is_sheet=True)
-            else:
-                yield _Found(_other_id(name, doc_id), is_sheet=True, ours=False)
+                yield _other_page(doc_id, codes=len(of_document))
+        papers = {sheet: _sheet_paper(sheet) for sheet in sheets}
+        for sheet in sorted(sheets, key=lambda sheet: (_place(papers[sheet]), sheet.doc_id)):
+            yield self._sheet(papers[sheet], sheet.doc_id)
+
+    def _sheet(self, paper: TestedPaper, doc_id: bytes) -> _Found:
+        if paper.fault == "damaged":
+            return _Found(
+                StoryText("Damaged shard", "What its code holds was changed", "failed"), paper
+            )
+        name = _sheet_name(paper)
+        if self._is_of_sheets(doc_id):
+            return _Found(StoryText(name, "Its code reads", "done"), paper)
+        return _Found(_other_id(name, doc_id), replace(paper, fault="another"))
 
     def _is_of_backup(self, doc_id: bytes) -> bool:
         return doc_id == self._id if self._id is not None else doc_id in _ids(self._backup)
@@ -207,10 +259,14 @@ class _Saved:
             places.add(sum(on_pages) - 1)
         for number, end in enumerate(accumulate(on_pages), 1):
             count = on_pages[number - 1]
-            read = len(places.intersection(range(end - count, end)))
+            start = end - count
+            read = frozenset(place - start for place in places.intersection(range(start, end)))
             if read:
                 name = f"{self._name}, page {number} of {len(on_pages)}"
-                yield _Found(_codes_line(name, read, count))
+                paper = TestedPaper(
+                    "backup", number, len(on_pages), count, read, codes_in_all=sum(on_pages)
+                )
+                yield _Found(_codes_line(name, len(read), count), paper)
 
 
 def _codes_on_pages(backup: Path, parts: int | None) -> tuple[int, ...]:
@@ -236,17 +292,38 @@ def _ids(*pdfs: Path) -> set[bytes]:
     return {frame.doc_id for code in scanned if (frame := _frame(code.data)) is not None}
 
 
-def _sheet_name(sheet: Frame) -> str:
-    """Which sheet it is. ``_DAMAGED`` when what it holds isn't whole or was changed."""
+def _sheet_paper(sheet: Frame) -> TestedPaper:
+    """Which sheet it is. A damaged one when what it holds isn't whole or was changed."""
 
+    damaged = TestedPaper("sheet", fault="damaged")
     try:
         payload = decode_shard_payload(sheet.data)
     except ValueError:
-        return _DAMAGED
+        return damaged
     if payload.doc_hash[:DOC_ID_LEN] != sheet.doc_id or not verify_shard_payload(payload):
-        return _DAMAGED
-    name = "Signing-key shard" if payload.key_type == KEY_TYPE_SIGNING_SEED else "Shard"
-    return f"{name} {payload.share_index} of {payload.share_count}"
+        return damaged
+    return TestedPaper(
+        "signing_sheet" if payload.key_type == KEY_TYPE_SIGNING_SEED else "sheet",
+        payload.share_index,
+        payload.share_count,
+        read=frozenset((0,)),
+    )
+
+
+def _sheet_name(paper: TestedPaper) -> str:
+    name = "Signing-key shard" if paper.kind == "signing_sheet" else "Shard"
+    return f"{name} {paper.number} of {paper.total}"
+
+
+def _place(sheet: TestedPaper) -> tuple[bool, str, int]:
+    """Recovery sheets come first and those for the signing key next, by number. Damaged last."""
+
+    return sheet.number is None, sheet.kind, sheet.number or 0
+
+
+def _other_page(doc_id: bytes, *, codes: int) -> _Found:
+    paper = TestedPaper("backup", codes=codes, read=frozenset(range(codes)), fault="another")
+    return _Found(_other_id("Backup page", doc_id), paper)
 
 
 def _other_id(name: str, doc_id: bytes) -> StoryText:
@@ -263,37 +340,56 @@ def _codes_line(name: str, read: int, count: int) -> StoryText:
 
 
 def _told(found: tuple[_Found, ...]) -> PageTest:
-    bad = [page for page in found if not page.good]
-    lines = _lines([*bad, *(page for page in found if page.good)])
-    what = "shard" if found[0].is_sheet else "page"
-    if any(not page.ours for page in bad):
+    papers = tuple(page.paper for page in found)
+    bad = sum(not paper.good for paper in papers)
+    lines = _lines(found)
+    what = "page" if papers[0].kind == "backup" else "shard"
+    if any(paper.fault == "another" for paper in papers):
         title = (
             f"This {what} is not of the new PDFs"
-            if len(found) == 1
+            if len(papers) == 1
             else "Not all of this is of the new PDFs"
         )
-        return PageTest(False, title, _ANOTHER_ID, lines)
-    if len(found) == 1:
+        return PageTest(False, title, _ANOTHER_ID, lines, papers)
+    if len(papers) == 1:
         good, bad_title = f"This {what} is good", f"This {what} is not good yet"
         belongs = "It belongs to this backup."
     else:
-        good, bad_title = f"All {len(found)} are good", f"{len(bad)} of {len(found)} not good yet"
+        good, bad_title = f"All {len(papers)} are good", f"{bad} of {len(papers)} not good yet"
         belongs = "They belong to this backup."
     if bad:
-        return PageTest(False, bad_title, _SCAN_AGAIN, lines)
-    return PageTest(True, good, belongs, lines)
+        return PageTest(False, bad_title, _SCAN_AGAIN, lines, papers)
+    return PageTest(True, good, belongs, lines, papers)
 
 
-def _lines(pages: list[_Found]) -> tuple[StoryText, ...]:
-    """A line for each page, and one for the rest when there are too many."""
+def _lines(found: Sequence[_Found]) -> tuple[StoryText, ...]:
+    """The pages that need attention, and one line for all the others.
 
-    if len(pages) <= _MOST_LINES:
-        return tuple(page.line for page in pages)
-    shown, rest = pages[: _MOST_LINES - 1], pages[_MOST_LINES - 1 :]
-    bad = sum(not page.good for page in rest)
-    words = f"{bad} of them not good yet" if bad else "All their codes read"
-    more = StoryText(f"{len(rest)} more pages", words, "failed" if bad else "done")
-    return (*(page.line for page in shown), more)
+    When all are good, each is named as long as there is room.
+    """
+
+    good = [page.line for page in found if page.paper.good]
+    bad = [page.line for page in found if not page.paper.good]
+    if not bad:
+        return _shortened(good, _MOST_LINES, "All their codes read", "done")
+    if not good:
+        return _shortened(bad, _MOST_LINES, "Not good yet", "failed")
+    others = "1 other is good" if len(good) == 1 else f"{len(good)} others are good"
+    return (
+        *_shortened(bad, _MOST_LINES - 1, "Not good yet", "failed"),
+        StoryText(others, "All codes read", "done"),
+    )
 
 
-__all__ = ["PAGE_NOT_TESTED", "PageTest", "check_page"]
+def _shortened(
+    lines: Sequence[StoryText], most: int, words: str, state: Literal["done", "failed"]
+) -> tuple[StoryText, ...]:
+    """The first lines, and one with ``words`` for the rest when there are too many."""
+
+    if len(lines) <= most:
+        return tuple(lines)
+    rest = StoryText(f"{len(lines) - most + 1} more pages", words, state)
+    return (*lines[: most - 1], rest)
+
+
+__all__ = ["PAGE_NOT_TESTED", "PageTest", "TestedPaper", "check_page"]

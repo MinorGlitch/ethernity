@@ -25,8 +25,11 @@ from ethernity.tasks.recovery_check import (
     check_generated_recovery,
     explain_failed_check,
 )
-from ethernity.workflows.recovery.frame_inputs import frames_from_scan
+from ethernity.tasks.run_progress import KeyTest
+from ethernity.workflows.recovery.frame_inputs import frames_from_scan, scan_store
+from ethernity.workflows.recovery.scanned_files import ScannedFiles
 from ethernity.workflows.shared.requests import RecoveryRequest
+from tests.support.counted_scans import count_scans
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures"
 _GOLDEN = _FIXTURES / "v1_0/golden/base64"
@@ -34,6 +37,8 @@ _SMALL = _GOLDEN / "sharded_embedded/backup"
 _CHAIN = _FIXTURES / "v1_2/extension_golden/raw/large_raw_two_extension_chain/chain"
 # Its ten pages have 6, 9, 9, 9, 9, 9, 9, 9, 9 and 4 codes. The last one is the signature.
 _LONG = _CHAIN / "qr_document.pdf"
+# It has no codes.
+_GUIDE = _CHAIN / "recovery_document.pdf"
 _UPDATE = _CHAIN / "extensions/01/qr_document-01-67281d951145f2e5.pdf"
 _SIGNING = _GOLDEN / "sharded_signing_sharded/backup"
 # The full fingerprint of the backup in each folder.
@@ -99,6 +104,48 @@ def closed(tmp_path: Path) -> Iterator[Path]:
         yield backup
     finally:
         folder.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    ("pages", "words"),
+    [
+        (((_LONG, 2), (_LONG, 3)), None),
+        (((_LONG, 2), (_LONG, 3), (_GUIDE, 1)), "One more page of the scan has no code"),
+        (((_LONG, 2), (_GUIDE, 1), (_LONG, 3), (_GUIDE, 1)), "2 more pages of the scan have no"),
+        (((_LONG, 2), (_LONG, 2)), "or is there twice"),
+        # Several pages of another backup are one paper.
+        (((_LONG, 2), (_SMALL / "qr_document.pdf", 1), (_GUIDE, 1)), None),
+    ],
+)
+def test_pages_of_a_scan_without_a_code_are_counted(
+    tmp_path: Path, pages: tuple[tuple[Path, int], ...], words: str | None
+) -> None:
+    """Whether they are blank backs or pages that did not read, nobody can tell."""
+
+    answer = check_page(_scan(tmp_path, *pages), _request())
+    assert ("more page" in answer.detail) == (words is not None)
+    assert words is None or words in answer.detail
+    without = check_page(
+        _scan(tmp_path, *(page for page in pages if page[0] != _GUIDE)), _request()
+    )
+    assert (answer.passed, answer.title, answer.pages) == (
+        without.passed,
+        without.title,
+        without.pages,
+    )
+
+
+def _blurred_scan(folder: Path, numbers: Sequence[int], blurred: Sequence[int]) -> Path:
+    """A scan of pages of the long backup. On those that are ``blurred`` one code is missing."""
+
+    photos = []
+    for number in numbers:
+        codes = [picture.data for picture in PdfReader(_LONG).pages[number - 1].images]
+        photo = _picture(folder / "page.png", codes[1:] if number in blurred else codes)
+        photos.append(Image.open(photo).convert("RGB"))
+    path = folder / "photos.pdf"
+    photos[0].save(path, save_all=True, append_images=photos[1:])
+    return path
 
 
 def _lines(test: PageTest) -> list[tuple[str, str, str | None]]:
@@ -187,9 +234,60 @@ def test_of_many_pages_those_that_are_not_good_come_first(tmp_path: Path) -> Non
     pages = [(_LONG, number) for number in range(1, 11)]
     answer = check_page(_scan(tmp_path, *pages, (_SMALL / "qr_document.pdf", 1)), _request())
     assert not answer.passed
-    assert len(answer.pages) == 8
-    assert (answer.pages[0].text, answer.pages[0].state) == ("Backup page", "failed")
-    assert (answer.pages[-1].text, answer.pages[-1].state) == ("4 more pages", "done")
+    assert _lines(answer) == [
+        ("Backup page", "Its ID is 0522006797413275", "failed"),
+        ("10 others are good", "All codes read", "done"),
+    ]
+    assert len(answer.papers) == 11
+
+
+@pytest.mark.parametrize(
+    ("pages", "bad", "first", "last"),
+    [
+        (8, 0, "Backup, page 1 of 10", "Backup, page 8 of 10"),
+        (9, 0, "Backup, page 1 of 10", "2 more pages"),
+        (8, 8, "Backup, page 1 of 10", "Backup, page 8 of 10"),
+        (9, 9, "Backup, page 1 of 10", "2 more pages"),
+        (10, 7, "Backup, page 1 of 10", "3 others are good"),
+        (9, 8, "Backup, page 1 of 10", "1 other is good"),
+    ],
+)
+def test_there_are_never_more_than_eight_lines(
+    tmp_path: Path, pages: int, bad: int, first: str, last: str
+) -> None:
+    scan = _blurred_scan(tmp_path, range(1, pages + 1), range(1, bad + 1))
+    answer = check_page(scan, _request())
+    lines = _lines(answer)
+    assert (answer.passed, len(answer.papers), len(lines)) == (not bad, pages, 8)
+    assert (lines[0][0], lines[-1][0]) == (first, last)
+    assert (lines[-1][2] == "failed") == (bad == pages)
+    if 7 < bad < pages:
+        assert lines[-2] == (f"{bad - 6} more pages", "Not good yet", "failed")
+
+
+def test_the_codes_that_were_read_are_known_by_their_place_on_the_page(tmp_path: Path) -> None:
+    (paper,) = check_page(_photo(tmp_path, 2, slice(1, 9)), _request()).papers
+    assert (paper.kind, paper.number, paper.total, paper.codes) == ("backup", 2, 10, 9)
+    assert (paper.read, paper.fault) == (frozenset(range(1, 9)), None)
+
+
+def test_codes_of_another_backup_are_one_paper_without_a_number(tmp_path: Path) -> None:
+    request = _request(_SMALL)
+    (paper,) = check_page(_scan(tmp_path, (_LONG, 1), (_LONG, 2)), request).papers
+    assert (paper.fault, paper.number, paper.codes, len(paper.read)) == ("another", None, 15, 15)
+
+
+def test_the_papers_stand_in_the_order_of_the_backup_and_of_its_sheets(tmp_path: Path) -> None:
+    signing = next((_GOLDEN / "sharded_signing_sharded/backup").glob("signing-key-shard-*-1-of-*"))
+    sheets = [(sheet, 1) for sheet in reversed(_sheets(_CHAIN))]
+    scan = _scan(tmp_path, *sheets, (signing, 1), (_LONG, 3), (_LONG, 2))
+    papers = check_page(scan, _request()).papers
+    assert [(paper.kind, paper.number) for paper in papers] == [
+        ("backup", 2),
+        ("backup", 3),
+        *(("sheet", number) for number in range(1, len(sheets) + 1)),
+        ("signing_sheet", 1),
+    ]
 
 
 def test_a_sheet_with_a_changed_code_is_not_good(tmp_path: Path) -> None:
@@ -275,7 +373,62 @@ def test_a_page_test_can_be_stopped(tmp_path: Path) -> None:
         check_page(_scan(tmp_path, (_LONG, 1)), _request())
 
 
-# Why the test of all PDFs failed
+# The test of all PDFs
+
+
+def test_each_part_of_the_test_is_told_once_it_has_passed() -> None:
+    told: list[KeyTest] = []
+    result = check_generated_recovery(_request(_SMALL), tell=told.append)
+    assert told == [
+        KeyTest((1,)),
+        KeyTest((1, 2)),
+        KeyTest((1, 2), key_is_back=True),
+        KeyTest((1, 2), key_is_back=True, backup_is_open=True),
+    ]
+    assert result == check_generated_recovery(_request(_SMALL))
+    assert (len(result.files), sum(size for _, size in result.files)) == (
+        result.file_count,
+        result.total_bytes,
+    )
+
+
+def test_a_damaged_sheet_is_never_told_and_fails_the_same_with_and_without_a_listener(
+    tmp_path: Path,
+) -> None:
+    first, second, _ = _sheets(_SMALL)
+    (frame,) = frames_from_scan([str(second)])
+    payload = decode_shard_payload(frame.data)
+    changed = replace(payload, share=bytes(len(payload.share)))
+    code = qr_bytes(encode_frame(replace(frame, data=encode_shard_payload(changed))))
+    damaged = _picture(tmp_path / "damaged.png", [code])
+    request = GeneratedRecoveryCheckRequest((_SMALL / "qr_document.pdf", first, damaged))
+    told: list[KeyTest] = []
+    with pytest.raises(ValueError) as heard:
+        check_generated_recovery(request, tell=told.append)
+    alone = _failure(request)
+    assert told == []
+    assert (type(heard.value), str(heard.value)) == (type(alone), str(alone))
+
+
+def test_both_tests_scan_every_file_afresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the desk keeps of the files that it has scanned says nothing about them now."""
+
+    request, scans = _request(_SMALL), count_scans(monkeypatch)
+    page = _scan(tmp_path, (_SMALL / "qr_document.pdf", 1))
+    names = {path.name for path in request.documents}
+    kept = ScannedFiles()
+    with scan_store(kept):
+        frames_from_scan([str(path) for path in (*request.documents, page)])
+        before = scans.counts
+        for _ in range(2):
+            check_generated_recovery(request)
+        assert scans.counts == {name: count + 2 * (name in names) for name, count in before.items()}
+        for _ in range(2):
+            assert check_page(page, request).passed
+        assert scans.counts[page.name] == before[page.name] + 2
+
+
+# Why it failed
 
 
 def _failure(request: GeneratedRecoveryCheckRequest) -> Exception:
@@ -291,12 +444,14 @@ def test_too_few_sheets_are_told_with_the_number_that_it_takes() -> None:
     failed = explain_failed_check(error, request)
     assert failed.words.startswith("It takes 2 shards to open the backup")
     assert failed.detail == str(error) != failed.words
+    assert not failed.not_tested
 
 
 def test_pdfs_that_are_gone_are_named(tmp_path: Path) -> None:
     whole = _request(_SMALL).documents
     one = replace(_request(_SMALL), documents=(*whole, tmp_path / "shard[3].pdf"))
-    assert "shard[3].pdf can't be read any more" in explain_failed_check(_failure(one), one).words
+    failed = explain_failed_check(_failure(one), one)
+    assert "shard[3].pdf can't be read any more" in failed.words and failed.not_tested
     two = replace(one, documents=(*one.documents, tmp_path / "x.pdf"))
     assert (
         "2 of the PDFs can't be read any more" in explain_failed_check(ValueError("x"), two).words
@@ -304,7 +459,8 @@ def test_pdfs_that_are_gone_are_named(tmp_path: Path) -> None:
     earlier = replace(
         _request(_SMALL), base_request=RecoveryRequest(scan_paths=(tmp_path / "old.pdf",))
     )
-    assert "before this update" in explain_failed_check(ValueError("x"), earlier).words
+    failed = explain_failed_check(ValueError("x"), earlier)
+    assert "before this update" in failed.words and failed.not_tested
 
 
 def test_pdfs_without_access_are_told_like_those_that_are_gone(closed: Path) -> None:
@@ -341,7 +497,7 @@ def test_another_version_than_the_saved_one_is_told() -> None:
 
 def test_an_error_of_the_disk_does_not_blame_the_pdfs() -> None:
     failed = explain_failed_check(OSError("No space left on device"), _request(_SMALL))
-    assert "says nothing about the PDFs" in failed.words
+    assert "says nothing about the PDFs" in failed.words and failed.not_tested
     assert failed.detail == "No space left on device"
 
 
@@ -350,3 +506,4 @@ def test_what_nobody_meant_to_show_is_left_out(error: Exception | None) -> None:
     failed = explain_failed_check(error, typed="plum orbit")
     assert failed.detail is None
     assert failed.words == "The backup can't be opened with these PDFs."
+    assert not failed.not_tested

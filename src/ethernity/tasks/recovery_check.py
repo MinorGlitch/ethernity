@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from ethernity.core.execution_control import cancellation_point
 from ethernity.crypto.sharding import recover_passphrase
 from ethernity.tasks.run_ending import error_words
+from ethernity.tasks.run_progress import KeyTest, TellKeyTest
 from ethernity.tasks.shown_text import shown_text
 from ethernity.workflows.execution import WorkflowExecutionError, inspect_recovery
 from ethernity.workflows.recovery.models import RecoveryInspection
@@ -52,9 +53,12 @@ class GeneratedRecoveryCheckRequest:
 
 @dataclass(frozen=True, slots=True)
 class GeneratedRecoveryCheckResult:
+    """What came out. ``files`` has the path and the size of each file."""
+
     file_count: int
     total_bytes: int
     recovery_sheet_count: int
+    files: tuple[tuple[str, int], ...] = field(default=(), repr=False)
 
 
 class GeneratedRecoveryPassphraseRequired(ValueError):
@@ -75,10 +79,15 @@ class GeneratedRecoveryCheckError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class FailedCheck:
-    """Why a check failed, for the user. ``detail`` is what the error says, if it can be shown."""
+    """Why a check failed, for the user. ``detail`` is what the error says, if it can be shown.
+
+    ``not_tested`` is True when the check could not do its work. Then nobody knows more about the
+    documents than before.
+    """
 
     words: str
     detail: str | None = None
+    not_tested: bool = False
 
 
 def explain_failed_check(
@@ -97,10 +106,16 @@ def explain_failed_check(
     if isinstance(error, _EXPECTED):
         used = (request.passphrase, _earlier(request).passphrase) if request is not None else ()
         detail = error_words(error, (typed, *used))
-    return FailedCheck(_reason(error, request), detail)
+    if (obstacle := _obstacle(error, request)) is not None:
+        return FailedCheck(obstacle, detail, not_tested=True)
+    return FailedCheck(_reason(error), detail)
 
 
-def _reason(error: BaseException | None, request: GeneratedRecoveryCheckRequest | None) -> str:
+def _obstacle(
+    error: BaseException | None, request: GeneratedRecoveryCheckRequest | None
+) -> str | None:
+    """What kept the check from its work. None when it is the documents that failed."""
+
     if request is not None:
         # Unlike the checks of Path, this one answers also when the access to a folder was lost.
         lost = [path.name for path in request.documents if not os.access(path, os.R_OK)]
@@ -112,14 +127,18 @@ def _reason(error: BaseException | None, request: GeneratedRecoveryCheckRequest 
                 "The PDFs of the backup before this update are needed too, "
                 "and some can't be read any more."
             )
+    if isinstance(error, OSError):
+        return "The computer couldn't read or write a file, so this says nothing about the PDFs."
+    return None
+
+
+def _reason(error: BaseException | None) -> str:
     if isinstance(error, GeneratedRecoveryCheckError):
         return error.words
     if isinstance(error, GeneratedRecoveryPassphraseRefused):
         return "The passphrase of this backup doesn't open the PDFs."
     if getattr(error, "code", None) == issue_codes.RECOVERY_HEAD_UNTRUSTED:
         return "The PDFs hold another version than the one that was just saved."
-    if isinstance(error, OSError):
-        return "The computer couldn't read or write a file, so this says nothing about the PDFs."
     return "The backup can't be opened with these PDFs."
 
 
@@ -127,10 +146,22 @@ def _earlier(request: GeneratedRecoveryCheckRequest) -> RecoveryRequest:
     return request.base_request or RecoveryRequest()
 
 
+def _tell_nobody(_: KeyTest) -> None:
+    """For a check that nobody watches."""
+
+
 def check_generated_recovery(
-    request: GeneratedRecoveryCheckRequest, *, session: RecoverySession | None = None
+    request: GeneratedRecoveryCheckRequest,
+    *,
+    session: RecoverySession | None = None,
+    tell: TellKeyTest = _tell_nobody,
 ) -> GeneratedRecoveryCheckResult:
-    """Scan and recover supplied documents without retaining recovered plaintext."""
+    """Scan and recover supplied documents without retaining recovered plaintext.
+
+    ``tell`` hears of each part of the check that has passed. A sheet has passed once the
+    passphrase was put together from it, so one that was only read is not told.
+    """
+
     if not request.documents:
         raise ValueError("Choose backup documents to check.")
     cancellation_point()
@@ -162,8 +193,14 @@ def check_generated_recovery(
             _require_ready_inspection(inspection)
     else:
         _require_ready_inspection(inspection)
+    test = KeyTest()
     if has_sheets:
         inspection = _minimum_root_sheet_quorum(inspection)
+        for sheet in inspection.unlock.validated_shards:
+            test = replace(test, sheets=(*test.sheets, sheet.payload.share_index))
+            tell(test)
+        test = replace(test, key_is_back=True)
+        tell(test)
     cancellation_point()
 
     with TemporaryDirectory(prefix="ethernity-recovery-check-") as temporary_directory:
@@ -179,10 +216,12 @@ def check_generated_recovery(
                 "No files were recovered from the supplied documents.",
                 "The backup opens, but no files come out of it.",
             )
+        tell(replace(test, backup_is_open=True))
         return GeneratedRecoveryCheckResult(
             file_count=len(recovered.written_paths),
             total_bytes=sum(Path(path).stat().st_size for path in recovered.written_paths),
             recovery_sheet_count=len(inspection.source.shard_frames) if has_sheets else 0,
+            files=tuple((entry.path, len(data)) for entry, data in recovered.extracted),
         )
 
 

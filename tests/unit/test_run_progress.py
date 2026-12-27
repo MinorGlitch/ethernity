@@ -1263,6 +1263,13 @@ def test_a_real_backup_fills_its_places_page_by_page() -> None:
         assert all(now >= then for then, now in zip(earlier, later, strict=True))
 
 
+def test_sheets_that_are_not_all_there_wait_in_their_order() -> None:
+    """The original is opened with those sheets that were loaded, and not with all of them."""
+
+    assert KeyTest().parts_of((2, 3, 5), needed=2) == ("awaited", "awaited", "spare")
+    assert KeyTest((2,)).parts_of((2, 3, 5), needed=2) == ("read", "awaited", "spare")
+
+
 def test_a_run_that_leaves_its_plan_loses_its_places() -> None:
     documents = (BACKUP, INVENTORY, GUIDE, *SHEETS)
     plan = PagePlan(documents=documents, exact=True)

@@ -62,9 +62,14 @@ class KeyTest:
         lowest numbers are awaited.
         """
 
+        return self.parts_of(range(1, sheets + 1), needed)
+
+    def parts_of(self, numbers: Sequence[int], needed: int) -> tuple[SheetPart, ...]:
+        """The same for the sheets with these numbers. They go up, but some can be left out."""
+
         awaited = max(0, needed - len(self.sheets))
         parts: list[SheetPart] = []
-        for number in range(1, sheets + 1):
+        for number in numbers:
             if number in self.sheets:
                 parts.append("read")
             elif awaited:
@@ -173,6 +178,10 @@ class RunProgress:
 # Hands progress over to the screen, from the thread that does the work. It must not wait and must
 # not raise. It may refuse, for instance while the app closes: what it returns is not looked at.
 Publish = Callable[[RunProgress], object]
+
+# The same for a test of the key alone, step by step. It must not wait and must not raise either:
+# an error in here would turn a good test into a failed one.
+TellKeyTest = Callable[[KeyTest], object]
 
 
 @dataclass(frozen=True, slots=True)
@@ -553,4 +562,5 @@ __all__ = [
     "SheetPart",
     "StageProgress",
     "StageState",
+    "TellKeyTest",
 ]
