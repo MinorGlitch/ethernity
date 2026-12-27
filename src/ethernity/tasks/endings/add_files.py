@@ -36,15 +36,15 @@ from ethernity.workflows.shared import issue_codes
 
 _OWN_LABELS: dict[StoryAct, str] = {
     "go_back": "Back to the files",
-    "only_sheets": "Make only the sheets",
+    "only_sheets": "Make only the shards",
 }
 _PDF_NAMES: dict[DocumentKind, str] = {
     "backup": "pages of the update",
     "guide": "recovery guide",
-    "sheet": "new sheet",
+    "sheet": "new shard",
 }
 
-_SHEETS_STAGE = "Make new sheets"
+_SHEETS_STAGE = "Make new shards"
 _NOTHING_SAVED = StoryText("Nothing was saved", "Your files and the backup are still open.")
 _FOLDER_GONE = StoryText("This folder can't be reached.", "The drive may have been unplugged.")
 
@@ -171,7 +171,7 @@ class AddFilesStories:
             title, sentence = "Stopping", "The step that is running has to end first"
             hint = "Nothing will be saved."
         elif progress.stage == _SHEETS_STAGE:
-            sentence = f"{self.name} is saved. Its new sheets come next."
+            sentence = f"{self.name} is saved. Its new shards come next."
             hint = "This can't be stopped now."
         elif progress.can_stop:
             hint = "esc stops and saves nothing"
@@ -286,10 +286,10 @@ class AddFilesStories:
     def _without_sheets(
         self, result: TaskExecutionResult, sheets: SheetQuorum, progress: RunProgress
     ) -> RunStory:
-        new = "sheet was" if sheets.total == 1 else "sheets were"
+        new = "shard was" if sheets.total == 1 else "shards were"
         return SheetsLeftStory(
             title=f"{self.name} is saved, but its new {new} not made",
-            sentence="Your old sheets open it.",
+            sentence="Your old shards open it.",
             outcomes=(
                 StoryText(self.name, _made(result), state="done"),
                 _sheets_not_made(sheets),
@@ -338,7 +338,7 @@ class AddFilesStories:
     def _where_to_keep(self) -> tuple[StoryStep, ...]:
         apart = ()
         if self.sheets is not None:
-            apart = (StoryStep("Keep the sheets in different places", "Your old ones work too"),)
+            apart = (StoryStep("Keep the shards in different places", "Your old ones work too"),)
         before = self.number - 1
         if before == 0:
             return (*apart, StoryStep("Keep it with the original", "You need both to restore"))
@@ -420,7 +420,7 @@ def _numbers(last: int) -> str:
 
 
 def _sheets_not_made(sheets: SheetQuorum) -> StoryText:
-    return StoryText(format_count(sheets.total, "new sheet"), "not made", state="failed")
+    return StoryText(format_count(sheets.total, "new shard"), "not made", state="failed")
 
 
 def _sheets_error(result: TaskExecutionResult) -> str:

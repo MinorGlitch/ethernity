@@ -43,10 +43,10 @@ async def make_new_sheets(backup: Path, old: tuple[str, str]) -> None:
         await desk.press("down", "right", "right", "down", "right")
         await wait_long_to_see(desk, "any 3 of 5", "5 PDFs, 5 pages", "Review pages  r")
         await desk.press("r")
-        await wait_long_to_see(desk, "Create 5 new sheets?", "enter go")
+        await wait_long_to_see(desk, "Create 5 new shards?", "enter go")
         assert not list(backup.glob("replacement*"))
         await desk.press("enter")
-        await wait_long_to_see(desk, "Your new sheets are ready", "enter go")
+        await wait_long_to_see(desk, "Your new shards are ready", "enter go")
 
 
 def test_new_sheets_made_on_the_desk_open_the_backup_without_any_old_one(

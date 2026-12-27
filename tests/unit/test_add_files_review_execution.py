@@ -322,7 +322,7 @@ def test_recovery_sheet_failure_reports_the_published_update_without_inviting_re
     assert result.ok
     assert result.status == "partially_succeeded"
     assert execution.partial
-    assert "but recovery sheets were not created" in result.message
+    assert "but shards were not created" in result.message
     assert len(result.output_paths) == 2
     assert result.recovery_check_paths == (published / "qr.pdf",)
     assert (
@@ -330,7 +330,7 @@ def test_recovery_sheet_failure_reports_the_published_update_without_inviting_re
         == next(detail for detail in result.details if detail.key == "recovery_sheets").value
     )
     assert "The update is saved." in result.next_steps[0]
-    assert "Use Replace sheets with its new fingerprint" in result.next_steps[0]
+    assert "Use Replace shards with its new fingerprint" in result.next_steps[0]
     assert "Do not repeat Add files." in result.next_steps[0]
 
 

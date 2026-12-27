@@ -356,7 +356,7 @@ def _with_a_bad_signature(staged: Staged) -> Staged:
     return replace(staged, auth_frame=replace(staged.auth_frame, data=payload))
 
 
-@pytest.mark.parametrize("with_sheets", (False, True), ids=("no sheets", "sheets"))
+@pytest.mark.parametrize("with_sheets", (False, True), ids=("no shards", "sheets"))
 @pytest.mark.parametrize(
     "spoil",
     (
@@ -478,7 +478,7 @@ def test_a_backup_that_nobody_stops_is_saved_after_its_test(backup: Backup) -> N
     assert [folder.name for folder in backup.folder.iterdir()] == [f"backup-{result.doc_id.hex()}"]
 
 
-@pytest.mark.parametrize("report", range(4), ids=("sheet 1", "sheet 2", "key", "backup"))
+@pytest.mark.parametrize("report", range(4), ids=("shard 1", "shard 2", "key", "backup"))
 def test_a_stop_at_any_report_of_the_test_saves_nothing(
     backup: Backup, monkeypatch: pytest.MonkeyPatch, report: int
 ) -> None:

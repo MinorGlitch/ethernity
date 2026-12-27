@@ -49,7 +49,7 @@ def shard(number: int, fault: SheetFault | None = None) -> CheckedSheet:
         needed=2,
         total=3,
         fits=fault is None,
-        words=f"Sheet {number}",
+        words=f"Shard {number}",
         belongs_to="document" if fault is None else None,
         fault=fault,
     )

@@ -65,7 +65,7 @@ def test_ending_an_idle_session_closes_the_app(tmp_path, ending) -> None:
 
 def assert_saved(directory: Path) -> None:
     assert [path.name for path in (directory / "out").iterdir()] == ["backup-test"]
-    assert (directory / "out" / "backup-test" / "sheet.pdf").read_text() == "recovery sheet"
+    assert (directory / "out" / "backup-test" / "sheet.pdf").read_text() == "shard"
 
 
 @contextlib.asynccontextmanager

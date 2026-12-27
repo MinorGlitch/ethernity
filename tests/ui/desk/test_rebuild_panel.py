@@ -23,14 +23,14 @@ FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
 async def test_the_panel_shows_what_goes_in_and_what_is_printed(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path) as desk:
         await desk.wait_to_see("Files inside", "17.6 KB", "legal/", "will-2026.pdf", "1.4 KB")
-        await desk.wait_to_see("one new combined backup", "New recovery sheets", "about 9")
+        await desk.wait_to_see("one new combined backup", "New shards", "about 9")
         await desk.wait_to_see("1 question left", "backup-‹id›/", "new folder here")
         assert not desk.sees("Your passphrase will be")
         await desk.press("r")
         await desk.desk.settle()
         assert desk.task == "rebuild"
         await desk.say_newest()
-        await desk.wait_to_see("About 12 pages and new sheets", "Review pages  r")
+        await desk.wait_to_see("About 12 pages and new shards", "Review pages  r")
 
 
 @on_the_desk
@@ -40,7 +40,7 @@ async def test_the_last_look_says_what_becomes_of_the_passphrase_and_the_sheets(
     async with open_rebuild(tmp_path) as desk:
         await desk.say_newest()
         await desk.look()
-        assert desk.sees("with everything up to update 02", "New recovery sheets")
+        assert desk.sees("with everything up to update 02", "New shards")
         assert desk.sees("The passphrase stays the same", "Use New backup to change it.")
         assert desk.sees("Create the PDFs")
         assert not desk.sees("may omit a newer")
@@ -51,7 +51,7 @@ async def test_without_old_sheets_the_user_agrees_to_the_printed_passphrase_firs
     tmp_path: Path,
 ) -> None:
     async with open_rebuild(tmp_path, BARE) as desk:
-        await desk.wait_to_see("no old sheets", "Your passphrase will be", "2 questions left")
+        await desk.wait_to_see("no old shards", "Your passphrase will be", "2 questions left")
         await desk.wait_to_see("Guide with", " passphrase ", "about 2")
         await desk.say_newest()
         await desk.wait_to_see("1 question left", "g print in guide", "? help")
@@ -69,10 +69,10 @@ async def test_without_old_sheets_the_user_agrees_to_the_printed_passphrase_firs
 
 @on_the_desk
 async def test_an_old_sheet_can_be_loaded_instead(tmp_path: Path) -> None:
-    (tmp_path / "sheet-1.txt").write_text("a sheet", encoding="utf-8")
+    (tmp_path / "sheet-1.txt").write_text("a shard", encoding="utf-8")
     async with open_rebuild(tmp_path, BARE) as desk:
         await desk.say_newest()
-        await desk.click("Load an old sheet")
+        await desk.click("Load an old shard")
         await desk.wait_to_see("sheet-1.txt", "esc")
         await desk.press("escape")
         await desk.back()
@@ -84,7 +84,7 @@ async def test_an_old_sheet_can_be_loaded_instead(tmp_path: Path) -> None:
 async def test_sheets_in_the_folder_count_also_after_a_passphrase(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path, FOUND_IN_FOLDER) as desk:
         await desk.say_newest()
-        await desk.wait_to_see("New recovery sheets", "Review pages  r")
+        await desk.wait_to_see("New shards", "Review pages  r")
         assert not desk.sees("Your passphrase will be")
 
 
@@ -190,7 +190,7 @@ async def test_the_user_need_not_wait_for_the_count(tmp_path: Path) -> None:
             await desk.press("escape")
             await desk.back()
             end.set()
-            await desk.wait_to_see("About 12 pages and new sheets")
+            await desk.wait_to_see("About 12 pages and new shards")
     finally:
         end.set()
 
@@ -311,7 +311,7 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
     try:
         async with open_rebuild(records, source=source, check_folder=check) as desk:
             await desk.say_newest()
-            await desk.wait_to_see("About 12 pages and new sheets", "Review pages  r")
+            await desk.wait_to_see("About 12 pages and new shards", "Review pages  r")
             turned_bad.set()
             await desk.press("r")
             assert await asyncio.to_thread(begun.wait, PATIENCE)
@@ -371,7 +371,7 @@ async def test_after_the_last_look_nothing_opens_it_again(tmp_path: Path) -> Non
 async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path) as desk:
         await desk.say_newest()
-        await desk.wait_to_see("About 12 pages and new sheets", "Review pages  r")
+        await desk.wait_to_see("About 12 pages and new shards", "Review pages  r")
         await desk.refuse_unreadable_pages(desk.pages, "Create this new backup?")
 
 

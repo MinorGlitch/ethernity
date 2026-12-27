@@ -147,7 +147,7 @@ class OpenDesk(TaskScreen):
     BINDINGS = [
         Binding("1", "show_task('restore')", "task", key_display="1-4"),
         Binding("2", "show_task('add_files')", "Add files", show=False),
-        Binding("3", "show_task('replace_recovery_docs')", "Replace sheets", show=False),
+        Binding("3", "show_task('replace_recovery_docs')", "Replace shards", show=False),
         Binding("4", "show_task('rebuild')", "Rebuild", show=False),
         Binding("tab", "app.focus_next", "next"),
         *(

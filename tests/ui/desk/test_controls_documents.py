@@ -14,7 +14,7 @@ from tests.support.desk_sampler import OpenStand, stand
 
 BACKUP = DocumentRow(kind="backup", name="Backup", pages=14)
 GUIDE = DocumentRow(kind="guide", name="Recovery guide", pages=54)
-SHEETS = DocumentRow(kind="sheet", name="Recovery sheets", pages=3)
+SHEETS = DocumentRow(kind="sheet", name="Shards", pages=3)
 ROWS = (BACKUP, GUIDE, SHEETS)
 
 
@@ -49,7 +49,7 @@ def test_each_document_has_its_name_and_pages() -> None:
     async def check(opened: OpenStand, documents: DocumentList) -> None:
         assert line_of(opened, "Backup").split()[-1] == "14"
         assert line_of(opened, "Recovery guide").split()[-1] == "54"
-        assert "━" in line_of(opened, "Recovery sheets")
+        assert "━" in line_of(opened, "Shards")
 
     with_documents(check)
 
@@ -90,7 +90,7 @@ def test_keys_and_clicks_light_a_document_and_say_which() -> None:
         assert lit(documents) == "Recovery guide"
         sheets = next(item for item in documents.query(DocumentItem) if item.document == SHEETS)
         await opened.click(sheets)
-        assert lit(documents) == "Recovery sheets"
+        assert lit(documents) == "Shards"
         assert documents.has_focus
         assert opened.screen.heard(ListView.Highlighted)[-1].item is sheets
 
@@ -155,7 +155,7 @@ def test_the_document_stays_when_others_come_and_go() -> None:
         inventory = DocumentRow(kind="inventory", name="Inventory", pages=2)
         documents.documents = (BACKUP, GUIDE, inventory, SHEETS)
         await opened.pilot.pause()
-        assert lit(documents) == "Recovery sheets"
+        assert lit(documents) == "Shards"
         documents.documents = (BACKUP, GUIDE, inventory)
         await opened.pilot.pause()
         assert lit(documents) == "Inventory"

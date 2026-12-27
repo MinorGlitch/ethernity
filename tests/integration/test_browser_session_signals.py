@@ -106,7 +106,7 @@ def test_sigterm_during_the_final_save_finishes_it(tmp_path, target) -> None:
             (tmp_path / "release").touch()
             await check_ended(target, server, sessions)
         assert [path.name for path in (tmp_path / "out").iterdir()] == ["backup-test"]
-        assert (tmp_path / "out" / "backup-test" / "sheet.pdf").read_text() == "recovery sheet"
+        assert (tmp_path / "out" / "backup-test" / "sheet.pdf").read_text() == "shard"
 
     asyncio.run(check())
 

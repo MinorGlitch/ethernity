@@ -176,7 +176,7 @@ def _choice(key: str, label: str, value: str) -> ChoiceRow:
 
 
 KEY_CHOICES = (
-    _choice("sheets", "Sheets", "3"),
+    _choice("sheets", "Shards", "3"),
     _choice("needed", "Needed", "2"),
     "",
     _choice("passphrase", "Passphrase", "24 words"),
@@ -194,13 +194,13 @@ OPTIONS = (
         can_go_down=True,
         can_go_up=False,
     ),
-    replace(_choice("sheets", "Sheets", "5"), changed=True, hint="Any 3 open it"),
+    replace(_choice("sheets", "Shards", "5"), changed=True, hint="Any 3 open it"),
 )
 DOCUMENTS = (
     DocumentRow(kind="backup", name="Backup", pages=14),
     DocumentRow(kind="guide", name="Recovery guide", pages=54),
     DocumentRow(kind="inventory", name="Inventory", pages=2),
-    DocumentRow(kind="sheet", name="Recovery sheets", pages=3),
+    DocumentRow(kind="sheet", name="Shards", pages=3),
 )
 
 
@@ -399,7 +399,7 @@ class Sampler(DeskScreen[None]):
                         yield Static("2", classes="card")
                         yield Static("3", classes="card spare")
                     yield Label(
-                        "pages + [bold $foreground]any 2 sheets[/] open it", classes="quiet"
+                        "pages + [bold $foreground]any 2 shards[/] open it", classes="quiet"
                     )
                 values = ValueList()
                 values.rows = KEY_CHOICES

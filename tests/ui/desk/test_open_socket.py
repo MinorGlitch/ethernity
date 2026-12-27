@@ -57,7 +57,7 @@ def _job(folder: Path) -> RunJob:
     """A job of Restore with the words of a backup. It ends with a way on."""
     job = backup_job(held_backup(some_records(folder)))
     assert isinstance(job.stories, OtherStories)
-    buttons = (StoryButton("open_pdfs", "Open the PDFs"), StoryButton("only_sheets", "Only sheets"))
+    buttons = (StoryButton("open_pdfs", "Open the PDFs"), StoryButton("only_sheets", "Only shards"))
     stories = replace(job.stories, ends={"buttons": buttons})
     return replace(job, task="restore", state=QuickRestore(), stories=stories)
 
@@ -67,7 +67,7 @@ class StandIn(TaskPanel):
     DEFAULT_CSS = "StandIn { Input { width: 20; } Static { width: auto; margin: 0 1; } }"
     BINDINGS = [
         Binding("f6", "say('trusted')", "trust unsigned"),
-        Binding("f7", "say('sheets')", "ask for sheets", show=False),
+        Binding("f7", "say('sheets')", "ask for shards", show=False),
         Binding("f8", "say('task')", "ask for a task", show=False),
         Binding("f9", "say('dialog')", "ask for a note", show=False),
     ]
@@ -221,8 +221,8 @@ async def test_the_way_on_after_a_run_reaches_the_panel_that_asked(tmp_path: Pat
         await opened.press("shift+tab", "r")
         await opened.wait_to_see("Create this backup?", "enter go")
         await opened.press("enter")
-        await opened.wait_to_see("Only sheets", "esc home")
-        await opened.click("Only sheets")
+        await opened.wait_to_see("Only shards", "esc home")
+        await opened.click("Only shards")
         await opened.back()
         await opened.desk.until(lambda: bool(panel.came_back), "the way back")
         [(ending, act)] = panel.came_back
@@ -240,7 +240,7 @@ async def test_a_run_that_is_over_closes_the_backup(tmp_path: Path) -> None:
         await opened.press("shift+tab", "r")
         await opened.wait_to_see("Create this backup?", "enter go")
         await opened.press("enter")
-        await opened.wait_to_see("Only sheets", "esc home")
+        await opened.wait_to_see("Only shards", "esc home")
         await opened.press("escape")
         await opened.wait_to_see("backups that live on paper")
         assert opened.host.opened_backup.source is None

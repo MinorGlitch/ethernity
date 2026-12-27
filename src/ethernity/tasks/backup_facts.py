@@ -18,7 +18,7 @@ class SheetQuorum:
 
     @property
     def summary(self) -> str:
-        return f"{self.total} sheets; any {self.required} can restore"
+        return f"{self.total} shards; any {self.required} can restore"
 
 
 RECOMMENDED_RECOVERY = SheetQuorum(required=2, total=3)
@@ -46,7 +46,7 @@ class BackupFacts:
             return "One recovery phrase"
         if self.recovery_method == "recommended_shards":
             return (
-                f"{self.recovery.total} recovery sheets; "
+                f"{self.recovery.total} shards; "
                 f"any {self.recovery.required} can restore (recommended)"
             )
         return self.recovery.summary
@@ -61,7 +61,7 @@ class BackupFacts:
     def signing_summary(self) -> str:
         if self.signing_key_mode == "sharded":
             quorum = self.signing_quorum
-            return f"{quorum.total} key sheets; any {quorum.required} can recover the key"
+            return f"{quorum.total} key shards; any {quorum.required} can recover the key"
         if self.signing_key_mode is None:
             return "From settings"
         return "Embedded in backup"
@@ -75,7 +75,7 @@ class BackupFacts:
         if self.recovery is None:
             documents.append(BackupDocument("One recovery phrase"))
         else:
-            label = format_count(self.recovery.total, "recovery sheet")
+            label = format_count(self.recovery.total, "shard")
             documents.append(
                 BackupDocument(
                     label,
@@ -84,7 +84,7 @@ class BackupFacts:
             )
         if self.signing_recovery is not None:
             quorum = self.signing_recovery
-            label = format_count(quorum.total, "signing-key recovery sheet")
+            label = format_count(quorum.total, "signing-key shard")
             documents.append(
                 BackupDocument(
                     label,

@@ -130,7 +130,7 @@ def test_a_new_set_of_3_sheets_with_2_needed_is_what_it_starts_with(
     by_passphrase: OpenBackup,
 ) -> None:
     state = replacing(by_passphrase)
-    assert values(state, by_passphrase) == ["a new set", "3", "2", "no sheets"]
+    assert values(state, by_passphrase) == ["a new set", "3", "2", "no shards"]
     assert new_sheets(state, by_passphrase.snapshot) == THREE
 
 
@@ -152,7 +152,7 @@ def test_without_the_old_sheets_none_of_them_can_be_printed_again(
 ) -> None:
     state = replacing(by_passphrase)
     row = rows(state, by_passphrase)["print"]
-    assert (row.kind, row.hint) == ("pick", "To print an old sheet again, load the others")
+    assert (row.kind, row.hint) == ("pick", "To print an old shard again, load the others")
     assert step_replace_choice(state, by_passphrase, "print", 1) is not None
 
 
@@ -161,7 +161,7 @@ def test_a_missing_sheet_is_printed_again_and_works_with_the_old_ones(
 ) -> None:
     state = replacing(by_two_sheets)
     step(state, by_two_sheets, "print", 1)
-    assert values(state, by_two_sheets) == ["only sheet 2", "4", "2", "no sheets"]
+    assert values(state, by_two_sheets) == ["only shard 2", "4", "2", "no shards"]
     sheets = rows(state, by_two_sheets)
     assert not (sheets["sheets"].can_go_up or sheets["needed"].can_go_up)
     assert new_sheets(state, by_two_sheets.snapshot).recovery == SheetSet(
@@ -220,17 +220,17 @@ def test_a_missing_signing_key_sheet_is_printed_again_without_other_sheets(
     with_signing_sheets: OpenBackup, tmp_path: Path
 ) -> None:
     state, backup = replacing(with_signing_sheets), with_signing_sheets
-    assert rows(state, backup)["signing_sheets_from"].value == "its old sheets"
+    assert rows(state, backup)["signing_sheets_from"].value == "its old shards"
     step(state, backup, "signing_key", 1, 1)
     step(state, backup, "print", -1)
-    assert values(state, backup) == ["none", "none", "none", "only sheet 3"]
+    assert values(state, backup) == ["none", "none", "none", "only shard 3"]
 
     result = replace_to_run(state, snapshot_of(backup), tmp_path).execute()
 
     assert made(result) == [("signing_sheet", 1)]
     # Without sheets for the signing key there would be nothing left to print.
     step(state, backup, "signing_key", -1, -1)
-    assert values(state, backup) == ["a new set", "3", "2", "no sheets"]
+    assert values(state, backup) == ["a new set", "3", "2", "no shards"]
 
 
 def test_text_in_place_of_pages_is_named_among_the_options(tmp_path: Path) -> None:
@@ -305,9 +305,9 @@ def test_only_what_the_user_chose_is_held(by_passphrase: OpenBackup) -> None:
 @pytest.mark.parametrize(
     ("sheets", "words"),
     [
-        (THREE, "Enough of the old sheets still open it. Old and new sheets don't mix."),
-        (NewSheets(SheetSet(SheetQuorum(2, 3), (3,), True)), "It works with the sheets you have"),
-        (NewSheets(None, SheetSet.new(1, 2)), "The recovery sheets stay as they are."),
+        (THREE, "Enough of the old shards still open it. Old and new shards don't mix."),
+        (NewSheets(SheetSet(SheetQuorum(2, 3), (3,), True)), "It works with the shards you have"),
+        (NewSheets(None, SheetSet.new(1, 2)), "The shards stay as they are."),
     ],
 )
 def test_it_says_what_becomes_of_the_old_sheets(sheets: NewSheets, words: str) -> None:

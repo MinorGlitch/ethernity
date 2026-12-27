@@ -32,7 +32,7 @@ def check() -> Iterator[Check]:
 @on_the_desk
 async def test_it_asks_what_to_test_and_starts_nothing_by_itself(check: Check) -> None:
     async with open_check() as dialog:
-        await dialog.wait_to_see("What do you want to test?", "A printed page or a sheet")
+        await dialog.wait_to_see("What do you want to test?", "A printed page or a shard")
         assert dialog.keys == "↑↓ choose enter test esc close"
         await dialog.press("escape")
         assert await dialog.answer() is False
@@ -43,7 +43,7 @@ async def test_it_asks_what_to_test_and_starts_nothing_by_itself(check: Check) -
 async def test_the_saved_pdfs_open_the_backup() -> None:
     async with open_check(lambda: saved_pdfs(sheets=2)) as dialog:
         await dialog.test_the_pdfs()
-        await dialog.wait_to_see("The PDFs open the backup", "with 2 recovery sheets")
+        await dialog.wait_to_see("The PDFs open the backup", "with 2 shards")
         await dialog.press("escape")
         assert await dialog.answer() is True
 
@@ -52,8 +52,8 @@ async def test_the_saved_pdfs_open_the_backup() -> None:
 async def test_with_too_few_sheets_it_says_how_many_it_takes() -> None:
     async with open_check(lambda: saved_pdfs(sheets=1)) as dialog:
         await dialog.test_the_pdfs()
-        await dialog.wait_to_see("The test failed", "It takes 2 recovery sheets")
-        assert not dialog.sees("shard")
+        await dialog.wait_to_see("The test failed", "It takes 2 shards")
+        assert not dialog.sees("shard(s)")
         assert dialog.keys == "↑↓ choose enter test e show the error esc close"
         await dialog.press("e")
         await dialog.wait_to_see("What the error says", "need at least 2 shard(s)")

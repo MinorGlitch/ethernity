@@ -441,7 +441,7 @@ def test_a_shutdown_request_stops_the_own_keys_of_a_screen(
 
 def test_a_shutdown_request_stops_the_keys_of_the_list_that_has_the_focus() -> None:
     sheets = ChoiceRow(
-        key="sheets", label="Sheets", value="3", changed=False, can_go_down=True, can_go_up=True
+        key="sheets", label="Shards", value="3", changed=False, can_go_down=True, can_go_up=True
     )
     values = ValueList()
     values.rows = (sheets,)

@@ -54,7 +54,7 @@ def test_sheets_of_the_backup_fit_and_are_counted(backup: SmallBackup) -> None:
     assert count is not None
     assert (count.loaded, count.needed, count.total) == ((1, 3), 2, 3)
     assert count.complete
-    assert count.words == "2 of 2 sheets needed"
+    assert count.words == "2 of 2 shards needed"
 
 
 def test_with_too_few_sheets_it_says_which_ones_help(backup: SmallBackup) -> None:
@@ -64,7 +64,7 @@ def test_with_too_few_sheets_it_says_which_ones_help(backup: SmallBackup) -> Non
     assert not count.complete
     assert count.missing == 1
     assert count.others == (2, 3)
-    assert count.words == "1 more sheet needed: 2 or 3"
+    assert count.words == "1 more shard needed: 2 or 3"
     assert count.shard_words == "1 more shard needed: 2 or 3"
 
 
@@ -122,7 +122,7 @@ def test_signing_key_sheets_are_counted_on_their_own(backup: SmallBackup) -> Non
     assert [sheet.kind for sheet in sheets] == ["passphrase", "signing_key"]
     assert sheets[1].words == "Signing-key shard 1 of 2"
     assert signing is not None
-    assert signing.words == "1 more signing-key sheet needed: 2"
+    assert signing.words == "1 more signing-key shard needed: 2"
     assert signing.shard_words == "1 more signing-key shard needed: 2"
 
 

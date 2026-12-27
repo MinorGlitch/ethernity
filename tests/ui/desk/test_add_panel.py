@@ -139,7 +139,7 @@ async def test_the_run_waits_for_the_pages(tmp_path: Path) -> None:
 async def test_new_sheets_are_printed_with_the_update(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
     async with open_add(records, added=[records / "keys.txt"]) as desk:
-        await desk.wait_to_see("Your old sheets open it too.")
+        await desk.wait_to_see("Your old shards open it too.")
         await desk.say_newest()
         await desk.wait_to_see("Review pages  r")
         await desk.press("tab", "tab", "right")

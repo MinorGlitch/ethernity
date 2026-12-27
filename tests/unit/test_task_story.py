@@ -120,10 +120,10 @@ def test_a_paper_looks_as_the_design_prints_its_document() -> None:
 @pytest.mark.parametrize(
     ("recovery", "words", "names"),
     [
-        (USUAL, "The pages plus any 2 of 3 sheets open it.", ["SHARD 1", "SHARD 2"]),
-        (SheetQuorum(3, 5), "The pages plus any 3 of 5 sheets open it.", ["SHARD 1", "SHARD 2"]),
-        (SheetQuorum(2, 2), "The pages plus all 2 sheets open it.", ["SHARD 1", "SHARD 2"]),
-        (SheetQuorum(1, 1), "The pages plus the sheet open it.", ["SHARD 1"]),
+        (USUAL, "The pages plus any 2 of 3 shards open it.", ["SHARD 1", "SHARD 2"]),
+        (SheetQuorum(3, 5), "The pages plus any 3 of 5 shards open it.", ["SHARD 1", "SHARD 2"]),
+        (SheetQuorum(2, 2), "The pages plus all 2 shards open it.", ["SHARD 1", "SHARD 2"]),
+        (SheetQuorum(1, 1), "The pages plus the shard open it.", ["SHARD 1"]),
         (None, "The pages and the guide open it.", []),
     ],
 )
@@ -146,7 +146,7 @@ def test_restore_does_not_pretend_to_know_the_sheets_of_a_backup(
 ) -> None:
     story = task_story("restore", recovery)
     assert story == task_story("restore", USUAL)
-    assert story.lines[0] == "Scan the pages and enough sheets."
+    assert story.lines[0] == "Scan the pages and enough shards."
     # A sheet without a number stands for any sheet.
     assert [name for _, _, name in _papers(story)] == ["MAIN", "SHARD", "SHARD"]
 

@@ -218,8 +218,8 @@ _STAGES: Mapping[TaskKey, tuple[_Stage, ...]] = {
     ),
     "replace_recovery_docs": (
         _stage("Read backup", *_READING, "unlock"),
-        _stage("Prepare sheets", "generate", "output"),
-        _stage("Create and check sheets", "render", makes=True),
+        _stage("Prepare shards", "generate", "output"),
+        _stage("Create and check shards", "render", makes=True),
         _stage("Save", "save"),
     ),
     "kit": (
@@ -235,7 +235,7 @@ _STAGES: Mapping[TaskKey, tuple[_Stage, ...]] = {
         _stage("Save files", "save"),
     ),
 }
-_NEW_SHEETS = _stage("Make new sheets", "output", "generate", "render", "save", makes=True)
+_NEW_SHEETS = _stage("Make new shards", "output", "generate", "render", "save", makes=True)
 
 _DRAWN: Mapping[str, DocumentKind] = {
     "main": "backup",
@@ -524,7 +524,7 @@ def _warning(payload: Mapping[str, object], encrypted_bytes: int | None) -> Task
     if code == issue_codes.BACKUP_QR_CHUNK_SIZE_REDUCED:
         return _smaller_codes(code, payload.get("details"), encrypted_bytes)
     if code == issue_codes.BACKUP_SIGNING_KEY_SHARDING_DISABLED:
-        message = "There are no signing-key sheets, because nothing can be added to this backup."
+        message = "There are no signing-key shards, because nothing can be added to this backup."
         return TaskIssue(code=code, message=message, severity="warning")
     if not isinstance(code, str) or code not in issue_codes.__all__:
         code = issue_codes.WARNING

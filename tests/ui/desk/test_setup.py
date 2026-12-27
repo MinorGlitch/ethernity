@@ -104,9 +104,9 @@ async def test_other_answers_are_saved_and_home_has_them(computer: NewComputer) 
         await opened.press("down", "down")
         await see(opened, "Use Forge")
         await opened.press("enter")
-        await see(opened, SHEETS, "The pages plus any 2 of 3 sheets open it.")
+        await see(opened, SHEETS, "The pages plus any 2 of 3 shards open it.")
         await opened.press("down")
-        await see(opened, "The pages plus any 3 of 5 sheets open it.")
+        await see(opened, "The pages plus any 3 of 5 shards open it.")
         await opened.press("enter")
         await on_home(opened)
         backup = opened.tasks.backup
@@ -172,7 +172,7 @@ _IN_VIEW = {
     SHEETS: (
         *("you can lose 1", "you can lose 2"),
         *("Finish", "You can change it all later in Settings."),
-        *("any 2 of 3 sheets open it.", "Keep them in different places."),
+        *("any 2 of 3 shards open it.", "Keep them in different places."),
     ),
 }
 # Around every size at which the column changes, and a window of every shape.
@@ -410,7 +410,7 @@ async def test_the_mouse_does_all_of_it(computer: NewComputer) -> None:
         await see(opened, "Use Maritime")
         await opened.click("Use Maritime")
         await see(opened, SHEETS)
-        await opened.click("5 sheets")
+        await opened.click("5 shards")
         await see(opened, "any 3 of 5")
         # The button took no keys away from the answers.
         await opened.press("up")

@@ -22,7 +22,7 @@ from tests.support.desk_replace import HeldCount, open_replace, quick_count
 async def test_a_new_set_is_offered_and_the_old_sheets_keep_working(tmp_path: Path) -> None:
     async with open_replace(tmp_path) as desk:
         await desk.wait_to_see("a new set", "3 PDFs, 3 pages", "Review pages  r")
-        assert desk.sees("plus any 2 of 3", "Enough of the old sheets still", "don't mix.")
+        assert desk.sees("plus any 2 of 3", "Enough of the old shards still", "don't mix.")
 
 
 @on_the_desk
@@ -42,14 +42,14 @@ async def test_an_old_sheet_is_printed_again_once_the_others_are_loaded(tmp_path
         path.write_bytes(b"a scan")
     loaded = open_snapshot(sheets=tuple(sheet(n, file=str(f)) for n, f in enumerate(old, 1)))
     async with open_replace(tmp_path, open_snapshot(), loaded) as desk:
-        await desk.wait_to_see("To print an old sheet again")
+        await desk.wait_to_see("To print an old shard again")
         await desk.press("enter")
         await desk.pick("Load shards", "first.png", "second.png")
-        await desk.wait_to_see("Or only sheets that are missing")
+        await desk.wait_to_see("Or only shards that are missing")
         await desk.press("right")
-        await desk.wait_to_see("only sheet 3", "1 PDF, 1 page", "It works with the sheets you")
+        await desk.wait_to_see("only shard 3", "1 PDF, 1 page", "It works with the shards you")
         await desk.last_look()
-        assert desk.sees("Print sheet 3 again?")
+        assert desk.sees("Print shard 3 again?")
 
 
 @on_the_desk
@@ -58,11 +58,11 @@ async def test_the_signing_key_can_have_sheets_and_then_the_others_can_be_left_o
 ) -> None:
     async with open_replace(tmp_path) as desk:
         await desk.press("down", "down", "down", "right")
-        await desk.wait_to_see("own sheets", "6 PDFs, 6 pages", "Signing-key sheets")
+        await desk.wait_to_see("own shards", "6 PDFs, 6 pages", "Signing-key shards")
         await desk.press("up", "up", "up", "left")
-        await desk.wait_to_see("none", "3 PDFs, 3 pages", "The recovery sheets stay")
+        await desk.wait_to_see("none", "3 PDFs, 3 pages", "The shards stay")
         await desk.last_look()
-        assert desk.sees("Create 3 signing-key sheets?")
+        assert desk.sees("Create 3 signing-key shards?")
 
 
 @on_the_desk
@@ -79,7 +79,7 @@ async def test_old_sheets_of_the_signing_key_are_loaded_in_the_options(tmp_path:
         await desk.wait_to_see("1 marked")
         await desk.press("enter")
         # The dialog stays open, and tells when they are read.
-        await desk.wait_to_see("More options", "its old sheets")
+        await desk.wait_to_see("More options", "its old shards")
         assert desk.host.opened_backup.sheet_files == (key,)
 
 
@@ -136,7 +136,7 @@ async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> No
 async def test_changed_options_are_counted_and_leave_room_for_the_folder(tmp_path: Path) -> None:
     async with open_replace(tmp_path, size=(116, 34)) as desk:
         await desk.press("down", "down", "down", "right")
-        await desk.wait_to_see("own sheets", "6 PDFs, 6 pages")
+        await desk.wait_to_see("own shards", "6 PDFs, 6 pages")
         await desk.options()
         # One key changes both numbers for the sheets of the signing key.
         await desk.press("down", "down", "right", "escape")

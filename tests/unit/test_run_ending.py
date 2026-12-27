@@ -970,9 +970,9 @@ OPENED = KeyTest(sheets=(1, 2), key_is_back=True, backup_is_open=True)
         KeyTest(sheets=(1, 2)),
         replace(OPENED, backup_is_open=False),
     ),
-    ids=("nothing read", "one sheet read", "no key", "key and no backup"),
+    ids=("nothing read", "one shard read", "no key", "key and no backup"),
 )
-@pytest.mark.parametrize("words", ("the sheets give another passphrase", ""))
+@pytest.mark.parametrize("words", ("the shards give another passphrase", ""))
 def test_a_failure_while_the_key_is_tested_is_a_failed_test(
     stories: Stories, test: KeyTest, words: str
 ) -> None:

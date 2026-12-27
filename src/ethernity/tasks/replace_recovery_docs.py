@@ -90,8 +90,7 @@ from ethernity.workflows.replacement_recovery.service import (
 from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
 
 SIGNING_KEY_RECOVERY_OFF_WARNING = (
-    "No separate signing-key recovery sheets will be created. The replacement documents "
-    "remain signed."
+    "No separate signing-key shards will be created. The replacement documents remain signed."
 )
 
 
@@ -167,10 +166,10 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             ),
             TaskSection(
                 key="recovery",
-                title="Recovery sheets",
+                title="Shards",
                 status=self._recovery_status(),
                 summary=(
-                    f"{self.recovery_document_count} new recovery sheets; "
+                    f"{self.recovery_document_count} new shards; "
                     f"any {self.recovery_threshold} can restore"
                 ),
             ),
@@ -256,8 +255,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
                 TaskIssue(
                     code="REPLACE_RECOVERY_UNLOCK_REQUIRED",
                     message=(
-                        "Enter a passphrase or load current recovery sheets "
-                        "or exported recovery data."
+                        "Enter a passphrase or load current shards or exported recovery data."
                     ),
                     section="unlock",
                 )
@@ -282,7 +280,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             return (
                 TaskIssue(
                     code="REPLACE_RECOVERY_OUTPUT_REQUIRED",
-                    message="Choose where replacement recovery sheets will be saved.",
+                    message="Choose where replacement shards will be saved.",
                     section="output",
                 ),
             )
@@ -302,7 +300,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
         issues = self._output_issues()
         return TaskSection(
             key="output",
-            title="Save replacement sheets to",
+            title="Save replacement shards to",
             status="missing" if self.output_dir is None else "blocked" if issues else "ready",
             summary=display_path(self.output_dir)
             if self.output_dir
@@ -320,7 +318,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             issues.append(
                 TaskIssue(
                     code="REPLACE_RECOVERY_SIGNING_KEY_QUORUM_REQUIRED",
-                    message="Set both required and total key-sheet counts.",
+                    message="Set both required and total key-shard counts.",
                     section="signature",
                 )
             )
@@ -328,7 +326,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             issues.append(
                 TaskIssue(
                     code="REPLACE_RECOVERY_DOCUMENT_TYPE_REQUIRED",
-                    message="Choose at least one replacement recovery sheet type.",
+                    message="Choose at least one replacement shard type.",
                     section="recovery",
                 )
             )
@@ -346,7 +344,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             issues.append(
                 TaskIssue(
                     code="REPLACE_RECOVERY_PASSPHRASE_REPLACEMENT_INPUT_REQUIRED",
-                    message="Load the existing recovery sheets before replacing them.",
+                    message="Load the existing shards before replacing them.",
                     section="unlock",
                 )
             )
@@ -358,7 +356,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             issues.append(
                 TaskIssue(
                     code="REPLACE_RECOVERY_SIGNING_KEY_REPLACEMENT_INPUT_REQUIRED",
-                    message="Load exported signing-key data before replacing key sheets.",
+                    message="Load exported signing-key data before replacing key shards.",
                     section="signature",
                 )
             )
@@ -378,21 +376,21 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             if self.passphrase_replacement_count is not None:
                 items.append(
                     PreviewItem(
-                        label="Passphrase replacement sheets",
-                        detail=format_count(self.passphrase_replacement_count, "sheet"),
+                        label="Passphrase replacement shards",
+                        detail=format_count(self.passphrase_replacement_count, "shard"),
                     )
                 )
             else:
                 items.append(
                     PreviewItem(
-                        label=f"{self.recovery_document_count} recovery sheets",
+                        label=f"{self.recovery_document_count} shards",
                         detail=f"any {self.recovery_threshold} can restore",
                     )
                 )
         if self._creates_signing_key_recovery():
             items.append(
                 PreviewItem(
-                    label="Signing-key sheets",
+                    label="Signing-key shards",
                     detail=self._signing_key_recovery_summary(),
                 )
             )
@@ -416,14 +414,14 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
                 )
             )
         return TaskPreview(
-            title="Replacement recovery sheets to create",
+            title="Replacement shards to create",
             items=tuple(items),
             warnings=tuple(warnings),
         )
 
     def execute(self) -> TaskExecutionResult:
         validation = self.validate_task()
-        validation.require_ready("Replacement recovery sheets are not ready.")
+        validation.require_ready("Replacement shards are not ready.")
 
         result = execute_replacement_recovery(
             self.to_replacement_recovery_request(), session=self.recovery_session
@@ -434,16 +432,16 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
         )
         return TaskExecutionResult(
             status="succeeded",
-            message="Replacement recovery sheets created.",
+            message="Replacement shards created.",
             output_paths=output_paths,
             documents=(
                 *_created_sheets("sheet", result.shard_paths),
                 *_created_sheets("signing_sheet", result.signing_key_shard_paths),
             ),
             next_steps=(
-                "Print every replacement sheet at 100% (actual size).",
-                "Test recovery with scans of the required number of matching replacement sheets.",
-                "Store the new sheets before retiring the old set.",
+                "Print every replacement shard at 100% (actual size).",
+                "Test recovery with scans of the required number of matching replacement shards.",
+                "Store the new shards before retiring the old set.",
             ),
         )
 
@@ -492,13 +490,13 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
 
     def _signing_key_recovery_summary(self) -> str:
         if self.signing_key_replacement_count is not None:
-            return format_count(self.signing_key_replacement_count, "replacement sheet")
+            return format_count(self.signing_key_replacement_count, "replacement shard")
         threshold, count = self.signing_key_recovery_quorum()
-        return f"{count} key sheets; any {threshold} can recover the key"
+        return f"{count} key shards; any {threshold} can recover the key"
 
     def _signing_key_section_summary(self) -> str:
         if not self._creates_signing_key_recovery():
-            return "No separate key sheets"
+            return "No separate key shards"
         return self._signing_key_recovery_summary()
 
     def _recovery_status(self) -> TaskSectionStatus:
@@ -513,7 +511,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
             TaskIssue(
                 code="REPLACE_RECOVERY_CUSTOM_QUORUM",
                 message=f"Keep at least {self.recovery_threshold} of the "
-                f"{self.recovery_document_count} recovery sheets.",
+                f"{self.recovery_document_count} shards.",
                 severity="warning",
                 section="recovery",
             ),
@@ -620,16 +618,16 @@ class NewSheets:
 
 
 # What becomes of the old sheets.
-OLD_SHEETS_WORK = "Enough of the old sheets still open it."
-SHEETS_DO_NOT_MIX = "Old and new sheets don't mix."
-WORKS_WITH_THE_REST = "It works with the sheets you have left."
+OLD_SHEETS_WORK = "Enough of the old shards still open it."
+SHEETS_DO_NOT_MIX = "Old and new shards don't mix."
+WORKS_WITH_THE_REST = "It works with the shards you have left."
 
 
 def about_the_old_sheets(sheets: NewSheets) -> str:
     """Say what becomes of the recovery sheets that were printed before."""
 
     if sheets.recovery is None:
-        return "The recovery sheets stay as they are."
+        return "The shards stay as they are."
     if sheets.recovery.again:
         return WORKS_WITH_THE_REST
     return f"{OLD_SHEETS_WORK} {SHEETS_DO_NOT_MIX}"
@@ -689,8 +687,8 @@ def replace_choices(
     missing_keys = printable_again(state, opened.snapshot, "signing_key")
     recovery = new_sheets(state, opened.snapshot).recovery
     quorum = recovery.quorum if recovery is not None else None
-    again = "Or only sheets that are missing"
-    load = "To print an old sheet again, load the others"
+    again = "Or only shards that are missing"
+    load = "To print an old shard again, load the others"
     return (
         _row(
             steps,
@@ -705,7 +703,7 @@ def replace_choices(
         _row(
             steps,
             "sheets",
-            "Sheets",
+            "Shards",
             str(quorum.total) if quorum is not None else "none",
             changed=state.recovery_document_count != 3,
         ),
@@ -720,10 +718,10 @@ def replace_choices(
             steps,
             "signing_key",
             "Signing key",
-            "no sheets"
+            "no shards"
             if signing == _NONE
-            else _print_words(signing, missing_keys, new="own sheets"),
-            hint="Adding files and new sheets need it",
+            else _print_words(signing, missing_keys, new="own shards"),
+            hint="Adding files and new shards need it",
             changed=signing != _NONE,
         ),
     )
@@ -760,7 +758,7 @@ def _print_words(step: int, missing: SheetSet | None, *, new: str) -> str:
         return "none"
     if step == _NEW_SET or missing is None:
         return new
-    return f"only sheet {missing.numbers[0]}" if step == 1 else f"{step} old sheets"
+    return f"only shard {missing.numbers[0]}" if step == 1 else f"{step} old shards"
 
 
 def replace_options(
@@ -787,7 +785,7 @@ def replace_options(
             steps,
             "signing_sheets_from",
             "Signing key from",
-            "being read" if reading else "its old sheets" if old_keys else "backup",
+            "being read" if reading else "its old shards" if old_keys else "backup",
             hint="To print one of those again",
             changed=reading or old_keys,
             kind="pick",
@@ -798,8 +796,8 @@ def replace_options(
         own, quorum = state.signing_key_recovery_count is not None, signing.quorum
         total, required = str(quorum.total), str(quorum.required)
         rows += [
-            _row(steps, "signing_sheets", "Signing key sheets", total, changed=own),
-            _row(steps, "signing_needed", "Signing key sheets needed", required, changed=own),
+            _row(steps, "signing_sheets", "Signing key shards", total, changed=own),
+            _row(steps, "signing_needed", "Signing key shards needed", required, changed=own),
         ]
     return tuple(rows)
 

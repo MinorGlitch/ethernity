@@ -94,7 +94,7 @@ def _read_back(number: int, document: DocumentPages) -> dict[str, list[Told]]:
 def _tested(needed: int) -> dict[str, list[Told]]:
     """The points of the test of the key, for a backup that ``needed`` sheets open."""
     sheets = {
-        f"sheet {number}": [_count("verify", number, needed, "sheets", shard=number)]
+        f"shard {number}": [_count("verify", number, needed, "sheets", shard=number)]
         for number in range(1, needed + 1)
     }
     key = {"key": [_count("verify", 1, 1, "keys")]} if needed else {}

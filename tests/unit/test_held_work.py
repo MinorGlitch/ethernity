@@ -100,7 +100,7 @@ def test_an_opened_backup_and_its_sheets_are_held(states, settings) -> None:
     states["restore"].recovery_documents = [Path("sheet.pdf")]
 
     assert held_work(states, settings) == (
-        HeldWork("restore", ("an opened backup", "loaded recovery sheets")),
+        HeldWork("restore", ("an opened backup", "loaded shards")),
         HeldWork("rebuild", ("an opened backup",)),
     )
 
@@ -108,9 +108,7 @@ def test_an_opened_backup_and_its_sheets_are_held(states, settings) -> None:
 def test_sheets_loaded_for_the_signing_key_are_held(states, settings) -> None:
     states["replace_recovery_docs"].signing_key_recovery_payload_files = [Path("sheet.txt")]
 
-    assert held_work(states, settings) == (
-        HeldWork("replace_recovery_docs", ("loaded recovery sheets",)),
-    )
+    assert held_work(states, settings) == (HeldWork("replace_recovery_docs", ("loaded shards",)),)
 
 
 def test_a_changed_choice_is_held(states, settings) -> None:

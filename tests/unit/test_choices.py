@@ -39,7 +39,7 @@ def test_a_new_backup_shows_the_recommended_key() -> None:
     rows = BackupTaskState().choice_rows("key")
 
     assert [(row.key, row.label, row.value) for row in rows] == [
-        ("sheets", "Sheets", "3"),
+        ("sheets", "Shards", "3"),
         ("needed", "Needed", "2"),
         ("passphrase", "Passphrase", "24 words"),
         ("signing_key", "Signing key", "in the backup"),
@@ -75,7 +75,7 @@ def test_fewer_sheets_than_needed_lowers_the_number_needed() -> None:
 
 def test_without_sheets_the_guide_prints_the_passphrase() -> None:
     state = BackupTaskState()
-    assert _row(state, "passphrase").hint == "Lives in the sheets, never shown"
+    assert _row(state, "passphrase").hint == "Lives in the shards, never shown"
 
     assert state.set_sheet_count(0) is None
 
@@ -146,7 +146,7 @@ def test_own_sheets_for_the_signing_key_have_their_own_numbers() -> None:
 
     assert state.step_choice("signing_key", 1) is None
 
-    assert _shown(state, "signing_key") == ("own sheets", True, False, True)
+    assert _shown(state, "signing_key") == ("own shards", True, False, True)
     assert _shown(state, "signing_sheets") == ("5", True, True, False)
     assert state.step_choice("signing_sheets", -4) is None
     assert _shown(state, "signing_sheets") == ("1", False, True, True)

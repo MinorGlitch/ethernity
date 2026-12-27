@@ -83,7 +83,7 @@ def test_backup_task_preview_uses_beginner_language() -> None:
     assert [item.label for item in preview.items] == [
         "Backup pages",
         "Recovery guide",
-        "3 recovery sheets",
+        "3 shards",
         "Document inventory",
         "Print setup",
     ]
@@ -185,12 +185,12 @@ def test_backup_task_exposes_and_validates_advanced_signing_key_options() -> Non
     args = state.to_backup_request()
 
     assert validation.ready
-    assert "5 key sheets; any 3 can recover the key" in validation.sections[-1].summary
+    assert "5 key shards; any 3 can recover the key" in validation.sections[-1].summary
     assert [item.label for item in preview.items] == [
         "Backup pages",
         "Recovery guide",
-        "3 recovery sheets",
-        "5 signing-key recovery sheets",
+        "3 shards",
+        "5 signing-key shards",
         "Document inventory",
         "Print setup",
         "QR density",
@@ -519,7 +519,7 @@ def test_add_files_task_exposes_advanced_update_options() -> None:
 
     assert validation.ready
     assert validation.sections[-1].key == "advanced"
-    assert "No new recovery sheets" in validation.sections[-1].summary
+    assert "No new shards" in validation.sections[-1].summary
     assert [item.label for item in preview.items] == [
         "Backup source",
         "Files",
@@ -527,7 +527,7 @@ def test_add_files_task_exposes_advanced_update_options() -> None:
         "Destination",
         "Backup version",
         "Verification source",
-        "Recovery sheets",
+        "Shards",
         "Update mode",
         "New documents",
         "QR density",
@@ -687,7 +687,7 @@ def test_replace_recovery_docs_task_ready_with_scan_passphrase_and_output() -> N
     preview = state.preview()
 
     assert validation.ready
-    assert preview.title == "Replacement recovery sheets to create"
+    assert preview.title == "Replacement shards to create"
     args = state.to_replacement_recovery_request()
     assert args.scan_paths == (Path("scans"),)
     assert args.output_dir == Path("replacement-docs")
@@ -746,7 +746,7 @@ def test_replace_recovery_docs_signing_key_recovery_outputs_preview_and_args() -
     preview = state.preview()
     args = state.to_replacement_recovery_request()
 
-    assert any(item.label == "Signing-key sheets" for item in preview.items)
+    assert any(item.label == "Signing-key shards" for item in preview.items)
     assert args.create_signing_key_shards
     assert args.signing_key_shard_threshold == 3
     assert args.signing_key_shard_count == 5

@@ -92,8 +92,8 @@ _LABELS: dict[DocumentKind, tuple[str, str]] = {
     "backup": ("Backup", "Backup"),
     "guide": ("Recovery guide", "Guide"),
     "inventory": ("Inventory", "Inventory"),
-    "sheet": ("Sheet", "Sheet"),
-    "signing_sheet": ("Signing-key sheet", "Key"),
+    "sheet": ("Shard", "Shard"),
+    "signing_sheet": ("Signing-key shard", "Key"),
     "kit": ("Recovery kit", "Kit"),
 }
 _SIGNS: dict[StepState, str] = {"done": "✓", "running": "◆", "waiting": "◇", "failed": "×"}

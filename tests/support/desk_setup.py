@@ -29,7 +29,7 @@ PAGES = {
 
 PAPER = "What paper do you print on?"
 DESIGN = "How should the pages look?"
-SHEETS = "How many sheets hold the key?"
+SHEETS = "How many shards hold the key?"
 
 
 def made_up_pages(backup: BackupTaskState) -> int | None:

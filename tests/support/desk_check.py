@@ -98,7 +98,7 @@ class OpenCheck(OpenDialog):
 
     async def test_a_page(self, scan: str) -> None:
         """Choose the first of the two tests, and type the name of a scan in the folder."""
-        await self.wait_to_see("A printed page or a sheet")
+        await self.wait_to_see("A printed page or a shard")
         await self.press("up", "enter")
         await self.pick(scan)
 

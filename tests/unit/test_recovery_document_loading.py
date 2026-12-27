@@ -42,7 +42,7 @@ def test_collection_detects_authenticated_sheets_and_unlocks_without_separate_in
     assert assessment.issue is None
     assert not assessment.has_updates
     assert assessment.unlock_ready
-    assert assessment.unlock_summary == "Recovery sheets ready: 2 validated."
+    assert assessment.unlock_summary == "Shards ready: 2 validated."
     assert has_unlock_inputs(state)
     assert not state.recovery_documents
 
@@ -68,7 +68,7 @@ def test_collection_reports_only_missing_recovery_sheets(monkeypatch, document_f
     assert assessment is not None
     assert assessment.issue is None
     assert not assessment.unlock_ready
-    assert assessment.unlock_summary == "Recovery sheets: 1 of 2 required. Load 1 more sheet."
+    assert assessment.unlock_summary == "Shards: 1 of 2 required. Load 1 more shard."
     assert not has_unlock_inputs(state)
 
 
@@ -88,7 +88,7 @@ def test_detected_sheet_cannot_establish_unlock_with_wrong_document_binding(
     assert assessment is not None
     assert not assessment.unlock_ready
     assert assessment.issue is None
-    assert assessment.unlock_summary == "The loaded recovery sheets cannot unlock this backup."
+    assert assessment.unlock_summary == "The loaded shards cannot unlock this backup."
     assert not has_unlock_inputs(state)
     assert any(issue.section == "unlock" for issue in state.validate_task().issues)
     inspection = inspect_recovery(RecoveryRequest(scan_paths=tuple(state.source_paths)))

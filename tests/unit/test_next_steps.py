@@ -63,9 +63,8 @@ def test_a_rebuilt_backup_says_which_sheets_and_keys_belong_to_it(
 
     assert state.execute().next_steps == (
         "Print every new PDF at 100% (actual size).",
-        "Test recovery from scans of the new backup and recovery sheets before "
-        "retiring the old documents.",
-        "Keep the sheets with the matching backup version.",
+        "Test recovery from scans of the new backup and shards before retiring the old documents.",
+        "Keep the shards with the matching backup version.",
         f"The rebuilt backup uses the same passphrase. {words}",
         "Use Create backup when you need a new passphrase or signing key.",
     )
@@ -86,7 +85,7 @@ def test_replaced_sheets_are_stored_before_the_old_ones_go(
     )
 
     assert state.execute().next_steps == (
-        "Print every replacement sheet at 100% (actual size).",
-        "Test recovery with scans of the required number of matching replacement sheets.",
-        "Store the new sheets before retiring the old set.",
+        "Print every replacement shard at 100% (actual size).",
+        "Test recovery with scans of the required number of matching replacement shards.",
+        "Store the new shards before retiring the old set.",
     )

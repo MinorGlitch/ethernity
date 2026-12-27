@@ -47,16 +47,16 @@ async def test_another_page_can_follow_and_the_last_one_counts(scans: Path) -> N
     scan_of(scans / "guide.pdf", (BACKUP.with_name("recovery_document.pdf"), 1))
     async with open_check() as dialog:
         await dialog.test_a_page("sheet.pdf")
-        await dialog.wait_to_see("This sheet is good", "Recovery sheet 1 of 3")
+        await dialog.wait_to_see("This shard is good", "Shard 1 of 3")
         await dialog.press("enter")
         await dialog.wait_to_see("Which scan?")
         await dialog.wait_to_light("sheet.pdf")
         await dialog.press("escape")
         await dialog.wait_until_gone("Which scan?")
-        assert dialog.sees("This sheet is good")
+        assert dialog.sees("This shard is good")
         await dialog.test_a_page("guide.pdf")
         await dialog.wait_to_see("No codes found")
-        assert not dialog.sees("Recovery sheet 1 of 3")
+        assert not dialog.sees("Shard 1 of 3")
         await dialog.press("escape")
         assert await dialog.answer() is False
 

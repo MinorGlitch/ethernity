@@ -214,7 +214,7 @@ class RecoverySession:
             shards, fallback_files, payload_files, scans = inputs.load_shard_frames(request)
         cancellation_point()
         if _ShardSelection.capture(request) != selection:
-            raise ValueError("Recovery sheets changed while they were being read. Load them again.")
+            raise ValueError("Shards changed while they were being read. Load them again.")
         loaded = LoadedRecoveryInputs(
             source, tuple(shards), tuple(fallback_files), tuple(payload_files), tuple(scans)
         )

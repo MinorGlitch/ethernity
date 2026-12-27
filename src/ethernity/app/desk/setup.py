@@ -43,7 +43,7 @@ SetupEnd: TypeAlias = SettingsTaskState | TaskIssue | Literal["restore"]
 _QUESTIONS: dict[SetupStep, str] = {
     "paper": "What paper do you print on?",
     "design": "How should the pages look?",
-    "sheets": "How many sheets hold the key?",
+    "sheets": "How many shards hold the key?",
 }
 _CHOOSE = Binding.Group("choose", compact=True)
 
@@ -146,7 +146,7 @@ class Setup(DeskScreen[SetupEnd]):
                         )
                         yield self._question("design", designs, usual.designs.index(usual.design))
                         sheets = (
-                            Choice(f"{numbers.total} sheets", _loss_words(numbers))
+                            Choice(f"{numbers.total} shards", _loss_words(numbers))
                             for numbers in usual.sheet_numbers
                         )
                         yield self._question(

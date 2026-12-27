@@ -82,14 +82,14 @@ class _Seen:
         """The names with a tick or a cross before them."""
 
         text = self.words
-        names = ("Sheet 1", "Sheet 2", "Sheet 3", "Key", "Backup", "2 files", "Passphrase")
+        names = ("Shard 1", "Shard 2", "Shard 3", "Key", "Backup", "2 files", "Passphrase")
         return [sign + name for name in names for sign in "✓×" if f"{sign} {name}" in text]
 
     def sheet(self, number: int) -> str:
         """The brightest colour of the page above the name of a sheet, which is its paper."""
 
         labels = [
-            next(y for y, row in enumerate(self.cells) if f"Sheet {other}" in text_of(row))
+            next(y for y, row in enumerate(self.cells) if f"Shard {other}" in text_of(row))
             for other in range(1, number + 1)
         ]
         above = labels[-2] + 1 if number > 1 else 0
@@ -176,7 +176,7 @@ def test_each_step_turns_green_only_when_it_has_passed(size: tuple[int, int]) ->
             backup.append({ink == seen.green for ink in seen.last_line})
             assert seen.red not in seen.lines
             assert ("deed.pdf" in seen.words) == facts.backup_is_open
-        read = ["✓Sheet 1", "✓Sheet 2"]
+        read = ["✓Shard 1", "✓Shard 2"]
         assert signs == [[], read[:1], read, [*read, "✓Key"], [*read, "✓Key", "✓2 files"]]
         # The third sheet is not needed, so it has no line at all.
         assert stubs == [[False, False], [True, False], *[[True, True]] * 3]
@@ -198,8 +198,8 @@ def test_no_moment_is_ahead_of_the_run(facts: Facts, animations: bool) -> None:
             signs = set(seen.signs)
             ticks.append(len(signs))
             greens.append(seen.lines.count(seen.green))
-            sheets = {sign for sign in signs if "Sheet" in sign}
-            assert sheets <= {f"✓Sheet {number}" for number in range(1, read + 1)}
+            sheets = {sign for sign in signs if "Shard" in sign}
+            assert sheets <= {f"✓Shard {number}" for number in range(1, read + 1)}
             assert ("✓Key" in signs) <= (facts.key_is_back and len(sheets) == read)
             assert (seen.green in seen.last_line) <= facts.backup_is_open
             assert ("✓2 files" in signs) <= (set(seen.last_line) == {seen.green})
@@ -235,7 +235,7 @@ def test_read_awaited_and_spare_sheets_look_different() -> None:
     assert seen.sheet(1) == PAPER
     assert read > awaited > spare
     inks = [
-        next(cell.ink for row in seen.cells for cell in _word(row, f"Sheet {number}"))
+        next(cell.ink for row in seen.cells for cell in _word(row, f"Shard {number}"))
         for number in (1, 2, 3)
     ]
     assert len(set(inks)) == 3
@@ -260,12 +260,12 @@ def test_a_key_that_did_not_come_back_has_no_tick() -> None:
     ("facts", "signs"),
     [
         (key_test(0, failed=True), []),
-        (key_test(1, failed=True), ["✓Sheet 1"]),
-        (key_test(2, failed=True), ["✓Sheet 1", "✓Sheet 2", "×Key"]),
-        (key_test(2, key=True, failed=True), ["✓Sheet 1", "✓Sheet 2", "✓Key"]),
+        (key_test(1, failed=True), ["✓Shard 1"]),
+        (key_test(2, failed=True), ["✓Shard 1", "✓Shard 2", "×Key"]),
+        (key_test(2, key=True, failed=True), ["✓Shard 1", "✓Shard 2", "✓Key"]),
         (passphrase_test(failed=True), []),
     ],
-    ids=["first sheet", "second sheet", "key", "backup", "without sheets"],
+    ids=["first shard", "second shard", "key", "backup", "without shards"],
 )
 def test_a_failed_test_stops_at_a_red_step(
     facts: Facts, signs: list[str], size: tuple[int, int]
@@ -395,7 +395,7 @@ def test_without_animations_the_end_is_there_at_once() -> None:
             at_once = _Seen(picture, USUAL)
             clock.now += LONG
             assert _Seen(picture, USUAL).cells == at_once.cells
-        assert _Seen(picture, USUAL).signs == ["✓Sheet 1", "✓Sheet 2", "✓Key", "✓2 files"]
+        assert _Seen(picture, USUAL).signs == ["✓Shard 1", "✓Shard 2", "✓Key", "✓2 files"]
 
     _with_test(look, animations=False)
 
@@ -525,7 +525,7 @@ def test_sheets_that_do_not_fit_are_counted(sheets: int) -> None:
     for seen in _in_each_size(key_test(1, sheets=sheets, needed=sheets)):
         left = "\n".join(text_of(row[: seen.first]) for row in seen.cells)
         # The name on a page is in capital letters. The one below it, or on a small one, counts.
-        numbers = [int(number) for number in re.findall(r"^[ ✓]*(?:Sheet )?(\d+) *$", left, re.M)]
+        numbers = [int(number) for number in re.findall(r"^[ ✓]*(?:Shard )?(\d+) *$", left, re.M)]
         more = [int(number) for number in re.findall(r"\+(\d+)", left)]
         assert numbers == list(range(1, len(numbers) + 1))
         assert len(numbers) + sum(more) == sheets

@@ -219,8 +219,8 @@ async def test_sheets_that_were_drawn_but_not_saved_have_no_tick(
     ) as desk:
         await desk.press("tab", "tab", "right", "down", "right")
         await desk.wait_to_see("5 PDFs, 10 pages")
-        await desk.run("Update 03 is saved, but its new sheets", "3 new sheets")
-        await desk.wait_to_see("✓ Update", "✓ Guide", "× Sheet 1", "× Sheet 2", "× Sheet 3")
+        await desk.run("Update 03 is saved, but its new shards", "3 new shards")
+        await desk.wait_to_see("✓ Update", "✓ Guide", "× Shard 1", "× Shard 2", "× Shard 3")
 
 
 @on_the_desk
@@ -233,10 +233,10 @@ async def test_sheets_that_were_not_made_are_made_alone(tmp_path: Path) -> None:
         run=saved_without_sheets,
     ) as desk:
         await desk.press("tab", "tab", "right", "down", "right")
-        await desk.wait_to_see("All 3 new sheets open it.", "5 PDFs, 10 pages")
-        await desk.run("Update 03 is saved, but its new sheets", "3 new sheets")
-        await desk.wait_to_see("Don't add the files again.", "Make only the sheets")
-        await desk.wait_to_see("✓ Update", "× Sheet 1", "× Sheet 2", "× Sheet 3")
+        await desk.wait_to_see("All 3 new shards open it.", "5 PDFs, 10 pages")
+        await desk.run("Update 03 is saved, but its new shards", "3 new shards")
+        await desk.wait_to_see("Don't add the files again.", "Make only the shards")
+        await desk.wait_to_see("✓ Update", "× Shard 1", "× Shard 2", "× Shard 3")
         assert not desk.sees("Try again")
         await desk.press("enter")
         await desk.back()

@@ -153,7 +153,7 @@ def test_the_screen_is_told_once_in_each_run_that_the_backup_was_read(animations
 @pytest.mark.parametrize(
     "facts",
     [key_test(1, failed=True), key_test(2, key=True, failed=True), passphrase_test(failed=True)],
-    ids=["sheet", "backup", "without sheets"],
+    ids=["sheet", "backup", "without shards"],
 )
 def test_a_failed_test_stays_and_the_screen_is_never_told(facts: Facts) -> None:
     async def run() -> None:

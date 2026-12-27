@@ -223,7 +223,7 @@ async def test_the_folder_to_keep_paths_from_can_be_chosen_and_dropped(tmp_path:
 @on_the_desk
 async def test_changed_settings_are_followed(tmp_path: Path) -> None:
     async with open_backup(some_records(tmp_path)) as backup:
-        await backup.wait_to_see("any 2 of 3 sheets")
+        await backup.wait_to_see("any 2 of 3 shards")
         await backup.press("m")
         await backup.wait_to_see("More options")
         settings = copy.deepcopy(backup.host.tasks.settings)
@@ -231,10 +231,10 @@ async def test_changed_settings_are_followed(tmp_path: Path) -> None:
         settings.set_setting_value("backup_shard_threshold", 3)
         backup.host.apply_defaults(settings)
         await backup.press("escape")
-        await backup.wait_to_see("any 3 of 5 sheets")
+        await backup.wait_to_see("any 3 of 5 shards")
         # What is chosen now goes to the task the app has now.
         await backup.press("tab", "right")
-        await backup.desk.until(lambda: backup.state.shard_count == 6, "the sixth sheet")
+        await backup.desk.until(lambda: backup.state.shard_count == 6, "the sixth shard")
 
 
 @on_the_desk

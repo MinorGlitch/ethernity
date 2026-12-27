@@ -24,7 +24,7 @@ from ethernity.workflows.shared import issue_codes
 _SAME_PASSPHRASE = StoryText("The passphrase stays the same", "Use New backup to change it.")
 _CHANGED = "They may have changed since you loaded them."
 _SHEETS_FAILED = StoryText(
-    "The sheets no longer open the backup.", "Load them again, or type the passphrase."
+    "The shards no longer open the backup.", "Load them again, or type the passphrase."
 )
 _SIGNATURE_FAILED = StoryText("A signature is missing or doesn't match the pages.", _CHANGED)
 
@@ -44,7 +44,7 @@ _REASONS = {
     ),
     issue_codes.ROOT_SIGNING_KEY_MISMATCH: _SIGNATURE_FAILED,
     issue_codes.REBUILD_INVALID_POLICY: StoryText(
-        "The old sheets don't fit together.", "Take out the wrong ones, or load the missing ones."
+        "The old shards don't fit together.", "Take out the wrong ones, or load the missing ones."
     ),
 }
 _NOT_READ_AGAIN = StoryText("The pages could not be read again.", _CHANGED)
@@ -111,7 +111,7 @@ class RebuildStories:
         return replace(
             story,
             title="Create this new backup?",
-            outcomes=(*story.outcomes, StoryText("New recovery sheets", "a whole new set")),
+            outcomes=(*story.outcomes, StoryText("New shards", "a whole new set")),
             notes=(_SAME_PASSPHRASE,),
             buttons=(replace(create, label="Create the PDFs"), back),
         )
@@ -174,11 +174,11 @@ class RebuildStories:
                 ),
                 replace(
                     _SAME_PASSPHRASE,
-                    detail=f"{_SAME_PASSPHRASE.detail} Any old sheets still hold it.",
+                    detail=f"{_SAME_PASSPHRASE.detail} Any old shards still hold it.",
                 ),
             )
         old = StoryText(
-            "Keep the old sheets safe or destroy them", "They hold the same passphrase."
+            "Keep the old shards safe or destroy them", "They hold the same passphrase."
         )
         return (old, _SAME_PASSPHRASE)
 

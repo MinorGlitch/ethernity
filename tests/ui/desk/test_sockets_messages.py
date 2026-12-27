@@ -116,7 +116,7 @@ async def test_the_way_back_from_a_failure_reaches_the_task_with_its_name(tmp_pa
 async def test_a_task_that_saved_is_over_also_when_it_names_a_way_on(
     tmp_path: Path, act: str | None
 ) -> None:
-    buttons = (StoryButton("open_pdfs", "Open the PDFs"), StoryButton("only_sheets", "Only sheets"))
+    buttons = (StoryButton("open_pdfs", "Open the PDFs"), StoryButton("only_sheets", "Only shards"))
     async with choices(some_records(tmp_path)) as (opened, screen, run, job):
         assert isinstance(job.stories, OtherStories)
         stories = replace(job.stories, ends={"buttons": buttons})
@@ -127,10 +127,10 @@ async def test_a_task_that_saved_is_over_also_when_it_names_a_way_on(
         assert opened.text.splitlines()[0].split()[-3:] == ["›", "backup", "8d44f129"]
         run.release()
         await opened.create()
-        await opened.until(lambda: opened.sees("Only sheets", "enter go", "esc home"), "the result")
+        await opened.until(lambda: opened.sees("Only shards", "enter go", "esc home"), "the result")
         # What was saved must not be ready to be saved a second time.
         assert opened.tasks.backup.marked == ()
-        await (opened.press("escape") if act is None else opened.click("Only sheets"))
+        await (opened.press("escape") if act is None else opened.click("Only shards"))
         await opened.until(lambda: opened.sees(MINE if act else CLAIM), "what comes next")
         [(ending, taken)] = screen.came_back
         assert (ending.result, taken) == (opened.result, act)
@@ -162,12 +162,12 @@ async def test_changed_settings_hold_for_every_task_at_once() -> None:
         screen.words.post_message(TaskScreen.SettingsChanged(changed_settings(opened)))
         await opened.until(lambda: opened.tasks.backup.shard_count == 5, "the new settings")
         screen.dismiss()
-        await opened.until(lambda: opened.sees("any 3 of 5 sheets"), "Home with them")
+        await opened.until(lambda: opened.sees("any 3 of 5 shards"), "Home with them")
 
 
 @on_the_desk
 async def test_settings_that_are_saved_after_the_way_home_change_home_too() -> None:
     async with desk() as opened:
-        await opened.until(lambda: opened.sees("any 2 of 3 sheets"), "Home")
+        await opened.until(lambda: opened.sees("any 2 of 3 shards"), "Home")
         opened.app.post_message(TaskScreen.SettingsChanged(changed_settings(opened)))
-        await opened.until(lambda: opened.sees("any 3 of 5 sheets"), "the new settings")
+        await opened.until(lambda: opened.sees("any 3 of 5 shards"), "the new settings")

@@ -203,7 +203,7 @@ class AddPanel(PrintingPanel):
                     yield Button("Add files", classes="first")
                     yield Button("Add more", classes="again")
             with Vertical(classes="slab sheets"):
-                yield slab_head("New sheets")
+                yield slab_head("New shards")
                 yield ValueList().data_bind(rows=AddPanel.choices)
                 yield Words(classes="opens").data_bind(words=AddPanel.sheet_words)
         yield self.prints(PanelDocuments())

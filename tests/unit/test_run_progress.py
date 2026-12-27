@@ -344,12 +344,12 @@ def test_no_pdf_is_named_before_the_core_begins_with_them() -> None:
 @pytest.mark.parametrize(
     ("task", "options", "events", "stage"),
     [
-        ("replace_recovery_docs", {"planned": PLANNED[3:]}, REPLACE, "Create and check sheets"),
+        ("replace_recovery_docs", {"planned": PLANNED[3:]}, REPLACE, "Create and check shards"),
         (
             "add_files",
             {"planned": (*PLANNED[:2], *PLANNED[3:]), "new_sheets": True},
             UPDATE + UPDATE_SHEETS,
-            "Make new sheets",
+            "Make new shards",
         ),
     ],
 )
@@ -483,17 +483,17 @@ STAGES_REACHED: dict[str, tuple[TaskKey, dict[str, object], list[Event], list[st
         UPDATE,
         ["Create and check PDFs", "Read them back", "Save update"],
     ),
-    "update with new sheets": (
+    "update with new shards": (
         "add_files",
         {"new_sheets": True},
         UPDATE + UPDATE_SHEETS,
-        ["Create and check PDFs", "Read them back", "Save update", "Make new sheets"],
+        ["Create and check PDFs", "Read them back", "Save update", "Make new shards"],
     ),
     "replace": (
         "replace_recovery_docs",
         {},
         REPLACE,
-        ["Read backup", "Prepare sheets", "Create and check sheets", "Save"],
+        ["Read backup", "Prepare shards", "Create and check shards", "Save"],
     ),
     "kit": ("kit", {}, KIT, ["Prepare", "Create PDF", "Check document", "Save"]),
     "restore": (
@@ -614,14 +614,14 @@ BROKEN: dict[str, Event] = {
     ),
     "no total of checked pages": counted("render", 1, None, "checked pages", document_type="main"),
     "true for a checked page": counted("render", True, 1, "checked pages", document_type="main"),
-    "a sheet without a number": sheet_read(1, 2),
-    "true for the number of a sheet": sheet_read(1, 2, shard=True),
-    "a word for the number of a sheet": sheet_read(1, 2, shard="3"),
-    "a sheet that is number none": sheet_read(1, 2, shard=0),
-    "a sheet below zero": sheet_read(1, 2, shard=-3),
-    "more sheets than are needed": sheet_read(3, 2, shard=3),
-    "a sheet nobody knows how many are needed of": counted("verify", 1, None, "sheets", shard=3),
-    "a sheet that is told by another phase": counted("render", 1, 2, "sheets", shard=3),
+    "a shard without a number": sheet_read(1, 2),
+    "true for the number of a shard": sheet_read(1, 2, shard=True),
+    "a word for the number of a shard": sheet_read(1, 2, shard="3"),
+    "a shard that is number none": sheet_read(1, 2, shard=0),
+    "a shard below zero": sheet_read(1, 2, shard=-3),
+    "more shards than are needed": sheet_read(3, 2, shard=3),
+    "a shard nobody knows how many are needed of": counted("verify", 1, None, "sheets", shard=3),
+    "a shard that is told by another phase": counted("render", 1, 2, "sheets", shard=3),
     "a part of the test nobody knows": counted("verify", 1, 1, "wishes"),
     "files without a total": counted("write", 1, None, "files"),
     "a folder without a path": ("destination", {}),
@@ -737,7 +737,7 @@ def test_missing_signing_key_sheets_are_told() -> None:
 
     (warning,) = Run().send([event]).warnings
 
-    assert warning.message.startswith("There are no signing-key sheets")
+    assert warning.message.startswith("There are no signing-key shards")
 
 
 def test_a_backup_that_fits_in_one_code_is_no_reason_to_warn() -> None:
@@ -1139,7 +1139,7 @@ def at(
         "at the second",
         "at one with more pages",
         "after one with more pages",
-        "at the second sheet",
+        "at the second shard",
         "all made",
     ),
 )
@@ -1173,10 +1173,10 @@ def test_a_run_that_makes_what_was_counted_follows_the_plan(progress: RunProgres
         "another order",
         "another one now",
         "one left out",
-        "another sheet made",
-        "another sheet now",
-        "a sheet without a number",
-        "a sheet of another kind",
+        "another shard made",
+        "another shard now",
+        "a shard without a number",
+        "a shard of another kind",
     ),
 )
 def test_a_run_that_makes_something_else_has_no_places(progress: RunProgress) -> None:

@@ -63,7 +63,7 @@ _STOPPING = CheckNews("stopping", "Stopping", "The step that is running has to e
 _LOCKED = CheckNews(
     "locked",
     "The test needs the passphrase",
-    "There are no recovery sheets among the PDFs. The passphrase is in the recovery guide.",
+    "There are no shards among the PDFs. The passphrase is in the recovery guide.",
 )
 _REFUSED = CheckNews(
     "locked",
@@ -163,7 +163,7 @@ class CheckDialog(DeskDialog[bool]):
             yield TestList(
                 TestItem(
                     "page",
-                    "A printed page or a sheet",
+                    "A printed page or a shard",
                     "Scan it, then pick the scan",
                 ),
                 TestItem("pdfs", "All the new PDFs", "See that they open the backup"),
@@ -295,7 +295,7 @@ class CheckDialog(DeskDialog[bool]):
 def _passed(result: GeneratedRecoveryCheckResult) -> CheckNews:
     key = "the passphrase"
     if result.recovery_sheet_count:
-        key = format_count(result.recovery_sheet_count, "recovery sheet")
+        key = format_count(result.recovery_sheet_count, "shard")
     files = format_count(result.file_count, "file")
     return CheckNews("passed", "The PDFs open the backup", f"{files} came out, with {key}.")
 

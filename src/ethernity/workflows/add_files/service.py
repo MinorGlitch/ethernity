@@ -119,8 +119,8 @@ def assess_add_files(
             issue = AddFilesIssue(
                 code=issue_codes.ADD_FILES_RECOVERY_OUTPUT_EXISTS,
                 message=(
-                    f"The recovery sheet folder already exists: "
-                    f"{output_dir}. Remove it or leave new recovery sheets off."
+                    f"The shard folder already exists: "
+                    f"{output_dir}. Remove it or leave new shards off."
                 ),
                 details={"path": str(output_dir)},
             )

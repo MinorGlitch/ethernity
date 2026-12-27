@@ -493,7 +493,7 @@ async def open_backup(
             )
             host.call_later(host.push_screen, opened.screen, opened.answers.append)
             # A dialog can lie over it at once, when what is open has a problem.
-            await opened.wait_to_see("›", "Replace sheets", "Backup")
+            await opened.wait_to_see("›", "Replace shards", "Backup")
             yield opened
 
 

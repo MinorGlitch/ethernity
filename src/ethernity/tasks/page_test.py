@@ -31,7 +31,7 @@ from ethernity.workflows.recovery.frame_inputs import frame_from_scanned_payload
 # A scan can have hundreds of pages. Those that need attention come first, and get the room.
 _MOST_LINES = 8
 
-_DAMAGED = "Damaged sheet"
+_DAMAGED = "Damaged shard"
 _ANOTHER_ID = (
     "The new PDFs have another ID. "
     "Paper like this comes from an earlier backup, or from another one."
@@ -115,7 +115,7 @@ PAGE_NOT_TESTED = PageTest(
 _NO_CODES = PageTest(
     False,
     "No codes found",
-    "The recovery guide and the inventory have none: test a backup page or a sheet. "
+    "The recovery guide and the inventory have none: test a backup page or a shard. "
     "If this is one, scan it again, flat and sharp.",
 )
 _NOT_OPENED = PageTest(
@@ -131,7 +131,7 @@ _NOT_READ = PageTest(
 _NOT_OF_A_BACKUP = PageTest(
     False,
     "These codes are not of a backup",
-    "Test a backup page or a sheet. The recovery kit can't be tested here: open it in a browser.",
+    "Test a backup page or a shard. The recovery kit can't be tested here: open it in a browser.",
 )
 _NOTHING_TO_COMPARE = PageTest(
     False,
@@ -245,7 +245,7 @@ def _sheet_name(sheet: Frame) -> str:
         return _DAMAGED
     if payload.doc_hash[:DOC_ID_LEN] != sheet.doc_id or not verify_shard_payload(payload):
         return _DAMAGED
-    name = "Signing-key sheet" if payload.key_type == KEY_TYPE_SIGNING_SEED else "Recovery sheet"
+    name = "Signing-key shard" if payload.key_type == KEY_TYPE_SIGNING_SEED else "Shard"
     return f"{name} {payload.share_index} of {payload.share_count}"
 
 
@@ -265,7 +265,7 @@ def _codes_line(name: str, read: int, count: int) -> StoryText:
 def _told(found: tuple[_Found, ...]) -> PageTest:
     bad = [page for page in found if not page.good]
     lines = _lines([*bad, *(page for page in found if page.good)])
-    what = "sheet" if found[0].is_sheet else "page"
+    what = "shard" if found[0].is_sheet else "page"
     if any(not page.ours for page in bad):
         title = (
             f"This {what} is not of the new PDFs"

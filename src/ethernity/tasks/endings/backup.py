@@ -30,8 +30,8 @@ _DOCUMENT_NAMES: dict[DocumentKind, str] = {
     "backup": "Backup PDF",
     "guide": "Recovery guide",
     "inventory": "Inventory",
-    "sheet": "Recovery sheet",
-    "signing_sheet": "Signing-key sheet",
+    "sheet": "Shard",
+    "signing_sheet": "Signing-key shard",
     "kit": "Recovery kit",
 }
 
@@ -225,8 +225,8 @@ class BackupStories:
             return "Does the passphrase open the backup?"
         needed = self.recovery.required
         if needed == 1:
-            return "Does sheet 1 open the backup?"
-        sheets = "sheets 1 and 2" if needed == 2 else f"sheets 1 to {needed}"
+            return "Does shard 1 open the backup?"
+        sheets = "shards 1 and 2" if needed == 2 else f"shards 1 to {needed}"
         return f"Do {sheets} open the backup?"
 
     def _stopping(self, progress: RunProgress) -> RunStory:
@@ -356,7 +356,7 @@ class BackupStories:
 
     def _next_steps(self) -> tuple[StoryStep, ...]:
         keep = StoryStep(
-            "Keep the sheets in different places", "With people or in places you trust"
+            "Keep the shards in different places", "With people or in places you trust"
         )
         if self.recovery is None:
             keep = StoryStep("Hide the recovery guide well", "Who finds it can open the backup")
@@ -367,7 +367,7 @@ class BackupStories:
                 act="open_pdfs",
             ),
             StoryStep(
-                "Test a printed page", "Scan a page or a sheet, pick the scan", act="test_pdfs"
+                "Test a printed page", "Scan a page or a shard, pick the scan", act="test_pdfs"
             ),
             StoryStep(
                 "Copy the fingerprint",

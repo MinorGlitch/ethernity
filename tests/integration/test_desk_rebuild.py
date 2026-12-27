@@ -62,13 +62,13 @@ async def rebuild(folder: Path) -> None:
         # The sheets lie among the pages, so nobody has to type or load anything.
         await wait_long_to_see(desk, "signed, unlocked", "deed.pdf", "1 question left")
         await desk.press("n")
-        await wait_long_to_see(desk, "pages and new sheets", "Review pages  r")
+        await wait_long_to_see(desk, "pages and new shards", "Review pages  r")
         await desk.press("r")
         await wait_long_to_see(desk, "Create this new backup?", "enter go")
         assert desk.sees("with everything up to update 01", "The passphrase stays the same")
         await desk.press("enter")
         await wait_long_to_see(desk, "Your new backup is ready", "enter go")
-        assert desk.sees("Keep the old sheets safe or destroy them")
+        assert desk.sees("Keep the old shards safe or destroy them")
         ending = desk.host.screen.ending
         assert ending is not None and ending.kind == "done"
         [made] = folder.glob("backup-*")

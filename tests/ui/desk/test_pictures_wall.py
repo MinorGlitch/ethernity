@@ -26,8 +26,8 @@ NAMES: dict[DocumentKind, tuple[str, str]] = {
     "backup": ("Backup", "Backup"),
     "guide": ("Recovery guide", "Guide"),
     "inventory": ("Inventory", "Inventory"),
-    "sheet": ("Sheet", "Sheet"),
-    "signing_sheet": ("Signing-key sheet", "Key"),
+    "sheet": ("Shard", "Shard"),
+    "signing_sheet": ("Signing-key shard", "Key"),
     "kit": ("Recovery kit", "Kit"),
 }
 
@@ -107,16 +107,16 @@ def test_about_73_pages_fit_without_scrolling(room: tuple[int, int]) -> None:
         "Backup 14 pages",
         f"{guide} 54 pages",
         "Inventory 2 pages",
-        "Sheet 1",
-        "Sheet 2",
-        "Sheet 3",
+        "Shard 1",
+        "Shard 2",
+        "Shard 3",
     ]
 
 
 def test_the_piles_stand_in_the_order_in_which_the_pdfs_are_made() -> None:
     labels = _labels(_drawn(_piles(_plan(sheets=2, key_sheets=2)), LARGE))
-    kinds = ["Backup", "Recovery guide", "Inventory", "Sheet 1", "Sheet 2"]
-    kinds += ["Signing-key sheet 1", "Signing-key sheet 2"]
+    kinds = ["Backup", "Recovery guide", "Inventory", "Shard 1", "Shard 2"]
+    kinds += ["Signing-key shard 1", "Signing-key shard 2"]
     assert len(labels) == len(kinds)
     assert all(label.startswith(kind) for label, kind in zip(labels, kinds, strict=True))
 
@@ -124,8 +124,8 @@ def test_the_piles_stand_in_the_order_in_which_the_pdfs_are_made() -> None:
 def test_many_sheets_make_the_wall_higher_instead_of_leaving_some_out() -> None:
     picture = _drawn(_piles(_plan(sheets=20, key_sheets=20)))
     assert len(picture.letters) > USUAL[1]
-    assert [label for label in _labels(picture) if label.startswith("Sheet")] == [
-        f"Sheet {number}" for number in range(1, 21)
+    assert [label for label in _labels(picture) if label.startswith("Shard")] == [
+        f"Shard {number}" for number in range(1, 21)
     ]
     assert len(_labels(picture)) == 43
 

@@ -411,7 +411,7 @@ def test_allowing_unsigned_pages_changes_nothing_for_signed_ones(single: Loaded)
             "The files may be damaged, or not be scans at all.",
         ),
     ],
-    ids=["a page is missing", "only sheets", "a whole document is missing", "a damaged page"],
+    ids=["a page is missing", "only shards", "a whole document is missing", "a damaged page"],
 )
 def test_pages_that_are_not_a_whole_backup_say_what_is_missing(
     tmp_path: Path, make, words: str, detail: str
@@ -845,7 +845,7 @@ def test_sheets_among_the_pages_are_counted_when_a_passphrase_opened_it(scanned:
         ),
         (lambda backup: (), None),
     ],
-    ids=["too few", "two sets", "only signing-key sheets", "none"],
+    ids=["too few", "two sets", "only signing-key shards", "none"],
 )
 def test_rebuild_needs_all_or_none_of_the_sheets(single: Loaded, make, reason: str | None) -> None:
     backup = small_backup()

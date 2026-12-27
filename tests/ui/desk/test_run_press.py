@@ -61,7 +61,7 @@ from tests.support.desk_run import HeldBackup, HeldClock, held_backup
 SIZES = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]
 # The usual run here: a backup of 3 pages, a guide of 2, an inventory and 3 sheets, so 9 pages.
 DARK, ALL_WHITE = ["dark"] * 9, ["white"] * 9
-PASSED = ("✓ Sheet 1", "✓ Sheet 2", "✓ Key")
+PASSED = ("✓ Shard 1", "✓ Shard 2", "✓ Key")
 FILES = [("deed.pdf", 3000), ("letter.txt", 1200)]
 
 
@@ -166,8 +166,8 @@ async def test_without_a_count_the_piles_stay_until_the_key_is_tested(tmp_path: 
         await run.go("testing")
         await run.wait_for_signs()
         assert run.lines == set()
-        await run.go("sheet 1")
-        await run.wait_for_signs("✓ Sheet 1")
+        await run.go("shard 1")
+        await run.wait_for_signs("✓ Shard 1")
 
 
 @on_the_desk
@@ -182,7 +182,7 @@ async def test_another_number_of_pdfs_than_planned_falls_back_to_the_piles(tmp_p
         await run.go("drawing")
         await run.wait_for("piles")
         await run.go("page 1 of 4")
-        await run.wait_to_see("Recovery sheet 2, checking 1 page", "of 5 PDFs")
+        await run.wait_to_see("Shard 2, checking 1 page", "of 5 PDFs")
         assert run.shows == "piles"
         assert run.papers == ["checked"] * 3 + ["checking"]
 
@@ -194,9 +194,9 @@ async def test_the_test_shows_only_sheets_that_the_run_has_made(tmp_path: Path) 
     # The last sheet is left out.
     async with open_press(state, makes=planned[:-1]) as run:
         await run.start()
-        await run.go("sheet 1")
-        await run.wait_for_signs("✓ Sheet 1")
-        assert "Sheet 3" not in words(run.host.screen, KeyTestPicture)
+        await run.go("shard 1")
+        await run.wait_for_signs("✓ Shard 1")
+        assert "Shard 3" not in words(run.host.screen, KeyTestPicture)
 
 
 # The test of the key
@@ -209,11 +209,11 @@ async def test_each_part_of_the_test_is_green_only_after_it_passed(tmp_path: Pat
         await run.go("testing")
         await run.wait_for_signs()
         assert run.lines == set()
-        await run.go("sheet 1")
-        await run.wait_for_signs("✓ Sheet 1")
+        await run.go("shard 1")
+        await run.wait_for_signs("✓ Shard 1")
         assert run.lines == {"green"}
-        await run.go("sheet 2")
-        await run.wait_for_signs("✓ Sheet 1", "✓ Sheet 2")
+        await run.go("shard 2")
+        await run.wait_for_signs("✓ Shard 1", "✓ Shard 2")
         await run.go("key")
         await run.wait_for_signs(*PASSED)
         # The names of the files come only from an opened backup.
@@ -243,9 +243,9 @@ async def test_the_job_says_how_many_sheets_the_test_needs(tmp_path: Path, sheet
         await run.wait_for("test")
         picture, spare = run.host.screen.query_one(KeyTestPicture), ("spare",) * (sheets - needed)
         assert picture.facts.parts == ("awaited",) * needed + spare
-        await run.go(f"sheet {needed}")
+        await run.go(f"shard {needed}")
         await run.desk.until(
-            lambda: picture.facts.parts == ("read",) * needed + spare, "the sheets that were read"
+            lambda: picture.facts.parts == ("read",) * needed + spare, "the shards that were read"
         )
         await run.desk.until(lambda: run.lines == {"green"}, "a green line")
         assert "✓ Key" not in run.signs
@@ -269,14 +269,14 @@ async def test_without_sheets_the_passphrase_is_not_shown_as_a_passed_test(tmp_p
 async def test_all_pages_are_white_for_a_moment_before_the_test_comes(tmp_path: Path) -> None:
     async with open_press(a_backup(tmp_path), animated=True) as run:
         await run.start()
-        await run.go("sheet 1")
-        await run.wait_to_see("Do sheets 1 and 2 open the backup?")
+        await run.go("shard 1")
+        await run.wait_to_see("Do shards 1 and 2 open the backup?")
         run.clock.now += 0.4
         await run.wait_for_pages(*ALL_WHITE)
         run.clock.now += NEXT - 0.4
         await run.wait_for("test")
         run.clock.now += LINE
-        await run.wait_for_signs("✓ Sheet 1")
+        await run.wait_for_signs("✓ Shard 1")
 
 
 @on_the_desk
@@ -342,7 +342,7 @@ async def test_the_opened_backup_stays_until_it_was_read(tmp_path: Path, animate
     async with open_press(a_backup(tmp_path), job=files_of_the_backup, animated=animated) as run:
         await run.start()
         await run.go("open")
-        await run.wait_to_see("Do sheets 1 and 2 open the backup?")
+        await run.wait_to_see("Do shards 1 and 2 open the backup?")
         if animated:
             run.clock.now += NEXT
             await run.wait_for("test")
@@ -377,10 +377,10 @@ async def test_a_slow_save_shows_the_piles_once_the_backup_was_read(tmp_path: Pa
 
 
 _FAILED_AT = {
-    "sheet 1": [],
-    "sheet 2": ["✓ Sheet 1"],
-    "key": ["✓ Sheet 1", "✓ Sheet 2", "× Key"],
-    "open": ["✓ Sheet 1", "✓ Sheet 2", "✓ Key"],
+    "shard 1": [],
+    "shard 2": ["✓ Shard 1"],
+    "key": ["✓ Shard 1", "✓ Shard 2", "× Key"],
+    "open": ["✓ Shard 1", "✓ Shard 2", "✓ Key"],
 }
 
 
@@ -483,8 +483,8 @@ async def test_what_an_earlier_run_still_tells_does_not_hide_the_next_one(tmp_pa
         await run.desk.settle()
         await run.go("page 1 of 1")
         await run.wait_for_pages("white", *["grey"] * 2, *DARK[3:])
-        await run.go("sheet 1")
-        await run.wait_for_signs("✓ Sheet 1")
+        await run.go("shard 1")
+        await run.wait_for_signs("✓ Shard 1")
 
 
 # Stopping
@@ -520,13 +520,13 @@ async def test_no_page_stays_white_while_the_run_stops(tmp_path: Path) -> None:
         assert "white" not in run.pages
 
 
-@pytest.mark.parametrize("last", ["sheet 1", "key"])
+@pytest.mark.parametrize("last", ["shard 1", "key"])
 @on_the_desk
 async def test_stopping_during_the_test(tmp_path: Path, last: str) -> None:
     async with open_press(a_backup(tmp_path)) as run:
         await run.start()
         await run.go(last)
-        passed = PASSED[: 1 if last == "sheet 1" else 3]
+        passed = PASSED[: 1 if last == "shard 1" else 3]
         await run.wait_for_signs(*passed)
         await run.press("escape")
         await run.wait_to_see("Stopping", "Nothing will be saved.")
@@ -745,7 +745,7 @@ async def test_new_sheets_show_their_pages(tmp_path: Path) -> None:
             await _sees_pages(desk.desk, "white", "grey", "dark")
         finally:
             run.go_on.set()
-        await desk.wait_to_see("Your new sheets are ready", "enter go")
+        await desk.wait_to_see("Your new shards are ready", "enter go")
         assert shows(desk.host.screen) == "piles"
 
 
@@ -828,11 +828,11 @@ async def test_a_rebuild_with_new_sheets_keeps_to_the_piles(tmp_path: Path) -> N
 @on_the_desk
 async def test_a_rebuild_tests_its_new_sheets(tmp_path: Path) -> None:
     async with _rebuilding(tmp_path, WITH_SHEETS) as desk:
-        desk.run.go_on_to("sheet 1")
+        desk.run.go_on_to("shard 1")
         await desk.desk.until(lambda: shows(desk.host.screen) == "test", "the test of the key")
         # The sheets are what is tested here, and not the passphrase that the run still has.
         assert "Passphrase" not in words(desk.host.screen, KeyTestPicture)
-        await _sees_signs(desk.desk, "✓ Sheet 1")
+        await _sees_signs(desk.desk, "✓ Shard 1")
         picture = desk.host.screen.query_one(KeyTestPicture)
         assert picture.facts.parts == ("read", "awaited", "spare")
 
@@ -842,11 +842,11 @@ async def test_a_rebuild_whose_new_sheet_can_not_be_read_shows_where_it_failed(
     tmp_path: Path,
 ) -> None:
     async with _rebuilding(tmp_path, WITH_SHEETS) as desk:
-        desk.run.go_on_to("sheet 1")
-        await _sees_signs(desk.desk, "✓ Sheet 1")
-        desk.run.error = ValueError("this sheet can't be read")
+        desk.run.go_on_to("shard 1")
+        await _sees_signs(desk.desk, "✓ Shard 1")
+        desk.run.error = ValueError("this shard can't be read")
         await desk.end("Your new backup was not made")
-        await _sees_signs(desk.desk, "✓ Sheet 1")
+        await _sees_signs(desk.desk, "✓ Shard 1")
         assert "Passphrase" not in words(desk.host.screen, KeyTestPicture)
         assert "red" in lines(desk.host.screen)
 
@@ -865,7 +865,7 @@ async def test_nothing_is_cut_off_in_any_window(tmp_path: Path, size: tuple[int,
         await run.wait_for_pages(*["white"] * 24, *["grey"] * 7, *["dark"] * 6)
         assert len({place[2:4] for place in places(run.host.screen)}) == 1
         titles = words(run.host.screen, PageGrid)
-        for name in ("✓ Backup", "Guide", "Inventory", *(f"Sheet {n}" for n in range(1, 6))):
+        for name in ("✓ Backup", "Guide", "Inventory", *(f"Shard {n}" for n in range(1, 6))):
             assert name in titles.replace("Recovery guide", "Guide"), name
         await _is_inside(run, PageGrid)
 

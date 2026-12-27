@@ -187,9 +187,9 @@ class BackupTaskState(BaseModel):
         if self.recovery_method != "custom_shards":
             return self
         if self.shard_threshold < 1:
-            raise ValueError("recovery sheet threshold must be at least 1")
+            raise ValueError("shard threshold must be at least 1")
         if self.shard_count < self.shard_threshold:
-            raise ValueError("recovery sheet count must be at least the threshold")
+            raise ValueError("shard count must be at least the threshold")
         return self
 
     def _validate_passphrase_options(self) -> None:
@@ -314,13 +314,13 @@ class BackupTaskState(BaseModel):
         """
 
         if not 0 <= count <= MAX_SHARES:
-            return _refused(f"Choose between 0 and {MAX_SHARES} recovery sheets.", "recovery")
+            return _refused(f"Choose between 0 and {MAX_SHARES} shards.", "recovery")
         recovery = self.facts().recovery
         needed = self._needed_before or (recovery.required if recovery else self.shard_threshold)
         if count == 0:
             issue = self._store(
                 _refused(
-                    "Your own passphrase can't be printed as it is, so it needs recovery sheets.",
+                    "Your own passphrase can't be printed as it is, so it needs shards.",
                     "recovery",
                 ),
                 recovery_method="single_phrase",
@@ -360,9 +360,9 @@ class BackupTaskState(BaseModel):
 
         recovery = self.facts().recovery
         if recovery is None:
-            return _refused("Without recovery sheets there is nothing to choose.", "recovery")
+            return _refused("Without shards there is nothing to choose.", "recovery")
         if not 1 <= needed <= recovery.total:
-            return _refused(f"Choose between 1 and {recovery.total} sheets.", "recovery")
+            return _refused(f"Choose between 1 and {recovery.total} shards.", "recovery")
         issue = self._store_quorum(needed, recovery.total)
         if issue is None:
             self._needed_before = None
@@ -371,7 +371,7 @@ class BackupTaskState(BaseModel):
     def _store_quorum(self, needed: int, count: int) -> TaskIssue | None:
         recommended = SheetQuorum(needed, count) == RECOMMENDED_RECOVERY
         return self._store(
-            _refused("These recovery sheets can't be made.", "recovery"),
+            _refused("These shards can't be made.", "recovery"),
             recovery_method="recommended_shards" if recommended else "custom_shards",
             shard_threshold=needed,
             shard_count=count,
@@ -395,8 +395,7 @@ class BackupTaskState(BaseModel):
         if problem is not None:
             return _refused(problem, "recovery")
         message = (
-            "This passphrase has something in it that can't be printed. "
-            "Change it, or make recovery sheets."
+            "This passphrase has something in it that can't be printed. Change it, or make shards."
         )
         return self._store(_refused(message, "recovery"), passphrase=value, passphrase_words=None)
 
@@ -407,7 +406,9 @@ class BackupTaskState(BaseModel):
         """
 
         if mode == "sharded" and self.facts().recovery is None:
-            return _refused("Own sheets for the signing key need recovery sheets too.", "recovery")
+            return _refused(
+                "Own shards for the signing key need passphrase shards too.", "recovery"
+            )
         return self._move_signing_key(mode)
 
     def _move_signing_key(self, mode: SigningKeyMode) -> TaskIssue | None:
@@ -427,7 +428,7 @@ class BackupTaskState(BaseModel):
         self, mode: SigningKeyMode, needed: int | None, count: int | None
     ) -> TaskIssue | None:
         return self._store(
-            _refused("These sheets for the signing key can't be made.", "recovery"),
+            _refused("These shards for the signing key can't be made.", "recovery"),
             signing_key_mode=mode,
             signing_key_shard_threshold=needed,
             signing_key_shard_count=count,
@@ -549,7 +550,7 @@ class BackupTaskState(BaseModel):
         words = steps["passphrase"].current
         return (
             _step_row(
-                "sheets", "Sheets", str(sheets or "none"), steps, changed=sheets != started.total
+                "sheets", "Shards", str(sheets or "none"), steps, changed=sheets != started.total
             ),
             _step_row(
                 "needed", "Needed", str(needed or "none"), steps, changed=needed != started.required
@@ -561,7 +562,7 @@ class BackupTaskState(BaseModel):
                 steps,
                 changed=own_passphrase or words != DEFAULT_PASSPHRASE_WORDS,
                 hint=(
-                    "Lives in the sheets, never shown"
+                    "Lives in the shards, never shown"
                     if sheets
                     else "Printed in the recovery guide"
                 ),
@@ -569,7 +570,7 @@ class BackupTaskState(BaseModel):
             _step_row(
                 "signing_key",
                 "Signing key",
-                "own sheets" if own_sheets else "in the backup",
+                "own shards" if own_sheets else "in the backup",
                 steps,
                 changed=own_sheets
                 != (settings.setting_value("backup_signing_key_mode") == "sharded"),
@@ -595,8 +596,8 @@ class BackupTaskState(BaseModel):
         if "signing_sheets" in steps:
             recovery = SheetQuorum(steps["needed"].current, steps["sheets"].current)
             for key, saved, label, usual in (
-                ("signing_sheets", "count", "Signing key sheets", recovery.total),
-                ("signing_needed", "threshold", "Signing key sheets needed", recovery.required),
+                ("signing_sheets", "count", "Signing key shards", recovery.total),
+                ("signing_needed", "threshold", "Signing key shards needed", recovery.required),
             ):
                 started = _saved_number(settings, f"backup_signing_key_shard_{saved}", usual)
                 value = steps[key].current
@@ -721,7 +722,7 @@ class BackupTaskState(BaseModel):
             next_steps=(
                 "Print every PDF at 100% (actual size).",
                 "Scan the printed pages, then use Restore files to test recovery.",
-                "Store recovery sheets separately from the encrypted backup documents.",
+                "Store shards separately from the encrypted backup documents.",
             ),
             documents=documents,
         )
@@ -804,7 +805,7 @@ class BackupTaskState(BaseModel):
             return (
                 TaskIssue(
                     code="BACKUP_SINGLE_RECOVERY_PHRASE",
-                    message=("Keep this phrase safe. There are no recovery sheets if you lose it."),
+                    message=("Keep this phrase safe. There are no shards if you lose it."),
                     severity="warning",
                     section="recovery",
                 ),
@@ -814,7 +815,7 @@ class BackupTaskState(BaseModel):
                 TaskIssue(
                     code="BACKUP_CUSTOM_RECOVERY_QUORUM",
                     message=f"Keep at least {self.shard_threshold} of the {self.shard_count} "
-                    "recovery sheets.",
+                    "shards.",
                     severity="warning",
                     section="recovery",
                 ),
@@ -845,7 +846,7 @@ class BackupTaskState(BaseModel):
             issues.append(
                 TaskIssue(
                     code="BACKUP_SIGNING_KEY_QUORUM_INCOMPLETE",
-                    message="Set both required and total key-sheet counts.",
+                    message="Set both required and total key-shard counts.",
                     severity="error",
                     section="advanced",
                 )
@@ -854,7 +855,7 @@ class BackupTaskState(BaseModel):
             issues.append(
                 TaskIssue(
                     code="BACKUP_SIGNING_KEY_QUORUM_MODE_REQUIRED",
-                    message="Choose separate key sheets before setting their quorum.",
+                    message="Choose separate key shards before setting their quorum.",
                     severity="error",
                     section="advanced",
                 )
@@ -863,7 +864,7 @@ class BackupTaskState(BaseModel):
             issues.append(
                 TaskIssue(
                     code="BACKUP_SIGNING_KEY_SHARDS_REQUIRE_RECOVERY_DOCS",
-                    message="Separate key sheets require recovery sheets.",
+                    message="Separate key shards require passphrase shards.",
                     severity="error",
                     section="recovery",
                 )
@@ -950,11 +951,11 @@ def lost_sheets_warning(recovery: SheetQuorum | None, *, own_passphrase: bool) -
     if recovery is None:
         lost = "the recovery guide"
     elif recovery.total == 1:
-        lost = "the sheet"
+        lost = "the shard"
     elif recovery.required == 1:
-        lost = f"all {recovery.total} sheets"
+        lost = f"all {recovery.total} shards"
     else:
-        lost = f"{recovery.total - recovery.required + 1} of the {recovery.total} sheets"
+        lost = f"{recovery.total - recovery.required + 1} of the {recovery.total} shards"
     if own_passphrase:
         return f"Lose {lost} and only your own passphrase opens this backup."
     return f"Lose {lost} and nobody can open this backup again."

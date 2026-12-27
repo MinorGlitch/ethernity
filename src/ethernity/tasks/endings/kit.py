@@ -44,7 +44,7 @@ _NEXT_STEPS = (
     StoryStep("Scan it once and see that it opens", "The kit works without a network"),
     StoryStep(
         "Keep it with your backup",
-        "You still need your backup documents and passphrase or recovery sheets.",
+        "You still need your backup documents and passphrase or shards.",
     ),
 )
 

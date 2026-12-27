@@ -42,7 +42,7 @@ HOME_TASKS = (
     HomeTask("backup", "New backup", "Turn files into pages", "n", "backup"),
     HomeTask("restore", "Restore", "Get the files back", "r", "restore"),
     HomeTask("add_files", "Add files", "Print an update", "a", "add_files"),
-    HomeTask("replace_recovery_docs", "Replace sheets", "When one is lost", "s", "replace"),
+    HomeTask("replace_recovery_docs", "Replace shards", "When one is lost", "s", "replace"),
     HomeTask("rebuild", "Rebuild", "Fold updates into one", "b", "rebuild"),
     HomeTask("kit", "Recovery kit", "Works without this app", "k", "kit"),
 )

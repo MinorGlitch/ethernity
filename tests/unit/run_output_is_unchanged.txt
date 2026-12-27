@@ -146,13 +146,13 @@ Options:
   --allow-stale-head              Accept that the loaded documents may omit a
                                   newer version.
   --new-recovery-sheets / --no-new-recovery-sheets
-                                  After publishing, create passphrase recovery
-                                  sheets bound to the root backup.
+                                  After publishing, create passphrase shards
+                                  bound to the root backup.
   --recovery-threshold INTEGER RANGE
-                                  How many of the new recovery sheets will be
-                                  needed.  [default: 2; 1<=x<=255]
-  --recovery-count INTEGER RANGE  How many new recovery sheets to create.
-                                  [default: 3; 1<=x<=255]
+                                  How many of the new shards will be needed.
+                                  [default: 2; 1<=x<=255]
+  --recovery-count INTEGER RANGE  How many new shards to create.  [default: 3;
+                                  1<=x<=255]
   --qr-chunk-size INTEGER RANGE   Payload bytes per QR chunk.  [x>=1]
   --paper [A4|LETTER|A5]
   --design TEXT                   Built-in render style; otherwise use the
@@ -281,21 +281,21 @@ Try 'ethernity run --help' for help.
 Error: No such command 'unknown-command'.
 --- exit 2
 $ ethernity run backup --input secret.txt --preview
-┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Section           ┃ Status   ┃ Summary                                            ┃
-┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Files to back up  │ ready    │ 1 file selected; 7 bytes; base folder: automatic   │
-│ Recovery method   │ ready    │ 3 recovery sheets; any 2 can restore (recommended) │
-│ Print setup       │ ready    │ A4, Sentinel                                       │
-│ Save documents to │ ready    │ backup-<id>                                        │
-│ Advanced          │ optional │ Embedded in backup                                 │
-└───────────────────┴──────────┴────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section           ┃ Status   ┃ Summary                                          ┃
+┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Files to back up  │ ready    │ 1 file selected; 7 bytes; base folder: automatic │
+│ Recovery method   │ ready    │ 3 shards; any 2 can restore (recommended)        │
+│ Print setup       │ ready    │ A4, Sentinel                                     │
+│ Save documents to │ ready    │ backup-<id>                                      │
+│ Advanced          │ optional │ Embedded in backup                               │
+└───────────────────┴──────────┴──────────────────────────────────────────────────┘
 ┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Documents to create ┃ Detail                              ┃
 ┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
 │ Backup pages        │ Contain your encrypted files        │
 │ Recovery guide      │ Instructions and a full text backup │
-│ 3 recovery sheets   │ Any 2 unlock the backup             │
+│ 3 shards            │ Any 2 unlock the backup             │
 │ Document inventory  │ Lists the printed kit               │
 │ Print setup         │ A4, Sentinel                        │
 └─────────────────────┴─────────────────────────────────────┘
@@ -331,7 +331,7 @@ $ ethernity run add-files --scan scans --input secret.txt --passphrase words --a
 │ Unlock backup           │ ready    │ Passphrase                                       │
 │ Backup version          │ ready    │ Newest loaded version accepted                   │
 │ Save update to          │ ready    │ Automatic folder in the current directory        │
-│ Advanced                │ optional │ No new recovery sheets                           │
+│ Advanced                │ optional │ No new shards                                    │
 └─────────────────────────┴──────────┴──────────────────────────────────────────────────┘
 scan failed: scan path not found: scans. Check the scan path and try again.
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
@@ -343,7 +343,7 @@ scan failed: scan path not found: scans. Check the scan path and try again.
 │ Destination             │ Automatic folder named for the original backup and update number │
 │ Backup version          │ Newest loaded version accepted                                   │
 │ Verification source     │ Loaded backup                                                    │
-│ Recovery sheets         │ No new recovery sheets                                           │
+│ Shards                  │ No new shards                                                    │
 │ Update mode             │ Cumulative                                                       │
 │ New documents           │ Backup update and recovery guide                                 │
 └─────────────────────────┴──────────────────────────────────────────────────────────────────┘
@@ -371,33 +371,33 @@ $ ethernity run rebuild --backup-folder scans --passphrase words --output-dir re
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
 │ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and recovery sheets     │
+│ New documents            │ Backup, recovery guide, and shards              │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
 --- errors
 --- exit 0
 $ ethernity run replace-recovery-docs --scan scans --passphrase words --output-dir sheets --allow-stale-head --preview
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Section                    ┃ Status  ┃ Summary                                  ┃
-┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Existing backup            │ ready   │ 1 scanned page                           │
-│ Unlock existing backup     │ ready   │ Passphrase                               │
-│ Scan version               │ warning │ Latest loaded version accepted           │
-│ Save replacement sheets to │ ready   │ sheets                                   │
-│ Signing-key recovery       │ warning │ No separate key sheets                   │
-│ Recovery sheets            │ ready   │ 3 new recovery sheets; any 2 can restore │
-└────────────────────────────┴─────────┴──────────────────────────────────────────┘
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┓
-┃ Replacement recovery sheets to create ┃ Detail            ┃
-┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━┩
-│ Existing backup                       │ 1 scanned page    │
-│ Unlock                                │ Passphrase        │
-│ Destination                           │ sheets            │
-│ Existing backup files                 │ Left unchanged    │
-│ 3 recovery sheets                     │ any 2 can restore │
-└───────────────────────────────────────┴───────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                    ┃ Status  ┃ Summary                         ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup            │ ready   │ 1 scanned page                  │
+│ Unlock existing backup     │ ready   │ Passphrase                      │
+│ Scan version               │ warning │ Latest loaded version accepted  │
+│ Save replacement shards to │ ready   │ sheets                          │
+│ Signing-key recovery       │ warning │ No separate key shards          │
+│ Shards                     │ ready   │ 3 new shards; any 2 can restore │
+└────────────────────────────┴─────────┴─────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┓
+┃ Replacement shards to create ┃ Detail            ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup              │ 1 scanned page    │
+│ Unlock                       │ Passphrase        │
+│ Destination                  │ sheets            │
+│ Existing backup files        │ Left unchanged    │
+│ 3 shards                     │ any 2 can restore │
+└──────────────────────────────┴───────────────────┘
 These scans may not contain the latest backup version.
-No separate signing-key recovery sheets will be created. The replacement documents remain signed.
+No separate signing-key shards will be created. The replacement documents remain signed.
 --- errors
 --- exit 0
 $ ethernity run print-kit --output kit.pdf --preview
@@ -419,22 +419,22 @@ $ ethernity run print-kit --output kit.pdf --preview
 --- errors
 --- exit 0
 $ ethernity run backup --yes
-┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Section           ┃ Status   ┃ Summary                                            ┃
-┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Files to back up  │ missing  │ Choose at least one file or folder.                │
-│ Recovery method   │ ready    │ 3 recovery sheets; any 2 can restore (recommended) │
-│ Print setup       │ ready    │ A4, Sentinel                                       │
-│ Save documents to │ ready    │ backup-<id>                                        │
-│ Advanced          │ optional │ Embedded in backup                                 │
-└───────────────────┴──────────┴────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section           ┃ Status   ┃ Summary                                   ┃
+┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Files to back up  │ missing  │ Choose at least one file or folder.       │
+│ Recovery method   │ ready    │ 3 shards; any 2 can restore (recommended) │
+│ Print setup       │ ready    │ A4, Sentinel                              │
+│ Save documents to │ ready    │ backup-<id>                               │
+│ Advanced          │ optional │ Embedded in backup                        │
+└───────────────────┴──────────┴───────────────────────────────────────────┘
 Choose at least one file or folder to back up.
 ┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Documents to create ┃ Detail                              ┃
 ┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
 │ Backup pages        │ Contain your encrypted files        │
 │ Recovery guide      │ Instructions and a full text backup │
-│ 3 recovery sheets   │ Any 2 unlock the backup             │
+│ 3 shards            │ Any 2 unlock the backup             │
 │ Document inventory  │ Lists the printed kit               │
 │ Print setup         │ A4, Sentinel                        │
 └─────────────────────┴─────────────────────────────────────┘
@@ -451,7 +451,7 @@ $ ethernity run restore --yes
 │ Destination   │ missing │ No restore folder selected. │
 └───────────────┴─────────┴─────────────────────────────┘
 Choose backup documents.
-Enter a passphrase or load recovery sheets or exported recovery data.
+Enter a passphrase or load shards or exported recovery data.
 Choose where recovered files will be written.
 ┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Files to restore    ┃ Detail                                                                  ┃
@@ -475,11 +475,11 @@ $ ethernity run add-files --yes
 │ Unlock backup           │ missing  │ Choose an unlock method                                  │
 │ Backup version          │ missing  │ Confirm the loaded documents contain the latest version  │
 │ Save update to          │ ready    │ Automatic folder in the current directory                │
-│ Advanced                │ optional │ No new recovery sheets                                   │
+│ Advanced                │ optional │ No new shards                                            │
 └─────────────────────────┴──────────┴──────────────────────────────────────────────────────────┘
 Load backup documents, paste printed text, or load exported data.
 Choose at least one file or folder to add.
-Enter a passphrase or load recovery sheets or exported recovery data.
+Enter a passphrase or load shards or exported recovery data.
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Backup update to create ┃ Detail                                                           ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
@@ -489,7 +489,7 @@ Enter a passphrase or load recovery sheets or exported recovery data.
 │ Destination             │ Automatic folder named for the original backup and update number │
 │ Backup version          │ Confirm the loaded documents contain the latest version          │
 │ Verification source     │ Loaded backup                                                    │
-│ Recovery sheets         │ No new recovery sheets                                           │
+│ Shards                  │ No new shards                                                    │
 │ Update mode             │ Cumulative                                                       │
 │ New documents           │ Backup update and recovery guide                                 │
 └─────────────────────────┴──────────────────────────────────────────────────────────────────┘
@@ -507,7 +507,7 @@ $ ethernity run rebuild --yes
 │ Advanced               │ optional │ Verification available after loading a backup, QR from settings │
 └────────────────────────┴──────────┴─────────────────────────────────────────────────────────────────┘
 Choose a backup folder or scanned pages.
-Enter a passphrase or load recovery sheets or exported recovery data.
+Enter a passphrase or load shards or exported recovery data.
 Choose where rebuilt backup documents will be saved.
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Rebuilt backup to create ┃ Detail                                                  ┃
@@ -519,35 +519,35 @@ Choose where rebuilt backup documents will be saved.
 │ Destination              │ Not selected                                            │
 │ Existing backup files    │ Left unchanged                                          │
 │ Credentials              │ Same passphrase; embedded signing key preserved         │
-│ New documents            │ Backup, recovery guide, and recovery sheets             │
+│ New documents            │ Backup, recovery guide, and shards                      │
 └──────────────────────────┴─────────────────────────────────────────────────────────┘
 --- errors
 Error: Rebuild is not ready.
 --- exit 1
 $ ethernity run replace-recovery-docs --yes
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Section                    ┃ Status  ┃ Summary                                  ┃
-┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Existing backup            │ missing │ Choose backup documents.                 │
-│ Unlock existing backup     │ missing │ Choose an unlock method                  │
-│ Scan version               │ ready   │ Recovery text or backup payload          │
-│ Save replacement sheets to │ missing │ No output folder selected.               │
-│ Signing-key recovery       │ warning │ No separate key sheets                   │
-│ Recovery sheets            │ ready   │ 3 new recovery sheets; any 2 can restore │
-└────────────────────────────┴─────────┴──────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                    ┃ Status  ┃ Summary                         ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup            │ missing │ Choose backup documents.        │
+│ Unlock existing backup     │ missing │ Choose an unlock method         │
+│ Scan version               │ ready   │ Recovery text or backup payload │
+│ Save replacement shards to │ missing │ No output folder selected.      │
+│ Signing-key recovery       │ warning │ No separate key shards          │
+│ Shards                     │ ready   │ 3 new shards; any 2 can restore │
+└────────────────────────────┴─────────┴─────────────────────────────────┘
 Choose backup documents.
-Enter a passphrase or load current recovery sheets or exported recovery data.
-Choose where replacement recovery sheets will be saved.
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Replacement recovery sheets to create ┃ Detail                   ┃
-┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Existing backup                       │ Choose backup documents. │
-│ Unlock                                │ Choose an unlock method  │
-│ Destination                           │ Not selected             │
-│ Existing backup files                 │ Left unchanged           │
-│ 3 recovery sheets                     │ any 2 can restore        │
-└───────────────────────────────────────┴──────────────────────────┘
-No separate signing-key recovery sheets will be created. The replacement documents remain signed.
+Enter a passphrase or load current shards or exported recovery data.
+Choose where replacement shards will be saved.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Replacement shards to create ┃ Detail                   ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup              │ Choose backup documents. │
+│ Unlock                       │ Choose an unlock method  │
+│ Destination                  │ Not selected             │
+│ Existing backup files        │ Left unchanged           │
+│ 3 shards                     │ any 2 can restore        │
+└──────────────────────────────┴──────────────────────────┘
+No separate signing-key shards will be created. The replacement documents remain signed.
 --- errors
 Error: Replace recovery documents is not ready.
 --- exit 1

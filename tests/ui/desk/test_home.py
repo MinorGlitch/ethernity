@@ -28,12 +28,12 @@ from tests.support.desk_kit import quick_kit_count
 
 SECRET = "correct horse battery staple"
 
-ROWS = ["New backup", "Restore", "Add files", "Replace sheets", "Rebuild", "Recovery kit"]
+ROWS = ["New backup", "Restore", "Add files", "Replace shards", "Rebuild", "Recovery kit"]
 KEYS = {
     "n": "New backup",
     "r": "Restore",
     "a": "Add files",
-    "s": "Replace sheets",
+    "s": "Replace shards",
     "b": "Rebuild",
     "k": "Recovery kit",
     "comma": "Settings",
@@ -132,7 +132,7 @@ def test_the_arrows_stop_at_both_ends() -> None:
 
 @pytest.mark.parametrize(
     ("words", "name"),
-    [("New backup", "New backup"), ("When one is lost", "Replace sheets"), ("Rebuild", "Rebuild")],
+    [("New backup", "New backup"), ("When one is lost", "Replace shards"), ("Rebuild", "Rebuild")],
 )
 def test_one_click_opens_a_task(words: str, name: str) -> None:
     async def run() -> None:
@@ -174,9 +174,9 @@ def test_keys_in_quick_succession_open_one_screen(keys: tuple[str, str]) -> None
     ("steps", "words"),
     [
         (0, ("Your files become pages of codes.", "MAIN DOCUMENT", "RECOVERY", "SHARD 1")),
-        (1, ("Scan the pages and enough sheets.", "MAIN DOCUMENT", "SHARD")),
+        (1, ("Scan the pages and enough shards.", "MAIN DOCUMENT", "SHARD")),
         (2, ("A few new pages join the old ones.", "MAIN", "UPDATE", "UPDATE DOCUMENT")),
-        (3, ("New sheets for the same backup.", "SHARD 1", "SHARD 2", "SHARD 3")),
+        (3, ("New shards for the same backup.", "SHARD 1", "SHARD 2", "SHARD 3")),
         (4, ("The original and its updates", "REBUILT BACKUP MAIN", "UPDATE")),
         (5, ("A web page, printed on paper.", "RECOVERY KIT")),
     ],
@@ -194,10 +194,10 @@ def test_the_papers_follow_the_chosen_task(steps: int, words: tuple[str, ...]) -
 @pytest.mark.parametrize(
     ("needed", "sheets", "words", "shown"),
     [
-        (2, 3, "The pages plus any 2 of 3 sheets open it.", 2),
-        (3, 5, "The pages plus any 3 of 5 sheets open it.", 2),
-        (2, 2, "The pages plus all 2 sheets open it.", 2),
-        (1, 1, "The pages plus the sheet open it.", 1),
+        (2, 3, "The pages plus any 2 of 3 shards open it.", 2),
+        (3, 5, "The pages plus any 3 of 5 shards open it.", 2),
+        (2, 2, "The pages plus all 2 shards open it.", 2),
+        (1, 1, "The pages plus the shard open it.", 1),
     ],
 )
 def test_the_sentence_and_the_sheets_follow_the_saved_settings(
@@ -207,7 +207,7 @@ def test_the_sentence_and_the_sheets_follow_the_saved_settings(
 
     async def run() -> None:
         async with desk(tasks=TaskModels.fresh(saved)) as opened:
-            await opened.until(lambda: opened.sees(words, "SHARD 1"), "the sentence and a sheet")
+            await opened.until(lambda: opened.sees(words, "SHARD 1"), "the sentence and a shard")
             assert opened.fan is not None
             # The second one looks out behind the first, too little of it to read its name.
             names = [paper.name for paper in opened.fan.papers if "SHARD" in paper.name]
@@ -242,7 +242,7 @@ def test_restore_does_not_say_which_sheets_or_how_many(
     async def run() -> None:
         async with desk(tasks=TaskModels.fresh(settings), size=size) as opened:
             await opened.press("down")
-            await opened.until(lambda: opened.sees("enough sheets.", "SHARD"), "the papers")
+            await opened.until(lambda: opened.sees("enough shards.", "SHARD"), "the papers")
             # The pages and two sheets, however many there are of the next backup.
             assert len(await _pages(opened)) == 3
             assert not re.search(r"SHARD \d", opened.text)
@@ -303,7 +303,7 @@ def test_home_follows_settings_that_change_while_another_screen_is_open() -> Non
             await _is_open(opened, "Settings")
             opened.app.apply_defaults(_settings(backup_shard_threshold=3, backup_shard_count=5))
             await opened.press("escape")
-            await opened.until(lambda: opened.sees("any 3 of 5 sheets"), "the new settings")
+            await opened.until(lambda: opened.sees("any 3 of 5 shards"), "the new settings")
 
     asyncio.run(run())
 
@@ -352,7 +352,7 @@ def test_what_a_task_holds_is_never_cut() -> None:
                 "1000 marked folders",
                 "a typed passphrase",
                 "an opened backup",
-                "loaded recovery sheets",
+                "loaded shards",
                 "changed choices",
             )
             assert "\N{HORIZONTAL ELLIPSIS}" not in opened.text
@@ -412,7 +412,7 @@ _HEIGHTS = (34, 43, 44, 53, 54, 90)
 def test_everything_on_home_is_in_view_at_every_size(width: int) -> None:
     """In one window for each width, which gets higher."""
 
-    words = ("MAIN DOCUMENT", "RECOVERY", "SHARD", *ROWS, "sheets open it.", "q quit")
+    words = ("MAIN DOCUMENT", "RECOVERY", "SHARD", *ROWS, "shards open it.", "q quit")
 
     def is_laid_out(opened: Desk, height: int) -> bool:
         """Whether Home has the look for this size, and not still the one for the size before."""

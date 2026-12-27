@@ -164,7 +164,7 @@ class RestoreTaskState(ContentRecoveryTaskState):
             issues.append(
                 TaskIssue(
                     code="RESTORE_UNLOCK_REQUIRED",
-                    message="Enter a passphrase or load recovery sheets or exported recovery data.",
+                    message="Enter a passphrase or load shards or exported recovery data.",
                     section="unlock",
                 )
             )

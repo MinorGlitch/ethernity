@@ -30,7 +30,7 @@ RowLook = Literal["loaded", "newest", "gap", "making", "making-if", "maybe"]
 
 # What a task makes after the newest version. Add files makes the next update.
 _MADE: dict[OpenTask, str] = {
-    "replace_recovery_docs": "new sheets",
+    "replace_recovery_docs": "new shards",
     "rebuild": "one new combined backup",
 }
 

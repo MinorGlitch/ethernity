@@ -45,7 +45,7 @@ async def test_no_number_before_the_first_report_and_then_the_last_one(tmp_path:
         assert progress is not None
         assert (len(progress.finished), progress.document, progress.pages) == (2, "inventory", 1)
 
-        await run.go_on_to("drawn 5", "Recovery sheet 2, checking 1 page")
+        await run.go_on_to("drawn 5", "Shard 2, checking 1 page")
         assert run.number == ["4"]
 
 
@@ -60,7 +60,7 @@ async def test_a_paper_gets_its_tick_only_when_it_is_checked(tmp_path: Path) -> 
         assert run.papers == ["checking", *["empty"] * 5]
         await run.go_on_to("checked 1", "Recovery guide, preparing")
         assert run.papers == ["checked", "preparing", *["empty"] * 4]
-        await run.go_on_to("testing", "Do sheets 1 and 2 open the backup?")
+        await run.go_on_to("testing", "Do shards 1 and 2 open the backup?")
         assert run.papers == ["checked"] * 6
 
 
@@ -314,7 +314,7 @@ async def test_many_papers_can_be_scrolled_during_the_look(tmp_path: Path) -> No
         await run.wait_for_look()
         await run.desk.until(lambda: len(run.papers) == 43, "the papers")
         await run.press("tab", "tab", "end")
-        await run.wait_to_see("Sheet 40")
+        await run.wait_to_see("Shard 40")
         assert isinstance(run.host.screen.focused, VerticalScroll)
 
 

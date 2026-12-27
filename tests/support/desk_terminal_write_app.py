@@ -42,7 +42,7 @@ class StagedBackup(BackupTaskState):
         place = DIRECTORY / "out" / "backup-test"
         staging = create_sibling_staging_dir(place)
         try:
-            (staging / "sheet.pdf").write_text("recovery sheet", encoding="utf-8")
+            (staging / "sheet.pdf").write_text("shard", encoding="utf-8")
             if PHASE == "saving":
                 begin_final_write()
             self._wait_for_release()

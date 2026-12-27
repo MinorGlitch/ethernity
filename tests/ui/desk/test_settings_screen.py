@@ -127,11 +127,11 @@ async def test_own_sheets_for_the_signing_key_bring_rows_of_their_own(tmp_path: 
         await settings.light("Signing key")
         await settings.press("right")
         await settings.wait_until_saved("backup_signing_key_mode", "sharded")
-        await settings.wait_to_see("Signing key sheets", "Key sheets needed")
+        await settings.wait_to_see("Signing key shards", "Key shards needed")
         assert settings.lit == "Signing key"
 
         await settings.press("left")
-        await settings.wait_until_gone("Key sheets needed")
+        await settings.wait_until_gone("Key shards needed")
 
 
 @on_the_desk
@@ -229,7 +229,7 @@ async def test_a_change_made_elsewhere_is_not_overwritten(tmp_path: Path) -> Non
 @on_the_desk
 async def test_the_page_beside_them_is_of_the_chosen_design(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
-        await settings.wait_to_see("Sentinel A4", "Recovery guide", "Recovery sheets")
+        await settings.wait_to_see("Sentinel A4", "Recovery guide", "Shards")
         await settings.press("tab", "left")
 
         await settings.desk.until(

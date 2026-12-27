@@ -84,7 +84,7 @@ def shard(
         needed=needed,
         total=total,
         fits=fault is None,
-        words=f"Sheet {number}",
+        words=f"Shard {number}",
         belongs_to="document" if fault is None else None,
         fault=fault,
     )
@@ -637,7 +637,7 @@ def test_a_shard_among_the_pages_lies_with_the_shards() -> None:
         needed=3,
         total=5,
         fits=True,
-        words="Sheet 2",
+        words="Shard 2",
         belongs_to="document",
     )
     read = after(shard_file(shard(2)), *photos())

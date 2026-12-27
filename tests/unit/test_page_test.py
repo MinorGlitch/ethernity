@@ -136,15 +136,15 @@ def test_a_code_that_does_not_read_is_missed_also_at_the_edge_of_a_page(
 
 def test_a_sheet_says_which_one_it_is(tmp_path: Path) -> None:
     answer = check_page(_scan(tmp_path, (_sheets(_SMALL)[1], 1)), _request(_SMALL))
-    assert (answer.passed, answer.title) == (True, "This sheet is good")
-    assert _lines(answer) == [("Recovery sheet 2 of 3", "Its code reads", "done")]
+    assert (answer.passed, answer.title) == (True, "This shard is good")
+    assert _lines(answer) == [("Shard 2 of 3", "Its code reads", "done")]
 
 
 def test_a_sheet_for_the_signing_key_is_told_from_the_others(tmp_path: Path) -> None:
     (sheet,) = _SIGNING.glob("signing-key-shard-*-1-of-*.pdf")
     answer = check_page(_scan(tmp_path, (sheet, 1)), _request(_SIGNING))
     assert answer.passed
-    assert answer.pages[0].text.startswith("Signing-key sheet 1 of ")
+    assert answer.pages[0].text.startswith("Signing-key shard 1 of ")
 
 
 @pytest.mark.parametrize("source", [_SMALL / "qr_document.pdf", _sheets(_SMALL)[0]])
@@ -179,7 +179,7 @@ def test_an_update_has_its_own_pages_and_the_sheets_of_the_first_backup(tmp_path
     )
     answer = check_page(_scan(tmp_path, (_UPDATE, 6), (_sheets(_CHAIN)[2], 1)), request)
     assert (answer.passed, answer.title) == (True, "All 2 are good")
-    assert [line.text for line in answer.pages] == ["Update, page 6 of 6", "Recovery sheet 3 of 3"]
+    assert [line.text for line in answer.pages] == ["Update, page 6 of 6", "Shard 3 of 3"]
     assert not check_page(_scan(tmp_path, (_LONG, 1)), request).passed
 
 
@@ -198,8 +198,8 @@ def test_a_sheet_with_a_changed_code_is_not_good(tmp_path: Path) -> None:
     changed = replace(payload, share=bytes(len(payload.share)))
     code = encode_frame(replace(frame, data=encode_shard_payload(changed)))
     answer = check_page(_picture(tmp_path / "photo.png", [qr_bytes(code)]), _request(_SMALL))
-    assert (answer.passed, answer.title) == (False, "This sheet is not good yet")
-    assert _lines(answer)[0][0] == "Damaged sheet"
+    assert (answer.passed, answer.title) == (False, "This shard is not good yet")
+    assert _lines(answer)[0][0] == "Damaged shard"
 
 
 def test_a_file_without_codes_of_a_backup_says_what_to_choose(tmp_path: Path) -> None:
@@ -289,14 +289,14 @@ def test_too_few_sheets_are_told_with_the_number_that_it_takes() -> None:
     error = _failure(request)
     assert isinstance(error, GeneratedRecoveryCheckError)
     failed = explain_failed_check(error, request)
-    assert failed.words.startswith("It takes 2 recovery sheets to open the backup")
+    assert failed.words.startswith("It takes 2 shards to open the backup")
     assert failed.detail == str(error) != failed.words
 
 
 def test_pdfs_that_are_gone_are_named(tmp_path: Path) -> None:
     whole = _request(_SMALL).documents
-    one = replace(_request(_SMALL), documents=(*whole, tmp_path / "sheet[3].pdf"))
-    assert "sheet[3].pdf can't be read any more" in explain_failed_check(_failure(one), one).words
+    one = replace(_request(_SMALL), documents=(*whole, tmp_path / "shard[3].pdf"))
+    assert "shard[3].pdf can't be read any more" in explain_failed_check(_failure(one), one).words
     two = replace(one, documents=(*one.documents, tmp_path / "x.pdf"))
     assert (
         "2 of the PDFs can't be read any more" in explain_failed_check(ValueError("x"), two).words

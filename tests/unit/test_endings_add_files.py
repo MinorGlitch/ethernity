@@ -33,7 +33,7 @@ STAGES = (
     "Create and check PDFs",
     "Read them back",
     "Save update",
-    "Make new sheets",
+    "Make new shards",
 )
 QUORUM = SheetQuorum(required=2, total=3)
 
@@ -99,7 +99,7 @@ def result(*, there: int = 2, sheets_failed: bool = False) -> TaskExecutionResul
     details = [TaskResultDetail(key="doc_hash", label="Fingerprint", value="1f2c" * 16)]
     if sheets_failed:
         failed = TaskResultDetail(
-            key="recovery_sheets", label="Sheets", value=f"Not created: no room for {SECRET}"
+            key="recovery_sheets", label="Shards", value=f"Not created: no room for {SECRET}"
         )
         details.append(failed)
     return TaskExecutionResult(
@@ -208,7 +208,7 @@ def test_new_sheets_that_were_not_made_are_made_alone() -> None:
 
     ending = ending_from_result(
         result(sheets_failed=True),
-        progress=at("Make new sheets", can_stop=False),
+        progress=at("Make new shards", can_stop=False),
         saved="there",
         stories=stories(sheets=True),
         secrets=(SECRET,),
@@ -216,10 +216,10 @@ def test_new_sheets_that_were_not_made_are_made_alone() -> None:
     story = ending.story
 
     assert ending.kind == "partly_done"
-    assert story.title == "Update 03 is saved, but its new sheets were not made"
+    assert story.title == "Update 03 is saved, but its new shards were not made"
     assert [(part.text, part.detail, part.state) for part in story.outcomes] == [
         ("Update 03", "2 PDFs, 7 pages", "done"),
-        ("3 new sheets", "not made", "failed"),
+        ("3 new shards", "not made", "failed"),
     ]
     assert acts(story) == ["only_sheets"]
     assert story.hint.startswith("Don't add the files again.")
@@ -242,7 +242,7 @@ def test_a_pdf_that_is_missing_is_looked_for_first() -> None:
 
 def test_new_sheets_are_not_offered_when_the_update_is_not_complete_either() -> None:
     lost = result(there=0, sheets_failed=True)
-    story = stories(sheets=True).done("partly_done", lost, at("Make new sheets"))
+    story = stories(sheets=True).done("partly_done", lost, at("Make new shards"))
 
     assert [part.state for part in story.outcomes] == ["failed", "failed"]
     assert acts(story) == ["open_folder", "go_back"]
@@ -339,11 +339,11 @@ def test_a_stopped_run_can_start_again() -> None:
 def test_the_run_says_when_the_update_is_saved_and_only_the_sheets_are_left() -> None:
     asked = stories(sheets=True)
     before = asked.running(at("Create and check PDFs"))
-    after = asked.running(at("Make new sheets", can_stop=False))
+    after = asked.running(at("Make new shards", can_stop=False))
 
     assert before.title == "Making update 03"
     assert before.hint == "esc stops and saves nothing"
-    assert after.sentence == "Update 03 is saved. Its new sheets come next."
+    assert after.sentence == "Update 03 is saved. Its new shards come next."
     assert "nothing" not in after.hint
 
 

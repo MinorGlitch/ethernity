@@ -109,14 +109,14 @@ from ethernity.tasks.add_files import AddFilesTaskState
     "--new-recovery-sheets/--no-new-recovery-sheets",
     "create_recovery_sheets",
     default=False,
-    help="After publishing, create passphrase recovery sheets bound to the root backup.",
+    help="After publishing, create passphrase shards bound to the root backup.",
 )
 @click.option(
     "--recovery-threshold",
     type=click.IntRange(min=1, max=MAX_SHARES),
     default=2,
     show_default=True,
-    help="How many of the new recovery sheets will be needed.",
+    help="How many of the new shards will be needed.",
 )
 @click.option(
     "--recovery-count",
@@ -124,7 +124,7 @@ from ethernity.tasks.add_files import AddFilesTaskState
     type=click.IntRange(min=1, max=MAX_SHARES),
     default=3,
     show_default=True,
-    help="How many new recovery sheets to create.",
+    help="How many new shards to create.",
 )
 @click.option("--qr-chunk-size", type=click.IntRange(min=1), help="Payload bytes per QR chunk.")
 @click.option("--paper", "paper_size", type=click.Choice(paper_size_names()))

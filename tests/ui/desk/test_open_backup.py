@@ -269,7 +269,7 @@ async def test_the_chosen_one_of_many_versions_is_in_view(tmp_path: Path) -> Non
         await opened.wait_to_see("original")
         await opened.press("down", "down")
         await opened.go_to("3", "replace_recovery_docs")
-        await opened.wait_to_see("new sheets")
+        await opened.wait_to_see("new shards")
         await opened.go_to("1", "restore")
         await opened.wait_to_see("update 02")
 

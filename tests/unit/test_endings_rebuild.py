@@ -146,7 +146,7 @@ def test_the_last_look_with_sheets_does_not_promise_a_number() -> None:
 
     assert (story.first_button, story.risky) == ("create", False)
     assert story.buttons[0].label == "Create the PDFs"
-    assert "New recovery sheets" in words(story)
+    assert "New shards" in words(story)
     assert "guide alone" not in words(story)
 
 
@@ -155,7 +155,7 @@ def test_the_result_says_what_the_old_sheets_can_do() -> None:
 
     assert story.title == "Your new backup is ready"
     assert story.sentence == "6 PDFs, 15 pages, all checked"
-    assert "Keep the old sheets safe or destroy them" in words(story)
+    assert "Keep the old shards safe or destroy them" in words(story)
     assert "They hold the same passphrase" in words(story)
     assert "Use New backup to change it" in words(story)
     assert not story.careful
@@ -168,7 +168,7 @@ def test_the_result_says_which_paper_holds_the_passphrase() -> None:
     assert story.sentence == "3 PDFs, 12 pages, all checked"
     assert story.notes[0].text == "The passphrase is printed in the guide"
     assert "Use New backup to change it" in words(story)
-    assert "old sheets" in words(story)
+    assert "old shards" in words(story)
     assert story.careful
 
 
@@ -205,13 +205,13 @@ def test_a_result_of_the_core_is_an_ending() -> None:
 @pytest.mark.parametrize(
     ("code", "expected"),
     [
-        ("PASSPHRASE_SHARDS_UNDER_QUORUM", "sheets no longer open"),
+        ("PASSPHRASE_SHARDS_UNDER_QUORUM", "shards no longer open"),
         ("PASSPHRASE_AUTH_FAILED", "passphrase doesn't open"),
         ("RECOVERY_RESOURCE_LIMIT", "more work"),
         ("RECOVERY_HEAD_UNTRUSTED", "update is missing"),
         ("AUTH_SIGNATURE_INVALID", "signature"),
         ("ROOT_SIGNING_KEY_MISMATCH", "signature"),
-        ("REBUILD_INVALID_POLICY", "sheets don't fit together"),
+        ("REBUILD_INVALID_POLICY", "shards don't fit together"),
         ("RUNTIME_ERROR", "could not be read again"),
     ],
 )

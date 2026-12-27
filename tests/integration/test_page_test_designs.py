@@ -75,5 +75,5 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
     passed, title, [(name, codes)] = _said(
         check_page(_page(sheet, 0, photo.with_suffix(".pdf")), request)
     )
-    assert (passed, title, codes) == (True, "This sheet is good", "Its code reads")
-    assert name.startswith("Recovery sheet ")
+    assert (passed, title, codes) == (True, "This shard is good", "Its code reads")
+    assert name.startswith("Shard ")

@@ -143,7 +143,7 @@ PICTURES = [
     Picture("backup-checking", USUAL, _running("testing", "open the backup?")),
     Picture("backup-half-checked", USUAL, _step("page 30 of 2", "Recovery guide, checking")),
     Picture("backup-stopping", USUAL, _stopping),
-    Picture("backup-sheet-read", USUAL, _step("sheet 1", "open the backup?")),
+    Picture("backup-sheet-read", USUAL, _step("shard 1", "open the backup?")),
     *(
         Picture("backup-opened", size, _step("open", "✓ 8 files"))
         for size in (USUAL, SMALLEST, LARGE)

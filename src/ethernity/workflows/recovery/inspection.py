@@ -235,7 +235,7 @@ def _verify_shard_target_belongs_to_selected_root(
     if root_auth_payload is None:
         if allow_unsigned:
             return
-        raise ValueError("recovery-sheet target requires verified root AUTH")
+        raise ValueError("shard target requires verified root AUTH")
     try:
         decoded = decode_imported_extension_link(
             target_document,

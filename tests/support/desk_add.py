@@ -150,7 +150,7 @@ def saved_without_sheets(
     for number in range(1, drawn + 1):
         emit_phase(phase="render", label="Raw label of the core")
         _draw("sheet", number, len(sheets))
-    error = TaskResultDetail(key="recovery_sheets", label="Sheets", value="Not created: no ink")
+    error = TaskResultDetail(key="recovery_sheets", label="Shards", value="Not created: no ink")
     return made.model_copy(
         update={"status": "partially_succeeded", "details": (*made.details, error)}
     )

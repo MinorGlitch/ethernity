@@ -37,7 +37,7 @@ __all__ = [
 _EXPECTED = (OSError, LookupError, RuntimeError, TypeError, ValueError, WorkflowExecutionError)
 # The core has no type for this one, and says it alone or for each part of a backup with updates.
 _WRONG_PASSPHRASE = "decryption failed"
-_WRONG_SHEETS = "A recovery sheet among the PDFs can't be used with this backup."
+_WRONG_SHEETS = "A shard among the PDFs can't be used with this backup."
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,7 +210,7 @@ def _require_ready_inspection(inspection: RecoveryInspection) -> None:
         )
     if not inspection.unlock.satisfied:
         raise GeneratedRecoveryCheckError(
-            "The supplied recovery sheets cannot unlock this backup.", _WRONG_SHEETS
+            "The supplied shards cannot unlock this backup.", _WRONG_SHEETS
         )
 
 
@@ -225,14 +225,14 @@ def _issue_error(issue: BlockingIssue, needed: int | None) -> ValueError:
 
 def _too_few_sheets(needed: int | None) -> str:
     if needed is None:
-        return "There are not enough recovery sheets among the PDFs to open the backup."
-    return f"It takes {needed} recovery sheets to open the backup, and there are not that many."
+        return "There are not enough shards among the PDFs to open the backup."
+    return f"It takes {needed} shards to open the backup, and there are not that many."
 
 
 def _minimum_root_sheet_quorum(inspection: RecoveryInspection) -> RecoveryInspection:
     threshold = inspection.unlock.required_shard_threshold
     if threshold is None:
-        raise ValueError("The recovery sheet quorum could not be determined.")
+        raise ValueError("The shard quorum could not be determined.")
     sheets = sorted(
         (
             item
@@ -244,7 +244,7 @@ def _minimum_root_sheet_quorum(inspection: RecoveryInspection) -> RecoveryInspec
     )
     if len(sheets) < threshold:
         raise GeneratedRecoveryCheckError(
-            f"Need at least {threshold} recovery sheets bound to the root backup.",
+            f"Need at least {threshold} shards bound to the root backup.",
             _too_few_sheets(threshold),
         )
     selected = sheets[:threshold]
@@ -253,7 +253,7 @@ def _minimum_root_sheet_quorum(inspection: RecoveryInspection) -> RecoveryInspec
     passphrase = recover_passphrase([item.payload for item in selected], verify_signatures=False)
     if passphrase != inspection.unlock.resolved_passphrase:
         raise GeneratedRecoveryCheckError(
-            "The minimum recovery sheet quorum recovered a different passphrase.", _WRONG_SHEETS
+            "The minimum shard quorum recovered a different passphrase.", _WRONG_SHEETS
         )
     return replace(
         inspection,

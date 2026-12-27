@@ -38,7 +38,7 @@ async def test_single_files_open_with_two_sheets(tmp_path: Path) -> None:
         await opened.wait_to_see("signed, locked", "any shard")
         await opened.press("a")
         await opened.wait_to_see("Load shards")
-        await opened.desk.until(lambda: opened.lit == "sheets", "the folder with sheets")
+        await opened.desk.until(lambda: opened.lit == "sheets", "the folder with shards")
         await opened.press("right")
         await opened.wait_to_see("sheet-1.png")
         await opened.press("down", "space", "down", "space")

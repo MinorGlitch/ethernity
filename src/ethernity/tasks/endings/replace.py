@@ -32,8 +32,8 @@ from ethernity.tasks.shown_text import shown_text
 _OWN_LABELS: dict[StoryAct, str] = {"go_back": "Back to the backup"}
 
 _PLACE_REASONS: dict[FailureReason, StoryText] = {
-    "disk_full": StoryText("The disk is full.", "Make room, or save the sheets somewhere else."),
-    "place_refused": StoryText("This folder is read-only.", "Save the sheets somewhere else."),
+    "disk_full": StoryText("The disk is full.", "Make room, or save the shards somewhere else."),
+    "place_refused": StoryText("This folder is read-only.", "Save the shards somewhere else."),
     "place_gone": StoryText("This folder can't be reached.", "The drive may have been unplugged."),
 }
 # About a page or an old sheet, after its name.
@@ -44,15 +44,15 @@ _FILE_REASONS: dict[FailureReason, StoryText] = {
 }
 _OTHER_REASONS: dict[FailureReason, StoryText] = {
     "not_ready": StoryText(
-        "Something you chose no longer works.", "It was found just before the sheets were made."
+        "Something you chose no longer works.", "It was found just before the shards were made."
     ),
     "document_unreadable": StoryText(
-        "A new sheet can't be read back.", "Try another design or a larger paper size."
+        "A new shard can't be read back.", "Try another design or a larger paper size."
     ),
-    "other": StoryText("Something unexpected went wrong.", "Your old sheets still work."),
+    "other": StoryText("Something unexpected went wrong.", "Your old shards still work."),
 }
 
-_NOTHING_SAVED = StoryText("Nothing was saved", "Your old sheets still work.")
+_NOTHING_SAVED = StoryText("Nothing was saved", "Your old shards still work.")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -133,9 +133,9 @@ class ReplaceStories:
         )
 
     def _question(self) -> str:
-        name = "signing-key sheet" if self.sheets.recovery is None else "sheet"
+        name = "signing-key shard" if self.sheets.recovery is None else "shard"
         if not self._only_again:
-            kind = name if name != "sheet" else "new sheet"
+            kind = name if name != "shard" else "new shard"
             return f"Create {format_count(self._pdfs, kind)}?"
         if self._pdfs == 1:
             return f"Print {name} {self._printed[0].numbers[0]} again?"
@@ -154,11 +154,11 @@ class ReplaceStories:
 
         stopping = progress.stopping
         story = RunStory(
-            title="Stopping" if stopping else "Making your sheets",
+            title="Stopping" if stopping else "Making your shards",
             sentence=(
                 "The step that is running has to end first"
                 if stopping
-                else "Saved once every sheet is checked"
+                else "Saved once every shard is checked"
             ),
             steps=_stages(progress, "waiting" if stopping else "running"),
             folder=self.folder,
@@ -184,15 +184,15 @@ class ReplaceStories:
         if failure.saved != "nothing":
             there = failure.saved == "there"
             story = self._perhaps_there(
-                "Your new sheets are there, but the save was not confirmed"
+                "Your new shards are there, but the save was not confirmed"
                 if there
-                else "Your new sheets may be there",
+                else "Your new shards may be there",
                 None if there else _reason(failure),
             )
             return replace(story, steps=steps, hint=ERROR_HINT)
         first, second = _way_on(failure.reason)
         return RunStory(
-            title="Your new sheets were not made",
+            title="Your new shards were not made",
             sentence=(
                 f"It failed at '{failure.stage}'" if failure.stage else "It failed before it began"
             ),
@@ -211,7 +211,7 @@ class ReplaceStories:
             case "partly_done":
                 there = len(result.documents)
                 return self._perhaps_there(
-                    "Not all of your new sheets are there",
+                    "Not all of your new shards are there",
                     StoryText(
                         f"Only {there} of {self._pdfs} PDFs can be found.",
                         "The folder may have changed during the save.",
@@ -219,12 +219,12 @@ class ReplaceStories:
                 )
             case "save_unknown":
                 return self._perhaps_there(
-                    "Your new sheets may be there", _PLACE_REASONS["place_gone"]
+                    "Your new shards may be there", _PLACE_REASONS["place_gone"]
                 )
             case "saved_not_found":
                 gone = StoryText("The new folder is gone.", "Was it moved during the save?")
                 return replace(
-                    self._perhaps_there("Your new sheets are not where they were saved", gone),
+                    self._perhaps_there("Your new shards are not where they were saved", gone),
                     folder=None,
                     buttons=_buttons("go_back"),
                     first_button="go_back",
@@ -237,9 +237,9 @@ class ReplaceStories:
         known = len(counted) == len(result.documents)
         pages = f", {format_count(sum(counted), 'page')}" if known else ""
         return RunStory(
-            title="Your sheet is ready"
+            title="Your shard is ready"
             if self._only_again and self._pdfs == 1
-            else "Your new sheets are ready",
+            else "Your new shards are ready",
             sentence=f"{format_count(len(result.documents), 'PDF')}{pages}, all checked",
             notes=tuple(
                 StoryText(warning.message)
@@ -264,9 +264,9 @@ class ReplaceStories:
         if self._only_again:
             return (
                 StoryStep("Scan it once", "See that every code can be read"),
-                StoryStep("Keep it in its old place", "It belongs to the sheets you have left"),
+                StoryStep("Keep it in its old place", "It belongs to the shards you have left"),
             )
-        apart = StoryStep("Keep the sheets in different places", "They don't mix with the old ones")
+        apart = StoryStep("Keep the shards in different places", "They don't mix with the old ones")
         if recovery is None or recovery.again:
             return (apart,)
         needed = recovery.quorum.required

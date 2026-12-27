@@ -56,7 +56,7 @@ def test_run_prints_the_same_with_and_without_documents(monkeypatch: pytest.Monk
 
 def test_a_choice_is_stepped_through_unless_it_opens_a_dialog() -> None:
     sheets = ChoiceRow(
-        key="sheets", label="Sheets", value="3", changed=False, can_go_down=True, can_go_up=True
+        key="sheets", label="Shards", value="3", changed=False, can_go_down=True, can_go_up=True
     )
 
     assert sheets.kind == "step"

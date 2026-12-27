@@ -346,7 +346,7 @@ def test_desktop_shutdown_finishes_file_commit_and_reports_status(
                 (tmp_path / "release").touch()
                 await asyncio.wait_for(shutdown, 10)
                 assert process.returncode == 0
-                assert saved.read_text() == "recovery sheet"
+                assert saved.read_text() == "shard"
                 assert not server.services
                 running = statuses.index(browser.DesktopStatus("Running", busy=True))
                 after = browser.DesktopStatus("Quitting", busy=True) if quit_app else None

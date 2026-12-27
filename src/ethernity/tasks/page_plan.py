@@ -69,8 +69,8 @@ _ROW_NAMES: dict[DocumentKind, str] = {
     "backup": "Backup",
     "guide": "Recovery guide",
     "inventory": "Inventory",
-    "sheet": "Recovery sheets",
-    "signing_sheet": "Signing-key sheets",
+    "sheet": "Shards",
+    "signing_sheet": "Signing-key shards",
     "kit": "Recovery kit",
 }
 
@@ -523,7 +523,7 @@ _FILES_PROBLEM = TaskIssue(
 )
 _PASSPHRASE_PROBLEM = TaskIssue(
     code="BACKUP_PASSPHRASE_TOO_LONG",
-    message="Your passphrase is too long for a recovery sheet",
+    message="Your passphrase is too long for a shard",
     section="recovery",
 )
 _WORDS_PROBLEM = TaskIssue(

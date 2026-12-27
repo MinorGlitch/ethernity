@@ -150,7 +150,7 @@ async def test_a_list_of_ways_takes_the_colours_of_another_theme() -> None:
 
     async with stand(ways) as opened:
         desk = opened.desk
-        ways.ways = (Way("open_files", "Open the files"), Way("add_sheets", "Add sheets"))
+        ways.ways = (Way("open_files", "Open the files"), Way("add_sheets", "Add shards"))
         await desk.settle()
         await desk.press("tab", "down")
         for name in (*READY_MADE, palettes.USUAL):

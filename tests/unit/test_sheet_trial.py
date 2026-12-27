@@ -213,7 +213,7 @@ def _add(opened: OpenBackup, folder: Path, **pages: Iterable[Frame]) -> str | No
             "Signing-key shard 1 of another backup. Nothing is added.",
         ),
     ],
-    ids=["a sheet", "a part of its pages", "its pages", "a signing-key sheet"],
+    ids=["a shard", "a part of its pages", "its pages", "a signing-key shard"],
 )
 def test_pages_of_another_backup_are_not_added_to_an_open_one(
     tmp_path: Path, make: Callable[[SmallBackup], dict], words: str

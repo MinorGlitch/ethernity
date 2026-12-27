@@ -166,7 +166,7 @@ class RebuildTaskState(RecoveryTaskState):
             issues.append(
                 TaskIssue(
                     code="REBUILD_UNLOCK_REQUIRED",
-                    message="Enter a passphrase or load recovery sheets or exported recovery data.",
+                    message="Enter a passphrase or load shards or exported recovery data.",
                     section="unlock",
                 )
             )
@@ -231,7 +231,7 @@ class RebuildTaskState(RecoveryTaskState):
             ),
             PreviewItem(
                 label="New documents",
-                detail="Backup, recovery guide, and recovery sheets",
+                detail="Backup, recovery guide, and shards",
             ),
         ]
         if self.qr_chunk_size is not None:
@@ -269,9 +269,9 @@ class RebuildTaskState(RecoveryTaskState):
             ),
             next_steps=(
                 "Print every new PDF at 100% (actual size).",
-                "Test recovery from scans of the new backup and recovery sheets before "
+                "Test recovery from scans of the new backup and shards before "
                 "retiring the old documents.",
-                "Keep the sheets with the matching backup version.",
+                "Keep the shards with the matching backup version.",
                 f"The rebuilt backup uses the same passphrase. {signing_note}",
                 "Use Create backup when you need a new passphrase or signing key.",
             ),
@@ -575,9 +575,9 @@ def rebuild_rows(plan: PagePlan, sheets: NewSheets, *, counting: bool) -> tuple[
         for row in document_rows(plan, counting=counting)
     )
     if sheets.recovery is not None:
-        rows += (DocumentRow(kind="sheet", name="New recovery sheets", pages=None),)
+        rows += (DocumentRow(kind="sheet", name="New shards", pages=None),)
     if sheets.signing_key is not None:
-        rows += (DocumentRow(kind="signing_sheet", name="New signing-key sheets", pages=None),)
+        rows += (DocumentRow(kind="signing_sheet", name="New signing-key shards", pages=None),)
     return rows
 
 
@@ -695,7 +695,7 @@ def rebuild_readiness(
     if sheets.passphrase_is_printed:
         words = f"{format_count(plan.pdfs, 'PDF')}, about {pages}"
     else:
-        words = f"About {pages} and new sheets"
+        words = f"About {pages} and new shards"
     return Readiness(words, "ready", blocks=False)
 
 

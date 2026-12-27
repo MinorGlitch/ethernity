@@ -140,14 +140,14 @@ SETTING_DESCRIPTORS: tuple[SettingDescriptor, ...] = (
     SettingDescriptor(
         "backup_shard_threshold",
         ("defaults", "backup", "shard_threshold"),
-        "Backup: sheets required",
+        "Backup: shards required",
         "optional_int",
         None,
     ),
     SettingDescriptor(
         "backup_shard_count",
         ("defaults", "backup", "shard_count"),
-        "Backup: sheets created",
+        "Backup: shards created",
         "optional_int",
         None,
     ),
@@ -162,14 +162,14 @@ SETTING_DESCRIPTORS: tuple[SettingDescriptor, ...] = (
     SettingDescriptor(
         "backup_signing_key_shard_threshold",
         ("defaults", "backup", "signing_key_shard_threshold"),
-        "Backup key sheets required",
+        "Backup key shards required",
         "optional_int",
         None,
     ),
     SettingDescriptor(
         "backup_signing_key_shard_count",
         ("defaults", "backup", "signing_key_shard_count"),
-        "Backup key sheets created",
+        "Backup key shards created",
         "optional_int",
         None,
     ),
@@ -274,11 +274,11 @@ _ROW_GROUPS: dict[str, dict[str, str]] = {
         "qr_error": "QR correction",
     },
     "New backups": {
-        "backup_shard_count": "Sheets",
-        "backup_shard_threshold": "Sheets needed",
+        "backup_shard_count": "Shards",
+        "backup_shard_threshold": "Shards needed",
         "backup_signing_key_mode": "Signing key",
-        "backup_signing_key_shard_count": "Signing key sheets",
-        "backup_signing_key_shard_threshold": "Key sheets needed",
+        "backup_signing_key_shard_count": "Signing key shards",
+        "backup_signing_key_shard_threshold": "Key shards needed",
         "backup_output_dir": "Save in",
     },
     "This app": {
@@ -309,7 +309,7 @@ _ROW_HINTS = {
     "qr_chunk_size": "Bigger: fewer pages, finer codes",
     "qr_error": "Higher: survives more, takes more codes",
     "backup_shard_threshold": "This many together open the backup",
-    "backup_signing_key_mode": "Adding files and new sheets need it",
+    "backup_signing_key_mode": "Adding files and new shards need it",
     "backup_output_dir": "Each backup gets its own folder in it",
     "backup_base_dir": "How names look after a restore",
     "add_files_base_dir": "The same for the files of an update",
@@ -332,7 +332,7 @@ _NO_FOLDER = {
 }
 _CHOICE_WORDS = {
     "qr_error": {"L": "low", "M": "medium", "Q": "high", "H": "highest"},
-    "backup_signing_key_mode": {"embedded": "in the backup", "sharded": "own sheets"},
+    "backup_signing_key_mode": {"embedded": "in the backup", "sharded": "own shards"},
     "backup_payload_codec": {"auto": "automatic", "raw": "none", "gzip": "always"},
     "backup_qr_payload_codec": {"raw": "raw", "base64": "Base64"},
     "add_files_qr_payload_codec": {"raw": "raw", "base64": "Base64"},

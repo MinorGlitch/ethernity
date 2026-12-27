@@ -223,8 +223,8 @@ async def test_all_that_comes_next_is_in_view_also_with_a_long_folder(
             "backup-0123456789abcdef/",
         ]
         assert run.sees("Open and print at 100% size", "Test a printed page")
-        assert run.sees("Scan a page or a sheet, pick the scan")
-        assert run.sees("Keep the sheets in different places", "With people or in places")
+        assert run.sees("Scan a page or a shard, pick the scan")
+        assert run.sees("Keep the shards in different places", "With people or in places")
         assert run.sees("4c7b e219 0ad8 6f35 b1e4 7092 cd58 a3f6")
 
 
@@ -258,17 +258,17 @@ async def test_the_keys_say_how_the_rest_of_a_full_result_is_reached(tmp_path: P
     ) as run:
         await run.finish("Your backup is ready", "Older versions stay on the first pages.")
         await run.wait_to_see("pgdn read on")
-        assert not run.sees("Keep the sheets in different places")
+        assert not run.sees("Keep the shards in different places")
         assert not run.sees("pgup")
         while run.sees("pgdn read on"):
             await run.press("pagedown")
             await run.desk.settle()
-        assert run.sees("Keep the sheets in different places", "pgup read back", "enter go")
+        assert run.sees("Keep the shards in different places", "pgup read back", "enter go")
         while run.sees("pgup read back"):
             await run.press("pageup")
             await run.desk.settle()
         assert run.sees("Your backup is ready", "pgdn read on")
-        assert not run.sees("Keep the sheets in different places")
+        assert not run.sees("Keep the shards in different places")
 
 
 @on_the_desk
@@ -306,13 +306,13 @@ async def test_a_half_done_run_shows_each_part_and_the_error_of_the_one_that_fai
 ) -> None:
     ends = {
         "title": "Update 03 is saved,",
-        "sentence": "but its new sheets were not made",
+        "sentence": "but its new shards were not made",
         "outcomes": (
             StoryText("Update 03", "2 PDFs, 7 pages", state="done"),
-            StoryText("3 new sheets", "not made", state="failed"),
+            StoryText("3 new shards", "not made", state="failed"),
         ),
         "error": "Not created: No [space] left\non the disk",
-        "buttons": (StoryButton("only_sheets", "Make only the sheets"),),
+        "buttons": (StoryButton("only_sheets", "Make only the shards"),),
         "first_button": "only_sheets",
         "hint": "Don't add the files again.\ne shows the error itself",
     }
@@ -321,10 +321,10 @@ async def test_a_half_done_run_shows_each_part_and_the_error_of_the_one_that_fai
         run.run.afterwards = _half
         await run.start()
         await run.go_to_the_end()
-        await run.wait_to_see("3 new sheets", "Don't add the files again.")
+        await run.wait_to_see("3 new shards", "Don't add the files again.")
         made, not_made = run.place_lines("\u2713 Update 03")
         assert made.split() == ["\u2713", "Update", "03", "2", "PDFs,", "7", "pages"]
-        assert not_made.split() == ["\u00d7", "3", "new", "sheets", "not", "made"]
+        assert not_made.split() == ["\u00d7", "3", "new", "shards", "not", "made"]
         assert len(made) == len(not_made)
         assert run.place_lines("Don't add") == [
             "Don't add the files again.",

@@ -81,7 +81,7 @@ def _usual_things(state: TaskState, touched: set[str]) -> tuple[str, ...]:
     if touched & _OPENED_BACKUP:
         things.append("an opened backup")
     if touched & _LOADED_SHEETS:
-        things.append("loaded recovery sheets")
+        things.append("loaded shards")
     for name, noun in (("input_dirs", "new folder"), ("input_paths", "new file")):
         if name in touched:
             things.append(format_count(len(getattr(state, name)), noun))

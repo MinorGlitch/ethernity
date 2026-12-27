@@ -86,7 +86,7 @@ def test_leaving_browser_mode_finishes_the_write_first(tmp_path, ending) -> None
                 (tmp_path / "release").touch()
                 await asyncio.wait_for(ending_task, 10)
                 assert process.returncode == 0
-                assert saved.read_text() == "recovery sheet"
+                assert saved.read_text() == "shard"
                 assert not server.services
             finally:
                 (tmp_path / "release").touch()

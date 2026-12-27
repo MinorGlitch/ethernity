@@ -220,8 +220,8 @@ def test_the_pile_has_one_row_for_all_sheets_of_a_kind() -> None:
         DocumentRow(kind="backup", name="Backup", pages=14),
         DocumentRow(kind="guide", name="Recovery guide", pages=54),
         DocumentRow(kind="inventory", name="Inventory", pages=2),
-        DocumentRow(kind="sheet", name="Recovery sheets", pages=6),
-        DocumentRow(kind="signing_sheet", name="Signing-key sheets", pages=6),
+        DocumentRow(kind="sheet", name="Shards", pages=6),
+        DocumentRow(kind="signing_sheet", name="Signing-key shards", pages=6),
     )
 
 
@@ -248,7 +248,7 @@ def test_rows_without_pages_say_whether_these_are_being_counted(
         "Backup",
         "Recovery guide",
         "Inventory",
-        "Recovery sheets",
+        "Shards",
     ]
     assert {(row.pages, row.counting) for row in rows} == {(None, counting)}
 
@@ -589,9 +589,9 @@ def test_an_unknown_number_of_pages_is_never_zero() -> None:
 
 
 def test_a_row_of_the_pile_can_stand_for_several_pdfs() -> None:
-    sheets = DocumentRow(kind="sheet", name="Recovery sheets", pages=3)
-    waiting = DocumentRow(kind="sheet", name="Recovery sheets", pages=None, counting=True)
+    sheets = DocumentRow(kind="sheet", name="Shards", pages=3)
+    waiting = DocumentRow(kind="sheet", name="Shards", pages=None, counting=True)
 
     assert (sheets.pages, sheets.counting) == (3, False)
     assert waiting != sheets
-    assert len({sheets, waiting, DocumentRow(kind="sheet", name="Recovery sheets", pages=3)}) == 2
+    assert len({sheets, waiting, DocumentRow(kind="sheet", name="Shards", pages=3)}) == 2

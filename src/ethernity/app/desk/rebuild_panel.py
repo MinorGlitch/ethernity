@@ -93,7 +93,7 @@ class RebuildPanel(PrintingPanel):
 
     HAS_OPTIONS: ClassVar[bool] = True
     BINDINGS = [
-        Binding("a", "load_old_sheet", "load old sheet"),
+        Binding("a", "load_old_sheet", "load old shard"),
         Binding("g", "print_in_guide", "print in guide"),
     ]
 
@@ -139,8 +139,8 @@ class RebuildPanel(PrintingPanel):
                 yield Label("That guide then opens the whole backup by itself.", classes="why")
                 with Horizontal(classes="answer"):
                     yield Label("a", classes="letter")
-                    yield Button("Load an old sheet", classes="load")
-                yield Label("then you get new sheets", classes="then")
+                    yield Button("Load an old shard", classes="load")
+                yield Label("then you get new shards", classes="then")
                 with Horizontal(classes="answer print"):
                     yield Label("g", classes="letter")
                     yield Button("Print it in the guide", classes="agree")
@@ -190,7 +190,7 @@ class RebuildPanel(PrintingPanel):
             self.file_words = f"{format_count(len(newest.files), 'file')}, "
             self.size_words = format_size(newest.size)
             waiting = snapshot.sheet_count("passphrase")
-            self.old_sheets = waiting.words if waiting is not None else "no old sheets"
+            self.old_sheets = waiting.words if waiting is not None else "no old shards"
             self.agreed = state.may_print_passphrase(snapshot)
         self.bare = self._usable is not None and self._sheets.passphrase_is_printed
         self._count_again()

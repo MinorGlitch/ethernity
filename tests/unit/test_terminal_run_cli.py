@@ -208,7 +208,7 @@ def test_run_backup_preview_uses_task_model(tmp_path: Path, monkeypatch) -> None
     assert result.exit_code == 0
     assert "Files" in result.output
     assert "Documents to create" in result.output
-    assert "3 recovery sheets" in result.output
+    assert "3 shards" in result.output
     assert list(folder.iterdir()) == []
 
 
@@ -667,7 +667,7 @@ def test_run_replace_recovery_docs_preview_uses_task_model() -> None:
 
     assert result.exit_code == 0
     assert "Existing backup" in result.output
-    assert "Replacement recovery sheets to create" in result.output
+    assert "Replacement shards to create" in result.output
 
 
 def test_run_replace_recovery_docs_yes_executes_task_model(monkeypatch) -> None:

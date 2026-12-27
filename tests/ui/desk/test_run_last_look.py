@@ -25,9 +25,9 @@ async def test_it_shows_documents_destination_and_warnings_with_nothing_on_disk(
     state = held_backup(some_records(tmp_path), qr_chunk_size=300)
     async with open_run(state) as last_look:
         await last_look.wait_for_look()
-        assert last_look.sees("Create this backup?", "Recovery guide", "Recovery sheets")
+        assert last_look.sees("Create this backup?", "Recovery guide", "Shards")
         assert last_look.sees("6 PDFs", "about 19 pages", f"paper{os.sep}", "backup-‹id›")
-        assert last_look.sees("Lose 2 of the 3 sheets", "Custom QR density")
+        assert last_look.sees("Lose 2 of the 3 shards", "Custom QR density")
         await last_look.desk.until(lambda: last_look.papers == ["inked"] * 6, "the papers")
         assert list((tmp_path / "paper").iterdir()) == []
 
@@ -92,11 +92,12 @@ async def test_text_that_grows_out_of_sight_can_be_read_on() -> None:
 async def test_every_warning_can_be_read_in_the_smallest_window(tmp_path: Path) -> None:
     state = held_backup(some_records(tmp_path), qr_chunk_size=384)
     state.set_sheet_count(5)
-    look = {"folder": Path("/home/ada/a-very-long-name-for-a-folder/papers/2026/december/new")}
+    folder = Path("/home/ada", *(f"a-very-long-name-for-folder-{number}" for number in range(6)))
+    look = {"folder": folder}
     async with open_run(
         state, size=(116, 34), job=lambda state: backup_job(state, look=look)
     ) as last_look:
-        await last_look.wait_to_see("Lose 4 of the 5 sheets", "pgdn read on")
+        await last_look.wait_to_see("Lose 4 of the 5 shards", "pgdn read on")
         assert not last_look.sees("codes harder to scan.")
         await last_look.press("pagedown")
         await last_look.wait_to_see("Custom QR density", "codes harder to scan.")

@@ -22,7 +22,7 @@ KEYS = {
 NAMES = {
     "restore": "Restore",
     "add_files": "Add files",
-    "replace_recovery_docs": "Replace sheets",
+    "replace_recovery_docs": "Replace shards",
     "rebuild": "Rebuild",
 }
 

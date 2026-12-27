@@ -520,17 +520,17 @@ def _source_unlock_summary(inspection: RecoveryInspection) -> str:
     unlock = inspection.unlock
     count = unlock.validated_shard_count
     if unlock.mode != "shards":
-        return "Enter a passphrase or load recovery sheets to unlock."
+        return "Enter a passphrase or load shards to unlock."
     threshold = unlock.required_shard_threshold
     if unlock.satisfied:
-        return f"Recovery sheets ready: {count} validated."
+        return f"Shards ready: {count} validated."
     if threshold is not None:
         missing = max(0, threshold - count)
         if missing == 0:
-            return "Recovery sheets found; resolve the document error before unlocking."
-        noun = "sheet" if missing == 1 else "sheets"
-        return f"Recovery sheets: {count} of {threshold} required. Load {missing} more {noun}."
-    return "The loaded recovery sheets cannot unlock this backup."
+            return "Shards found; resolve the document error before unlocking."
+        noun = "shard" if missing == 1 else "shards"
+        return f"Shards: {count} of {threshold} required. Load {missing} more {noun}."
+    return "The loaded shards cannot unlock this backup."
 
 
 def _first_source_issue(

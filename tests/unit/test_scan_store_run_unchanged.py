@@ -93,7 +93,7 @@ def scan_of(files: int) -> list[Event]:
 
 SOURCE = phase("source", "Reading backup documents")
 AUTHENTICATION = phase("authentication", "Reading authentication inputs")
-UNLOCK = phase("unlock", "Reading recovery sheets")
+UNLOCK = phase("unlock", "Reading shards")
 
 
 def ignored(count: int) -> dict[str, Any]:
@@ -441,7 +441,7 @@ def test_shards_that_change_while_they_are_read(
     with event_session(events):
         said = message(request)
 
-    assert said == "Recovery sheets changed while they were being read. Load them again."
+    assert said == "Shards changed while they were being read. Load them again."
 
 
 @pytest.mark.usefixtures("scans")

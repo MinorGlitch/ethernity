@@ -111,12 +111,12 @@ def acts(story: RunStory) -> list[StoryAct]:
 @pytest.mark.parametrize(
     ("needed", "printed", "own", "words"),
     [
-        (2, 3, False, "Lose 2 of the 3 sheets and nobody can open this backup again."),
-        (3, 5, False, "Lose 3 of the 5 sheets and nobody can open this backup again."),
-        (3, 3, False, "Lose 1 of the 3 sheets and nobody can open this backup again."),
-        (1, 3, False, "Lose all 3 sheets and nobody can open this backup again."),
-        (1, 1, False, "Lose the sheet and nobody can open this backup again."),
-        (2, 3, True, "Lose 2 of the 3 sheets and only your own passphrase opens this backup."),
+        (2, 3, False, "Lose 2 of the 3 shards and nobody can open this backup again."),
+        (3, 5, False, "Lose 3 of the 5 shards and nobody can open this backup again."),
+        (3, 3, False, "Lose 1 of the 3 shards and nobody can open this backup again."),
+        (1, 3, False, "Lose all 3 shards and nobody can open this backup again."),
+        (1, 1, False, "Lose the shard and nobody can open this backup again."),
+        (2, 3, True, "Lose 2 of the 3 shards and only your own passphrase opens this backup."),
     ],
 )
 def test_how_many_sheets_can_be_lost(needed: int, printed: int, own: bool, words: str) -> None:
@@ -143,7 +143,7 @@ def test_the_last_look_says_what_is_made_and_where() -> None:
     assert story.sentence == "8 files, 56.8 KB, encrypted"
     assert story.outcomes == (StoryText("6 PDFs", "about 73 pages"),)
     assert [note.text for note in story.notes] == [
-        "Lose 2 of the 3 sheets and nobody can open this backup again."
+        "Lose 2 of the 3 shards and nobody can open this backup again."
     ]
     assert [button.label for button in story.buttons] == ["Create 6 PDFs", "Go back"]
     assert story.first_button == "create"
@@ -185,8 +185,8 @@ def test_a_real_name_with_angle_brackets_stays_as_it_is() -> None:
 
 
 def test_a_story_offers_what_its_buttons_and_steps_do() -> None:
-    buttons = (StoryButton("open_pdfs", "Open the PDFs"), StoryButton("only_sheets", "Only sheets"))
-    steps = (StoryStep("Keep the sheets apart"), StoryStep("Test the PDFs", act="test_pdfs"))
+    buttons = (StoryButton("open_pdfs", "Open the PDFs"), StoryButton("only_sheets", "Only shards"))
+    steps = (StoryStep("Keep the shards apart"), StoryStep("Test the PDFs", act="test_pdfs"))
     story = RunStory(title="", sentence="", buttons=buttons, steps=steps)
 
     assert story.offered == {"open_pdfs", "only_sheets", "test_pdfs"}
@@ -251,7 +251,7 @@ def test_the_run_shows_its_stages_and_how_to_stop() -> None:
         ({"document": "guide", "page": 54, "pages": 54}, "Recovery guide, checking 54 pages"),
         (
             {"document": "sheet", "document_number": 2, "page": 1, "pages": 1},
-            "Recovery sheet 2, checking 1 page",
+            "Shard 2, checking 1 page",
         ),
         ({}, ""),
     ],
@@ -263,9 +263,9 @@ def test_the_pdf_that_is_made_is_named(facts: dict[str, object], detail: str) ->
 @pytest.mark.parametrize(
     ("choices", "question"),
     [
-        ({}, "Do sheets 1 and 2 open the backup?"),
-        ({"shard_threshold": 3, "shard_count": 5}, "Do sheets 1 to 3 open the backup?"),
-        ({"shard_threshold": 1, "shard_count": 2}, "Does sheet 1 open the backup?"),
+        ({}, "Do shards 1 and 2 open the backup?"),
+        ({"shard_threshold": 3, "shard_count": 5}, "Do shards 1 to 3 open the backup?"),
+        ({"shard_threshold": 1, "shard_count": 2}, "Does shard 1 open the backup?"),
         ({"recovery_method": "single_phrase"}, "Does the passphrase open the backup?"),
     ],
 )
@@ -593,7 +593,7 @@ def test_done_says_what_was_made_and_what_comes_next() -> None:
         "copy_fingerprint",
         None,
     ]
-    assert story.steps[-1].text == "Keep the sheets in different places"
+    assert story.steps[-1].text == "Keep the shards in different places"
     assert acts(story) == ["open_pdfs"]
     assert story.first_button == "open_pdfs"
     assert story.notes == ()

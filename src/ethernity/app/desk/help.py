@@ -63,27 +63,27 @@ _PAPERS = (
         "If an update has only the changes since the one before it, keep every update.",
     ),
     ("Recovery guide", "How to open the backup, and text to type if codes fail."),
-    ("Recovery sheet", "A part of the key. Enough of them together open the backup."),
-    ("Signing key sheet", "A part of the key that signs updates. It opens no backup."),
+    ("Shard", "A part of the key. Enough of them together open the backup."),
+    ("Signing key shard", "A part of the key that signs updates. It opens no backup."),
     ("Inventory", "A list of what was printed, to tick off."),
     ("Recovery kit", "A web page on paper that opens backups without this app."),
 )
 _BEFORE_STORING = (
     ("Print at 100%", "With 'fit to page' codes may not scan."),
     ("Test a page", "Scan a code from the paper before you put it away."),
-    ("Keep the sheets apart", "Whoever has the pages and enough sheets can open the backup."),
+    ("Keep the shards apart", "Whoever has the pages and enough shards can open the backup."),
     ("Note the fingerprint", "Kept in another place, it tells which backup is yours."),
 )
 _TROUBLES = (
     (
-        "A sheet is lost",
-        "While enough of them are left, they still open it. Replace sheets prints new ones.",
+        "A shard is lost",
+        "While enough of them are left, they still open it. Replace shards prints new ones.",
     ),
     ("A page won't scan", "Type its text from the recovery guide."),
     (
-        "Someone has a sheet",
+        "Someone has a shard",
         "Make a new backup, then destroy the old pages. "
-        "Replacing the sheets is not enough: the old ones still open the old pages.",
+        "Replacing the shards is not enough: the old ones still open the old pages.",
     ),
 )
 
@@ -108,7 +108,7 @@ _PLACES: Sequence[tuple[str, Sequence[Sequence[BindingType]]]] = (
     ("An opened backup", (WayList.BINDINGS, VersionList.BINDINGS, OpenDesk.BINDINGS)),
     ("Restore", (InsideFiles.BINDINGS, RestorePanel.BINDINGS)),
     ("Add files", (NewFiles.BINDINGS, PanelDocuments.BINDINGS, AddPanel.BINDINGS)),
-    ("Replace sheets", (PanelDocuments.BINDINGS,)),
+    ("Replace shards", (PanelDocuments.BINDINGS,)),
     ("Rebuild", (PanelDocuments.BINDINGS, RebuildPanel.BINDINGS)),
     (
         "While it works, and the result",

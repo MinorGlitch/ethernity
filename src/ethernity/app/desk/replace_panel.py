@@ -103,7 +103,7 @@ class ReplacePanel(PrintingPanel):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="slab sheets"):
-            yield slab_head("New sheets")
+            yield slab_head("New shards")
             yield SheetValues().data_bind(rows=ReplacePanel.choices)
             yield Words(classes="choice-hint").data_bind(words=ReplacePanel.hint)
             yield SheetCards().data_bind(ReplacePanel.quorum)
@@ -252,7 +252,7 @@ class ReplacePanel(PrintingPanel):
             self._counting, self._counted = wanted, None
             self.count_pages(state.model_copy(), sheets)
 
-    @work(group="count", exclusive=True, description="Count the pages of the new sheets")
+    @work(group="count", exclusive=True, description="Count the pages of the new shards")
     async def count_pages(self, state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> None:
         counting = partial(self._count, state, sheets)
         self._counted = await ExecutionControl().run_in_thread(counting)
@@ -291,7 +291,7 @@ class ReplacePanel(PrintingPanel):
 
     def change_folder(self) -> None:
         folder = self._folder
-        picker = Picker("Save the new sheets as", takes="save", chosen=folder, name=folder.name)
+        picker = Picker("Save the new shards as", takes="save", chosen=folder, name=folder.name)
         self.desk.ask(picker, self._save_as)
 
     def _save_as(self, paths: tuple[Path, ...] | None) -> None:

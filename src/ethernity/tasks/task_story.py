@@ -67,7 +67,7 @@ def task_story(task: TaskKey, recovery: SheetQuorum | None) -> TaskStory:
             # Nobody knows yet how many sheets that backup has, and how many it takes.
             return TaskStory(
                 (_MAIN, _ANY_SHEET, _ANY_SHEET),
-                ("Scan the pages and enough sheets.", "The files come out as they went in."),
+                ("Scan the pages and enough shards.", "The files come out as they went in."),
             )
         case "add_files":
             return TaskStory(
@@ -77,7 +77,7 @@ def task_story(task: TaskKey, recovery: SheetQuorum | None) -> TaskStory:
         case "replace_recovery_docs":
             return TaskStory(
                 tuple(_sheets(recovery or RECOMMENDED_RECOVERY, task, most=3)),
-                ("New sheets for the same backup.", "The old ones still open it."),
+                ("New shards for the same backup.", "The old ones still open it."),
             )
         case "rebuild":
             return TaskStory(
@@ -105,10 +105,10 @@ def what_opens_it(recovery: SheetQuorum | None) -> str:
     if recovery is None:
         return "The pages and the guide open it."
     if recovery.total == 1:
-        return "The pages plus the sheet open it."
+        return "The pages plus the shard open it."
     if recovery.required == recovery.total:
-        return f"The pages plus all {recovery.total} sheets open it."
-    return f"The pages plus any {recovery.required} of {recovery.total} sheets open it."
+        return f"The pages plus all {recovery.total} shards open it."
+    return f"The pages plus any {recovery.required} of {recovery.total} shards open it."
 
 
 def short_held_words(work: HeldWork) -> str:

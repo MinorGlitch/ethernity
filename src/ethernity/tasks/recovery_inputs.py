@@ -124,8 +124,8 @@ _KEY_TYPES: dict[SheetKind, str] = {
     "signing_key": KEY_TYPE_SIGNING_SEED,
 }
 _SHEET_NAMES: dict[SheetKind, str] = {
-    "passphrase": "sheet",
-    "signing_key": "signing-key sheet",
+    "passphrase": "shard",
+    "signing_key": "signing-key shard",
 }
 # What the screen of an opened backup calls them, as their papers do.
 _SHARD_NAMES: dict[SheetKind, str] = {

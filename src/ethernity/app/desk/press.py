@@ -559,7 +559,7 @@ def _as_one(pdfs: Sequence[PdfPlaces]) -> PdfPlaces:
 
 
 def _name_of_all(label: str) -> str:
-    """The name of several documents, from that of the first: "Sheets" from "Sheet 1"."""
+    """The name of several documents, from that of the first: "Shards" from "Shard 1"."""
     return f"{label.rstrip('0123456789 ')}s"
 
 

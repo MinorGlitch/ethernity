@@ -20,7 +20,7 @@ async def test_the_new_backup_is_ready_and_the_old_sheets_still_matter(tmp_path:
         desk.run.go_on_to("begin 1")
         await desk.wait_to_see("Making your new backup")
         await desk.end("Your new backup is ready", "6 PDFs, 15 pages, all checked")
-        await desk.wait_to_see("Keep the old sheets safe or destroy them")
+        await desk.wait_to_see("Keep the old shards safe or destroy them")
         await desk.wait_to_see("They hold the same passphrase.", "The passphrase stays the same")
         # It is over: Home comes next, and nothing of the backup is kept.
         await desk.press("escape")

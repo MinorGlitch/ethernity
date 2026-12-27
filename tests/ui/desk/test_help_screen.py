@@ -66,10 +66,10 @@ def whole_help() -> WholeHelp:
 
 def test_it_tells_what_every_paper_is_and_what_to_do_when_one_is_lost() -> None:
     words = whole_help().words
-    for paper in ("Backup", "Update", "Recovery guide", "Recovery sheet", "Recovery kit"):
+    for paper in ("Backup", "Update", "Recovery guide", "Shard", "Recovery kit"):
         assert paper in words
     assert "Keep the original and the newest update" in words
-    for trouble in ("A sheet is lost", "A page won't scan", "Someone has a sheet"):
+    for trouble in ("A shard is lost", "A page won't scan", "Someone has a shard"):
         assert trouble in words
 
 

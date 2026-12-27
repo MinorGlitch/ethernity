@@ -376,7 +376,9 @@ async def test_the_try_after_a_wrong_passphrase_shows_that_it_unlocks(tmp_path: 
         await opened.press("enter")
         await opened.back()
         await opened.wait_to_see("● Still reading it", "Backup 8 pages")
-        assert not opened.sees("Unlocking") and not opened.sees("shards")
+        assert not opened.sees("Unlocking") and "shards" not in opened.desk.text.replace(
+            "Replace shards", ""
+        )
         opened.tell_unlocking(locked_snapshot())
         await opened.wait_to_see("Unlocking", "slow on purpose", "● Unlocking it", "Backup 8 pages")
         assert not opened.sees("Still reading it")
@@ -404,7 +406,7 @@ async def test_only_what_unlocks_says_so_when_new_pages_come(tmp_path: Path) -> 
             await look.begin()
             await opened.wait_to_see("● Still reading it", "Reading")
             assert not opened.sees("Unlock") and not opened.sees("slow on purpose")
-            assert not opened.sees("shards")
+            assert "shards" not in opened.desk.text.replace("Replace shards", "")
         finally:
             look.end.set()
         await opened.desk.until(lambda: len(read.readings) == 3, "the reading of all pages")
@@ -421,8 +423,7 @@ async def test_a_locked_backup_speaks_of_shards_and_never_of_sheets(tmp_path: Pa
     read = MadeUp(locked_snapshot(sheet(1), sheet(2, fault="another_backup")))
     async with open_backup(tmp_path, read=read, source=_source(tmp_path)) as opened:
         await opened.wait_to_see("× Shard 2", "Load shards")
-        # The name of the other task is the only one.
-        assert "sheet" not in opened.desk.text.replace("Replace sheets", "").lower()
+        assert "sheet" not in opened.desk.text.lower()
 
 
 # Which panel

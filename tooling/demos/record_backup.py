@@ -21,7 +21,7 @@ FOREGROUND = "#EAE6DA"
 SAMPLE_FILES = {
     "recovery-notes.txt": (
         "Demonstration files only. No real secrets.\n\n"
-        "Keep recovery sheets in separate places.\n"
+        "Keep shards in separate places.\n"
         "Test recovery before relying on a printed backup.\n"
     ),
     "vault.conf": '[archive]\nname = "Family records"\nstorage = "offline"\n',
@@ -57,7 +57,7 @@ def verify(directory: Path, env: dict[str, str]) -> Path:
     transcript = (directory / "terminal.ascii").read_text(encoding="utf-8")
     if not all(
         message in transcript
-        for message in ("PDF check passed", "2 files recovered using 2 recovery sheets")
+        for message in ("PDF check passed", "2 files recovered using 2 shards")
     ):
         raise RuntimeError("The recorded UI did not complete the recovery check.")
     if str(Path.home()) in transcript:
@@ -68,7 +68,7 @@ def verify(directory: Path, env: dict[str, str]) -> Path:
     backup = backups[0]
     sheets = sorted(backup.glob("shard-*.pdf"))
     if len(sheets) != 3:
-        raise RuntimeError("Expected three recovery sheets.")
+        raise RuntimeError("Expected three shards.")
     restored = directory / "restored"
     run(
         [
@@ -128,7 +128,7 @@ def make_ending(backup: Path, directory: Path, size: tuple[int, int]) -> None:
     left = (width - (page_width * 4 + gap * 3)) // 2
     sheets = sorted(backup.glob("shard-*.pdf"))
     pages = [backup / "qr_document.pdf", *sheets]
-    labels = ["Encrypted backup", "Recovery sheet 1", "Recovery sheet 2", "Recovery sheet 3"]
+    labels = ["Encrypted backup", "Shard 1", "Shard 2", "Shard 3"]
     for index, (path, label) in enumerate(zip(pages, labels, strict=True)):
         preview = page_preview(path, (page_width, page_height))
         x = left + index * (page_width + gap)

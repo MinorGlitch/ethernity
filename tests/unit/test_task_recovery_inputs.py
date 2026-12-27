@@ -68,7 +68,7 @@ def test_unlock_input_summary_preserves_precedence_and_counts() -> None:
     assert unlock_input_summary(inputs) == "Passphrase"
 
     inputs.passphrase = None
-    assert unlock_input_summary(inputs) == "2 recovery sheets"
+    assert unlock_input_summary(inputs) == "2 shards"
 
     inputs.recovery_documents.clear()
     assert unlock_input_summary(inputs) == "1 recovery data file"

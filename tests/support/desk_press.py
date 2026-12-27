@@ -28,7 +28,7 @@ STAYS, READ = 3.0, 6.0
 # So often is the clock looked at before every picture has had its turn.
 _LOOKS = 10
 
-_TICKS = re.compile(r"([✓×]) (Sheet \d+|Key|Backup|\d+ files?)")
+_TICKS = re.compile(r"([✓×]) (Shard \d+|Key|Backup|\d+ files?)")
 _LINES = frozenset("━┃┓┛┗┏┫┣┳┻╋")
 
 

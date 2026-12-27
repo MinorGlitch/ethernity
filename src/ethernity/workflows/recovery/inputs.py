@@ -187,7 +187,7 @@ def load_shard_frames(
 ) -> tuple[list[Frame], list[str], list[str], list[str]]:
     """Load shard frames from shard fallback, payload, and scan inputs."""
 
-    emit_phase(phase="unlock", label="Reading recovery sheets")
+    emit_phase(phase="unlock", label="Reading shards")
     shard_fallback_files = expanduser_cli_paths(args.shard_text_files)
     shard_payloads_file = expanduser_cli_paths(args.shard_payload_files)
     shard_scan = expanduser_cli_paths(args.shard_scan_paths)

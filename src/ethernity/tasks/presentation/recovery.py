@@ -18,7 +18,7 @@ def unlock_input_summary(inputs: UnlockInputs) -> str:
     if inputs.passphrase:
         return "Passphrase"
     if inputs.recovery_documents:
-        return format_count(len(inputs.recovery_documents), "recovery sheet")
+        return format_count(len(inputs.recovery_documents), "shard")
     if inputs.recovery_payload_files:
         return format_count(len(inputs.recovery_payload_files), "recovery data file")
     if (detected := detected_unlock_summary(inputs)) is not None:

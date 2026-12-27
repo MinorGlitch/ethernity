@@ -14,7 +14,7 @@ from ethernity.tasks.choices import ChoiceRow
 from tests.support.desk_sampler import OpenStand, stand
 
 SHEETS = ChoiceRow(
-    key="sheets", label="Sheets", value="3", changed=False, can_go_down=True, can_go_up=True
+    key="sheets", label="Shards", value="3", changed=False, can_go_down=True, can_go_up=True
 )
 NEEDED = ChoiceRow(
     key="needed", label="Needed", value="3", changed=True, can_go_down=True, can_go_up=False
@@ -71,7 +71,7 @@ def with_values(
 
 def test_it_shows_names_values_and_headings_letter_by_letter() -> None:
     async def check(opened: OpenStand, values: ValueList) -> None:
-        assert opened.desk.sees("Sheets", "Needed", "Files", "[bold]Tax[/bold] [2026]")
+        assert opened.desk.sees("Shards", "Needed", "Files", "[bold]Tax[/bold] [2026]")
         # What a choice does, and what differs from the default, only where there is room.
         assert not opened.desk.sees("Shorter")
         assert not opened.desk.sees("●")

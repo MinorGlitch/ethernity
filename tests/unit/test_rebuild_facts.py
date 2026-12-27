@@ -217,8 +217,8 @@ def test_new_sheets_are_named_without_a_number() -> None:
     assert [(row.name, row.pages) for row in rows] == [
         ("Backup", None),
         ("Recovery guide", None),
-        ("New recovery sheets", None),
-        ("New signing-key sheets", None),
+        ("New shards", None),
+        ("New signing-key shards", None),
     ]
 
 
@@ -273,7 +273,7 @@ def test_the_answer_is_for_one_newest_version() -> None:
 
 def test_it_says_how_many_pages_come_out() -> None:
     assert ready().words == "3 PDFs, about 12 pages"
-    assert ready(with_sheets(*sheets())).words == "About 12 pages and new sheets"
+    assert ready(with_sheets(*sheets())).words == "About 12 pages and new shards"
     counting = ready(plan=None)
     assert (counting.words, counting.kind, counting.blocks) == ("Counting pages", "counting", False)
 

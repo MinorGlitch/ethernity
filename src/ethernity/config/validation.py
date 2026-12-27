@@ -186,7 +186,7 @@ def backup_default_issues(values: Mapping[str, object]) -> tuple[ConfigIssue, ..
         if (threshold is None) != (count is None):
             issues.append(
                 ConfigIssue(
-                    field, "paired_count", "and the created sheet count must be set together", True
+                    field, "paired_count", "and the created shard count must be set together", True
                 )
             )
         elif (
@@ -196,7 +196,7 @@ def backup_default_issues(values: Mapping[str, object]) -> tuple[ConfigIssue, ..
                 ConfigIssue(
                     f"defaults.backup.{prefix}shard_count",
                     "count_below_threshold",
-                    "must be at least the required sheet count",
+                    "must be at least the required shard count",
                     True,
                 )
             )
@@ -208,7 +208,7 @@ def backup_default_issues(values: Mapping[str, object]) -> tuple[ConfigIssue, ..
             ConfigIssue(
                 "defaults.backup.signing_key_mode",
                 "signing_key_dependency",
-                "requires passphrase recovery sheets",
+                "requires passphrase shards",
                 True,
             )
         )
@@ -219,7 +219,7 @@ def backup_default_issues(values: Mapping[str, object]) -> tuple[ConfigIssue, ..
             ConfigIssue(
                 "defaults.backup.signing_key_mode",
                 "signing_key_dependency",
-                "must be sharded when signing-key sheet counts are set",
+                "must be sharded when signing-key shard counts are set",
                 True,
             )
         )

@@ -15,9 +15,9 @@ def validate_recovery_sheet_counts(threshold: int, sheet_count: int) -> None:
     if not 1 <= threshold <= MAX_SHARES:
         raise ValueError(f"recovery threshold must be between 1 and {MAX_SHARES}")
     if not 1 <= sheet_count <= MAX_SHARES:
-        raise ValueError(f"recovery sheet count must be between 1 and {MAX_SHARES}")
+        raise ValueError(f"shard count must be between 1 and {MAX_SHARES}")
     if threshold > sheet_count:
-        raise ValueError("recovery threshold cannot exceed recovery sheet count")
+        raise ValueError("recovery threshold cannot exceed shard count")
 
 
 @dataclass(frozen=True)

@@ -54,7 +54,7 @@ def saved_at_once(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
     state.output_dir.mkdir()
     paths = tuple(state.output_dir / f"shard-{number}.pdf" for number in (1, 2, 3))
     for path in paths:
-        path.write_bytes(b"a sheet")
+        path.write_bytes(b"a shard")
     return TaskExecutionResult(
         status="succeeded",
         message="made",

@@ -228,7 +228,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
         rows = [
             ChoiceRow(
                 key="sheets",
-                label="Sheets",
+                label="Shards",
                 value=str(sheets.current or "none"),
                 changed=sheets.current != 0,
                 can_go_down=sheets.can_go(-1),
@@ -251,11 +251,11 @@ class AddFilesTaskState(ContentRecoveryTaskState):
     def sheet_words(self) -> str:
         sheets = self.new_sheets
         if sheets is None:
-            return "Your old sheets open it too."
+            return "Your old shards open it too."
         if sheets.total == 1:
-            return "The new sheet opens it. So do your old sheets."
+            return "The new shard opens it. So do your old shards."
         some = "All" if sheets.required == sheets.total else f"Any {sheets.required} of the"
-        return f"{some} {sheets.total} new sheets open it. So do your old sheets."
+        return f"{some} {sheets.total} new shards open it. So do your old shards."
 
     def _sheet_steps(self) -> ChoiceSteps:
         if not self.create_recovery_sheets:
@@ -398,7 +398,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             issues.append(
                 TaskIssue(
                     code="ADD_FILES_UNLOCK_REQUIRED",
-                    message="Enter a passphrase or load recovery sheets or exported recovery data.",
+                    message="Enter a passphrase or load shards or exported recovery data.",
                     section="unlock",
                 )
             )
@@ -451,7 +451,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
                 label="Verification source",
                 detail=signature_source_summary(self.auth_text_file, self.auth_payloads_file),
             ),
-            PreviewItem(label="Recovery sheets", detail=self.recovery_sheet_summary()),
+            PreviewItem(label="Shards", detail=self.recovery_sheet_summary()),
             PreviewItem(label="Update mode", detail=self.update_mode_summary()),
             PreviewItem(
                 label="New documents",
@@ -505,7 +505,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             if recovery_output is not None:
                 items.append(
                     PreviewItem(
-                        label="Recovery sheet folder",
+                        label="Shard folder",
                         detail=str(recovery_output),
                     )
                 )
@@ -621,8 +621,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
             return TaskExecutionResult(
                 status="partially_succeeded",
                 message=(
-                    f"Added files as backup update {result.index:02d}, but recovery sheets "
-                    "were not created."
+                    f"Added files as backup update {result.index:02d}, but shards were not created."
                 ),
                 output_paths=output_paths,
                 recovery_check_paths=(result.qr_document_path,),
@@ -631,14 +630,14 @@ class AddFilesTaskState(ContentRecoveryTaskState):
                     *details,
                     TaskResultDetail(
                         key="recovery_sheets",
-                        label="Recovery sheets",
+                        label="Shards",
                         value=f"Not created: {recovery_sheets.error}",
                     ),
                 ),
                 next_steps=(
                     (
-                        "The update is saved. Use Replace sheets with its new fingerprint "
-                        "to create the missing sheets. Do not repeat Add files."
+                        "The update is saved. Use Replace shards with its new fingerprint "
+                        "to create the missing shards. Do not repeat Add files."
                     ),
                     *next_steps,
                 ),
@@ -649,7 +648,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
                 *details,
                 TaskResultDetail(
                     key="recovery_sheets",
-                    label="Recovery sheets",
+                    label="Shards",
                     value=(
                         f"{self.recovery_sheet_count} created; "
                         f"{self.recovery_threshold} needed to restore"
@@ -657,7 +656,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
                 ),
             )
             next_steps = (
-                "Keep the new recovery sheets separate from the backup and from one another.",
+                "Keep the new shards separate from the backup and from one another.",
                 *next_steps,
             )
         return TaskExecutionResult(
@@ -784,10 +783,9 @@ class AddFilesTaskState(ContentRecoveryTaskState):
 
     def recovery_sheet_summary(self) -> str:
         if not self.create_recovery_sheets:
-            return "No new recovery sheets"
+            return "No new shards"
         return (
-            f"{self.recovery_sheet_count} new recovery sheets, "
-            f"{self.recovery_threshold} needed to restore"
+            f"{self.recovery_sheet_count} new shards, {self.recovery_threshold} needed to restore"
         )
 
     def resolved_update_mode(self) -> UpdateMode | None:
@@ -813,7 +811,7 @@ class AddFilesTaskState(ContentRecoveryTaskState):
         if mode == UpdateMode.CUMULATIVE:
             label = f"update {next_index:02d}" if next_index is not None else "the latest update"
             return (
-                f"Keep the original backup and {label}, plus your recovery sheets and kit. "
+                f"Keep the original backup and {label}, plus your shards and kit. "
                 "Earlier updates are only needed to restore earlier versions."
             )
         if next_index is None:
@@ -1096,7 +1094,7 @@ _PROBLEMS: dict[str, tuple[str, str]] = {
     ),
     "ADD_FILES_PASSPHRASE_TOO_LONG": (
         "Passphrase too long",
-        "It doesn't fit on a new sheet. Go on without new sheets.",
+        "It doesn't fit on a new shard. Go on without new shards.",
     ),
     "ADD_FILES_PAGES_NOT_COUNTED": (
         "Pages can't be counted",

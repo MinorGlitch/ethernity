@@ -25,7 +25,7 @@ from tests.unit.small_backups import SmallBackup, small_backup
 
 ONE, TWO = b"\x01" * DOC_ID_LEN, b"\x02" * DOC_ID_LEN
 PAGE, OTHER, SHARD = Path("page-1.jpg"), Path("page-2.jpg"), Path("shard.jpg")
-A_SHARD = CheckedSheet(file=SHARD, kind="passphrase", number=1, needed=2, total=3, words="Sheet 1")
+A_SHARD = CheckedSheet(file=SHARD, kind="passphrase", number=1, needed=2, total=3, words="Shard 1")
 
 
 @pytest.fixture(scope="module")

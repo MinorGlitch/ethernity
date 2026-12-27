@@ -47,7 +47,7 @@ _STAGE_REASONS = {
         "The pages could not be read again.", "They may have changed since you loaded them."
     ),
     "Unlock backup": StoryText(
-        "The backup did not open.", "Check the passphrase or the sheets, and what you loaded."
+        "The backup did not open.", "Check the passphrase or the shards, and what you loaded."
     ),
 }
 _LATER_UPDATE = StoryText(

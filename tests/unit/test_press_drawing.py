@@ -46,9 +46,9 @@ PLANS = {
     "usual": (9, 32, 2, 1, 1, 1),
     "600 pages": (600,),
     "600 pages in two": (300, 300),
-    "16 sheets": (1,) * 16,
+    "16 shards": (1,) * 16,
     "300 pages": (300,),
-    "guide and sheets": (14, 54, 2, *(1,) * 32),
+    "guide and shards": (14, 54, 2, *(1,) * 32),
 }
 
 
@@ -351,7 +351,7 @@ def test_each_of_very_many_sheets_has_a_place_of_its_own(
         waiting = 200 - checked
         assert looks == ["white"] * checked + (["grey"] + ["dark"] * waiting)[:waiting]
         count = f"{checked} of 200" if waiting else "200 pages"
-        assert _words(cells) == f"{'■' if waiting else '✓'} Sheets {count}"
+        assert _words(cells) == f"{'■' if waiting else '✓'} Shards {count}"
 
     _with_grid(look)
 
@@ -476,12 +476,12 @@ def test_the_words_count_the_pages_only_while_they_are_checked() -> None:
             grid.pdfs = (_pdf(drawn=9, checked=3, state=state), SHEET)
             words[state] = _words(draw(grid, USUAL))
         assert words == {
-            "empty": "■ Backup 9 pages ■ Sheet 1",
-            "preparing": "■ Backup 9 pages ■ Sheet 1",
-            "checking": "■ Backup 3 of 9 ■ Sheet 1",
-            "checked": "✓ Backup 9 pages ■ Sheet 1",
+            "empty": "■ Backup 9 pages ■ Shard 1",
+            "preparing": "■ Backup 9 pages ■ Shard 1",
+            "checking": "■ Backup 3 of 9 ■ Shard 1",
+            "checked": "✓ Backup 9 pages ■ Shard 1",
             # Only 3 of them were read back when the run was stopped, so there is no tick.
-            "given up": "■ Backup 9 pages ■ Sheet 1",
+            "given up": "■ Backup 9 pages ■ Shard 1",
         }
 
     _with_grid(look)

@@ -13,7 +13,7 @@ from tests.support.desk_dialogs import some_records
 from tests.support.desk_run import HeldBackup, backup_job, held_backup, open_run
 
 ONLY_CREATE = (StoryButton("create", "Create anyway"), StoryButton("go_back", "Go back"))
-TWO = (StoryText("1", "of 3 PDFs"), StoryText("0", "of 2 new sheets"))
+TWO = (StoryText("1", "of 3 PDFs"), StoryText("0", "of 2 new shards"))
 
 
 def test_the_papers_stay_as_they_were_approved(tmp_path: Path) -> None:
@@ -53,14 +53,14 @@ async def test_a_risky_start_is_red_and_can_still_be_chosen(tmp_path: Path) -> N
 
 @on_the_desk
 async def test_two_outcomes_are_both_shown(tmp_path: Path) -> None:
-    look = {"outcomes": (StoryText("3 PDFs", "20 pages"), StoryText("2 new sheets", "2 pages"))}
+    look = {"outcomes": (StoryText("3 PDFs", "20 pages"), StoryText("2 new shards", "2 pages"))}
     state = held_backup(some_records(tmp_path))
     async with open_run(
         state, job=lambda state: backup_job(state, look=look, runs={"outcomes": TWO})
     ) as run:
-        await run.wait_to_see("3 PDFs", "20 pages", "2 new sheets", "2 pages")
+        await run.wait_to_see("3 PDFs", "20 pages", "2 new shards", "2 pages")
         await run.start()
-        await run.wait_to_see("of 3 PDFs", "of 2 new sheets")
+        await run.wait_to_see("of 3 PDFs", "of 2 new shards")
         assert run.number == ["1", "0"]
 
 

@@ -309,7 +309,7 @@ def _read_staged_shard_quorum(
     for path in paths:
         payloads = scan_qr_payloads([Path(path)])
         if len(payloads) != 1:
-            raise ValueError("staged recovery sheet must contain exactly one shard QR")
+            raise ValueError("staged shard must contain exactly one shard QR")
         frame = decode_frame(decode_qr_payload(payloads[0], codec=qr_payload_codec))
         if (
             frame.frame_type != FrameType.KEY_DOCUMENT
@@ -318,7 +318,7 @@ def _read_staged_shard_quorum(
             or frame.index != 0
             or frame.total != 1
         ):
-            raise ValueError("staged recovery sheet does not match the new root identity")
+            raise ValueError("staged shard does not match the new root identity")
         shard = sharding_module.decode_shard_payload(frame.data)
         if shard.doc_hash != doc_hash or shard.sign_pub != sign_pub:
             raise ValueError("staged recovery shard does not bind to the new root ciphertext")
@@ -328,7 +328,7 @@ def _read_staged_shard_quorum(
             _report_test(report_unit, len(accepted), shard.threshold, shard=shard.share_index)
         if len(shares) >= shard.threshold:
             return shares
-    raise ValueError("staged recovery sheets do not provide a complete quorum")
+    raise ValueError("staged shards do not provide a complete quorum")
 
 
 def _validate_staged_credentials(

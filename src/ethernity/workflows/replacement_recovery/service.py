@@ -787,7 +787,7 @@ def require_replacement_recovery_output_available(path: str | Path) -> Path:
     if resolved.exists() or resolved.is_symlink():
         raise ValueError(
             f"output directory already exists: {resolved}; "
-            "choose a new folder for replacement recovery sheets"
+            "choose a new folder for replacement shards"
         )
     return resolved
 

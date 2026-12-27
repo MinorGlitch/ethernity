@@ -222,7 +222,7 @@ def test_choices_that_do_not_go_together_block_the_button(state: BackupTaskState
         "wrong",
         True,
     )
-    assert readiness.detail == "Set both required and total key-sheet counts."
+    assert readiness.detail == "Set both required and total key-shard counts."
 
 
 def test_the_passphrase_is_in_no_words(state: BackupTaskState) -> None:

@@ -29,8 +29,8 @@ AGAIN = replace(NEW, sheets=NewSheets(SheetSet(SheetQuorum(2, 3), (3,), again=Tr
 SAVING = RunProgress(
     stages=(
         StageProgress("Read backup", "done"),
-        StageProgress("Prepare sheets", "done"),
-        StageProgress("Create and check sheets", "done"),
+        StageProgress("Prepare shards", "done"),
+        StageProgress("Create and check shards", "done"),
         StageProgress("Save", "running"),
     ),
     pdfs=3,
@@ -57,10 +57,10 @@ def acts(story: RunStory) -> list[str]:
 
 def test_the_last_look_says_that_the_old_sheets_keep_working() -> None:
     story = NEW.confirm()
-    assert (story.title, story.sentence) == ("Create 3 new sheets?", "for backup 8d44f129")
+    assert (story.title, story.sentence) == ("Create 3 new shards?", "for backup 8d44f129")
     assert story.outcomes == (StoryText("3 PDFs", "3 pages"),)
     assert story.notes == (
-        StoryText("Enough of the old sheets still open it.", "Old and new sheets don't mix."),
+        StoryText("Enough of the old shards still open it.", "Old and new shards don't mix."),
     )
     assert [button.label for button in story.buttons] == ["Create 3 pages", "Go back"]
     assert (story.first_button, story.folder) == ("create", FOLDER)
@@ -68,21 +68,21 @@ def test_the_last_look_says_that_the_old_sheets_keep_working() -> None:
 
 def test_a_sheet_that_is_printed_again_works_with_the_others() -> None:
     story = AGAIN.confirm()
-    assert story.title == "Print sheet 3 again?"
-    assert story.notes == (StoryText("It works with the sheets you have left."),)
+    assert story.title == "Print shard 3 again?"
+    assert story.notes == (StoryText("It works with the shards you have left."),)
     assert story.buttons[0].label == "Create 1 page"
 
 
 @pytest.mark.parametrize(
     ("sheets", "title"),
     [
-        (NewSheets(None, SheetSet.new(2, 3)), "Create 3 signing-key sheets?"),
-        (NewSheets(SheetSet.new(2, 3), SheetSet.new(1, 2)), "Create 5 new sheets?"),
+        (NewSheets(None, SheetSet.new(2, 3)), "Create 3 signing-key shards?"),
+        (NewSheets(SheetSet.new(2, 3), SheetSet.new(1, 2)), "Create 5 new shards?"),
         (
             NewSheets(None, SheetSet(SheetQuorum(2, 3), (1,), again=True)),
-            "Print signing-key sheet 1 again?",
+            "Print signing-key shard 1 again?",
         ),
-        (NewSheets(SheetSet(SheetQuorum(2, 5), (3, 5), again=True)), "Print 2 old sheets again?"),
+        (NewSheets(SheetSet(SheetQuorum(2, 5), (3, 5), again=True)), "Print 2 old shards again?"),
     ],
 )
 def test_the_question_names_what_is_printed(sheets: NewSheets, title: str) -> None:
@@ -104,7 +104,7 @@ def test_a_stopped_run_saved_nothing_and_can_start_again() -> None:
 @pytest.mark.parametrize("kind", GOOD)
 def test_new_sheets_are_printed_tested_and_kept_apart(kind: SuccessKind) -> None:
     story = NEW.done(kind, RESULT, SAVING)
-    assert story.title == "Your new sheets are ready"
+    assert story.title == "Your new shards are ready"
     assert story.sentence == "3 PDFs, 3 pages, all checked"
     assert (story.first_button, acts(story)) == ("open_pdfs", ["open_pdfs"])
     assert story.folder == FOLDER
@@ -116,8 +116,8 @@ def test_new_sheets_are_printed_tested_and_kept_apart(kind: SuccessKind) -> None
 
 def test_a_sheet_that_was_printed_again_goes_back_to_the_others() -> None:
     story = AGAIN.done("done", RESULT, SAVING)
-    assert story.title == "Your sheet is ready"
-    assert "It belongs to the sheets you have left" in [step.detail for step in story.steps]
+    assert story.title == "Your shard is ready"
+    assert "It belongs to the shards you have left" in [step.detail for step in story.steps]
 
 
 @pytest.mark.parametrize("kind", sorted(set(get_args(SuccessKind)) - set(GOOD)))
@@ -143,7 +143,7 @@ def test_every_failure_has_a_reason_and_a_way_on(reason: FailureReason, saved: S
 
 def test_a_folder_that_refuses_the_sheets_leads_to_another_one() -> None:
     story = failed("place_refused")
-    assert story.title == "Your new sheets were not made"
+    assert story.title == "Your new shards were not made"
     assert story.sentence == "It failed at 'Save'"
     assert [button.label for button in story.buttons] == ["Choose another folder", "Try again"]
 

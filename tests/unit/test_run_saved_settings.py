@@ -107,7 +107,7 @@ def test_backup_rejects_a_flag_that_conflicts_with_the_saved_quorum(run_command,
 
     assert state is None
     assert result.exit_code == 1
-    assert "Error: recovery sheet count must be at least the threshold" in result.output
+    assert "Error: shard count must be at least the threshold" in result.output
     assert "Traceback" not in result.output
 
 
