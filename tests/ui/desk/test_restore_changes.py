@@ -166,6 +166,22 @@ async def test_an_update_after_a_missing_one_says_what_it_is_compared_with(
 
 
 @on_the_desk
+async def test_what_an_update_lacks_is_not_said_to_be_since_an_earlier_one(
+    tmp_path: Path,
+) -> None:
+    snapshot = with_a_gap(FEW | {"photos/a.jpg": 7}, FEW_LATER)
+    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+        await desk.wait_to_see("Restore files  r", "photos/a.jpg.")
+        # Only the changes are counted since the original; the lacking file is of any earlier one.
+        assert said_under(desk, "update 02") == [
+            "1 new, 2 changed",
+            "since the original",
+            "1 not in this one",
+            "newest you loaded",
+        ]
+
+
+@on_the_desk
 async def test_the_other_tasks_show_the_versions_without_their_changes(tmp_path: Path) -> None:
     async with open_restore(tmp_path, with_versions(FEW, FEW_LATER)) as desk:
         await desk.wait_to_see("1 new, 2 changed", "Restore files  r")

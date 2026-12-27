@@ -39,9 +39,9 @@ _MADE: dict[OpenTask, str] = {
 class VersionRow:
     """One line of the graph. ``index`` is None when it is not a version to choose.
 
-    ``changes`` are how many files are new or changed. ``lack`` says how many files of the
-    version before it are not in it. ``since`` says from where on both are counted, where that is
-    not the version right before it.
+    ``changes`` are how many files are new or changed, and ``since`` says from where on they are
+    counted, where that is not the version right before it. ``lack`` says how many files of all
+    earlier versions are not in it, so it stands after ``since`` and not under its words.
     """
 
     name: str
@@ -107,9 +107,9 @@ class VersionItem(ListItem):
 
     def compose(self) -> ComposeResult:
         row = self.row
-        below = [Label(row.lack, classes="lack")] if row.lack else []
-        if row.since:
-            below.append(Label(row.since, classes="words"))
+        below = [Label(row.since, classes="words")] if row.since else []
+        if row.lack:
+            below.append(Label(row.lack, classes="lack"))
         # Without anything to say, the line is there for the link to the next version.
         if row.words or not (row.changes or below):
             below.append(Label(shown_text(row.words), classes="words", markup=False))
