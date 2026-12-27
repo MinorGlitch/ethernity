@@ -2,9 +2,11 @@ import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from pypdf import PdfReader
 
+from ethernity.render.direct_pdf.assets import PUBLIC_SANS_FAMILY, packaged_direct_pdf_assets
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 
@@ -35,6 +37,36 @@ class TestDirectPdfSurface(unittest.TestCase):
             - surface.measure_text_width("ETERNITY", compact),
             8 * 0.25 * 25.4 / 72,
         )
+
+    def test_a_text_is_measured_once_for_each_style_until_it_is_forgotten(self) -> None:
+        surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
+        small = TextStyle(family="Helvetica", size_pt=10)
+        large = TextStyle(family="Helvetica", size_pt=20)
+        with mock.patch.object(
+            surface._pdf, "get_string_width", wraps=surface._pdf.get_string_width
+        ) as measured:
+            width = surface.measure_text_width("ETERNITY", small)
+            self.assertAlmostEqual(surface.measure_text_width("ETERNITY", large), 2 * width)
+            self.assertEqual(surface.measure_text_width("ETERNITY", small), width)
+            self.assertEqual(measured.call_count, 2)
+
+            surface.forget_measurements()
+            self.assertEqual(surface.measure_text_width("ETERNITY", small), width)
+            self.assertEqual(measured.call_count, 3)
+
+    def test_a_registered_font_replaces_what_was_measured_with_the_standard_one(self) -> None:
+        surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
+        style = TextStyle(family="Courier", size_pt=10)
+        standard = surface.measure_text_width("iiii", style)
+
+        proportional = next(
+            font.path
+            for font in packaged_direct_pdf_assets().fonts
+            if font.family == PUBLIC_SANS_FAMILY
+        )
+        surface.register_ttf_font("Courier", proportional)
+
+        self.assertLess(surface.measure_text_width("iiii", style), standard)
 
     def test_character_spacing_is_painted_in_points(self) -> None:
         with TemporaryDirectory() as tmp:

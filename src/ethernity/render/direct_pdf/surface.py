@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence, Set
 from datetime import datetime
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import Protocol, cast
@@ -22,6 +23,10 @@ from ethernity.render.direct_pdf.types import (
 )
 from ethernity.render.geometry import Bounds, Outline, text_matrix
 from ethernity.render.types import POINT_TO_MM, RenderTextMetadata
+
+# Laying out a page measures each text about ten times: for the width of a line, the height of a
+# row, and the place of both. More than the texts of a page need not be kept.
+_MEASUREMENTS_KEPT = 1024
 
 
 class _PdfContentStream(Protocol):
@@ -142,9 +147,12 @@ class FpdfSurface:
         self._page_text: StructElem | None = None
         self._page_text_parent = 0
         self._page_text_count = 0
+        self._text_width = lru_cache(_MEASUREMENTS_KEPT)(self._measured_text_width)
+        self._text_ink = lru_cache(_MEASUREMENTS_KEPT)(self._measured_text_ink)
 
     def close(self) -> None:
         """Close the font files that this surface read. It measures and paints nothing after."""
+        self.forget_measurements()
         for font in self._pdf.fonts.values():
             if isinstance(font, TTFFont):
                 font.close()
@@ -165,8 +173,18 @@ class FpdfSurface:
         if key not in self._registered_fonts:
             self._registered_fonts.add(key)
             self._pending_fonts[key] = font_path
+            # The family may have been measured with the standard font of its name.
+            self.forget_measurements()
+
+    def forget_measurements(self) -> None:
+        """Drop the texts that were measured, which can be private, and their sizes."""
+        self._text_width.cache_clear()
+        self._text_ink.cache_clear()
 
     def measure_text_width(self, text: str, style: TextStyle) -> float:
+        return self._text_width(text, style)
+
+    def _measured_text_width(self, text: str, style: TextStyle) -> float:
         self._set_text_style(style)
         return float(self._pdf.get_string_width(text))
 
@@ -176,6 +194,9 @@ class FpdfSurface:
         return style.size_pt * POINT_TO_MM * multiplier
 
     def text_ink_metrics(self, text: str, style: TextStyle) -> TextInkMetrics:
+        return self._text_ink(text, style)
+
+    def _measured_text_ink(self, text: str, style: TextStyle) -> TextInkMetrics:
         self._set_text_style(style)
         if not text.strip():
             return TextInkMetrics(0.0, 0.0)

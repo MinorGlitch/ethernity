@@ -49,7 +49,8 @@ def _measuring_surface(paper: PaperSize) -> Iterator[FpdfSurface]:
     A new surface reads again every font that it measures with, which takes about as long as
     laying out a page, and it keeps the files of those fonts open. Nothing is painted on a
     surface that only measures, so one serves all pages of its size. A surface is not made
-    for two threads at once: one page is measured at a time.
+    for two threads at once: one page is measured at a time. It outlives the document, so it
+    does not keep the texts of a page.
     """
     size = (paper.width_mm, paper.height_mm)
     with _MEASURING_ONE_PAGE:
@@ -57,7 +58,11 @@ def _measuring_surface(paper: PaperSize) -> Iterator[FpdfSurface]:
             if len(_MEASURING) >= _PAPERS_KEPT:
                 _close_measuring_surfaces()
             _MEASURING[size] = document.build_surface(*size)
-        yield _MEASURING[size]
+        surface = _MEASURING[size]
+        try:
+            yield surface
+        finally:
+            surface.forget_measurements()
 
 
 def _close_measuring_surfaces() -> None:

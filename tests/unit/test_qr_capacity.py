@@ -36,6 +36,44 @@ class TestQrPayloadCapacity(unittest.TestCase):
     def test_fits_qr_payload_false_on_error(self, _make_qr: mock.MagicMock) -> None:
         self.assertFalse(fits_qr_payload(b"abc", QrConfig()))
 
+    def test_a_configured_mask_is_checked_and_without_one_the_first_is(self) -> None:
+        for configured, checked in ((None, 0), (0, 0), (5, 5)):
+            with self.subTest(configured=configured):
+                with mock.patch("ethernity.qr.capacity.make_qr") as make:
+                    self.assertTrue(fits_qr_payload(b"abc", QrConfig(mask=configured)))
+                self.assertEqual(make.call_args.kwargs["mask"], checked)
+
+    def test_the_check_agrees_with_every_mask_up_to_the_last_byte(self) -> None:
+        """A code is made with the mask that scans best, and the check does not know which."""
+        cases = (
+            (QrConfig(), 2331),
+            (QrConfig(error="H"), 1273),
+            (QrConfig(error="L", version=10, micro=False), 271),
+            (QrConfig(error="M", version=10, boost_error=False), 213),
+            (QrConfig(error="H", version=5), 44),
+        )
+        for config, most in cases:
+            full, too_much = b"\xff" * most, b"\xff" * (most + 1)
+            for mask in (None, *range(8)):
+                with self.subTest(error=config.error, version=config.version, mask=mask):
+                    chosen = config.model_copy(update={"mask": mask})
+                    self.assertTrue(fits_qr_payload(full, chosen))
+                    self.assertFalse(fits_qr_payload(too_much, chosen))
+                    self._make(full, chosen)
+                    with self.assertRaisesRegex(ValueError, "does not fit"):
+                        self._make(too_much, chosen)
+
+    @staticmethod
+    def _make(payload: bytes, config: QrConfig) -> None:
+        make_qr(
+            payload,
+            error=config.error,
+            version=config.version,
+            mask=config.mask,
+            micro=config.micro,
+            boost_error=config.boost_error,
+        )
+
 
 class TestQrChunkSize(unittest.TestCase):
     def test_choose_frame_chunk_size_scales_down_for_fixed_version(self) -> None:
@@ -52,7 +90,7 @@ class TestQrChunkSize(unittest.TestCase):
             qr_config=qr_config,
         )
         self.assertGreater(chunk_size, 0)
-        self.assertLessEqual(chunk_size, DEFAULT_CHUNK_SIZE)
+        self.assertLess(chunk_size, DEFAULT_CHUNK_SIZE)
 
         frames = chunk_payload(
             ciphertext,
@@ -144,7 +182,7 @@ class TestQrChunkSize(unittest.TestCase):
             qr_config=qr_config,
             payload_codec=QR_PAYLOAD_CODEC_RAW,
         )
-        self.assertGreaterEqual(raw_chunk_size, base64_chunk_size)
+        self.assertGreater(raw_chunk_size, base64_chunk_size)
 
 
 if __name__ == "__main__":

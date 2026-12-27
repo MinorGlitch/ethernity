@@ -154,13 +154,17 @@ def _max_fitting_frame_data_len(
 
 
 def fits_qr_payload(payload: bytes | str, config: QrConfig) -> bool:
-    """Return whether ``payload`` can be encoded with the configured QR settings."""
+    """Return whether ``payload`` can be encoded with the configured QR settings.
+
+    Every mask leaves the same room. Without a configured one, making a code tries all of them to
+    find the one that scans best, so this check settles for the first.
+    """
     try:
         make_qr(
             payload,
             error=config.error,
             version=config.version,
-            mask=config.mask,
+            mask=0 if config.mask is None else config.mask,
             micro=config.micro,
             boost_error=config.boost_error,
         )
