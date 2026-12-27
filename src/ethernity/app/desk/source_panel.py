@@ -90,25 +90,6 @@ class SourcePanel(Vertical):
         self.set_class(facts.phase == "failed" or _has_problem(snapshot), "-wrong")
 
 
-class OpeningPanel(Vertical):
-    """In place of a task while nothing is open: the ways to open a backup."""
-
-    ways: reactive[tuple[Way, ...]] = reactive(())
-
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="slab"):
-            with Horizontal(classes="slab-head"):
-                yield Label("Open a backup", classes="slab-title")
-            with Vertical(classes="middle"):
-                yield Label("Where are its pages?", classes="what")
-                yield Label(
-                    "Scans or PDFs, in a folder or as files. "
-                    "Without them, the text of the recovery guide works too.",
-                    classes="why",
-                )
-                yield WayList().data_bind(OpeningPanel.ways)
-
-
 class RefusedPanel(Vertical):
     """In place of a task that can't use this backup: the reason."""
 
@@ -159,4 +140,4 @@ def _note(facts: DeskFacts) -> str:
     return f"{format_count(foreign, 'document')} of another backup, not used" if foreign else ""
 
 
-__all__ = ["OpeningPanel", "RefusedPanel", "SourcePanel"]
+__all__ = ["RefusedPanel", "SourcePanel"]

@@ -5,16 +5,25 @@ from __future__ import annotations
 import asyncio
 import re
 import unicodedata
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 from rich.cells import cell_len
+from textual.color import Color
 from textual.containers import Container
+from textual.geometry import Region, Size
 
+from ethernity.app.desk.drawing import KEY_SIZE, draw_key
+from ethernity.app.desk.look import DESK_THEME, contrast, theme_of
 from ethernity.app.desk.papers import Papers, PaperSketches, PapersPanel, sketch_papers
-from ethernity.tasks.papers import Paper, PapersFacts, Tone
-from tests.support.desk import Band, Drawing, SamplePage, drawing
+from ethernity.app.desk.pictures import Canvas, Look, PageDrawing, PrintedPage
+from ethernity.tasks import palettes
+from ethernity.tasks.papers import TO_OPEN, Paper, PapersFacts, Tone
+from tests.support.desk import Band, CodeSlot, Drawing, SamplePage, drawing
+from tests.support.desk_papers import things_in
 from tests.support.desk_sampler import OpenStand, stand
 
 # The room for the papers in the smallest window, in the usual one, and in larger ones.
@@ -39,6 +48,11 @@ ODD_NAMES = [
     "\N{COMBINING DIAERESIS}x",
     "\N{WHITE HEAVY CHECK MARK}\N{HEAVY BLACK HEART}\N{VARIATION SELECTOR-16}" * 9,
 ]
+# A page has codes, and a shard has one. Both have a coloured band.
+_CODES = tuple(CodeSlot(x, y, 0.25, 0.18) for y in (0.2, 0.42, 0.64) for x in (0.08, 0.37, 0.66))
+_PAGE = SamplePage(band=Band("#f2a20d"), codes=_CODES)
+_SHARD = SamplePage("SHARD DOCUMENT", band=Band("#3366cc"), codes=_CODES[4:5])
+EXAMPLES = PaperSketches(first_page=_PAGE, page=_PAGE, shard=_SHARD, signing_shard=_SHARD)
 
 
 @dataclass(frozen=True)
@@ -145,11 +159,13 @@ def _moments(
     *steps: tuple[float, PapersFacts],
     animations: str = "full",
     kind: type[Papers] = Papers,
+    sketches: PaperSketches | None = None,
 ) -> list[Seen]:
     """The papers at these times in seconds, each with the facts that are new then."""
 
     async def run() -> list[Seen]:
         papers, start = kind(clock=clock), clock.now
+        papers.sketches = sketches or PaperSketches()
         async with stand(Container(papers)) as opened:
             opened.desk.app.animation_level = animations
             await _put_up(opened, papers, USUAL)
@@ -196,6 +212,11 @@ def _coming(number: int, state: str = "waiting") -> Paper:
     tone: Tone = "busy" if state == "reading" else "quiet"
     file = Path(f"scan-{number}.png")
     return Paper(file, "shard", state, tone, words=(file.stem,))  # type: ignore[arg-type]
+
+
+def _reading(state: str = "reading") -> PapersFacts:
+    tone: Tone = "busy" if state == "reading" else "good"
+    return PapersFacts((Paper(Path("a.jpg"), "page", state, tone, words=("photo-1",)),))  # type: ignore[arg-type]
 
 
 def _pages(count: int, *, without: int = 0) -> tuple[Paper, ...]:
@@ -539,6 +560,264 @@ def test_a_file_with_no_shard_in_it_lies_beside_the_pile(
     assert len(seen.papers) == 2
 
 
+# While nothing is open
+
+
+def _in_these_rooms(
+    facts: PapersFacts, sizes: Sequence[tuple[int, int]], sketches: PaperSketches
+) -> list[Seen]:
+    """The papers in one room after the other."""
+
+    async def run() -> list[Seen]:
+        papers = Papers()
+        window = (max(width for width, _ in sizes), max(height for _, height in sizes) + 1)
+        async with stand(Container(papers), size=window) as opened:
+            opened.desk.app.animation_level = "none"
+            papers.facts, papers.sketches = facts, sketches
+            seen = []
+            for size in sizes:
+                await _put_up(opened, papers, size)
+                seen.append(_look_at(papers))
+            return seen
+
+    return asyncio.run(run())
+
+
+def _free_beside(seen: Seen, words: str, left: Region, right: Region) -> tuple[int, int]:
+    """How many free cells there are between these words and what is at each side of them."""
+    line = seen.picture.letters[(left.y + left.height // 2 - 1) // 2]
+    between = line[left.right : right.x]
+    assert between.strip() == words
+    before = len(between) - len(between.lstrip())
+    return before, len(between) - before - len(words)
+
+
+def _has_the_whole_key(seen: Seen, place: Region) -> bool:
+    """Whether the key in the picture has the shape and every half cell of a whole one."""
+    if place.width != KEY_SIZE.width * place.height // KEY_SIZE.height:
+        return False
+    ink = Color.parse("#ffffff")
+    canvas = Canvas(place.width, place.height // 2, Color.parse("#000000"))
+    draw_key(canvas, Region(0, 0, *place.size), ink)
+    ground = seen.picture.halves[-1][0]
+    rows = seen.picture.halves[place.y : place.bottom]
+    drawn = [[half != ground for half in row[place.x : place.right]] for row in rows]
+    return drawn == [[half == ink for half in row] for row in canvas.halves]
+
+
+@pytest.mark.parametrize("size", [*ROOMS, (68, 40), (91, 30)])
+@pytest.mark.parametrize("pages", [1, 2, 8, 40])
+def test_the_pile_stays_where_the_faint_one_was_until_the_last_of_two_shards(
+    size: tuple[int, int], pages: int
+) -> None:
+    pile, _, _ = things_in(_drawn(TO_OPEN, size, sketches=EXAMPLES).picture)
+    behind = min(4, pages // 2)
+    for beside in (
+        replace(_gathered(places=("any shard",)), pages=pages),
+        replace(_gathered(_shard(1), places=("shard 2 or 3",)), pages=pages),
+        replace(_gathered(_shard(1), _shard(2)), pages=pages),
+    ):
+        later, *_ = things_in(_drawn(beside, size, sketches=EXAMPLES).picture)
+        # With fewer pages there are only fewer edges behind the first one.
+        assert (later.offset, later.size) == (pile.offset, pile.size - (4 - behind, 0))
+
+
+@pytest.mark.parametrize("size", ROOMS)
+def test_the_first_shard_and_the_key_have_the_places_of_two_shards(size: tuple[int, int]) -> None:
+    before = _drawn(TO_OPEN, size, sketches=EXAMPLES)
+    later = _drawn(_gathered(_shard(1), places=("shard 2 or 3",)), size, sketches=EXAMPLES)
+
+    pages, shards, key = things_in(before.picture)
+    pile, shard = things_in(later.picture)
+    # The pile has the same edges behind it. The one behind the shard is the second shard.
+    assert pages == pile
+    assert (shards.offset, shards.size) == (shard.offset, shard.size + (1, 0))
+    # The key is where the place for the second shard is.
+    free_place, _ = later.place_of("╭")
+    assert abs(key.x - free_place) <= 4
+    letters = "\n".join(before.picture.letters)
+    assert max(line.count("▌") for line in letters.split("\n")) == 4 + 1
+
+
+@pytest.mark.parametrize("size", ROOMS)
+def test_each_part_has_its_name_below_its_middle(size: tuple[int, int]) -> None:
+    seen = _drawn(TO_OPEN, size, sketches=EXAMPLES)
+    pages, shards, key = things_in(seen.picture)
+    edges = {"Every page": 4, "Shards": 1, "Passphrase": 0}
+
+    lines = set()
+    for thing, (words, edge) in zip((pages, shards, key), edges.items(), strict=True):
+        column, line = seen.place_of(words)
+        lines.add(line)
+        assert abs(2 * column + len(words) - (2 * thing.x + thing.width - edge)) <= 1
+        assert seen.ink_of(words) == "name"
+    assert lines == {pages.bottom // 2}
+
+
+@pytest.mark.parametrize("paper", [(210, 297), (215.9, 279.4)], ids=["A4", "Letter"])
+@pytest.mark.parametrize("height", [14, 15, 16, 20, 25, 40])
+def test_the_signs_between_touch_nothing_and_the_key_is_whole(
+    height: int, paper: tuple[float, float]
+) -> None:
+    width_mm, height_mm = paper
+    page, shard = (
+        replace(page, width_mm=width_mm, height_mm=height_mm) for page in (_PAGE, _SHARD)
+    )
+    sketches = PaperSketches(first_page=page, page=page, shard=shard, signing_shard=shard)
+    sizes = [(width, height) for width in (65, *range(66, 131, 3), *range(140, 260, 17))]
+    for size, seen in zip(sizes, _in_these_rooms(TO_OPEN, sizes, sketches), strict=True):
+        pages, shards, key = things_in(seen.picture)
+        gaps = _free_beside(seen, "+", pages, shards), _free_beside(seen, "or", shards, key)
+        for before, after in gaps:
+            assert before >= 1 and abs(before - after) <= 1, size
+        assert _has_the_whole_key(seen, key), size
+        assert key.right <= size[0], size
+        # It is no wider than a paper when it is not the smallest. It is at the middle of the
+        # papers, or half a line above it.
+        assert key.size == KEY_SIZE or key.width <= shards.width - 1, size
+        assert 0 <= (pages.y + pages.bottom) - (key.y + key.bottom) <= 2, size
+
+
+def test_with_less_room_the_key_goes_first_and_then_the_papers() -> None:
+    sizes = [(50, 12), (40, 10), (30, 6), (12, 5), (9, 3), (1, 1)]
+    seen = _in_these_rooms(TO_OPEN, sizes, EXAMPLES)
+    for size, now in zip(sizes, seen, strict=True):
+        assert [cell_len(line) for line in now.picture.letters] == [size[0]] * size[1]
+        # A sign or a name never stands there without its picture.
+        named = [words for words in ("Every page", "Shards", "Passphrase") if now.sees(words)]
+        assert len(named) == len(things_in(now.picture)) in (0, 2, 3), size
+        assert now.sees("or") == (len(named) == 3)
+    assert not seen[-1].text.strip()
+
+
+def test_the_key_grows_with_the_papers() -> None:
+    keys = [things_in(seen.picture)[2] for seen in _in_these_rooms(TO_OPEN, ROOMS, EXAMPLES)]
+    papers = [things_in(seen.picture)[0] for seen in _in_these_rooms(TO_OPEN, ROOMS, EXAMPLES)]
+
+    in_order = sorted(zip(papers, keys, strict=True), key=lambda pair: pair[0].width)
+    heights = [key.height for _, key in in_order]
+    assert heights == sorted(heights) and heights[0] == KEY_SIZE.height
+    assert heights[-1] >= 3 * KEY_SIZE.height
+
+
+def _codes_on(page: PrintedPage, size: Size) -> tuple[Region, ...]:
+    """Where the codes are on a paper of this size."""
+    white, black = Color.parse("#ffffff"), Color.parse("#000000")
+    canvas = Canvas(size.width, size.height // 2, black)
+    paper = PageDrawing(canvas, Region(0, 0, *size), 0, Look(black, white, black, black))
+    paper.draw(page, "", 0)
+    return paper.code_places
+
+
+@pytest.mark.parametrize("size", ROOMS)
+def test_the_codes_on_a_faint_paper_fill_their_squares(size: tuple[int, int]) -> None:
+    sketches = sketch_papers("sentinel", "A4")
+    page, shard = sketches.first_page, sketches.shard
+    assert page is not None and shard is not None
+    seen = _drawn(TO_OPEN, size, sketches=sketches)
+    pile, shards, _ = things_in(seen.picture)
+    for paper, printed, behind in ((pile, page, 4), (shards, shard, 1)):
+        codes = _codes_on(printed, paper.size - (behind, 0))
+        assert codes
+        lines = seen.picture.halves[paper.y : paper.bottom]
+        most = Counter(half for line in lines for half in line[paper.x : paper.right])
+        ground = Color.parse(most.most_common(1)[0][0])
+        for code in codes:
+            place = code.translate(paper.offset)
+            rows = [
+                [Color.parse(half) for half in row[place.x : place.right]]
+                for row in seen.picture.halves[place.y : place.bottom]
+            ]
+            tile = Counter(half for row in rows for half in row).most_common(1)[0][0]
+            assert contrast(tile, ground) >= 1.2, (size, code)
+            # The corner that has no ring is not empty either.
+            fourth = [half for row in rows[-3:] for half in row[-3:]]
+            if code.width >= 5:
+                assert any(contrast(half, tile) >= 1.2 for half in fourth), (size, code)
+
+
+def test_nothing_is_shown_before_it_is_known_how_the_pages_look() -> None:
+    for sketches in (PaperSketches(), PaperSketches(first_page=_PAGE), PaperSketches(shard=_SHARD)):
+        seen = _drawn(TO_OPEN, sketches=sketches)
+        assert len(seen.picture.colours()) == 1
+        assert not seen.text.strip()
+
+
+class LitSlab(Container):
+    """What is around the papers while something beside them has the focus."""
+
+    DEFAULT_CSS = "LitSlab { background: $slab-lit; }"
+
+
+@pytest.mark.parametrize("name", [None, *palettes.READY_MADE])
+@pytest.mark.parametrize("size", [SMALLEST, WIDE])
+def test_what_a_backup_needs_is_faint_and_can_be_seen_in_every_theme(
+    size: tuple[int, int], name: str | None
+) -> None:
+    async def run() -> tuple[Seen, Seen]:
+        papers = Papers()
+        async with stand(LitSlab(papers)) as opened:
+            app = opened.desk.app
+            app.animation_level = "none"
+            if name is not None:
+                app.register_theme(
+                    replace(theme_of(palettes.find(name, Path("unused"))), name=name)
+                )
+                app.theme = name
+            papers.sketches = EXAMPLES
+            seen = []
+            for papers.facts in (TO_OPEN, _gathered(_shard(1), places=("any shard",))):
+                await _put_up(opened, papers, size)
+                seen.append(_look_at(papers))
+            return seen[0], seen[1]
+
+    faint, real = asyncio.run(run())
+    theme = DESK_THEME if name is None else theme_of(palettes.find(name, Path("unused")))
+    lit = Color.parse(theme.variables["slab-lit"])
+    ground = Color.parse(faint.picture.halves[-1][0])
+    pages, _, key = things_in(faint.picture)
+
+    def inside(seen: Seen) -> Counter[Color]:
+        rows = seen.picture.halves[pages.y : pages.bottom]
+        halves = (half for row in rows for half in row[pages.x : pages.right - 4])
+        return Counter(map(Color.parse, halves))
+
+    (paper, _), (white, _) = inside(faint).most_common(1)[0], inside(real).most_common(1)[0]
+    dark = max(inside(faint), key=lambda colour: contrast(colour, paper))
+    usual = Color.parse(theme.variables["dim"])
+    gold = Color.parse(faint.picture.halves[key.y + key.height // 2][key.x])
+    assert ground == lit
+    # The paper, the print on it, and the key. All of it is fainter than a paper that is there.
+    assert contrast(paper, ground) >= 1.35
+    assert contrast(dark, paper) >= 1.5
+    assert 2.2 <= contrast(gold, ground) < contrast(usual, ground)
+    # In Latte white paper lies on a ground that is as light. The faint one has to be darker.
+    if name != "catppuccin-latte":
+        assert contrast(paper, ground) < contrast(white, ground) / 2
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [PapersFacts(doing="Still reading it"), _reading(), PapersFacts(_pages(3)), _gathered()],
+    ids=["no file yet", "a file", "all files", "a pile"],
+)
+@pytest.mark.parametrize("animations", ["full", "none"])
+def test_nothing_of_it_is_left_when_a_backup_is_opened(
+    clock: Clock, facts: PapersFacts, animations: str
+) -> None:
+    options = {"animations": animations, "sketches": EXAMPLES}
+    alone = _moments(clock, (0, facts), (0.2, facts), **options)
+    shown, *after = _moments(clock, (0, TO_OPEN), (0, facts), (0.2, facts), **options)
+    # Not at once, and not a little later.
+    assert after == alone
+    assert shown.sees("Every page") and not after[0].sees("Every page")
+
+
+def test_nothing_moves_while_nothing_is_open(clock: Clock) -> None:
+    first, later = _moments(clock, (0, TO_OPEN), (0.7, TO_OPEN), sketches=EXAMPLES)
+    assert first == later
+
+
 # In the design that is set
 
 
@@ -574,7 +853,7 @@ def test_without_sketches_the_paper_is_a4() -> None:
 
 
 @pytest.mark.parametrize("size", [*ROOMS, (30, 6), (12, 5), (9, 3), (1, 1)])
-def test_the_drawing_fills_its_room_exactly_whatever_it_shows(size: tuple[int, int]) -> None:
+def test_the_paperfills_its_room_exactly_whatever_it_shows(size: tuple[int, int]) -> None:
     wrong = _shard(2, fault=FROM_ANOTHER)
     many = [_shard(number) for number in range(3, 40)]
     note = "Any 9 of shards 2-12"
@@ -593,11 +872,6 @@ def test_the_drawing_fills_its_room_exactly_whatever_it_shows(size: tuple[int, i
 
 
 # What moves
-
-
-def _reading(state: str = "reading") -> PapersFacts:
-    tone: Tone = "busy" if state == "reading" else "good"
-    return PapersFacts((Paper(Path("a.jpg"), "page", state, tone, words=("photo-1",)),))  # type: ignore[arg-type]
 
 
 def _light_of(seen: Seen) -> int:

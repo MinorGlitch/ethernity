@@ -356,6 +356,12 @@ OpenDesk {
             width: 40;
             margin: 1 4 1 4;
         }
+        /* As high as three ways. So the pile has the same room from the start until the backup is
+           unlocked. A row of papers that are read takes all the room there is. */
+        &.-needed .slab > WayList,
+        &.-gathered .slab > WayList {
+            min-height: 5;
+        }
         &.-wrong {
             .slab:focus-within {
                 border-left: wide $error;

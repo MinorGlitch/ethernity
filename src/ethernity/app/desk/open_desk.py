@@ -24,13 +24,13 @@ from ethernity.app.desk.controls import DocTabs
 from ethernity.app.desk.dialogs import DeskDialog, Masthead, PassphraseDialog, TaskScreen
 from ethernity.app.desk.fingerprint import FingerprintDialog
 from ethernity.app.desk.home import TASK_NAMES
-from ethernity.app.desk.papers import PaperSketches, PapersPanel, sketch_papers
+from ethernity.app.desk.papers import PaperSketches, PapersPanel, SeenDesign, sketch_papers
 from ethernity.app.desk.paste import PasteDialog
 from ethernity.app.desk.picker import FolderLine, Picker
 from ethernity.app.desk.rebuild_panel import RebuildPanel
 from ethernity.app.desk.replace_panel import ReplacePanel
 from ethernity.app.desk.restore_panel import RestorePanel
-from ethernity.app.desk.source_panel import OpeningPanel, RefusedPanel, SourcePanel
+from ethernity.app.desk.source_panel import RefusedPanel, SourcePanel
 from ethernity.app.desk.task_panel import BarFacts, DeskFacts, TaskBar, TaskPanel, list_backups
 from ethernity.app.desk.unlock_panel import ProblemPanel, WrongPassphrase
 from ethernity.app.desk.versions_panel import VersionList
@@ -180,8 +180,8 @@ class OpenDesk(TaskScreen):
     # The papers of the backup while it is read and unlocked, and how they look in the design.
     papers: reactive[PapersFacts] = reactive(PapersFacts())
     sketches: reactive[PaperSketches] = reactive(PaperSketches())
-    # The panel in place of a task. The papers stay the same panel from reading to unlocking.
-    panel: reactive[str] = reactive("nothing")
+    # The panel in place of a task. The papers stay the same panel until the backup is unlocked.
+    panel: reactive[str] = reactive("papers")
     reasons: reactive[Mapping[str, str]] = reactive[Mapping[str, str]](dict)
     reason: reactive[str] = reactive("")
     stage: reactive[Stage] = reactive[Stage]("nothing")
@@ -206,12 +206,21 @@ class OpenDesk(TaskScreen):
             self.reading = reading
             self.snapshot = snapshot
 
+    class DesignSeen(Message):
+        """It is known how the papers look. For the app, which gives it to the next screen."""
+
+        def __init__(self, seen: SeenDesign) -> None:
+            super().__init__()
+            self.seen = seen
+
     def __init__(
         self,
         read_states: Callable[[], Mapping[TaskKey, TaskState]],
         opened: OpenBackup,
         task: OpenTask,
         *,
+        seen: SeenDesign | None = None,
+        sketch: Callable[[str, str], PaperSketches] = sketch_papers,
         read: Callable[[BackupReading], OpenBackupSnapshot] = read_backup,
         check: Callable[[Sequence[Path]], PagesToAdd] = check_pages,
         read_folder: Callable[[Path], FolderListing] = list_folder,
@@ -219,6 +228,7 @@ class OpenDesk(TaskScreen):
     ) -> None:
         super().__init__(read_states)
         self.opened = opened
+        self._sketch = sketch
         self._read = read
         self._check = check
         # The number of the backup that the pages are for which are being looked at.
@@ -232,6 +242,9 @@ class OpenDesk(TaskScreen):
         self._visit = 0
         self.set_reactive(OpenDesk.tab, task)
         self.set_reactive(OpenDesk.here, TASK_NAMES[task])
+        if seen is not None and (seen.design, seen.paper_size) == self._design:
+            # From the first frame on. Read later, the picture would come after the words.
+            self.set_reactive(OpenDesk.sketches, seen.sketches)
 
     @property
     def just_typed(self) -> str:
@@ -249,7 +262,6 @@ class OpenDesk(TaskScreen):
         with Horizontal(classes="panels"):
             yield SourcePanel().data_bind(OpenDesk.facts, ways=OpenDesk.answers)
             with ContentSwitcher(initial=self.panel).data_bind(current=OpenDesk.panel):
-                yield OpeningPanel(id="nothing").data_bind(OpenDesk.ways)
                 yield PapersPanel(id="papers").data_bind(
                     OpenDesk.ways, OpenDesk.sketches, facts=OpenDesk.papers
                 )
@@ -267,12 +279,20 @@ class OpenDesk(TaskScreen):
         self.wide = event.size.width >= _WIDE
 
     def on_mount(self) -> None:
+        if self.sketches == PaperSketches():
+            self.look_at_design(*self._design)
+
+    @property
+    def _design(self) -> tuple[str, str]:
+        """The design of a new backup, and its paper size."""
+
         new_backup = self._state("backup", BackupTaskState)
-        self.look_at_design(new_backup.design, new_backup.paper_size)
+        return new_backup.design, new_backup.paper_size
 
     @work(group="design", exclusive=True, description="Read how the papers of a backup look")
     async def look_at_design(self, design: str, paper_size: str) -> None:
-        self.sketches = await asyncio.to_thread(sketch_papers, design, paper_size)
+        self.sketches = await asyncio.to_thread(self._sketch, design, paper_size)
+        self.post_message(self.DesignSeen(SeenDesign(design, paper_size, self.sketches)))
 
     def on_screen_resume(self) -> None:
         # The app can have put other tasks in place meanwhile.
@@ -325,10 +345,10 @@ class OpenDesk(TaskScreen):
 
         panel_before = self.panel
         papers = PapersFacts()
-        if stage == "reading" or stage == "locked" or stage == "problem":
+        if stage in ("nothing", "reading", "locked", "problem"):
             papers = self.opened.papers(stage, looks_at_pages=self._checking)
         self.papers = papers
-        in_papers = stage in ("reading", "locked") or papers.asked is not None
+        in_papers = stage in ("nothing", "reading", "locked") or papers.asked is not None
         self.panel = "papers" if in_papers else stage
         self.reason = papers.doing or self.reasons[self.tab]
         self.ways = self._ways_at(stage)
@@ -397,8 +417,8 @@ class OpenDesk(TaskScreen):
 
         if stage == "nothing":
             return (
-                Way("open_files", "Open a folder or files"),
-                Way("type_text", "Type or paste its text"),
+                Way("open_files", "Open a folder, scans or PDFs"),
+                Way("type_text", "Type the text of the recovery guide"),
             )
         if stage == "reading":
             return (_ANOTHER,)

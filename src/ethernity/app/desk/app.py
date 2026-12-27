@@ -31,6 +31,7 @@ from ethernity.app.desk.home import TASK_NAMES, Home
 from ethernity.app.desk.kit import Kit
 from ethernity.app.desk.look import DESK_THEME, OWN_COLOURS, WithoutGround, theme_of
 from ethernity.app.desk.open_desk import OpenDesk
+from ethernity.app.desk.papers import SeenDesign
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.app.desk.settings import Settings, SettingsSaves
 from ethernity.app.desk.setup import Setup, SetupEnd
@@ -195,6 +196,8 @@ class DeskApp(ScreensApp):
         self._update_step: Literal["question"] | Release | None = None
         # What the four tasks on an opened backup share. It outlives their screen.
         self.opened_backup = OpenBackup()
+        # How the papers of a backup look in the design that was set last. None while unread.
+        self._seen_design: SeenDesign | None = None
         # A save of the settings goes on when their screen is left.
         self.settings_saves = SettingsSaves()
         # Where the last look was asked for. Its result leads back there.
@@ -332,7 +335,13 @@ class DeskApp(ScreensApp):
             case "help":
                 self.push_screen(Help("home"))
             case task:
-                self.push_screen(OpenDesk(self.task_states, self.opened_backup, task))
+                self.push_screen(
+                    OpenDesk(self.task_states, self.opened_backup, task, seen=self._seen_design)
+                )
+
+    @on(OpenDesk.DesignSeen)
+    def keep_design(self, message: OpenDesk.DesignSeen) -> None:
+        self._seen_design = message.seen
 
     # The first setup. It lies on Home, so what waits for Home waits for its end too.
 

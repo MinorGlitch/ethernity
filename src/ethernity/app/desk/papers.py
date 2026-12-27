@@ -1,5 +1,6 @@
 """The papers of a backup that is being opened: read one by one, gathered, and unlocked.
 
+Before anything is open, a faint picture shows what it takes: every page, and the shards or the key.
 While the files are read, each one is a small paper in a row, with a gap where a page is missing.
 Once the backup is known its pages lie together as one pile, the shards lie beside it, and every
 shard that is still needed has a free place. What there is no room for is counted.
@@ -25,6 +26,7 @@ from textual.strip import Strip
 from textual.timer import Timer
 from textual.widget import Widget
 
+from ethernity.app.desk.drawing import KEY_SIZE, draw_key
 from ethernity.app.desk.parts import Words
 from ethernity.app.desk.pictures import Canvas, Look, PageDrawing, PrintedPage, colours_of
 from ethernity.app.desk.ways import Way, WayList
@@ -32,7 +34,7 @@ from ethernity.page_sizes import A4_HEIGHT_MM, A4_WIDTH_MM
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from ethernity.tasks.papers import Paper, PapersFacts, Tone
+from ethernity.tasks.papers import Needed, Paper, PaperKind, PapersFacts, Tone
 from ethernity.tasks.shown_text import shown_text
 
 # How long the light takes to go down a paper that is read, how long its print takes to show, and
@@ -55,6 +57,8 @@ _BELOW = 4
 _SMALLEST, _FEWEST = 9, 3
 # How many pages show behind the first one at most, in columns of two.
 _MOST_BEHIND = 4
+# The key stands this much further right than the third paper of a row, as "or" is before it.
+_AFTER_OR = 2
 # How wide the light over all papers is to each side, and how strong in its middle.
 _GLOW, _GLOW_STRENGTH = 8, 0.55
 # How much of its colour a paper has that is wrong, or that was only partly read.
@@ -82,6 +86,8 @@ _PARTS = (
     "sheet",
     "key",
     "flag-ink",
+    "veil",
+    "passphrase",
 )
 _TITLES: dict[str, tuple[DocumentKind, str]] = {
     "page": ("backup", "MAIN"),
@@ -112,6 +118,14 @@ class PaperSketches:
         if paper.kind == "page":
             return self.first_page if first else self.page
         return {"shard": self.shard, "signing_shard": self.signing_shard}.get(paper.kind)
+
+
+class SeenDesign(NamedTuple):
+    """What the papers look like, and in which design and on which paper size that is."""
+
+    design: str
+    paper_size: str
+    sketches: PaperSketches
 
 
 def sketch_papers(design: str, paper_size: str) -> PaperSketches:
@@ -145,6 +159,9 @@ class _Colours(NamedTuple):
     sheet: Color
     key: Color
     flag_ink: Color
+    # What lies over the papers that only show what a backup needs, and the key beside them.
+    veil: Color
+    passphrase: Color
 
 
 class _Moment(NamedTuple):
@@ -295,19 +312,48 @@ def _room_beside(width: int, edge: int) -> int:
 
 
 def _side_by_side(count: int, width: int, height: int, edge: int, ratio: float) -> list[Region]:
-    """Lay a few large papers in one row. The first has ``edge`` columns of pages behind it."""
+    """Lay a few large papers in one row. The first has ``edge`` columns of pages behind it.
+
+    In a row of three, there is room for the smallest key in place of the third paper.
+    """
 
     gap = 2 if count > 5 else 5 if width > 90 and count < 5 else 3
-    columns = min(max(40, width // 4), (width - gap * (count - 1) - edge) // count)
+    room = width - gap * (count - 1) - edge
+    columns = min(max(40, width // 4), room // count)
+    last = _AFTER_OR + KEY_SIZE.width
+    beside_key = (room - last) // 2
+    has_room_for_key = count == 3 and beside_key >= _SMALLEST
+    if has_room_for_key:
+        columns = min(columns, beside_key)
     while columns > 4 and _lines_of(columns, ratio) + _BELOW > height:
         columns -= 1
     lines = _lines_of(columns, ratio)
-    left = (width - count * columns - gap * (count - 1) - edge) // 2
+    left = (room - count * columns) // 2
+    if has_room_for_key:
+        left = min(left, room - 2 * columns - last)
     top = max(0, (height - lines - _BELOW + 1) // 2)
     return [
         Region(left + place * (columns + gap) + edge * bool(place), 2 * top, columns, 2 * lines)
         for place in range(count)
     ]
+
+
+def _place_of_key(room: Region, paper: Region) -> Region:
+    """The largest key that is no wider than a paper and fits into the room, at its left.
+
+    The smallest one can be wider than its paper. The place is empty when not even that fits.
+    """
+
+    if room.width < KEY_SIZE.width:
+        return Region()
+    large = max(KEY_SIZE.width, min(paper.width, room.width))
+    height = max(
+        lines
+        for lines in range(KEY_SIZE.height, max(KEY_SIZE.height, paper.height) + 1, 2)
+        if KEY_SIZE.width * lines <= large * KEY_SIZE.height
+    )
+    width = KEY_SIZE.width * height // KEY_SIZE.height
+    return Region(room.x, paper.y + (paper.height - height) // 4 * 2, width, height)
 
 
 def _between(one: Region, other: Region, part: float) -> Region:
@@ -414,6 +460,9 @@ class _PapersDrawing:
         self.first_page = pages[0] if pages else None
 
     def draw(self) -> None:
+        if self.facts.needed is not None:
+            self._draw_needed(self.facts.needed)
+            return
         spread = _spread(self.papers, self.width, self.height, self.ratio)
         if self.facts.gathered:
             self._draw_gathered(spread)
@@ -440,6 +489,52 @@ class _PapersDrawing:
             colour = self.look.label
         self._slot(place, _more(len(others)), colour)
 
+    # What it takes to open a backup
+
+    def _draw_needed(self, needed: Needed) -> None:
+        """Draw every page, and the shards or the key.
+
+        The papers lie where those of a backup lie as long as one more shard is enough, or no
+        shard is there yet: a pile of pages, and the first shard beside it. The key is about
+        where the second one will be. A row of more shards has smaller papers.
+        """
+
+        page, shard = self.sketches.first_page, self.sketches.shard
+        pages, shards, _ = _side_by_side(3, self.width, self.height, _MOST_BEHIND, self.ratio)
+        if page is None or shard is None or pages.width < _DRAWN:
+            # While the design is still being read, too: the print would show after its paper.
+            return
+        after_pages = self._example(page, "page", pages, columns=_MOST_BEHIND)
+        after_shards = self._example(shard, "shard", shards, columns=1)
+        middle = pages.y + 2 * ((pages.height // 2 - 1) // 2)
+        free = (shards.x - after_pages - 1) // 2
+        self.canvas.write(after_pages + free, middle, "+", self.look.label)
+        self._name(pages, needed.pages)
+        self._name(shards, needed.shards)
+
+        left = after_shards + free + len("or") + free
+        key = _place_of_key(Region(left, pages.y, self.width - left, pages.height), pages)
+        if key:
+            self.canvas.write(after_shards + free, middle, "or", self.look.label)
+            draw_key(self.canvas, key, self.look.page.ground + self.look.passphrase)
+            self._name(Region(key.x, pages.y, key.width, pages.height), needed.passphrase)
+
+    def _example(self, page: PrintedPage, kind: PaperKind, place: Region, *, columns: int) -> int:
+        """Draw a faint paper with others behind it. Returns the column after them."""
+
+        document, title = _TITLES[kind]
+        drawing = PageDrawing(self.canvas, place, 0, self.look.page, under_veil=True)
+        drawing.draw(page, title, 0, kind=document)
+        self._edge(place, 2 * columns)
+        all_of_it = Region(place.x, place.y, place.width + columns, place.height)
+        self.canvas.shade(all_of_it, self.look.veil)
+        return all_of_it.right
+
+    def _name(self, place: Region, words: str) -> None:
+        self.canvas.write(
+            place.x + (place.width - cell_len(words)) // 2, place.bottom, words, self.look.name
+        )
+
     # The papers together
 
     def _draw_gathered(self, spread: _Spread) -> None:
@@ -450,7 +545,7 @@ class _PapersDrawing:
         edge = min(_MOST_BEHIND, ceil(behind / 2))
         beside, free = _that_fit(papers, shards, self.facts.places, _room_beside(self.width, edge))
         lit = 1 + len(beside)
-        large = _side_by_side(lit + len(free), self.width, self.height, edge, self.ratio)
+        large = self._row_of(lit + len(free), edge)
         part = self.moment.gathered
         landed = part > _LANDED
 
@@ -476,6 +571,17 @@ class _PapersDrawing:
                 self._label(place, paper, room=after - place.x - 1)
         if landed and self.moment.unlock is not None:
             self._light_over(large[:lit], self.moment.unlock)
+
+    def _row_of(self, count: int, edge: int) -> list[Region]:
+        """The places for the pile and for what lies beside it. A pile alone is in the middle.
+
+        A pile with one thing beside it lies where it does with two, however many pages it has.
+        So it stays in its place from the start until the last shard, when two are enough.
+        """
+
+        if count not in (2, 3):
+            return _side_by_side(count, self.width, self.height, edge, self.ratio)
+        return _side_by_side(3, self.width, self.height, _MOST_BEHIND, self.ratio)[:count]
 
     def _as_one(self, stack: Sequence[int], top: int, alone: Collection[Tone]) -> Paper:
         """Several shards that share a place, with their count and what is wrong with all."""
@@ -675,7 +781,7 @@ def _draw_papers(
     moment: _Moment,
 ) -> tuple[Strip, ...]:
     canvas = Canvas(width, height, look.page.ground)
-    if width >= 10 and height >= 4 and (facts.papers or facts.gathered):
+    if width >= 10 and height >= 4 and (facts.papers or facts.gathered or facts.needed):
         _PapersDrawing(canvas, facts, sketches, look, moment).draw()
     return canvas.strips()
 
@@ -735,6 +841,12 @@ class Papers(Widget):
         }
         & > .papers--key {
             color: $doc-key;
+        }
+        & > .papers--veil {
+            color: $unchecked 70%;
+        }
+        & > .papers--passphrase {
+            color: $dim 60%;
         }
     }
     """
@@ -839,6 +951,7 @@ class PapersPanel(Vertical):
         self.title, self.fact = facts.title, facts.fact
         self.set_class(facts.wrong, "-wrong")
         self.set_class(facts.gathered, "-gathered")
+        self.set_class(facts.needed is not None, "-needed")
 
 
-__all__ = ["PaperSketches", "Papers", "PapersPanel", "sketch_papers"]
+__all__ = ["PaperSketches", "Papers", "PapersPanel", "SeenDesign", "sketch_papers"]

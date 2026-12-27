@@ -13,11 +13,13 @@ from typing import Any, Generic, TypeVar
 from unittest import mock
 
 from textual import events
+from textual.geometry import Region
 from textual.message import Message
 from textual.widgets import OptionList
 
 from ethernity.app.desk.app import TaskModels
 from ethernity.app.desk.open_desk import PANELS, OpenDesk
+from ethernity.app.desk.papers import Papers
 from ethernity.app.desk.task_panel import TaskPanel
 from ethernity.app.desk.versions_panel import VersionItem, VersionList
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -41,10 +43,11 @@ from ethernity.tasks.backup_snapshot import (
     WayOn,
 )
 from ethernity.tasks.file_scan import FolderListing, list_folder
+from ethernity.tasks.papers import PapersFacts
 from ethernity.tasks.recovery_inputs import CheckedSheet, SheetFault
 from ethernity.tasks.restore import chosen_version
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.desk import PATIENCE, open_desk, wait_for_the_test
+from tests.support.desk import PATIENCE, Drawing, drawing, open_desk, wait_for_the_test
 from tests.support.desk_dialogs import Host, OpenDialog
 from tests.unit.small_backups import PASSPHRASE
 
@@ -291,6 +294,8 @@ class OpenBackupDesk(OpenDialog):
 
     screen: OpenDesk
     late: LateKeys
+    # What the papers showed, from before the first picture of the screen on.
+    papers_so_far: list[PapersFacts]
 
     @property
     def tasks(self) -> TaskModels:
@@ -363,6 +368,26 @@ class OpenBackupDesk(OpenDialog):
     def panel(self) -> str:
         """What is at the right of the slab "Backup"."""
         return self.screen.panel
+
+    @property
+    def papers(self) -> Drawing:
+        """The picture of the papers, also when it shows what a backup needs."""
+        return drawing(self.screen.query_one(Papers))
+
+    @property
+    def room_for_papers(self) -> Region:
+        """Where on the screen the papers are drawn."""
+        return self.screen.query_one(Papers).region
+
+    def papers_from_now_on(self) -> list[PapersFacts]:
+        """Everything the papers show from now on, also what is there for a moment only."""
+        shown: list[PapersFacts] = []
+
+        def note(facts: PapersFacts) -> None:
+            shown.append(facts)
+
+        self.screen.watch(self.screen.query_one(Papers), "facts", note, init=False)
+        return shown
 
     async def go_home(self) -> None:
         """Leave the backup for Home, where it stays open."""
@@ -468,11 +493,12 @@ async def open_backup(
     read_folder: Callable[[Path], FolderListing] = list_folder,
     size: tuple[int, int] = (120, 36),
     host: Host | None = None,
+    **options: Any,
 ) -> AsyncIterator[OpenBackupDesk]:
     """Start the desk in ``folder`` and go to a task on an opened backup.
 
     ``source`` was opened before. ``panels`` stand in for those of the tasks. ``check`` looks at
-    more pages. Without one, all of them can join a made-up backup.
+    more pages. Without one, all of them can join a made-up backup. ``options`` are for the screen.
     """
     made_up = _all_can_join if isinstance(read, MadeUp) else check_pages
     host = host or Host()
@@ -492,7 +518,14 @@ async def open_backup(
                 check=check or made_up,
                 read_folder=read_folder,
                 panels={**PANELS, **(panels or {})},
+                **options,
             )
+            shown = opened.papers_so_far = [opened.screen.papers]
+
+            def note(papers: PapersFacts) -> None:
+                shown.append(papers)
+
+            host.watch(opened.screen, "papers", note, init=False)
             host.call_later(host.push_screen, opened.screen, opened.answers.append)
             # A dialog can lie over it at once, when what is open has a problem.
             await opened.wait_to_see("›", "Replace shards", "Backup")
@@ -509,6 +542,7 @@ __all__ = [
     "MadeUp",
     "OpenBackupDesk",
     "Pages",
+    "Reader",
     "fingerprint_of",
     "held_signatures",
     "held_sources",

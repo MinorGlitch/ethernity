@@ -7,10 +7,15 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from unittest import mock
 
 import pytest
+from textual import on
 
+from ethernity.app.desk.open_desk import OpenDesk
+from ethernity.app.desk.papers import PaperSketches, SeenDesign
+from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import (
     BackupReading,
@@ -20,6 +25,7 @@ from ethernity.tasks.backup_snapshot import (
     WayOn,
 )
 from ethernity.tasks.read_files import Began, Expected, FileCodes
+from tests.support.desk import SamplePage, wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
@@ -27,6 +33,7 @@ from tests.support.desk_open import (
     HeldLook,
     MadeUp,
     OpenBackupDesk,
+    Reader,
     locked_snapshot,
     open_backup,
     open_snapshot,
@@ -39,12 +46,14 @@ from tests.support.desk_papers import (
     photos,
     shard_in,
     steps_of,
+    things_in,
 )
 
 SIZES = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]
 # In these windows the papers are so narrow that the shorter words for a wrong shard are taken.
 NARROW = SIZES[:2] + SIZES[3:4]
 WIDE = (160, 45)
+NEEDED = ("Every page", "Shards", "Passphrase")
 UNREADABLE = OpenProblem(
     "SOURCE_UNREADABLE",
     "These pages can't be read",
@@ -88,6 +97,204 @@ async def _with_missing_pages(
         read.end.set()
         await opened.wait_to_see("not readable", "Pages")
         yield opened
+
+
+async def _add_shard(opened: OpenBackupDesk, folder: Path) -> None:
+    """Load a shard for the backup that is open. What is found then is up to the test."""
+    (folder / "shard.png").write_bytes(b"a scan")
+    await opened.press("a")
+    await opened.pick("Load shards", "shard.png")
+
+
+# While nothing is open
+
+
+@asynccontextmanager
+async def _nothing_open(
+    folder: Path, read: Reader, *, size: tuple[int, int] = (120, 36)
+) -> AsyncIterator[OpenBackupDesk]:
+    (folder / "will").mkdir()
+    async with open_backup(folder, read=read, size=size) as opened:
+        opened.host.animation_level = "none"
+        await opened.wait_to_see("Open a backup", *NEEDED, "+", "or")
+        yield opened
+
+
+@pytest.mark.parametrize("size", SIZES)
+@on_the_desk
+async def test_it_shows_what_a_backup_needs_above_the_two_ways_to_open_one(
+    tmp_path: Path, size: tuple[int, int]
+) -> None:
+    async with _nothing_open(tmp_path, MadeUp(locked_snapshot()), size=size) as opened:
+        await opened.wait_to_see(
+            "Open a folder, scans or PDFs", "Type the text of the recovery guide"
+        )
+        assert opened.panel == "papers"
+        assert "Open a folder, scans or PDFs" in opened.lit_words
+        pages, shards, key = things_in(opened.papers)
+        assert pages.right < shards.x and shards.right < key.x
+        assert key.width >= 19 and key.width == 19 * key.height // 8
+        lines = opened.desk.text.split("\n")
+        ways = next(at for at, line in enumerate(lines) if "Open a folder, scans or PDFs" in line)
+        assert ways > next(at for at, line in enumerate(lines) if NEEDED[0] in line)
+        assert "sheet" not in opened.desk.text.lower()
+
+
+@pytest.mark.parametrize("size", SIZES)
+@on_the_desk
+async def test_the_papers_of_a_backup_come_where_the_faint_ones_were(
+    tmp_path: Path, size: tuple[int, int]
+) -> None:
+    """The room for the pile stays the same from nothing open until the backup is unlocked."""
+    loaded = sheet(1, file=tmp_path / "shard.png")
+    read = MadeUp(locked_snapshot(), locked_snapshot(loaded), held=True)
+    async with _nothing_open(tmp_path, read, size=size) as opened:
+        room, (pages, shards, _) = opened.room_for_papers, things_in(opened.papers)
+        try:
+            await opened.open("will")
+            await opened.wait_to_see("Reading", "Still reading it")
+            assert things_in(opened.papers) == []
+            for step in steps_of(photos()):
+                opened.tell(step)
+            await opened.wait_to_see("70 of 70 codes")
+        finally:
+            read.end.set()
+        await opened.wait_to_see("No shards yet", "any shard", "8 pages")
+        assert opened.room_for_papers == room
+        assert things_in(opened.papers)[0] == pages
+        await _add_shard(opened, tmp_path)
+        await opened.wait_to_see("1 of 2 shards", "✓ Shard 1", "8 pages")
+        assert opened.room_for_papers == room
+        pile, shard = things_in(opened.papers)
+        assert pile == pages
+        assert (shard.offset, shard.height) == (shards.offset, shards.height)
+
+
+@on_the_desk
+async def test_the_papers_that_are_read_have_their_labels_in_the_smallest_window(
+    tmp_path: Path,
+) -> None:
+    async with _being_read(tmp_path, MadeUp(locked_snapshot()), size=SIZES[0]) as opened:
+        steps = list(steps_of(photos()))
+        opened.tell(*steps[: 1 + 2 * 4 + 1])
+        await opened.wait_to_see("36 of 70 codes", "✓ 9 codes", "■ photo-5", "photo-6", "photo-8")
+
+
+SKETCHES = PaperSketches(first_page=SamplePage(), page=SamplePage(), shard=SamplePage())
+
+
+@on_the_desk
+async def test_the_picture_does_not_wait_for_a_design_that_was_seen_before(tmp_path: Path) -> None:
+    usual = BackupTaskState()
+    seen = SeenDesign(usual.design, usual.paper_size, SKETCHES)
+    read: list[str] = []
+
+    def sketch(design: str, paper_size: str) -> PaperSketches:
+        read.append(design)
+        return PaperSketches()
+
+    async with open_backup(tmp_path, seen=seen, sketch=sketch) as opened:
+        await opened.wait_to_see(*NEEDED)
+    assert read == []
+
+
+@on_the_desk
+async def test_another_design_than_the_one_seen_before_is_read(tmp_path: Path) -> None:
+    other, held = SeenDesign("another", "A4", SKETCHES), Event()
+
+    def sketch(design: str, paper_size: str) -> PaperSketches:
+        wait_for_the_test(held, "the design")
+        return SKETCHES
+
+    async with open_backup(tmp_path, seen=other, sketch=sketch) as opened:
+        try:
+            await opened.wait_to_see("Nothing is open yet", "Open a backup first")
+            # The look of the other design is never shown.
+            assert not any(map(opened.sees, NEEDED))
+        finally:
+            held.set()
+        await opened.wait_to_see(*NEEDED)
+
+
+class HostOfDesigns(Host):
+    """Notes every design that a screen has read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.read: list[SeenDesign] = []
+
+    @on(OpenDesk.DesignSeen)
+    def note_design(self, message: OpenDesk.DesignSeen) -> None:
+        self.read.append(message.seen)
+
+
+@on_the_desk
+async def test_the_app_keeps_the_design_from_one_visit_to_the_next(tmp_path: Path) -> None:
+    host = HostOfDesigns()
+    async with open_backup(tmp_path, host=host) as opened:
+        await opened.wait_to_see(*NEEDED)
+        await opened.desk.until(lambda: len(host.read) == 1, "the design")
+        for _ in range(2):
+            await opened.go_home()
+            await opened.press("r")
+            await opened.wait_to_see(*NEEDED)
+            await opened.desk.settle()
+        assert len(host.read) == 1
+
+
+@on_the_desk
+async def test_what_a_backup_needs_is_gone_at_once_when_one_is_opened(tmp_path: Path) -> None:
+    (tmp_path / "second").mkdir()
+    read = MadeUp(locked_snapshot(), held=True)
+    async with _nothing_open(tmp_path, read) as opened:
+        shown = opened.papers_from_now_on()
+        try:
+            await opened.open("will")
+            await opened.wait_to_see("will/", "Still reading it")
+            assert not any(map(opened.sees, NEEDED))
+            assert things_in(opened.papers) == []
+            opened.tell(photo(1))
+            await opened.wait_to_see("9 of 70 codes")
+            # Another one is opened in place of it, and nothing is open in between either.
+            await opened.open("second")
+            await opened.wait_to_see("second/", "Still reading it")
+            await opened.wait_until_gone("9 of 70 codes")
+        finally:
+            read.end.set()
+        await opened.wait_to_see("No shards yet", "any shard")
+        assert len(shown) >= 4
+        assert [facts for facts in shown if facts.needed is not None] == []
+        assert not any(map(opened.sees, NEEDED))
+
+
+@on_the_desk
+async def test_what_a_backup_needs_is_gone_while_pasted_text_is_read(tmp_path: Path) -> None:
+    read = MadeUp(locked_snapshot(), held=True)
+    async with _nothing_open(tmp_path, read) as opened:
+        shown = opened.papers_from_now_on()
+        try:
+            await opened.press("t")
+            await opened.wait_to_see("Type or paste the text", "ctrl+s open it")
+            await opened.type("some words")
+            await opened.press("ctrl+s")
+            await opened.back()
+            await opened.wait_to_see("Reading", "Still reading it")
+            # Text has no files, so there is nothing to draw until it is read.
+            assert things_in(opened.papers) == []
+            assert not any(map(opened.sees, (*NEEDED, "+")))
+        finally:
+            read.end.set()
+        await opened.wait_to_see("No shards yet")
+        assert shown and all(facts.needed is None for facts in shown)
+
+
+@on_the_desk
+async def test_it_is_not_shown_when_a_backup_was_open_already(tmp_path: Path) -> None:
+    read = MadeUp(locked_snapshot())
+    async with open_backup(tmp_path, read=read, source=_source(tmp_path)) as opened:
+        await opened.wait_to_see("No shards yet", "any shard")
+        assert len(opened.papers_so_far) > 1
+        assert all(facts.needed is None for facts in opened.papers_so_far)
 
 
 # While it is read

@@ -296,6 +296,8 @@ _DOTS_FROM, _DOTS_MOST_CODES, _DOTS_ON, _CALM_DOTS_ON = 9, 4, 0.36, 0.26
 _LARGE_CORNERS, _RING_CORNERS = 14, 7
 # How much of the ink the tile of a code, its loose dots and its corners have.
 _TILE, _DOT, _CALM_DOT, _CORNER = 0.1, 0.36, 0.22, 0.62
+# A code under a veil has more of the ink in its tile and its dots, or they would not be seen.
+_VEILED_TILE, _VEILED_DOT = 0.24, 0.5
 # A paper with one code shows lines of text below it from this many columns on.
 _ROOM_FOR_LINES = 13
 # How much of its colour the rule below the title has on a page that is not drawn as printed.
@@ -727,7 +729,14 @@ class PageDrawing:
     """Draws one page into its place on the canvas."""
 
     def __init__(
-        self, canvas: Canvas, area: Region, darker: float, look: Look, *, beside: bool = False
+        self,
+        canvas: Canvas,
+        area: Region,
+        darker: float,
+        look: Look,
+        *,
+        beside: bool = False,
+        under_veil: bool = False,
     ) -> None:
         self.canvas = canvas
         self.area = area
@@ -736,6 +745,8 @@ class PageDrawing:
         self.wide = area.width >= _WIDE
         self.printed = area.width >= (_WIDE_BESIDE if beside else _WIDE)
         self.margin = 2 if self.wide else 1
+        # Whether a veil will lie over the page. Then its codes are drawn stronger.
+        self.under_veil = under_veil
         # Where the codes of the last page that was drawn are on the canvas, in their order.
         self.code_places: tuple[Region, ...] = ()
 
@@ -860,7 +871,9 @@ class PageDrawing:
         calm = len(places) > _DOTS_MOST_CODES
         self.code_places = tuple(place.translate(self.area.offset) for place in places)
         for index, square in enumerate(self.code_places):
-            _draw_code(self.canvas, square, paper, ink, 7 * seed + index, calm=calm)
+            _draw_code(
+                self.canvas, square, paper, ink, 7 * seed + index, calm=calm, veiled=self.under_veil
+            )
 
     def _colour(self, own: str | None, usual: Color) -> Color:
         return _blend(usual if own is None else Color.parse(own), self.darkness)
@@ -1843,27 +1856,35 @@ def _are_apart(one: Region, other: Region, gap: int) -> bool:
 
 
 def _draw_code(
-    canvas: Canvas, square: Region, paper: Color, ink: Color, seed: int, *, calm: bool
+    canvas: Canvas,
+    square: Region,
+    paper: Color,
+    ink: Color,
+    seed: int,
+    *,
+    calm: bool,
+    veiled: bool = False,
 ) -> None:
     """Draw a sign for a code: a light tile with three corners, always the same for one ``seed``.
 
     A large one has loose dots between the corners, fewer and fainter ones on a ``calm`` page.
+    A ``veiled`` one has a darker tile, and also when it is small it has dots between its corners.
 
     The corners of a real code are 7 dots wide. These never are, so no camera takes it for one.
     """
 
     side = square.width
-    dot = paper.blend(ink, _CALM_DOT if calm else _DOT)
+    dot = paper.blend(ink, _VEILED_DOT if veiled else _CALM_DOT if calm else _DOT)
     corner_ink = paper.blend(ink, _CORNER)
     dots_on = _CALM_DOTS_ON if calm else _DOTS_ON
-    canvas.fill(square, paper.blend(ink, _TILE))
+    canvas.fill(square, paper.blend(ink, _VEILED_TILE if veiled else _TILE))
     corner = next(
         size
         for least, size in ((_LARGE_CORNERS, 5), (_RING_CORNERS, 3), (_CORNERED, 2), (0, 1))
         if side >= least
     )
     starts = ((0, 0), (side - corner, 0), (0, side - corner))
-    dotted = side >= _DOTS_FROM
+    dotted = side >= (_CORNERED if veiled else _DOTS_FROM)
     dice = Random(seed)
     for y in range(side):
         for x in range(side):
@@ -1873,7 +1894,8 @@ def _draw_code(
                 left - 1 <= x <= left + corner and top - 1 <= y <= top + corner
                 for left, top in starts
             )
-            loose = dice.random() < dots_on
+            # Under a veil the fourth corner is never empty.
+            loose = dice.random() < dots_on or (veiled and x == y == side - 2)
             if is_corner:
                 canvas.fill(Region(square.x + x, square.y + y, 1, 1), corner_ink)
             elif loose and dotted and not near:

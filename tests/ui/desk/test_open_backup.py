@@ -42,7 +42,9 @@ async def test_with_nothing_open_the_first_way_is_lit(tmp_path: Path) -> None:
     async with open_backup(tmp_path) as opened:
         await opened.wait_to_see("Nothing is open yet", "Open a backup first")
         assert not opened.sees("more options")
-        await opened.desk.until(lambda: "Open a folder or files" in opened.lit_words, "the way")
+        await opened.desk.until(
+            lambda: "Open a folder, scans or PDFs" in opened.lit_words, "the way"
+        )
         await opened.press("enter")
         await opened.wait_to_see("Open a backup", "enter choose")
 

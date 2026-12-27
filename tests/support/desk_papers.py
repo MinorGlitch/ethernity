@@ -6,7 +6,10 @@ The backup has 70 codes on 8 pages: 9 on each, and on the last one 7 and the sig
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Sequence
+from itertools import groupby
 from pathlib import Path
+
+from textual.geometry import Region
 
 from ethernity.tasks.backup_snapshot import OpenProblem, WayOn
 from ethernity.tasks.page_layouts import PageLayout
@@ -19,6 +22,7 @@ from ethernity.tasks.read_files import (
     ReadStep,
 )
 from ethernity.tasks.recovery_inputs import CheckedSheet
+from tests.support.desk import Drawing
 
 BACKUP = b"a backup"
 CODES, PAGES = 70, 8
@@ -88,6 +92,28 @@ def steps_of(files: Sequence[FileCodes], *, as_shards: bool = False) -> Iterator
         yield PagesRead((PageLayout(_ON_A_PAGE, _ON_A_PAGE),))
 
 
+def things_in(picture: Drawing) -> list[Region]:
+    """What lies beside each other in a picture of gathered papers, from left to right.
+
+    A paper counts with the edges of those behind it. A free place is only a line, and does not
+    count. Above and below, a place is given in half lines.
+    """
+    ground = picture.halves[-1][0]
+    columns = [
+        {y for y, row in enumerate(picture.halves) if row[x] != ground}
+        | {2 * y for y, line in enumerate(picture.letters) if line[x] in "▌▐"}
+        for x in range(len(picture.halves[0]))
+    ]
+    things = []
+    for drawn, group in groupby(enumerate(columns), key=lambda column: bool(column[1])):
+        if drawn:
+            beside, lines = zip(*group, strict=True)
+            rows = set().union(*lines)
+            corners = (beside[0], min(rows), beside[-1] + 1, max(rows) + 1)
+            things.append(Region.from_corners(*corners))
+    return things
+
+
 __all__ = [
     "BACKUP",
     "CODES",
@@ -98,4 +124,5 @@ __all__ = [
     "photos",
     "shard_in",
     "steps_of",
+    "things_in",
 ]
