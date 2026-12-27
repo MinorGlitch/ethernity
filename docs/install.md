@@ -140,8 +140,7 @@ If you installed an earlier version with its PowerShell script, delete
 `%LOCALAPPDATA%\Programs\Ethernity` and remove `%LOCALAPPDATA%\Programs\Ethernity\current` from your
 user PATH. Your settings and backups are kept elsewhere.
 
-Stable 1.2 releases include WinGet manifests for the same Windows ZIP,
-but `winget install` will not work until the package is accepted into the WinGet community
+`winget install` will not work until the package is accepted into the WinGet community
 repository. Use the ZIP until then. After acceptance, install, upgrade,
 and remove it through WinGet rather than mixing installation methods.
 
@@ -187,7 +186,7 @@ Use an archive when you do not want an installer or need to move the application
 computer. Download the file matching the operating system and processor of the computer that
 will run it. Windows uses `.zip`; Linux and macOS use `.tar.gz`.
 
-1. Download the archive and its `.sigstore.json` file from the same release.
+1. Download the archive, `SHA256SUMS` and `SHA256SUMS.sigstore.json` from the same release.
 2. [Verify the download](release_files.md#verification-example) before transferring it.
 3. Extract the whole archive into a new directory. Keep the executable with all accompanying files.
 4. Open a terminal in that directory and run `./ethernity` on macOS/Linux or `.\ethernity.exe`
@@ -204,8 +203,8 @@ sh install.sh --version 1.2.0 \
   --archive ./ethernity-v1.2.0-linux-x64.tar.gz --checksums ./SHA256SUMS
 ```
 
-Download the script, archive, and checksum file from the same release, and verify signatures before
-going offline.
+Download the script, archive, and checksum file from the same release, and verify the signature
+before going offline.
 
 ## Download checks
 
@@ -214,9 +213,9 @@ A missing or mismatched checksum stops installation. The checksum detects change
 downloads; a checksum downloaded alongside an archive is not independent proof of its publisher.
 
 For publisher verification, install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
-and pass `--verify-signature`. This checks the archive's Sigstore bundle against Ethernity's release
-workflow and GitHub's identity provider. Missing cosign or a failed signature stops installation.
-This option downloads the bundle and requires an internet connection.
+and pass `--verify-signature`. This checks that Ethernity's release workflow signed `SHA256SUMS`,
+using GitHub's identity provider. Missing cosign or a failed signature stops installation.
+This option downloads the signature and requires an internet connection.
 
 ## Python users
 
