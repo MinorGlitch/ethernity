@@ -1,18 +1,20 @@
-"""Read what ``app/desk/press.py`` draws, cell by cell, at a time that the test chooses."""
+"""Read what the pictures of a run and of a test draw, cell by cell, at a time of one's own."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
-from typing import NamedTuple, TypeVar
+from typing import NamedTuple
 
 from rich.cells import cell_len
 from textual.color import Color
 from textual.containers import Container
+from textual.geometry import Region
 from textual.strip import Strip
 
-from ethernity.app.desk.pictures import Canvas, Document, PageWall, PaperState, Pile
-from ethernity.app.desk.press import KeyTestPicture, PageGrid, TestedFile, TestFacts
+from ethernity.app.desk.drawing import Drawing
+from ethernity.app.desk.pictures import Canvas, Document, PaperState, Pile
+from ethernity.app.desk.press import TestedFile, TestFacts
 from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.run_progress import KeyTest
 from tests.support.desk import SamplePage
@@ -34,7 +36,6 @@ _LABELS: dict[DocumentKind, tuple[str, str]] = {
     "signing_sheet": ("Signing-key shard", "Key"),
     "kit": ("Recovery kit", "Kit"),
 }
-_Shown = TypeVar("_Shown", PageGrid, KeyTestPicture)
 
 
 def pile(
@@ -134,6 +135,44 @@ def words_of(cells: Cells) -> str:
     return "\n".join(map(text_of, cells))
 
 
+def places_of(cells: Cells, is_wanted: Callable[[str], bool]) -> list[Region]:
+    """The places with a wanted colour that hang together, in cells across and half lines down."""
+
+    halves = [
+        half for row in cells for half in zip(*[(c.upper, c.lower) for c in row], strict=True)
+    ]
+    left = {(x, y) for y, row in enumerate(halves) for x, half in enumerate(row) if is_wanted(half)}
+    places = []
+    while left:
+        near, place = [left.pop()], []
+        while near:
+            x, y = near.pop()
+            place.append((x, y))
+            beside = left & {(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)}
+            left -= beside
+            near += beside
+        xs, ys = zip(*place, strict=True)
+        places.append(Region.from_corners(min(xs), min(ys), max(xs) + 1, max(ys) + 1))
+    return sorted(places, key=lambda place: (place.y, place.x))
+
+
+def letters_in(cells: Cells, place: Region) -> str:
+    """The letters inside such a place."""
+
+    lines = cells[place.y // 2 : (place.bottom + 1) // 2]
+    return "".join(text_of(line[place.x : place.right]) for line in lines)
+
+
+def halves_in(cells: Cells, place: Region) -> list[str]:
+    """The colours inside such a place, half line by half line."""
+
+    return [
+        cells[y // 2][x].lower if y % 2 else cells[y // 2][x].upper
+        for y in range(place.y, place.bottom)
+        for x in range(place.x, place.right)
+    ]
+
+
 def hex_of(colour: Color) -> str:
     return colour.rich_color.get_truecolor().hex
 
@@ -142,10 +181,9 @@ def brightness(colour: str) -> float:
     return Color.parse(colour).brightness
 
 
-def draw(picture: PageWall, size: tuple[int, int]) -> Cells:
+def draw(picture: Drawing, size: tuple[int, int]) -> Cells:
     """Draw it as it is at this moment into a room of this size."""
 
-    assert isinstance(picture, (PageGrid, KeyTestPicture))
     look = picture.wall_look()
     canvas = Canvas(*size, look.page.ground)
     picture.draw(canvas, *size, look)
@@ -156,7 +194,7 @@ def draw(picture: PageWall, size: tuple[int, int]) -> Cells:
 
 @asynccontextmanager
 async def on_screen(
-    picture: _Shown, room: tuple[int, int] = USUAL, *, animations: bool = True
+    picture: Drawing, room: tuple[int, int] = USUAL, *, animations: bool = True
 ) -> AsyncIterator[OpenStand]:
     """Put one picture into a room of this size."""
 
@@ -188,11 +226,14 @@ __all__ = [
     "brightness",
     "cells_of",
     "draw",
+    "halves_in",
     "hex_of",
     "key_test",
+    "letters_in",
     "on_screen",
     "passphrase_test",
     "pile",
+    "places_of",
     "text_of",
     "words_of",
 ]

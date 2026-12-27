@@ -252,6 +252,30 @@ def test_a_key_that_did_not_come_back_has_no_tick() -> None:
     assert "✓Key" not in _after(key_test(2, is_open=True)).signs
 
 
+def test_cards_that_are_too_small_for_a_page_have_the_numbers_of_the_sheets() -> None:
+    # Sheets 2, 5 and 8 are here. In this room they are only cards with a number.
+    facts = replace(key_test(3, needed=3), numbers=(2, 5, 8))
+    [seen] = _in_each_size(facts, [(61, 10)])
+    left = [text_of(row[: seen.first]).split() for row in seen.cells]
+    assert [words for words in left if words] == [["2"], ["5"], ["8"]]
+
+
+@pytest.mark.parametrize("sheets", [3, 0])
+def test_before_a_test_no_line_has_a_light_and_nothing_moves(sheets: int) -> None:
+    async def look(picture: KeyTestPicture, clock: HeldClock, _: OpenStand) -> None:
+        picture.facts = replace(key_test(0, sheets=sheets, needed=2), resting=True)
+        clock.now += LONG
+        seen = _Seen(picture, USUAL)
+        assert seen.signs == [] and seen.green not in seen.lines
+        assert not picture.is_moving()
+        clock.now += 0.4
+        assert _Seen(picture, USUAL).cells == seen.cells
+        picture.facts = replace(picture.facts, resting=False)
+        assert picture.is_moving()
+
+    _with_test(look)
+
+
 # A test that failed
 
 

@@ -736,6 +736,8 @@ class PageDrawing:
         self.wide = area.width >= _WIDE
         self.printed = area.width >= (_WIDE_BESIDE if beside else _WIDE)
         self.margin = 2 if self.wide else 1
+        # Where the codes of the last page that was drawn are on the canvas, in their order.
+        self.code_places: tuple[Region, ...] = ()
 
     def draw(
         self,
@@ -856,8 +858,8 @@ class PageDrawing:
 
     def _draw_codes(self, places: Sequence[Region], paper: Color, ink: Color, seed: int) -> None:
         calm = len(places) > _DOTS_MOST_CODES
-        for index, place in enumerate(places):
-            square = place.translate(self.area.offset)
+        self.code_places = tuple(place.translate(self.area.offset) for place in places)
+        for index, square in enumerate(self.code_places):
             _draw_code(self.canvas, square, paper, ink, 7 * seed + index, calm=calm)
 
     def _colour(self, own: str | None, usual: Color) -> Color:
@@ -2072,7 +2074,7 @@ _NEAREST, _FARTHEST = 3, 8
 _LINES_BETWEEN = 2
 # The bar across the pile that is being checked: where it is, as a part of the height of the paper,
 # and how much of its colour is on the lines above it, from the bar on.
-_BAR_PLACE, _BAR_TRAIL = 0.65, (0.4, 0.25, 0.12)
+LIGHT_PLACE, LIGHT_TRAIL = 0.65, (0.4, 0.25, 0.12)
 # How far a pile that is not kept has faded.
 _FADED: Mapping[PaperState, float] = {"given up": 0.62, "unsaved": 0.8}
 
@@ -2278,8 +2280,8 @@ class _PileDrawing:
         """Draw a bar with a line in it across the pile, and its light on the lines above."""
 
         whole, look = self._whole(pile), self.look
-        bar = self.lines[int(_BAR_PLACE * len(self.lines))]
-        for above, strength in enumerate(_BAR_TRAIL, 1):
+        bar = self.lines[int(LIGHT_PLACE * len(self.lines))]
+        for above, strength in enumerate(LIGHT_TRAIL, 1):
             line = Region(whole.x, bar - 2 * above, whole.width, 2)
             self.canvas.shade(line.intersection(whole), look.making.with_alpha(strength))
         self.canvas.fill(Region(whole.x, bar, whole.width, 2), look.making)
@@ -2547,6 +2549,8 @@ def _logo_line(y: int, room: Size, frame: int | None, look: tuple[Color, ...]) -
 
 
 __all__ = [
+    "LIGHT_PLACE",
+    "LIGHT_TRAIL",
     "Arrangement",
     "BlankPapers",
     "Canvas",

@@ -15,41 +15,42 @@ from math import ceil
 from time import monotonic
 from typing import NamedTuple
 
-from rich.style import Style
 from textual.app import ComposeResult
 from textual.color import Color
 from textual.containers import Container
 from textual.geometry import Region, Size
 from textual.message import Message
 from textual.reactive import reactive
-from textual.strip import Strip
-from textual.timer import Timer
 
+from ethernity.app.desk.drawing import (
+    Drawing,
+    SmallPicture,
+    Ticking,
+    clipped,
+    half_lines,
+    lay,
+    paper_and_ink,
+)
 from ethernity.app.desk.pictures import (
     Canvas,
-    CanvasLine,
     Document,
     Look,
     PageDrawing,
-    PageWall,
     PaperState,
     PassphraseLook,
     Pile,
     WallLook,
-    letters_of,
 )
 from ethernity.tasks.file_scan import format_size
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.run_progress import SheetPart
-from ethernity.tasks.shown_text import shown_text
 
 # Seconds that a page takes to turn white, and a line of the test to turn green.
 _WHITENS, _SWEEPS = 0.3, 0.35
 # Seconds that all pages are white before the test takes their place, and that the opened backup
 # is there before the screen is told.
 _ALL_WHITE, _STAYS_OPEN = 0.6, 3.2
-_FRAMES = 20
 # How much is seen of a page that is drawn and not checked, of a sheet that the test does without,
 # of one that it still waits for, and of pages that the run will not keep.
 _DRAWN, _SPARE, _UNREAD, _GIVEN_UP = 0.3, 0.3, 0.75, 0.55
@@ -81,10 +82,12 @@ class TestFacts:
     """How far the test of the key is, and what it is made with.
 
     - ``sheets`` are the recovery sheets, and ``parts`` says of each what the test does with it.
-      Without sheets the passphrase itself is the key.
+      Without sheets the passphrase itself is the key. ``numbers`` are theirs, when some between
+      them are not here.
     - ``key_is_back`` is True once the sheets gave the passphrase back.
     - ``backup_is_open`` is True once the backup was opened. Then ``files`` are in it.
     - ``failed`` is True when the run failed at this test.
+    - ``resting`` is True while no test runs. Then there is no light that says where it is.
     """
 
     backup: Pile | None = None
@@ -94,33 +97,24 @@ class TestFacts:
     backup_is_open: bool = False
     failed: bool = False
     files: tuple[TestedFile, ...] = ()
+    resting: bool = False
+    numbers: tuple[int, ...] = ()
 
 
 # Small pages
 
 
-class _Picture(NamedTuple):
-    """A small page on a canvas of its own, and how many half lines of it are the page."""
-
-    canvas: Canvas
-    rows: int
-
-
-def _halves(columns: int, ratio: float) -> int:
-    return max(1, round(columns * ratio))
-
-
 @lru_cache(maxsize=256)
 def _picture_of(
     document: Document, columns: int, look: Look, passphrase: PassphraseLook, named: bool = True
-) -> _Picture:
+) -> SmallPicture:
     page = document.page
-    rows = _halves(columns, page.height_mm / page.width_mm)
+    rows = half_lines(columns, page.height_mm / page.width_mm)
     canvas = Canvas(columns, (rows + 1) // 2, look.ground)
     if columns < _DRAWN_FROM:
         for y, line in enumerate(_sign_of(document, columns, rows, look)):
             canvas.halves[y][:] = line
-        return _Picture(canvas, rows)
+        return SmallPicture(canvas, rows)
     PageDrawing(canvas, Region(0, 0, columns, rows), 0, look).draw(
         page,
         document.name if named else "",
@@ -128,15 +122,14 @@ def _picture_of(
         kind=document.kind,
         passphrase=passphrase if document.holds_passphrase else None,
     )
-    return _Picture(canvas, rows)
+    return SmallPicture(canvas, rows)
 
 
 def _sign_of(document: Document, columns: int, rows: int, look: Look) -> list[list[Color]]:
     """A page of a few cells: its band, and squares for its codes or lines for its text."""
 
     page = document.page
-    paper = look.paper if page.paper is None else Color.parse(page.paper)
-    ink = look.ink if page.ink is None else Color.parse(page.ink)
+    paper, ink = paper_and_ink(page, look)
     dark, grey = paper.blend(ink, 0.62), paper.blend(ink, 0.32)
     lines = [[paper] * columns for _ in range(rows)]
     if page.band is not None:
@@ -178,122 +171,6 @@ def _sign_codes(lines: list[list[Color]], dark: Color) -> None:
         for x in range(1, columns - side, side + 1):
             for down in range(side):
                 lines[y + down][x : x + side] = [dark] * side
-
-
-def _lay(canvas: Canvas, x: int, y: int, picture: _Picture, ground: Color, seen: float) -> None:
-    shown = picture if seen >= 1 else _faded(picture, ground, seen)
-    canvas.put(x, y, shown.canvas, rows=shown.rows, through=ground)
-
-
-# Hundreds of pages are seen equally well, so each is mixed with the ground only once.
-@lru_cache(maxsize=64)
-def _faded(picture: _Picture, ground: Color, seen: float) -> _Picture:
-    canvas = Canvas(picture.canvas.area.width, picture.canvas.area.height // 2, ground)
-    canvas.put(0, 0, picture.canvas, rows=picture.rows, seen=seen, through=ground)
-    return _Picture(canvas, picture.rows)
-
-
-def _clipped(words: str, room: int) -> str:
-    """The words as far as they fit into ``room`` cells, with a sign when some are left out."""
-
-    letters = letters_of(shown_text(words))
-    if sum(cells for _, cells in letters) <= room:
-        return "".join(letter for letter, _ in letters)
-    if room < 1:
-        return ""
-    kept, used = [], 0
-    for letter, cells in letters:
-        used += cells
-        if used > room - 1:
-            break
-        kept.append(letter)
-    return "".join(kept) + "…"
-
-
-def _let_run(timer: Timer | None, runs: bool) -> None:
-    if timer is not None:
-        if runs:
-            timer.resume()
-        else:
-            timer.pause()
-
-
-class _Drawing(PageWall):
-    """A picture that fills its place, with the colours of the wall of piles.
-
-    ``clock`` tells the seconds. A test gives its own and calls ``step_on``.
-    """
-
-    def __init__(self, clock: Callable[[], float] = monotonic) -> None:
-        super().__init__()
-        self._clock = clock
-        self._lines: Sequence[CanvasLine] = ()
-        self._strips: tuple[Strip, ...] = ()
-        # Whether the step before this one still moved. Then one more draw follows, the last one.
-        self._is_unfinished = False
-        self._ticks: Timer | None = None
-        self._is_seen = False
-
-    def on_mount(self) -> None:
-        self._ticks = self.set_interval(1 / _FRAMES, self.step_on, pause=True)
-
-    def on_show(self) -> None:
-        self._is_seen = True
-        self.step_on()
-
-    def on_hide(self) -> None:
-        self._is_seen = False
-        _let_run(self._ticks, False)
-
-    def step_on(self) -> None:
-        """Draw the next moment, and once more after the last one that moved, however late.
-
-        Only a draw that was asked for here can be the last one. Textual also draws a picture
-        for the sake of its neighbours, and shows nothing of that.
-        """
-        moving = self.is_moving()
-        goes_on = moving or self._is_unfinished
-        if goes_on:
-            self.refresh()
-        self._is_unfinished = moving
-        _let_run(self._ticks, goes_on and self._is_seen)
-
-    def is_moving(self) -> bool:
-        return False
-
-    @property
-    def is_still(self) -> bool:
-        return self.app.animation_level == "none"
-
-    def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
-        return container.height
-
-    def render_lines(self, crop: Region) -> list[Strip]:
-        width, height = self.size
-        look = self.wall_look()
-        canvas = Canvas(width, height, look.page.ground)
-        if width > 0 and height > 0:
-            self.draw(canvas, width, height, look)
-        self._keep_strips(canvas.lines())
-        return super().render_lines(crop)
-
-    def _keep_strips(self, lines: Sequence[CanvasLine]) -> None:
-        """Make the strips of these lines. Most did not change since the last moment."""
-
-        if len(lines) == len(self._lines):
-            before = zip(lines, self._lines, self._strips, strict=True)
-            strips = [strip if line == old else line.strip() for line, old, strip in before]
-        else:
-            strips = [line.strip() for line in lines]
-        self._lines, self._strips = lines, tuple(strips)
-
-    def render_line(self, y: int) -> Strip:
-        if 0 <= y < len(self._strips):
-            return self._strips[y]
-        return Strip.blank(self.size.width, Style(bgcolor=self.background_colors[1].rich_color))
-
-    def draw(self, canvas: Canvas, width: int, height: int, look: WallLook) -> None:
-        raise NotImplementedError
 
 
 # Every page in its place
@@ -395,7 +272,7 @@ def _try(
     each: int,
     loose: int,
 ) -> GridLayout:
-    halves = _halves(columns, ratio)
+    halves = half_lines(columns, ratio)
     along = columns + (2 if columns > 9 else 1)
     down = (halves + 2) // 2
     most = max(1, (width - columns) // along + 1)
@@ -415,7 +292,7 @@ def _try(
     return GridLayout(columns, along, down, each, tuple(groups), size, (1,) * len(groups))
 
 
-class PageGrid(_Drawing):
+class PageGrid(Drawing):
     """Every page of every PDF in a place of its own. Nothing moves: a page only changes colour."""
 
     pdfs: reactive[tuple[PdfPlaces, ...]] = reactive(())
@@ -501,7 +378,7 @@ class PageGrid(_Drawing):
             if last <= pdf.checked:
                 page = (members.start, last) if len(pdfs) == 1 else (members[last - 1], 1)
                 seen += (1 - seen) * self._whiteness(self._checked[page])
-            _lay(canvas, x, y, picture, look.unchecked, seen * kept)
+            lay(canvas, x, y, picture, look.unchecked, seen * kept)
         self._draw_words(canvas, pdf, group.x, 2 * group.y, group.width, look)
 
     def _whiteness(self, when: float) -> float:
@@ -660,6 +537,7 @@ class _Cards:
 
     def __init__(self, facts: TestFacts, read: Sequence[bool], size: Size, look: WallLook) -> None:
         self.sheets, self.parts, self.read, self.look = facts.sheets, facts.parts, read, look
+        self.numbers = facts.numbers or range(1, len(facts.sheets) + 1)
         page = facts.sheets[0].document.page
         self.ratio = page.height_mm / page.width_mm
         count, (width, height) = len(facts.sheets), size
@@ -667,7 +545,7 @@ class _Cards:
             (
                 columns
                 for columns in range(24, 8, -1)
-                if count * (_halves(columns, self.ratio) // 2 + 1) + count - 1 <= height
+                if count * (half_lines(columns, self.ratio) // 2 + 1) + count - 1 <= height
                 and columns <= max(10, width // 6)
             ),
             0,
@@ -682,7 +560,7 @@ class _Cards:
     def draw(self, canvas: Canvas, x: int, height: int) -> tuple[list[int], int | None]:
         """Draw them. Returns the line at the middle of each, and that of those only counted."""
 
-        high = _halves(self.columns, self.ratio) // 2 + 1 if self.columns else 2
+        high = half_lines(self.columns, self.ratio) // 2 + 1 if self.columns else 2
         spare = height - self.count * high - (0 if self.count == len(self.sheets) else 2)
         between = min(2 if self.columns else 1, max(0, spare // max(1, self.count - 1)))
         used = self.count * (high + between) - between
@@ -708,11 +586,11 @@ class _Cards:
         self, canvas: Canvas, index: int, x: int, y: int, seen: float, is_read: bool
     ) -> None:
         look, pile = self.look, self.sheets[index]
-        rows = _halves(self.columns, self.ratio) // 2 * 2
+        rows = half_lines(self.columns, self.ratio) // 2 * 2
         picture = _picture_of(pile.document, self.columns, look.page, look.passphrase)
-        cut = _Picture(picture.canvas, min(rows, picture.rows))
+        cut = SmallPicture(picture.canvas, min(rows, picture.rows))
         through = look.unchecked if self.parts[index] == "spare" else look.unchecked + look.unread
-        _lay(canvas, x + (self.width - self.columns) // 2, 2 * y, cut, through, seen)
+        lay(canvas, x + (self.width - self.columns) // 2, 2 * y, cut, through, seen)
         words, middle = pile.short_label, x + self.width // 2
         if self.parts[index] == "spare":
             canvas.write(middle - len(words) // 2, 2 * (y + rows // 2), words, look.empty_label)
@@ -729,10 +607,10 @@ class _Cards:
         canvas.fill(Region(x, 2 * y, 6, 4), ground.blend(look.page.paper, seen))
         band = look.checked if is_read else look.of_kind("sheet")
         canvas.fill(Region(x, 2 * y, 6, _CARD_BAND), ground.blend(band, seen))
-        canvas.write(x + 2, 2 * y + 2, str(index + 1), look.page.ink, bold=True)
+        canvas.write(x + 2, 2 * y + 2, str(self.numbers[index]), look.page.ink, bold=True)
 
 
-class KeyTestPicture(_Drawing):
+class KeyTestPicture(Drawing):
     """The sheets that are needed, the key they make, and the backup that it opens."""
 
     facts: reactive[TestFacts] = reactive(TestFacts())
@@ -776,7 +654,8 @@ class KeyTestPicture(_Drawing):
         if self.facts.backup is None or self.is_still:
             return False
         # A line that the test is at has a light that runs along it.
-        is_waiting = not self.facts.failed and _BACKUP_STEP not in self._shown
+        is_going = not (self.facts.failed or self.facts.resting)
+        is_waiting = is_going and _BACKUP_STEP not in self._shown
         # The backup opens after its line is there.
         ends = ((step, _SWEEPS if step == _BACKUP_STEP else 0.0) for step in self._shown)
         return is_waiting or any(self._part(step, after) < 1 for step, after in ends)
@@ -804,7 +683,7 @@ class KeyTestPicture(_Drawing):
         ratio = page.height_mm / page.width_mm
         gap = max(5, min(14, (width - cards.width - key.width) // 9))
         columns = min(64, width - cards.width - key.width - 2 * gap - 2)
-        while columns > 4 and _halves(columns, ratio) > 2 * (height - 3):
+        while columns > 4 and half_lines(columns, ratio) > 2 * (height - 3):
             columns -= 1
         whole = cards.width + key.width + 2 * gap + 2 + columns
         left = max(0, (width - whole) // 2)
@@ -845,13 +724,15 @@ class KeyTestPicture(_Drawing):
     def _sheet_now(self) -> int | None:
         """The sheet that the test is at. The run reads them in their order."""
         parts = self.facts.parts
+        if self.facts.resting:
+            return None
         return parts.index("awaited") if "awaited" in parts else None
 
     def _is_at(self, step: int) -> bool:
         """Whether the test is at the key or at the backup: all before it have passed."""
 
         facts = self.facts
-        if step in self._shown or self._sheet_now() is not None:
+        if facts.resting or step in self._shown or self._sheet_now() is not None:
             return False
         if step == _KEY_STEP:
             return bool(facts.sheets)
@@ -932,16 +813,16 @@ class KeyTestPicture(_Drawing):
         self, canvas: Canvas, pile: Pile, room: Region, ratio: float, look: WallLook
     ) -> None:
         columns, height = room.width, room.height
-        rows = _halves(columns, ratio) // 2 * 2
+        rows = half_lines(columns, ratio) // 2 * 2
         top = max(0, (height - rows // 2 - 2) // 2)
         area = Region(room.x, 2 * top, columns, rows)
         opened = self._part(_BACKUP_STEP, _SWEEPS)
         files = self.facts.files
         if opened < 1 or not files:
             picture = _picture_of(pile.document, columns, look.page, look.passphrase)
-            cut = _Picture(picture.canvas, min(rows, picture.rows))
+            cut = SmallPicture(picture.canvas, min(rows, picture.rows))
             seen = _UNREAD + (1 - _UNREAD) * opened
-            _lay(canvas, room.x, 2 * top, cut, look.unchecked + look.unread, seen)
+            lay(canvas, room.x, 2 * top, cut, look.unchecked + look.unread, seen)
         if opened > 0 and files:
             _FileList(canvas, area, pile, look).draw(files, round(opened * rows / 2))
         middle, below = room.x + columns // 2, top + rows // 2 + 1
@@ -962,9 +843,7 @@ class _FileList:
 
     def __init__(self, canvas: Canvas, area: Region, pile: Pile, look: WallLook) -> None:
         self.canvas, self.area = canvas, area
-        page = pile.document.page
-        self.paper = look.page.paper if page.paper is None else Color.parse(page.paper)
-        self.ink = look.page.ink if page.ink is None else Color.parse(page.ink)
+        self.paper, self.ink = paper_and_ink(pile.document.page, look.page)
 
     def draw(self, files: Sequence[TestedFile], lines: int) -> None:
         """Draw the first ``lines`` lines of the list."""
@@ -985,7 +864,7 @@ class _FileList:
             if line >= lines:
                 break
             space = room - (len(size) + 2 if has_size else 0)
-            canvas.write(area.x + 2, area.y + 2 * line, _clipped(name, space), self.ink, bold=True)
+            canvas.write(area.x + 2, area.y + 2 * line, clipped(name, space), self.ink, bold=True)
             if has_size:
                 canvas.write(area.right - 2 - len(size), area.y + 2 * line, size, grey)
 
@@ -994,7 +873,7 @@ def _straight(_: tuple[int, int]) -> str:
     return "━"
 
 
-class Press(Container):
+class Press(Container, Ticking):
     """The pages while they are made and checked, then the test of the key.
 
     The screen says with ``testing`` that the run is at the test. The pages stay for a moment
@@ -1039,23 +918,10 @@ class Press(Container):
         self._clock = clock
         self._testing_since: float | None = None
         self._told = False
-        self._ticks: Timer | None = None
-        self._is_seen = False
 
     def compose(self) -> ComposeResult:
         yield PageGrid(self._clock).data_bind(Press.pdfs)
         yield KeyTestPicture(self._clock).data_bind(facts=Press.test)
-
-    def on_mount(self) -> None:
-        self._ticks = self.set_interval(1 / _FRAMES, self.step_on, pause=True)
-
-    def on_show(self) -> None:
-        self._is_seen = True
-        self.step_on()
-
-    def on_hide(self) -> None:
-        self._is_seen = False
-        _let_run(self._ticks, False)
 
     def watch_testing(self, testing: bool) -> None:
         self._testing_since = self._clock() if testing else None
@@ -1083,8 +949,7 @@ class Press(Container):
         """Look at the clock only while there is a moment to wait for."""
 
         is_reading = self.test.backup_is_open and not self._told
-        waits = self.testing and (is_reading or not self.has_class("-testing"))
-        _let_run(self._ticks, waits and self._is_seen)
+        self.tick(self.testing and (is_reading or not self.has_class("-testing")))
 
     def _shows_test(self, now: float) -> bool:
         if self._testing_since is None:
