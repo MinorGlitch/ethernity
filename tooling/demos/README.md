@@ -14,6 +14,8 @@ All of these come from the real app, its PDFs and its recovery kit, with synthet
 
 - `images/readme/restore.gif`: restoring with recovery sheets 1 and 3. The wait while the backup
   unlocks is shortened.
+- `images/readme/themes.gif`: the home screen in each theme, for one round of the logo. The last one is
+  a theme file with the see-through background, in a transparent terminal over a drawn wallpaper.
 - `images/readme/add_files.png`: the app before it prints an update.
 - `images/readme/recovery_kit.png`: the recovery kit in a browser after a restore.
 - `images/readme/page_*.png`: a backup page, a recovery guide page and a recovery sheet.

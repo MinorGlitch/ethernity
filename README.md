@@ -109,6 +109,29 @@ itself on five A4 pages. Scan those pages later to get the web page back, even i
   <img src="images/readme/recovery_kit.png" alt="The recovery kit in a browser, showing four recovered files ready to download" width="760">
 </p>
 
+## Match your terminal
+
+Press `,` for Settings and choose a theme: Catppuccin, Catppuccin Latte, Gruvbox, Nord or Tokyo
+Night.
+
+<p align="center">
+  <img src="images/readme/themes.gif" alt="The home screen in the usual look, the five themes, and a theme file with the see-through background" width="900">
+</p>
+
+- **Like this terminal** uses your terminal's colors, including ones set by pywal.
+- **See-through** lets your wallpaper show behind the app, if your terminal is transparent.
+- **Your own theme** is a file in the `themes` folder next to your settings, such as
+  `~/.config/ethernity/themes/rose-pine.toml`. The `colors.toml` of an Omarchy theme works as it is.
+
+```toml
+background = "#191724"
+foreground = "#e0def4"
+accent = "#c4a7e7"
+```
+
+You can also set `red`, `orange`, `green`, `cyan`, `blue` and `magenta`. [Themes](docs/themes.md)
+has the rest, with files for matugen, pywal and wallust.
+
 ## Install
 
 > [!NOTE]
