@@ -104,6 +104,27 @@ def test_backup_preparation_retains_paths_and_execution_options(
     assert received["layout_debug_dir"] == request.layout_debug_dir
 
 
+def test_a_backup_request_is_settled_without_opening_a_file_it_names(tmp_path: Path) -> None:
+    request = requests.BackupRequest(
+        config_path=DEFAULT_CONFIG_PATH,
+        input_paths=(tmp_path / "not-there.txt",),
+        qr_chunk_size=200,
+        sealed=True,
+    )
+
+    config, plan = backup_service.settled_backup_request(request)
+
+    assert config.qr_chunk_size == 200
+    assert plan.sealed
+
+
+def test_a_backup_request_that_cannot_be_made_is_refused_when_it_is_settled() -> None:
+    request = requests.BackupRequest(config_path=DEFAULT_CONFIG_PATH, qr_chunk_size=0)
+
+    with pytest.raises(ValueError, match="qr chunk size must be a positive integer"):
+        backup_service.settled_backup_request(request)
+
+
 def test_recovery_normalizes_fingerprints_without_changing_the_callers_request() -> None:
     request = requests.RecoveryRequest(
         extension_doc_hash="  " + "AB" * 32 + "  ",

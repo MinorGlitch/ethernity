@@ -56,6 +56,19 @@ def apply_qr_chunk_size_override(config: AppConfig, qr_chunk_size: int | None) -
     return replace(config, qr_chunk_size=qr_chunk_size)
 
 
+def settled_backup_request(request: BackupRequest) -> tuple[AppConfig, DocumentPlan]:
+    """Load the settings a request names, check the request, and plan its documents.
+
+    Reads the settings file and nothing else: no input file is opened.
+    """
+
+    config = load_app_config(request.config_path, paper_size=request.paper_size)
+    config = apply_render_style(config, request.design)
+    config = apply_qr_chunk_size_override(config, request.qr_chunk_size)
+    validate_backup_request(request)
+    return config, plan_from_request(request)
+
+
 def prepare_backup_run(
     request: BackupRequest,
     *,
@@ -64,11 +77,7 @@ def prepare_backup_run(
 ) -> PreparedBackupRun:
     with event_session(event_sink):
         emit_phase(phase="configuration", label="Resolving backup configuration")
-        config = load_app_config(request.config_path, paper_size=request.paper_size)
-        config = apply_render_style(config, request.design)
-        config = apply_qr_chunk_size_override(config, request.qr_chunk_size)
-        validate_backup_request(request)
-        plan = plan_from_request(request)
+        config, plan = settled_backup_request(request)
         if plan.sealed and plan.signing_seed_mode == SigningSeedMode.SHARDED:
             warn(
                 "Signing-key sharding is disabled for sealed backups.",
@@ -132,4 +141,5 @@ __all__ = [
     "apply_qr_chunk_size_override",
     "execute_prepared_backup",
     "prepare_backup_run",
+    "settled_backup_request",
 ]
