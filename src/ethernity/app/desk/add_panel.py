@@ -20,6 +20,7 @@ from textual.widgets import Button, Label, ListItem, ListView
 from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.controls import ValueList, ValueRow
 from ethernity.app.desk.dialogs import DeskDialog
+from ethernity.app.desk.drawing import DrawPage
 from ethernity.app.desk.parts import PanelDocuments, Words, changed_words, slab_head
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.pictures import Document
@@ -56,7 +57,7 @@ from ethernity.tasks.add_files import (
     update_rows,
     update_to_run,
 )
-from ethernity.tasks.backup_facts import SheetQuorum
+from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SheetQuorum
 from ethernity.tasks.backup_files import describe_backup_files
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.endings import StoryAct
@@ -69,6 +70,7 @@ from ethernity.tasks.open_backup import OpenBackup, OpenBackupSnapshot
 from ethernity.tasks.page_plan import DocumentPages, PagePlan
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.readiness import Readiness
+from ethernity.tasks.recovery_check_requests import older_sheets_of
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.tasks.settings import SettingsTaskState
@@ -76,7 +78,12 @@ from ethernity.tasks.shown_text import shown_text
 from ethernity.tasks.task_types import require_state
 
 # What stands on a page that is too narrow for its title.
-_SHORT_NAMES: dict[DocumentKind, str] = {"backup": "UPDATE", "guide": "RECOVERY", "sheet": "SHARD"}
+_SHORT_NAMES: dict[DocumentKind, str] = {
+    "backup": "UPDATE",
+    "guide": "RECOVERY",
+    "sheet": "SHARD",
+    "signing_sheet": "KEY SHARD",
+}
 _LOOK = Binding.Group("look", compact=True)
 _AS_TEXT = "This backup came as text. Open all its pages together, as files."
 
@@ -638,32 +645,41 @@ def add_files_job(
         places=(folder,),
         new_sheets=run.create_recovery_sheets,
         here=facts.here,
+        needed=0 if run.new_sheets is None else run.new_sheets.required,
+        older_sheets=older_sheets_of(run, snapshot),
     )
 
 
 def _drawing(
     state: AddFilesTaskState, snapshot: OpenBackupSnapshot, settings: SettingsTaskState
-) -> Callable[[DocumentPages], Document]:
+) -> DrawPage:
     """What draws a PDF of this update, with the design and the paper of now."""
 
     design, paper_size = print_choices(state, settings)
     number = snapshot.newest.index + 1 if snapshot.newest is not None else None
-    return partial(_drawn, design, paper_size, state.new_sheets, number, snapshot.backup_id)
+    quorum = state.new_sheets
+    if quorum is None and (older := older_sheets_of(state, snapshot)) is not None:
+        quorum = SheetQuorum(required=older.needed, total=older.total)
+    quorum = quorum or RECOMMENDED_RECOVERY
+    return partial(_drawn, design, paper_size, quorum, number, snapshot.backup_id)
 
 
 def _drawn(
     design: str,
     paper_size: str,
-    sheets: SheetQuorum | None,
+    sheets: SheetQuorum,
     update_number: int | None,
     backup_id: str | None,
     document: DocumentPages,
+    page: int = 1,
 ) -> Document:
     name, place = _SHORT_NAMES[document.kind], None
-    if sheets is not None and document.kind == "sheet":
+    if document.kind in ("sheet", "signing_sheet"):
+        # A sheet that this update did not make can be one of more or of fewer.
         number = document.number or 1
+        total = max(number, document.total or sheets.total)
         name = f"{name} {number}"
-        place = ShardPosition(index=number, total=sheets.total, threshold=sheets.required)
+        place = ShardPosition(index=number, total=total, threshold=min(sheets.required, total))
     printed = PrintedDocument(
         document.kind,
         made_by="add_files",
@@ -672,8 +688,8 @@ def _drawn(
         backup_id=backup_id,
         codes=document.codes,
     )
-    page = page_sketch(design, paper_size, printed, 1, document.pages)
-    return Document(kind=document.kind, name=name, page=page, pages=document.pages)
+    sketch = page_sketch(design, paper_size, printed, page, document.pages)
+    return Document(kind=document.kind, name=name, page=sketch, pages=document.pages)
 
 
 __all__ = ["AddPanel", "FileItem", "NewFiles", "add_files_job"]

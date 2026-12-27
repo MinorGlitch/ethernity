@@ -18,6 +18,7 @@ from textual.widgets import Button, Label, Tree
 from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.controls import FileTree
 from ethernity.app.desk.dialogs import DeskDialog
+from ethernity.app.desk.drawing import DrawPage
 from ethernity.app.desk.parts import PanelDocuments, Words, changed_words, slab_head
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.pictures import Document
@@ -467,13 +468,19 @@ def _by_size(file: tuple[str, int]) -> tuple[int, str]:
     return -file[1], file[0]
 
 
-def _drawing(state: RebuildTaskState, sheets: NewSheets) -> Callable[[DocumentPages], Document]:
+def _drawing(state: RebuildTaskState, sheets: NewSheets) -> DrawPage:
     """What draws a PDF of this backup, with the design and the paper of now."""
 
     return partial(_drawn, state.design, state.paper_size, sheets)
 
 
-def _drawn(design: str, paper_size: str, sheets: NewSheets, document: DocumentPages) -> Document:
+def _drawn(
+    design: str,
+    paper_size: str,
+    sheets: NewSheets,
+    document: DocumentPages,
+    page: int = 1,
+) -> Document:
     name, place = _SHORT_NAMES[document.kind], None
     if document.number is not None:
         quorum = sheets.signing_key if document.kind == "signing_sheet" else sheets.recovery
@@ -487,7 +494,7 @@ def _drawn(design: str, paper_size: str, sheets: NewSheets, document: DocumentPa
     printed = PrintedDocument(document.kind, made_by="rebuild", sheet=place, codes=document.codes)
     return Document(
         kind=document.kind,
-        page=page_sketch(design, paper_size, printed, 1, document.pages),
+        page=page_sketch(design, paper_size, printed, page, document.pages),
         name=name,
         pages=document.pages,
         holds_passphrase=document.kind == "guide" and sheets.passphrase_is_printed,

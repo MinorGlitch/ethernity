@@ -17,6 +17,7 @@ from textual.widgets import ListView
 
 from ethernity.app.desk.controls import ValueList, ValueRow
 from ethernity.app.desk.dialogs import DeskDialog
+from ethernity.app.desk.drawing import DrawPage
 from ethernity.app.desk.parts import (
     PanelDocuments,
     SheetCards,
@@ -392,15 +393,15 @@ def replace_job(
     )
 
 
-def _drawing(
-    state: ReplaceRecoveryDocsTaskState, sheets: NewSheets
-) -> Callable[[DocumentPages], Document]:
+def _drawing(state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> DrawPage:
     """What draws one of these sheets, with the design and the paper of now."""
 
     return partial(_drawn, state.design, state.paper_size, sheets)
 
 
-def _drawn(design: str, paper_size: str, sheets: NewSheets, sheet: DocumentPages) -> Document:
+def _drawn(
+    design: str, paper_size: str, sheets: NewSheets, sheet: DocumentPages, page: int = 1
+) -> Document:
     is_key = sheet.kind == "signing_sheet"
     printed, number = sheets.signing if is_key else sheets.recovery, sheet.number or 1
     position = None
@@ -410,7 +411,7 @@ def _drawn(design: str, paper_size: str, sheets: NewSheets, sheet: DocumentPages
     document = PrintedDocument(sheet.kind, "replace_recovery_docs", sheet=position)
     return Document(
         kind=sheet.kind,
-        page=page_sketch(design, paper_size, document, 1, sheet.pages),
+        page=page_sketch(design, paper_size, document, page, sheet.pages),
         name=f"KEY SHARD {number}" if is_key else f"SHARD {number}",
         pages=sheet.pages,
     )

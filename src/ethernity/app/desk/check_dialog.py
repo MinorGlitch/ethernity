@@ -2,27 +2,35 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
+from time import monotonic
 from typing import Literal
 
 from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import Footer, Label, ListItem, ListView
 
 from ethernity.app.desk.attempt import Attempt
-from ethernity.app.desk.controls import PageProgress
+from ethernity.app.desk.controls import Overflow
 from ethernity.app.desk.dialogs import DeskDialog, ErrorDetail, PassphraseDialog
+from ethernity.app.desk.drawing import DrawPage
 from ethernity.app.desk.picker import Picker
+from ethernity.app.desk.pictures import Pile, PrintedPage
+from ethernity.app.desk.press import KeyTestPicture, TestedFile, TestFacts
+from ethernity.app.desk.scan_picture import ScanFacts, ScanPicture, ShownPaper
 from ethernity.core.execution_control import ExecutionControl, OperationCancelled
 from ethernity.tasks.endings import StoryText
 from ethernity.tasks.file_summary import format_count
-from ethernity.tasks.page_test import PAGE_NOT_TESTED, check_page
+from ethernity.tasks.page_plan import DocumentPages
+from ethernity.tasks.page_test import PAGE_NOT_TESTED, TestedPaper, check_page
 from ethernity.tasks.recovery_check import (
     GeneratedRecoveryCheckRequest,
     GeneratedRecoveryCheckResult,
@@ -31,6 +39,7 @@ from ethernity.tasks.recovery_check import (
     check_generated_recovery,
     explain_failed_check,
 )
+from ethernity.tasks.run_progress import KeyTest
 from ethernity.tasks.shown_text import shown_text
 
 CheckState = Literal["asking", "testing", "stopping", "locked", "passed", "failed"]
@@ -42,13 +51,65 @@ _CHOOSE = Binding.Group("choose", compact=True)
 
 @dataclass(frozen=True, slots=True)
 class CheckNews:
-    """Where the test is, in words. ``pages`` are those of a scan, ``error`` what an error says."""
+    """Where the test is, in words. ``pages`` are those of a scan, ``error`` what an error says.
+
+    ``not_tested`` is True when the test could not do its work, so that it says nothing.
+    """
 
     state: CheckState
     title: str
     detail: str
     pages: tuple[StoryText, ...] = ()
     error: str | None = None
+    papers: tuple[ShownPaper, ...] = ()
+    files: tuple[TestedFile, ...] = ()
+    not_tested: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CheckPapers:
+    """The papers of a test, for its pictures.
+
+    ``draw`` tells how a page looks, and ``pile_of`` makes a pile of a whole PDF. Both read files,
+    so what uses them here is called in a thread. ``needed`` of the ``sheets`` open the backup.
+    Without sheets the passphrase does.
+    """
+
+    draw: DrawPage
+    pile_of: Callable[[DocumentPages], Pile]
+    backup: DocumentPages
+    sheets: tuple[DocumentPages, ...] = ()
+    needed: int = 0
+
+    def for_the_key(self) -> TestFacts:
+        """What the picture of the test of all PDFs is made with."""
+
+        return TestFacts(
+            backup=self.pile_of(self.backup),
+            sheets=tuple(map(self.pile_of, self.sheets)),
+            numbers=self.numbers,
+        )
+
+    @property
+    def numbers(self) -> tuple[int, ...]:
+        return tuple(sheet.number or 1 for sheet in self.sheets)
+
+    def shown(self, paper: TestedPaper) -> ShownPaper:
+        """What a paper of a scan looks like. One of another backup can look like anything."""
+
+        if paper.fault == "another":
+            return ShownPaper(paper, None)
+        document, page = replace(self.backup, codes=paper.codes_in_all), paper.number or 1
+        if paper.kind != "backup":
+            document = DocumentPages(
+                kind=paper.kind, pages=1, number=paper.number or 1, total=paper.total
+            )
+            page = 1
+        try:
+            return ShownPaper(paper, self.draw(document, page=page).page)
+        except (OSError, ValueError):
+            # The design can't be read. What the scan holds is known all the same.
+            return ShownPaper(paper, None)
 
 
 _ASKING = CheckNews(
@@ -72,6 +133,9 @@ _REFUSED = CheckNews(
 )
 
 
+_IS_OVER: frozenset[CheckState] = frozenset(("stopping", "passed", "failed"))
+
+
 class CheckWords(Vertical):
     news: reactive[CheckNews] = reactive(_ASKING, recompose=True)
 
@@ -92,8 +156,9 @@ class PageLines(Vertical):
             good = page.state == "done"
             with Horizontal(classes="-good" if good else "-bad"):
                 yield Label("✓" if good else "×", classes="sign")
-                yield Label(page.text, classes="name", markup=False)
-                yield Label(page.detail, classes="about", markup=False)
+                with Vertical():
+                    yield Label(page.text, classes="name", markup=False)
+                    yield Label(page.detail, classes="about", markup=False)
 
     def watch_news(self, news: CheckNews) -> None:
         self.set_class(bool(news.pages), "-some")
@@ -125,7 +190,9 @@ class CheckDialog(DeskDialog[bool]):
     One test runs at a time, and the dialog stays until it has ended. It closes with True when the
     last test passed.
 
-    ``make_request`` is called in the thread of a test, because it can read files.
+    ``make_request`` is called in the thread of a test, because it can read files. ``papers`` are
+    for the pictures. Without them every paper is plain. ``clock`` tells the seconds for what moves
+    in the pictures.
 
     A typed passphrase is kept for the next test as long as the dialog is open, but only when a
     test failed for another reason. One that doesn't open the backup is forgotten at once.
@@ -133,19 +200,46 @@ class CheckDialog(DeskDialog[bool]):
 
     CSS_PATH = "check_dialog.tcss"
     AUTO_FOCUS = "TestList"
+    VERTICAL_BREAKPOINTS = [(0, "-low"), (36, "-high")]
     BINDINGS = [
         Binding("enter", "type_passphrase", "type the passphrase", key_display="enter"),
         Binding("e", "show_error", "show the error"),
+        Binding("pagedown", "read_on(1)", "read on", key_display="pgdn"),
+        Binding("pageup", "read_on(-1)", "read back", key_display="pgup"),
         Binding("escape", "stop", "stop", key_display="esc"),
         Binding("escape", "go_back", "back", key_display="esc"),
         Binding("escape", "close", "close", key_display="esc"),
     ]
 
     news: reactive[CheckNews] = reactive(_ASKING, bindings=True)
+    # Which of the two tests is shown, and how far the one of all PDFs is.
+    test: reactive[Test] = reactive[Test]("page")
+    steps: reactive[KeyTest] = reactive(KeyTest())
+    # What was drawn for the pictures: a page of the backup, and the papers that open it.
+    example: reactive[PrintedPage | None] = reactive[PrintedPage | None](None)
+    key_papers: reactive[TestFacts] = reactive(TestFacts())
+    scan_facts: reactive[ScanFacts] = reactive(ScanFacts())
+    key_facts: reactive[TestFacts] = reactive(TestFacts())
 
-    def __init__(self, make_request: Callable[[], GeneratedRecoveryCheckRequest]) -> None:
+    class Further(Message):
+        """The test of all PDFs is further. It comes from the thread of the test."""
+
+        def __init__(self, test: KeyTest) -> None:
+            super().__init__()
+            self.test = test
+
+    def __init__(
+        self,
+        make_request: Callable[[], GeneratedRecoveryCheckRequest],
+        papers: CheckPapers | None = None,
+        *,
+        clock: Callable[[], float] = monotonic,
+    ) -> None:
         super().__init__()
         self._make_request = make_request
+        self._papers = papers
+        self._clock = clock
+        self._words = Overflow(classes="words")
         self._control = ExecutionControl()
         self._typed: str | None = None
         self._scan: Path | None = None
@@ -156,19 +250,91 @@ class CheckDialog(DeskDialog[bool]):
         return "" if self._typed is None else "a passphrase"
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="box"):
-            yield CheckWords().data_bind(CheckDialog.news)
-            yield PageLines().data_bind(CheckDialog.news)
-            yield PageProgress()
-            yield TestList(
-                TestItem(
-                    "page",
-                    "A printed page or a shard",
-                    "Scan it, then pick the scan",
-                ),
-                TestItem("pdfs", "All the new PDFs", "See that they open the backup"),
-            )
-            yield Footer(show_command_palette=False)
+        with Horizontal(classes="panels"):
+            with Vertical(classes="left"):
+                yield ScanPicture(self._clock).data_bind(facts=CheckDialog.scan_facts)
+                yield KeyTestPicture(self._clock).data_bind(facts=CheckDialog.key_facts)
+            with Vertical(classes="panel"):
+                with self._words:
+                    yield CheckWords().data_bind(CheckDialog.news)
+                    yield PageLines().data_bind(CheckDialog.news)
+                yield TestList(
+                    TestItem(
+                        "page",
+                        "A printed page or a shard",
+                        "Scan it, then pick the scan",
+                    ),
+                    TestItem("pdfs", "All the new PDFs", "See that they open the backup"),
+                )
+        yield Footer(show_command_palette=False)
+
+    # The pictures
+
+    def on_mount(self) -> None:
+        if self._papers is not None:
+            self.draw_papers(self._papers)
+
+    @work(group="papers", description="Read how the papers look")
+    async def draw_papers(self, papers: CheckPapers) -> None:
+        try:
+            drawn = await asyncio.to_thread(papers.for_the_key)
+        except (OSError, ValueError):
+            # The design can't be read. The test does not need it, so the papers stay plain.
+            return
+        self.key_papers = drawn
+        if drawn.backup is not None:
+            self.example = drawn.backup.document.page
+
+    @on(ListView.Highlighted)
+    def look_at(self, event: ListView.Highlighted) -> None:
+        # What a test has shown stays until the next one starts.
+        if self.news.state == "asking" and isinstance(event.item, TestItem):
+            self.test = event.item.test
+
+    @on(Further)
+    def show_step(self, message: Further) -> None:
+        self.steps = message.test
+
+    def compute_scan_facts(self) -> ScanFacts:
+        news = self.news
+        if self.test != "page":
+            return ScanFacts(example=self.example)
+        found_none = news.state == "failed" and not news.papers
+        return ScanFacts(
+            example=self.example,
+            reading=news.state == "testing",
+            papers=news.papers,
+            over=news.state in _IS_OVER,
+            problem=news.title if found_none else "",
+        )
+
+    def compute_key_facts(self) -> TestFacts:
+        news, steps, papers = self.news, self.steps, self._papers
+        if papers is None:
+            return replace(self.key_papers, resting=True)
+        facts = replace(self.key_papers, parts=steps.parts_of(papers.numbers, papers.needed))
+        if self.test != "pdfs":
+            return replace(facts, resting=True)
+        # The picture is red only when the PDFs are what failed.
+        failed = (news.state == "failed" and not news.not_tested) or news is _REFUSED
+        return replace(
+            facts,
+            key_is_back=steps.key_is_back,
+            # The names of the files come with the end of the test.
+            backup_is_open=steps.backup_is_open and news.state == "passed",
+            failed=failed,
+            files=news.files,
+            resting=news.state != "testing" and not failed,
+        )
+
+    def watch_test(self, test: Test) -> None:
+        self.set_class(test == "pdfs", "-pdfs")
+
+    def action_read_on(self, step: int) -> None:
+        if step < 0:
+            self._words.scroll_page_up()
+        else:
+            self._words.scroll_page_down()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         state = self.news.state
@@ -178,6 +344,7 @@ class CheckDialog(DeskDialog[bool]):
             "stop": state == "testing",
             "go_back": state == "locked",
             "close": self._can_choose(),
+            "read_on": self._words.above if parameters == (-1,) else self._words.below,
         }
         return allowed.get(action, True) and super().check_action(action, parameters)
 
@@ -221,6 +388,7 @@ class CheckDialog(DeskDialog[bool]):
             self._test_pdfs()
 
     def action_go_back(self) -> None:
+        self.steps = KeyTest()
         self.news = _ASKING
 
     def action_stop(self) -> None:
@@ -233,11 +401,13 @@ class CheckDialog(DeskDialog[bool]):
     # The tests
 
     def _test_pdfs(self) -> None:
+        self.test, self.steps = "pdfs", KeyTest()
         self._start(_TESTING, partial(self._news_of_pdfs, self._typed))
 
     def _test_page(self, answer: tuple[Path, ...] | None) -> None:
         if answer:
             (self._scan,) = answer
+            self.test = "page"
             words = f"The codes in {shown_text(self._scan.name)} are compared with the new PDFs."
             news = CheckNews("testing", "Testing the page", words)
             self._start(news, partial(self._news_of_page, self._scan))
@@ -271,7 +441,7 @@ class CheckDialog(DeskDialog[bool]):
             request = self._make_request()
             if typed is not None:
                 request = replace(request, passphrase=typed)
-            result = check_generated_recovery(request)
+            result = check_generated_recovery(request, tell=self._tell)
         if result is not None:
             return _passed(result)
         if isinstance(attempt.error, GeneratedRecoveryPassphraseRequired):
@@ -279,7 +449,16 @@ class CheckDialog(DeskDialog[bool]):
         if typed is not None and isinstance(attempt.error, GeneratedRecoveryPassphraseRefused):
             return _REFUSED
         failed = explain_failed_check(attempt.error, request, typed=typed)
-        return CheckNews("failed", "The test failed", failed.words, error=failed.detail)
+        return CheckNews(
+            "failed",
+            "The test failed",
+            failed.words,
+            error=failed.detail,
+            not_tested=failed.not_tested,
+        )
+
+    def _tell(self, test: KeyTest) -> None:
+        self.post_message(self.Further(test))
 
     def _news_of_page(self, scan: Path) -> CheckNews:
         request, answer = None, PAGE_NOT_TESTED
@@ -287,9 +466,13 @@ class CheckDialog(DeskDialog[bool]):
         with attempt:
             request = self._make_request()
             answer = check_page(scan, request)
+        papers = tuple(map(self._shown, answer.papers))
         state: CheckState = "passed" if answer.passed else "failed"
         error = explain_failed_check(attempt.error, request).detail
-        return CheckNews(state, answer.title, answer.detail, answer.pages, error)
+        return CheckNews(state, answer.title, answer.detail, answer.pages, error, papers)
+
+    def _shown(self, paper: TestedPaper) -> ShownPaper:
+        return ShownPaper(paper, None) if self._papers is None else self._papers.shown(paper)
 
 
 def _passed(result: GeneratedRecoveryCheckResult) -> CheckNews:
@@ -297,7 +480,12 @@ def _passed(result: GeneratedRecoveryCheckResult) -> CheckNews:
     if result.recovery_sheet_count:
         key = format_count(result.recovery_sheet_count, "shard")
     files = format_count(result.file_count, "file")
-    return CheckNews("passed", "The PDFs open the backup", f"{files} came out, with {key}.")
+    return CheckNews(
+        "passed",
+        "The PDFs open the backup",
+        f"{files} came out, with {key}.",
+        files=tuple(TestedFile(name, size) for name, size in result.files),
+    )
 
 
-__all__ = ["CheckDialog"]
+__all__ = ["CheckDialog", "CheckPapers"]

@@ -11,9 +11,12 @@ from typing import Any
 
 import pytest
 
+from ethernity.app.desk.press import KeyTestPicture
+from ethernity.app.desk.run_screen import RunScreen
 from ethernity.tasks.add_files import AddFilesTaskState, UpdateFolderCheck
 from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
 from ethernity.tasks.models import TaskExecutionResult
+from ethernity.tasks.page_plan import DocumentPages
 from tests.support.desk_add import (
     FINGERPRINT,
     FOLDER,
@@ -30,6 +33,9 @@ from tests.support.desk_add import (
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import HeldChecks, sheet
 
+# Sheets 1 and 3 of the original opened the backup.
+_ORIGINAL = backup_with_updates().versions[0].fingerprint
+_OPENED_WITH = tuple(dataclasses.replace(sheet(number), belongs_to=_ORIGINAL) for number in (1, 3))
 WITH_SHEETS = backup_with_updates(sheets=(sheet(1), sheet(2)))
 
 
@@ -250,3 +256,81 @@ async def test_sheets_that_were_not_made_are_made_alone(tmp_path: Path) -> None:
         replace = desk.host.tasks.replace_recovery_docs
         assert (replace.recovery_threshold, replace.recovery_document_count) == (3, 3)
         assert not desk.state.new_files
+
+
+async def all_pdfs(desk: AddDesk) -> None:
+    """Open the test of the result, on all the new PDFs."""
+
+    await desk.press("t")
+    await desk.wait_to_see("What do you want to test?")
+    await desk.press("down")
+
+
+def parts(desk: AddDesk) -> tuple[str, ...]:
+    """What the test does with each of the sheets that the picture shows."""
+
+    return desk.host.screen.query_one(KeyTestPicture).facts.parts
+
+
+@on_the_desk
+async def test_the_test_of_an_update_with_new_sheets_shows_how_many_it_takes(
+    tmp_path: Path,
+) -> None:
+    async with open_ready(files_to_add(tmp_path), WITH_SHEETS, animated=False) as desk:
+        await desk.press("tab", "tab", "right", "down", "right")
+        await desk.wait_to_see("5 PDFs, 10 pages")
+        await desk.run("Update 03 is ready")
+        await all_pdfs(desk)
+        await desk.wait_to_see("Shard 1", "Shard 2", "Shard 3")
+        assert parts(desk) == ("awaited", "awaited", "awaited")
+
+
+@pytest.mark.parametrize("without", ["not wanted", "drawn but not saved"])
+@on_the_desk
+async def test_the_test_of_an_update_without_sheets_shows_those_that_open_the_original(
+    tmp_path: Path, without: str
+) -> None:
+    opened = backup_with_updates(sheets=_OPENED_WITH)
+    run = partial(saved_without_sheets, drawn=3) if without != "not wanted" else saved_at_once
+    async with open_ready(files_to_add(tmp_path), opened, run=run, animated=False) as desk:
+        if without != "not wanted":
+            await desk.press("tab", "tab", "right", "down", "right")
+            await desk.wait_to_see("5 PDFs, 10 pages")
+        await desk.run("Update 03 is")
+        await all_pdfs(desk)
+        await desk.wait_to_see("Shard 1", "Shard 3")
+        assert not desk.sees("Shard 2")
+        assert parts(desk) == ("awaited", "awaited")
+
+
+@on_the_desk
+async def test_the_test_of_an_update_shows_the_passphrase_when_that_opened_it(
+    tmp_path: Path,
+) -> None:
+    async with open_ready(files_to_add(tmp_path), animated=False) as desk:
+        await desk.run("Update 03 is ready")
+        await all_pdfs(desk)
+        await desk.wait_to_see("Passphrase")
+        assert parts(desk) == ()
+
+
+@pytest.mark.parametrize("with_sheets", [True, False], ids=["sheets", "a passphrase"])
+@on_the_desk
+async def test_every_sheet_that_can_be_in_a_scan_is_drawn_whatever_the_update_made(
+    tmp_path: Path, with_sheets: bool
+) -> None:
+    # A backup that a passphrase opened has no sheets. Its scan can have one all the same.
+    opened = (backup_with_updates(sheets=_OPENED_WITH),) if with_sheets else ()
+    async with open_ready(files_to_add(tmp_path), *opened, animated=False) as desk:
+        await desk.last_look()
+        screen = desk.host.screen
+        assert isinstance(screen, RunScreen) and screen.job.draw is not None
+        for kind, name in (("sheet", "SHARD 5"), ("signing_sheet", "KEY SHARD 5")):
+            # More sheets than this update knows of.
+            drawn = screen.job.draw(DocumentPages(kind=kind, pages=1, number=5, total=6))
+            assert (drawn.kind, drawn.name) == (kind, name)
+            assert drawn.page.codes
+            # The only one, and one of which nobody knows how many there are.
+            for number, total in ((1, 1), (1, None)):
+                alone = DocumentPages(kind=kind, pages=1, number=number, total=total)
+                assert screen.job.draw(alone).page.codes

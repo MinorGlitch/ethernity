@@ -484,10 +484,10 @@ def kit_job(state: PrintKitTaskState, plan: PagePlan, place: KitPlace, folder: P
     )
 
 
-def _drawn(state: PrintKitTaskState, document: DocumentPages) -> Document:
+def _drawn(state: PrintKitTaskState, document: DocumentPages, page: int = 1) -> Document:
     printed = PrintedDocument("kit", made_by="kit")
-    page = page_sketch(state.design, state.paper_size, printed, 1, document.pages)
-    return Document(kind="kit", page=page, name="KIT", pages=document.pages)
+    sketch = page_sketch(state.design, state.paper_size, printed, page, document.pages)
+    return Document(kind="kit", page=sketch, name="KIT", pages=document.pages)
 
 
 __all__ = ["Kit", "kit_job"]

@@ -65,6 +65,21 @@ class OpenDialog:
     def sees(self, *words: str) -> bool:
         return self.desk.sees(*words)
 
+    def says(self, *words: str) -> bool:
+        """Whether the screen shows these words, also when the panel breaks them into lines."""
+        text = self.desk.text
+        panel = " ".join(" ".join(self.panel_lines(text)).split())
+        return all(word in panel or word in text for word in words)
+
+    def panel_lines(self, text: str) -> list[str]:
+        """What the panel on the right has of each line of the screen. Empty without a panel."""
+        regions = [panel.region for panel in self.host.screen.query(".panel")]
+        return [
+            line[region.x + 1 : region.right].strip()
+            for region in regions
+            for line in text.splitlines()
+        ]
+
     async def wait_to_see(self, *words: str) -> None:
         await self.desk.until(lambda: self.sees(*words), " and ".join(map(repr, words)))
 

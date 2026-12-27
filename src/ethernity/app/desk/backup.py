@@ -1031,14 +1031,14 @@ def _sheets_needed(state: BackupTaskState) -> int:
     return 0 if recovery is None else recovery.required
 
 
-def _drawn(state: BackupTaskState, document: DocumentPages) -> Document:
+def _drawn(state: BackupTaskState, document: DocumentPages, page: int = 1) -> Document:
     """One PDF of the backup, with its number in the name."""
 
     printed = _printed(document, state.facts())
     name = _SHORT_NAMES[document.kind]
     return Document(
         kind=document.kind,
-        page=page_sketch(state.design, state.paper_size, printed, 1, document.pages),
+        page=page_sketch(state.design, state.paper_size, printed, page, document.pages),
         name=name if document.number is None else f"{name} {document.number}",
         pages=document.pages,
     )

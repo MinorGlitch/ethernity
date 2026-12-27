@@ -1,10 +1,77 @@
-/* The two tests to choose from, and a line for each page of a scan.
-   The box, the words and the bar of the dialog are in run.tcss. */
+/* The test of what was saved. It lies on the panels of the run screen, in the same places.
+   ``run.tcss`` has what they share. */
 
 CheckDialog {
-    TestList {
+    align: left top;
+
+    /* The first lines of the run screen stay in view. */
+    .panels {
+        margin: 3 1 1 1;
+    }
+    .left {
+        padding: 1 2;
+    }
+    ScanPicture,
+    KeyTestPicture {
+        width: 1fr;
+        height: 1fr;
+        padding: 0;
+    }
+    KeyTestPicture {
+        display: none;
+    }
+    &.-pdfs {
+        ScanPicture {
+            display: none;
+        }
+        KeyTestPicture {
+            display: block;
+        }
+    }
+    .words {
+        height: 1fr;
+        margin: 0 0 1 0;
+        scrollbar-gutter: stable;
+    }
+    CheckWords {
         height: auto;
-        margin: 1 0 0 0;
+    }
+    .ask,
+    .reason {
+        width: 100%;
+    }
+    .ask {
+        text-style: bold;
+    }
+    .reason {
+        color: $muted;
+    }
+    &.-passed {
+        .panel {
+            border-left: wide $success;
+        }
+        .ask {
+            color: $success;
+        }
+    }
+    &.-failed {
+        .panel {
+            border-left: wide $error;
+        }
+        .ask {
+            color: $error;
+        }
+    }
+    Footer {
+        dock: bottom;
+        margin: 0;
+        padding: 0 0 0 1;
+    }
+
+    TestList {
+        dock: bottom;
+        height: auto;
+        padding: 0 1 0 0;
         background: transparent;
     }
     TestItem,
@@ -21,6 +88,9 @@ CheckDialog {
         .about {
             color: $muted;
         }
+    }
+    TestItem:first-child {
+        margin: 0 0 1 0;
     }
     TestItem.-hovered {
         background: $raised-quiet;
@@ -44,7 +114,8 @@ CheckDialog {
         &.-some {
             display: block;
         }
-        Horizontal {
+        Horizontal,
+        Vertical {
             height: auto;
         }
         .sign {
@@ -57,11 +128,11 @@ CheckDialog {
         .-bad .sign {
             color: $error;
         }
-        .name {
-            width: 30;
+        .name,
+        .about {
+            width: 100%;
         }
         .about {
-            width: 1fr;
             color: $muted;
         }
     }

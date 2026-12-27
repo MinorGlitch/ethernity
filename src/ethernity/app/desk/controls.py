@@ -15,7 +15,7 @@ from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal
+from textual.containers import Horizontal, VerticalScroll
 from textual.content import Content
 from textual.message import Message
 from textual.reactive import reactive
@@ -781,6 +781,35 @@ class DocumentList(ListView):
 
     def action_step_design(self, step: int) -> None:
         self.post_message(self.DesignStepped(self, step))
+
+
+class Scroller(VerticalScroll):
+    """A place that tells the line of keys whether there is more in it than is in view."""
+
+    above: reactive[bool] = reactive(False, bindings=True)
+    below: reactive[bool] = reactive(False, bindings=True)
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        self._look_for_more()
+
+    def watch_virtual_size(self) -> None:
+        # What is in it can grow while the place itself keeps its size.
+        self._look_for_more()
+
+    def on_resize(self) -> None:
+        self._look_for_more()
+
+    def _look_for_more(self) -> None:
+        self.above = self.scroll_y > 0
+        self.below = self.scroll_y < self.max_scroll_y
+
+
+class Overflow(Scroller):
+    """A place that takes the keys only while there is more in it than fits."""
+
+    def allow_focus(self) -> bool:
+        return self.show_vertical_scrollbar and super().allow_focus()
 
 
 class DocTabs(Tabs, can_focus=False):
