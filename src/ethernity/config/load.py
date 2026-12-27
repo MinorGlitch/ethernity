@@ -337,6 +337,10 @@ def _parse_ui_defaults(cfg: dict[str, object]) -> UiDefaults:
             field="ui.show_internals",
             default=False,
         ),
+        theme=cast(
+            str, config_validation.normalize_value("ui.theme", cfg.get("theme", "ethernity"))
+        ),
+        see_through=_parse_bool(cfg.get("see_through"), field="ui.see_through", default=False),
     )
 
 

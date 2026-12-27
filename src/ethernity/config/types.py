@@ -63,6 +63,8 @@ class UiDefaults:
     no_color: bool = False
     no_animations: bool = False
     show_internals: bool = False
+    theme: str = "ethernity"
+    see_through: bool = False
 
 
 @dataclass(frozen=True)

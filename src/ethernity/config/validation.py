@@ -41,6 +41,8 @@ class _ValueRule:
     choices: tuple[str, ...] = ()
     optional: bool = False
     maximum: int | None = None
+    # What an empty string stands for.
+    empty: str | None = None
 
 
 # Only editable values belong here. TOML defaults and additional QR drawing parameters
@@ -80,8 +82,9 @@ _VALUE_RULES = {
     },
     **{
         f"ui.{name}": _ValueRule("bool")
-        for name in ("quiet", "no_color", "no_animations", "show_internals")
+        for name in ("quiet", "no_color", "no_animations", "show_internals", "see_through")
     },
+    "ui.theme": _ValueRule("string", empty="ethernity"),
     "updates.check": _ValueRule("bool"),
     "debug.max_bytes": _ValueRule("int", optional=True),
 }
@@ -151,7 +154,7 @@ def normalize_value(field: str, value: object) -> object:
         except ValueError as exc:
             raise ConfigValueError(field, "choice", str(exc)) from exc
         return normalized.lower()
-    return normalized or None
+    return normalized or rule.empty
 
 
 def _normalize_integer(value: object, *, field: str, rule: _ValueRule) -> int | None:

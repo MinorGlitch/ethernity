@@ -66,6 +66,12 @@ quiet = false
 no_color = false
 no_animations = false
 show_internals = false
+# The colours of the app: ethernity, catppuccin, catppuccin-latte, gruvbox, nord, tokyo-night,
+# terminal (the colours of the terminal itself), or the name of a file in the folder "themes"
+# beside this one, without its ".toml".
+theme = "ethernity"
+# true: the background of the terminal shows behind the app.
+see_through = false
 
 [updates]
 # true: the app asks GitHub once a day whether a new version is out. "ethernity run" never does.

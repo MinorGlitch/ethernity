@@ -480,6 +480,8 @@ quiet = true
 no_color = true
 no_animations = true
 show_internals = true
+theme = " nord "
+see_through = true
 
 [updates]
 check = true
@@ -508,8 +510,35 @@ max_bytes = 4096
         self.assertTrue(config.cli_defaults.ui.no_color)
         self.assertTrue(config.cli_defaults.ui.no_animations)
         self.assertTrue(config.cli_defaults.ui.show_internals)
+        self.assertEqual(config.cli_defaults.ui.theme, "nord")
+        self.assertTrue(config.cli_defaults.ui.see_through)
         self.assertTrue(config.cli_defaults.updates.check)
         self.assertEqual(config.cli_defaults.debug.max_bytes, 4096)
+
+    def test_the_usual_look_needs_no_theme_in_the_file(self) -> None:
+        for section in (
+            "",
+            "[ui]\nquiet = true\n",
+            "ui = { quiet = true }\n",
+            '[ui]\ntheme = ""\n',
+        ):
+            with self.subTest(section), tempfile.TemporaryDirectory() as tmpdir:
+                path = Path(tmpdir) / "config.toml"
+                path.write_text(
+                    self._with_required_qr_payload_codec(section or "[ui]\n"), encoding="utf-8"
+                )
+                look = load_app_config(path=path).cli_defaults.ui
+                self.assertEqual((look.theme, look.see_through), ("ethernity", False))
+
+    def test_a_theme_that_is_not_text_is_refused(self) -> None:
+        for line in ("theme = 3", "theme = ['nord']", "see_through = 'yes'"):
+            with self.subTest(line), tempfile.TemporaryDirectory() as tmpdir:
+                path = Path(tmpdir) / "config.toml"
+                path.write_text(
+                    self._with_required_qr_payload_codec(f"[ui]\n{line}\n"), encoding="utf-8"
+                )
+                with self.assertRaisesRegex(ValueError, "^ui[.]"):
+                    load_app_config(path=path)
 
     def test_load_cli_defaults_parses_unset_sentinels(self) -> None:
         toml = """

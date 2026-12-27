@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import re
 import shutil
 import tomllib
@@ -442,9 +443,14 @@ def _migrate_user_config(path: Path) -> bool:
     if not backup_path.exists():
         shutil.copyfile(path, backup_path)
 
-    temp_path = path.with_name(f"{path.name}.tmp")
-    temp_path.write_text(updated, encoding="utf-8")
-    temp_path.replace(path)
+    # The file may be a link to one that is kept elsewhere. It stays one where that is possible.
+    target = path.resolve()
+    if not os.access(target.parent, os.W_OK):
+        target = path
+    newline = "\r\n" if b"\r\n" in path.read_bytes() else "\n"
+    temp_path = target.with_name(f"{target.name}.tmp")
+    temp_path.write_text(updated, encoding="utf-8", newline=newline)
+    temp_path.replace(target)
     return True
 
 
@@ -532,6 +538,26 @@ def _add_missing_update_check(text: str) -> str | None:
         return None
 
 
+def _add_missing_theme(text: str) -> str | None:
+    """Add `ui.theme` and `ui.see_through`, with the usual look, when they are absent."""
+
+    try:
+        before = tomllib.loads(text)
+        interface = before.get("ui", {})
+        if not isinstance(interface, dict):
+            return None
+        usual = {"theme": "ethernity", "see_through": False}
+        added = {key: value for key, value in usual.items() if key not in interface}
+        changed = text
+        for key, value in added.items():
+            changed = _upsert_table_key(changed, table="ui", key=key, value=json.dumps(value))
+        # An inline table can't be added to this way.
+        done = tomllib.loads(changed) == {**before, "ui": {**interface, **added}}
+    except tomllib.TOMLDecodeError:
+        return None
+    return changed if done and added else None
+
+
 _CONFIG_MIGRATIONS: tuple[ConfigMigrationStep, ...] = (
     ConfigMigrationStep(
         migration_id="2026_03_defaults_backup_qr_payload_codec",
@@ -541,6 +567,7 @@ _CONFIG_MIGRATIONS: tuple[ConfigMigrationStep, ...] = (
         migration_id="2026_12_updates_check",
         apply=_add_missing_update_check,
     ),
+    ConfigMigrationStep(migration_id="2026_12_ui_theme", apply=_add_missing_theme),
 )
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -198,6 +199,15 @@ qr_payload_codec = "raw"
         )
         parsed = tomllib.loads(updated)
         self.assertEqual(parsed["defaults"]["backup"]["output_dir"], "D:/target")
+
+    def test_upsert_table_key_adds_below_the_last_key_of_the_table(self) -> None:
+        text = "[ui]\nquiet = true\n\n# About updates.\n[updates]\ncheck = true\n"
+        added = installer._upsert_table_key(text, table="ui", key="new", value="1")
+        self.assertEqual(added, text.replace("quiet = true\n", "quiet = true\nnew = 1\n"))
+
+        empty = "[ui]\n\n# About updates.\n[updates]\n"
+        added = installer._upsert_table_key(empty, table="ui", key="new", value="1")
+        self.assertEqual(added, empty.replace("[ui]\n", "[ui]\nnew = 1\n"))
 
     def test_user_config_dir_precedence(self) -> None:
         with mock.patch.dict(
@@ -455,6 +465,37 @@ qr_payload_codec = "raw"
             with self.subTest(text):
                 self.assertIsNone(installer._add_missing_update_check(text))
 
+    def test_add_missing_theme_keeps_the_rest(self) -> None:
+        cases = {
+            "no table": "[page]\nsize = 'A4' # mine\n",
+            "no keys": "[ui]\nquiet = true # mine\n\n[updates]\ncheck = true\n",
+            "one of them": '[ui]\ntheme = "nord" # mine\n',
+            "dotted": "ui.quiet = true # mine\n",
+            "Windows": "[ui]\r\nquiet = true # mine\r\n[page]\r\n",
+            "empty": "",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                migrated = installer._add_missing_theme(text) or ""
+                before = tomllib.loads(text)
+                usual = {"theme": "ethernity", "see_through": False}
+                self.assertEqual(
+                    tomllib.loads(migrated), {**before, "ui": {**usual, **before.get("ui", {})}}
+                )
+                self.assertEqual("# mine" in migrated, "# mine" in text)
+                self.assertEqual(migrated.count("\r\n") > 0, "\r\n" in text)
+                self.assertIsNone(installer._add_missing_theme(migrated))
+
+    def test_add_missing_theme_leaves_other_files_alone(self) -> None:
+        for text in (
+            '[ui]\ntheme = "nord"\nsee_through = true\n',
+            "ui = { quiet = true }\n",
+            "ui = 3\n",
+            "[ui\n",
+        ):
+            with self.subTest(text):
+                self.assertIsNone(installer._add_missing_theme(text))
+
     def test_the_new_table_is_the_one_in_the_shipped_config(self) -> None:
         shipped = installer.DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
         self.assertIn("\n".join(installer._UPDATES_TABLE) + "\n", shipped)
@@ -480,8 +521,51 @@ qr_payload_codec = "raw"
                 migrated = tomllib.loads(path.read_text(encoding="utf-8"))
                 self.assertEqual(migrated["page"], {"size": "LETTER"})
                 self.assertEqual(migrated["updates"], {"check": False})
+                self.assertEqual(migrated["ui"], {"theme": "ethernity", "see_through": False})
                 kept = path.with_name("config.toml.bak")
                 self.assertEqual(kept.read_text(encoding="utf-8"), original)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows needs a right to make links")
+    def test_a_migrated_file_keeps_its_line_endings_and_stays_a_link(self) -> None:
+        for ending in ("\n", "\r\n"):
+            with self.subTest(ending), tempfile.TemporaryDirectory() as tmpdir:
+                kept = Path(tmpdir) / "dotfiles" / "ethernity.toml"
+                path = Path(tmpdir) / "ethernity" / "config.toml"
+                kept.parent.mkdir()
+                path.parent.mkdir()
+                kept.write_text('[page]\nsize = "A5" # mine\n', encoding="utf-8", newline=ending)
+                path.symlink_to(kept)
+
+                with mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmpdir}):
+                    installer.migrate_existing_user_config()
+
+                self.assertTrue(path.is_symlink())
+                migrated = kept.read_bytes().decode()
+                self.assertIn('theme = "ethernity"', migrated)
+                self.assertIn(f'size = "A5" # mine{ending}', migrated)
+                self.assertEqual(migrated.replace(ending, ""), "".join(migrated.splitlines()))
+                self.assertEqual(sorted(kept.parent.iterdir()), [kept])
+
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "Nothing is locked here")
+    def test_a_link_into_a_locked_folder_is_replaced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            kept = Path(tmpdir) / "store" / "ethernity.toml"
+            path = Path(tmpdir) / "ethernity" / "config.toml"
+            kept.parent.mkdir()
+            path.parent.mkdir()
+            kept.write_text('[page]\nsize = "A5"\n', encoding="utf-8")
+            path.symlink_to(kept)
+            kept.parent.chmod(0o500)
+            try:
+                with mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmpdir}):
+                    installer.migrate_existing_user_config()
+            finally:
+                kept.parent.chmod(0o700)
+
+            self.assertFalse(path.is_symlink())
+            self.assertIn('size = "A5"', path.read_text(encoding="utf-8"))
+            self.assertIn('theme = "ethernity"', path.read_text(encoding="utf-8"))
+            self.assertNotIn("theme", kept.read_text(encoding="utf-8"))
 
     def test_apply_config_migrations_runs_in_order(self) -> None:
         steps = (
