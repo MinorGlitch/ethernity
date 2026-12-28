@@ -39,7 +39,7 @@ async def writing_session(
     """Run ``--web`` as its own process group, with one browser tab in the middle of a write."""
     (directory / "input.txt").write_text("test input")
     (directory / "out").mkdir()
-    python_path = filter(None, (os.environ.get("PYTHONPATH"), str(SERVER.parents[2])))
+    python_path = filter(None, (os.environ.get("PYTHONPATH"), str(SERVER.parents[3])))
     server = await asyncio.create_subprocess_exec(
         sys.executable,
         str(SERVER),
