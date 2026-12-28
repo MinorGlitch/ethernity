@@ -51,7 +51,7 @@ from ethernity.workflows.recovery.service import (
     prepare_recover_plan,
 )
 from ethernity.workflows.shared.requests import RecoveryRequest
-from tests.support.process import suppress_output
+from tests.support.commands import suppress_output
 from tests.support.quick_age import encrypt_quickly
 
 TEST_SIGNING_SEED = b"\x11" * 32

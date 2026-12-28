@@ -12,12 +12,12 @@ from ethernity.app.desk.versions_panel import version_rows
 from ethernity.tasks.backup_snapshot import BackupSource, OpenTask
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.rebuild import DOES_NOT_FIT, RebuildCount
+from tests.support.commands import needs_folder_rights
 from tests.support.desk import PATIENCE, wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import locked_snapshot, open_snapshot, sheet
 from tests.support.desk_rebuild import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
 from tests.support.desk_restore import with_versions
-from tests.support.locked_folder import needs_folder_rights
 
 FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
 

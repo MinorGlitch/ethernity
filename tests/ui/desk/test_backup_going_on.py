@@ -13,10 +13,10 @@ import pytest
 
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.models import TaskIssue
+from tests.support.commands import needs_folder_rights
 from tests.support.desk import wait_for_the_test
 from tests.support.desk_backup import HeldBackupCount, HeldFolderCheck, on_the_desk, open_new_backup
 from tests.support.desk_dialogs import some_records
-from tests.support.locked_folder import needs_folder_rights
 
 # A line break for a file name. Windows refuses the usual one there, but takes this other one (NEL).
 LINE_BREAK = "\x85" if sys.platform == "win32" else "\n"

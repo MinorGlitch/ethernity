@@ -23,7 +23,7 @@ from ethernity.encoding.framing import Frame, FrameType
 from ethernity.workflows.recovery import inputs as recover_inputs, planning as recover_plan
 from ethernity.workflows.recovery.frame_inputs import FrameInputResult, NoQrFramesError
 from ethernity.workflows.shared.requests import RecoveryRequest
-from tests.support.environment import home_environment
+from tests.support.commands import home_environment
 
 
 class TestRecoverPlanPathNormalization(unittest.TestCase):

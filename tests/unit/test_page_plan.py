@@ -38,7 +38,7 @@ from ethernity.tasks.page_plan import (
 )
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.readiness import backup_readiness
-from tests.support.locked_folder import locked_folder
+from tests.support.commands import locked_folder
 
 SECRET = "zulu-marmalade-4471"
 FILE_KINDS: dict[str, DocumentKind] = {

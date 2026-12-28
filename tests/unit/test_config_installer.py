@@ -27,7 +27,7 @@ from unittest import mock
 import ethernity.config.install as installer
 import ethernity.config.paths as config_paths
 from ethernity.core import app_paths
-from tests.support.environment import home_environment
+from tests.support.commands import home_environment
 
 
 def _create_design(root: Path, name: str) -> Path:

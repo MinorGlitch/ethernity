@@ -29,7 +29,7 @@ from ethernity.workflows.shared.requests import (
     BackupRequest,
     RecoveryRequest,
 )
-from tests.support.process import suppress_output, temp_env
+from tests.support.commands import suppress_output, temp_env
 
 TEST_PASSPHRASE = "extension-integration-passphrase"
 

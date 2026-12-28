@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 from ethernity.tasks.backup_snapshot import BackupSource, OpenProblem, WayOn
+from tests.support.commands import needs_folder_rights
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import HeldChecks, held_signatures, locked_snapshot, open_snapshot
 from tests.support.desk_pictures import MANY_FILES
 from tests.support.desk_restore import held_place, open_restore, with_files
-from tests.support.locked_folder import needs_folder_rights
 
 
 @on_the_desk

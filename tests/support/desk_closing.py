@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.environment import home_environment
+from tests.support.commands import home_environment
 
 if sys.platform == "win32":
     pytest.skip("Windows consoles do not send these signals", allow_module_level=True)

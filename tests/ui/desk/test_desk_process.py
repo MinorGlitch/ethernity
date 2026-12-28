@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from tests.support.environment import home_environment
+from tests.support.commands import home_environment
 
 ROOT = Path(__file__).parents[3]
 

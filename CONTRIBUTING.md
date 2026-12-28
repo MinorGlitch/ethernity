@@ -171,7 +171,7 @@ uv run pytest tests/ui --store-durations --clean-durations \
 
 For background workers, use the bounded wait `Desk.until` in `tests/support/desk.py`.
 Wait for the state change the test needs, such as a completed worker. Use the `set_home` fixture
-for home-directory overrides; unittest-based tests use `tests.support.environment.home_environment`.
+for home-directory overrides; unittest-based tests use `tests.support.commands.home_environment`.
 
 Layout suites can opt into `reuse_qr_images` to reuse identical payload/configuration images.
 `rendered_sample` supplies a private copy of a shared sample PDF for output-validation tests.

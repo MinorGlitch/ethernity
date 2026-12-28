@@ -18,7 +18,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from tests.support.process import cli_subprocess_timeout_seconds
+from tests.support.commands import cli_subprocess_timeout_seconds
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _FIXTURE_PATH = _PROJECT_ROOT / "tests" / "fixtures" / "recovery_parse_vectors.json"

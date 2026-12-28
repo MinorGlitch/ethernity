@@ -13,11 +13,11 @@ import pytest
 from ethernity.app.desk.files_picture import FilesPicture
 from ethernity.tasks.endings.restore import RestoreStories
 from ethernity.tasks.models import TaskExecutionResult
+from tests.support.commands import needs_folder_rights
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import FILES, open_snapshot
 from tests.support.desk_pictures import MANY_FILES
 from tests.support.desk_restore import RestoreDesk, open_restore, with_files
-from tests.support.locked_folder import needs_folder_rights
 
 UNSIGNED = open_snapshot(signatures="missing", unsigned=True)
 

@@ -32,7 +32,7 @@ from ethernity.workflows.shared.outputs import (
     prepare_backup_output_dir,
     write_recovered_outputs,
 )
-from tests.support.environment import home_environment
+from tests.support.commands import home_environment
 
 
 class TestOutputFiles(unittest.TestCase):

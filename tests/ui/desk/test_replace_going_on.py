@@ -8,6 +8,7 @@ import pytest
 
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
+from tests.support.commands import needs_folder_rights
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import HeldChecks, open_snapshot
 from tests.support.desk_replace import (
@@ -16,7 +17,6 @@ from tests.support.desk_replace import (
     shards_refused_at_the_end,
     shards_saved_at_once,
 )
-from tests.support.locked_folder import needs_folder_rights
 
 
 @on_the_desk

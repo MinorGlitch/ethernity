@@ -25,7 +25,7 @@ from ethernity.tasks.readiness import (
     is_counting,
     review_waits_for_count,
 )
-from tests.support.locked_folder import locked_folder
+from tests.support.commands import locked_folder
 
 READ_ONLY = TaskIssue(code="SAVE_FOLDER_READ_ONLY", message="this folder is read-only")
 CHANGE_FOLDER = WayOut("change_folder", "Change folder")

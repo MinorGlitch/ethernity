@@ -35,10 +35,7 @@ from ethernity.encoding.qr_payloads import (
 )
 from ethernity.formats.document_codec import decode_backup_document
 from ethernity.qr.scan import scan_qr_payloads
-from tests.support.process import (
-    build_cli_env,
-    cli_subprocess_timeout_seconds,
-)
+from tests.support.commands import build_cli_env, cli_subprocess_timeout_seconds
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CONFIG_PATH = DEFAULT_CONFIG_PATH

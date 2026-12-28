@@ -10,7 +10,7 @@ import pytest
 
 from ethernity.core import app_paths
 from tests.support.calm import WAITS, pause_until_calm
-from tests.support.environment import app_folders, home_environment
+from tests.support.commands import app_folders, home_environment
 from tests.support.process_clock import use_an_exact_process_clock
 
 # For the real app in other processes. The first setup and the question about new versions would

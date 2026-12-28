@@ -44,10 +44,7 @@ from tests.e2e._replacement_fixture_support import (
     replacement_cases_for_scenario,
     replacement_cli_args,
 )
-from tests.support.process import (
-    build_cli_env,
-    cli_subprocess_timeout_seconds,
-)
+from tests.support.commands import build_cli_env, cli_subprocess_timeout_seconds
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CONFIG_PATH = DEFAULT_CONFIG_PATH
