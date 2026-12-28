@@ -19,7 +19,7 @@ from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
 from tests.rendering.fallback_lines import GAP_MM, MONO, ROW_MM, lay_out, lines_of, plain, width_for
-from tests.support.template_samples import A4, LARGE_PAPER, LETTER, PRINTED_PAPERS
+from tests.support.samples import A4, LARGE_PAPER, LETTER, PRINTED_PAPERS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 

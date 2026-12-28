@@ -9,13 +9,8 @@ from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, en
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
-from tests.rendering.fallback_lines import (
-    RECOVERY_DESIGNS,
-    RECOVERY_PAPERS,
-    characters_in,
-    characters_of,
-    long_recovery,
-)
+from tests.rendering.fallback_lines import characters_in, characters_of, long_recovery
+from tests.support.samples import RECOVERY_DESIGNS, RECOVERY_PAPERS
 
 LARGEST_MAIN_FRAME = Frame(
     version=VERSION,

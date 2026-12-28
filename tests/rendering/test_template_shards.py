@@ -25,7 +25,8 @@ from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.template import Template
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.template_samples import DESIGNS, LAID_OUT_PAPERS, inputs_for
+from tests.support.samples import DESIGNS, LAID_OUT_PAPERS
+from tests.support.template_samples import inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 

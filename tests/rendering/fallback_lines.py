@@ -22,18 +22,12 @@ from ethernity.render.doc_types import DOC_TYPE_RECOVERY
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import Template
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
-from tests.support.template_samples import LAID_OUT_PAPERS, inputs_for
+from tests.support.samples import LAID_OUT_PAPERS
+from tests.support.template_samples import inputs_for
 
 MONO = {"family": "Courier", "size_pt": 7, "color": "#000000"}
 ROW_MM = 4
 GAP_MM = 1.5
-RECOVERY_DESIGNS = tuple(
-    name
-    for name, design in list_design_definitions().items()
-    if DOC_TYPE_RECOVERY in design.documents
-)
-# The papers of ``long_recovery``; the last is the smallest one that a design declares.
-RECOVERY_PAPERS = ("A4", "LETTER", "MINIMUM")
 # What a line of a core font is higher than its size.
 _CORE_LINE = 1.055
 

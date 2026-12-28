@@ -8,13 +8,8 @@ import pytest
 from ethernity.core.bounds import MAX_FALLBACK_LINES, MAX_MAIN_FRAME_DATA_BYTES
 from ethernity.encoding.framing import encode_frame
 from ethernity.render.backend_dispatch import plan_document_summary
-from tests.rendering.fallback_lines import (
-    RECOVERY_DESIGNS,
-    RECOVERY_PAPERS,
-    characters_in,
-    characters_of,
-    long_recovery,
-)
+from tests.rendering.fallback_lines import characters_in, characters_of, long_recovery
+from tests.support.samples import RECOVERY_DESIGNS, RECOVERY_PAPERS
 
 
 @pytest.mark.parametrize("paper", RECOVERY_PAPERS)

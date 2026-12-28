@@ -4,28 +4,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from ethernity.encoding.framing import VERSION, Frame, FrameType
-from ethernity.page_sizes import PAPER_SIZES, PaperSize
-from ethernity.render.designs import list_design_definitions
+from ethernity.page_sizes import PaperSize
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, ShardPosition
-
-DESIGNS = tuple(list_design_definitions())
-
-A4, LETTER, A5 = PAPER_SIZES["A4"], PAPER_SIZES["LETTER"], PAPER_SIZES["A5"]
-LAID_OUT_PAPERS = (
-    A4,
-    LETTER,
-    # The part of a page that A4 and Letter have in common.
-    PaperSize("A4_BY_LETTER", "A4 wide, Letter high", 210, 279.4),
-    PaperSize("CUSTOM", "Custom", 260, 360),
-    A5,
+from tests.support.samples import (
+    LAID_OUT_PAPERS,
 )
-# Paper that every design prints with its compact layout, though it is larger than A5.
-NARROW_PAPER = PaperSize("CUSTOM", "Custom", 190, 285)
-# Paper that is larger than the drawing of every design: a row of fallback text is longer on it.
-LARGE_PAPER = PaperSize("CUSTOM", "Custom", 250, 353)
-# The papers of the program, and one that is narrower and one that is larger than A4.
-PRINTED_PAPERS = (A4, A5, LETTER, NARROW_PAPER, LARGE_PAPER)
 
 
 def inputs_for(

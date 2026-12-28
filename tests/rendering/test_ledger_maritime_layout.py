@@ -11,7 +11,7 @@ from ethernity.page_sizes import resolve_paper_size
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.template_samples import A5, NARROW_PAPER
+from tests.support.samples import A5, NARROW_PAPER
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
