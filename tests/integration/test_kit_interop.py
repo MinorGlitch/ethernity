@@ -56,38 +56,10 @@ class TestKitInterop(unittest.TestCase):
             )
 
     @unittest.skipIf(shutil.which("node") is None, "node runtime is required")
-    def test_python_backup_extracts_in_kit_direct_mode(self) -> None:
-        input_files = (
-            BackupFile(path="plain.txt", data=b"hello", mtime=1700000000),
-            BackupFile(path="notes.bin", data=b"\x01\x02\x03", mtime=None),
-        )
-        manifest, payload = build_manifest_and_payload(
-            input_files,
-            sealed=True,
-            input_origin="file",
-            input_roots=(),
-        )
-        manifest_map = manifest.to_cbor()
-        self.assertEqual(
-            manifest_map["path_encoding"],
-            "direct",
-            msg="fixture must exercise direct-mode manifests",
-        )
-        backup_document = encode_backup_document(payload, manifest)
-        extracted = self._extract_files_with_kit(backup_document)
-        self.assertEqual(
-            extracted,
-            {
-                "notes.bin": b"\x01\x02\x03",
-                "plain.txt": b"hello",
-            },
-        )
-
-    @unittest.skipIf(shutil.which("node") is None, "node runtime is required")
     def test_python_backup_with_leading_bom_path_extracts_in_kit(self) -> None:
         # U+FEFF is ordinary path data; a decoder that strips it rejects the whole manifest.
         input_files = (
-            BackupFile(path="﻿notes.txt", data=b"bom", mtime=1700000000),
+            BackupFile(path="﻿notes.txt", data=b"\x01\x02\x03", mtime=1700000000),
             BackupFile(path="plain.txt", data=b"hello", mtime=None),
         )
         manifest, payload = build_manifest_and_payload(
@@ -96,9 +68,14 @@ class TestKitInterop(unittest.TestCase):
             input_origin="file",
             input_roots=(),
         )
+        self.assertEqual(
+            manifest.to_cbor()["path_encoding"],
+            "direct",
+            msg="fixture must exercise direct-mode manifests",
+        )
         backup_document = encode_backup_document(payload, manifest)
         extracted = self._extract_files_with_kit(backup_document)
-        self.assertEqual(extracted, {"﻿notes.txt": b"bom", "plain.txt": b"hello"})
+        self.assertEqual(extracted, {"﻿notes.txt": b"\x01\x02\x03", "plain.txt": b"hello"})
 
     @unittest.skipIf(shutil.which("node") is None, "node runtime is required")
     def test_python_backup_extracts_in_kit_prefix_table_mode(self) -> None:

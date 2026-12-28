@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -236,23 +238,33 @@ def test_generated_check_rejects_authentication_failure_instead_of_prompting_for
     assert not temporary_checks
 
 
-def test_generated_check_cleans_temporary_files_after_execution_failure(
+def _fail_after_write(error: BaseException):
+    def recover(request: RecoveryPlan, **options):
+        assert request.output_path is not None
+        Path(request.output_path).write_bytes(b"partial recovered plaintext")
+        raise error
+
+    return recover
+
+
+def test_generated_check_removes_partial_plaintext_when_recovery_does_not_finish(
     monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks
 ) -> None:
     main, sheets, _ = signed_frames
     _scan_frames(monkeypatch, (*main, *sheets))
+    request = GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),))
 
-    def fail_after_write(request: RecoveryPlan, **options):
-        assert request.output_path is not None
-        Path(request.output_path).write_bytes(b"partial recovered plaintext")
-        raise ValueError("failed file validation")
+    for error, message in (
+        (ValueError("failed file validation"), "failed file validation"),
+        (OperationCancelled(), None),
+    ):
+        temporary_checks.clear()
+        monkeypatch.setattr(recovery_check, "execute_recover_plan", _fail_after_write(error))
+        with pytest.raises(type(error), match=message):
+            check_generated_recovery(request)
 
-    monkeypatch.setattr(recovery_check, "execute_recover_plan", fail_after_write)
-    with pytest.raises(ValueError, match="failed file validation"):
-        check_generated_recovery(GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),)))
-
-    assert temporary_checks
-    assert all(not path.exists() for path in temporary_checks)
+        assert temporary_checks, repr(error)
+        assert all(not path.exists() for path in temporary_checks), repr(error)
 
 
 def test_generated_check_preserves_root_and_update_ancestry_from_payload_inputs(
@@ -354,19 +366,30 @@ def test_prompt_retry_reuses_scanning_and_authentication_with_a_fresh_check_sess
     assert temporary_checks and all(not path.exists() for path in temporary_checks)
 
 
-def test_generated_check_removes_partial_plaintext_on_cancellation(
-    monkeypatch: pytest.MonkeyPatch,
-    signed_frames,
-    temporary_checks,
+def test_generated_check_recovers_renamed_frozen_pdfs_and_keeps_sources_unchanged(
+    tmp_path: Path, temporary_checks
 ) -> None:
-    main, sheets, _ = signed_frames
-    _scan_frames(monkeypatch, (*main, *sheets))
+    fixture = _FIXTURES / "v1_0/golden/base64/sharded_embedded"
+    snapshot = json.loads((fixture / "snapshot.json").read_text(encoding="utf-8"))
+    source_paths = [
+        fixture / "backup/qr_document.pdf",
+        *sorted((fixture / "backup").glob("shard-*.pdf")),
+    ]
+    supplied: list[Path] = []
+    for index, source in enumerate(source_paths):
+        renamed = tmp_path / f"page-{index}.pdf"
+        shutil.copyfile(source, renamed)
+        supplied.append(renamed)
+    original_hashes = [hashlib.sha256(path.read_bytes()).digest() for path in supplied]
 
-    def cancel_after_write(plan, **options):
-        Path(plan.output_path).write_bytes(b"temporary plaintext")
-        raise OperationCancelled
+    result = check_generated_recovery(GeneratedRecoveryCheckRequest(documents=tuple(supplied)))
 
-    monkeypatch.setattr(recovery_check, "execute_recover_plan", cancel_after_write)
-    with pytest.raises(OperationCancelled):
-        check_generated_recovery(GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),)))
-    assert temporary_checks and all(not path.exists() for path in temporary_checks)
+    assert result.file_count == len(snapshot["manifest_projection"]["files"])
+    assert result.total_bytes == sum(
+        entry["size"] for entry in snapshot["manifest_projection"]["files"]
+    )
+    assert result.recovery_sheet_count == 2
+    assert [hashlib.sha256(path.read_bytes()).digest() for path in supplied] == original_hashes
+    assert temporary_checks
+    assert all(not path.exists() for path in temporary_checks)
+    assert set(tmp_path.iterdir()) == set(supplied)
