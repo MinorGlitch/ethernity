@@ -1,13 +1,16 @@
 """Take pictures of the desk that are the same on every machine, and check that none is left over.
 
 A file ``tests/visual/test_desk_<name>.py`` lists its pictures in ``PICTURES`` and checks each one
-with ``check_picture``. The lists are found by the name of the file, so nobody edits a shared one.
+with ``check_picture``: it compares an SVG screenshot with the one that was looked at and accepted.
+The lists are found by the name of the file, so nobody edits a shared one.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import re
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
@@ -22,6 +25,7 @@ from textual.widgets import Input
 from ethernity.app.desk.run_screen import RunJob, TaskStories
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_estimate import BackupEstimate
+from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot
 from ethernity.tasks.endings import RunStory
 from ethernity.tasks.file_scan import InputMeasure, format_size, measure_inputs
 from ethernity.tasks.models import DocumentKind, TaskExecutionResult, TaskIssue
@@ -29,18 +33,74 @@ from ethernity.tasks.page_plan import BackupCount, PagePlan, count_backup
 from ethernity.tasks.run_ending import RunFailure, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import Desk
+from tests.support.desk_rebuild import RebuildDesk, open_rebuild
+from tests.support.desk_restore import RestoreDesk, open_restore
+from tests.support.opened_backup import with_files
 from tests.support.runs import NEW_FOLDER, OpenRun, backup_job, held_backup, open_run
-from tests.support.samples import (
-    ARCHIVE,
-    CHOSEN,
-    FILES,
-    MANY_FILES,
-    SECRET,
-    UNREADABLE,
-    Size,
-)
+from tests.support.samples import ARCHIVE, CHOSEN, FILES, MANY_FILES, SECRET, UNREADABLE, Size
 from tests.support.screens import HeldBackupCount, NewBackup, made_up_backup_count, open_new_backup
-from tests.visual.snapshot_support import assert_svg_snapshot
+
+
+def assert_svg_snapshot(
+    actual_svg: str,
+    baseline_path: Path,
+    *,
+    update: bool,
+) -> None:
+    """Compare an SVG exactly, leaving a viewable received file when it differs."""
+
+    actual_svg = _normalize_svg(actual_svg)
+    received_path = baseline_path.with_name(f"{baseline_path.stem}.received.svg")
+
+    if update:
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        baseline_path.write_text(actual_svg, encoding="utf-8")
+        received_path.unlink(missing_ok=True)
+        return
+
+    if not baseline_path.exists():
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        received_path.write_text(actual_svg, encoding="utf-8")
+        raise AssertionError(
+            f"Missing TUI SVG baseline: {baseline_path}\n"
+            f"Review the received render at {received_path}, then run this test with "
+            "--update-tui-snapshots."
+        )
+
+    expected_svg = _normalize_svg(baseline_path.read_text(encoding="utf-8"))
+    if actual_svg == expected_svg:
+        received_path.unlink(missing_ok=True)
+        return
+
+    received_path.write_text(actual_svg, encoding="utf-8")
+    expected_digest = hashlib.sha256(expected_svg.encode()).hexdigest()[:12]
+    actual_digest = hashlib.sha256(actual_svg.encode()).hexdigest()[:12]
+    mismatch = _first_mismatch(expected_svg, actual_svg)
+    raise AssertionError(
+        f"TUI SVG changed at {mismatch}.\n"
+        f"Expected {expected_digest}; received {actual_digest}.\n"
+        f"Compare {received_path} with {baseline_path}. If the render is intentional and has "
+        "been reviewed, rerun with --update-tui-snapshots."
+    )
+
+
+def _normalize_svg(svg: str) -> str:
+    svg = svg.replace("\r\n", "\n")
+    svg = re.sub(r"\bterminal-\d+-([\w-]+)", r"terminal-\1", svg)
+    svg = re.sub(r"[ \t]+$", "", svg, flags=re.MULTILINE)
+    return svg.rstrip() + "\n"
+
+
+def _first_mismatch(expected: str, actual: str) -> str:
+    for index, (expected_character, actual_character) in enumerate(
+        zip(expected, actual, strict=False)
+    ):
+        if expected_character != actual_character:
+            line = expected.count("\n", 0, index) + 1
+            line_start = expected.rfind("\n", 0, index) + 1
+            return f"line {line}, column {index - line_start + 1}"
+    return f"byte {min(len(expected), len(actual)) + 1}"
+
 
 SNAPSHOTS = Path(__file__).parents[1] / "visual" / "snapshots"
 
@@ -302,12 +362,79 @@ def picture_faults(listed: Mapping[str, Sequence[Picture]], snapshots: Path) -> 
     return sorted([*empty, *double, *missing, *ownerless])
 
 
+@asynccontextmanager
+async def pictured_rebuild(size: Size, *found: OpenBackupSnapshot) -> AsyncIterator[RebuildDesk]:
+    """The same, with folders on screen that are the same on every machine and on no disk."""
+
+    with TemporaryDirectory() as folder:
+        place = Path(folder).resolve()
+        async with open_rebuild(
+            place,
+            *found,
+            source=BackupSource("folder", (ARCHIVE / "backup-8d44f129",)),
+            check_folder=lambda _state, _folder: None,
+            save_in=place,
+            size=size,
+        ) as desk:
+            yield desk
+
+
+# The 8 files in the pictures: 56.8 KB.
+PICTURED = {name: size for name, size in FILES.items() if name.startswith(CHOSEN)}
+
+
+@asynccontextmanager
+async def pictured_restore(
+    size: tuple[int, int], *found: OpenBackupSnapshot, refusal: TaskIssue | None = None
+) -> AsyncIterator[RestoreDesk]:
+    """The same, with folders on screen that are the same on every machine and on no disk."""
+
+    found = found or (with_files(PICTURED),)
+    source = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
+    with TemporaryDirectory() as folder:
+        place = Path(folder).resolve() / "drive"
+        place.mkdir()
+        async with open_restore(
+            place,
+            *found,
+            source=source,
+            check_folder=lambda _path: refusal,
+            save_in=place / "restored-files",
+            size=size,
+        ) as desk:
+            yield desk
+
+
+def unplugged_restore(error: Callable[[Path], Exception]) -> Callable[[Size], Awaitable[str]]:
+    """The picture of a restore whose drive is gone right after the files were saved to it."""
+
+    async def take(size: Size) -> str:
+        async with pictured_restore(size) as desk:
+
+            def unplug(result: TaskExecutionResult) -> TaskExecutionResult:
+                drive = result.output_paths[0].parents[2]
+                drive.rename(drive.with_name("unplugged"))
+                raise error(drive)
+
+            desk.run.afterwards = unplug
+            await desk.start()
+            await desk.end("Your files may be there")
+            return await photograph(desk.desk)
+
+    return take
+
+
 __all__ = [
+    "PICTURED",
     "Picture",
     "SNAPSHOTS",
+    "assert_svg_snapshot",
     "check_picture",
     "photograph",
     "picture_faults",
     "pictured_backup",
+    "pictured_rebuild",
+    "pictured_restore",
     "pictured_run",
+    "unplugged_restore",
 ]

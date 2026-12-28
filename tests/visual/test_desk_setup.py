@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from tests.support.desk_pictures import Picture, check_picture, home_with, photograph
+from tests.support.pictures import Picture, check_picture, home_with, photograph
 from tests.support.samples import DOUBLE_WINDOW, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.screens import DESIGN, PAPER, SHEETS, NewComputer, see
 

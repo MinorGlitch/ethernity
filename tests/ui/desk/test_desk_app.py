@@ -23,10 +23,10 @@ from ethernity.tasks.held_work import held_work
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support import desk_pictures
+from tests.support import pictures
 from tests.support.cells import stand
 from tests.support.desk import desk, open_desk
-from tests.support.desk_pictures import Picture, check_picture, photograph
+from tests.support.pictures import Picture, check_picture, photograph
 from tests.support.samples import USUAL_WINDOW, Size
 
 SECRET = "correct horse battery staple"
@@ -156,7 +156,7 @@ def test_a_picture_shows_the_desk_once_it_is_complete() -> None:
 def test_pictures_of_the_desk_are_the_same_each_time(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(desk_pictures, "SNAPSHOTS", tmp_path)
+    monkeypatch.setattr(pictures, "SNAPSHOTS", tmp_path)
 
     async def take(size: Size) -> str:
         async with open_desk(DeskApp(settings_file=DEFAULT_CONFIG_PATH), size=size) as opened:

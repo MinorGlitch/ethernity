@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Event
 from typing import Any
 from unittest import mock
@@ -36,7 +35,6 @@ from ethernity.tasks.restore import RestoreTaskState, restore_folder_in
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_event
 from tests.support.desk import Host
-from tests.support.desk_pictures import photograph
 from tests.support.opened_backup import (
     Checker,
     MadeUp,
@@ -44,14 +42,10 @@ from tests.support.opened_backup import (
     Pages,
     open_backup,
     open_snapshot,
-    with_files,
 )
 from tests.support.runs import HeldRun, Told
-from tests.support.samples import ARCHIVE, CHOSEN, FILES, Size
 from tests.support.waiting import wait_for_the_test
 
-# The 8 files in the pictures: 56.8 KB.
-PICTURED = {name: size for name, size in FILES.items() if name.startswith(CHOSEN)}
 # What a run says about the signatures.
 VERIFIED = "Signatures valid; newer updates may be missing"
 NOT_VERIFIED = "Restored without verifying authenticity"
@@ -288,28 +282,6 @@ async def open_restore(
                 await desk.desk.until(lambda: not host.busy, "the end of the run")
 
 
-@asynccontextmanager
-async def pictured_restore(
-    size: tuple[int, int], *found: OpenBackupSnapshot, refusal: TaskIssue | None = None
-) -> AsyncIterator[RestoreDesk]:
-    """The same, with folders on screen that are the same on every machine and on no disk."""
-
-    found = found or (with_files(PICTURED),)
-    source = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
-    with TemporaryDirectory() as folder:
-        place = Path(folder).resolve() / "drive"
-        place.mkdir()
-        async with open_restore(
-            place,
-            *found,
-            source=source,
-            check_folder=lambda _path: refusal,
-            save_in=place / "restored-files",
-            size=size,
-        ) as desk:
-            yield desk
-
-
 @contextmanager
 def held_place() -> Iterator[Event]:
     """Hold back finding a place in the folder that the user chose, until the event is set."""
@@ -327,25 +299,6 @@ def held_place() -> Iterator[Event]:
             end.set()
 
 
-def unplugged_restore(error: Callable[[Path], Exception]) -> Callable[[Size], Awaitable[str]]:
-    """The picture of a restore whose drive is gone right after the files were saved to it."""
-
-    async def take(size: Size) -> str:
-        async with pictured_restore(size) as desk:
-
-            def unplug(result: TaskExecutionResult) -> TaskExecutionResult:
-                drive = result.output_paths[0].parents[2]
-                drive.rename(drive.with_name("unplugged"))
-                raise error(drive)
-
-            desk.run.afterwards = unplug
-            await desk.start()
-            await desk.end("Your files may be there")
-            return await photograph(desk.desk)
-
-    return take
-
-
 def _panel(check_folder: Callable[[Path], TaskIssue | None]) -> type[RestorePanel]:
     class Checked(RestorePanel):
         def __init__(self, id: str) -> None:
@@ -354,12 +307,4 @@ def _panel(check_folder: Callable[[Path], TaskIssue | None]) -> type[RestorePane
     return Checked
 
 
-__all__ = [
-    "HeldRestore",
-    "PICTURED",
-    "RestoreDesk",
-    "held_place",
-    "open_restore",
-    "pictured_restore",
-    "unplugged_restore",
-]
+__all__ = ["HeldRestore", "RestoreDesk", "held_place", "open_restore"]

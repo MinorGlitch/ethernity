@@ -10,8 +10,8 @@ workers have finished and the screen has stopped changing.
 
 The evaluated `pytest-textual-snapshot` version `1.1.0` pins
 Syrupy 4.8, which requires pytest below 9, while this repository pins pytest 9.1.1. Keeping the
-small comparator here avoids downgrading the repository's test runner or adding an unsatisfiable
-dependency.
+small comparator in `tests/support/pictures.py` avoids downgrading the repository's test runner or
+adding an unsatisfiable dependency.
 
 ## Review workflow
 
@@ -25,7 +25,7 @@ dependency.
 5. Run `uv run pytest tests/visual -n 2 -v` again without the update flag.
 
 Each `test_desk_<name>.py` lists its pictures in `PICTURES` and checks them with `check_picture`
-from `tests/support/desk_pictures.py`. `test_desk_pictures.py` reports a picture that is missing,
+from `tests/support/pictures.py`. `test_desk_pictures.py` reports a picture that is missing,
 listed twice or listed nowhere. The usual sizes are `116x34`, the smallest window that shows the
 app, `120x36` and `160x45`.
 

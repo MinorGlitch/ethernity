@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
 from pydantic import PrivateAttr
@@ -41,7 +40,6 @@ from tests.support.opened_backup import (
     sheet,
 )
 from tests.support.runs import NEW_FOLDER, HeldRun
-from tests.support.samples import ARCHIVE, Size
 
 # What the new backup is made of, when the test doesn't care: 9 pages and a guide of 2.
 PAGES: Mapping[DocumentKind, int] = {"backup": 9, "guide": 2, "inventory": 1}
@@ -252,29 +250,4 @@ async def open_rebuild(
                 await desk.desk.until(lambda: not host.busy, "the end of the run")
 
 
-@asynccontextmanager
-async def pictured_rebuild(size: Size, *found: OpenBackupSnapshot) -> AsyncIterator[RebuildDesk]:
-    """The same, with folders on screen that are the same on every machine and on no disk."""
-
-    with TemporaryDirectory() as folder:
-        place = Path(folder).resolve()
-        async with open_rebuild(
-            place,
-            *found,
-            source=BackupSource("folder", (ARCHIVE / "backup-8d44f129",)),
-            check_folder=lambda _state, _folder: None,
-            save_in=place,
-            size=size,
-        ) as desk:
-            yield desk
-
-
-__all__ = [
-    "BARE",
-    "PAGES",
-    "WITH_SHEETS",
-    "RebuildDesk",
-    "open_rebuild",
-    "pictured_rebuild",
-    "made_up_rebuild_count",
-]
+__all__ = ["BARE", "PAGES", "RebuildDesk", "WITH_SHEETS", "made_up_rebuild_count", "open_rebuild"]

@@ -16,9 +16,15 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks import palettes
 from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import Desk, desk
-from tests.support.desk_pictures import Picture, check_picture, photograph, pictured_run
-from tests.support.desk_restore import PICTURED, pictured_restore
 from tests.support.opened_backup import with_files
+from tests.support.pictures import (
+    PICTURED,
+    Picture,
+    check_picture,
+    photograph,
+    pictured_restore,
+    pictured_run,
+)
 from tests.support.samples import MANY_FILES, USUAL_WINDOW, Size
 from tests.support.screens import BACKUP, OTHER_BACKUP, open_check, papers_of, scan_of
 

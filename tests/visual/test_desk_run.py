@@ -10,8 +10,13 @@ import pytest
 
 from ethernity.render.errors import RenderValidationError
 from ethernity.workflows.shared import issue_codes
-from tests.support.desk_pictures import Picture, check_picture, photograph, pictured_run
-from tests.support.desk_restore import unplugged_restore
+from tests.support.pictures import (
+    Picture,
+    check_picture,
+    photograph,
+    pictured_run,
+    unplugged_restore,
+)
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, UNREADABLE, USUAL_WINDOW, Size
 
 _SMALLER_CODES = {

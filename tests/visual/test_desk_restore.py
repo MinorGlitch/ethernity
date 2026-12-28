@@ -8,9 +8,8 @@ from typing import Any
 import pytest
 
 from ethernity.tasks.models import TaskIssue
-from tests.support.desk_pictures import Picture, check_picture, photograph
-from tests.support.desk_restore import PICTURED, pictured_restore
 from tests.support.opened_backup import locked_snapshot, sheet, with_files, with_versions
+from tests.support.pictures import PICTURED, Picture, check_picture, photograph, pictured_restore
 from tests.support.samples import (
     DOUBLE_WINDOW,
     LARGE_WINDOW,

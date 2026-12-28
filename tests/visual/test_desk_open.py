@@ -20,8 +20,6 @@ from ethernity.tasks.backup_snapshot import (
 )
 from ethernity.tasks.recovery_inputs import CheckedSheet
 from tests.support.desk import Host
-from tests.support.desk_pictures import Picture, check_picture, photograph
-from tests.support.desk_restore import pictured_restore
 from tests.support.opened_backup import (
     PAGES_MISSING,
     WRONG_PASSPHRASE,
@@ -35,6 +33,7 @@ from tests.support.opened_backup import (
     sheet,
     steps_of,
 )
+from tests.support.pictures import Picture, check_picture, photograph, pictured_restore
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SECRET, SMALLEST_WINDOW, USUAL_WINDOW, Size
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))

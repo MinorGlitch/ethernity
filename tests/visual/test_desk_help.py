@@ -8,8 +8,7 @@ from unittest import mock
 import pytest
 
 from tests.support.desk import Desk, desk
-from tests.support.desk_pictures import Picture, check_picture, photograph
-from tests.support.desk_restore import pictured_restore
+from tests.support.pictures import Picture, check_picture, photograph, pictured_restore
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 
 Take = Callable[[Size], Awaitable[str]]

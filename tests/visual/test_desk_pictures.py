@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.desk_pictures import SNAPSHOTS, Picture, picture_faults
+from tests.support.pictures import SNAPSHOTS, Picture, picture_faults
 from tests.support.samples import USUAL_WINDOW, Size
 
 

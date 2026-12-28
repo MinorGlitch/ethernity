@@ -13,8 +13,8 @@ from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.file_scan import FolderListing, list_folder
 from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import desk
-from tests.support.desk_pictures import Picture, check_picture, home_with, photograph
 from tests.support.opened_backup import MadeUp, open_backup, open_snapshot
+from tests.support.pictures import Picture, check_picture, home_with, photograph
 from tests.support.samples import (
     DOUBLE_WINDOW,
     LARGE_WINDOW,
