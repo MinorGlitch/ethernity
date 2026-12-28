@@ -759,10 +759,13 @@ class PageDrawing:
         kind: DocumentKind | None = None,
         number: Sequence[str] = (),
         passphrase: PassphraseLook | None = None,
+        full: PrintedPage | None = None,
     ) -> None:
         """Draw it. ``number`` has the words for its last line: the first that fit are shown.
 
         ``passphrase`` has the colours of the place where the passphrase is printed, if it is.
+        ``full`` is the same page with all codes that it has room for. A page with its print then
+        has each of its codes exactly where that one has it.
         """
 
         paper = self._colour(page.paper, self.look.paper)
@@ -778,7 +781,7 @@ class PageDrawing:
         # What is printed at the bottom gives way to the number, and the codes stay above it.
         numbered = bool(self._number_that_fits(number))
         end = self.area.height - (_NUMBER_LINES if numbered else 0)
-        self._draw_printed(page, paper, ink, seed, end)
+        self._draw_printed(page, paper, ink, seed, end, full or page)
         self._draw_number(number, number_ink, clears=paper)
         if passphrase is not None:
             self._draw_passphrase(self.area.height - 2, passphrase)
@@ -834,14 +837,25 @@ class PageDrawing:
             self._line(self.margin, last, self.area.width - 2 * self.margin, light_grey)
 
     def _draw_printed(
-        self, page: PrintedPage, paper: Color, ink: Color, seed: int, end: int
+        self,
+        page: PrintedPage,
+        paper: Color,
+        ink: Color,
+        seed: int,
+        end: int,
+        full: PrintedPage,
     ) -> None:
         """Draw what the design prints, where it prints it. Codes end above ``end``."""
 
         width, height = self.area.width, self.area.height
         title, title_area = self._title_of(page)
         around = _AroundCodes(page, self.area.size)
-        codes = _place_codes(page.codes, self.area.size, title_area, end, around)
+        if full.codes == page.codes:
+            codes = _place_codes(page.codes, self.area.size, title_area, end, around)
+        else:
+            around_all = _AroundCodes(full, self.area.size)
+            codes = _place_codes(full.codes, self.area.size, title_area, end, around_all)
+            codes = codes.of(page.codes, full.codes)
         marks = _Marks(self.canvas, self.area, title_area, paper, 1 - self.darkness.a)
         lists = _lists_in_step(page.marks, self.area.size, codes.hide)
         # Words come last, so that a box which is listed after its words is there before them.
@@ -1651,6 +1665,17 @@ class _PlacedCodes(NamedTuple):
     tiles: tuple[Region, ...]
     room: Region | None = None
     gap: int = 0
+
+    def of(self, some: Sequence[PrintedCode], codes: Sequence[PrintedCode]) -> _PlacedCodes:
+        """The places of some of these codes only. Each is one that is printed in its place."""
+
+        def distance(one: PrintedCode, other: PrintedCode) -> float:
+            return (one.x - other.x) ** 2 + (one.y - other.y) ** 2
+
+        nearest = [
+            min(range(len(codes)), key=lambda index: distance(one, codes[index])) for one in some
+        ]
+        return self._replace(tiles=tuple(self.tiles[index] for index in nearest))
 
     def hide(self, kind: MarkKind, region: Region) -> bool:
         """Tell whether something printed among the codes would run into them at this size."""

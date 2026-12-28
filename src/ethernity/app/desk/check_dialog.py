@@ -106,7 +106,12 @@ class CheckPapers:
             )
             page = 1
         try:
-            return ShownPaper(paper, self.draw(document, page=page).page)
+            shown = ShownPaper(paper, self.draw(document, page=page).page)
+            if paper.kind != "backup" or page != paper.total:
+                return shown
+            # The last page can have fewer codes than there is room for.
+            full = self.draw(replace(document, codes=None), page=page).page
+            return replace(shown, full=full)
         except (OSError, ValueError):
             # The design can't be read. What the scan holds is known all the same.
             return ShownPaper(paper, None)

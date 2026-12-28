@@ -12,6 +12,7 @@ from pypdf import PdfReader, PdfWriter
 
 from ethernity.render.designs import list_design_definitions
 from ethernity.tasks.backup import BackupTaskState
+from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.page_test import PageTest, check_page
 from ethernity.tasks.recovery_check import GeneratedRecoveryCheckRequest
 from ethernity.tasks.saved_defaults import state_from_saved_defaults
@@ -52,7 +53,13 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
     pages = [page.images for page in PdfReader(pdf).pages]
     assert len(pages) > 1
     for number in (0, len(pages) - 1):
-        assert _said(check_page(_page(pdf, number, tmp_path / "page.pdf"), request)) == (
+        answer = check_page(_page(pdf, number, tmp_path / "page.pdf"), request)
+        # The picture beside the words has a place for each of these codes.
+        (paper,) = answer.papers
+        printed = PrintedDocument("backup", made_by="backup", codes=paper.codes_in_all)
+        drawn = page_sketch(design, backup.paper_size or "A4", printed, number + 1, len(pages))
+        assert len(drawn.codes) == paper.codes == len(pages[number])
+        assert _said(answer) == (
             True,
             "This page is good",
             [

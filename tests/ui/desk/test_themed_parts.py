@@ -19,6 +19,7 @@ from ethernity.app.desk.press import KeyTestPicture
 from ethernity.app.desk.scan_picture import ScanFacts, ScanPicture, ShownPaper
 from ethernity.app.desk.ways import Way, WayList
 from ethernity.tasks import palettes
+from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.page_test import TestedPaper as Paper
 from tests.support.desk import Desk, drawing, open_desk
 from tests.support.desk_backup import on_the_desk
@@ -30,9 +31,11 @@ from tests.support.press_drawing import (
     USUAL,
     cells_of,
     draw,
+    halves_in,
     hex_of,
     key_test,
     pile,
+    places_of,
 )
 
 READY_MADE = [name for name in palettes.names() if name not in (palettes.USUAL, palettes.TERMINAL)]
@@ -158,26 +161,51 @@ async def test_a_file_that_is_back_can_be_told_from_one_that_waits(
         assert seen[1] > 1.2 * seen[0]
 
 
+def _green(number: int, page: PageSketch | None = None) -> ShownPaper:
+    """A good page of a backup. Without a sketch the picture can only say that it is good."""
+    return ShownPaper(Paper("backup", number, 100, 9, frozenset(range(9))), page)
+
+
 @pytest.mark.parametrize("name", EVERY_LOOK)
 @on_the_desk
 async def test_the_tick_on_a_green_paper_can_be_read(name: str) -> None:
     picture = ScanPicture()
-    found = tuple(
-        ShownPaper(Paper("backup", number, 60, 9, frozenset(range(9))), None)
-        for number in range(1, 61)
-    )
-
     async with stand(Container(picture)) as opened:
         await _wear(opened.desk, name)
         opened.desk.app.animation_level = "none"
-        picture.facts = ScanFacts(papers=found, over=True)
-        ticks = {
-            (cell.ink, cell.lower)
-            for line in draw(picture, USUAL)
-            for cell in line
-            if cell.letter == "\u2713"
-        }
-        assert ticks and all(_contrast(*tick) >= 4.5 for tick in ticks)
+        # So many that a paper is five cells wide, and three.
+        for count in (30, 60, 100):
+            picture.facts = ScanFacts(papers=tuple(map(_green, range(1, count + 1))), over=True)
+            ticks = {
+                (cell.ink, cell.lower)
+                for line in draw(picture, USUAL)
+                for cell in line
+                if cell.letter == "\u2713"
+            }
+            assert ticks and all(_contrast(*tick) >= 4.5 for tick in ticks)
+
+
+@pytest.mark.parametrize("name", EVERY_LOOK)
+@on_the_desk
+async def test_the_tick_that_is_drawn_on_a_green_paper_can_be_seen(name: str) -> None:
+    """The others show their codes, for which the papers have an even number of cells."""
+
+    page = page_sketch("forge", "A4", PrintedDocument("backup", made_by="backup"), 2, 9)
+    papers = (*(_green(number, page) for number in range(2, 10)), _green(1))
+    picture = ScanPicture()
+    async with stand(Container(picture)) as opened:
+        await _wear(opened.desk, name)
+        opened.desk.app.animation_level = "none"
+        picture.facts = ScanFacts(papers=papers, over=True)
+        cells = draw(picture, USUAL)
+        look = picture.wall_look().page
+        ground, ink = hex_of(look.ground), hex_of(look.ink)
+        paper = places_of(cells, ground.__ne__)[-1]
+        assert paper.width % 2 == 0
+        colours = Counter(halves_in(cells, paper))
+        assert colours[ink] == 4
+        (green, _), *_ = colours.most_common(1)
+        assert _contrast(ink, green) >= 4.5
 
 
 # The spare sheets, which are paler than the others

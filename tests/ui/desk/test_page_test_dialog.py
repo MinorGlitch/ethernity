@@ -86,6 +86,11 @@ async def test_the_picture_shows_each_page_of_the_scan_with_what_was_found(scans
         papers = dialog.scan_facts.papers
         assert [shown.paper.fault for shown in papers if shown.page is None] == ["another"]
         assert len(papers) == len(pages)
+        # The last page is not full. The picture is told where a full one has its codes.
+        # This backup was printed when the first page had fewer codes, so its own count differs.
+        (last,) = (shown for shown in papers if shown.full is not None)
+        assert last.paper.number == 10 and last.page is not None and last.full is not None
+        assert 0 < len(last.page.codes) < len(last.full.codes)
 
 
 @on_the_desk
