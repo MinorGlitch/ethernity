@@ -119,7 +119,7 @@ _TONE_SIGNS: dict[Tone, str] = {
     "bad": "×",
 }
 
-# The keys of the next steps. The key stands beside its step, and the help has the words.
+# The keys of the next steps, each with its words. The key stands beside its step.
 _STEP_KEYS: dict[StoryAct, tuple[str, str]] = {
     "open_pdfs": ("o", "open the PDFs"),
     "test_pdfs": ("t", "test a printed page"),

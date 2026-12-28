@@ -692,4 +692,4 @@ def _drawn(
     return Document(kind=document.kind, name=name, page=sketch, pages=document.pages)
 
 
-__all__ = ["AddPanel", "FileItem", "NewFiles", "add_files_job"]
+__all__ = ["AddPanel", "FileItem", "add_files_job"]

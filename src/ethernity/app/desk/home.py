@@ -234,4 +234,4 @@ class Home(DeskScreen[None]):
         self.post_message(self.Opened(what))
 
 
-__all__ = ["HOME_TASKS", "TASK_NAMES", "Claim", "Explanation", "Home", "HomeTask"]
+__all__ = ["TASK_NAMES", "Claim", "Explanation", "Home", "HomeTask"]

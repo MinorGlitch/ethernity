@@ -230,4 +230,4 @@ class NewsDialog(_NewsPanel):
         self.show_instead(UpdateDialog(self.news))
 
 
-__all__ = ["LookDialog", "NewsDialog", "PanelButton", "UpdateDialog", "UpdateNews"]
+__all__ = ["LookDialog", "NewsDialog", "UpdateDialog", "UpdateNews"]

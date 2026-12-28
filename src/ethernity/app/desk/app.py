@@ -26,7 +26,7 @@ from textual.screen import Screen
 from ethernity.app.desk.backup import Backup
 from ethernity.app.desk.commands import desk_commands
 from ethernity.app.desk.dialogs import DeskScreen, QuitDialog, ScreensApp, TaskScreen, TooSmall
-from ethernity.app.desk.help import Help
+from ethernity.app.desk.help import Help, keys_of
 from ethernity.app.desk.home import TASK_NAMES, Home
 from ethernity.app.desk.kit import Kit
 from ethernity.app.desk.look import DESK_THEME, OWN_COLOURS, WithoutGround, theme_of
@@ -333,7 +333,7 @@ class DeskApp(ScreensApp):
                     self._settings_problem = None
                 self.push_screen(Settings(self.task_states, self.settings_saves))
             case "help":
-                self.push_screen(Help("home"))
+                self.push_screen(Help("home", keys_of(self.screen)))
             case task:
                 self.push_screen(
                     OpenDesk(self.task_states, self.opened_backup, task, seen=self._seen_design)
@@ -382,7 +382,7 @@ class DeskApp(ScreensApp):
     @on(RunScreen.HelpAsked)
     def open_help(self) -> None:
         if isinstance(self.screen, TaskScreen | RunScreen):
-            self.push_screen(Help("back"))
+            self.push_screen(Help("back", keys_of(self.screen)))
 
     # Settings
 

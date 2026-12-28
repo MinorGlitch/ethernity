@@ -7,7 +7,7 @@ from unittest import mock
 
 import pytest
 
-from tests.support.desk import desk
+from tests.support.desk import Desk, desk
 from tests.support.desk_pictures import (
     LARGE,
     SMALLEST,
@@ -17,28 +17,41 @@ from tests.support.desk_pictures import (
     check_picture,
     photograph,
 )
+from tests.support.desk_restore import pictured_restore
+
+Take = Callable[[Size], Awaitable[str]]
 
 
-def _help(*keys: str, wait: str) -> Callable[[Size], Awaitable[str]]:
-    async def take(size: Size) -> str:
-        with mock.patch("ethernity.app.desk.help.get_ethernity_version", return_value="9.8.7"):
-            async with desk(size=size) as opened:
-                await opened.press("question_mark")
-                await opened.until(lambda: opened.sees("Your files, encrypted"), "the help")
-                await opened.press(*keys)
-                await opened.until(lambda: opened.sees(wait), wait)
-                return await photograph(opened)
+async def _help(opened: Desk, way_out: str) -> str:
+    with mock.patch("ethernity.app.desk.help.get_ethernity_version", return_value="9.8.7"):
+        await opened.press("question_mark")
+        await opened.until(
+            lambda: opened.shows_help and opened.sees("Ethernity 9.8.7", way_out), "the help"
+        )
+        return await photograph(opened)
 
-    return take
+
+async def _over_home(size: Size) -> str:
+    async with desk(size=size) as opened:
+        return await _help(opened, "esc home")
+
+
+async def _over_new_backup(size: Size) -> str:
+    async with desk(size=size) as opened:
+        await opened.open_new_backup()
+        return await _help(opened, "esc back")
+
+
+async def _over_restore(size: Size) -> str:
+    async with pictured_restore(size) as restore:
+        await restore.wait_to_see("Restore files  r", "? help")
+        return await _help(restore.desk, "esc back")
 
 
 PICTURES = [
-    *(
-        Picture("help", size, _help(wait="Your files, encrypted"))
-        for size in (USUAL, SMALLEST, LARGE)
-    ),
-    Picture("help-keys", USUAL, _help("pagedown", wait="ctrl+c")),
-    Picture("help-end", USUAL, _help("end", wait="Ethernity 9.8.7")),
+    *(Picture("help", size, _over_home) for size in (USUAL, SMALLEST, LARGE)),
+    Picture("help-new", USUAL, _over_new_backup),
+    Picture("help-restore", SMALLEST, _over_restore),
 ]
 
 

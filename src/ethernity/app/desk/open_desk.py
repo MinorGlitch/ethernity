@@ -102,8 +102,6 @@ PANELS: Mapping[OpenTask, type[TaskPanel]] = {
 _WIDE = 150
 _LETTERS = "".join(dict.fromkeys(KEYS.values()))
 _BUTTON_LETTERS = "rbx"
-_CHOOSE = Binding.Group("do what stands beside that letter", compact=True)
-_GO_ON = Binding.Group("the button with that letter", compact=True)
 
 _ANOTHER = Way("open_another", "Open another backup")
 _NOT_READ = OpenProblem(
@@ -150,14 +148,8 @@ class OpenDesk(TaskScreen):
         Binding("3", "show_task('replace_recovery_docs')", "Replace shards", show=False),
         Binding("4", "show_task('rebuild')", "Rebuild", show=False),
         Binding("tab", "app.focus_next", "next"),
-        *(
-            Binding(letter, f"take_way('{letter}')", letter, show=False, group=_CHOOSE)
-            for letter in _LETTERS
-        ),
-        *(
-            Binding(letter, f"press('{letter}')", letter, show=False, group=_GO_ON)
-            for letter in _BUTTON_LETTERS
-        ),
+        *(Binding(letter, f"take_way('{letter}')", letter, show=False) for letter in _LETTERS),
+        *(Binding(letter, f"press('{letter}')", letter, show=False) for letter in _BUTTON_LETTERS),
         # The panels name this key, each in its own words, so it has none here.
         Binding("a", "add", show=False),
         Binding("w", "change_folder", "change folder"),

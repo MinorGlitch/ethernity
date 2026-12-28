@@ -87,4 +87,4 @@ class Diagnostics(DeskScreen[None]):
         self.blocks = await ExecutionControl().run_in_thread(partial(_look_inside, self._backup))
 
 
-__all__ = ["Diagnostics", "ReadingPage", "can_look_inside"]
+__all__ = ["Diagnostics", "can_look_inside"]
