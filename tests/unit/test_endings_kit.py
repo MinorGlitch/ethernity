@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import get_args
@@ -58,7 +59,8 @@ def test_a_new_kit_is_created_with_the_first_button() -> None:
         ("go_back", "Go back"),
     ]
     assert (story.first_button, story.risky, story.notes) == ("create", False, ())
-    assert (story.place, story.place_words) == ("file", ("/home/ada/paper/", FILE.name))
+    assert story.place == "file"
+    assert story.place_words == (f"{FILE.parent}{os.sep}", FILE.name)
 
 
 def test_replacing_a_file_is_asked_and_going_back_comes_first() -> None:

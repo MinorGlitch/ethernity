@@ -93,11 +93,16 @@ def test_a_file_can_begin_with_the_mark_that_some_editors_write(tmp_path: Path) 
 @pytest.mark.parametrize("name", ["x" * 5000, "x" * 200])
 def test_a_long_name_or_reason_is_shortened(tmp_path: Path, name: str) -> None:
     _written(tmp_path, f"{SMALLEST}a = {'1' * 5000}\n")
+    most = palettes._MOST_LETTERS
 
     for theme in (name, "mine"):
         with pytest.raises(ThemeError) as refused:
             palettes.find(theme, tmp_path)
-        assert len(str(refused.value)) < 160 and "..." in str(refused.value)
+        words = str(refused.value)
+        assert "..." in words and "x" * most not in words
+        # The reason can be in the words of the system, and those of Windows are long.
+        around = len("The theme  can't be used: .")
+        assert len(words) <= around + min(len(theme), most) + most
 
 
 def test_a_folder_in_place_of_a_file_is_refused(tmp_path: Path) -> None:

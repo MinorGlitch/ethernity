@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -202,10 +203,16 @@ def test_a_folder_is_picked_not_stepped() -> None:
     assert isinstance(refused, TaskIssue)
 
 
+_NOT_ON_WINDOWS = pytest.mark.skipif(
+    sys.platform == "win32", reason="a backslash parts folders on Windows"
+)
+
+
 @pytest.mark.parametrize(
     ("name", "shown"),
     [
-        ("tax\x1b]0;hi\x1b\\es", "tax\ufffd]0;hi\ufffd\\es"),
+        pytest.param("tax\x1b]0;hi\x1b\\es", "tax\ufffd]0;hi\ufffd\\es", marks=_NOT_ON_WINDOWS),
+        ("tax\x1b]0;hi\x07es", "tax\ufffd]0;hi\ufffdes"),
         ("two\nlines", "two\ufffdlines"),
         ("[red]Facture\u00a02026", "[red]Facture\u00a02026"),
     ],

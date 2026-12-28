@@ -39,7 +39,8 @@ from ethernity.workflows.shared.events import event_session
 from tests.unit.small_backups import PASSPHRASE, small_backup, write_codes
 
 PAGES = Path("/home/ada/scans")
-OUT = Path("/home/ada/restored-files")
+# With the drive that Windows adds to it, because a story names its whole place.
+OUT = Path("/home/ada/restored-files").absolute()
 SECRET = "zulu marmalade 4471"
 STAGES = ("Read and verify pages", "Unlock backup", "Prepare files", "Save files")
 FILES = (("legal/will.txt", 50_000), ("notes.txt", 6_800))

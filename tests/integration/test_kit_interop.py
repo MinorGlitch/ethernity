@@ -244,6 +244,8 @@ class TestKitInterop(unittest.TestCase):
                 ["node", str(_SCRIPT_PATH), str(backup_path)],
                 cwd=_PROJECT_ROOT,
                 text=True,
+                # What node writes. Without this Windows reads it in its own code page.
+                encoding="utf-8",
                 capture_output=True,
                 check=False,
                 timeout=cli_subprocess_timeout_seconds(),
@@ -269,6 +271,8 @@ class TestKitInterop(unittest.TestCase):
                 ["node", str(_RECOVER_SCRIPT_PATH), str(fixture_path)],
                 cwd=_PROJECT_ROOT,
                 text=True,
+                # What node writes. Without this Windows reads it in its own code page.
+                encoding="utf-8",
                 capture_output=True,
                 check=False,
                 timeout=cli_subprocess_timeout_seconds(),

@@ -41,7 +41,8 @@ from ethernity.tasks.run_progress import RunProgress, StageProgress
 from ethernity.workflows.execution import BackupExecutionResult
 
 FILES = Path("/home/ada/legal")
-OUT = Path("/home/ada/paper")
+# With the drive that Windows adds to it, because a story names its whole place.
+OUT = Path("/home/ada/paper").absolute()
 STAGES = ("Read files", "Encrypt backup", "Create and check PDFs", "Test the key", "Save")
 SHEETS = tuple(DocumentPages(kind="sheet", pages=1, number=number, total=3) for number in (1, 2, 3))
 PLAN = PagePlan(
@@ -353,21 +354,21 @@ MAKING_BACKUP = at("Create and check PDFs", document="backup")
         (
             "file_refused",
             at("Read files"),
-            "legal/trust.pdf can't be opened.",
+            f"legal{os.sep}trust.pdf can't be opened.",
             "You may not have the right to read it.",
             ["go_back", "try_again"],
         ),
         (
             "file_missing",
             at("Read files"),
-            "legal/trust.pdf is no longer there.",
+            f"legal{os.sep}trust.pdf is no longer there.",
             "It was moved or deleted after you chose it.",
             ["go_back", "try_again"],
         ),
         (
             "file_unreadable",
             at("Read files"),
-            "legal/trust.pdf can't be read.",
+            f"legal{os.sep}trust.pdf can't be read.",
             "The drive may have been unplugged.",
             ["go_back", "try_again"],
         ),

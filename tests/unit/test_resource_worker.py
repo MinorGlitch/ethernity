@@ -3,6 +3,7 @@ from __future__ import annotations
 import multiprocessing
 import os
 import pickle
+import sys
 import threading
 import time
 
@@ -296,14 +297,27 @@ def test_steps_of_a_worker_that_ended_before_anyone_looked_are_all_told(
     assert set(look_only_after_the_end) == {0}
 
 
+def _assert_ended(operation: str, worker: psutil.Process) -> None:
+    """Assert that the worker was gone when its caller went on."""
+
+    assert f"ethernity-{operation}" not in {
+        process.name for process in multiprocessing.active_children()
+    }
+    if sys.platform == "win32":
+        # Windows can list the number of a process for a moment after its end. This waits until
+        # it is gone, and raises when the worker lives on.
+        worker.wait(timeout=5)
+    assert not psutil.pid_exists(worker.pid)
+
+
 @pytest.mark.parametrize("error", (LookupError("nobody listens"), OperationCancelled()))
 def test_an_error_of_the_listener_ends_the_worker_and_reaches_the_caller(
     error: BaseException,
 ) -> None:
-    workers: list[int] = []
+    workers: list[psutil.Process] = []
 
     def refuse(process: int) -> None:
-        workers.append(process)
+        workers.append(psutil.Process(process))
         raise error
 
     with pytest.raises(type(error)) as caught:
@@ -313,25 +327,24 @@ def test_an_error_of_the_listener_ends_the_worker_and_reaches_the_caller(
 
     assert caught.value is error
     (worker,) = workers
-    assert not psutil.pid_exists(worker)
-    assert "ethernity-refused" not in {
-        process.name for process in multiprocessing.active_children()
-    }
+    _assert_ended("refused", worker)
 
 
 def test_a_stop_after_a_step_ends_the_worker() -> None:
     control = ExecutionControl()
-    workers: list[int] = []
+    workers: list[psutil.Process] = []
 
     def stop(process: int) -> None:
-        workers.append(process)
+        workers.append(psutil.Process(process))
         control.request_cancel()
 
     with execution_session(control), pytest.raises(OperationCancelled):
-        run_disposable_worker("test", _tell_process_and_block, (), limits=_limits(), on_step=stop)
+        run_disposable_worker(
+            "stopped", _tell_process_and_block, (), limits=_limits(), on_step=stop
+        )
 
     (worker,) = workers
-    assert not psutil.pid_exists(worker)
+    _assert_ended("stopped", worker)
 
 
 @pytest.mark.parametrize(
