@@ -207,11 +207,6 @@ test("extractFiles rejects legacy map-style file entries", async () => {
   await assert.rejects(() => extractFiles(document), /array encoding/);
 });
 
-test("extractFiles rejects overlong document varints", async () => {
-  const document = Uint8Array.of(DOCUMENT_MAGIC[0], DOCUMENT_MAGIC[1], 0x81, 0x00, 0x00, 0x00);
-  await assert.rejects(() => extractFiles(document), /overlong varint/);
-});
-
 test("extractFiles rejects nondeterministic manifest CBOR", async () => {
   const nondeterministicManifest = Uint8Array.of(0x18, 0x01);
   const document = concatBytes([

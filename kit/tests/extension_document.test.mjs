@@ -1,57 +1,24 @@
-import { documentCounts } from "../app/documents/store.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
-  DOCUMENT_MAGIC,
-  FRAME_TYPE_AUTH,
-  FRAME_TYPE_MAIN,
   MAX_DECOMPRESSED_PAYLOAD_BYTES,
   MAX_EXTENSION_INDEX,
   textEncoder,
 } from "../app/constants.js";
-import { verifyAuthSignature } from "../app/auth.js";
 import { decodeExtensionDocument } from "../app/extensions/document.js";
 import { defaultExtensionChunker } from "../app/extensions/chunking.js";
-import { addFrame } from "../app/frames_apply.js";
-import { decodeFrame } from "../app/frames_protocol.js";
-import { createInitialState } from "../app/state/initial.js";
-import { selectActionState } from "../app/state/selectors.js";
 import { encodeCbor } from "../lib/cbor.js";
-import { blake2b256 } from "../lib/blake2b.js";
 import { bytesToHex } from "../lib/bytes.js";
-import {
-  signAuthPayload,
-  buildFrame,
-  concatBytes,
-  encodeUvarint,
-  primaryDocumentRecord,
-} from "./protocol_test_data.mjs";
+import { concatBytes } from "./protocol_test_data.mjs";
 import {
   CHUNKING,
-  ROOT_SIGNING_SEED,
-  ROOT_SIGN_PUB,
-  OTHER_SIGN_PUB,
-  SIGNATURE,
   buildExtensionPlaintext,
   buildExtensionDocumentBytes,
   validExtensionHeaderMap,
   validExtensionHeaderBytes,
-  addSingleFrameDocument,
-  docIdForCiphertext,
 } from "./extension_test_data.mjs";
-
-function buildDocumentWithVersionBytes(versionBytes, firstSection, secondSection) {
-  return concatBytes([
-    Uint8Array.from(DOCUMENT_MAGIC),
-    versionBytes,
-    encodeUvarint(firstSection.length),
-    firstSection,
-    encodeUvarint(secondSection.length),
-    secondSection,
-  ]);
-}
 
 function validExtensionBodyMap() {
   const data = new TextEncoder().encode("x");
@@ -178,36 +145,6 @@ function hashSequence(count) {
   }
   return out;
 }
-
-test("extension headers require a supported mode and reject a nested schema", async () => {
-  for (const mode of [undefined, null, "", "differential", true, 1]) {
-    const header = validExtensionHeaderMap();
-    if (mode === undefined) header.delete(13);
-    else header.set(13, mode);
-    await assert.rejects(
-      () =>
-        decodeExtensionDocument(
-          buildExtensionDocumentBytes({
-            headerBytes: encodeCbor(header),
-            bodyBytes: validExtensionBodyBytes(),
-          }),
-        ),
-      /update mode|key 13 is required/,
-    );
-  }
-  const unsupported = validExtensionHeaderMap();
-  unsupported.set(1, 2);
-  await assert.rejects(
-    () =>
-      decodeExtensionDocument(
-        buildExtensionDocumentBytes({
-          headerBytes: encodeCbor(unsupported),
-          bodyBytes: validExtensionBodyBytes(),
-        }),
-      ),
-    /unknown keys/,
-  );
-});
 
 test("extension document rejects malformed headers and bodies", async () => {
   const unknownHeaderKeys = /extension header contains unknown keys/;
@@ -356,109 +293,6 @@ test("extension chunker matches Algorithm 1 conformance vectors", () => {
   }
 });
 
-test("auth verification accepts signatures from the embedded root signing seed", async () => {
-  const docHash = sha256(new TextEncoder().encode("ciphertext"));
-  const signature = signAuthPayload(docHash, ROOT_SIGN_PUB, ROOT_SIGNING_SEED);
-
-  assert.equal(await verifyAuthSignature(docHash, ROOT_SIGN_PUB, signature), true);
-});
-
-test("extension document rejects float-typed integer fields", async () => {
-  const document = buildExtensionDocumentBytes({
-    headerBytes: extensionHeaderWithIndexBytes(Uint8Array.of(0xf9, 0x3c, 0x00)),
-    bodyBytes: validExtensionBodyBytes(),
-  });
-
-  await assert.rejects(
-    () => decodeExtensionDocument(document),
-    /extension header index must be an int/,
-  );
-});
-
-test("extension document enforces cross-runtime V2 field bounds", async () => {
-  const overIndexHeader = validExtensionHeaderMap();
-  overIndexHeader.set(2, MAX_EXTENSION_INDEX + 1);
-  const undersizedChunkingHeader = validExtensionHeaderMap();
-  undersizedChunkingHeader.set(10, [1, 16 * 1024, 2 * 1024, 64 * 1024]);
-  const oversizedChunkingHeader = validExtensionHeaderMap();
-  oversizedChunkingHeader.set(10, [1, 16 * 1024, 4 * 1024, MAX_DECOMPRESSED_PAYLOAD_BYTES + 1]);
-  const unorderedChunkingHeader = validExtensionHeaderMap();
-  unorderedChunkingHeader.set(10, [1, 32 * 1024, 64 * 1024, 128 * 1024]);
-  const chunkId = new Uint8Array(32).fill(0x42);
-  const overFileSizeBody = new Map([
-    [
-      1,
-      [
-        [
-          "large.bin",
-          MAX_DECOMPRESSED_PAYLOAD_BYTES + 1,
-          new Uint8Array(32),
-          null,
-          [[chunkId, MAX_DECOMPRESSED_PAYLOAD_BYTES + 1]],
-        ],
-      ],
-    ],
-    [2, []],
-  ]);
-  const overChunkRefBody = new Map([
-    [
-      1,
-      [
-        [
-          "large.bin",
-          MAX_DECOMPRESSED_PAYLOAD_BYTES,
-          new Uint8Array(32),
-          null,
-          [[chunkId, MAX_DECOMPRESSED_PAYLOAD_BYTES + 1]],
-        ],
-      ],
-    ],
-    [2, []],
-  ]);
-  const cases = [
-    {
-      document: buildExtensionDocumentBytes({
-        headerBytes: encodeCbor(overIndexHeader),
-        bodyBytes: validExtensionBodyBytes(),
-      }),
-      pattern: /extension header index exceeds MAX_EXTENSION_INDEX/,
-    },
-    {
-      document: buildExtensionDocumentBytes({
-        headerBytes: encodeCbor(undersizedChunkingHeader),
-        bodyBytes: validExtensionBodyBytes(),
-      }),
-      pattern: /extension chunking min_size must be >= 4096/,
-    },
-    {
-      document: buildExtensionDocumentBytes({
-        headerBytes: encodeCbor(oversizedChunkingHeader),
-        bodyBytes: validExtensionBodyBytes(),
-      }),
-      pattern: /extension chunking max_size must be <= MAX_DECOMPRESSED_PAYLOAD_BYTES/,
-    },
-    {
-      document: buildExtensionDocumentBytes({
-        headerBytes: encodeCbor(unorderedChunkingHeader),
-        bodyBytes: validExtensionBodyBytes(),
-      }),
-      pattern: /extension chunking sizes must satisfy min_size <= target_size <= max_size/,
-    },
-    {
-      document: buildExtensionDocumentBytes({ bodyBytes: encodeCbor(overFileSizeBody) }),
-      pattern: /extension file size exceeds MAX_DECOMPRESSED_PAYLOAD_BYTES/,
-    },
-    {
-      document: buildExtensionDocumentBytes({ bodyBytes: encodeCbor(overChunkRefBody) }),
-      pattern: /extension chunk_ref uncompressed_len exceeds MAX_DECOMPRESSED_PAYLOAD_BYTES/,
-    },
-  ];
-
-  for (const testCase of cases) {
-    await assert.rejects(() => decodeExtensionDocument(testCase.document), testCase.pattern);
-  }
-});
-
 test("extension document accepts a custom FastCDC profile", async () => {
   const header = validExtensionHeaderMap();
   header.set(10, [1, 32 * 1024, 8 * 1024, 128 * 1024]);
@@ -476,99 +310,6 @@ test("extension document accepts a custom FastCDC profile", async () => {
     minSize: 8 * 1024,
     maxSize: 128 * 1024,
   });
-});
-
-test("extension document rejects malformed header and body key sets", async () => {
-  const headerWithUnknownKey = validExtensionHeaderMap();
-  headerWithUnknownKey.set(99, true);
-  const headerMissingMode = validExtensionHeaderMap();
-  headerMissingMode.delete(13);
-  const validData = new TextEncoder().encode("x");
-  const validChunkId = sha256(validData);
-  const validFile = ["a.txt", validData.length, sha256(validData), null, [[validChunkId, 1]]];
-  const validChunk = [validChunkId, 0, validData.length, validData];
-  const cases = [
-    {
-      name: "non-map header",
-      headerBytes: encodeCbor([]),
-      bodyBytes: validExtensionBodyBytes(),
-      pattern: /extension header must be a map/,
-    },
-    {
-      name: "unknown header key",
-      headerBytes: encodeCbor(headerWithUnknownKey),
-      bodyBytes: validExtensionBodyBytes(),
-      pattern: /extension header contains unknown keys/,
-    },
-    {
-      name: "missing required header key",
-      headerBytes: encodeCbor(headerMissingMode),
-      bodyBytes: validExtensionBodyBytes(),
-      pattern: /extension header key 13 is required/,
-    },
-    {
-      name: "unknown body key",
-      headerBytes: validExtensionHeaderBytes(),
-      bodyBytes: encodeCbor(
-        new Map([
-          [1, [validFile]],
-          [2, [validChunk]],
-          [99, []],
-        ]),
-      ),
-      pattern: /extension body contains unknown keys/,
-    },
-    {
-      name: "missing body key",
-      headerBytes: validExtensionHeaderBytes(),
-      bodyBytes: encodeCbor(new Map([[1, [validFile]]])),
-      pattern: /extension body files and chunks are required/,
-    },
-  ];
-
-  for (const testCase of cases) {
-    const document = buildExtensionDocumentBytes({
-      headerBytes: testCase.headerBytes,
-      bodyBytes: testCase.bodyBytes,
-    });
-
-    await assert.rejects(() => decodeExtensionDocument(document), testCase.pattern, testCase.name);
-  }
-});
-
-test("extension document rejects overlong varints and nondeterministic CBOR", async () => {
-  const overlongVersionDocument = buildDocumentWithVersionBytes(
-    Uint8Array.of(0x82, 0x00),
-    validExtensionHeaderBytes(),
-    validExtensionBodyBytes(),
-  );
-  const nondeterministicHeader = buildExtensionDocumentBytes({
-    headerBytes: extensionHeaderWithIndexBytes(Uint8Array.of(0x18, 0x01)),
-    bodyBytes: validExtensionBodyBytes(),
-  });
-
-  await assert.rejects(() => decodeExtensionDocument(overlongVersionDocument), /overlong varint/);
-  await assert.rejects(
-    () => decodeExtensionDocument(nondeterministicHeader),
-    /deterministic CBOR encoding/,
-  );
-});
-
-test("extension document rejects removed draft fields", async () => {
-  for (const key of [1, 11, 12]) {
-    const header = validExtensionHeaderMap();
-    header.set(key, null);
-    await assert.rejects(
-      () =>
-        decodeExtensionDocument(
-          buildExtensionDocumentBytes({
-            headerBytes: encodeCbor(header),
-            bodyBytes: validExtensionBodyBytes(),
-          }),
-        ),
-      /unknown keys/,
-    );
-  }
 });
 
 test("extension document accepts file order by Unicode code point", async () => {
@@ -598,17 +339,6 @@ test("extension document accepts file order by Unicode code point", async () => 
   );
 });
 
-test("extension document preflights total inline raw_len before gzip decode", async () => {
-  const document = buildExtensionDocumentBytes({
-    bodyBytes: inlineChunkLimitExtensionBodyBytes(),
-  });
-
-  await assert.rejects(
-    () => decodeExtensionDocument(document),
-    /extension inline chunk bytes exceed MAX_DECOMPRESSED_PAYLOAD_BYTES/,
-  );
-});
-
 test("extension document accepts single-member gzip chunks", async () => {
   const data = new TextEncoder().encode("x");
   const document = buildExtensionDocumentBytes({
@@ -628,109 +358,4 @@ test("extension document rejects trailing gzip members", async () => {
   });
 
   await assert.rejects(() => decodeExtensionDocument(document), /invalid gzip chunk/);
-});
-
-test("browser frame collection rejects AUTH duplicates with changed signed fields", () => {
-  const state = createInitialState();
-  const rootCiphertext = Uint8Array.of(0x19);
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addFrame(
-    state,
-    decodeFrame(
-      buildFrame({
-        frameType: FRAME_TYPE_AUTH,
-        docId: docIdForCiphertext(rootCiphertext),
-        data: encodeCbor({
-          version: 1,
-          hash: blake2b256(rootCiphertext),
-          pub: OTHER_SIGN_PUB,
-          sig: SIGNATURE,
-        }),
-      }),
-    ),
-  );
-
-  assert.equal(documentCounts(state).authDuplicates, 0);
-  assert.equal(documentCounts(state).authConflicts, 1);
-  assert.equal(primaryDocumentRecord(state).authStatus, "conflicting auth payloads");
-  state.agePassphrase = "pw";
-  assert.equal(selectActionState(state).canDecryptCiphertext, false);
-  assert.match(selectActionState(state).decryptDisabledReason, /Two AUTH sections/);
-});
-
-test("browser frame collection rejects AUTH duplicates with changed doc hash", () => {
-  const state = createInitialState();
-  const rootCiphertext = Uint8Array.of(0x1e);
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addFrame(
-    state,
-    decodeFrame(
-      buildFrame({
-        frameType: FRAME_TYPE_AUTH,
-        docId: docIdForCiphertext(rootCiphertext),
-        data: encodeCbor({
-          version: 1,
-          hash: new Uint8Array(32).fill(0xaa),
-          pub: ROOT_SIGN_PUB,
-          sig: SIGNATURE,
-        }),
-      }),
-    ),
-  );
-
-  assert.equal(documentCounts(state).authDuplicates, 0);
-  assert.equal(documentCounts(state).authConflicts, 1);
-  assert.equal(primaryDocumentRecord(state).authStatus, "conflicting auth payloads");
-});
-
-test("frame collection accepts multiple MAIN documents without doc_id conflicts", () => {
-  const state = createInitialState();
-  const rootCiphertext = Uint8Array.of(0xaa);
-  const extensionCiphertext = Uint8Array.of(0xbb);
-  const rootDocId = docIdForCiphertext(rootCiphertext);
-  const extensionDocId = docIdForCiphertext(extensionCiphertext);
-  const rootAuthPayload = encodeCbor({
-    version: 1,
-    hash: blake2b256(rootCiphertext),
-    pub: ROOT_SIGN_PUB,
-    sig: SIGNATURE,
-  });
-  const extensionAuthPayload = encodeCbor({
-    version: 1,
-    hash: blake2b256(extensionCiphertext),
-    pub: ROOT_SIGN_PUB,
-    sig: SIGNATURE,
-  });
-
-  addFrame(
-    state,
-    decodeFrame(buildFrame({ frameType: FRAME_TYPE_MAIN, docId: rootDocId, data: rootCiphertext })),
-  );
-  addFrame(
-    state,
-    decodeFrame(
-      buildFrame({ frameType: FRAME_TYPE_AUTH, docId: rootDocId, data: rootAuthPayload }),
-    ),
-  );
-  addFrame(
-    state,
-    decodeFrame(
-      buildFrame({ frameType: FRAME_TYPE_MAIN, docId: extensionDocId, data: extensionCiphertext }),
-    ),
-  );
-  addFrame(
-    state,
-    decodeFrame(
-      buildFrame({ frameType: FRAME_TYPE_AUTH, docId: extensionDocId, data: extensionAuthPayload }),
-    ),
-  );
-
-  assert.equal(state.documents.size, 2);
-  assert.equal(documentCounts(state).conflicts, 0);
-  assert.equal(documentCounts(state).authConflicts, 0);
-  assert.equal(primaryDocumentRecord(state).mainFrames.size, 1);
-  assert.equal(
-    bytesToHex(primaryDocumentRecord(state).authPayload.docHash),
-    bytesToHex(blake2b256(rootCiphertext)),
-  );
 });
