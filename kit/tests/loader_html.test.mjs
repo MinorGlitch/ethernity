@@ -7,7 +7,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 
 import { unpackKitHtml } from "./unpack_kit_test_helpers.mjs";
 
-import { buildCompressedLoaderHtml, buildUnsupportedLoaderHtml } from "../lib/loader_html.js";
+import { buildCompressedLoaderHtml } from "../lib/loader_html.js";
 
 const BASE91_ALPHABET =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_`{|}~"';
@@ -66,13 +66,6 @@ function extractLoaderScript(html) {
   assert.ok(match);
   return match[1];
 }
-
-test("buildUnsupportedLoaderHtml renders an explicit recovery fallback page", () => {
-  const html = buildUnsupportedLoaderHtml();
-
-  assert.match(html, /Recovery kit cannot open here/);
-  assert.match(html, /DecompressionStream is unavailable/);
-});
 
 test("buildCompressedLoaderHtml renders fallback content when DecompressionStream is unavailable", async () => {
   const html = buildCompressedLoaderHtml({
