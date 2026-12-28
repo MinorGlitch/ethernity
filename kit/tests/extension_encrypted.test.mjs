@@ -267,38 +267,6 @@ test("browser encrypted recovery enforces its size caps before decrypting", asyn
   }
 });
 
-test("browser encrypted recovery enforces document count cap before decrypting", async () => {
-  let decryptCalls = 0;
-  const documents = Array.from({ length: MAX_RECOVERY_DOCUMENTS + 1 }, (_value, index) => ({
-    ciphertext: Uint8Array.of(index & 0xff),
-  }));
-
-  await assert.rejects(
-    () =>
-      recoverLatestFromEncryptedDocuments(documents, "pw", async () => {
-        decryptCalls += 1;
-        return new Uint8Array();
-      }),
-    /MAX_RECOVERY_DOCUMENTS/,
-  );
-  assert.equal(decryptCalls, 0);
-});
-
-test("browser encrypted recovery enforces per-document ciphertext cap before decrypting", async () => {
-  let decryptCalls = 0;
-  const documents = [{ ciphertext: new Uint8Array(MAX_CIPHERTEXT_BYTES + 1) }];
-
-  await assert.rejects(
-    () =>
-      recoverLatestFromEncryptedDocuments(documents, "pw", async () => {
-        decryptCalls += 1;
-        return new Uint8Array();
-      }),
-    /MAX_CIPHERTEXT_BYTES/,
-  );
-  assert.equal(decryptCalls, 0);
-});
-
 test("browser encrypted recovery ignores later decrypt failures for an explicit index target", async () => {
   const rootPlaintext = buildRootPlaintext([
     { path: "a.txt", data: new TextEncoder().encode("root") },

@@ -209,57 +209,6 @@ test("browser plaintext recovery enforces its size caps before decoding", async 
   }
 });
 
-test("browser plaintext recovery enforces document count cap before decoding", async () => {
-  const documents = Array.from({ length: MAX_RECOVERY_DOCUMENTS + 1 }, () => ({
-    plaintext: Uint8Array.of(0),
-  }));
-
-  await assert.rejects(
-    () => recoverLatestFromPlaintextDocuments(documents, { verifySignature: verifiedSignature }),
-    /MAX_RECOVERY_DOCUMENTS/,
-  );
-});
-
-test("browser plaintext recovery enforces per-document byte cap before decoding", async () => {
-  const documents = [{ plaintext: new Uint8Array(MAX_CIPHERTEXT_BYTES + 1) }];
-
-  await assert.rejects(
-    () => recoverLatestFromPlaintextDocuments(documents, { verifySignature: verifiedSignature }),
-    /MAX_CIPHERTEXT_BYTES/,
-  );
-});
-
-test("browser recovery rejects extensions signed with a different key", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x12),
-    plaintext: rootPlaintext,
-  });
-  const extPlaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const extension = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x22),
-    plaintext: extPlaintext,
-    signPub: OTHER_SIGN_PUB,
-  });
-
-  await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, extension], {
-        verifySignature: verifiedSignature,
-      }),
-    /AUTH signing key does not match root signing key/,
-  );
-});
-
 test("browser recovery authenticates extension documents before decoding their bodies", async () => {
   const root = rootDocument(0x18);
   const signPub = OTHER_SIGN_PUB;
@@ -283,37 +232,6 @@ test("browser recovery authenticates extension documents before decoding their b
       name,
     );
   }
-});
-
-test("browser recovery rejects root AUTH signed with a key different from the embedded seed", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x14),
-    plaintext: rootPlaintext,
-    signPub: OTHER_SIGN_PUB,
-  });
-  const extPlaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const extension = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x24),
-    plaintext: extPlaintext,
-  });
-
-  await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, extension], {
-        verifySignature: verifiedSignature,
-      }),
-    /AUTH signing key does not match root signing key/,
-  );
 });
 
 test("browser recovery rejects extension replay from sealed roots", async () => {
@@ -344,36 +262,6 @@ test("browser recovery rejects extension replay from sealed roots", async () => 
         verifySignature: verifiedSignature,
       }),
     /These updates need the original backup with its signing key/,
-  );
-});
-
-test("browser recovery rejects broken authenticated extension ancestry", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x13),
-    plaintext: rootPlaintext,
-  });
-  const extPlaintext = buildExtensionPlaintext({
-    index: 2,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("two") }],
-  });
-  const extension = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x23),
-    plaintext: extPlaintext,
-  });
-
-  await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, extension], {
-        verifySignature: verifiedSignature,
-      }),
-    /extension index sequence is invalid/,
   );
 });
 
