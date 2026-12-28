@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from ethernity.app.desk.run_screen import RunJob
@@ -96,6 +97,8 @@ async def test_a_folder_with_brackets_in_its_name_is_shown_as_it_is(tmp_path: Pa
     state = held_backup(some_records(tmp_path), output_dir=folder)
     async with open_run(state, size=(160, 45)) as run:
         await run.wait_for_look()
-        assert "a [red]b [c/" in "".join(run.place_lines("/"))
-        await run.finish("Your backup is ready")
-        assert "a [red]b [c/backup-0123456789abcdef/" in "".join(run.place_lines("/"))
+        shown = f"a [red]b [c{os.sep}"
+        assert shown in "".join(run.place_lines(folder.anchor))
+        saved = f"backup-0123456789abcdef{os.sep}"
+        await run.finish("Your backup is ready", saved)
+        assert f"{shown}{saved}" in "".join(run.place_lines(folder.anchor))

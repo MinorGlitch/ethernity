@@ -415,9 +415,12 @@ class OpenRun(OpenDialog):
 
     def place_lines(self, start: str) -> list[str]:
         """The lines of the panel from the one that begins with ``start`` to the next empty one."""
-        lines = self.panel_lines(self.desk.text)
-        first = next(at for at, line in enumerate(lines) if line.startswith(start))
-        return [*takewhile(bool, lines[first:])]
+        text = self.desk.text
+        lines = self.panel_lines(text)
+        for at, line in enumerate(lines):
+            if line.startswith(start):
+                return [*takewhile(bool, lines[at:])]
+        raise AssertionError(f"No line of the panel begins with {start!r}. Screen:\n{text}")
 
     @property
     def footer(self) -> list[str]:

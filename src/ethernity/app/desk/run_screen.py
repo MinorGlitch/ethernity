@@ -362,13 +362,17 @@ class PathLines(Static):
 
 
 def _broken(path: str, width: int) -> list[str]:
-    """Break a path after a "/", or else after a "-". A name is only cut when it has neither."""
+    """Break a path between two names, or else after a "-". A name is only cut when it has neither.
+
+    A backslash is between two names too, whatever the system: Windows writes its paths with it.
+    """
 
     lines: list[str] = []
     while cell_len(path) > width > 1:
         fits = chop_cells(path, width)[0]
         # The first letter is left out: a "/" does not stand on a line by itself.
-        cut = next((at + 1 for sign in "/-" if (at := fits.rfind(sign, 1)) > 0), len(fits))
+        between = max(fits.rfind("/", 1), fits.rfind("\\", 1))
+        cut = next((at + 1 for at in (between, fits.rfind("-", 1)) if at > 0), len(fits))
         lines.append(path[:cut])
         path = path[cut:]
     return [*lines, path]

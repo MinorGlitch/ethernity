@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -195,10 +196,15 @@ async def test_success_shows_the_real_totals_the_folder_and_the_fingerprint(
         result = run.host.result
         assert result is not None
         pages = sum(document.pages or 0 for document in result.documents)
-        assert run.says(f"6 PDFs, {pages} pages, all checked", "backup-0123456789abcdef")
-        assert run.sees("5ad0 7c13 e96b 4f22 88c1 d0b7 f3a6 915e")
-        assert run.sees("4c7b e219 0ad8 6f35 b1e4 7092 cd58 a3f6")
-        assert run.papers == ["checked"] * 6
+        # The parts of the panel come one by one, and the title can be the first.
+        await run.desk.until(
+            lambda: run.says(f"6 PDFs, {pages} pages, all checked", "backup-0123456789abcdef"),
+            "the totals and the folder",
+        )
+        await run.wait_to_see(
+            "5ad0 7c13 e96b 4f22 88c1 d0b7 f3a6 915e", "4c7b e219 0ad8 6f35 b1e4 7092 cd58 a3f6"
+        )
+        await run.desk.until(lambda: run.papers == ["checked"] * 6, "the papers")
 
 
 _FAR_AWAY = Path(
@@ -215,12 +221,12 @@ async def test_all_that_comes_next_is_in_view_also_with_a_long_folder(
     ends = {"folder": _FAR_AWAY}
     state = held_backup(some_records(tmp_path))
     async with open_run(state, size=size, job=lambda state: backup_job(state, ends=ends)) as run:
-        await run.finish("Your backup is ready")
-        assert run.place_lines("/visual") == [
-            "/visual-fixtures/family-records/",
+        await run.finish("Your backup is ready", f"backup-0123456789abcdef{os.sep}")
+        assert run.place_lines(f"{os.sep}visual") == [
+            f"{os.sep}visual-fixtures{os.sep}family-records{os.sep}",
             "long-archive-name-for-responsive-layout-",
-            "testing/",
-            "backup-0123456789abcdef/",
+            f"testing{os.sep}",
+            f"backup-0123456789abcdef{os.sep}",
         ]
         assert run.sees("Open and print at 100% size", "Test a printed page")
         assert run.sees("Scan a page or a shard, pick the scan")

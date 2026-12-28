@@ -55,10 +55,12 @@ async def test_a_long_path_is_broken_between_names_where_that_is_possible(tmp_pa
         await last_look.wait_for_look()
         screen = last_look.host.screen
         assert isinstance(screen, RunScreen)
-        for place, lines in _LONG_PATHS.items():
+        for place, broken in _LONG_PATHS.items():
             screen.story = replace(screen.story, folder=Path(place))
+            # Each system writes the path with its own sign between the names.
+            lines = [line.replace("/", os.sep) for line in broken]
             await last_look.wait_to_see(*lines[:2])
-            assert last_look.place_lines(place[:3]) == lines
+            assert last_look.place_lines(str(Path(place))[:3]) == lines
 
 
 @on_the_desk
@@ -67,7 +69,8 @@ async def test_a_file_is_shown_without_a_slash(tmp_path: Path) -> None:
     state = held_backup(some_records(tmp_path))
     async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
         await last_look.wait_for_look()
-        assert last_look.place_lines("/home") == ["/home/ada/", "kit.pdf"]
+        around = os.path.join(os.sep, "home", "ada", "")
+        assert last_look.place_lines(f"{os.sep}home") == [around, "kit.pdf"]
 
 
 class GrowingText(App[None]):
@@ -264,8 +267,18 @@ async def test_a_run_that_the_app_refuses_leaves_the_look_open(tmp_path: Path) -
 async def test_a_task_that_is_not_ready_says_why_and_cannot_start(tmp_path: Path) -> None:
     state = held_backup(some_records(tmp_path), signing_key_shard_count=3)
     async with open_run(state) as last_look:
-        await last_look.wait_to_see("Set both required and total")
+        # The parts of the panel come one by one, and "Go back" has the focus last.
+        await last_look.desk.until(
+            lambda: (
+                last_look.sees(
+                    "Create this backup?", "Set both required and total", "Create 6 PDFs", "Go back"
+                )
+                and "go" in last_look.footer
+            ),
+            "the reason and the buttons",
+        )
         await last_look.click("Create 6 PDFs")
+        await last_look.desk.settle()
         assert last_look.sees("Create this backup?")
         await last_look.press("enter")
         assert await last_look.answer() is None
