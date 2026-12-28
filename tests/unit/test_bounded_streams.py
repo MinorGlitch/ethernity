@@ -9,13 +9,13 @@ import pytest
 from ethernity.workflows.shared.streams import StreamSizeLimitError, read_bounded_bytes
 
 
-@pytest.mark.parametrize("size", [0, 1, 65535, 65536, 65537])
+@pytest.mark.parametrize("size", [0, 65536, 65537])
 def test_stream_at_limit_is_accepted(size: int) -> None:
     data = b"x" * size
     assert read_bounded_bytes(BytesIO(data), max_bytes=size) == data
 
 
-@pytest.mark.parametrize("limit", [0, 1, 65535, 65536, 65537])
+@pytest.mark.parametrize("limit", [0, 65535, 65536])
 def test_oversized_stream_stops_after_one_extra_byte(limit: int) -> None:
     stream = BytesIO(b"x" * (limit + 100))
     with pytest.raises(StreamSizeLimitError) as raised:

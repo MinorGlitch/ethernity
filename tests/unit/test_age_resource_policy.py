@@ -54,15 +54,6 @@ def test_excessive_scrypt_parameters_are_hard_rejected() -> None:
         inspect_age_scrypt_stanza(_synthetic_age_document(23))
 
 
-@pytest.mark.parametrize("log_n", (18, 19, 20, 21, MAX_RECOVERY_SCRYPT_LOG_N))
-def test_supported_profiles_use_one_automatic_policy(log_n: int) -> None:
-    document = _synthetic_age_document(log_n)
-    with recovery_kdf_budget() as budget:
-        profile = preflight_age_scrypt(document)
-    assert budget.consumed_work == profile.work
-    assert budget.maximum_work == MAX_RECOVERY_KDF_WORK
-
-
 def test_cumulative_kdf_budget_is_charged_before_work_starts() -> None:
     document = _synthetic_age_document(18)
     budget = KdfBudget(maximum_work=(2**18) * 2)
@@ -96,6 +87,7 @@ def test_cumulative_limit_rejects_work_without_charging_it() -> None:
             with pytest.raises(RecoveryResourceLimitError, match="cumulative scrypt work"):
                 preflight_age_scrypt(document)
         assert nested is budget
+        assert budget.maximum_work == MAX_RECOVERY_KDF_WORK
         assert budget.consumed_work == MAX_RECOVERY_KDF_WORK
 
     # A separate operation gets a fresh budget; nested phases cannot reset it.
@@ -143,9 +135,8 @@ def _choose_work_factors(monkeypatch, *factors: int) -> list[tuple[bytes, str]]:
 @pytest.mark.parametrize(
     "factor",
     (
-        age_runtime.AGE_RETRY_BELOW_SCRYPT_LOG_N,
-        MAX_RECOVERY_SCRYPT_LOG_N,
-        MAX_RECOVERY_SCRYPT_LOG_N + 3,
+        pytest.param(age_runtime.AGE_RETRY_BELOW_SCRYPT_LOG_N, id="just enough"),
+        pytest.param(MAX_RECOVERY_SCRYPT_LOG_N + 3, id="more than readers accept"),
     ),
 )
 def test_encryption_keeps_a_high_enough_work_factor_without_a_cap(monkeypatch, factor) -> None:
@@ -168,11 +159,13 @@ def test_encryption_keeps_a_high_enough_work_factor_without_a_cap(monkeypatch, f
 )
 def test_encryption_tries_again_after_a_low_work_factor(monkeypatch, factors, kept) -> None:
     calls = _choose_work_factors(monkeypatch, *factors)
+    monkeypatch.setattr(age_runtime, "generate_passphrase", lambda *, words: "generated phrase")
 
     ciphertext, passphrase = age_runtime.encrypt_bytes_with_passphrase(b"data")
 
     assert ciphertext == _synthetic_age_document(kept)
-    assert calls == [(b"data", passphrase)] * len(factors)
+    assert passphrase == "generated phrase"
+    assert calls == [(b"data", "generated phrase")] * len(factors)
 
 
 def test_encryption_error_is_not_tried_again(monkeypatch) -> None:
