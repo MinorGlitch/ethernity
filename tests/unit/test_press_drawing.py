@@ -35,7 +35,7 @@ from tests.support.cells import (
     text_of,
     words_of,
 )
-from tests.support.desk_run import HeldClock
+from tests.support.runs import HeldClock
 
 RATIO = PAGE.height_mm / PAGE.width_mm
 # Also the room in windows of 160x45 and 300x90.

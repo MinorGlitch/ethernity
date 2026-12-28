@@ -53,8 +53,8 @@ from tests.support.desk_press import (
     words,
 )
 from tests.support.desk_rebuild import BARE, PAGES, WITH_SHEETS, RebuildDesk, open_rebuild
-from tests.support.desk_run import HeldBackup, HeldClock, held_backup
 from tests.support.opened_backup import sheet
+from tests.support.runs import HeldBackup, HeldClock, held_backup
 from tests.support.waiting import wait_for_the_test
 
 SIZES = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]

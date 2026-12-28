@@ -15,7 +15,7 @@ from ethernity.tasks.endings import StoryButton, StoryStep, StoryText
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.workflows.shared import issue_codes
 from tests.support.desk import on_the_desk, some_records
-from tests.support.desk_run import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
+from tests.support.runs import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
 
 _SMALLER_CODES = {
     "code": issue_codes.BACKUP_QR_CHUNK_SIZE_REDUCED,

@@ -21,11 +21,7 @@ from ethernity.app.desk.app import DeskApp, TaskModels
 from ethernity.app.desk.pictures import PageWall
 from ethernity.app.desk.run_screen import Answer, NextStep, RunJob, RunScreen, StoryPanel
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.core.execution_control import (
-    ExecutionControl,
-    begin_final_write,
-    cancellation_point,
-)
+from ethernity.core.execution_control import ExecutionControl, begin_final_write, cancellation_point
 from ethernity.publication import (
     create_sibling_staging_dir,
     discard_staging_directory,
@@ -47,6 +43,7 @@ from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.shared.events import emit_event
 from tests.support.cells import drawing
 from tests.support.desk import Desk, OpenDialog, open_desk
+from tests.support.samples import ARCHIVE
 from tests.support.screens import made_up_backup_count
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
@@ -544,12 +541,15 @@ async def open_run(
                 )
 
 
+NEW_FOLDER = ARCHIVE / f"backup-{FINGERPRINT[:16]}"
+
+
 __all__ = [
     "FINGERPRINT",
-    "PASSPHRASE",
     "HeldBackup",
     "HeldRun",
     "OpenRun",
+    "PASSPHRASE",
     "backup_job",
     "held_backup",
     "open_run",

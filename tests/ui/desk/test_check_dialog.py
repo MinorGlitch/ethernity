@@ -17,7 +17,7 @@ from ethernity.tasks.recovery_check import (
     GeneratedRecoveryPassphraseRequired,
 )
 from tests.support.desk import on_the_desk, some_records
-from tests.support.desk_run import PASSPHRASE, held_backup, open_run
+from tests.support.runs import PASSPHRASE, held_backup, open_run
 from tests.support.screens import (
     CAME_OUT,
     OTHER_BACKUP,

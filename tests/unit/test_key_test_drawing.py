@@ -34,7 +34,7 @@ from tests.support.cells import (
     text_of,
     words_of,
 )
-from tests.support.desk_run import HeldClock
+from tests.support.runs import HeldClock
 
 LINES = frozenset("━┃┓┛┗┏┫┣┳┻╋")
 

@@ -14,7 +14,7 @@ from ethernity.app.desk.press import KeyTestPicture, PageGrid, PdfPlaces, Press,
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.cells import KEY_BACK, LONG, OPENED, Stand, key_test, passphrase_test, pile
 from tests.support.desk import open_desk
-from tests.support.desk_run import HeldClock
+from tests.support.runs import HeldClock
 
 
 class _PressStand(Stand):

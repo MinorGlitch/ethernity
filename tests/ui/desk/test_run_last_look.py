@@ -14,7 +14,7 @@ from textual.widgets import Static
 from ethernity.app.desk.run_screen import RunJob, RunScreen, Scroller
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import on_the_desk, some_records
-from tests.support.desk_run import PASSPHRASE, HeldBackup, backup_job, held_backup, open_run
+from tests.support.runs import PASSPHRASE, HeldBackup, backup_job, held_backup, open_run
 
 
 @on_the_desk

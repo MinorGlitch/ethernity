@@ -16,14 +16,7 @@ from ethernity.core.execution_control import ExecutionControl
 from ethernity.tasks.reviewed import ReviewedTask
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import on_the_desk, some_records
-from tests.support.desk_run import (
-    PASSPHRASE,
-    HeldClock,
-    OpenRun,
-    backup_job,
-    held_backup,
-    open_run,
-)
+from tests.support.runs import PASSPHRASE, HeldClock, OpenRun, backup_job, held_backup, open_run
 
 
 def saved(tmp_path: Path) -> list[str]:

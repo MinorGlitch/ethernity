@@ -29,7 +29,7 @@ from ethernity.tasks.page_plan import BackupCount, PagePlan, count_backup
 from ethernity.tasks.run_ending import RunFailure, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import Desk
-from tests.support.desk_run import FINGERPRINT, OpenRun, backup_job, held_backup, open_run
+from tests.support.runs import NEW_FOLDER, OpenRun, backup_job, held_backup, open_run
 from tests.support.samples import (
     ARCHIVE,
     CHOSEN,
@@ -43,7 +43,6 @@ from tests.support.screens import HeldBackupCount, NewBackup, made_up_backup_cou
 from tests.visual.snapshot_support import assert_svg_snapshot
 
 SNAPSHOTS = Path(__file__).parents[1] / "visual" / "snapshots"
-NEW_FOLDER = ARCHIVE / f"backup-{FINGERPRINT[:16]}"
 
 # How many pages the backup and its guide have: about what 57 KB make, and what 350 KB make.
 FEW, MANY = (14, 54), (81, 335)
