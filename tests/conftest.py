@@ -7,11 +7,14 @@ from pathlib import Path
 import pytest
 
 from tests.support.environment import home_environment
+from tests.support.process_clock import use_an_exact_process_clock
 
 # For the real app in other processes. The first setup and the question about new versions would
 # cover its Home.
 os.environ["ETHERNITY_NO_UPDATE_CHECK"] = "1"
 os.environ["ETHERNITY_NO_SETUP"] = "1"
+# Before any test pauses: on Windows a pause would end while the app still works.
+use_an_exact_process_clock()
 
 pytest_plugins = ("tests.support.decryption", "tests.support.rendering")
 
