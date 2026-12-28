@@ -11,7 +11,7 @@ from pypdf import PdfReader
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.run.cli import cli
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import OpenBackupDesk, open_backup
+from tests.support.desk_open import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability
 
@@ -30,7 +30,7 @@ def pages(folder: Path) -> int:
     return sum(len(PdfReader(path).pages) for path in folder.glob("*.pdf"))
 
 
-async def wait_long_to_see(desk: OpenBackupDesk, *words: str) -> None:
+async def wait_long_to_see(desk: OpenedBackup, *words: str) -> None:
     """The pages are read and the update is made for real."""
 
     await desk.desk.until(lambda: desk.sees(*words), " and ".join(words), timeout=120)

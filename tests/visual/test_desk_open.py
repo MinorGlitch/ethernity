@@ -23,7 +23,7 @@ from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
     WRONG_PASSPHRASE,
     MadeUp,
-    OpenBackupDesk,
+    OpenedBackup,
     fingerprint_of,
     locked_snapshot,
     open_backup,
@@ -78,7 +78,7 @@ class ToldPhotos(MadeUp):
 @asynccontextmanager
 async def _pictured(
     size: Size, *found: Any, sheets: Sequence[Path] = (), **options: Any
-) -> AsyncIterator[OpenBackupDesk]:
+) -> AsyncIterator[OpenedBackup]:
     """An opened backup. ``sheets`` are the files that were loaded as its sheets before."""
 
     options = {"read": MadeUp(*found or [open_snapshot()]), "source": PAGES} | options

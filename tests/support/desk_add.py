@@ -47,7 +47,7 @@ from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
     ID,
     MadeUp,
-    OpenBackupDesk,
+    OpenedBackup,
     Pages,
     fingerprint_of,
     open_backup,
@@ -222,7 +222,7 @@ class AddHost(Host):
         self._tasks = tasks
 
 
-class AddDesk(OpenBackupDesk):
+class AddDesk(OpenedBackup):
     """An opened backup with Add files in front."""
 
     pages: Pages

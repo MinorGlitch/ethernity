@@ -37,7 +37,7 @@ from tests.support.counted_work import (
 )
 from tests.support.desk_add import AddHost
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import OpenBackupDesk, open_backup
+from tests.support.desk_open import OpenedBackup, open_backup
 from tests.unit.small_backups import (
     FILES,
     SmallBackup,
@@ -66,7 +66,7 @@ LAYOUTS: Mapping[str, Change] = {
 class CountingDesk:
     """An opened backup with Add files in front, counting as it does for a user."""
 
-    def __init__(self, opened: OpenBackupDesk, work: CountedWork) -> None:
+    def __init__(self, opened: OpenedBackup, work: CountedWork) -> None:
         self.opened, self.work = opened, work
 
     @property

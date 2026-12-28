@@ -18,7 +18,7 @@ from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.open_backup import OpenBackup
 from ethernity.tasks.papers import Asked, PapersFacts
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import OpenBackupDesk, open_backup
+from tests.support.desk_open import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability
 
@@ -44,13 +44,13 @@ def back_up(tmp_path: Path, *options: str) -> dict[str, bytes]:
     return contents(records)
 
 
-async def wait_long_to_see(desk: OpenBackupDesk, *words: str) -> None:
+async def wait_long_to_see(desk: OpenedBackup, *words: str) -> None:
     """The pages are read, unlocked and written for real."""
 
     await desk.desk.until(lambda: desk.sees(*words), " and ".join(words), timeout=120)
 
 
-async def restore(desk: OpenBackupDesk) -> None:
+async def restore(desk: OpenedBackup) -> None:
     await wait_long_to_see(desk, "signed, unlocked", "Restore files  r")
     await desk.press("r")
     await wait_long_to_see(desk, "Restore these files?", "Restore 2 files", "enter go")

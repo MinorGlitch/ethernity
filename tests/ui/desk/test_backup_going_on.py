@@ -14,7 +14,7 @@ import pytest
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk import wait_for_the_test
-from tests.support.desk_backup import HeldCount, HeldFolderCheck, on_the_desk, open_backup
+from tests.support.desk_backup import HeldCount, HeldFolderCheck, on_the_desk, open_new_backup
 from tests.support.desk_dialogs import some_records
 from tests.support.locked_folder import needs_folder_rights
 
@@ -26,7 +26,7 @@ LINE_BREAK = "\x85" if sys.platform == "win32" else "\n"
 @on_the_desk
 async def test_review_is_asked_for_once(tmp_path: Path, way: str) -> None:
     records = some_records(tmp_path)
-    async with open_backup(records, marked=[records / "notes.txt"]) as backup:
+    async with open_new_backup(records, marked=[records / "notes.txt"]) as backup:
         await backup.wait_to_see("about 19 pages")
         if way == "click":
             await backup.click("Review pages")
@@ -45,7 +45,7 @@ async def test_review_is_asked_for_once(tmp_path: Path, way: str) -> None:
 @on_the_desk
 async def test_review_does_not_wait_for_the_page_count(tmp_path: Path) -> None:
     records, counting = some_records(tmp_path), HeldCount()
-    async with open_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
+    async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
         await backup.wait_to_see("counting pages")
         await backup.press("r")
         await backup.desk.until(lambda: backup.host.reviews == 1, "the review")
@@ -55,7 +55,9 @@ async def test_review_does_not_wait_for_the_page_count(tmp_path: Path) -> None:
 @on_the_desk
 async def test_review_waits_for_a_look_at_the_save_folder(tmp_path: Path) -> None:
     records, looking = some_records(tmp_path), HeldFolderCheck()
-    async with open_backup(records, marked=[records / "notes.txt"], check_folder=looking) as backup:
+    async with open_new_backup(
+        records, marked=[records / "notes.txt"], check_folder=looking
+    ) as backup:
         await backup.desk.press_at_once("r", "r")
         await backup.desk.settle()
         assert backup.host.reviews == 0
@@ -69,7 +71,7 @@ async def test_review_waits_for_a_look_at_the_save_folder(tmp_path: Path) -> Non
 async def test_review_waits_for_a_look_at_a_folder_just_chosen(tmp_path: Path) -> None:
     records = some_records(tmp_path)
     looking = HeldFolderCheck(only=records / "legal")
-    async with open_backup(
+    async with open_new_backup(
         records,
         marked=[records / "notes.txt"],
         save_in=records / "letters",
@@ -90,7 +92,7 @@ async def test_review_waits_for_a_look_at_a_folder_just_chosen(tmp_path: Path) -
 
 @on_the_desk
 async def test_review_right_after_a_mark_includes_it(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.light("notes.txt")
         await backup.desk.press_at_once("space", "r")
         await backup.desk.until(lambda: backup.host.reviews == 1, "the review")
@@ -99,7 +101,7 @@ async def test_review_right_after_a_mark_includes_it(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_review_with_nothing_marked_says_so_and_goes_to_the_files(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.light("notes.txt")
         await backup.press("shift+tab", "enter")
         await backup.desk.until(
@@ -115,7 +117,7 @@ async def test_review_with_nothing_marked_says_so_and_goes_to_the_files(tmp_path
 async def test_a_read_only_folder_says_so_and_another_can_be_chosen(tmp_path: Path) -> None:
     records, locked = some_records(tmp_path), tmp_path / "locked"
     locked.mkdir(mode=0o500)
-    async with open_backup(records, marked=[records / "notes.txt"], save_in=locked) as backup:
+    async with open_new_backup(records, marked=[records / "notes.txt"], save_in=locked) as backup:
         await backup.wait_to_see(
             "× Can't save here", "this folder is read-only", "Change folder  w"
         )
@@ -134,7 +136,7 @@ async def test_a_read_only_folder_says_so_and_another_can_be_chosen(tmp_path: Pa
 @on_the_desk
 async def test_a_file_as_save_folder_is_refused(tmp_path: Path) -> None:
     records = some_records(tmp_path)
-    async with open_backup(
+    async with open_new_backup(
         records, marked=[records / "legal"], save_in=records / "notes.txt"
     ) as backup:
         await backup.wait_to_see("× Can't save here", "Change folder  w")
@@ -145,7 +147,7 @@ async def test_the_save_place_is_shown_as_text_that_fits(tmp_path: Path) -> None
     records = some_records(tmp_path)
     place = tmp_path / ("\N{CJK UNIFIED IDEOGRAPH-6587}" * 40) / f"[red]new{LINE_BREAK}place"
     place.mkdir(parents=True)
-    async with open_backup(records, save_in=place) as backup:
+    async with open_new_backup(records, save_in=place) as backup:
         await backup.wait_to_see(
             "backup-‹id›/", "[red]new\N{REPLACEMENT CHARACTER}place/", "Review pages  r"
         )
@@ -158,7 +160,7 @@ async def test_the_save_place_is_shown_as_text_that_fits(tmp_path: Path) -> None
 
 @on_the_desk
 async def test_saving_where_one_looks_says_here(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.wait_to_see("backup-‹id›/", "new folder here")
 
 
@@ -167,7 +169,7 @@ async def test_saving_where_one_looks_says_here(tmp_path: Path) -> None:
 async def test_a_changed_option_is_named_beside_the_button_with_its_whole_value(
     tmp_path: Path, size: tuple[int, int]
 ) -> None:
-    async with open_backup(some_records(tmp_path), size=size) as backup:
+    async with open_new_backup(some_records(tmp_path), size=size) as backup:
         await backup.press("m")
         await backup.wait_to_see("More options", "QR code density")
         await backup.press("down", "left")
@@ -180,7 +182,7 @@ async def test_a_changed_option_is_named_beside_the_button_with_its_whole_value(
 @on_the_desk
 async def test_two_changed_options_are_counted_beside_the_button(tmp_path: Path) -> None:
     records = some_records(tmp_path)
-    async with open_backup(records, keep_paths_from=records) as backup:
+    async with open_new_backup(records, keep_paths_from=records) as backup:
         await backup.wait_to_see("Keep paths from: ")
         await backup.press("m")
         await backup.wait_to_see("More options", "QR code density")
@@ -198,7 +200,7 @@ async def test_a_long_option_leaves_room_for_the_save_folder_and_the_button(
     long = records / "long-archive-name-for-responsive-layout-testing"
     long.mkdir()
     (long / "a.txt").write_bytes(b"a")
-    async with open_backup(
+    async with open_new_backup(
         records, marked=[long], keep_paths_from=long, save_in=saved, size=size
     ) as backup:
         await backup.wait_to_see("about 19 pages", "Keep", ": long", "Review pages  r")
@@ -208,7 +210,7 @@ async def test_a_long_option_leaves_room_for_the_save_folder_and_the_button(
 @on_the_desk
 async def test_the_folder_to_keep_paths_from_can_be_chosen_and_dropped(tmp_path: Path) -> None:
     records = some_records(tmp_path)
-    async with open_backup(records, marked=[records / "legal"]) as backup:
+    async with open_new_backup(records, marked=[records / "legal"]) as backup:
         await backup.press("m")
         await backup.wait_to_see("More options")
         await backup.press("enter")
@@ -228,7 +230,7 @@ async def test_the_folder_to_keep_paths_from_can_be_chosen_and_dropped(tmp_path:
 
 @on_the_desk
 async def test_changed_settings_are_followed(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.wait_to_see("any 2 of 3 shards")
         await backup.press("m")
         await backup.wait_to_see("More options")
@@ -245,7 +247,7 @@ async def test_changed_settings_are_followed(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_escape_goes_home_and_keeps_what_was_entered(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.mark("notes.txt")
         await backup.press("escape")
         assert await backup.answer() is None
@@ -276,7 +278,7 @@ def held_marks() -> Iterator[tuple[Event, Event]]:
 
 @on_the_desk
 async def test_escape_waits_for_a_mark_that_is_still_being_stored(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.light("notes.txt")
         with held_marks() as (storing, go_on):
             await backup.press("space")
@@ -292,7 +294,7 @@ async def test_escape_waits_for_a_mark_that_is_still_being_stored(tmp_path: Path
 
 @on_the_desk
 async def test_escape_in_the_same_instant_as_a_mark_keeps_it(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.light("notes.txt")
         await backup.desk.press_at_once("space", "escape")
         assert await backup.answer() is None
@@ -301,7 +303,7 @@ async def test_escape_in_the_same_instant_as_a_mark_keeps_it(tmp_path: Path) -> 
 
 @on_the_desk
 async def test_quitting_asks_about_a_mark_that_is_still_being_stored(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.light("notes.txt")
         with held_marks() as (storing, go_on):
             await backup.press("space")
@@ -318,7 +320,7 @@ async def test_quitting_asks_about_a_mark_that_is_still_being_stored(tmp_path: P
 @on_the_desk
 async def test_the_keys_do_nothing_while_the_app_is_leaving(tmp_path: Path) -> None:
     records = some_records(tmp_path)
-    async with open_backup(records, marked=[records / "notes.txt"]) as backup:
+    async with open_new_backup(records, marked=[records / "notes.txt"]) as backup:
         await backup.wait_to_see("about 19 pages")
         backup.host.screen.disabled = True
         await backup.press("r", "m")
@@ -329,6 +331,6 @@ async def test_the_keys_do_nothing_while_the_app_is_leaving(tmp_path: Path) -> N
 
 @on_the_desk
 async def test_help_is_asked_of_the_app(tmp_path: Path) -> None:
-    async with open_backup(some_records(tmp_path)) as backup:
+    async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.press("question_mark")
         await backup.desk.until(lambda: backup.host.asked_for_help == 1, "the help")

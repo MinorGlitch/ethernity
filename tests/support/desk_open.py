@@ -292,7 +292,7 @@ class LateKeys:
         self._host.post_message(event.set_sender(self._host))
 
 
-class OpenBackupDesk(OpenDialog):
+class OpenedBackup(OpenDialog):
     """An opened backup on screen."""
 
     screen: OpenDesk
@@ -497,7 +497,7 @@ async def open_backup(
     size: tuple[int, int] = (120, 36),
     host: Host | None = None,
     **options: Any,
-) -> AsyncIterator[OpenBackupDesk]:
+) -> AsyncIterator[OpenedBackup]:
     """Start the desk in ``folder`` and go to a task on an opened backup.
 
     ``source`` was opened before. ``panels`` stand in for those of the tasks. ``check`` looks at
@@ -511,7 +511,7 @@ async def open_backup(
         host.opened_backup.load(source)
     with chdir(folder):
         async with open_desk(host, size=size, watch=late.look) as desk:
-            opened = OpenBackupDesk(desk, host)
+            opened = OpenedBackup(desk, host)
             opened.late = late
             opened.screen = OpenDesk(
                 host.task_states,
@@ -543,7 +543,7 @@ __all__ = [
     "HeldChecks",
     "HeldLook",
     "MadeUp",
-    "OpenBackupDesk",
+    "OpenedBackup",
     "Pages",
     "Reader",
     "fingerprint_of",

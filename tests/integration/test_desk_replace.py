@@ -9,7 +9,7 @@ from click.testing import CliRunner
 
 from ethernity.run.cli import cli
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import OpenBackupDesk, open_backup
+from tests.support.desk_open import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability
 
@@ -24,7 +24,7 @@ def run(*arguments: str | Path) -> None:
     assert result.exit_code == 0, result.output
 
 
-async def wait_long_to_see(desk: OpenBackupDesk, *words: str) -> None:
+async def wait_long_to_see(desk: OpenedBackup, *words: str) -> None:
     """The pages are read and the sheets are made for real."""
 
     await desk.desk.until(lambda: desk.sees(*words), " and ".join(words), timeout=60)

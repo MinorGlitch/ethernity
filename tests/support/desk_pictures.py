@@ -33,7 +33,7 @@ from ethernity.tasks.page_plan import BackupCount, PagePlan, count_backup
 from ethernity.tasks.run_ending import RunFailure, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import Desk, Drawing, drawing
-from tests.support.desk_backup import HeldCount, OpenBackup, open_backup, quick_count
+from tests.support.desk_backup import HeldCount, NewBackup, open_new_backup, quick_count
 from tests.support.desk_run import FINGERPRINT, OpenRun, backup_job, held_backup, open_run
 from tests.support.desk_sampler import stand
 from tests.visual.snapshot_support import assert_svg_snapshot
@@ -212,7 +212,7 @@ async def pictured_backup(
     chosen: Sequence[str] = CHOSEN,
     prepare: Callable[[Path], None] | None = None,
     **options: Any,
-) -> AsyncIterator[OpenBackup]:
+) -> AsyncIterator[NewBackup]:
     """New backup in "~/family-records". ``prepare`` can change the files before it opens."""
 
     with home_with(files) as records:
@@ -220,7 +220,7 @@ async def pictured_backup(
             prepare(records)
         options = {"count": count_pages} | options
         marked = [records / name for name in chosen]
-        async with open_backup(records, marked=marked, size=size, **options) as backup:
+        async with open_new_backup(records, marked=marked, size=size, **options) as backup:
             try:
                 yield backup
             finally:

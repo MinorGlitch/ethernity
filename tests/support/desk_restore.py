@@ -40,7 +40,7 @@ from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
     Checker,
     MadeUp,
-    OpenBackupDesk,
+    OpenedBackup,
     Pages,
     open_backup,
     open_snapshot,
@@ -215,7 +215,7 @@ class RestoreHost(Host):
 _FIELDS = tuple(RestoreTaskState.model_fields)
 
 
-class RestoreDesk(OpenBackupDesk):
+class RestoreDesk(OpenedBackup):
     """An opened backup with Restore in front, and the run that comes after."""
 
     host: RestoreHost

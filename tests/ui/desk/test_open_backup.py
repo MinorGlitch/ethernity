@@ -18,7 +18,7 @@ from tests.support.desk_open import (
     WRONG_PASSPHRASE,
     Checker,
     MadeUp,
-    OpenBackupDesk,
+    OpenedBackup,
     fingerprint_of,
     locked_snapshot,
     open_backup,
@@ -300,7 +300,7 @@ def _asks(
     task: OpenTask = "add_files",
     check: Checker | None = None,
     source: BackupSource = PAGES,
-) -> AbstractAsyncContextManager[OpenBackupDesk]:
+) -> AbstractAsyncContextManager[OpenedBackup]:
     read = read or MadeUp(open_snapshot())
     return open_backup(tmp_path, task=task, read=read, check=check, source=source)
 

@@ -29,7 +29,7 @@ from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import some_records
 from tests.support.desk_open import (
     MadeUp,
-    OpenBackupDesk,
+    OpenedBackup,
     locked_snapshot,
     open_backup,
     open_snapshot,
@@ -138,7 +138,7 @@ class StandIn(TaskPanel):
 
 
 @asynccontextmanager
-async def stand_in(folder: Path, read: MadeUp) -> AsyncIterator[tuple[OpenBackupDesk, StandIn]]:
+async def stand_in(folder: Path, read: MadeUp) -> AsyncIterator[tuple[OpenedBackup, StandIn]]:
     panels = {"restore": StandIn}
     async with open_backup(folder, read=read, source=PAGES, panels=panels) as opened:
         yield opened, opened.screen.query_one(StandIn)

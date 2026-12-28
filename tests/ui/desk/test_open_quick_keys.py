@@ -8,12 +8,12 @@ import pytest
 
 from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import MadeUp, OpenBackupDesk, open_backup, open_snapshot
+from tests.support.desk_open import MadeUp, OpenedBackup, open_backup, open_snapshot
 
 PAGES = BackupSource("folder", (Path("backup-8d44f129"),))
 
 
-async def _expect(opened: OpenBackupDesk, version: str, moment: object) -> None:
+async def _expect(opened: OpenedBackup, version: str, moment: object) -> None:
     """The version is lit and is the one that Restore restores. Then go back to the newest."""
 
     def right() -> bool:
@@ -37,7 +37,7 @@ async def _expect(opened: OpenBackupDesk, version: str, moment: object) -> None:
     await _walk(opened, "down", "update 04")
 
 
-async def _walk(opened: OpenBackupDesk, key: str, version: str) -> None:
+async def _walk(opened: OpenedBackup, key: str, version: str) -> None:
     """Go up or down to a version, one step after the other."""
     while opened.lit_version != version:
         before = opened.lit_version

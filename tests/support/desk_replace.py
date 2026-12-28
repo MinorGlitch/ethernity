@@ -27,7 +27,7 @@ from ethernity.tasks.replace_recovery_docs import (
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_finalizing, emit_phase
 from tests.support.desk import wait_for_the_test
-from tests.support.desk_open import MadeUp, OpenBackupDesk, Pages, open_backup, open_snapshot
+from tests.support.desk_open import MadeUp, OpenedBackup, Pages, open_backup, open_snapshot
 
 FOLDER = "replacement-recovery-docs"
 
@@ -70,7 +70,7 @@ def refused_at_the_end(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResu
     raise PermissionError(errno.EACCES, "Permission denied", str(state.output_dir))
 
 
-class ReplaceDesk(OpenBackupDesk):
+class ReplaceDesk(OpenedBackup):
     """An opened backup with Replace sheets in front."""
 
     pages: Pages

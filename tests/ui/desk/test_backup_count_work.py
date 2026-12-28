@@ -31,7 +31,7 @@ from tests.support.counted_work import (
     on_the_ui,
 )
 from tests.support.desk import wait_for_the_test
-from tests.support.desk_backup import Elsewhere, OpenBackup, on_the_desk, open_backup
+from tests.support.desk_backup import Elsewhere, NewBackup, on_the_desk, open_new_backup
 
 Change = Callable[[BackupTaskState], object]
 SIZE = 12_000
@@ -53,7 +53,7 @@ LAYOUTS: dict[str, Change] = {
 class CountingDesk:
     """New backup on screen, counting as it does for a user."""
 
-    def __init__(self, opened: OpenBackup, work: CountedWork) -> None:
+    def __init__(self, opened: NewBackup, work: CountedWork) -> None:
         self.opened, self.work = opened, work
 
     @property
@@ -128,7 +128,7 @@ async def counting(
 ) -> AsyncIterator[CountingDesk]:
     """Open New backup and wait for its first count, which has to read and pack everything."""
 
-    async with open_backup(folder, marked=marked, count=None) as opened:
+    async with open_new_backup(folder, marked=marked, count=None) as opened:
         desk = CountingDesk(opened, work)
         await desk.counted()
         await desk.begin(change)

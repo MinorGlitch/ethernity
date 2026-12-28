@@ -140,7 +140,7 @@ class Elsewhere(DeskScreen[None]):
         yield Label("Another place")
 
 
-class OpenBackup(OpenDialog):
+class NewBackup(OpenDialog):
     """New backup on screen."""
 
     host: BackupHost
@@ -203,7 +203,7 @@ class OpenBackup(OpenDialog):
 
 
 @asynccontextmanager
-async def open_backup(
+async def open_new_backup(
     folder: Path,
     *,
     marked: Iterable[Path] = (),
@@ -213,7 +213,7 @@ async def open_backup(
     check_folder: Callable[[Path], TaskIssue | None] = check_save_folder,
     open_pdfs: Callable[[tuple[Path, ...]], None] | None = None,
     size: tuple[int, int] = (120, 36),
-) -> AsyncIterator[OpenBackup]:
+) -> AsyncIterator[NewBackup]:
     """Start the desk in ``folder`` and open New backup.
 
     Without a ``count`` the screen counts as it does for a user.
@@ -232,7 +232,7 @@ async def open_backup(
         mock.patch("ethernity.app.desk.backup.user_cache_dir_path", return_value=Path(cache)),
     ):
         async with open_desk(host, size=size) as desk:
-            opened = OpenBackup(desk, host)
+            opened = NewBackup(desk, host)
             screen = Backup(host.task_states, check_folder=check_folder, **more)
             host.call_later(host.push_screen, screen, opened.answers.append)
             await desk.until(lambda: host.screen is screen, "New backup")
@@ -246,9 +246,9 @@ __all__ = [
     "Elsewhere",
     "HeldCount",
     "HeldFolderCheck",
-    "OpenBackup",
+    "NewBackup",
     "count_backup",
     "on_the_desk",
-    "open_backup",
+    "open_new_backup",
     "quick_count",
 ]

@@ -32,7 +32,7 @@ from tests.support.desk_open import (
     WRONG_PASSPHRASE,
     HeldLook,
     MadeUp,
-    OpenBackupDesk,
+    OpenedBackup,
     Reader,
     locked_snapshot,
     open_backup,
@@ -74,7 +74,7 @@ def _source(folder: Path) -> BackupSource:
 @asynccontextmanager
 async def _being_read(
     folder: Path, read: MadeUp, *, size: tuple[int, int] = (120, 36)
-) -> AsyncIterator[OpenBackupDesk]:
+) -> AsyncIterator[OpenedBackup]:
     """A backup whose reading is held back, so that the test tells the steps itself."""
     read.end.clear()
     async with open_backup(folder, read=read, source=_source(folder), size=size) as opened:
@@ -88,7 +88,7 @@ async def _being_read(
 @asynccontextmanager
 async def _with_missing_pages(
     folder: Path, found: Sequence[FileCodes], *, size: tuple[int, int] = (120, 36)
-) -> AsyncIterator[OpenBackupDesk]:
+) -> AsyncIterator[OpenedBackup]:
     """A backup of which only these files were there."""
     read = MadeUp(_failed())
     async with _being_read(folder, read, size=size) as opened:
@@ -99,7 +99,7 @@ async def _with_missing_pages(
         yield opened
 
 
-async def _add_shard(opened: OpenBackupDesk, folder: Path) -> None:
+async def _add_shard(opened: OpenedBackup, folder: Path) -> None:
     """Load a shard for the backup that is open. What is found then is up to the test."""
     (folder / "shard.png").write_bytes(b"a scan")
     await opened.press("a")
@@ -112,7 +112,7 @@ async def _add_shard(opened: OpenBackupDesk, folder: Path) -> None:
 @asynccontextmanager
 async def _nothing_open(
     folder: Path, read: Reader, *, size: tuple[int, int] = (120, 36)
-) -> AsyncIterator[OpenBackupDesk]:
+) -> AsyncIterator[OpenedBackup]:
     (folder / "will").mkdir()
     async with open_backup(folder, read=read, size=size) as opened:
         opened.host.animation_level = "none"

@@ -34,7 +34,7 @@ from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
     MadeUp,
-    OpenBackupDesk,
+    OpenedBackup,
     Pages,
     open_backup,
     open_snapshot,
@@ -153,7 +153,7 @@ class RebuildHost(Host):
 _FIELDS = tuple(RebuildTaskState.model_fields)
 
 
-class RebuildDesk(OpenBackupDesk):
+class RebuildDesk(OpenedBackup):
     """An opened backup with Rebuild in front, and the run that comes after."""
 
     host: RebuildHost

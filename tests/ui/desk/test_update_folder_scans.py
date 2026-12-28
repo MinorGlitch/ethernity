@@ -20,7 +20,7 @@ from tests.support.counted_scans import CountedScans, count_scans
 from tests.support.desk import wait_for_the_test
 from tests.support.desk_add import AddHost
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_open import OpenBackupDesk, open_backup
+from tests.support.desk_open import OpenedBackup, open_backup
 from tests.unit.small_backups import small_backup, write_scans
 
 IS_THERE = "Update 01 is already here"
@@ -85,7 +85,7 @@ def held(scans: CountedScans, folder: Path) -> Iterator[HeldScan]:
 
 
 @asynccontextmanager
-async def adding(folder: Path, *added: Path) -> AsyncIterator[OpenBackupDesk]:
+async def adding(folder: Path, *added: Path) -> AsyncIterator[OpenedBackup]:
     """Add files to the original, which sheets among its pages unlock."""
 
     small = small_backup(updates=1)
@@ -97,7 +97,7 @@ async def adding(folder: Path, *added: Path) -> AsyncIterator[OpenBackupDesk]:
         yield opened
 
 
-async def _look_is_held(opened: OpenBackupDesk, held: HeldScan) -> None:
+async def _look_is_held(opened: OpenedBackup, held: HeldScan) -> None:
     await opened.desk.until(held.begun.is_set, "the look at the folder")
 
 
@@ -153,7 +153,7 @@ async def test_going_on_to_the_last_look_while_the_folder_is_looked_at(
     assert held.too_many == dict.fromkeys(held.pages, 0)
 
 
-async def _visit_the_help(opened: OpenBackupDesk) -> None:
+async def _visit_the_help(opened: OpenedBackup) -> None:
     await opened.press("question_mark")
     await opened.desk.until(lambda: opened.task is None, "the help")
     await opened.press("escape")
