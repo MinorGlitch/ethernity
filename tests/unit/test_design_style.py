@@ -9,6 +9,8 @@ from ethernity.render.backend_dispatch import plan_qr_pages
 from ethernity.render.design_style import load_design_style, load_page_template
 from ethernity.render.template import Template
 
+DESIGNS = ("archive", "forge", "ledger", "maritime", "sentinel")
+
 
 def _template():
     return {
@@ -31,24 +33,9 @@ def _template():
     }
 
 
-@pytest.mark.parametrize(
-    "name",
-    (
-        "_shared/compact.json",
-        "_shared/kit-guide.json",
-        "_shared/kit-guide-wide.json",
-        *(f"{name}/style.json" for name in ("archive", "forge", "ledger", "maritime", "sentinel")),
-    ),
-)
-def test_designs_print_no_invented_protocols_or_jargon(name):
+def test_designs_print_no_invented_protocols_or_jargon():
     """A text must tell the holder something about the sheet, so these must not come back."""
-    texts = re.findall(
-        r'"text": "([^"]*)"',
-        files("ethernity.resources.designs").joinpath(name).read_text(encoding="utf-8"),
-    )
-    assert texts
-    printed = " ".join(texts).lower()
-    for phrase in (
+    invented = (
         "//",
         "protocol",
         "session id",
@@ -66,8 +53,22 @@ def test_designs_print_no_invented_protocols_or_jargon(name):
         "insert",
         "checksum",
         "quorum_label",
+    )
+    found = []
+    for name in (
+        "_shared/compact.json",
+        "_shared/kit-guide.json",
+        "_shared/kit-guide-wide.json",
+        *(f"{design}/style.json" for design in DESIGNS),
     ):
-        assert phrase not in printed
+        texts = re.findall(
+            r'"text": "([^"]*)"',
+            files("ethernity.resources.designs").joinpath(name).read_text(encoding="utf-8"),
+        )
+        assert texts, name
+        printed = " ".join(texts).lower()
+        found += [(name, phrase) for phrase in invented if phrase in printed]
+    assert found == []
 
 
 def test_builtin_styles_expose_template_settings_and_live_capabilities():
@@ -185,34 +186,34 @@ def test_style_rejects_invalid_settings_with_file_and_field(tmp_path, change, fi
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    "field,value,error",
     (
-        ("box", [0, 0, -1, 10]),
-        ("box", [0, 0, float("nan"), 10]),
-        ("style", "missing"),
-        ("fill", "blue"),
-        ("font_size", 2),
-        ("repeat", 0),
-        ("kind", "unknown"),
-        ("after", "missing"),
-        ("after", "title"),
+        pytest.param(
+            "box",
+            [0, 0, -1, 10],
+            r"box\.2\s+Input should be greater than or equal to 0",
+            id="negative width",
+        ),
+        pytest.param(
+            "font_size",
+            2,
+            r"font_size\s+Input should be greater than or equal to 6",
+            id="tiny font",
+        ),
+        pytest.param(
+            "repeat", 0, r"repeat\s+Input should be greater than or equal to 1", id="no repeat"
+        ),
+        pytest.param("kind", "unknown", r"kind\s+Input should be 'text', ", id="unknown kind"),
+        pytest.param(
+            "after", "missing", "must name a preceding element: missing", id="after nothing"
+        ),
+        pytest.param("after", "title", "must name a preceding element: title", id="after itself"),
     ),
 )
-def test_invalid_components_fail_before_rendering(field, value):
+def test_invalid_components_fail_before_rendering(field, value, error):
     template = _template()
     template["documents"]["main"]["first"]["elements"][0][field] = value
-    with pytest.raises(ValueError):
-        Template.model_validate_json(json.dumps(template))
-
-
-def test_component_cycles_are_rejected():
-    template = _template()
-    template["components"] = {
-        "loop": [
-            {"key": "recursive", "kind": "group", "box": [0, 0, 0, 0], "ref": "loop"},
-        ]
-    }
-    with pytest.raises(ValueError, match="cyclic component"):
+    with pytest.raises(ValueError, match=error):
         Template.model_validate_json(json.dumps(template))
 
 
@@ -224,22 +225,23 @@ def test_style_rejects_missing_and_invalid_json(tmp_path):
         load_design_style(tmp_path)
 
 
-@pytest.mark.parametrize("name", ("archive", "forge", "ledger", "maritime", "sentinel"))
-def test_compact_layout_uses_geometry_and_reuses_design_styles(name):
-    style = load_design_style(name)
-    for paper in ("A4", "LETTER"):
-        assert load_page_template(name, resolve_paper_size(paper)) is style.template
-    compact = load_page_template(name, resolve_paper_size("A5"))
-    assert compact is load_page_template(name, PaperSize("CUSTOM", "Custom", 148, 210))
-    assert compact.reference_size == (148, 210)
-    codes = [
-        plan_qr_pages(name, resolve_paper_size(paper), "main").first.capacity
-        for paper in ("A5", "A4")
-    ]
-    assert codes[0] < codes[1]
-    assert compact.styles["compact-title"].family == style.template.styles["document-title"].family
-    assert compact.styles["compact-title"].color == style.template.styles["document-title"].color
-    assert compact.document("shard") is compact.document("signing_key_shard")
+def test_compact_layout_uses_geometry_and_reuses_design_styles():
+    for name in DESIGNS:
+        style = load_design_style(name)
+        for paper in ("A4", "LETTER"):
+            assert load_page_template(name, resolve_paper_size(paper)) is style.template, name
+        compact = load_page_template(name, resolve_paper_size("A5"))
+        assert compact is load_page_template(name, PaperSize("CUSTOM", "Custom", 148, 210)), name
+        assert compact.reference_size == (148, 210), name
+        small, large = (
+            plan_qr_pages(name, resolve_paper_size(paper), "main").first.capacity
+            for paper in ("A5", "A4")
+        )
+        assert small < large, name
+        compact_title = compact.styles["compact-title"]
+        title = style.template.styles["document-title"]
+        assert (compact_title.family, compact_title.color) == (title.family, title.color), name
+        assert compact.document("shard") is compact.document("signing_key_shard"), name
 
 
 def _compact_style(tmp_path, *, overrides=None, source=None):

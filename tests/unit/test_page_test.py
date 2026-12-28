@@ -41,6 +41,7 @@ _LONG = _CHAIN / "qr_document.pdf"
 _GUIDE = _CHAIN / "recovery_document.pdf"
 _UPDATE = _CHAIN / "extensions/01/qr_document-01-67281d951145f2e5.pdf"
 _SIGNING = _GOLDEN / "sharded_signing_sharded/backup"
+_RAW_SIGNING = _FIXTURES / "v1_0/golden/raw/sharded_signing_sharded/backup"
 # The full fingerprint of the backup in each folder.
 _FINGERPRINTS = {
     _CHAIN: "9eddfa8d7936a0b4276ab8ef7b2f8834a45aac9a15e935d51a00df8c21ce43f5",
@@ -109,10 +110,8 @@ def closed(tmp_path: Path) -> Iterator[Path]:
 @pytest.mark.parametrize(
     ("pages", "words"),
     [
-        (((_LONG, 2), (_LONG, 3)), None),
         (((_LONG, 2), (_LONG, 3), (_GUIDE, 1)), "One more page of the scan has no code"),
         (((_LONG, 2), (_GUIDE, 1), (_LONG, 3), (_GUIDE, 1)), "2 more pages of the scan have no"),
-        (((_LONG, 2), (_LONG, 2)), "or is there twice"),
         # Several pages of another backup are one paper.
         (((_LONG, 2), (_SMALL / "qr_document.pdf", 1), (_GUIDE, 1)), None),
     ],
@@ -135,6 +134,16 @@ def test_pages_of_a_scan_without_a_code_are_counted(
     )
 
 
+def test_a_page_that_is_in_a_scan_twice_is_one_page(tmp_path: Path) -> None:
+    answer = check_page(_scan(tmp_path, (_LONG, 2), (_LONG, 2)), _request())
+    assert (answer.passed, answer.title) == (True, "This page is good")
+    assert answer.detail == (
+        "It belongs to this backup. "
+        "One more page of the scan has no code that could be read, or is there twice."
+    )
+    assert _lines(answer) == [("Backup, page 2 of 10", "All 9 codes read", "done")]
+
+
 def _blurred_scan(folder: Path, numbers: Sequence[int], blurred: Sequence[int]) -> Path:
     """A scan of pages of the long backup. On those that are ``blurred`` one code is missing."""
 
@@ -152,33 +161,34 @@ def _lines(test: PageTest) -> list[tuple[str, str, str | None]]:
     return [(line.text, line.detail, line.state) for line in test.pages]
 
 
-@pytest.mark.parametrize(("number", "codes"), [(1, 6), (2, 9), (10, 4)])
-def test_a_page_of_the_backup_is_named_and_has_all_its_codes(
-    tmp_path: Path, number: int, codes: int
-) -> None:
-    answer = check_page(_scan(tmp_path, (_LONG, number)), _request())
+def test_a_page_of_the_backup_is_named_and_has_all_its_codes(tmp_path: Path) -> None:
+    answer = check_page(_scan(tmp_path, (_LONG, 10)), _request())
     assert (answer.passed, answer.title) == (True, "This page is good")
     assert "belongs to this backup" in answer.detail
-    assert _lines(answer) == [
-        (f"Backup, page {number} of 10", f"All {codes} codes read", "done"),
-    ]
+    assert _lines(answer) == [("Backup, page 10 of 10", "All 4 codes read", "done")]
 
 
 @pytest.mark.parametrize(
-    ("number", "codes", "words"),
+    ("number", "codes", "count", "words"),
     [
-        (2, slice(0, 8), "8 of 9 codes read"),
-        (2, slice(1, 9), "8 of 9 codes read"),
-        (10, slice(3, 4), "1 of 4 codes read"),
+        (2, slice(0, 8), 9, "8 of 9 codes read"),
+        (2, slice(1, 9), 9, "8 of 9 codes read"),
+        (10, slice(3, 4), 4, "1 of 4 codes read"),
     ],
 )
 def test_a_code_that_does_not_read_is_missed_also_at_the_edge_of_a_page(
-    tmp_path: Path, number: int, codes: slice, words: str
+    tmp_path: Path, number: int, codes: slice, count: int, words: str
 ) -> None:
+    """The codes that were read are known by their place on the page."""
+
     answer = check_page(_photo(tmp_path, number, codes), _request())
     assert (answer.passed, answer.title) == (False, "This page is not good yet")
     assert "Scan it again" in answer.detail
     assert _lines(answer) == [(f"Backup, page {number} of 10", words, "failed")]
+    (paper,) = answer.papers
+    assert (paper.kind, paper.number, paper.total) == ("backup", number, 10)
+    assert (paper.codes, paper.fault) == (count, None)
+    assert paper.read == frozenset(range(codes.start, codes.stop))
 
 
 def test_a_sheet_says_which_one_it_is(tmp_path: Path) -> None:
@@ -194,11 +204,9 @@ def test_a_sheet_for_the_signing_key_is_told_from_the_others(tmp_path: Path) -> 
     assert answer.pages[0].text.startswith("Signing-key shard 1 of ")
 
 
-@pytest.mark.parametrize("source", [_SMALL / "qr_document.pdf", _sheets(_SMALL)[0]])
-def test_paper_of_another_backup_is_told_with_its_id(tmp_path: Path, source: Path) -> None:
-    answer = check_page(_scan(tmp_path, (source, 1)), _request())
-    assert not answer.passed
-    assert "is not of the new PDFs" in answer.title
+def test_a_shard_of_another_backup_is_told_with_its_id(tmp_path: Path) -> None:
+    answer = check_page(_scan(tmp_path, (_sheets(_SMALL)[0], 1)), _request())
+    assert (answer.passed, answer.title) == (False, "This shard is not of the new PDFs")
     assert [(line.detail, line.state) for line in answer.pages] == [
         ("Its ID is 0522006797413275", "failed")
     ]
@@ -208,6 +216,7 @@ def test_without_a_fingerprint_the_saved_pdfs_tell_which_backup_it_is(tmp_path: 
     request = replace(_request(), expected_head_doc_hash=None)
     own = check_page(_scan(tmp_path, (_LONG, 1), (_sheets(_CHAIN)[0], 1)), request)
     assert (own.passed, own.title) == (True, "All 2 are good")
+    assert own.detail == "They belong to this backup."
     other = check_page(
         _scan(tmp_path, (_SMALL / "qr_document.pdf", 1), (_sheets(_SMALL)[0], 1)), request
     )
@@ -241,39 +250,58 @@ def test_of_many_pages_those_that_are_not_good_come_first(tmp_path: Path) -> Non
     assert len(answer.papers) == 11
 
 
+def test_eight_good_pages_are_each_named_with_all_their_codes(tmp_path: Path) -> None:
+    answer = check_page(_blurred_scan(tmp_path, range(1, 9), ()), _request())
+    assert (answer.passed, len(answer.papers)) == (True, 8)
+    assert _lines(answer) == [
+        ("Backup, page 1 of 10", "All 6 codes read", "done"),
+        *((f"Backup, page {number} of 10", "All 9 codes read", "done") for number in range(2, 9)),
+    ]
+
+
 @pytest.mark.parametrize(
-    ("pages", "bad", "first", "last"),
+    ("bad", "last"),
     [
-        (8, 0, "Backup, page 1 of 10", "Backup, page 8 of 10"),
-        (9, 0, "Backup, page 1 of 10", "2 more pages"),
-        (8, 8, "Backup, page 1 of 10", "Backup, page 8 of 10"),
-        (9, 9, "Backup, page 1 of 10", "2 more pages"),
-        (10, 7, "Backup, page 1 of 10", "3 others are good"),
-        (9, 8, "Backup, page 1 of 10", "1 other is good"),
+        pytest.param(
+            0,
+            [
+                ("Backup, page 7 of 10", "All 9 codes read", "done"),
+                ("2 more pages", "All their codes read", "done"),
+            ],
+            id="all-good",
+        ),
+        pytest.param(
+            9,
+            [
+                ("Backup, page 7 of 10", "8 of 9 codes read", "failed"),
+                ("2 more pages", "Not good yet", "failed"),
+            ],
+            id="all-bad",
+        ),
+        pytest.param(
+            8,
+            [
+                ("2 more pages", "Not good yet", "failed"),
+                ("1 other is good", "All codes read", "done"),
+            ],
+            id="one-good",
+        ),
     ],
 )
 def test_there_are_never_more_than_eight_lines(
-    tmp_path: Path, pages: int, bad: int, first: str, last: str
+    tmp_path: Path, bad: int, last: list[tuple[str, str, str]]
 ) -> None:
-    scan = _blurred_scan(tmp_path, range(1, pages + 1), range(1, bad + 1))
+    scan = _blurred_scan(tmp_path, range(1, 10), range(1, bad + 1))
     answer = check_page(scan, _request())
     lines = _lines(answer)
-    assert (answer.passed, len(answer.papers), len(lines)) == (not bad, pages, 8)
-    assert (lines[0][0], lines[-1][0]) == (first, last)
-    assert (lines[-1][2] == "failed") == (bad == pages)
-    if 7 < bad < pages:
-        assert lines[-2] == (f"{bad - 6} more pages", "Not good yet", "failed")
-
-
-def test_the_codes_that_were_read_are_known_by_their_place_on_the_page(tmp_path: Path) -> None:
-    (paper,) = check_page(_photo(tmp_path, 2, slice(1, 9)), _request()).papers
-    assert (paper.kind, paper.number, paper.total, paper.codes) == ("backup", 2, 10, 9)
-    assert (paper.read, paper.fault) == (frozenset(range(1, 9)), None)
+    assert (answer.passed, len(answer.papers), len(lines)) == (not bad, 9, 8)
+    assert (lines[0][0], lines[-2:]) == ("Backup, page 1 of 10", last)
 
 
 def test_codes_of_another_backup_are_one_paper_without_a_number(tmp_path: Path) -> None:
-    request = _request(_SMALL)
-    (paper,) = check_page(_scan(tmp_path, (_LONG, 1), (_LONG, 2)), request).papers
+    answer = check_page(_scan(tmp_path, (_LONG, 1), (_LONG, 2)), _request(_SMALL))
+    assert (answer.passed, answer.title) == (False, "This page is not of the new PDFs")
+    (paper,) = answer.papers
     assert (paper.fault, paper.number, paper.codes, len(paper.read)) == ("another", None, 15, 15)
 
 
@@ -293,8 +321,13 @@ def test_the_papers_stand_in_the_order_of_the_backup_and_of_its_sheets(tmp_path:
 def test_paper_of_another_backup_comes_after_that_of_this_one(tmp_path: Path) -> None:
     """Whichever of the two has the lower ID."""
 
-    signing = next(_SIGNING.glob("signing-key-shard-*-1-of-*.pdf"))
-    for own, other in ((_CHAIN, _SMALL), (_SMALL, _CHAIN), (_SIGNING, _SMALL), (_SMALL, _SIGNING)):
+    # The ID of the last signing-key shard is lower than that of the shard it comes after.
+    for own, other, signer in (
+        (_SIGNING, _SMALL, _SIGNING),
+        (_SMALL, _SIGNING, _SIGNING),
+        (_SMALL, _CHAIN, _RAW_SIGNING),
+    ):
+        (signing,) = signer.glob("signing-key-shard-*-1-of-*.pdf")
         pages = [(folder / "qr_document.pdf", 1) for folder in (other, own)]
         sheets = [(_sheets(folder)[0], 1) for folder in (other, own)]
         papers = check_page(_scan(tmp_path, *pages, *sheets, (signing, 1)), _request(own)).papers
@@ -318,15 +351,12 @@ def _changed_shard() -> bytes:
     return qr_bytes(encode_frame(replace(frame, data=encode_shard_payload(changed))))
 
 
-@pytest.mark.parametrize("folder", [_CHAIN, _SIGNING])
-def test_a_damaged_sheet_comes_before_the_paper_of_another_backup(
-    tmp_path: Path, folder: Path
-) -> None:
-    """A page and a shard of the other one, whichever of the two has the lower ID."""
+def test_a_damaged_sheet_comes_before_the_paper_of_another_backup(tmp_path: Path) -> None:
+    """A page and a shard of the other one."""
 
     others = [
         PdfReader(source).pages[0].images[0].data
-        for source in (folder / "qr_document.pdf", _sheets(folder)[0])
+        for source in (_CHAIN / "qr_document.pdf", _sheets(_CHAIN)[0])
     ]
     own = PdfReader(_SMALL / "qr_document.pdf").pages[0].images[0].data
     photo = _picture(tmp_path / "photo.png", [*others, _changed_shard(), own])

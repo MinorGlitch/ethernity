@@ -77,17 +77,10 @@ def test_every_page_is_told_once_and_in_order(
 
     assert heard == [(1, 3), (2, 3), (3, 3)]
     assert len(decoded) == 20
+    assert _check(inputs, result, None) == decoded
 
 
-def test_the_check_finds_the_same_when_nobody_hears_of_the_pages(
-    rendered_sample: RenderedSample, hear: PageReport
-) -> None:
-    inputs, result = rendered_sample("sentinel", "main")
-
-    assert _check(inputs, result, None) == _check(inputs, result, hear)
-
-
-@pytest.mark.parametrize("covered", (1, 2, 3))
+@pytest.mark.parametrize("covered", (1, 3))
 def test_a_page_with_a_fault_is_not_told_and_neither_is_one_after_it(
     rendered_sample: RenderedSample,
     heard: list[tuple[int, int]],
@@ -104,16 +97,17 @@ def test_a_page_with_a_fault_is_not_told_and_neither_is_one_after_it(
 
 
 def test_a_fault_is_described_the_same_when_nobody_hears_of_the_pages(
-    rendered_sample: RenderedSample, hear: PageReport
+    rendered_sample: RenderedSample, heard: list[tuple[int, int]], hear: PageReport
 ) -> None:
     inputs, result = rendered_sample("sentinel", "main")
     _cover_page(inputs.output_path, 2)
 
-    with pytest.raises(RenderValidationError) as told:
+    with pytest.raises(RenderValidationError, match="insufficient print contrast") as told:
         _check(inputs, result, hear)
     with pytest.raises(RenderValidationError) as silent:
         _check(inputs, result, None)
 
+    assert heard == [(1, 3)]
     assert str(silent.value) == str(told.value)
 
 

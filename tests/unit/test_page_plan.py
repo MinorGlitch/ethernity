@@ -100,9 +100,15 @@ def test_a_real_backup_has_exactly_the_planned_pages(state: BackupTaskState, des
     if design == "sentinel":
         # Enough of them to give its inventory a third page.
         state.step_choice("signing_sheets", 1)
+    if design == "maritime":
+        # Enough codes for several pages of its backup.
+        state.input_paths[0].write_bytes(Random(11).randbytes(6000))
+        state.qr_chunk_size = 256
     plan = _planned(count_backup(state))
     if design == "sentinel":
         assert _expected(plan)["inventory", 3] == 1
+    if design == "maritime":
+        assert _expected(plan)["backup", 3] == 1
 
     result = state.execute()
 
@@ -173,11 +179,12 @@ def test_the_documents_are_known_before_their_pages(state: BackupTaskState) -> N
     assert plan.pages == sum(document.pages or 0 for document in plan.documents)
 
 
-@pytest.mark.parametrize("design", list_design_definitions())
 def test_the_last_page_of_a_planned_backup_has_the_codes_that_are_left(
-    state: BackupTaskState, design: str
+    state: BackupTaskState,
 ) -> None:
     state.input_paths[0].write_bytes(Random(11).randbytes(9000))
+    # The first page of this design has room for fewer codes than the next ones.
+    design = "sentinel"
     state.design = design
     count = count_backup(state)
     backup = _planned(count).documents[0]
@@ -291,9 +298,11 @@ def test_nothing_marked_counts_nothing(settings_file: Path) -> None:
     count = count_backup(BackupTaskState(config_path=settings_file))
 
     assert (count.estimate, count.plan, count.problem) == (None, None, None)
+    assert count.packed_bytes is None
 
 
 def test_too_much_for_paper_says_how_much(state: BackupTaskState) -> None:
+    fits = count_backup(state)
     state.input_paths[0].write_bytes(Random(7).randbytes(MAX_CIPHERTEXT_BYTES + 1_800_000))
 
     count = count_backup(state)
@@ -303,24 +312,12 @@ def test_too_much_for_paper_says_how_much(state: BackupTaskState) -> None:
     assert count.problem.message == "1.8 MB too much. One backup holds 1.0 MB after packing."
     assert count.over_by is not None
     assert 1_800_000 < count.over_by < 1_802_000
+    assert count.packed_bytes == MAX_CIPHERTEXT_BYTES + count.over_by
     assert count.measure is not None
     assert count.measure.files == 1
-
-
-def test_a_count_says_how_much_of_the_paper_is_filled(state: BackupTaskState) -> None:
-    fits = count_backup(state)
-    state.input_paths[0].write_bytes(Random(7).randbytes(MAX_CIPHERTEXT_BYTES + 1_800_000))
-    too_much = count_backup(state)
-
     assert fits.estimate is not None
     assert fits.packed_bytes == fits.estimate.encrypted_bytes
-    assert fits.limit_bytes == too_much.limit_bytes == MAX_CIPHERTEXT_BYTES
-    assert too_much.over_by is not None
-    assert too_much.packed_bytes == MAX_CIPHERTEXT_BYTES + too_much.over_by
-
-
-def test_nothing_is_filled_before_it_is_counted(settings_file: Path) -> None:
-    assert count_backup(BackupTaskState(config_path=settings_file)).packed_bytes is None
+    assert fits.limit_bytes == count.limit_bytes == MAX_CIPHERTEXT_BYTES
 
 
 def test_more_than_64_mib_names_that_limit(state: BackupTaskState) -> None:
