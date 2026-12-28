@@ -231,7 +231,7 @@ async def test_from_the_result_a_scanned_page_of_the_new_backup_is_tested(
         await run.press("t")
         await run.wait_to_see("What do you want to test?")
         await run.press("enter")
-        await run.wait_to_see("Which scan?", "Type a path")
+        await run.wait_for_picker("Which scan?")
         await run.press("slash")
         await run.type("page.pdf")
         await run.press("enter")

@@ -14,6 +14,7 @@ from textual.widgets import Footer, Input, Label
 from ethernity.app.desk.app import DeskApp, TaskModels
 from ethernity.app.desk.controls import FileTree
 from ethernity.app.desk.dialogs import DeskDialog
+from ethernity.app.desk.picker import Picker
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, open_desk, quick_clock
 
@@ -82,6 +83,22 @@ class OpenDialog:
 
     async def wait_to_see(self, *words: str) -> None:
         await self.desk.until(lambda: self.sees(*words), " and ".join(map(repr, words)))
+
+    async def wait_for_picker(self, question: str) -> None:
+        """Wait for a picker that takes keys.
+
+        Its key for a path is drawn at once, but works only when the picker knows its folder.
+        """
+
+        def listed() -> bool:
+            screen = self.host.screen
+            if not isinstance(screen, Picker):
+                return False
+            return bool(screen.rows) or screen.empty or screen.refusal is not None
+
+        await self.desk.until(
+            lambda: self.sees(question) and listed(), f"the picker for {question!r}"
+        )
 
     async def wait_until_gone(self, words: str) -> None:
         await self.desk.until(lambda: not self.sees(words), f"{words!r} to go")

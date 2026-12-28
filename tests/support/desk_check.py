@@ -173,7 +173,7 @@ class OpenCheck(OpenDialog):
         await self.pick(scan)
 
     async def pick(self, scan: str) -> None:
-        await self.wait_to_see("Which scan?", "Type a path")
+        await self.wait_for_picker("Which scan?")
         await self.press("slash")
         await self.type(scan)
         await self.press("enter")
