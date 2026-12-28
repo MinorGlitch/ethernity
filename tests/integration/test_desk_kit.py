@@ -15,7 +15,7 @@ from ethernity.run.cli import cli
 from tests.support.desk import open_desk, quick_clock
 from tests.support.desk_backup import on_the_desk
 
-pytestmark = pytest.mark.portability
+# Not one of the portability tests: their run has no built recovery kit to print.
 
 NAME = "recovery_kit_qr.pdf"
 
