@@ -167,6 +167,22 @@ def small_backup(
     return SmallBackup(original, tuple(document for document, _ in made), seed)
 
 
+def backup_with_update(
+    added: Mapping[str, bytes], *, one_code: int, seed: bytes = b"s" * 32
+) -> SmallBackup:
+    """Make the usual original, and one update that adds these files in codes of this size.
+
+    It is made anew at every call and remembered nowhere. So it is what was asked for whatever
+    other tests made before, and those get the usual backups after it.
+    """
+
+    _, _, original = _original(False, seed)
+    update, _ = _made_on(
+        (), added, mode=UpdateMode.CUMULATIVE, sealed=False, seed=seed, one_code=one_code
+    )
+    return SmallBackup(original, (update,), seed)
+
+
 @cache
 def _original(sealed: bool, seed: bytes) -> tuple[BackupManifest, bytes, SmallDocument]:
     manifest, payload = build_manifest_and_payload(
@@ -214,6 +230,7 @@ def _made_on(
     mode: UpdateMode,
     sealed: bool,
     seed: bytes,
+    one_code: int = _ONE_CODE,
 ) -> tuple[SmallDocument, AuthenticatedExtensionChainLink]:
     """Make the update that comes after ``links``, with the files ``added``."""
 
@@ -228,7 +245,7 @@ def _made_on(
         root_chunking=_CHUNKING,
     )
     plain = build_extension(chain, _scope(added), update_mode=mode).document
-    document = _document(encode_extension_document(plain), seed)
+    document = _document(encode_extension_document(plain), seed, one_code)
     link = AuthenticatedExtensionChainLink(
         document.doc_hash, plain, _auth(document.doc_hash, seed), derive_public_key(seed)
     )
@@ -258,11 +275,11 @@ def _code_text(frame: Frame) -> str:
     return text if isinstance(text, str) else text.decode("ascii")
 
 
-def _document(plain: bytes, seed: bytes) -> SmallDocument:
+def _document(plain: bytes, seed: bytes, one_code: int = _ONE_CODE) -> SmallDocument:
     ciphertext = encrypt_quickly(plain, PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     pages = chunk_payload(
-        ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT, chunk_size=_ONE_CODE
+        ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT, chunk_size=one_code
     )
     signature = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, _auth_bytes(_auth(doc_hash, seed)))
     return SmallDocument(tuple(pages), signature, ciphertext, doc_hash, derive_public_key(seed))

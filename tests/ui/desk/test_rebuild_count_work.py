@@ -38,8 +38,12 @@ from tests.support.counted_scans import count_scans
 from tests.support.counted_work import CountedWork, count_work, on_the_ui, still_there
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import OpenBackupDesk, open_backup
-from tests.unit import small_backups
-from tests.unit.small_backups import SmallBackup, small_backup, write_scans
+from tests.unit.small_backups import (
+    SmallBackup,
+    backup_with_update,
+    small_backup,
+    write_scans,
+)
 
 Change = Callable[[RebuildTaskState], object]
 
@@ -117,15 +121,10 @@ def work(monkeypatch: pytest.MonkeyPatch) -> CountedWork:
 
 
 @pytest.fixture
-def grown(monkeypatch: pytest.MonkeyPatch) -> SmallBackup:
+def grown() -> SmallBackup:
     """A backup of a few bytes, and an update that takes many more pages."""
 
-    much = {"photos/a.jpg": Random(1).randbytes(12_000)}
-    with monkeypatch.context() as patch:
-        patch.setattr(small_backups, "UPDATES", (much,))
-        patch.setattr(small_backups, "_ONE_CODE", 1_200)
-        # Not the one that remembers what it made: other tests get the usual backup from that.
-        return small_backup.__wrapped__(updates=1)
+    return backup_with_update({"photos/a.jpg": Random(1).randbytes(12_000)}, one_code=1_200)
 
 
 def _written(folder: Path, backup: SmallBackup, *, updates: int = 0) -> BackupSource:
