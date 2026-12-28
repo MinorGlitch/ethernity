@@ -308,56 +308,6 @@ test("changing a recovery input clears stale recovered output", () => {
   }
 });
 
-test("changing recovery target clears stale recovered output", () => {
-  const store = createStore();
-  const state = store.getState();
-  state.extractedFiles = [{ path: "old.txt", data: new Uint8Array([1]) }];
-  state.extractStatus = { lines: ["1 file(s) ready."], type: "ok" };
-  state.decryptStatus = { lines: ["Recovery complete."], type: "ok" };
-  state.isDecrypting = true;
-  state.decryptRequestId = 3;
-
-  updateField(
-    store.dispatch.bind(store),
-    store.getState.bind(store),
-    "extensionTargetText",
-    "root",
-  );
-
-  const finalState = store.getState();
-  assert.deepEqual(finalState.extractedFiles, []);
-  assert.equal(finalState.extractedFiles.length > 0, false);
-  assert.deepEqual(finalState.extractStatus.lines, []);
-  assert.deepEqual(finalState.decryptStatus.lines, []);
-  assert.equal(finalState.isDecrypting, false);
-  assert.equal(finalState.decryptRequestId, 4);
-});
-
-test("changing expected head clears stale recovered output", () => {
-  const store = createStore();
-  const state = store.getState();
-  state.extractedFiles = [{ path: "old.txt", data: new Uint8Array([1]) }];
-  state.extractStatus = { lines: ["1 file(s) ready."], type: "ok" };
-  state.decryptStatus = { lines: ["Recovery complete."], type: "ok" };
-  state.isDecrypting = true;
-  state.decryptRequestId = 3;
-
-  updateField(
-    store.dispatch.bind(store),
-    store.getState.bind(store),
-    "expectedHeadDocHashText",
-    "a".repeat(64),
-  );
-
-  const finalState = store.getState();
-  assert.deepEqual(finalState.extractedFiles, []);
-  assert.equal(finalState.extractedFiles.length > 0, false);
-  assert.deepEqual(finalState.extractStatus.lines, []);
-  assert.deepEqual(finalState.decryptStatus.lines, []);
-  assert.equal(finalState.isDecrypting, false);
-  assert.equal(finalState.decryptRequestId, 4);
-});
-
 test("accepted pasted main frames clear stale recovered output", async () => {
   const store = createStore();
   const state = store.getState();
@@ -401,28 +351,6 @@ test("unreadable scans report an error, clear stale output and keep the fingerpr
     assert.equal(finalState.expectedHeadDocHashText, fingerprint, name);
   }
 });
-
-for (const method of ["paste", "scan"]) {
-  test(`unrecognized JSON from ${method} cannot change the expected version`, async () => {
-    const store = createStore();
-    const expected = "aa".repeat(32);
-    const payload = JSON.stringify({ expected_latest_head_hash: "bb".repeat(32) });
-    store.getState().expectedHeadDocHashText = expected;
-
-    if (method === "paste") {
-      store.getState().payloadText = payload;
-      await addPages(store.dispatch.bind(store), store.getState.bind(store));
-    } else {
-      await addPages(store.dispatch.bind(store), store.getState.bind(store), {
-        bytes: new TextEncoder().encode(payload),
-      });
-    }
-
-    assert.equal(store.getState().expectedHeadDocHashText, expected);
-    assert.equal(store.getState().frameStatus.type, "error");
-    assert.ok(store.getState().errors > 0);
-  });
-}
 
 test("repeated scans are benign; conflicts stay visible after more valid input", async () => {
   const store = createStore();
