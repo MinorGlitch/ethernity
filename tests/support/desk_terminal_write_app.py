@@ -9,6 +9,7 @@ mode tells it only when it has stopped itself, and then waits for it.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from threading import Event
@@ -98,6 +99,19 @@ class WriteDesk(DeskApp):
             self.screen.post_message(Button.Pressed(event.widget))
 
 
+def seen_terminal() -> str:
+    """What this process sees of its terminal. A test that fails tells it."""
+    sizes = []
+    for stream in (0, 1, 2):
+        try:
+            sizes.append("{} x {}".format(*os.get_terminal_size(stream)))
+        except OSError as error:
+            sizes.append(str(error))
+    left = {name: os.environ.get(name) for name in ("COLUMNS", "LINES")}
+    return f"its three streams have {', '.join(sizes)}, its environment has {left}"
+
+
 if __name__ == "__main__":
     DIRECTORY, PHASE = Path(sys.argv[1]), sys.argv[2]
+    (DIRECTORY / "terminal").write_text(seen_terminal(), encoding="utf-8")
     run_app(WriteDesk())

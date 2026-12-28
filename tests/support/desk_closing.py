@@ -38,6 +38,8 @@ _CONTROLS = re.compile(
 )
 _WORD = re.compile(r"[^\W\d_]{2}")
 _LAST_LINES = 60
+_SIZE = struct.Struct("HHHH")
+_LINES, _COLUMNS = 40, 120
 
 
 @dataclass
@@ -68,6 +70,16 @@ class TerminalSession:
         words = [piece.strip() for piece in text.split("\n") if _WORD.search(piece)]
         return "\n".join(words[-_LAST_LINES:])
 
+    def size(self) -> str:
+        """The size that the terminal has, for a failure to tell."""
+        try:
+            lines, columns, *_ = _SIZE.unpack(
+                fcntl.ioctl(self.master, termios.TIOCGWINSZ, bytes(_SIZE.size))
+            )
+        except OSError as error:
+            return f"unknown ({error})"
+        return f"{columns} x {lines}"
+
     def close_window(self) -> None:
         """Hang up for real: the kernel signals the app and its terminal stops working."""
         if not self.closing.is_set():
@@ -92,9 +104,12 @@ def terminal_session(
             filter(None, (os.environ.get("PYTHONPATH"), str(SUPPORT.parents[1])))
         ),
     }
+    # The app has to read the size of its terminal, not one that the environment left.
+    left_over = {name: environment.pop(name, None) for name in ("COLUMNS", "LINES")}
     environment.pop("TEXTUAL_DRIVER", None)
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+    # A terminal says its size on its own end.
+    fcntl.ioctl(master, termios.TIOCSWINSZ, _SIZE.pack(_LINES, _COLUMNS, 0, 0))
 
     def take_terminal() -> None:
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
@@ -115,7 +130,12 @@ def terminal_session(
         yield session
     except AssertionError as failed:
         # A wait that ran out says nothing about where the app stood.
-        failed.add_note(f"The terminal showed last:\n{session.shown()}")
+        seen = directory / "terminal"
+        failed.add_note(
+            f"The terminal was {session.size()}, the environment had {left_over}. "
+            f"The app: {seen.read_text(encoding='utf-8') if seen.exists() else 'said nothing'}. "
+            f"It showed last:\n{session.shown()}"
+        )
         raise
     finally:
         # Browser sessions share the server's process group. Reap them after a failure too.
