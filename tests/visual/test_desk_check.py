@@ -26,6 +26,7 @@ from tests.support.desk_check import (
     OpenCheck,
     open_check,
     papers_of,
+    saved_pdfs,
     scan_of,
 )
 from tests.support.desk_pictures import (
@@ -106,7 +107,9 @@ async def _reading(size: Size) -> str:
         async with _page_tested(size, (BACKUP, 3)) as dialog:
             await dialog.wait_to_see("Testing the page", "esc stop")
             picture = await photograph(dialog.desk, at_work=["check"])
+            # The answer must not come when the dialog is already on its way out.
             go_on.set()
+            await dialog.wait_to_see(_BAD.title)
             return picture
 
 
@@ -123,6 +126,16 @@ async def _pdfs(
             return await photograph(dialog.desk)
 
 
+async def _broken(size: Size) -> str:
+    """PDFs that can't open the backup: the real test finds that one shard is too few."""
+
+    async with open_check(lambda: saved_pdfs(sheets=1), papers=papers_of(1), size=size) as dialog:
+        dialog.host.animation_level = "none"
+        await dialog.test_the_pdfs()
+        await dialog.wait_to_see("The test failed", "It takes 2 shards")
+        return await photograph(dialog.desk)
+
+
 async def _testing(size: Size) -> str:
     with Check.in_place_of_the_real_one() as check:
         check.answer.clear()
@@ -134,6 +147,7 @@ async def _testing(size: Size) -> str:
             await dialog.wait_to_see("Testing the PDFs", "✓ Shard 1", "esc stop")
             picture = await photograph(dialog.desk, at_work=["check"])
             check.answer.set()
+            await dialog.wait_to_see("The PDFs open the backup")
             return picture
 
 
@@ -196,6 +210,8 @@ PICTURES = [
     Picture(
         "check-pdfs-phrase", USUAL, partial(_pdfs, "The PDFs open the backup", None, sheets=())
     ),
+    Picture("check-pdfs-broken", USUAL, _broken),
+    # The disk failed here, so this says nothing about the PDFs.
     Picture("check-pdfs-failed", USUAL, partial(_pdfs, "The test failed", OSError("Not there"))),
     Picture(
         "check-passphrase",
