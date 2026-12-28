@@ -18,6 +18,7 @@ from ethernity.app.desk.pictures import PageView, PageWall, PaperState
 from ethernity.app.desk.press import KeyTestPicture
 from ethernity.app.desk.scan_picture import ScanFacts, ScanPicture, ShownPaper
 from ethernity.app.desk.ways import Way, WayList
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks import palettes
 from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.page_test import TestedPaper as Paper
@@ -228,7 +229,7 @@ def _spare(desk: Desk) -> tuple[str, str]:
 @on_the_desk
 async def test_a_spare_sheet_of_a_new_backup_can_be_seen(tmp_path: Path, name: str) -> None:
     (tmp_path / "will.txt").write_text("the house goes to Ada")
-    async with open_desk(DeskApp()) as desk:
+    async with open_desk(DeskApp(settings_file=DEFAULT_CONFIG_PATH)) as desk:
         desk.tasks.backup.mark(tmp_path / "will.txt")
         await _wear(desk, name)
         await desk.open_new_backup()
