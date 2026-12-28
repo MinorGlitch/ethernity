@@ -1,7 +1,5 @@
-import { concatByteParts as concatBytes } from "../lib/bytes.js";
 import { documentCounts } from "../app/documents/store.js";
 import { activeShardSetRecord } from "../app/shard_store.js";
-import { createTestDocument, createTestShardSet } from "./protocol_test_data.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -11,10 +9,8 @@ import { extractFiles } from "../app/backup_document.js";
 import {
   DOCUMENT_MAGIC,
   LEGACY_BACKUP_DOCUMENT_VERSION,
-  FRAME_MAGIC,
   FRAME_TYPE_AUTH,
   FRAME_TYPE_KEY,
-  FRAME_VERSION,
   MAX_FALLBACK_LINES,
   MAX_FALLBACK_NORMALIZED_CHARS,
   SHARD_KEY_PASSPHRASE,
@@ -25,32 +21,18 @@ import { decodeShardPayload } from "../app/frames_protocol.js";
 import { autoRecoverShardSecret } from "../app/shards.js";
 import { createInitialState } from "../app/state/initial.js";
 import { encodeCbor } from "../lib/cbor.js";
-import { crc32 } from "../lib/crc32.js";
 import { makeZip } from "../lib/zip.js";
+import {
+  buildFrame,
+  concatBytes,
+  createTestDocument,
+  createTestShardSet,
+  encodeUvarint,
+  ensureAtob,
+  toUnpaddedBase64,
+} from "./protocol_test_data.mjs";
 
-if (typeof globalThis.atob !== "function") {
-  globalThis.atob = (value) => Buffer.from(value, "base64").toString("binary");
-}
-
-function encodeUvarint(value) {
-  let current = BigInt(value);
-  const out = [];
-  while (true) {
-    const byte = Number(current & 0x7fn);
-    current >>= 7n;
-    if (current) {
-      out.push(byte | 0x80);
-    } else {
-      out.push(byte);
-      break;
-    }
-  }
-  return Uint8Array.from(out);
-}
-
-function toUnpaddedBase64(bytes) {
-  return Buffer.from(bytes).toString("base64").replace(/=+$/u, "");
-}
+ensureAtob();
 
 function buildBackupDocument(manifest, payload) {
   const manifestBytes = encodeCbor(manifest);
@@ -61,30 +43,6 @@ function buildBackupDocument(manifest, payload) {
     manifestBytes,
     encodeUvarint(payload.length),
     payload,
-  ]);
-}
-
-function buildFrame({
-  frameType,
-  data,
-  index = 0,
-  total = 1,
-  docId = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8),
-}) {
-  const body = concatBytes([
-    Uint8Array.from(FRAME_MAGIC),
-    encodeUvarint(FRAME_VERSION),
-    Uint8Array.of(frameType),
-    docId,
-    encodeUvarint(index),
-    encodeUvarint(total),
-    encodeUvarint(data.length),
-    data,
-  ]);
-  const crc = crc32(body);
-  return concatBytes([
-    body,
-    Uint8Array.of((crc >>> 24) & 0xff, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff),
   ]);
 }
 
