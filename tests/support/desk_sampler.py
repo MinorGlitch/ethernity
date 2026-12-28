@@ -36,6 +36,7 @@ from ethernity.tasks.file_scan import FileRow, with_shares
 from ethernity.tasks.page_plan import DocumentRow
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.settings import SettingsTaskState
+from tests.support.calm import HANDLED, hear_every_message
 from tests.support.desk import Desk
 
 _Heard = TypeVar("_Heard", bound=Message)
@@ -106,14 +107,19 @@ class OpenStand:
 async def stand(*controls: Widget, size: tuple[int, int] = (120, 36)) -> AsyncIterator[OpenStand]:
     """Open the desk with only these controls on it."""
     changed = asyncio.Event()
+
+    def note(message: Message) -> None:
+        HANDLED.note(message)
+        changed.set()
+
     app = DeskApp(TaskModels.fresh(SettingsTaskState()))
-    async with app.run_test(
-        size=size, notifications=True, message_hook=lambda _message: changed.set()
-    ) as pilot:
+    hear_every_message(note)
+    async with app.run_test(size=size, notifications=True, message_hook=note) as pilot:
         desk = Desk(app, pilot, changed)
         screen = Stand(*controls)
         await desk.show(screen)
-        await pilot.pause()
+        # A test reads the stand at once, so all of it is drawn before, the keys too.
+        await desk.settle()
         yield OpenStand(screen, desk, pilot)
 
 

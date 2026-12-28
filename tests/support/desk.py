@@ -39,6 +39,7 @@ from ethernity.app.desk.settings import Settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.page_sketch import Mark
+from tests.support.calm import HANDLED, hear_every_message
 
 # The smallest window that shows the desk. Written out here, so that a change of it is noticed.
 _COLUMNS, _LINES = 116, 34
@@ -403,9 +404,11 @@ async def open_desk(
     changed = asyncio.Event()
 
     def note(message: Message) -> None:
+        HANDLED.note(message)
         watch(message)
         changed.set()
 
+    hear_every_message(note)
     async with app.run_test(size=size, notifications=True, message_hook=note) as pilot:
         yield Desk(app, pilot, changed)
 
