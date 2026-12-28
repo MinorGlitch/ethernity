@@ -18,7 +18,7 @@ from ethernity.app import browser
 
 pytestmark = pytest.mark.portability
 
-SUPPORT = Path(__file__).parents[1] / "support"
+SUPPORT = Path(__file__).parents[1] / "support" / "apps"
 STOP_TIMEOUT = 0.2
 
 

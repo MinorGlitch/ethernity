@@ -46,7 +46,7 @@ def test_desktop_stays_open_for_other_tabs_and_refreshes(
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     if input_reader == "windows-pipe":
-        script = Path(__file__).parents[1] / "support" / "desktop_pipe_app.py"
+        script = Path(__file__).parents[1] / "support" / "apps" / "desktop_pipe_app.py"
         monkeypatch.setattr(browser, "app_command", lambda: [sys.executable, str(script)])
 
     async def check() -> None:
@@ -89,7 +89,7 @@ def test_desktop_stays_open_for_other_tabs_and_refreshes(
 
 def test_browser_scroll_reports_move_one_cell_each(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    script = Path(__file__).parents[1] / "support" / "browser_scroll_app.py"
+    script = Path(__file__).parents[1] / "support" / "apps" / "browser_scroll_app.py"
     monkeypatch.setattr(browser, "app_command", lambda: [sys.executable, str(script)])
 
     async def check() -> None:
@@ -310,7 +310,7 @@ def test_desktop_shutdown_finishes_file_commit_and_reports_status(
     name = (
         "desktop_write_app.py" if input_reader == "windows-pipe" else "desk_terminal_write_app.py"
     )
-    script = Path(__file__).parents[1] / "support" / name
+    script = Path(__file__).parents[1] / "support" / "apps" / name
     monkeypatch.setattr(
         browser, "app_command", lambda: [sys.executable, str(script), str(tmp_path), "saving"]
     )
@@ -362,7 +362,7 @@ def test_desktop_shutdown_finishes_file_commit_and_reports_status(
 @pytest.mark.skipif(sys.platform not in {"darwin", "win32"}, reason="Native desktop platforms")
 def test_native_status_icon_animates_during_work_and_stops_when_idle() -> None:
     async def check() -> None:
-        script = Path(__file__).parents[1] / "support" / "desktop_animation.py"
+        script = Path(__file__).parents[1] / "support" / "apps" / "desktop_animation.py"
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             str(script),

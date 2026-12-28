@@ -16,7 +16,7 @@ from tests.support.desk_backup import on_the_desk
 
 pytestmark = pytest.mark.portability
 
-APP = Path(__file__).parents[2] / "support" / "desk_terminal_write_app.py"
+APP = Path(__file__).parents[2] / "support" / "apps" / "desk_terminal_write_app.py"
 
 
 @pytest.mark.parametrize("way", ["close the window", "quit"])

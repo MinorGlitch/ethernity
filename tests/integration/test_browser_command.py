@@ -16,7 +16,7 @@ from ethernity.app.desktop_session import DesktopStatus
 
 pytestmark = pytest.mark.portability
 
-SHELL_APP = Path(__file__).parents[1] / "support" / "shell_app.py"
+SHELL_APP = Path(__file__).parents[1] / "support" / "apps" / "shell_app.py"
 
 
 def test_server_starts_the_given_command_and_reports_its_activity(monkeypatch, tmp_path) -> None:

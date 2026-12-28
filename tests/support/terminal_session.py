@@ -116,7 +116,7 @@ def terminal_session(
         signal.signal(signal.SIGHUP, signal.SIG_IGN if nohup else signal.SIG_DFL)
 
     process = subprocess.Popen(
-        [sys.executable, str(SUPPORT / script), str(directory), *args],
+        [sys.executable, str(SUPPORT / "apps" / script), str(directory), *args],
         stdin=slave,
         stdout=slave,
         stderr=slave,
