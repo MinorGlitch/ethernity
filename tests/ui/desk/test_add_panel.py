@@ -22,8 +22,8 @@ from tests.support.desk_add import (
     AddDesk,
     backup_with_updates,
     files_to_add,
+    made_up_update_count,
     open_add,
-    quick_count,
 )
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import HeldLook, held_sources, locked_snapshot
@@ -120,7 +120,7 @@ async def test_the_run_waits_for_the_pages(tmp_path: Path) -> None:
 
     def wait(*asked) -> UpdateCount:
         wait_for_the_test(end, "the count")
-        return quick_count(*asked)
+        return made_up_update_count(*asked)
 
     try:
         async with open_add(records, added=[records / "keys.txt"], count=wait) as desk:

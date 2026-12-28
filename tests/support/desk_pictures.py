@@ -33,7 +33,12 @@ from ethernity.tasks.page_plan import BackupCount, PagePlan, count_backup
 from ethernity.tasks.run_ending import RunFailure, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import Desk, Drawing, drawing
-from tests.support.desk_backup import HeldCount, NewBackup, open_new_backup, quick_count
+from tests.support.desk_backup import (
+    HeldBackupCount,
+    NewBackup,
+    made_up_backup_count,
+    open_new_backup,
+)
 from tests.support.desk_run import FINGERPRINT, OpenRun, backup_job, held_backup, open_run
 from tests.support.desk_sampler import stand
 from tests.visual.snapshot_support import assert_svg_snapshot
@@ -174,11 +179,11 @@ def count_pages(state: BackupTaskState) -> BackupCount:
     """What counting finds, made up at once, so that no change of the pages changes a picture."""
 
     if not state.marked:
-        return quick_count(state)
+        return made_up_backup_count(state)
     measure = measure_inputs(state.marked)
     if measure.problem is not None:
         return count_backup(state)
-    count = quick_count(state)
+    count = made_up_backup_count(state)
     over_by = measure.bytes - count.limit_bytes
     if over_by > 0:
         words = f"{format_size(over_by)} too much."
@@ -224,7 +229,7 @@ async def pictured_backup(
             try:
                 yield backup
             finally:
-                if isinstance(options["count"], HeldCount):
+                if isinstance(options["count"], HeldBackupCount):
                     options["count"].finish_all()
 
 

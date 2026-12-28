@@ -15,7 +15,7 @@ from ethernity.tasks.rebuild import DOES_NOT_FIT, RebuildCount
 from tests.support.desk import PATIENCE, wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import locked_snapshot, open_snapshot, sheet
-from tests.support.desk_rebuild import BARE, WITH_SHEETS, open_rebuild, quick_count
+from tests.support.desk_rebuild import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
 from tests.support.desk_restore import with_versions
 from tests.support.locked_folder import needs_folder_rights
 
@@ -170,7 +170,7 @@ class CountsFromTheSecondTimeOn:
         if not self.failed:
             self.failed = True
             raise OSError("no plum orbit candle")
-        return quick_count(state, snapshot)
+        return made_up_rebuild_count(state, snapshot)
 
 
 @on_the_desk
@@ -218,7 +218,7 @@ async def test_the_user_need_not_wait_for_the_count(tmp_path: Path) -> None:
 
     def wait(state, snapshot, contents) -> RebuildCount:
         wait_for_the_test(end, "the count")
-        return quick_count(state, snapshot)
+        return made_up_rebuild_count(state, snapshot)
 
     try:
         async with open_rebuild(tmp_path, count=wait) as desk:

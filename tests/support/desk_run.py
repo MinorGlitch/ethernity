@@ -46,7 +46,7 @@ from ethernity.tasks.run_progress import RunProgress
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.shared.events import emit_event
 from tests.support.desk import PATIENCE, Desk, drawing, open_desk, wait_for_the_test
-from tests.support.desk_backup import quick_count
+from tests.support.desk_backup import made_up_backup_count
 from tests.support.desk_dialogs import OpenDialog
 
 Told = tuple[str, dict[str, Any]]
@@ -289,7 +289,7 @@ def backup_job(
     **changes: Any,
 ) -> RunJob:
     """What New backup gives to the run screen. ``changes`` make it the job of another task."""
-    count = quick_count(state)
+    count = made_up_backup_count(state)
     words = {"look": look or {}, "runs": runs or {}, "ends": ends or {}}
     stories = replace(OtherStories.of(state, count), **words)
     job = new_backup.backup_job(state, count, Path.cwd())

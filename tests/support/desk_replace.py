@@ -32,12 +32,12 @@ from tests.support.desk_open import MadeUp, OpenedBackup, Pages, open_backup, op
 FOLDER = "replacement-recovery-docs"
 
 
-def quick_count(_state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
+def made_up_shard_count(_state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
     """What counting finds for the usual design, made up at once."""
     return CountedSheets(sheets.plan(1))
 
 
-class HeldCount:
+class HeldShardCount:
     """A count that ends only when the test says so."""
 
     def __init__(self) -> None:
@@ -45,7 +45,7 @@ class HeldCount:
 
     def __call__(self, state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
         wait_for_the_test(self.end, "the count")
-        return quick_count(state, sheets)
+        return made_up_shard_count(state, sheets)
 
 
 def saved_at_once(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
@@ -111,7 +111,7 @@ async def open_replace(
     source: BackupSource | None = None,
     answered: bool = True,
     check_folder: Callable[[Path], Any] = check_new_sheets_folder,
-    count: Callable[[ReplaceRecoveryDocsTaskState, NewSheets], CountedSheets] = quick_count,
+    count: Callable[[ReplaceRecoveryDocsTaskState, NewSheets], CountedSheets] = made_up_shard_count,
     run: Callable[[ReplaceRecoveryDocsTaskState], TaskExecutionResult] = saved_at_once,
     **options: Any,
 ) -> AsyncIterator[ReplaceDesk]:
@@ -149,10 +149,10 @@ async def open_replace(
 
 __all__ = [
     "FOLDER",
-    "HeldCount",
+    "HeldShardCount",
     "ReplaceDesk",
     "open_replace",
-    "quick_count",
+    "made_up_shard_count",
     "refused_at_the_end",
     "saved_at_once",
 ]

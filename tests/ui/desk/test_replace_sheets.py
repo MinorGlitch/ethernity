@@ -15,7 +15,7 @@ from ethernity.tasks.replace_recovery_docs import (
 )
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import open_snapshot, sheet
-from tests.support.desk_replace import HeldCount, open_replace, quick_count
+from tests.support.desk_replace import HeldShardCount, made_up_shard_count, open_replace
 
 
 @on_the_desk
@@ -103,7 +103,7 @@ async def test_pages_that_were_not_counted_are_counted_when_the_user_comes_back(
 
     def count(state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
         if not fails:
-            return quick_count(state, sheets)
+            return made_up_shard_count(state, sheets)
         # This is the real count, so that its answer is the one the panel has to know.
         return count_new_sheets(state.model_copy(update=gone), sheets)
 
@@ -121,7 +121,7 @@ async def test_pages_that_were_not_counted_are_counted_when_the_user_comes_back(
 
 @on_the_desk
 async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> None:
-    count = HeldCount()
+    count = HeldShardCount()
     async with open_replace(tmp_path, count=count) as desk:
         try:
             await desk.wait_to_see("3 PDFs, counting pages", "Counting pages")

@@ -6,13 +6,18 @@ from pathlib import Path
 
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.page_plan import BackupCount, backup_count_key
-from tests.support.desk_backup import HeldCount, on_the_desk, open_new_backup, quick_count
+from tests.support.desk_backup import (
+    HeldBackupCount,
+    made_up_backup_count,
+    on_the_desk,
+    open_new_backup,
+)
 from tests.support.desk_dialogs import some_records
 
 
 @on_the_desk
 async def test_no_page_count_is_shown_until_it_is_known(tmp_path: Path) -> None:
-    records, counting = some_records(tmp_path), HeldCount()
+    records, counting = some_records(tmp_path), HeldBackupCount()
     async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
         await backup.wait_to_see("6 PDFs, counting pages", "1 file, 700 B")
         assert "…" in backup.line_with("Recovery guide")
@@ -23,7 +28,7 @@ async def test_no_page_count_is_shown_until_it_is_known(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_page_counts_go_at_once_when_the_files_change(tmp_path: Path) -> None:
-    records, counting = some_records(tmp_path), HeldCount()
+    records, counting = some_records(tmp_path), HeldBackupCount()
     async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
         await backup.desk.until(lambda: len(counting.states) == 1, "the first count")
         counting.finish(0)
@@ -36,7 +41,7 @@ async def test_page_counts_go_at_once_when_the_files_change(tmp_path: Path) -> N
 
 @on_the_desk
 async def test_a_late_answer_for_old_files_is_ignored(tmp_path: Path) -> None:
-    records, counting = some_records(tmp_path), HeldCount()
+    records, counting = some_records(tmp_path), HeldBackupCount()
     async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
         await backup.desk.until(lambda: len(counting.states) == 1, "the first count")
         await backup.mark("keys.kdbx")
@@ -54,7 +59,7 @@ async def test_a_late_answer_for_old_files_is_ignored(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_a_count_works_on_a_copy_of_the_backup(tmp_path: Path) -> None:
-    records, counting = some_records(tmp_path), HeldCount()
+    records, counting = some_records(tmp_path), HeldBackupCount()
     async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
         await backup.desk.until(lambda: len(counting.states) == 1, "the count")
         assert counting.states[0] is not backup.state
@@ -64,7 +69,7 @@ async def test_a_count_works_on_a_copy_of_the_backup(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_coming_back_does_not_count_the_same_files_again(tmp_path: Path) -> None:
-    records, counting = some_records(tmp_path), HeldCount()
+    records, counting = some_records(tmp_path), HeldBackupCount()
     async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
         await backup.desk.until(lambda: len(counting.states) == 1, "the count")
         counting.finish(0)
@@ -95,7 +100,7 @@ async def test_a_failed_count_says_why(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_nothing_marked_asks_for_something(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path), count=quick_count) as backup:
+    async with open_new_backup(some_records(tmp_path), count=made_up_backup_count) as backup:
         await backup.wait_to_see("Mark something to back up", "Recovery guide")
         assert "●" in backup.line_with("Mark something to back up")
         assert not backup.sees("counting")

@@ -14,7 +14,7 @@ import pytest
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk import wait_for_the_test
-from tests.support.desk_backup import HeldCount, HeldFolderCheck, on_the_desk, open_new_backup
+from tests.support.desk_backup import HeldBackupCount, HeldFolderCheck, on_the_desk, open_new_backup
 from tests.support.desk_dialogs import some_records
 from tests.support.locked_folder import needs_folder_rights
 
@@ -44,7 +44,7 @@ async def test_review_is_asked_for_once(tmp_path: Path, way: str) -> None:
 
 @on_the_desk
 async def test_review_does_not_wait_for_the_page_count(tmp_path: Path) -> None:
-    records, counting = some_records(tmp_path), HeldCount()
+    records, counting = some_records(tmp_path), HeldBackupCount()
     async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
         await backup.wait_to_see("counting pages")
         await backup.press("r")

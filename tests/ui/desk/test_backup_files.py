@@ -13,7 +13,12 @@ import pytest
 from ethernity.tasks.file_scan import measure_inputs
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup
-from tests.support.desk_backup import HeldCount, on_the_desk, open_new_backup, quick_count
+from tests.support.desk_backup import (
+    HeldBackupCount,
+    made_up_backup_count,
+    on_the_desk,
+    open_new_backup,
+)
 from tests.support.desk_dialogs import some_records
 
 # A line break for a file name. Windows refuses the usual one there, but takes this other one (NEL).
@@ -142,7 +147,7 @@ def _too_much(state, *, fits: int = 2) -> BackupCount:
     """More than two files are too much, or more than ``fits``."""
     measure = measure_inputs(state.marked)
     if measure.files <= fits:
-        return quick_count(state)
+        return made_up_backup_count(state)
     problem = TaskIssue(code="BACKUP_TOO_LARGE", message="1.8 MB too much.", section="files")
     return BackupCount(
         key=backup_count_key(state), measure=measure, problem=problem, over_by=1_800_000
@@ -176,7 +181,7 @@ async def test_a_review_after_leaving_out_waits_until_a_count_says_it_fits(
 ) -> None:
     records = some_records(tmp_path)
     everything = [records / "legal", records / "keys.kdbx", records / "notes.txt"]
-    count = HeldCount(partial(_too_much, fits=2 if fits else 1))
+    count = HeldBackupCount(partial(_too_much, fits=2 if fits else 1))
     async with open_new_backup(records, marked=everything, count=count) as backup:
         await backup.desk.until(lambda: len(count.states) == 1, "the first count")
         await backup.wait_to_see("Review pages  r")
@@ -230,7 +235,7 @@ async def test_leave_it_out_never_marks_a_file_again(tmp_path: Path) -> None:
 
 def _many(state) -> BackupCount:
     """As if the backup were large, so that the panel offers what helps with many files."""
-    count = quick_count(state)
+    count = made_up_backup_count(state)
     if count.measure is None:
         return count
     return replace(count, measure=replace(count.measure, files=298, bytes=352_000))

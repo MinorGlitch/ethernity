@@ -46,7 +46,7 @@ async def _pictured(size: Size, **options: Any) -> AsyncIterator[ReplaceDesk]:
     host.animation_level = "none"
     options = {"source": PAGES, "check_folder": _new_folder} | options
     with TemporaryDirectory() as folder:
-        # The pages are counted by ``quick_count``: one for each sheet.
+        # The pages are counted by ``made_up_shard_count``: one for each sheet.
         async with open_replace(Path(folder).resolve(), size=size, host=host, **options) as desk:
             yield desk
 

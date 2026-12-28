@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.desk_backup import HeldCount, on_the_desk, open_new_backup
+from tests.support.desk_backup import HeldBackupCount, on_the_desk, open_new_backup
 from tests.support.desk_dialogs import some_records
 
 OWN = "  correct [b]horse[/b] battery  "
@@ -74,7 +74,7 @@ async def test_your_own_passphrase_is_kept_exactly_and_shown_nowhere(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    records, counting = some_records(tmp_path), HeldCount()
+    records, counting = some_records(tmp_path), HeldBackupCount()
     async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
         await backup.press("tab", "p")
         await backup.wait_to_see("Your own passphrase", "Write it down.")

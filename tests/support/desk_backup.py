@@ -34,7 +34,7 @@ from tests.support.desk_dialogs import Host, OpenDialog
 Asked = ParamSpec("Asked")
 
 
-def quick_count(state: BackupTaskState, *, pages: int = 14) -> BackupCount:
+def made_up_backup_count(state: BackupTaskState, *, pages: int = 14) -> BackupCount:
     """What counting finds, made up at once: ``pages`` for the backup and 1 for all others."""
     key = backup_count_key(state)
     if not state.marked:
@@ -62,7 +62,7 @@ def on_the_desk(test: Callable[Asked, Awaitable[None]]) -> Callable[Asked, None]
     return run
 
 
-class HeldCount:
+class HeldBackupCount:
     """Counts that end only when the test says so. Each says how many files it was for.
 
     With ``count``, each finds what that does.
@@ -82,7 +82,7 @@ class HeldCount:
             wait_for_the_test(end, "the count of the pages")
         if self._count is not None:
             return self._count(state)
-        return quick_count(state, pages=100 + len(state.marked))
+        return made_up_backup_count(state, pages=100 + len(state.marked))
 
     def finish(self, number: int) -> None:
         self._ends[number].set()
@@ -209,7 +209,7 @@ async def open_new_backup(
     marked: Iterable[Path] = (),
     save_in: Path | None = None,
     keep_paths_from: Path | None = None,
-    count: Callable[[BackupTaskState], BackupCount] | None = quick_count,
+    count: Callable[[BackupTaskState], BackupCount] | None = made_up_backup_count,
     check_folder: Callable[[Path], TaskIssue | None] = check_save_folder,
     open_pdfs: Callable[[tuple[Path, ...]], None] | None = None,
     size: tuple[int, int] = (120, 36),
@@ -244,11 +244,11 @@ __all__ = [
     "BackupHost",
     "Desk",
     "Elsewhere",
-    "HeldCount",
+    "HeldBackupCount",
     "HeldFolderCheck",
     "NewBackup",
     "count_backup",
     "on_the_desk",
     "open_new_backup",
-    "quick_count",
+    "made_up_backup_count",
 ]

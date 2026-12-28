@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from ethernity.tasks.models import TaskIssue
-from tests.support.desk_backup import HeldCount
+from tests.support.desk_backup import HeldBackupCount
 from tests.support.desk_pictures import (
     LARGE_WINDOW,
     MANY_FILES,
@@ -43,7 +43,7 @@ def _new_backup(
 
 
 async def _counting(size: Size) -> str:
-    async with pictured_backup(size, count=HeldCount()) as backup:
+    async with pictured_backup(size, count=HeldBackupCount()) as backup:
         await backup.wait_to_see("counting pages", "8 files")
         return await photograph(backup.desk, at_work=["count"])
 

@@ -78,7 +78,7 @@ def backup_with_updates(updates: int = 2, **changes: Any) -> OpenBackupSnapshot:
     return replace(snapshot, versions=(original, *others))
 
 
-def quick_count(
+def made_up_update_count(
     state: AddFilesTaskState, _snapshot: OpenBackupSnapshot, measured: UpdateCount
 ) -> UpdateCount:
     """What counting finds, made up at once: 5 pages, a guide of 2, and 1 for each sheet."""
@@ -287,7 +287,7 @@ async def open_add(
     *found: OpenBackupSnapshot,
     source: BackupSource | None = None,
     measure: Measure = measure_update,
-    count: Count = quick_count,
+    count: Count = made_up_update_count,
     check_folder: Callable[[Path], UpdateFolderCheck] = check_update_folder,
     run: Callable[[AddFilesTaskState], TaskExecutionResult] = saved_at_once,
     panels: Mapping[Any, Callable[..., TaskPanel]] | None = None,
@@ -336,7 +336,7 @@ __all__ = [
     "files_to_add",
     "held_leaving_out",
     "open_add",
-    "quick_count",
+    "made_up_update_count",
     "refused_at_the_end",
     "saved_at_once",
     "saved_without_sheets",

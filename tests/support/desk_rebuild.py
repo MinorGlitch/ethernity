@@ -52,7 +52,7 @@ BARE = open_snapshot(by_passphrase=True)
 Count = Callable[[RebuildTaskState, OpenBackupSnapshot, RebuiltContents | None], RebuildCount]
 
 
-def quick_count(
+def made_up_rebuild_count(
     state: RebuildTaskState,
     _snapshot: OpenBackupSnapshot,
     _contents: RebuiltContents | None = None,
@@ -209,7 +209,7 @@ async def open_rebuild(
     folder: Path,
     *found: OpenBackupSnapshot,
     source: BackupSource | None = None,
-    count: Count = quick_count,
+    count: Count = made_up_rebuild_count,
     read_contents: Callable[[RebuildTaskState], RebuiltContents | None] = lambda _run: None,
     check_folder: Callable[[RebuildTaskState, Path], TaskIssue | None] = check_rebuild_folder,
     size: tuple[int, int] = (120, 36),
@@ -276,5 +276,5 @@ __all__ = [
     "RebuildDesk",
     "open_rebuild",
     "pictured_rebuild",
-    "quick_count",
+    "made_up_rebuild_count",
 ]
