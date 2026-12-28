@@ -168,24 +168,27 @@ class VersionList(ListView):
 
     # The last thing this list told. The screen hears it a little later.
     last_told: Lit | None = None
+    # The version that is lit, or that will be once its row is there. While the rows are replaced
+    # no row is lit, and a key that comes then steps from here.
+    _wanted: int | None = None
 
     @property
     def lit_version(self) -> int | None:
         return self._version_of(self.highlighted_child)
 
     async def watch_rows(self, rows: tuple[VersionRow, ...]) -> None:
-        # The user can be further than ``chosen``, which only follows when ``Lit`` was heard.
-        lit, chosen = self.lit_version, self.chosen
         async with self.batch():
             await self.clear()
             # A key can have lit a row while the old ones were on their way out.
             self.index = None
             await self.extend(VersionItem(row) for row in rows)
-            self._light(lit if self.chosen == chosen else None)
+            # The user can be further than ``chosen``, which only follows when ``Lit`` was heard.
+            self._light(self._wanted)
             if self.index is None:
                 self._light(self.chosen)
 
     def watch_chosen(self, chosen: int | None) -> None:
+        self._wanted = chosen
         self._light(chosen)
 
     def _light(self, version: int | None) -> None:
@@ -212,12 +215,28 @@ class VersionList(ListView):
     # the time it comes the user can have gone to another task, where no version is lit.
 
     def action_cursor_up(self) -> None:
-        super().action_cursor_up()
-        self._tell(self.lit_version)
+        self._step(-1)
 
     def action_cursor_down(self) -> None:
-        super().action_cursor_down()
-        self._tell(self.lit_version)
+        self._step(1)
+
+    def _step(self, by: int) -> None:
+        """Go to the version above or below, counted in the rows that the list is to show.
+
+        The rows on screen can be on their way out or in, with none of them lit. A step that is
+        counted in those would start at an end of the list.
+        """
+
+        versions = [row.index for row in self.rows if row.index is not None]
+        if not versions:
+            return
+        lit = self.lit_version if self.lit_version is not None else self._wanted
+        if lit is not None and lit in versions:
+            place = min(max(versions.index(lit) + by, 0), len(versions) - 1)
+        else:
+            place = 0 if by > 0 else len(versions) - 1
+        self._light(versions[place])
+        self._tell(versions[place])
 
     @on(ListView.Selected)
     def tell_clicked_version(self, event: ListView.Selected) -> None:
@@ -226,6 +245,7 @@ class VersionList(ListView):
 
     def _tell(self, version: int | None) -> None:
         if version is not None:
+            self._wanted = version
             self.last_told = self.Lit(self, version)
             self.post_message(self.last_told)
 

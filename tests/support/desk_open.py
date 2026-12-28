@@ -257,6 +257,8 @@ class LateKeys:
         self._when: Callable[[], bool] | None = None
         self._keys: tuple[str, ...] = ()
         self._in_turn: list[tuple[int, str]] = []
+        # Each key with what had the focus when it was sent, for the one who reads a failure.
+        self.sent: list[str] = []
 
     @property
     def came(self) -> bool:
@@ -284,6 +286,7 @@ class LateKeys:
                 self._send(key)
 
     def _send(self, key: str) -> None:
+        self.sent.append(f"{key} to {self._host.screen.focused!r}")
         event = events.Key(key, None)
         # It is made in the middle of the work of some widget, which would else count as its sender.
         self._host.post_message(event.set_sender(self._host))
