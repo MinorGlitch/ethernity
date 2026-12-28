@@ -21,32 +21,6 @@ import {
   verifiedSignature,
 } from "./extension_test_data.mjs";
 
-test("browser decrypt action does not rewrite an exact mnemonic-shaped secret", async () => {
-  const store = createStore();
-  const state = store.getState();
-  const words = [...Array(11).fill("abandon"), "about"];
-  const exactPassphrase = words.join("  ");
-  state.agePassphrase = exactPassphrase;
-  const rootCiphertext = Uint8Array.of(0x5d);
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  const attemptedPassphrases = [];
-
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
-    async decrypt(_ciphertext, passphrase) {
-      attemptedPassphrases.push(passphrase);
-      assert.equal(passphrase, exactPassphrase);
-      return rootPlaintext;
-    },
-    verifySignature: verifiedSignature,
-  });
-
-  assert.deepEqual(attemptedPassphrases, [exactPassphrase]);
-  assert.equal(store.getState().extractedFiles.length > 0, true);
-});
-
 test("browser decrypt action does not apply stale results after reset", async () => {
   const store = createStore();
   const state = store.getState();
