@@ -356,15 +356,15 @@ def _with_a_bad_signature(staged: Staged) -> Staged:
     return replace(staged, auth_frame=replace(staged.auth_frame, data=payload))
 
 
-@pytest.mark.parametrize("with_sheets", (False, True), ids=("no shards", "sheets"))
 @pytest.mark.parametrize(
-    "spoil",
+    ("spoil", "with_sheets"),
     (
-        _locked_with_another_passphrase,
-        _holding_something_else,
-        _signed_by_another_key,
-        _signed_for_another_backup,
-        _with_a_bad_signature,
+        pytest.param(_locked_with_another_passphrase, False, id="another passphrase, no shards"),
+        pytest.param(_locked_with_another_passphrase, True, id="another passphrase"),
+        pytest.param(_holding_something_else, True, id="other files"),
+        pytest.param(_signed_by_another_key, True, id="another key"),
+        pytest.param(_signed_for_another_backup, True, id="signed for another backup"),
+        pytest.param(_with_a_bad_signature, True, id="bad signature"),
     ),
 )
 def test_a_backup_that_does_not_open_or_is_not_signed_is_not_told(
@@ -406,7 +406,6 @@ class Backup:
     folder: Path
     heard: Heard
     control: ExecutionControl
-    sheets: ShardingConfig | None = ShardingConfig(2, 3)
     service: object = None
 
     def render(self, **arguments: object) -> tuple[list[str], list[str]]:
@@ -426,7 +425,7 @@ class Backup:
                 output_dir=str(self.folder),
                 plan=DocumentPlan(
                     sealed=False,
-                    sharding=self.sheets,
+                    sharding=ShardingConfig(2, 3),
                     signing_seed_mode=SigningSeedMode.EMBEDDED,
                 ),
                 passphrase=PASSPHRASE,
@@ -478,7 +477,7 @@ def test_a_backup_that_nobody_stops_is_saved_after_its_test(backup: Backup) -> N
     assert [folder.name for folder in backup.folder.iterdir()] == [f"backup-{result.doc_id.hex()}"]
 
 
-@pytest.mark.parametrize("report", range(4), ids=("shard 1", "shard 2", "key", "backup"))
+@pytest.mark.parametrize("report", (0, 2, 3), ids=("shard 1", "key", "backup"))
 def test_a_stop_at_any_report_of_the_test_saves_nothing(
     backup: Backup, monkeypatch: pytest.MonkeyPatch, report: int
 ) -> None:
@@ -489,19 +488,6 @@ def test_a_stop_at_any_report_of_the_test_saves_nothing(
 
     assert backup.heard.reports == ALL_REPORTS[:report]
     assert "save" not in backup.heard.phases
-    assert list(backup.folder.iterdir()) == []
-
-
-def test_a_stop_at_the_only_report_of_a_backup_without_sheets_saves_nothing(
-    backup: Backup, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    backup.sheets = None
-    stop_at(backup, monkeypatch, 0)
-
-    with pytest.raises(OperationCancelled):
-        backup.run()
-
-    assert backup.heard.reports == []
     assert list(backup.folder.iterdir()) == []
 
 

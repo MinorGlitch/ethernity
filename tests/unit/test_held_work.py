@@ -184,7 +184,6 @@ def _changed(backup: BackupTaskState, saved: SettingsTaskState) -> list[str]:
 OWN_SHEETS, NO_OWN_SHEETS = {2, 3, 4, 5}, {0, 1, 6}
 
 
-@pytest.mark.parametrize("saved_choices", range(len(SAVED_CHOICES)))
 @pytest.mark.parametrize(
     ("steps", "refused_with"),
     [
@@ -197,26 +196,37 @@ OWN_SHEETS, NO_OWN_SHEETS = {2, 3, 4, 5}, {0, 1, 6}
         ([("signing_key", -1), ("signing_key", 1)], NO_OWN_SHEETS),
         ([("qr_chunk_size", 1), ("qr_chunk_size", -1)], set()),
     ],
+    ids=(
+        "fewer words and back",
+        "one shard more and back",
+        "three shards fewer and back",
+        "one signing shard more and back",
+        "one signing shard needed less and back",
+        "signing key one choice on and back",
+        "signing key one choice back and on",
+        "density up and back",
+    ),
 )
 def test_a_choice_that_was_put_back_is_not_held(
-    steps: list[tuple[str, int]], refused_with: set[int], saved_choices: int
+    steps: list[tuple[str, int]], refused_with: set[int]
 ) -> None:
     """``refused_with`` are the places in SAVED_CHOICES with which there is no first step."""
 
-    saved = _saved(SAVED_CHOICES[saved_choices])
-    backup = state_from_saved_defaults(BackupTaskState, {}, saved)
-    key = backup_count_key(backup)
     first, back = steps
-    refused = backup.step_choice(*first, saved) is not None
-    assert refused == (saved_choices in refused_with)
-    if not refused:
-        assert _changed(backup, saved)
-        assert held_work({"backup": backup}, saved) != ()
-        assert backup.step_choice(*back, saved) is None
+    for place, choices in enumerate(SAVED_CHOICES):
+        saved = _saved(choices)
+        backup = state_from_saved_defaults(BackupTaskState, {}, saved)
+        key = backup_count_key(backup)
+        refused = backup.step_choice(*first, saved) is not None
+        assert refused == (place in refused_with), choices
+        if not refused:
+            assert _changed(backup, saved), choices
+            assert held_work({"backup": backup}, saved) != (), choices
+            assert backup.step_choice(*back, saved) is None, choices
 
-    assert _changed(backup, saved) == []
-    assert held_work({"backup": backup}, saved) == ()
-    assert backup_count_key(backup) == key
+        assert _changed(backup, saved) == [], choices
+        assert held_work({"backup": backup}, saved) == (), choices
+        assert backup_count_key(backup) == key, choices
 
 
 @given(AWAY, st.permutations(range(4)), st.sampled_from(SAVED_CHOICES))

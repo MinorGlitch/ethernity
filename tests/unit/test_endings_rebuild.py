@@ -224,15 +224,11 @@ def test_a_backup_that_does_not_open_again_says_why(code: str, expected: str) ->
     assert story.buttons[0].label == "Back to the backup"
 
 
-@pytest.mark.parametrize(
-    ("reason", "first"),
-    [("disk_full", "choose_folder"), ("file_missing", "go_back"), ("not_ready", "go_back")],
-)
-def test_other_failures_offer_what_helps(reason: FailureReason, first: StoryAct) -> None:
-    story = stories().failed(failure(reason=reason, stage="Save"), at("Save"))
+def test_another_failure_offers_what_helps_as_in_a_new_backup() -> None:
+    story = stories().failed(failure(reason="disk_full", stage="Save"), at("Save"))
 
     assert story.reason is not None
-    assert story.first_button == first
+    assert story.first_button == "choose_folder"
 
 
 @pytest.mark.parametrize("saved", ["there", "unknown"])

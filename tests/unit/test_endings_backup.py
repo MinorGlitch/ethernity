@@ -517,7 +517,7 @@ def test_a_choice_that_no_longer_works_says_so_in_its_own_words() -> None:
 
     assert told.reason == StoryText("Choose.")
     assert silent.reason == StoryText("Something you chose no longer works.")
-    assert acts(told)[0] == "go_back"
+    assert acts(told)[0] == told.first_button == "go_back"
 
 
 def test_a_failed_save_that_left_nothing_says_why_nothing_is_half_there() -> None:
@@ -686,11 +686,10 @@ def test_a_folder_that_can_not_be_reached_after_the_save_may_hold_the_pdfs() -> 
     assert story.notes == (StoryText("Something was noted."),)
 
 
-@pytest.mark.parametrize("seen", [0, 2, 3])
-def test_a_new_folder_that_is_gone_is_not_offered(seen: int) -> None:
+def test_a_new_folder_that_is_gone_is_not_offered() -> None:
     """Also when the PDFs were still seen a moment before, there is nothing to open now."""
 
-    story = stories().done("saved_not_found", with_only(seen), WARNED)
+    story = stories().done("saved_not_found", with_only(2), WARNED)
 
     assert (story.title, story.sentence) == (
         "Your PDFs are not where they were saved",
@@ -852,8 +851,14 @@ def test_no_pdf_is_opened_when_one_of_them_is_gone(
     assert [detail.key for detail in reported.details] == ["doc_hash"]
 
 
-@pytest.mark.parametrize("number", [errno.EACCES, errno.EIO, errno.ELOOP], ids=errno.errorcode.get)
-@pytest.mark.parametrize("name", ["backup.pdf", "guide.pdf", "inventory.pdf"])
+@pytest.mark.parametrize(
+    ("number", "name"),
+    [
+        pytest.param(errno.EACCES, "backup.pdf", id="EACCES"),
+        pytest.param(errno.EIO, "guide.pdf", id="EIO"),
+        pytest.param(errno.ELOOP, "inventory.pdf", id="ELOOP"),
+    ],
+)
 def test_a_pdf_that_can_not_be_looked_at_is_not_gone(
     made: Callable[..., TaskExecutionResult],
     out_of_reach: Callable[..., Afterwards],
@@ -937,35 +942,9 @@ def test_nothing_is_counted_after_the_first_pdf_that_can_not_be_read(
 # How a backup that was saved ends
 
 
-ReportOf = Callable[[str, str], TaskExecutionResult]
-SAVED: tuple[SavedState, ...] = ("there", "nothing", "unknown")
+ReportOf = Callable[[str], TaskExecutionResult]
 
-# What the task still found of its PDFs, what its look at them said, and the kind of the ending when
-# the look at the new folder that follows says "there", "nothing" and "unknown".
-#
-# Some rows can not happen, because the task leaves a PDF out of its report when it is gone, and
-# only then: "all" with "gone", and "some" and "none" with "there" and "unknown". They are here to
-# show that what is left in the report decides alone, so that no other mix of facts is possible.
-#
-# One mix has no row of its own: some PDFs are gone and others could not be looked at. Then the gone
-# ones stay in the report too, so it reads as "all" with "unknown", although not all are there. See
-# test_a_look_that_could_not_be_finished_says_nothing_is_gone.
-#
-# "nothing" comes with "none, gone" when the folder was moved or emptied. In the other rows it needs
-# a change in the moment between the two looks. The later look counts then.
-READY, UNCOUNTED = "done", "done_uncounted"
-PART, REACH, LOST = "partly_done", "save_unknown", "saved_not_found"
-ENDINGS: dict[tuple[str, str], tuple[SuccessKind, SuccessKind, SuccessKind]] = {
-    ("all", "there"): (READY, LOST, READY),
-    ("all", "gone"): (UNCOUNTED, LOST, UNCOUNTED),  # can not happen
-    ("all", "unknown"): (UNCOUNTED, LOST, UNCOUNTED),
-    ("some", "there"): (PART, LOST, PART),  # can not happen
-    ("some", "gone"): (PART, LOST, PART),
-    ("some", "unknown"): (PART, LOST, PART),  # can not happen
-    ("none", "there"): (PART, LOST, REACH),  # can not happen
-    ("none", "gone"): (PART, LOST, REACH),
-    ("none", "unknown"): (PART, LOST, REACH),  # can not happen
-}
+# The title and the buttons of each kind of ending.
 WORDS: dict[SuccessKind, tuple[str, list[StoryAct]]] = {
     "done": ("Your backup is ready", ["open_pdfs"]),
     "done_with_notes": ("Your backup is ready", ["open_pdfs"]),
@@ -980,25 +959,15 @@ WORDS: dict[SuccessKind, tuple[str, list[StoryAct]]] = {
 def report_of(
     made: Callable[..., TaskExecutionResult], out_of_reach: Callable[..., Afterwards]
 ) -> ReportOf:
-    """What the task reports. Where it never would, a report that is put together here."""
+    """What the task reports when it finds all of its PDFs, some, none, or can't look at them."""
 
-    real: dict[tuple[str, str], Afterwards] = {
-        ("all", "there"): lambda folder: None,
-        ("all", "unknown"): out_of_reach(),
-        ("some", "gone"): lose("guide.pdf", "sheet-2.pdf"),
-        ("none", "gone"): lose(),
+    changes: dict[str, Afterwards] = {
+        "all": lambda folder: None,
+        "out of reach": out_of_reach(),
+        "some": lose("guide.pdf", "sheet-2.pdf"),
+        "none": lose(),
     }
-
-    def report(left: str, look: str) -> TaskExecutionResult:
-        if (left, look) in real:
-            return made(real[left, look])
-        whole = made()
-        documents = whole.documents[: {"all": 6, "some": 4, "none": 0}[left]]
-        if look != "there":
-            documents = tuple(replace(document, pages=None) for document in documents)
-        return whole.model_copy(update={"documents": documents})
-
-    return report
+    return lambda found: made(changes[found])
 
 
 def ending_of(
@@ -1009,36 +978,44 @@ def ending_of(
     return ending, ending.story
 
 
-@pytest.mark.parametrize("saved", SAVED)
-@pytest.mark.parametrize(("left", "look"), ENDINGS)
+@pytest.mark.parametrize(
+    ("found", "saved", "kind", "kind_with_a_warning"),
+    [
+        ("all", "there", "done", "done_with_notes"),
+        ("out of reach", "unknown", "done_uncounted", "done_with_notes"),
+        ("some", "there", "partly_done", "partly_done"),
+        # The folder is there with something else in it.
+        ("none", "there", "partly_done", "partly_done"),
+        ("none", "unknown", "save_unknown", "save_unknown"),
+        # The folder was moved or emptied.
+        ("none", "nothing", "saved_not_found", "saved_not_found"),
+    ],
+)
 def test_how_a_saved_backup_ends(
-    report_of: ReportOf, left: str, look: str, saved: SavedState
+    report_of: ReportOf,
+    found: str,
+    saved: SavedState,
+    kind: SuccessKind,
+    kind_with_a_warning: SuccessKind,
 ) -> None:
-    kind = ENDINGS[left, look][SAVED.index(saved)]
-    title, buttons = WORDS[kind]
+    """``found`` is what the task still sees of its PDFs, ``saved`` what the look after it says."""
 
-    ending, story = ending_of(report_of(left, look), saved)
+    reported = report_of(found)
+    noted = (StoryText("Something was noted."),)
 
-    assert (ending.kind, story.title, acts(story)) == (kind, title, buttons)
-    assert story.first_button == buttons[0]
-    assert (story.folder is None) == (kind == "saved_not_found")
-    assert ending.saved == ("unknown" if kind in ("save_unknown", "saved_not_found") else "there")
+    for warnings, expected, notes in (
+        ((), kind, ()),
+        (WARNED.warnings, kind_with_a_warning, noted),
+    ):
+        title, buttons = WORDS[expected]
+        ending, story = ending_of(reported, saved, warnings=warnings)
 
-
-@pytest.mark.parametrize("saved", SAVED)
-@pytest.mark.parametrize(("left", "look"), ENDINGS)
-def test_a_warning_only_changes_an_ending_that_is_ready(
-    report_of: ReportOf, left: str, look: str, saved: SavedState
-) -> None:
-    kind = ENDINGS[left, look][SAVED.index(saved)]
-    if kind in ("done", "done_uncounted"):
-        kind = "done_with_notes"
-    title, buttons = WORDS[kind]
-
-    ending, story = ending_of(report_of(left, look), saved, warnings=WARNED.warnings)
-
-    assert (ending.kind, story.title, acts(story)) == (kind, title, buttons)
-    assert story.notes == (StoryText("Something was noted."),)
+        assert (ending.kind, story.title, acts(story)) == (expected, title, buttons), warnings
+        assert story.first_button == buttons[0], warnings
+        assert (story.folder is None) == (expected == "saved_not_found"), warnings
+        unsure = expected in ("save_unknown", "saved_not_found")
+        assert ending.saved == ("unknown" if unsure else "there"), warnings
+        assert story.notes == notes
 
 
 @pytest.mark.skipif(

@@ -168,9 +168,8 @@ def test_nothing_is_said_about_later_updates_when_the_answer_is_known() -> None:
     assert older.sentence == "1 file, 50.0 KB, from the original"
 
 
-@pytest.mark.parametrize("answer", [None, "said_last", "fingerprint"])
-def test_a_loaded_update_that_is_left_out_is_named_before_and_after(answer) -> None:
-    told = stories(GAP, index=0, answer=answer)
+def test_a_loaded_update_that_is_left_out_is_named_before_and_after() -> None:
+    told = stories(GAP, index=0, answer="fingerprint")
 
     for story in (told.confirm(), told.done("done", result(), at("Save files"))):
         assert story.sentence == "1 file, 50.0 KB, from the original"

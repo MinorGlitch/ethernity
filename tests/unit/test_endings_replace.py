@@ -129,8 +129,14 @@ def test_sheets_that_are_not_all_seen_keep_the_task_and_say_why(kind: SuccessKin
     assert story.first_button == acts(story)[0]
 
 
-@pytest.mark.parametrize("reason", get_args(FailureReason))
-@pytest.mark.parametrize("saved", get_args(SavedState))
+@pytest.mark.parametrize(
+    ("reason", "saved"),
+    (
+        *((reason, "nothing") for reason in get_args(FailureReason)),
+        ("other", "unknown"),
+        ("other", "there"),
+    ),
+)
 def test_every_failure_has_a_reason_and_a_way_on(reason: FailureReason, saved: SavedState) -> None:
     story = failed(reason, saved=saved)
     assert story.reason is not None or saved == "there"

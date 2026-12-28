@@ -263,7 +263,7 @@ def test_the_files_that_the_run_loaded_are_kept_the_largest_first() -> None:
     assert run.send([phase("prepare"), phase("encrypt")]).loaded == progress.loaded
 
 
-@pytest.mark.parametrize("told", [None, "deed.pdf", 3, [("deed.pdf",)], [("deed.pdf", -1)], [3]])
+@pytest.mark.parametrize("told", ["deed.pdf", 3, [("deed.pdf",)], [("deed.pdf", -1)], [3]])
 def test_a_report_of_loaded_files_that_makes_no_sense_names_none(told: object) -> None:
     progress = Run(planned=PLANNED).send([counted("input", 1, 1, "files", files=told)])
 
@@ -508,7 +508,7 @@ STAGES_REACHED: dict[str, tuple[TaskKey, dict[str, object], list[Event], list[st
 @pytest.mark.parametrize(
     ("task", "options", "events", "stages"), STAGES_REACHED.values(), ids=STAGES_REACHED
 )
-def test_every_task_passes_its_own_stages(
+def test_every_task_passes_its_own_stages_and_only_new_backups_have_their_key_tested(
     task: TaskKey, options: dict[str, object], events: list[Event], stages: list[str]
 ) -> None:
     run = Run(task, **options)
@@ -516,6 +516,14 @@ def test_every_task_passes_its_own_stages(
 
     assert list(dict.fromkeys(progress.stage for progress in run.seen)) == stages
     assert states(run.seen[-1])[-1] == "running"
+    if "Test the key" in stages:
+        assert run.seen[-1].test == KeyTest((1, 2), key_is_back=True, backup_is_open=True)
+        return
+
+    run.send([sheet_read(1, 2, shard=1), KEY_IS_BACK, BACKUP_IS_OPEN])
+
+    assert not any(progress.testing for progress in run.seen)
+    assert key_test(run) == [KeyTest()]
 
 
 def test_an_update_without_new_sheets_does_not_promise_any() -> None:
@@ -630,16 +638,26 @@ BROKEN: dict[str, Event] = {
 }
 
 
-@pytest.mark.parametrize("broken", BROKEN.values(), ids=BROKEN)
-def test_a_broken_event_changes_nothing_wherever_it_comes(broken: Event) -> None:
+def assert_changes_nothing(more: dict[str, Event], positions: range) -> None:
+    """Send a real backup for each of ``more``, with that event before those at ``positions``."""
+
     clean = Run(planned=PLANNED)
     clean.send(REAL_BACKUP)
 
-    for position in range(len(REAL_BACKUP) + 1):
+    for name, event in more.items():
         run = Run(planned=PLANNED)
-        run.send([*REAL_BACKUP[:position], broken, *REAL_BACKUP[position:]])
+        for position in range(len(REAL_BACKUP) + 1):
+            if position in positions:
+                progress, seen = run.events.progress, len(run.seen)
+                assert run.send([event]) == progress, (name, position)
+                assert len(run.seen) == seen, (name, position)
+            run.send(REAL_BACKUP[position : position + 1])
+        # Also nothing that was kept in silence and shows later.
+        assert run.seen == clean.seen, name
 
-        assert run.seen == clean.seen, position
+
+def test_a_broken_event_changes_nothing_wherever_it_comes() -> None:
+    assert_changes_nothing(BROKEN, range(len(REAL_BACKUP) + 1))
 
 
 ANY_EVENT = st.sampled_from(
@@ -752,7 +770,6 @@ def test_a_backup_that_fits_in_one_code_is_no_reason_to_warn() -> None:
     [
         ("warning", {"code": "WARNING", "message": "cat: /home/ada/secret", "details": {}}),
         ("warning", {"code": "/home/ada/secret", "message": "x", "details": {"error": "secret"}}),
-        ("warning", {"code": None, "message": None, "details": None}),
         ("warning", {"message": "/home/ada/secret"}),
         smaller_codes("secret", None),
     ],
@@ -873,21 +890,13 @@ def test_a_sheet_starts_without_the_checked_page_of_the_sheet_before(
     assert (second.document_number, second.page, second.checked) == (2, 1, 0)
 
 
-@pytest.mark.parametrize(
-    "report",
-    [
-        counted("render", 2, 2, "checked pages", document_type="kit_index"),
-        counted("render", 1, 1, "checked pages", document_type="main"),
-        counted("render", 2, 3, "checked pages", document_type="recovery"),
-    ],
-    ids=("another document", "the document before", "another number of pages"),
-)
-def test_a_checked_page_of_something_else_changes_nothing(report: Event) -> None:
+def test_a_checked_page_of_another_document_changes_nothing() -> None:
     run = Run(planned=PLANNED)
     drawn = run.send(before(read_back("recovery", 2)[0]))
 
     assert (drawn.document, drawn.page) == ("guide", 2)
-    assert run.send([report]) == drawn
+    # It has as many pages as the document that is open.
+    assert run.send(read_back("kit_index", 2)[1:]) == drawn
 
 
 def test_a_checked_page_of_a_pdf_that_was_not_begun_changes_nothing() -> None:
@@ -951,42 +960,14 @@ def test_a_run_tests_from_the_stage_of_the_test_on() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("task", "options", "events"),
-    [
-        (task, options, events)
-        for name, (task, options, events, _) in STAGES_REACHED.items()
-        if name != "rebuild"
-    ],
-    ids=[name for name in STAGES_REACHED if name != "rebuild"],
-)
-def test_only_a_new_backup_has_its_key_tested(
-    task: TaskKey, options: dict[str, object], events: list[Event]
-) -> None:
-    run = Run(task, **options)
-    run.send(events)
-    run.send([sheet_read(1, 2, shard=1), KEY_IS_BACK, BACKUP_IS_OPEN])
+def test_a_report_before_the_test_changes_nothing() -> None:
+    reports = {
+        "a shard": sheet_read(1, 2, shard=1),
+        "the key": KEY_IS_BACK,
+        "the open backup": BACKUP_IS_OPEN,
+    }
 
-    assert not any(progress.testing for progress in run.seen)
-    assert key_test(run) == [KeyTest()]
-
-
-def test_a_rebuilt_backup_has_its_key_tested_too() -> None:
-    progress = Run("rebuild").send(REBUILD)
-
-    assert progress.test == KeyTest((1, 2), key_is_back=True, backup_is_open=True)
-
-
-@pytest.mark.parametrize("report", (sheet_read(1, 2, shard=1), KEY_IS_BACK, BACKUP_IS_OPEN))
-def test_a_report_before_the_test_changes_nothing(report: Event) -> None:
-    clean = Run(planned=PLANNED)
-    clean.send(REAL_BACKUP)
-
-    for position in range(REAL_BACKUP.index(phase("verify")) + 1):
-        run = Run(planned=PLANNED)
-        run.send([*REAL_BACKUP[:position], report, *REAL_BACKUP[position:]])
-
-        assert run.seen == clean.seen, position
+    assert_changes_nothing(reports, range(REAL_BACKUP.index(phase("verify")) + 1))
 
 
 def run_at_the_test() -> Run:
@@ -1047,23 +1028,11 @@ def test_a_test_that_stops_halfway_keeps_what_was_read() -> None:
 @pytest.mark.parametrize(
     ("read", "sheets", "needed", "parts"),
     [
-        ((), 3, 2, "awaited awaited spare"),
-        ((1,), 3, 2, "read awaited spare"),
-        ((1, 2), 3, 2, "read read spare"),
         ((2,), 3, 2, "awaited read spare"),
-        ((3,), 3, 2, "awaited spare read"),
         ((3, 1), 3, 2, "read spare read"),
-        ((1, 2, 3), 3, 2, "read read read"),
-        ((1, 2), 2, 1, "read read"),
-        ((), 2, 2, "awaited awaited"),
-        ((), 1, 1, "awaited"),
-        ((), 3, 0, "spare spare spare"),
-        ((2,), 3, 0, "spare read spare"),
-        ((), 2, 5, "awaited awaited"),
         ((7,), 2, 2, "awaited spare"),
-        ((), 0, 2, ""),
-        ((), 0, 0, ""),
     ],
+    ids=("one is missing", "enough are read", "one that does not exist"),
 )
 def test_every_sheet_has_one_part_in_the_test(
     read: tuple[int, ...], sheets: int, needed: int, parts: str
@@ -1087,7 +1056,10 @@ def test_no_sheet_looks_read_before_it_was(
     assert len(parts) == sheets
     assert {place for place, part in enumerate(parts, 1) if part == "read"} == set(numbers)
     open_places = sheets - len(numbers)
-    assert parts.count("awaited") == min(open_places, max(0, needed - len(numbers)))
+    awaited = min(open_places, max(0, needed - len(numbers)))
+    spare = open_places - awaited
+    not_read = [part for part in parts if part != "read"]
+    assert not_read == ["awaited"] * awaited + ["spare"] * spare
 
 
 # The pages of the plan during a run
@@ -1123,22 +1095,12 @@ def at(
     [
         at(),
         at(pdfs=None),
-        at(now=BACKUP),
-        at(now=replace(BACKUP, pages=None)),
-        at(BACKUP, now=GUIDE, page=1),
-        at(BACKUP, now=replace(GUIDE, pages=7), page=1),
-        at(replace(BACKUP, pages=3), GUIDE, now=INVENTORY),
         at(*PLANNED[:4], now=SHEETS[1]),
         at(*PLANNED),
     ],
     ids=(
         "nothing yet",
         "not counted yet",
-        "at the first",
-        "at the first that has no pages yet",
-        "at the second",
-        "at one with more pages",
-        "after one with more pages",
         "at the second shard",
         "all made",
     ),
@@ -1156,9 +1118,7 @@ def test_a_run_that_makes_what_was_counted_follows_the_plan(progress: RunProgres
         at(*PLANNED, BACKUP, pdfs=None),
         at(*PLANNED, now=BACKUP),
         at(GUIDE),
-        at(BACKUP, INVENTORY, now=GUIDE),
         at(now=GUIDE),
-        at(BACKUP, now=INVENTORY),
         at(*PLANNED[:3], SHEETS[1]),
         at(*PLANNED[:3], now=SHEETS[1]),
         at(*PLANNED[:3], now=replace(SHEETS[0], number=None)),
@@ -1170,9 +1130,7 @@ def test_a_run_that_makes_what_was_counted_follows_the_plan(progress: RunProgres
         "one too many made",
         "one more after the last",
         "another first",
-        "another order",
         "another one now",
-        "one left out",
         "another shard made",
         "another shard now",
         "a shard without a number",

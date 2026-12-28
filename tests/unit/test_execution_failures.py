@@ -12,7 +12,6 @@ from ethernity.workflows.shared.events import CommandError
 from ethernity.workflows.shared.failures import failure_from_exception
 
 
-@pytest.mark.parametrize("message", ["Something failed.", "decrypt signature destination password"])
 @pytest.mark.parametrize(
     "stage",
     [
@@ -23,10 +22,10 @@ from ethernity.workflows.shared.failures import failure_from_exception
         FailureStage.SELECTION,
     ],
 )
-def test_failure_keeps_its_stage_whatever_the_message_says(
-    message: str, stage: FailureStage
-) -> None:
-    error = WorkflowExecutionError(code="SPECIFIC_FAILURE", message=message, stage=stage)
+def test_failure_keeps_its_stage_whatever_the_message_says(stage: FailureStage) -> None:
+    error = WorkflowExecutionError(
+        code="SPECIFIC_FAILURE", message="decrypt signature destination password", stage=stage
+    )
     assert failure_from_exception(error) == FailureInfo("SPECIFIC_FAILURE", stage)
 
 

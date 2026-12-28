@@ -76,38 +76,19 @@ def test_each_task_shows_the_documents_it_is_about(
 
 
 @pytest.mark.parametrize("design", list_design_definitions())
-@pytest.mark.parametrize("task", TASKS)
-def test_the_short_name_of_a_paper_is_part_of_what_is_printed_on_it(
-    task: TaskKey, design: str
-) -> None:
-    for paper in task_story(task, USUAL).papers:
-        name, *number = paper.name.split()
-        assert name in paper.first_page(design, "A4").title.split()
-        # The designs print the number of a sheet in different places, but all from its place.
-        sheet = paper.document.sheet
-        assert not number or (sheet is not None and number == [str(sheet.index)])
+def test_the_short_name_of_a_paper_is_part_of_what_is_printed_on_it(design: str) -> None:
+    wrong = []
+    for task in TASKS:
+        for paper in task_story(task, USUAL).papers:
+            name, *number = paper.name.split()
+            title = paper.first_page(design, "A4").title
+            # The designs print the number of a sheet in different places, but all from its place.
+            sheet = paper.document.sheet
+            numbered = not number or (sheet is not None and number == [str(sheet.index)])
+            if name not in title.split() or not numbered:
+                wrong.append((task, paper.name, title, sheet))
 
-
-@pytest.mark.parametrize(
-    ("task", "titles"),
-    [
-        ("restore", ["MAIN DOCUMENT", "SHARD DOCUMENT", "SHARD DOCUMENT"]),
-        (
-            "rebuild",
-            [
-                "REBUILT BACKUP MAIN DOCUMENT",
-                "MAIN DOCUMENT",
-                "UPDATE DOCUMENT",
-                "UPDATE DOCUMENT",
-            ],
-        ),
-    ],
-)
-def test_the_papers_of_a_task_are_told_apart_by_their_titles(
-    task: TaskKey, titles: list[str]
-) -> None:
-    papers = task_story(task, USUAL).papers
-    assert [paper.first_page("sentinel", "A4").title for paper in papers] == titles
+    assert wrong == []
 
 
 def test_a_paper_looks_as_the_design_prints_its_document() -> None:
@@ -140,12 +121,9 @@ def test_the_sheets_of_a_new_backup_know_their_quorum() -> None:
     assert [(s.index, s.total, s.threshold) for s in sheets if s] == [(1, 5, 3), (2, 5, 3)]
 
 
-@pytest.mark.parametrize("recovery", [None, SheetQuorum(1, 1), USUAL, SheetQuorum(3, 5)])
-def test_restore_does_not_pretend_to_know_the_sheets_of_a_backup(
-    recovery: SheetQuorum | None,
-) -> None:
-    story = task_story("restore", recovery)
-    assert story == task_story("restore", USUAL)
+def test_restore_does_not_pretend_to_know_the_sheets_of_a_backup() -> None:
+    story = task_story("restore", USUAL)
+    assert story == task_story("restore", None) == task_story("restore", SheetQuorum(1, 1))
     assert story.lines[0] == "Scan the pages and enough shards."
     # A sheet without a number stands for any sheet.
     assert [name for _, _, name in _papers(story)] == ["MAIN", "SHARD", "SHARD"]

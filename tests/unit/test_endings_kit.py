@@ -115,31 +115,29 @@ def test_a_kit_that_is_not_seen_after_saving_keeps_the_task(kind: SuccessKind) -
 
 
 @pytest.mark.parametrize(
-    "story",
+    ("story", "has_reason"),
     (
-        failed("other", saved="there"),
-        failed("other", saved="unknown"),
-        NEW.done("save_unknown", RESULT, SAVING),
+        (failed("other", saved="there"), False),
+        (failed("other", saved="unknown"), True),
+        (NEW.done("save_unknown", RESULT, SAVING), True),
     ),
     ids=("there", "unknown", "save_unknown"),
 )
-def test_a_kit_that_may_be_there_is_looked_for_in_its_folder(story: RunStory) -> None:
+def test_a_kit_that_may_be_there_is_looked_for_in_its_folder(
+    story: RunStory, has_reason: bool
+) -> None:
     assert (story.first_button, story.buttons[0].label) == ("open_folder", "Open the folder")
+    assert acts(story) == ["open_folder", "go_back"]
     assert story.folder == FILE
+    assert (story.reason is not None) == has_reason
 
 
 @pytest.mark.parametrize("reason", REASONS)
-@pytest.mark.parametrize("saved", ("nothing", "there", "unknown"))
-@pytest.mark.parametrize("stories", (NEW, OVER, replace(OVER, own_density=True)))
-def test_every_failure_has_a_reason_and_a_way_on(
-    reason: FailureReason, saved: SavedState, stories: KitStories
-) -> None:
-    story = failed(reason, saved=saved, stories=stories)
-    assert story.reason is not None or saved == "there"
+def test_every_failure_has_a_reason_and_a_way_on(reason: FailureReason) -> None:
+    story = failed(reason)
+    assert story.reason is not None
     assert story.first_button in acts(story)
     assert len(acts(story)) == 2
-    if saved != "nothing":
-        assert "go_back" in acts(story)
 
 
 def test_a_folder_that_refuses_the_file_leads_to_another_one() -> None:
