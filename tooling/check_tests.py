@@ -61,21 +61,23 @@ def one_run_at_a_time(suite: str) -> Iterator[None]:
     Runs that overlap take several times as long, and tests that wait for the app time out. The
     system frees the lock when a run ends in any way, so a file that is left over blocks nobody.
     """
+    # An else, not a return: the type check for Windows leaves out a branch, but reads on
+    # after a return.
     if sys.platform == "win32":
         yield
-        return
-    LOCK.parent.mkdir(parents=True, exist_ok=True)
-    with LOCK.open("a+", encoding="utf-8") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            lock.seek(0)
-            print(f"Waiting for another test run to end: {lock.read().strip()}", flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        lock.truncate(0)
-        lock.write(f"{suite} in {ROOT}, process {os.getpid()}\n")
-        lock.flush()
-        yield
+    else:
+        LOCK.parent.mkdir(parents=True, exist_ok=True)
+        with LOCK.open("a+", encoding="utf-8") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock.seek(0)
+                print(f"Waiting for another test run to end: {lock.read().strip()}", flush=True)
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            lock.truncate(0)
+            lock.write(f"{suite} in {ROOT}, process {os.getpid()}\n")
+            lock.flush()
+            yield
 
 
 def run_module(module: str, *args: str, env: dict[str, str] | None = None) -> int:

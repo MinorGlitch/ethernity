@@ -54,7 +54,7 @@ def ask_terminal() -> Palette | None:
     None when it doesn't tell them all, and when there is no terminal, as in the browser.
     """
 
-    if sys.platform == "win32" or constants.DRIVER is not None:
+    if constants.DRIVER is not None:
         return None
     # Textual reads the first one and draws on the last one, so these two are the terminal.
     source, output, target = sys.__stdin__, sys.__stdout__, sys.__stderr__
@@ -66,20 +66,28 @@ def ask_terminal() -> Palette | None:
 
 
 def ask_colours(source: int, target: int) -> Palette | None:
-    """Ask the terminal behind two file descriptors, and leave it as it was."""
+    """Ask the terminal behind two file descriptors, and leave it as it was.
 
-    try:
-        with _reading_keys(source):
-            os.write(target, _CURSOR)
-            if not _CURSOR_ANSWER.search(_read(source, FIRST_WAIT, _CURSOR_ANSWER.search)):
-                return None
-            found = _ask_for(source, target, [_GROUND])
-            if found:
-                found |= _ask_for(source, target, [code for code in _NAMES if code != _GROUND])
-    except (OSError, termios.error):
-        return None
-    # A look of half its colours would be neither that of the terminal nor the usual one.
-    return from_colours(found) if len(found) == len(_NAMES) else None
+    None on Windows, where a terminal is not asked this way.
+    """
+
+    # Under an if, not after a return: the type check for Windows leaves out a branch, but
+    # reads on after a return.
+    if sys.platform != "win32":
+        try:
+            with _reading_keys(source):
+                os.write(target, _CURSOR)
+                if not _CURSOR_ANSWER.search(_read(source, FIRST_WAIT, _CURSOR_ANSWER.search)):
+                    return None
+                found = _ask_for(source, target, [_GROUND])
+                if found:
+                    found |= _ask_for(source, target, [code for code in _NAMES if code != _GROUND])
+        except (OSError, termios.error):
+            return None
+        # A look of half its colours would be neither that of the terminal nor the usual one.
+        return from_colours(found) if len(found) == len(_NAMES) else None
+
+    return None
 
 
 def _ask_for(source: int, target: int, codes: Sequence[bytes]) -> dict[str, str]:
@@ -96,26 +104,31 @@ def _ask_for(source: int, target: int, codes: Sequence[bytes]) -> dict[str, str]
     return _colours(_read(source, END_WAIT, _CURSOR_ANSWER.search, answer))
 
 
-@contextmanager
-def _reading_keys(source: int) -> Iterator[None]:
-    """Get what arrives at once and unseen. A signal that ends the app waits until this is over."""
+if sys.platform != "win32":
 
-    before = termios.tcgetattr(source)
-    blocked = signal.pthread_sigmask(
-        signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP}
-    )
-    try:
-        # At once: the other ways first wait until the terminal has taken all that was written.
-        tty.setcbreak(source, termios.TCSANOW)
-        yield
-    finally:
+    @contextmanager
+    def _reading_keys(source: int) -> Iterator[None]:
+        """Get what arrives at once and unseen.
+
+        A signal that ends the app waits until this is over.
+        """
+
+        before = termios.tcgetattr(source)
+        blocked = signal.pthread_sigmask(
+            signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP}
+        )
         try:
-            # Drop what came too late to be read.
-            termios.tcflush(source, termios.TCIFLUSH)
-            termios.tcsetattr(source, termios.TCSANOW, before)
+            # At once: the other ways first wait until the terminal has taken all that was written.
+            tty.setcbreak(source, termios.TCSANOW)
+            yield
         finally:
-            # Also when the terminal has gone meanwhile, and the lines above raise.
-            signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+            try:
+                # Drop what came too late to be read.
+                termios.tcflush(source, termios.TCIFLUSH)
+                termios.tcsetattr(source, termios.TCSANOW, before)
+            finally:
+                # Also when the terminal has gone meanwhile, and the lines above raise.
+                signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
 
 
 def _read(
