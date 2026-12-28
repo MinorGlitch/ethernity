@@ -34,7 +34,7 @@ from ethernity.tasks.replace_recovery_docs import (
     step_replace_choice,
 )
 from ethernity.tasks.settings import SettingsTaskState
-from tests.unit.small_backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
+from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
 THREE = NewSheets(SheetSet.new(2, 3))
 

@@ -23,8 +23,7 @@ from ethernity.formats.document_codec import build_manifest_and_payload, encode_
 from ethernity.formats.manifest import BackupFile
 from ethernity.workflows.recovery import frame_inputs
 from ethernity.workflows.shared.operation_types import InputFile
-from tests.support.quick_age import encrypt_quickly
-from tests.unit.extension_samples import CHUNKING
+from tests.support.backups import CHUNKING, encrypt_quickly
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _V1_0_FIXTURES_ROOT = _REPO_ROOT / "tests" / "fixtures" / "v1_0" / "golden" / "base64"

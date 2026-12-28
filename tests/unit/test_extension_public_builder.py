@@ -26,7 +26,7 @@ from ethernity.formats.document_codec import build_manifest_and_payload
 from ethernity.formats.manifest import BackupFile
 from ethernity.workflows.shared.input_scope import SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
-from tests.unit.extension_samples import CHUNKING
+from tests.support.backups import CHUNKING
 
 ROOT_DOC_HASH = b"\x10" * 32
 EXTENSION_DOC_HASH = b"\x20" * 32

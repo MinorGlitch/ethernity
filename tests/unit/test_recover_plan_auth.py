@@ -58,7 +58,7 @@ from ethernity.workflows.shared.requests import (
     RecoveryRequest,
     ReplacementRecoveryRequest,
 )
-from tests.unit.small_backups import small_backup, write_codes
+from tests.support.backups import small_backup, write_codes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 V1_FIXTURE_ROOT = REPO_ROOT / "tests" / "fixtures" / "v1_0" / "golden" / "base64" / "file_no_shard"

@@ -47,7 +47,7 @@ from ethernity.tasks.rebuild import (
 )
 from ethernity.tasks.recovery_inputs import CheckedSheet
 from ethernity.tasks.settings import SettingsTaskState
-from tests.unit.small_backups import (
+from tests.support.backups import (
     PASSPHRASE,
     SETTINGS,
     small_backup,

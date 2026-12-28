@@ -35,7 +35,7 @@ from ethernity.tasks.page_plan import DocumentPages, PagePlan
 from ethernity.tasks.saved_defaults import state_from_saved_defaults
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.add_files.prepare import prepare_add_files_run
-from tests.unit.small_backups import FILES, PASSPHRASE, small_backup, write_codes
+from tests.support.backups import FILES, PASSPHRASE, small_backup, write_codes
 
 SETTINGS = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
 

@@ -6,7 +6,7 @@ import pytest
 
 from ethernity.crypto import decrypt_bytes, encrypt_bytes_with_passphrase
 from ethernity.crypto.age_policy import inspect_age_scrypt_stanza
-from tests.support.quick_age import QUICK_LOG_N, encrypt_quickly
+from tests.support.backups import QUICK_LOG_N, encrypt_quickly
 
 PASSPHRASE = "zulu marmalade 4471"
 CHUNK = 64 * 1024

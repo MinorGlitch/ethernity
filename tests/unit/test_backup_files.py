@@ -13,7 +13,7 @@ from ethernity.tasks.backup_files import (
     source_from_files,
 )
 from ethernity.tasks.file_scan import list_folder
-from tests.unit.small_backups import small_backup, write_codes, write_scans
+from tests.support.backups import small_backup, write_codes, write_scans
 
 
 def test_a_folder_is_described_by_what_is_in_it(tmp_path: Path) -> None:

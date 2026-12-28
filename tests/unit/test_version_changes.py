@@ -22,7 +22,7 @@ from ethernity.tasks.backup_snapshot import (
 from ethernity.tasks.open_backup import OpenBackup, read_backup
 from ethernity.tasks.rebuild import left_out_note
 from ethernity.tasks.restore import changed_files, changes_inside, files_inside, lacking_note
-from tests.unit.small_backups import (
+from tests.support.backups import (
     LATER,
     PASSPHRASE,
     SmallBackup,

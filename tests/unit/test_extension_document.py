@@ -46,7 +46,7 @@ from ethernity.formats.extension_document import (
     build_extension_header,
     derive_chain_id,
 )
-from tests.unit.extension_samples import CHUNKING
+from tests.support.backups import CHUNKING
 
 TEST_DOC_HASH = b"\x22" * 32
 TEST_ROOT_DOC_HASH = b"\x33" * 32

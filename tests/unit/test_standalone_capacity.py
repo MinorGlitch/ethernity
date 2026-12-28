@@ -27,7 +27,7 @@ from ethernity.workflows.backup.execution import _prepare_backup_document
 from ethernity.workflows.shared import issue_codes, standalone
 from ethernity.workflows.shared.input_scope import SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
-from tests.support.quick_age import encrypt_quickly
+from tests.support.backups import encrypt_quickly
 
 SMALL_LIMIT = 10 * 1024
 SIGNING_SEED = b"s" * 32

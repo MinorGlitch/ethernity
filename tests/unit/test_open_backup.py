@@ -27,7 +27,7 @@ from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.saved_defaults import follow_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
-from tests.unit.small_backups import (
+from tests.support.backups import (
     FILES,
     PASSPHRASE,
     SmallBackup,

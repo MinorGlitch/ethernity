@@ -34,7 +34,7 @@ from ethernity.tasks.restore import (
     was_verified,
 )
 from ethernity.tasks.settings import SettingsTaskState
-from tests.unit.small_backups import FILES, PASSPHRASE, UPDATES, small_backup, write_codes
+from tests.support.backups import FILES, PASSPHRASE, UPDATES, small_backup, write_codes
 
 
 def opened(source: BackupSource, *, passphrase: str | None, allow_unsigned=False) -> OpenBackup:

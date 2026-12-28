@@ -29,7 +29,7 @@ _PROCESS_CLOCK = use_an_exact_process_clock()
 # A pause of a test ends when the app is calm, also where the machine is busy.
 pause_until_calm()
 
-pytest_plugins = ("tests.support.decryption", "tests.support.documents")
+pytest_plugins = ("tests.support.backups", "tests.support.documents")
 
 
 def pytest_report_header() -> list[str]:

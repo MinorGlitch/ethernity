@@ -30,7 +30,7 @@ from ethernity.render.types import DocumentOrigin
 from ethernity.workflows.backup import execution
 from ethernity.workflows.backup.execution import _prepare_backup_document
 from ethernity.workflows.shared.operation_types import InputFile
-from tests.support.quick_age import encrypt_quickly
+from tests.support.backups import encrypt_quickly
 
 
 class TestCompressedBackupSizeLimits(unittest.TestCase):

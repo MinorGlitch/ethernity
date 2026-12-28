@@ -15,8 +15,8 @@ from ethernity.workflows.recovery import frame_inputs, scanned_files
 from ethernity.workflows.recovery.scanned_files import ScannedFiles
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.shared.requests import RecoveryRequest
+from tests.support.backups import small_backup, write_scans
 from tests.support.counted_scans import CountedScans, count_scans, write_picture
-from tests.unit.small_backups import small_backup, write_scans
 
 
 @pytest.fixture

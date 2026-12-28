@@ -21,7 +21,7 @@ from ethernity.tasks.read_files import (
     codes_in,
 )
 from ethernity.tasks.recovery_inputs import CheckedSheet
-from tests.unit.small_backups import SmallBackup, small_backup
+from tests.support.backups import SmallBackup, small_backup
 
 ONE, TWO = b"\x01" * DOC_ID_LEN, b"\x02" * DOC_ID_LEN
 PAGE, OTHER, SHARD = Path("page-1.jpg"), Path("page-2.jpg"), Path("shard.jpg")

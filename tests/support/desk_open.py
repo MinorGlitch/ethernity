@@ -47,10 +47,10 @@ from ethernity.tasks.papers import PapersFacts
 from ethernity.tasks.recovery_inputs import CheckedSheet, SheetFault
 from ethernity.tasks.restore import chosen_version
 from ethernity.tasks.settings import SettingsTaskState
+from tests.support.backups import PASSPHRASE
 from tests.support.desk import Drawing, drawing, open_desk
 from tests.support.desk_dialogs import Host, OpenDialog
 from tests.support.waiting import PATIENCE, wait_for_the_test
-from tests.unit.small_backups import PASSPHRASE
 
 ID = "8d44f12960c1b7aa"
 FILES = (("legal/will-2026.pdf", 4_900), ("accounts.kdbx", 11_300), ("recovery-codes.txt", 1_400))

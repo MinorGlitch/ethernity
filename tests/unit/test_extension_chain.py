@@ -46,7 +46,7 @@ from ethernity.formats.extension_document import (
     build_extension_header,
 )
 from ethernity.formats.manifest import BackupFile, ManifestFile
-from tests.unit.extension_samples import CHUNKING
+from tests.support.backups import CHUNKING
 
 ROOT_DOC_HASH = b"\x10" * 32
 EXT1_DOC_HASH = b"\x20" * 32

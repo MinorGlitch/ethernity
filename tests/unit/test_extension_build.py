@@ -28,7 +28,7 @@ from ethernity.formats.extension_document import (
     ExtensionChunkingProfile,
 )
 from ethernity.workflows.shared.operation_types import InputFile
-from tests.unit.extension_samples import CHUNKING
+from tests.support.backups import CHUNKING
 
 
 def _chunk_map(data: bytes, profile: ExtensionChunkingProfile) -> dict[bytes, bytes]:

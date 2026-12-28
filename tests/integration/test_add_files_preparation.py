@@ -42,7 +42,7 @@ from ethernity.workflows.add_files.prepare import prepare_add_files_run_from_sta
 from ethernity.workflows.add_files.request import AddFilesRequest
 from ethernity.workflows.recovery.frame_inputs import frames_from_payloads
 from ethernity.workflows.shared import issue_codes
-from tests.support.quick_age import encrypt_quickly
+from tests.support.backups import encrypt_quickly
 
 # These tests open the same few frozen backups again and again.
 pytestmark = pytest.mark.usefixtures("remember_decryption")

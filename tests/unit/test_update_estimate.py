@@ -46,8 +46,8 @@ from ethernity.workflows.add_files.recovery_rendering import build_recovery_inpu
 from ethernity.workflows.add_files.request import AddFilesRequest
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.shared.source_files import source_files_version
+from tests.support.backups import PASSPHRASE, small_backup, write_codes
 from tests.support.counted_work import CountedWork, Work, count_work, edit_in_place
-from tests.unit.small_backups import PASSPHRASE, small_backup, write_codes
 
 Request = tuple[AddFilesRequest, RecoverySession]
 Real = tuple[PreparedAddFilesRun, EncryptedExtension]

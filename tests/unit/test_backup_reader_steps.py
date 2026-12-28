@@ -18,13 +18,7 @@ from ethernity.tasks.open_backup import OpenBackup
 from ethernity.tasks.read_files import Began, Expected, FileCodes, PagesRead
 from ethernity.tasks.recovery_inputs import SheetFault
 from ethernity.workflows.recovery import frame_inputs
-from tests.unit.small_backups import (
-    PASSPHRASE,
-    SmallBackup,
-    small_backup,
-    write_codes,
-    write_scans,
-)
+from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
 
 @dataclass

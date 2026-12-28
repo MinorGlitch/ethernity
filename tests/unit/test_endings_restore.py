@@ -36,7 +36,7 @@ from ethernity.tasks.run_ending import (
 )
 from ethernity.tasks.run_progress import RunEvents, RunProgress, StageProgress
 from ethernity.workflows.shared.events import event_session
-from tests.unit.small_backups import PASSPHRASE, small_backup, write_codes
+from tests.support.backups import PASSPHRASE, small_backup, write_codes
 
 PAGES = Path("/home/ada/scans")
 # With the drive that Windows adds to it, because a story names its whole place.

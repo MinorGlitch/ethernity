@@ -12,7 +12,7 @@ from ethernity.tasks.backup_reader import read_backup
 from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.open_backup import OpenBackup
 from ethernity.tasks.rebuild import RebuildTaskState
-from tests.unit.small_backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
+from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
 
 def _read(opened: OpenBackup) -> None:

@@ -23,14 +23,8 @@ from ethernity.workflows.recovery.frame_inputs import NoQrFramesError, frames_fr
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.shared.events import event_session
 from ethernity.workflows.shared.requests import RecoveryRequest
+from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 from tests.support.counted_scans import CountedScans, count_scans, write_pdf, write_picture
-from tests.unit.small_backups import (
-    PASSPHRASE,
-    SmallBackup,
-    small_backup,
-    write_codes,
-    write_scans,
-)
 
 FOREIGN = "https://example.org"
 KIT = "<script>(globalThis._k||(globalThis._k=[])).push(1)</script>"

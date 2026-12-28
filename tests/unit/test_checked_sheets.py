@@ -15,7 +15,7 @@ from ethernity.tasks.recovery_inputs import (
     check_sheets,
     count_sheets,
 )
-from tests.unit.small_backups import SmallBackup, small_backup
+from tests.support.backups import SmallBackup, small_backup
 
 
 @pytest.fixture(scope="module")

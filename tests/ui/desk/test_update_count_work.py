@@ -27,6 +27,7 @@ from ethernity.tasks.add_files import (
     update_rows,
 )
 from ethernity.tasks.backup_snapshot import BackupSource
+from tests.support.backups import FILES, SmallBackup, backup_with_update, small_backup, write_scans
 from tests.support.counted_scans import count_scans
 from tests.support.counted_work import (
     CountedWork,
@@ -38,13 +39,6 @@ from tests.support.counted_work import (
 from tests.support.desk_add import AddHost
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import OpenedBackup, open_backup
-from tests.unit.small_backups import (
-    FILES,
-    SmallBackup,
-    backup_with_update,
-    small_backup,
-    write_scans,
-)
 
 Change = Callable[[AddFilesTaskState], object]
 SIZE = 12_000

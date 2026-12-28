@@ -1,17 +1,36 @@
-"""Small real backups, made with the core: signed or not, sealed or not, with updates and sheets.
+"""Real backups for tests, made with the core: signed or not, sealed or not, with updates.
 
-Only the key is quicker to compute than that of a real one, so that opening one takes no time. They
-are made once and shared, and nothing changes them.
+They are made once and shared, and nothing changes them. Only their key is quicker to compute than
+that of a real one, so that opening one takes no time.
+
+age makes the key of a real backup slow to compute on purpose: more than a second to encrypt, and
+the same again for each time it is opened. A test that is about something else need not pay that.
+What ``encrypt_quickly`` makes has the format and the length of a real one, and the real reader
+opens it. Only the cost in its header is lower. See https://age-encryption.org/v1. Tests about the
+encryption itself, and the whole trips from files to paper and back, use the encryption of the
+product.
+
+pytest loads this module as a plugin, for its fixture ``remember_decryption``: each frozen backup is
+decrypted for real once in a process, however many tests open it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import hashlib
+import hmac
+import os
+from base64 import b64encode
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache, partial
 from pathlib import Path
 
+import pytest
+from Crypto.Cipher import ChaCha20_Poly1305
+
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.crypto import age_runtime
+from ethernity.crypto.age_policy import AgeScryptProfile
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.sharding import (
     ShardPayload,
@@ -20,12 +39,7 @@ from ethernity.crypto.sharding import (
     split_passphrase,
     split_signing_seed,
 )
-from ethernity.crypto.signing import (
-    AuthPayload,
-    derive_public_key,
-    encode_auth_payload,
-    sign_auth,
-)
+from ethernity.crypto.signing import AuthPayload, derive_public_key, encode_auth_payload, sign_auth
 from ethernity.encoding.chunking import chunk_payload
 from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import encode_qr_payload
@@ -37,13 +51,94 @@ from ethernity.formats.document_codec import (
     encode_backup_document,
     encode_extension_document,
 )
+from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC
 from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.formats.manifest import BackupFile, BackupManifest
 from ethernity.qr.codec import qr_bytes
 from ethernity.workflows.shared.input_scope import SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
-from tests.support.quick_age import encrypt_quickly
+
+QUICK_LOG_N = 10
+_CHUNK = 64 * 1024
+
+
+def encrypt_quickly(data: bytes, passphrase: str) -> bytes:
+    """Return ``data`` as an age file that opens with ``passphrase``."""
+
+    file_key, salt, nonce = os.urandom(16), os.urandom(16), os.urandom(16)
+    wrap_key = hashlib.scrypt(
+        passphrase.encode("utf-8"),
+        salt=b"age-encryption.org/v1/scrypt" + salt,
+        n=2**QUICK_LOG_N,
+        r=8,
+        p=1,
+        dklen=32,
+    )
+    stanza = b"-> scrypt %s %d" % (_base64(salt), QUICK_LOG_N)
+    body = _base64(_seal(wrap_key, bytes(12), file_key))
+    header = b"\n".join((b"age-encryption.org/v1", stanza, body, b"---"))
+    mac = hmac.digest(_derive(file_key, b"", b"header"), header, "sha256")
+    return b"%s %s\n%s%s" % (header, _base64(mac), nonce, _payload(file_key, nonce, data))
+
+
+def _payload(file_key: bytes, nonce: bytes, data: bytes) -> bytes:
+    key = _derive(file_key, nonce, b"payload")
+    chunks = [data[start : start + _CHUNK] for start in range(0, len(data), _CHUNK)] or [b""]
+    last = len(chunks) - 1
+    return b"".join(
+        _seal(key, number.to_bytes(11, "big") + bytes([number == last]), chunk)
+        for number, chunk in enumerate(chunks)
+    )
+
+
+def _seal(key: bytes, nonce: bytes, data: bytes) -> bytes:
+    sealed, tag = ChaCha20_Poly1305.new(key=key, nonce=nonce).encrypt_and_digest(data)
+    return sealed + tag
+
+
+def _derive(key: bytes, salt: bytes, info: bytes) -> bytes:
+    """HKDF-SHA-256 for one block, which is all that age asks for."""
+    extracted = hmac.digest(salt or bytes(32), key, "sha256")
+    return hmac.digest(extracted, info + b"\x01", "sha256")
+
+
+def _base64(data: bytes) -> bytes:
+    return b64encode(data).rstrip(b"=")
+
+
+_opened: dict[tuple[bytes, str], bytes] = {}
+
+
+@pytest.fixture
+def remember_decryption(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Give back what a backup held when the same passphrase opened it before.
+
+    Everything around the decryption stays real. A passphrase that opens nothing is not
+    remembered, so each refusal is a real one. Not for tests about decryption itself.
+    """
+
+    decrypt = age_runtime._decrypt_with_pyrage_worker
+
+    def remembered(data: bytes, passphrase: str, profile: AgeScryptProfile) -> bytes | None:
+        plaintext = _opened.get((data, passphrase))
+        if plaintext is None:
+            plaintext = decrypt(data, passphrase, profile)
+            if plaintext is not None:
+                _opened[data, passphrase] = plaintext
+        return plaintext
+
+    monkeypatch.setattr(age_runtime, "_decrypt_with_pyrage_worker", remembered)
+    yield
+
+
+# Written out: the places where data is cut must not move when the default of the app does.
+CHUNKING = ExtensionChunkingProfile(
+    algorithm_id=CHUNK_ALGORITHM_FASTCDC,
+    target_size=16 * 1024,
+    min_size=4 * 1024,
+    max_size=64 * 1024,
+)
 
 PASSPHRASE = "zulu marmalade 4471"
 SETTINGS = DEFAULT_CONFIG_PATH
@@ -317,3 +412,23 @@ def _scope(files: Mapping[str, bytes]) -> SelectedInputScope:
         exact_paths=tuple(files),
         directory_prefixes=(),
     )
+
+
+__all__ = [
+    "CHANGES",
+    "CHUNKING",
+    "FILES",
+    "LATER",
+    "PASSPHRASE",
+    "QUICK_LOG_N",
+    "SETTINGS",
+    "SmallBackup",
+    "SmallDocument",
+    "UPDATES",
+    "backup_with_update",
+    "encrypt_quickly",
+    "small_backup",
+    "updates_on_another",
+    "write_codes",
+    "write_scans",
+]

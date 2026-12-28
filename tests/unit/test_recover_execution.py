@@ -25,7 +25,7 @@ from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource, RecoverySourceFields
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
-from tests.support.quick_age import encrypt_quickly
+from tests.support.backups import encrypt_quickly
 
 
 class TestRecoverExecution(unittest.TestCase):

@@ -12,7 +12,7 @@ from ethernity.workflows.recovery.models import RecoveryUnlockStatus
 from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.service import execute_recover_plan
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource, RecoverySourceFields
-from tests.support.quick_age import encrypt_quickly
+from tests.support.backups import encrypt_quickly
 
 
 @pytest.mark.parametrize(

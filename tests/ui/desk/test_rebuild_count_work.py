@@ -34,16 +34,11 @@ from ethernity.tasks.rebuild import (
     rebuild_to_run,
     sheets_to_make,
 )
+from tests.support.backups import SmallBackup, backup_with_update, small_backup, write_scans
 from tests.support.counted_scans import count_scans
 from tests.support.counted_work import CountedWork, count_work, on_the_ui, still_there
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import OpenedBackup, open_backup
-from tests.unit.small_backups import (
-    SmallBackup,
-    backup_with_update,
-    small_backup,
-    write_scans,
-)
 
 Change = Callable[[RebuildTaskState], object]
 
