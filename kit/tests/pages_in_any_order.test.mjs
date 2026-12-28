@@ -93,6 +93,8 @@ test("one paste can hold the typed text of several documents", () => {
   ]);
   assert.equal(parsePages(state, text.join("\n")), 4);
   assert.equal(state.documents.size, 2);
+  assert.equal(documentCounts(state).conflicts, 0);
+  assert.equal(documentCounts(state).authConflicts, 0);
 });
 
 test("text that continues under a repeated heading is one part", () => {

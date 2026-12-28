@@ -53,15 +53,17 @@ function buildDocumentWithVersionBytes(versionBytes, firstSection, secondSection
   ]);
 }
 
-function validExtensionBodyBytes() {
+function validExtensionBodyMap() {
   const data = new TextEncoder().encode("x");
   const chunkId = sha256(data);
-  return encodeCbor(
-    new Map([
-      [1, [["a.txt", data.length, sha256(data), null, [[chunkId, data.length]]]]],
-      [2, [[chunkId, 0, data.length, data]]],
-    ]),
-  );
+  return new Map([
+    [1, [["a.txt", data.length, sha256(data), null, [[chunkId, data.length]]]]],
+    [2, [[chunkId, 0, data.length, data]]],
+  ]);
+}
+
+function validExtensionBodyBytes() {
+  return encodeCbor(validExtensionBodyMap());
 }
 
 function extensionBodyWithGzipChunkBytes(gzipData) {
@@ -85,6 +87,36 @@ function extensionHeaderWithIndexBytes(versionBytes) {
     [encodeCbor(13), encodeCbor("incremental")],
   ];
   return concatBytes([Uint8Array.of(0xa6), ...pairs.flat()]);
+}
+
+function headerWith(key, value) {
+  return encodeCbor(validExtensionHeaderMap().set(key, value));
+}
+
+function headerWithout(key) {
+  const header = validExtensionHeaderMap();
+  header.delete(key);
+  return encodeCbor(header);
+}
+
+function bodyWith(key, value) {
+  return encodeCbor(validExtensionBodyMap().set(key, value));
+}
+
+function bodyWithout(key) {
+  const body = validExtensionBodyMap();
+  body.delete(key);
+  return encodeCbor(body);
+}
+
+function bodyWithFileSizes(fileSize, chunkSize) {
+  const chunkId = new Uint8Array(32).fill(0x42);
+  return encodeCbor(
+    new Map([
+      [1, [["large.bin", fileSize, new Uint8Array(32), null, [[chunkId, chunkSize]]]]],
+      [2, []],
+    ]),
+  );
 }
 
 function inlineChunkLimitExtensionBodyBytes() {
@@ -175,6 +207,103 @@ test("extension headers require a supported mode and reject a nested schema", as
       ),
     /unknown keys/,
   );
+});
+
+test("extension document rejects malformed headers and bodies", async () => {
+  const unknownHeaderKeys = /extension header contains unknown keys/;
+  const unsupportedMode = /unsupported extension update mode/;
+  const overLimit = MAX_DECOMPRESSED_PAYLOAD_BYTES + 1;
+  const cases = [
+    {
+      name: "non-map header",
+      headerBytes: encodeCbor([]),
+      message: /extension header must be a map/,
+    },
+    { name: "header key 99", headerBytes: headerWith(99, true), message: unknownHeaderKeys },
+    { name: "nested schema", headerBytes: headerWith(1, 2), message: unknownHeaderKeys },
+    { name: "removed key 1", headerBytes: headerWith(1, null), message: unknownHeaderKeys },
+    { name: "removed key 11", headerBytes: headerWith(11, null), message: unknownHeaderKeys },
+    { name: "removed key 12", headerBytes: headerWith(12, null), message: unknownHeaderKeys },
+    {
+      name: "no update mode",
+      headerBytes: headerWithout(13),
+      message: /extension header key 13 is required/,
+    },
+    { name: "null update mode", headerBytes: headerWith(13, null), message: unsupportedMode },
+    { name: "empty update mode", headerBytes: headerWith(13, ""), message: unsupportedMode },
+    {
+      name: "unknown update mode",
+      headerBytes: headerWith(13, "differential"),
+      message: unsupportedMode,
+    },
+    { name: "boolean update mode", headerBytes: headerWith(13, true), message: unsupportedMode },
+    { name: "number update mode", headerBytes: headerWith(13, 1), message: unsupportedMode },
+    {
+      name: "float index",
+      headerBytes: extensionHeaderWithIndexBytes(Uint8Array.of(0xf9, 0x3c, 0x00)),
+      message: /extension header index must be an int/,
+    },
+    {
+      name: "nondeterministic index",
+      headerBytes: extensionHeaderWithIndexBytes(Uint8Array.of(0x18, 0x01)),
+      message: /deterministic CBOR encoding/,
+    },
+    {
+      name: "index over the limit",
+      headerBytes: headerWith(2, MAX_EXTENSION_INDEX + 1),
+      message: /extension header index exceeds MAX_EXTENSION_INDEX/,
+    },
+    {
+      name: "chunking min_size under the limit",
+      headerBytes: headerWith(10, [1, 16 * 1024, 2 * 1024, 64 * 1024]),
+      message: /extension chunking min_size must be >= 4096/,
+    },
+    {
+      name: "chunking max_size over the limit",
+      headerBytes: headerWith(10, [1, 16 * 1024, 4 * 1024, overLimit]),
+      message: /extension chunking max_size must be <= MAX_DECOMPRESSED_PAYLOAD_BYTES/,
+    },
+    {
+      name: "chunking sizes out of order",
+      headerBytes: headerWith(10, [1, 32 * 1024, 64 * 1024, 128 * 1024]),
+      message: /extension chunking sizes must satisfy min_size <= target_size <= max_size/,
+    },
+    {
+      name: "body key 99",
+      bodyBytes: bodyWith(99, []),
+      message: /extension body contains unknown keys/,
+    },
+    {
+      name: "no body chunks",
+      bodyBytes: bodyWithout(2),
+      message: /extension body files and chunks are required/,
+    },
+    {
+      name: "file size over the limit",
+      bodyBytes: bodyWithFileSizes(overLimit, overLimit),
+      message: /extension file size exceeds MAX_DECOMPRESSED_PAYLOAD_BYTES/,
+    },
+    {
+      name: "chunk_ref over the limit",
+      bodyBytes: bodyWithFileSizes(MAX_DECOMPRESSED_PAYLOAD_BYTES, overLimit),
+      message: /extension chunk_ref uncompressed_len exceeds MAX_DECOMPRESSED_PAYLOAD_BYTES/,
+    },
+    {
+      name: "inline raw_len total over the limit, before gzip decode",
+      bodyBytes: inlineChunkLimitExtensionBodyBytes(),
+      message: /extension inline chunk bytes exceed MAX_DECOMPRESSED_PAYLOAD_BYTES/,
+    },
+  ];
+
+  for (const {
+    name,
+    headerBytes = validExtensionHeaderBytes(),
+    bodyBytes = validExtensionBodyBytes(),
+    message,
+  } of cases) {
+    const document = buildExtensionDocumentBytes({ headerBytes, bodyBytes });
+    await assert.rejects(decodeExtensionDocument(document), message, name);
+  }
 });
 
 test("extension chunker matches Algorithm 1 conformance vectors", () => {

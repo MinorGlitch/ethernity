@@ -2,6 +2,7 @@ import { documentCounts } from "../app/documents/store.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { FRAME_TYPE_AUTH, FRAME_TYPE_MAIN } from "../app/constants.js";
+import { documentIdentityFromCiphertext } from "../app/documents/identity.js";
 import { addFrame } from "../app/frames_apply.js";
 import { collectedRecoveryDocuments } from "../app/frames_cipher.js";
 import { decodeFrame } from "../app/frames_protocol.js";
@@ -11,12 +12,14 @@ import { selectActionState, selectProgress } from "../app/state/selectors.js";
 import { encodeCbor } from "../lib/cbor.js";
 import { blake2b256 } from "../lib/blake2b.js";
 import { bytesToHex } from "../lib/bytes.js";
-import { buildFrame } from "./protocol_test_data.mjs";
+import { buildFrame, primaryDocumentRecord } from "./protocol_test_data.mjs";
 import {
   EXT1_DOC_ID,
+  OTHER_SIGN_PUB,
   ROOT_SIGN_PUB,
   SIGNATURE,
   addSingleFrameDocument,
+  docIdForCiphertext,
 } from "./extension_test_data.mjs";
 
 test("browser action state blocks latest recovery for AUTH-only extension records", () => {
@@ -98,6 +101,48 @@ test("collected recovery documents reject AUTH frames without MAIN documents", (
   );
 
   assert.throws(() => collectedRecoveryDocuments(state), /Add the MAIN section/);
+});
+
+test("frame collection reports a second AUTH section with other signed fields", () => {
+  const ciphertext = Uint8Array.of(0x19);
+  for (const [field, value] of [
+    ["pub", OTHER_SIGN_PUB],
+    ["hash", new Uint8Array(32).fill(0xaa)],
+  ]) {
+    const state = createInitialState();
+    addSingleFrameDocument(state, { ciphertext });
+    const auth = {
+      version: 1,
+      hash: blake2b256(ciphertext),
+      pub: ROOT_SIGN_PUB,
+      sig: SIGNATURE,
+      [field]: value,
+    };
+    addFrame(
+      state,
+      decodeFrame(
+        buildFrame({
+          frameType: FRAME_TYPE_AUTH,
+          docId: docIdForCiphertext(ciphertext),
+          data: encodeCbor(auth),
+        }),
+      ),
+    );
+
+    assert.equal(documentCounts(state).authDuplicates, 0, field);
+    assert.equal(documentCounts(state).authConflicts, 1, field);
+    assert.equal(primaryDocumentRecord(state).authStatus, "conflicting auth payloads", field);
+    state.agePassphrase = "pw";
+    assert.equal(selectActionState(state).canDecryptCiphertext, false, field);
+    assert.match(selectActionState(state).decryptDisabledReason, /Two AUTH sections/, field);
+  }
+});
+
+test("ciphertext identity rejects non-byte inputs", () => {
+  assert.throws(
+    () => documentIdentityFromCiphertext("ciphertext"),
+    /document ciphertext must be bytes/,
+  );
 });
 
 test("browser action state requires an explicit latest freshness decision", () => {
