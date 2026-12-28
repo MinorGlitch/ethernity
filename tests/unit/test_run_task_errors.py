@@ -15,11 +15,6 @@ from ethernity.workflows.add_files.errors import AddFilesWorkflowError
 from ethernity.workflows.execution import WorkflowExecutionError
 
 
-@pytest.fixture(autouse=True)
-def _without_user_config(monkeypatch, tmp_path) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-
-
 @pytest.fixture
 def failing_backup(monkeypatch):
     def invoke(method, error, mode="--yes"):

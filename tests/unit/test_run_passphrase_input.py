@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from click.testing import CliRunner
 
@@ -17,11 +15,6 @@ COMMANDS = [
     ("rebuild", "rebuild"),
     ("replace_recovery_docs", "replace-recovery-docs"),
 ]
-
-
-@pytest.fixture(autouse=True)
-def _without_user_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
 
 
 @pytest.fixture

@@ -50,7 +50,6 @@ class RunSession:
 def working_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Run in a new folder, with built-in settings and a plain terminal of a fixed width."""
 
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
     folder = tmp_path / "work"
     folder.mkdir()
     monkeypatch.chdir(folder)

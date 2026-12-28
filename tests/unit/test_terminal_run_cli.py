@@ -11,18 +11,12 @@ from click.testing import CliRunner
 import ethernity.main as root_entrypoint
 from ethernity import desktop
 from ethernity.app.desk.app import DeskApp
+from ethernity.core.app_paths import user_config_file_path
 from ethernity.main import main
 from ethernity.run.cli import cli
 from ethernity.tasks.first_setup import NO_SETUP_ENV
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.update_check import NO_UPDATE_CHECK_ENV
-
-
-@pytest.fixture(autouse=True)
-def _without_user_config(monkeypatch, tmp_path) -> None:
-    """Commands read saved settings, so keep the developer's own config out of these tests."""
-
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
 
 
 def test_root_help_points_to_new_terminal_app_and_runner(capsys) -> None:
@@ -52,7 +46,7 @@ def test_the_terminal_app_is_the_desk(monkeypatch) -> None:
     ],
 )
 def test_the_app_looks_for_updates_and_offers_the_first_setup_unless_switched_off(
-    monkeypatch, tmp_path, switched_off, expected
+    monkeypatch, switched_off, expected
 ) -> None:
     started = []
     monkeypatch.setattr(
@@ -67,7 +61,7 @@ def test_the_app_looks_for_updates_and_offers_the_first_setup_unless_switched_of
     monkeypatch.delenv(NO_SETUP_ENV)
     if switched_off is not None:
         monkeypatch.setenv(switched_off, "1")
-    config = tmp_path / "xdg" / "ethernity" / "config.toml"
+    config = user_config_file_path()
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text('[page]\nsize = "A5"\n', encoding="utf-8")
 

@@ -14,11 +14,6 @@ from ethernity.tasks.saved_defaults import load_saved_settings_or_problem, state
 from ethernity.tasks.settings import SettingsTaskState
 
 
-@pytest.fixture(autouse=True)
-def _without_user_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-
-
 @pytest.fixture
 def saved_config(tmp_path: Path) -> Path:
     """A config file whose saved settings all differ from the built-in defaults."""

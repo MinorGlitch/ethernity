@@ -20,8 +20,7 @@ QUORUM_WARNING = "Keep at least 2 of the 5"
 
 
 @pytest.fixture(autouse=True)
-def _isolated_output(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+def _isolated_output(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(output, "_NO_COLOR_FROM_ENVIRONMENT", False)
     monkeypatch.setattr(
         BackupTaskState,

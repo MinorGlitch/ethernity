@@ -54,7 +54,6 @@ COMMANDS = [*HELP, "unknown-command", *PREVIEWS, *REFUSALS]
 def _same_terminal_everywhere(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Run in a new folder, with built-in settings and a plain terminal of a fixed width."""
 
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
     working_folder = tmp_path / "work"
     working_folder.mkdir()
     (working_folder / "secret.txt").write_bytes(b"secret\n")
