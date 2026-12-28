@@ -17,4 +17,4 @@ import pytest
 
 # A failed assert in a helper then tells its values, as one in a test does. pytest has to know
 # before anything imports the helpers.
-pytest.register_assert_rewrite("tests.support")
+pytest.register_assert_rewrite("tests.support", "tests.ui.desk.press_screen")
