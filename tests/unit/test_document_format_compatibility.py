@@ -19,6 +19,20 @@ from ethernity.formats.document_header import read_document_header
 from ethernity.formats.extension_document import ExtensionDocument
 from ethernity.formats.manifest import BackupFile
 
+TEXT = b"backup contents\n" * 20
+EVERY_BYTE = bytes(range(256))
+SPECIAL_NAME = "with spaces-dashes_and_accents \u00e9\u00e8.txt"
+# Only one of these is in a folder, so they share no prefix.
+FLAT_FILES = (
+    BackupFile("file.txt", TEXT, mtime=1704067200),
+    BackupFile(SPECIAL_NAME, EVERY_BYTE, mtime=None),
+    BackupFile("dir/subdir/nested.txt", b"x", mtime=0),
+)
+NESTED_FILES = (
+    *(BackupFile(f"long/shared/directory/file-{i}.txt", TEXT, mtime=i) for i in range(19)),
+    BackupFile(f"long/shared/directory/{SPECIAL_NAME}", EVERY_BYTE, mtime=None),
+)
+
 
 def legacy_document(manifest, payload, **overrides):
     """Build released v1 bytes only in tests; production has no legacy writer."""
@@ -37,14 +51,7 @@ def legacy_document(manifest, payload, **overrides):
 @pytest.mark.parametrize("codec", ["raw", "gzip"])
 @pytest.mark.parametrize("nested", [True, False])
 def test_released_and_current_documents_share_recovery(sealed, codec, nested):
-    parts = [
-        BackupFile(
-            path=f"long/shared/directory/file-{i}.txt" if nested else f"file-{i}.txt",
-            data=b"backup contents\n" * 20,
-            mtime=i,
-        )
-        for i in range(20 if nested else 1)
-    ]
+    parts = NESTED_FILES if nested else FLAT_FILES
     manifest, raw = build_manifest_and_payload(
         parts,
         sealed=sealed,
@@ -61,14 +68,15 @@ def test_released_and_current_documents_share_recovery(sealed, codec, nested):
     encoded_fields = loads_deterministic(current[offset : offset + length], label="manifest")
     assert not {"version", "sealed", "payload_raw_len"} & encoded_fields.keys()
     assert encoded_fields["path_encoding"] == ("prefix_table" if nested else "direct")
+    assert ("path_prefixes" in encoded_fields) == nested
     for expected_version, document in [(1, legacy_document(manifest, stored)), (2, current)]:
         version, decoded = decode_document(document)
         actual, payload = decoded
         assert version == expected_version
         assert actual == manifest
-        assert dict((entry.path, data) for entry, data in extract_payloads(actual, payload)) == {
-            part.path: part.data for part in parts
-        }
+        assert {
+            entry.path: (data, entry.mtime) for entry, data in extract_payloads(actual, payload)
+        } == {part.path: (part.data, part.mtime) for part in parts}
         # Re-encoding a decoded older backup always produces the current format.
         assert encode_backup_document(payload, actual) == current
 

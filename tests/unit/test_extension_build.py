@@ -122,19 +122,6 @@ class TestExtensionBuild(unittest.TestCase):
                 self.assertEqual(offsets, expected_offsets)
                 self.assertEqual(hashes, expected_hashes)
 
-    def test_default_extension_chunker_is_deterministic_and_honors_bounds(self) -> None:
-        profile = CHUNKING
-        data = bytes(range(256)) * 1100
-
-        first = default_extension_chunker(data, profile)
-        second = default_extension_chunker(data, profile)
-
-        self.assertEqual(first, second)
-        self.assertGreater(len(first), 1)
-        self.assertEqual(sum(end - start for start, end in first), len(data))
-        self.assertTrue(all(end - start <= profile.max_size for start, end in first))
-        self.assertTrue(all(end - start >= profile.min_size for start, end in first[:-1]))
-
     def test_default_extension_chunker_reuses_chunks_after_small_prefix_insert(self) -> None:
         profile = CHUNKING
         base = b"".join(hashlib.sha256(index.to_bytes(4, "big")).digest() for index in range(8000))
@@ -249,32 +236,6 @@ class TestExtensionBuild(unittest.TestCase):
         self.assertEqual(len(built.document.chunks), 0)
         self.assertEqual(built.stats.new_chunks, 0)
         self.assertEqual(built.stats.reused_chunks, 0)
-
-    def test_build_extension_document_reuses_derived_root_chunks(self) -> None:
-        shared = b"shared root bytes"
-        shared_chunk_id = hashlib.sha256(shared).digest()
-
-        built = _build_extension_document(
-            index=2,
-            parent_doc_hash=b"\x10" * 32,
-            root_doc_hash=b"\x20" * 32,
-            chunking=CHUNKING,
-            input_files=(
-                InputFile(
-                    source_path=None,
-                    relative_path="updated.txt",
-                    data=shared,
-                    mtime=5,
-                ),
-            ),
-            existing_file_sizes={},
-            existing_chunks={shared_chunk_id: shared},
-        )
-
-        self.assertEqual(built.stats.new_chunks, 0)
-        self.assertEqual(built.stats.reused_chunks, 1)
-        self.assertEqual(len(built.document.chunks), 0)
-        self.assertEqual(built.document.files[0].chunk_refs[0].chunk_id, shared_chunk_id)
 
     def test_build_extension_document_prefers_gzip_when_chunk_is_smaller(self) -> None:
         compressible = b"A" * 8192

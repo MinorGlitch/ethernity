@@ -78,76 +78,6 @@ class TestSharding(unittest.TestCase):
             )
         return legacy_shares
 
-    def test_shard_payload_encodes_to_map(self) -> None:
-        doc_hash = hashlib.blake2b(b"payload", digest_size=32).digest()
-        sign_priv, sign_pub = generate_signing_keypair()
-        signature = sign_shard(
-            doc_hash,
-            shard_version=SHARD_VERSION,
-            key_type=KEY_TYPE_PASSPHRASE,
-            threshold=2,
-            share_count=3,
-            share_index=1,
-            secret_len=16,
-            share=b"\x01" * 16,
-            shard_set_id=TEST_SHARD_SET_ID,
-            sign_pub=sign_pub,
-            sign_priv=sign_priv,
-        )
-        payload = ShardPayload(
-            share_index=1,
-            threshold=2,
-            share_count=3,
-            key_type=KEY_TYPE_PASSPHRASE,
-            share=b"\x01" * 16,
-            secret_len=16,
-            doc_hash=doc_hash,
-            sign_pub=sign_pub,
-            signature=signature,
-            shard_set_id=TEST_SHARD_SET_ID,
-        )
-        encoded = encode_shard_payload(payload)
-        decoded = cbor2.loads(encoded)
-        self.assertIsInstance(decoded, dict)
-        self.assertEqual(decoded["version"], SHARD_VERSION)
-        self.assertIn("type", decoded)
-        self.assertIn("share_count", decoded)
-        self.assertIn("hash", decoded)
-        self.assertIn("pub", decoded)
-        self.assertIn("sig", decoded)
-
-    def test_shard_payload_encoding_is_deterministic(self) -> None:
-        doc_hash = hashlib.blake2b(b"payload", digest_size=32).digest()
-        sign_priv, sign_pub = generate_signing_keypair()
-        signature = sign_shard(
-            doc_hash,
-            shard_version=SHARD_VERSION,
-            key_type=KEY_TYPE_PASSPHRASE,
-            threshold=2,
-            share_count=3,
-            share_index=1,
-            secret_len=16,
-            share=b"\x01" * 16,
-            shard_set_id=TEST_SHARD_SET_ID,
-            sign_pub=sign_pub,
-            sign_priv=sign_priv,
-        )
-        payload = ShardPayload(
-            share_index=1,
-            threshold=2,
-            share_count=3,
-            key_type=KEY_TYPE_PASSPHRASE,
-            share=b"\x01" * 16,
-            secret_len=16,
-            doc_hash=doc_hash,
-            sign_pub=sign_pub,
-            signature=signature,
-            shard_set_id=TEST_SHARD_SET_ID,
-        )
-        first = encode_shard_payload(payload)
-        second = encode_shard_payload(payload)
-        self.assertEqual(first, second)
-
     def test_split_and_recover_passphrase(self) -> None:
         passphrase = "correct-horse-battery-staple"
         doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
@@ -180,45 +110,6 @@ class TestSharding(unittest.TestCase):
                 ),
             ],
             expected_doc_id=b"\x11" * DOC_ID_LEN,
-            expected_doc_hash=doc_hash,
-            expected_sign_pub=sign_pub,
-            allow_unsigned=False,
-        )
-        self.assertEqual(recovered, passphrase)
-
-    def test_multiple_single_frame_shards_same_doc_id_are_valid(self) -> None:
-        passphrase = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu"
-        doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
-        sign_priv, sign_pub = generate_signing_keypair()
-        shares = split_passphrase(
-            passphrase,
-            threshold=2,
-            shares=3,
-            doc_hash=doc_hash,
-            sign_priv=sign_priv,
-            sign_pub=sign_pub,
-        )
-        frames = [
-            Frame(
-                version=VERSION,
-                frame_type=FrameType.KEY_DOCUMENT,
-                doc_id=b"\x12" * DOC_ID_LEN,
-                index=0,
-                total=1,
-                data=encode_shard_payload(shares[0]),
-            ),
-            Frame(
-                version=VERSION,
-                frame_type=FrameType.KEY_DOCUMENT,
-                doc_id=b"\x12" * DOC_ID_LEN,
-                index=0,
-                total=1,
-                data=encode_shard_payload(shares[1]),
-            ),
-        ]
-        recovered = passphrase_from_shard_frames(
-            frames,
-            expected_doc_id=b"\x12" * DOC_ID_LEN,
             expected_doc_hash=doc_hash,
             expected_sign_pub=sign_pub,
             allow_unsigned=False,
@@ -659,21 +550,6 @@ class TestSharding(unittest.TestCase):
             recovered = recover_signing_seed(source[: threshold - 1] + [replacement])
             self.assertEqual(recovered, seed)
 
-    def test_split_and_recover_signing_seed(self) -> None:
-        seed = b"\x5a" * 32
-        doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
-        sign_priv, sign_pub = generate_signing_keypair()
-        shares = split_signing_seed(
-            seed,
-            threshold=2,
-            shares=3,
-            doc_hash=doc_hash,
-            sign_priv=sign_priv,
-            sign_pub=sign_pub,
-        )
-        recovered = recover_signing_seed([shares[0], shares[2]])
-        self.assertEqual(recovered, seed)
-
     def test_split_signing_seed_rejects_non_32_byte_seed(self) -> None:
         doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
         sign_priv, sign_pub = generate_signing_keypair()
@@ -860,7 +736,7 @@ class TestSharding(unittest.TestCase):
         decoded = decode_shard_payload(encoded)
         self.assertEqual(decoded, payload)
 
-    def test_decode_shard_payload_ignores_unknown_keys(self) -> None:
+    def test_shard_payload_has_its_exact_keys_and_ignores_unknown_ones(self) -> None:
         doc_hash = hashlib.blake2b(b"payload", digest_size=32).digest()
         sign_priv, sign_pub = generate_signing_keypair()
         share = b"\x01" * 16
@@ -901,9 +777,9 @@ class TestSharding(unittest.TestCase):
             "pub": expected.sign_pub,
             "set_id": TEST_SHARD_SET_ID,
             "sig": expected.signature,
-            "extra": 123,
         }
-        decoded = decode_shard_payload(cbor2.dumps(payload, canonical=True))
+        self.assertEqual(encode_shard_payload(expected), cbor2.dumps(payload, canonical=True))
+        decoded = decode_shard_payload(cbor2.dumps({**payload, "extra": 123}, canonical=True))
         self.assertEqual(decoded, expected)
 
     def test_decode_shard_payload_rejects_nondeterministic_cbor(self) -> None:

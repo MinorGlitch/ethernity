@@ -30,10 +30,8 @@ from ethernity.workflows.recovery.frame_inputs import (
     FrameInputResult,
     NoQrFramesError,
     _all_lines_match_fallback_text,
-    _auth_frames_from_fallback_lines,
     _decode_payload,
     _frame_from_fallback_lines,
-    _frame_from_payload_text,
     _frames_from_fallback_lines,
     _frames_from_payload_lines,
     _frames_from_shard_inputs,
@@ -47,7 +45,7 @@ from ethernity.workflows.recovery.frame_inputs import (
     parse_recovery_text,
     recovery_frames_from_scan,
 )
-from ethernity.workflows.shared.notices import WorkflowNotice
+from ethernity.workflows.shared.notices import WorkflowNotice, WorkflowNoticeSink
 
 
 class TestFramesIo(unittest.TestCase):
@@ -68,6 +66,20 @@ class TestFramesIo(unittest.TestCase):
             total=total,
             data=data,
         )
+
+    @staticmethod
+    def _auth_frames_from_text(
+        text: str,
+        *,
+        allow_invalid_auth: bool,
+        notice_sink: WorkflowNoticeSink | None = None,
+    ) -> FrameInputResult:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "auth.txt"
+            path.write_text(text, encoding="utf-8")
+            return auth_frames_from_fallback(
+                str(path), allow_invalid_auth=allow_invalid_auth, notice_sink=notice_sink
+            )
 
     def test_read_text_lines_reports_file_not_found(self) -> None:
         with self.assertRaisesRegex(FileNotFoundError, "file not found"):
@@ -163,26 +175,6 @@ class TestFramesIo(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exactly one marked fallback section"):
                 frame_from_fallback("fallback.txt")
 
-    def test_parse_fallback_section_without_markers_passes_through_lines(self) -> None:
-        frame = self._frame()
-        with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._contains_fallback_markers",
-            return_value=False,
-        ):
-            with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._frame_from_fallback_lines",
-                return_value=frame,
-            ) as parse_mock:
-                parsed = _parse_fallback_section(
-                    ["line"],
-                    "auth",
-                    allow_invalid=False,
-                    notices=[],
-                    missing_error="missing",
-                )
-        self.assertEqual(parsed, frame)
-        parse_mock.assert_called_once_with(["line"], label="auth")
-
     def test_parse_fallback_section_requires_requested_marker_section(self) -> None:
         with mock.patch(
             "ethernity.workflows.recovery.frame_inputs._contains_fallback_markers",
@@ -200,31 +192,6 @@ class TestFramesIo(unittest.TestCase):
                         notices=[],
                         missing_error="missing auth section",
                     )
-
-    def test_parse_fallback_section_invalid_section_can_be_ignored(self) -> None:
-        with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._contains_fallback_markers",
-            return_value=True,
-        ):
-            with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._split_fallback_sections",
-                return_value={"auth": ["bad"], "main": ["main"]},
-            ):
-                with mock.patch(
-                    "ethernity.workflows.recovery.frame_inputs._frame_from_fallback_lines",
-                    side_effect=ValueError("invalid"),
-                ):
-                    notices: list[WorkflowNotice] = []
-                    parsed = _parse_fallback_section(
-                        ["AUTH FRAME", "bad"],
-                        "auth",
-                        allow_invalid=True,
-                        notices=notices,
-                        missing_error="missing",
-                    )
-        self.assertIsNone(parsed)
-        self.assertEqual(len(notices), 1)
-        self.assertEqual(notices[0].code, "FALLBACK_SECTION_INVALID")
 
     def test_parse_fallback_section_invalid_section_raises_in_strict_mode(self) -> None:
         with mock.patch(
@@ -303,47 +270,39 @@ class TestFramesIo(unittest.TestCase):
                 allow_invalid_auth=False,
             )
 
-    def test_auth_frames_from_fallback_lines_wraps_single_frame(self) -> None:
+    def test_auth_frames_from_fallback_reads_marked_and_unmarked_text(self) -> None:
         frame = self._frame(frame_type=FrameType.AUTH)
-        with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._parse_fallback_section", return_value=frame
+        auth = encode_zbase32(encode_frame(frame))
+        main = encode_zbase32(encode_frame(self._frame()))
+        for name, text in (
+            ("unmarked", auth),
+            ("marked", f"MAIN FRAME\n{main}\nAUTH FRAME\n{auth}"),
         ):
-            result = _auth_frames_from_fallback_lines(
-                ["AUTH FRAME"],
-                allow_invalid_auth=False,
-            )
-        self.assertEqual(result, FrameInputResult(frames=(frame,)))
-
-    def test_auth_frames_from_fallback_lines_returns_empty_when_ignored(self) -> None:
-        with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._parse_fallback_section", return_value=None
-        ):
-            result = _auth_frames_from_fallback_lines(
-                ["AUTH FRAME"],
-                allow_invalid_auth=True,
-            )
-        self.assertEqual(result, FrameInputResult(frames=()))
-
-    def test_auth_frames_from_fallback_reads_lines_from_path(self) -> None:
-        frame = self._frame(frame_type=FrameType.AUTH)
-        with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._read_text_lines",
-            return_value=["AUTH FRAME"],
-        ):
-            with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._auth_frames_from_fallback_lines",
-                return_value=FrameInputResult(frames=(frame,)),
-            ) as parse_mock:
-                result = auth_frames_from_fallback(
-                    "auth.txt",
-                    allow_invalid_auth=False,
+            with self.subTest(name):
+                self.assertEqual(
+                    self._auth_frames_from_text(text, allow_invalid_auth=False),
+                    FrameInputResult(frames=(frame,)),
                 )
-        self.assertEqual(result.frames, (frame,))
-        parse_mock.assert_called_once_with(
-            ["AUTH FRAME"],
-            allow_invalid_auth=False,
-            notice_sink=None,
+        for name, text in (("unmarked", "\n"), ("marked", "AUTH FRAME\n  \n")):
+            with self.subTest(name):
+                with self.assertRaisesRegex(ValueError, r"no recovery lines found \(auth\)"):
+                    self._auth_frames_from_text(text, allow_invalid_auth=False)
+
+    def test_auth_frames_from_fallback_can_ignore_an_invalid_section(self) -> None:
+        main = encode_zbase32(encode_frame(self._frame()))
+        heard: list[WorkflowNotice] = []
+
+        result = self._auth_frames_from_text(
+            f"MAIN FRAME\n{main}\nAUTH FRAME\nbad",
+            allow_invalid_auth=True,
+            notice_sink=heard.append,
         )
+
+        self.assertEqual(result.frames, ())
+        [notice] = result.notices
+        self.assertEqual(notice.code, "FALLBACK_SECTION_INVALID")
+        self.assertTrue(notice.message.startswith("invalid auth fallback ignored: "))
+        self.assertEqual(heard, [notice])
 
     def test_frames_from_payload_lines_reports_invalid_line_index(self) -> None:
         payload = encode_qr_payload(encode_frame(self._frame()))
@@ -597,13 +556,6 @@ class TestFramesIo(unittest.TestCase):
         with mock.patch("ethernity.workflows.recovery.frame_inputs.MAX_QR_PAYLOAD_CHARS", 4):
             with self.assertRaisesRegex(ValueError, "MAX_QR_PAYLOAD_CHARS"):
                 _decode_payload("AAAAAA")
-
-    def test_frame_from_payload_text_round_trips_valid_payload(self) -> None:
-        frame = self._frame(frame_type=FrameType.AUTH, doc_id=b"\x22" * DOC_ID_LEN, data=b"auth")
-        payload = encode_qr_payload(encode_frame(frame))
-        parsed = _frame_from_payload_text(payload)
-        self.assertEqual(parsed.frame_type, FrameType.AUTH)
-        self.assertEqual(parsed.doc_id, frame.doc_id)
 
     def test_read_text_lines_reads_stdin(self) -> None:
         with mock.patch(

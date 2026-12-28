@@ -44,10 +44,20 @@ class TestIsValidZbase32Line(unittest.TestCase):
 
 
 class TestFilterFallbackLines(unittest.TestCase):
-    def test_valid_lines_pass(self) -> None:
-        lines = ["ybnr fghj kmnp qrst", "ybnr fghj kmnp qrst"]
-        filtered = filter_fallback_lines(lines)
-        self.assertEqual(len(filtered), 2)
+    def test_lines_of_valid_characters_are_kept_whatever_their_length(self) -> None:
+        line = "ybnr fghj kmnp qrst"
+        cases = (
+            ("one line", [line], [line]),
+            ("two lines", [line, line], [line, line]),
+            ("empty lines between", [line, "", "   ", line], [line, line]),
+            ("short last line", [line, "yb"], [line, "yb"]),
+            ("short line alone", ["yb"], ["yb"]),
+            ("two groups first", ["yb fg", line], ["yb fg", line]),
+            ("groups of five", ["ybndr fghjk kmnpq"], ["ybndr fghjk kmnpq"]),
+        )
+        for name, lines, kept in cases:
+            with self.subTest(name):
+                self.assertEqual(filter_fallback_lines(lines), kept)
 
     def test_invalid_characters_rejected(self) -> None:
         lines = ["ybnr fghj kmnp qrst", "invalid @#$ line", "ybnr fghj kmnp qrst"]
@@ -67,36 +77,6 @@ class TestFilterFallbackLines(unittest.TestCase):
     def test_undotted_numeric_prefix_is_not_treated_as_line_number(self) -> None:
         with self.assertRaisesRegex(ValueError, "outside the z-base-32 alphabet"):
             filter_fallback_lines(["01 ybnr fghj"])
-
-    def test_empty_lines_ignored(self) -> None:
-        lines = ["ybnr fghj kmnp qrst", "", "   ", "ybnr fghj kmnp qrst"]
-        filtered = filter_fallback_lines(lines)
-        self.assertEqual(len(filtered), 2)
-
-    def test_short_final_line_kept(self) -> None:
-        lines = ["ybnr fghj kmnp qrst", "yb"]  # short final line
-        filtered = filter_fallback_lines(lines)
-        self.assertEqual(len(filtered), 2)
-
-    def test_short_line_alone_kept(self) -> None:
-        lines = ["yb"]  # short line with no prior content
-        filtered = filter_fallback_lines(lines)
-        self.assertEqual(len(filtered), 1)
-
-    def test_two_group_line_is_kept_when_characters_are_valid(self) -> None:
-        lines = ["yb fg", "ybnr fghj kmnp qrst"]  # first line has only 2 groups
-        filtered = filter_fallback_lines(lines)
-        self.assertEqual(len(filtered), 2)
-
-    def test_long_groups_are_kept_when_characters_are_valid(self) -> None:
-        lines = ["ybndr fghjk kmnpq"]  # 5-char groups
-        filtered = filter_fallback_lines(lines)
-        self.assertEqual(len(filtered), 1)
-
-    def test_default_config_used(self) -> None:
-        lines = ["ybnr fghj kmnp qrst"]
-        filtered = filter_fallback_lines(lines)
-        self.assertEqual(len(filtered), 1)
 
     def test_parse_fallback_frame_accepts_ungrouped_single_line(self) -> None:
         frame = Frame(

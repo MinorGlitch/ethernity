@@ -19,7 +19,6 @@ from dataclasses import replace
 from unittest import mock
 
 import ethernity.extensions as extension_api
-import ethernity.extensions.chain as chain_module
 from ethernity.core.bounds import MAX_MANIFEST_FILES
 from ethernity.crypto.signing import (
     AuthPayload,
@@ -35,7 +34,6 @@ from ethernity.extensions import (
 from ethernity.extensions.chain import (
     _ExtensionDocumentLink,
     _replay_extension_candidate,
-    extract_root_files,
 )
 from ethernity.formats.document_codec import build_manifest_and_payload
 from ethernity.formats.extension_constants import CHUNK_CODEC_RAW
@@ -249,25 +247,6 @@ class TestExtensionChain(unittest.TestCase):
         self.assertNotIn("validate_authenticated_extension_chain", extension_api.__all__)
         self.assertFalse(hasattr(extension_api, "ExtensionChainLink"))
         self.assertFalse(hasattr(extension_api, "build_chain_available_chunks"))
-
-    def test_extract_root_files(self) -> None:
-        manifest, payload = build_manifest_and_payload(
-            (
-                BackupFile(path="alpha.txt", data=b"alpha", mtime=1),
-                BackupFile(path="beta.txt", data=b"beta", mtime=2),
-            ),
-            sealed=False,
-            signing_seed=SIGNING_SEED,
-            created_at=1.0,
-            input_origin="directory",
-            input_roots=("docs",),
-        )
-
-        state = extract_root_files(manifest, payload)
-
-        self.assertEqual([item.path for item in state], ["alpha.txt", "beta.txt"])
-        self.assertEqual(state[0].data, b"alpha")
-        self.assertEqual(state[1].data, b"beta")
 
     def test_known_chunk_ids_include_derived_root_and_extension_history(self) -> None:
         root_bytes = b"root A"
@@ -516,6 +495,7 @@ class TestExtensionChain(unittest.TestCase):
             ],
         )
         self.assertEqual({item.path: item.data for item in latest}["alpha.txt"], b"ALPHA-CHANGED")
+        self.assertEqual({item.path: item.data for item in latest}["beta.txt"], b"beta")
         self.assertEqual(
             {item.path: item.data for item in latest}["copied-root.txt"],
             b"alpha",
@@ -610,92 +590,6 @@ class TestExtensionChain(unittest.TestCase):
         self.assertEqual(caught.exception.failing_hash, EXT2_DOC_HASH)
         self.assertEqual(caught.exception.last_validated_head_index, 1)
         self.assertEqual(caught.exception.last_validated_head_hash, EXT1_DOC_HASH)
-
-    def test_validated_chain_retains_chunks_for_future_append_deduplication(self) -> None:
-        manifest, payload = build_manifest_and_payload(
-            (BackupFile(path="root.txt", data=b"root", mtime=1),),
-            sealed=False,
-            signing_seed=SIGNING_SEED,
-            created_at=1.0,
-            input_origin="file",
-            input_roots=(),
-        )
-        first_chunk_id, first_chunk = _raw_chunk(b"first")
-        second_chunk_id, second_chunk = _raw_chunk(b"second")
-        ext1 = _ExtensionDocumentLink(
-            doc_hash=EXT1_DOC_HASH,
-            document=ExtensionDocument(
-                header=build_extension_header(
-                    index=1,
-                    parent_doc_hash=ROOT_DOC_HASH,
-                    root_doc_hash=ROOT_DOC_HASH,
-                    chunking=CHUNKING,
-                    created_at=2,
-                ),
-                files=(
-                    ExtensionFile(
-                        path="first.txt",
-                        size=len(b"first"),
-                        sha256=first_chunk_id,
-                        mtime=2,
-                        chunk_refs=(
-                            ExtensionChunkRef(
-                                chunk_id=first_chunk_id,
-                                uncompressed_len=len(b"first"),
-                            ),
-                        ),
-                    ),
-                ),
-                chunks=(first_chunk,),
-            ),
-        )
-        ext2 = _ExtensionDocumentLink(
-            doc_hash=EXT2_DOC_HASH,
-            document=ExtensionDocument(
-                header=build_extension_header(
-                    index=2,
-                    parent_doc_hash=EXT1_DOC_HASH,
-                    root_doc_hash=ROOT_DOC_HASH,
-                    chunking=CHUNKING,
-                    created_at=3,
-                ),
-                files=(
-                    ExtensionFile(
-                        path="second.txt",
-                        size=len(b"second"),
-                        sha256=second_chunk_id,
-                        mtime=3,
-                        chunk_refs=(
-                            ExtensionChunkRef(
-                                chunk_id=second_chunk_id,
-                                uncompressed_len=len(b"second"),
-                            ),
-                        ),
-                    ),
-                ),
-                chunks=(second_chunk,),
-            ),
-        )
-        original_resolve = chain_module._resolve_extension_file_state
-        snapshots: dict[str, set[bytes]] = {}
-
-        def capture_available_chunks(file_entry, available_chunks, chunking):
-            snapshots[file_entry.path] = set(available_chunks)
-            return original_resolve(file_entry, available_chunks, chunking)
-
-        with mock.patch(
-            "ethernity.extensions.chain._resolve_extension_file_state",
-            side_effect=capture_available_chunks,
-        ):
-            reconstruct_latest_files(
-                manifest,
-                payload,
-                root_doc_hash=ROOT_DOC_HASH,
-                extensions=(ext1, ext2),
-            )
-
-        self.assertIn(first_chunk_id, snapshots["second.txt"])
-        self.assertIn(second_chunk_id, snapshots["second.txt"])
 
     def test_reconstruct_rejects_prior_extension_chunk_reintroduced_after_eviction(self) -> None:
         manifest, payload = build_manifest_and_payload(

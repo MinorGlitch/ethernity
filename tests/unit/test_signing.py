@@ -31,6 +31,8 @@ from ethernity.crypto.signing import (
     verify_auth,
     verify_shard,
 )
+from ethernity.encoding.framing import DOC_ID_LEN, FrameType
+from ethernity.workflows.backup.execution import _create_auth_frame
 
 TEST_SHARD_SET_ID = b"s" * SHARD_SET_ID_LEN
 
@@ -63,6 +65,21 @@ class TestSigning(unittest.TestCase):
         self.assertTrue(verify_auth(doc_hash, sign_pub=sign_pub, signature=signature))
         bad_hash = hashlib.blake2b(b"other", digest_size=32).digest()
         self.assertFalse(verify_auth(bad_hash, sign_pub=sign_pub, signature=signature))
+        _, other_pub = generate_signing_keypair()
+        self.assertFalse(verify_auth(doc_hash, sign_pub=other_pub, signature=signature))
+
+    def test_auth_frame_of_a_backup_holds_a_valid_signature(self) -> None:
+        doc_id = b"\x10" * DOC_ID_LEN
+        doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
+        sign_priv, sign_pub = generate_signing_keypair()
+
+        frame = _create_auth_frame(doc_id, doc_hash, sign_priv, sign_pub)
+
+        self.assertEqual(frame.frame_type, FrameType.AUTH)
+        self.assertEqual((frame.doc_id, frame.index, frame.total), (doc_id, 0, 1))
+        payload = decode_auth_payload(frame.data)
+        self.assertEqual((payload.doc_hash, payload.sign_pub), (doc_hash, sign_pub))
+        self.assertTrue(verify_auth(doc_hash, sign_pub=sign_pub, signature=payload.signature))
 
     def test_shard_sign_verify(self) -> None:
         doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()

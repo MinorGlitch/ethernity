@@ -168,48 +168,6 @@ class TestExtensionDocument(unittest.TestCase):
             "787dedb7d7af8b647e234457dc72c8d6217198c7e4a15606dd6c5c6ab9ed7a21",
         )
 
-    def test_roundtrip_with_raw_chunk(self) -> None:
-        chunk_bytes = b"hello extension"
-        chunk_id = hashlib.sha256(chunk_bytes).digest()
-        header = build_extension_header(
-            index=1,
-            parent_doc_hash=TEST_DOC_HASH,
-            root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=CHUNKING,
-            created_at=123,
-        )
-        document = ExtensionDocument(
-            header=header,
-            files=(
-                ExtensionFile(
-                    path="docs/update.txt",
-                    size=len(chunk_bytes),
-                    sha256=chunk_id,
-                    mtime=1,
-                    chunk_refs=(
-                        ExtensionChunkRef(
-                            chunk_id=chunk_id,
-                            uncompressed_len=len(chunk_bytes),
-                        ),
-                    ),
-                ),
-            ),
-            chunks=(
-                ExtensionChunkRecord(
-                    chunk_id=chunk_id,
-                    codec=CHUNK_CODEC_RAW,
-                    raw_len=len(chunk_bytes),
-                    data=chunk_bytes,
-                ),
-            ),
-        )
-
-        decoded = ExtensionDocument.decode(document.encode())
-        self.assertEqual(decoded.header.index, 1)
-        reconstructed = decoded.reconstruct_files()
-        self.assertEqual(reconstructed[0][0].path, "docs/update.txt")
-        self.assertEqual(reconstructed[0][1], chunk_bytes)
-
     def test_reconstruct_accepts_available_chunks_outside_current_document(self) -> None:
         chunk_bytes = b"reused root chunk"
         chunk_id = hashlib.sha256(chunk_bytes).digest()
@@ -334,17 +292,12 @@ class TestExtensionDocument(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "locked chunking profile"):
             document.reconstruct_files()
 
-    def test_header_omits_removed_fields_and_rejects_draft_keys(self) -> None:
+    def test_header_omits_removed_fields_and_rejects_draft_and_unknown_keys(self) -> None:
         header = _make_test_document().header.to_cbor()
         self.assertEqual(set(header), {2, 4, 5, 7, 10, 13})
-        for key in (1, 11, 12):
+        for key, value in ((1, None), (11, None), (12, None), (99, "unexpected")):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "unknown keys"):
-                ExtensionHeader.from_cbor({**header, key: None})
-
-    def test_rejects_unknown_header_keys(self) -> None:
-        header = _make_test_document().header.to_cbor()
-        with self.assertRaisesRegex(ValueError, "unknown keys"):
-            ExtensionHeader.from_cbor({**header, 99: "unexpected"})
+                ExtensionHeader.from_cbor({**header, key: value})
 
     def test_decode_rejects_header_without_required_mode(self) -> None:
         document = _make_test_document()

@@ -15,6 +15,8 @@
 
 import unittest
 import zlib
+from dataclasses import replace
+from typing import Any
 
 from ethernity.core.bounds import (
     MAX_AUTH_CBOR_BYTES,
@@ -22,549 +24,165 @@ from ethernity.core.bounds import (
     MAX_MAIN_FRAME_TOTAL,
     MAX_SHARD_CBOR_BYTES,
 )
-from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, decode_frame, encode_frame
+from ethernity.encoding.framing import (
+    CRC_LEN,
+    DOC_ID_LEN,
+    Frame,
+    FrameType,
+    decode_frame,
+    encode_frame,
+)
+
+AUTH_IS_ONE_FRAME = "AUTH payload must be a single-frame payload (index=0,total=1)"
+SHARD_IS_ONE_FRAME = "KEY_DOCUMENT payload must be a single-frame payload (index=0,total=1)"
+
+# Where these fields of an encoded frame begin. Every number before the data takes one byte here.
+VERSION_AT = 2
+TYPE_AT = 3
+INDEX_AT = 12
+DATA_AT = 15
+
+
+def _frame(**changes: Any) -> Frame:
+    frame = Frame(
+        version=1,
+        frame_type=FrameType.MAIN_DOCUMENT,
+        doc_id=b"\x01" * DOC_ID_LEN,
+        index=0,
+        total=1,
+        data=b"payload",
+    )
+    return replace(frame, **changes)
+
+
+def _with_byte_flipped(encoded: bytes, at: int) -> bytes:
+    changed = bytearray(encoded)
+    changed[at] ^= 0xFF
+    return bytes(changed)
+
+
+def _with_field(encoded: bytes, at: int, value: bytes) -> bytes:
+    """Put ``value`` in place of the byte at ``at``, with a checksum that fits."""
+
+    body = encoded[:at] + value + encoded[at + 1 : -CRC_LEN]
+    return body + zlib.crc32(body).to_bytes(CRC_LEN, "big")
 
 
 class TestFraming(unittest.TestCase):
     def test_roundtrip(self) -> None:
-        doc_id = b"\x01" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"payload",
-        )
+        frame = _frame(data=bytes(range(256)))
 
-        encoded = encode_frame(frame)
-        decoded = decode_frame(encoded)
-
-        self.assertEqual(decoded.version, frame.version)
-        self.assertEqual(decoded.frame_type, frame.frame_type)
-        self.assertEqual(decoded.doc_id, frame.doc_id)
-        self.assertEqual(decoded.index, frame.index)
-        self.assertEqual(decoded.total, frame.total)
-        self.assertEqual(decoded.data, frame.data)
-
-    def test_invalid_doc_id_length(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x01",
-            index=0,
-            total=1,
-            data=b"payload",
-        )
-        with self.assertRaises(ValueError):
-            encode_frame(frame)
-
-    def test_crc_mismatch(self) -> None:
-        doc_id = b"\x02" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"payload",
-        )
-        encoded = bytearray(encode_frame(frame))
-        encoded[-1] ^= 0xFF
-        with self.assertRaises(ValueError):
-            decode_frame(bytes(encoded))
-
-    def test_bad_magic(self) -> None:
-        doc_id = b"\x03" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"payload",
-        )
-        encoded = bytearray(encode_frame(frame))
-        encoded[0] = 0x00
-        with self.assertRaises(ValueError):
-            decode_frame(bytes(encoded))
-
-    def test_index_out_of_range(self) -> None:
-        doc_id = b"\x04" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=2,
-            total=2,
-            data=b"payload",
-        )
-        with self.assertRaises(ValueError):
-            encode_frame(frame)
+        self.assertEqual(decode_frame(encode_frame(frame)), frame)
 
     def test_main_frame_data_accepts_exact_limit(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x05" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"x" * MAX_MAIN_FRAME_DATA_BYTES,
-        )
-        encoded = encode_frame(frame)
-        decoded = decode_frame(encoded)
-        self.assertEqual(len(decoded.data), MAX_MAIN_FRAME_DATA_BYTES)
+        frame = _frame(data=b"x" * MAX_MAIN_FRAME_DATA_BYTES)
 
-    def test_main_frame_data_rejects_limit_overflow(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x06" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"x" * (MAX_MAIN_FRAME_DATA_BYTES + 1),
-        )
-        with self.assertRaisesRegex(ValueError, "MAX_MAIN_FRAME_DATA_BYTES"):
-            encode_frame(frame)
+        decoded = decode_frame(encode_frame(frame))
 
-    def test_main_frame_total_rejects_limit_overflow(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x07" * DOC_ID_LEN,
-            index=0,
-            total=MAX_MAIN_FRAME_TOTAL + 1,
-            data=b"x",
-        )
-        with self.assertRaisesRegex(ValueError, "MAX_MAIN_FRAME_TOTAL"):
-            encode_frame(frame)
-
-    def test_auth_frame_data_rejects_limit_overflow(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.AUTH,
-            doc_id=b"\x08" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"a" * (MAX_AUTH_CBOR_BYTES + 1),
-        )
-        with self.assertRaisesRegex(ValueError, "MAX_AUTH_CBOR_BYTES"):
-            encode_frame(frame)
-
-    def test_auth_frame_rejects_non_single_frame_metadata(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.AUTH,
-            doc_id=b"\x8a" * DOC_ID_LEN,
-            index=1,
-            total=2,
-            data=b"a",
-        )
-        with self.assertRaisesRegex(ValueError, "single-frame"):
-            encode_frame(frame)
-
-    def test_shard_frame_data_rejects_limit_overflow(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=b"\x09" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"s" * (MAX_SHARD_CBOR_BYTES + 1),
-        )
-        with self.assertRaisesRegex(ValueError, "MAX_SHARD_CBOR_BYTES"):
-            encode_frame(frame)
-
-    def test_shard_frame_rejects_non_single_frame_metadata(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=b"\x8b" * DOC_ID_LEN,
-            index=1,
-            total=2,
-            data=b"s",
-        )
-        with self.assertRaisesRegex(ValueError, "single-frame"):
-            encode_frame(frame)
-
-    def test_decode_rejects_auth_non_single_frame_metadata(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x8c" * DOC_ID_LEN,
-            index=0,
-            total=2,
-            data=b"auth",
-        )
-        encoded = bytearray(encode_frame(frame))
-        # FRAME_TYPE byte is at MAGIC(2) + VERSION(1).
-        encoded[3] = int(FrameType.AUTH)
-        body = bytes(encoded[:-4])
-        crc = zlib.crc32(body) & 0xFFFFFFFF
-        encoded[-4:] = crc.to_bytes(4, "big")
-        with self.assertRaisesRegex(ValueError, "single-frame"):
-            decode_frame(bytes(encoded))
-
-    def test_decode_rejects_shard_non_single_frame_metadata(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x8d" * DOC_ID_LEN,
-            index=0,
-            total=2,
-            data=b"shard",
-        )
-        encoded = bytearray(encode_frame(frame))
-        # FRAME_TYPE byte is at MAGIC(2) + VERSION(1).
-        encoded[3] = int(FrameType.KEY_DOCUMENT)
-        body = bytes(encoded[:-4])
-        crc = zlib.crc32(body) & 0xFFFFFFFF
-        encoded[-4:] = crc.to_bytes(4, "big")
-        with self.assertRaisesRegex(ValueError, "single-frame"):
-            decode_frame(bytes(encoded))
-
-    # ==========================================================================
-    # Edge Case Tests
-    # ==========================================================================
-
-    def test_all_frame_types(self) -> None:
-        """Test encoding/decoding works for all frame types."""
-        doc_id = b"\x10" * DOC_ID_LEN
-        for frame_type in FrameType:
-            frame = Frame(
-                version=1,
-                frame_type=frame_type,
-                doc_id=doc_id,
-                index=0,
-                total=1,
-                data=b"test",
-            )
-            encoded = encode_frame(frame)
-            decoded = decode_frame(encoded)
-            self.assertEqual(decoded.frame_type, frame_type)
-
-    def test_large_data(self) -> None:
-        """Test frame with large data payload (64KB)."""
-        doc_id = b"\x20" * DOC_ID_LEN
-        large_data = b"X" * 65536
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=large_data,
-        )
-        encoded = encode_frame(frame)
-        decoded = decode_frame(encoded)
-        self.assertEqual(decoded.data, large_data)
+        self.assertTrue(decoded.data == frame.data, "the data came back changed")
 
     def test_max_index_and_total(self) -> None:
         """Test frame with large index and total values."""
-        doc_id = b"\x30" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=999,
-            total=1000,
-            data=b"data",
-        )
-        encoded = encode_frame(frame)
-        decoded = decode_frame(encoded)
+        decoded = decode_frame(encode_frame(_frame(index=999, total=1000)))
+
         self.assertEqual(decoded.index, 999)
         self.assertEqual(decoded.total, 1000)
 
-    def test_negative_version_raises(self) -> None:
-        """Test that negative version raises ValueError."""
-        doc_id = b"\x40" * DOC_ID_LEN
-        frame = Frame(
-            version=-1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"data",
-        )
-        with self.assertRaises(ValueError) as ctx:
-            encode_frame(frame)
-        self.assertIn("version", str(ctx.exception).lower())
+    def test_a_frame_that_breaks_a_rule_is_not_encoded(self) -> None:
+        cases: list[tuple[str, dict[str, Any], str]] = [
+            ("doc_id of one byte", {"doc_id": b"\x01"}, "doc_id must be 8 bytes"),
+            ("negative version", {"version": -1}, "unsupported frame version: -1"),
+            ("version True", {"version": True}, "unsupported frame version: True"),
+            ("negative index", {"index": -1}, "index must be non-negative"),
+            ("index equal to total", {"index": 2, "total": 2}, "index must be < total"),
+            ("negative total", {"total": -1}, "total must be positive"),
+            ("zero total", {"total": 0}, "total must be positive"),
+            ("total True", {"total": True}, "total must be positive"),
+            (
+                "main total above the limit",
+                {"total": MAX_MAIN_FRAME_TOTAL + 1, "data": b"x"},
+                f"MAIN_DOCUMENT total exceeds MAX_MAIN_FRAME_TOTAL ({MAX_MAIN_FRAME_TOTAL}): "
+                f"{MAX_MAIN_FRAME_TOTAL + 1}",
+            ),
+            (
+                "main data above the limit",
+                {"data": b"x" * (MAX_MAIN_FRAME_DATA_BYTES + 1)},
+                f"MAIN_DOCUMENT data exceeds MAX_MAIN_FRAME_DATA_BYTES "
+                f"({MAX_MAIN_FRAME_DATA_BYTES}): {MAX_MAIN_FRAME_DATA_BYTES + 1} bytes",
+            ),
+            (
+                "auth data above the limit",
+                {"frame_type": FrameType.AUTH, "data": b"a" * (MAX_AUTH_CBOR_BYTES + 1)},
+                f"AUTH data exceeds MAX_AUTH_CBOR_BYTES ({MAX_AUTH_CBOR_BYTES}): "
+                f"{MAX_AUTH_CBOR_BYTES + 1} bytes",
+            ),
+            (
+                "shard data above the limit",
+                {"frame_type": FrameType.KEY_DOCUMENT, "data": b"s" * (MAX_SHARD_CBOR_BYTES + 1)},
+                f"KEY_DOCUMENT data exceeds MAX_SHARD_CBOR_BYTES ({MAX_SHARD_CBOR_BYTES}): "
+                f"{MAX_SHARD_CBOR_BYTES + 1} bytes",
+            ),
+            (
+                "auth in two frames",
+                {"frame_type": FrameType.AUTH, "index": 1, "total": 2, "data": b"a"},
+                AUTH_IS_ONE_FRAME,
+            ),
+            (
+                "shard in two frames",
+                {"frame_type": FrameType.KEY_DOCUMENT, "index": 1, "total": 2, "data": b"s"},
+                SHARD_IS_ONE_FRAME,
+            ),
+        ]
+        for name, changes, message in cases:
+            with self.subTest(name):
+                with self.assertRaises(ValueError) as refused:
+                    encode_frame(_frame(**changes))
+                self.assertEqual(str(refused.exception), message)
 
-    def test_boolean_version_raises(self) -> None:
-        doc_id = b"\x41" * DOC_ID_LEN
-        frame = Frame(
-            version=True,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"data",
-        )
-        with self.assertRaises(ValueError) as ctx:
-            encode_frame(frame)
-        self.assertIn("version", str(ctx.exception).lower())
-
-    def test_negative_index_raises(self) -> None:
-        """Test that negative index raises ValueError."""
-        doc_id = b"\x50" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=-1,
-            total=1,
-            data=b"data",
-        )
-        with self.assertRaises(ValueError) as ctx:
-            encode_frame(frame)
-        self.assertIn("index", str(ctx.exception).lower())
-
-    def test_negative_total_raises(self) -> None:
-        """Test that negative total raises ValueError."""
-        doc_id = b"\x60" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=-1,
-            data=b"data",
-        )
-        with self.assertRaises(ValueError) as ctx:
-            encode_frame(frame)
-        self.assertIn("total", str(ctx.exception).lower())
-
-    def test_zero_total_raises(self) -> None:
-        """Frame TOTAL must be >= 1."""
-        doc_id = b"\x61" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=0,
-            data=b"data",
-        )
-        with self.assertRaises(ValueError) as ctx:
-            encode_frame(frame)
-        self.assertIn("total", str(ctx.exception).lower())
-
-    def test_boolean_total_raises(self) -> None:
-        doc_id = b"\x61" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=True,
-            data=b"data",
-        )
-        with self.assertRaises(ValueError) as ctx:
-            encode_frame(frame)
-        self.assertIn("total", str(ctx.exception).lower())
-
-    def test_decode_unsupported_version_raises(self) -> None:
-        """Frame VERSION must match framing.VERSION."""
-        doc_id = b"\x62" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"data",
-        )
-        encoded = bytearray(encode_frame(frame))
-        # Modify VERSION uvarint (single byte for values 1/2)
-        encoded[2] = 2
-        body = bytes(encoded[:-4])
-        crc = zlib.crc32(body) & 0xFFFFFFFF
-        encoded[-4:] = crc.to_bytes(4, "big")
-        with self.assertRaises(ValueError) as ctx:
-            decode_frame(bytes(encoded))
-        self.assertIn("version", str(ctx.exception).lower())
-
-    def test_decode_unsupported_type_raises(self) -> None:
-        """Frame type must be one of the supported constants."""
-        doc_id = b"\x63" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"data",
-        )
-        encoded = bytearray(encode_frame(frame))
-        # FRAME_TYPE byte is after MAGIC + VERSION (uvarint(1) = 1 byte)
-        encoded[3] = 0x00
-        body = bytes(encoded[:-4])
-        crc = zlib.crc32(body) & 0xFFFFFFFF
-        encoded[-4:] = crc.to_bytes(4, "big")
-        with self.assertRaises(ValueError) as ctx:
-            decode_frame(bytes(encoded))
-        self.assertIn("type", str(ctx.exception).lower())
-
-    def test_decode_rejects_overlong_encoding_version_varint(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x64" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"data",
-        )
-        encoded = encode_frame(frame)
-        body = encoded[:-4]
-        # Replace shortest VERSION=1 (0x01) with overlong encoding (0x81 0x00).
-        mutated_body = body[:2] + b"\x81\x00" + body[3:]
-        crc = zlib.crc32(mutated_body) & 0xFFFFFFFF
-        mutated = mutated_body + crc.to_bytes(4, "big")
-        with self.assertRaisesRegex(ValueError, "overlong varint"):
-            decode_frame(mutated)
-
-    def test_decode_rejects_overlong_encoding_index_varint(self) -> None:
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x65" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"data",
-        )
-        encoded = encode_frame(frame)
-        body = encoded[:-4]
-        # INDEX starts after MAGIC(2)+VERSION(1)+FRAME_TYPE(1)+DOC_ID(8) == offset 12.
-        mutated_body = body[:12] + b"\x80\x00" + body[13:]
-        crc = zlib.crc32(mutated_body) & 0xFFFFFFFF
-        mutated = mutated_body + crc.to_bytes(4, "big")
-        with self.assertRaisesRegex(ValueError, "overlong varint"):
-            decode_frame(mutated)
-
-    def test_decode_truncated_frame(self) -> None:
-        """Test decoding truncated frame raises ValueError."""
-        doc_id = b"\x70" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"payload",
-        )
-        encoded = encode_frame(frame)
-        # Truncate at various points
-        for length in [1, 5, 10, len(encoded) // 2]:
-            with self.assertRaises(ValueError):
-                decode_frame(encoded[:length])
-
-    def test_decode_empty_data_raises(self) -> None:
-        """Test decoding frame with empty payload (too short)."""
-        with self.assertRaises(ValueError) as ctx:
-            decode_frame(b"")
-        self.assertIn("short", str(ctx.exception).lower())
-
-    def test_decode_just_magic_raises(self) -> None:
-        """Test decoding just magic bytes raises ValueError."""
-        with self.assertRaises(ValueError):
-            decode_frame(b"AP")
-
-    def test_binary_data_roundtrip(self) -> None:
-        """Test frame with all possible byte values in data."""
-        doc_id = b"\x80" * DOC_ID_LEN
-        all_bytes = bytes(range(256))
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=all_bytes,
-        )
-        encoded = encode_frame(frame)
-        decoded = decode_frame(encoded)
-        self.assertEqual(decoded.data, all_bytes)
-
-    def test_zero_doc_id(self) -> None:
-        """Test frame with all-zero doc_id."""
-        doc_id = b"\x00" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"data",
-        )
-        encoded = encode_frame(frame)
-        decoded = decode_frame(encoded)
-        self.assertEqual(decoded.doc_id, doc_id)
-
-    def test_max_byte_doc_id(self) -> None:
-        """Test frame with all-0xFF doc_id."""
-        doc_id = b"\xff" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"data",
-        )
-        encoded = encode_frame(frame)
-        decoded = decode_frame(encoded)
-        self.assertEqual(decoded.doc_id, doc_id)
-
-    def test_single_frame_total_one(self) -> None:
-        """Test single frame (index=0, total=1)."""
-        doc_id = b"\x90" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"single",
-        )
-        encoded = encode_frame(frame)
-        decoded = decode_frame(encoded)
-        self.assertEqual(decoded.index, 0)
-        self.assertEqual(decoded.total, 1)
-
-    def test_corrupted_data_detected(self) -> None:
-        """Test that corrupted data is detected (either via CRC or length check)."""
-        doc_id = b"\xa0" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"important data",
-        )
-        encoded = bytearray(encode_frame(frame))
-        # Corrupt byte in middle - may fail with CRC or length mismatch
-        encoded[len(encoded) // 2] ^= 0xFF
-        with self.assertRaises(ValueError):
-            decode_frame(bytes(encoded))
-
-    def test_corrupted_crc_fails(self) -> None:
-        """Test that corrupting CRC specifically fails CRC check."""
-        doc_id = b"\xb0" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"test data",
-        )
-        encoded = bytearray(encode_frame(frame))
-        # Corrupt the last byte (part of CRC)
-        encoded[-1] ^= 0xFF
-        with self.assertRaises(ValueError) as ctx:
-            decode_frame(bytes(encoded))
-        self.assertIn("crc", str(ctx.exception).lower())
+    def test_bytes_that_are_no_valid_frame_are_not_decoded(self) -> None:
+        encoded = encode_frame(_frame())
+        shard = encode_frame(_frame(frame_type=FrameType.KEY_DOCUMENT))
+        first_of_two = encode_frame(_frame(total=2))
+        middle = len(encoded) // 2
+        cases: list[tuple[str, bytes, str]] = [
+            ("nothing", b"", "frame too short"),
+            ("only the magic", b"AP", "frame too short"),
+            ("cut to 1 byte", encoded[:1], "frame too short"),
+            ("cut to 5 bytes", encoded[:5], "frame too short"),
+            ("cut in the doc_id", encoded[:10], "missing doc_id"),
+            ("cut in the middle", encoded[:middle], "truncated varint"),
+            ("other magic", b"\x00" + encoded[1:], "bad magic"),
+            ("last checksum byte", _with_byte_flipped(encoded, -1), "crc mismatch"),
+            ("last checksum byte of a shard", _with_byte_flipped(shard, -1), "crc mismatch"),
+            ("a data byte", _with_byte_flipped(encoded, DATA_AT + 1), "crc mismatch"),
+            (
+                "version 2",
+                _with_field(encoded, VERSION_AT, b"\x02"),
+                "unsupported frame version: 2",
+            ),
+            ("unknown type", _with_field(encoded, TYPE_AT, b"\x00"), "unsupported frame type: 0"),
+            (
+                "overlong version",
+                _with_field(encoded, VERSION_AT, b"\x81\x00"),
+                "overlong varint",
+            ),
+            ("overlong index", _with_field(encoded, INDEX_AT, b"\x80\x00"), "overlong varint"),
+            (
+                "auth in two frames",
+                _with_field(first_of_two, TYPE_AT, bytes([FrameType.AUTH])),
+                AUTH_IS_ONE_FRAME,
+            ),
+            (
+                "shard in two frames",
+                _with_field(first_of_two, TYPE_AT, bytes([FrameType.KEY_DOCUMENT])),
+                SHARD_IS_ONE_FRAME,
+            ),
+        ]
+        for name, payload, message in cases:
+            with self.subTest(name):
+                with self.assertRaises(ValueError) as refused:
+                    decode_frame(payload)
+                self.assertEqual(str(refused.exception), message)
 
 
 if __name__ == "__main__":

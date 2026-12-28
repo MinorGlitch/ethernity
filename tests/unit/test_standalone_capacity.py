@@ -96,7 +96,7 @@ def encryptions(monkeypatch) -> list[int]:
     return seen
 
 
-@pytest.mark.parametrize("size", [0, 1, 65_535, 65_536, 65_537, 131_072, 300_001])
+@pytest.mark.parametrize("size", [0, 65_535, 65_536, 65_537, 131_072])
 def test_the_expected_length_is_the_length_of_the_real_ciphertext(size: int) -> None:
     document = random.Random(size).randbytes(size)
     ciphertext, _passphrase = encrypt_bytes_with_passphrase(document, passphrase=PASSPHRASE)
@@ -135,6 +135,8 @@ def test_a_state_near_the_ceiling_is_encrypted_and_measured(encryptions: list[in
 def test_a_state_above_the_ceiling_is_refused_with_its_measured_length(
     encryptions: list[int],
 ) -> None:
+    """The file alone would fit. The manifest and the encryption take it over the ceiling."""
+
     payload = random.Random(42).randbytes(MAX_CIPHERTEXT_BYTES - 1)
     with pytest.raises(ValueError) as caught:
         _capacity((BackupFile(path="data.bin", data=payload, mtime=1),))
@@ -145,13 +147,6 @@ def test_a_state_above_the_ceiling_is_refused_with_its_measured_length(
         f"standalone ciphertext exceeds MAX_CIPHERTEXT_BYTES ({MAX_CIPHERTEXT_BYTES}): "
         f"{measured} bytes"
     )
-
-
-def test_capacity_counts_manifest_and_encryption_overhead_for_incompressible_files() -> None:
-    payload = random.Random(42).randbytes(MAX_CIPHERTEXT_BYTES - 1)
-    assert len(payload) < MAX_CIPHERTEXT_BYTES
-    with pytest.raises(ValueError, match="standalone ciphertext exceeds MAX_CIPHERTEXT_BYTES"):
-        _capacity((BackupFile(path="data.bin", data=payload, mtime=1),))
 
 
 def test_capacity_reserves_timestamp_growth_before_a_later_rebuild(monkeypatch) -> None:

@@ -15,6 +15,7 @@
 
 import gzip
 import hashlib
+import os
 import unicodedata
 import unittest
 from dataclasses import replace
@@ -27,6 +28,7 @@ from ethernity.core.bounds import (
     MAX_MANIFEST_CBOR_BYTES,
     MAX_MANIFEST_FILES,
 )
+from ethernity.core.models import DocumentPlan
 from ethernity.encoding.varint import encode_uvarint
 from ethernity.formats.document_codec import (
     MAGIC,
@@ -47,8 +49,17 @@ from ethernity.formats.manifest import (
     BackupManifest,
     ManifestFile,
 )
+from ethernity.formats.payload_codec import PAYLOAD_ENCODING_AUTO, PayloadEncodingMode
+from ethernity.workflows.backup.execution import _prepare_backup_document
+from ethernity.workflows.shared.operation_types import InputFile
 
 TEST_SIGNING_SEED = b"\x11" * 32
+UNSAFE_PATHS = (
+    ("/abs/file.txt", "must be relative (no leading '/')"),
+    (r"dir\file.txt", "must use POSIX separators ('/')"),
+    ("dir/../file.txt", "must not contain '.' or '..' path segments"),
+    ("dir//file.txt", "must not contain empty path segments"),
+)
 
 
 def _make_manifest_file_entry(
@@ -108,6 +119,12 @@ def _make_manifest_cbor(
     return output
 
 
+def _manifest_without(key: str, *, path_encoding: str = PATH_ENCODING_DIRECT) -> dict[str, object]:
+    data = _make_manifest_cbor(path_encoding=path_encoding)
+    del data[key]
+    return data
+
+
 class TestBackupDocument(unittest.TestCase):
     def test_root_builder_rejects_file_ancestor_paths(self) -> None:
         for paths in (("a", "a/b"), ("a/b", "a"), ("caf\u00e9", "cafe\u0301/file")):
@@ -150,9 +167,107 @@ class TestBackupDocument(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "ancestor of file"):
                     decode_manifest(cbor2.dumps(data, canonical=True), document_version=1)
 
-    def test_legacy_decoder_rejects_unsupported_manifest_version(self) -> None:
-        with self.assertRaisesRegex(ValueError, "unsupported manifest version"):
-            BackupManifest.from_cbor(_make_manifest_cbor(version=2), document_version=1)
+    def test_legacy_decoder_rejects_invalid_fields(self) -> None:
+        prefix_table = PATH_ENCODING_PREFIX_TABLE
+        origins = "manifest input_origin must be one of: file, directory, mixed"
+        encodings = "manifest path_encoding must be one of: direct, prefix_table"
+        map_entry = {"path": "payload.bin", "size": 4, "hash": b"\x00" * 32, "mtime": None}
+        hex_hash = _make_manifest_file_entry(hash_value="00" * 32)
+        second_prefix = _make_manifest_file_entry(prefix_index=1, suffix="payload.bin")
+        for name, data, message in (
+            ("version 2", _make_manifest_cbor(version=2), "unsupported manifest version: 2"),
+            ("version 4", _make_manifest_cbor(version=4), "unsupported manifest version: 4"),
+            (
+                "bool created",
+                _make_manifest_cbor(created=True),
+                "manifest created must be a number",
+            ),
+            ("text seed", _make_manifest_cbor(seed="not-bytes"), "manifest seed must be bytes"),
+            (
+                "unsealed without seed",
+                _make_manifest_cbor(seed=None),
+                "manifest seed must be bytes",
+            ),
+            (
+                "sealed with seed",
+                _make_manifest_cbor(sealed=True, seed=TEST_SIGNING_SEED),
+                "manifest seed must be null for sealed manifests",
+            ),
+            ("no origin", _manifest_without("input_origin"), "manifest input_origin is required"),
+            ("unknown origin", _make_manifest_cbor(input_origin="archive"), origins),
+            ("no roots", _manifest_without("input_roots"), "manifest input_roots is required"),
+            (
+                "roots are no list",
+                _make_manifest_cbor(input_roots="root"),
+                "manifest input_roots must be a list",
+            ),
+            (
+                "file with roots",
+                _make_manifest_cbor(input_origin="file", input_roots=["vault"]),
+                "manifest input_roots must be empty when input_origin is file",
+            ),
+            ("no codec", _manifest_without("payload_codec"), "manifest payload_codec is required"),
+            (
+                "no encoding",
+                _manifest_without("path_encoding"),
+                "manifest path_encoding is required",
+            ),
+            ("unknown encoding", _make_manifest_cbor(path_encoding="legacy"), encodings),
+            (
+                "no prefixes",
+                _manifest_without("path_prefixes", path_encoding=prefix_table),
+                "manifest path_prefixes is required for prefix_table encoding",
+            ),
+            (
+                "prefixes are no list",
+                _make_manifest_cbor(path_encoding=prefix_table, path_prefixes="not-a-list"),
+                "manifest path_prefixes must be a list or tuple",
+            ),
+            (
+                "prefix with an empty segment",
+                _make_manifest_cbor(
+                    path_encoding=prefix_table,
+                    path_prefixes=["", "dir//name"],
+                    files=[second_prefix],
+                ),
+                "manifest path_prefix must not contain empty path segments",
+            ),
+            (
+                "prefix that is not in the table",
+                _make_manifest_cbor(
+                    path_encoding=prefix_table, path_prefixes=[""], files=[second_prefix]
+                ),
+                "manifest file prefix_index out of range",
+            ),
+            (
+                "file as a map",
+                _make_manifest_cbor(path_encoding=PATH_ENCODING_DIRECT, files=[map_entry]),
+                "manifest file entry must use array encoding",
+            ),
+            (
+                "direct file with a fifth value",
+                _make_manifest_cbor(files=[["payload.bin", 4, b"\x00" * 32, None, "extra"]]),
+                "manifest file entry must contain exactly 4 items",
+            ),
+            (
+                "prefix file with a sixth value",
+                _make_manifest_cbor(
+                    path_encoding=prefix_table,
+                    path_prefixes=[""],
+                    files=[[0, "payload.bin", 4, b"\x00" * 32, None, "extra"]],
+                ),
+                "manifest file entry must contain exactly 5 items",
+            ),
+            (
+                "hash as hex",
+                _make_manifest_cbor(files=[hex_hash]),
+                "manifest file hash must be 32 raw bytes",
+            ),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(ValueError) as caught:
+                    BackupManifest.from_cbor(data, document_version=1)
+                self.assertEqual(str(caught.exception), message)
 
     def test_encode_manifest_rejects_empty_files(self) -> None:
         manifest = BackupManifest(
@@ -163,78 +278,6 @@ class TestBackupDocument(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             encode_manifest(manifest)
         self.assertIn("files", str(ctx.exception).lower())
-
-    def test_manifest_encodes_to_map(self) -> None:
-        payload = b"hello world"
-        manifest = BackupManifest(
-            created_at=1234.0,
-            signing_seed=TEST_SIGNING_SEED,
-            files=(
-                ManifestFile(
-                    path="payload.bin",
-                    size=len(payload),
-                    sha256=bytes.fromhex(
-                        "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c"
-                    ),
-                    mtime=None,
-                ),
-            ),
-        )
-        encoded = encode_manifest(manifest)
-        decoded = cbor2.loads(encoded)
-        self.assertIsInstance(decoded, dict)
-        self.assertNotIn("version", decoded)
-        self.assertNotIn("sealed", decoded)
-        self.assertEqual(decoded["payload_codec"], PAYLOAD_CODEC_RAW)
-        self.assertNotIn("payload_raw_len", decoded)
-        self.assertEqual(decoded["input_origin"], "file")
-        self.assertEqual(decoded["input_roots"], [])
-        self.assertEqual(decoded["path_encoding"], PATH_ENCODING_DIRECT)
-        self.assertIn("files", decoded)
-        self.assertIsInstance(decoded["files"][0], list)
-
-    def test_manifest_adaptive_encoding_chooses_direct_for_flat_paths(self) -> None:
-        parts = [
-            BackupFile(path=f"file_{index:03d}.txt", data=b"x", mtime=index) for index in range(80)
-        ]
-        manifest, payload = build_manifest_and_payload(
-            parts, sealed=False, created_at=0.0, signing_seed=TEST_SIGNING_SEED
-        )
-        encoded = encode_manifest(manifest)
-        decoded = cbor2.loads(encoded)
-        self.assertEqual(decoded["path_encoding"], PATH_ENCODING_DIRECT)
-        self.assertNotIn("path_prefixes", decoded)
-
-        roundtrip_manifest, roundtrip_payload = decode_backup_document(
-            encode_backup_document(payload, manifest)
-        )
-        self.assertEqual(roundtrip_payload, payload)
-        self.assertEqual(len(roundtrip_manifest.files), 80)
-
-    def test_manifest_adaptive_encoding_chooses_prefix_for_shared_deep_paths(self) -> None:
-        parts = [
-            BackupFile(
-                path=f"project/docs/sub/section/file_{index:03d}.txt",
-                data=b"x",
-                mtime=index,
-            )
-            for index in range(80)
-        ]
-        manifest, payload = build_manifest_and_payload(
-            parts, sealed=False, created_at=0.0, signing_seed=TEST_SIGNING_SEED
-        )
-        encoded = encode_manifest(manifest)
-        decoded = cbor2.loads(encoded)
-        self.assertEqual(decoded["path_encoding"], PATH_ENCODING_PREFIX_TABLE)
-        self.assertIn("path_prefixes", decoded)
-        self.assertTrue(decoded["path_prefixes"])
-        self.assertEqual(decoded["path_prefixes"][0], "")
-
-        roundtrip_manifest, roundtrip_payload = decode_backup_document(
-            encode_backup_document(payload, manifest)
-        )
-        self.assertEqual(roundtrip_payload, payload)
-        self.assertEqual(roundtrip_manifest.files[0].path, "project/docs/sub/section/file_000.txt")
 
     def test_build_manifest_defaults_created_at_to_integer_seconds(self) -> None:
         parts = [BackupFile(path="payload.bin", data=b"data", mtime=1)]
@@ -448,29 +491,24 @@ class TestBackupDocument(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_manifest_and_payload(parts, sealed=True, created_at=0.0)
 
-    def test_manifest_builder_rejects_absolute_paths(self) -> None:
-        parts = [BackupFile(path="/abs/file.txt", data=b"x", mtime=None)]
-        with self.assertRaises(ValueError) as ctx:
-            build_manifest_and_payload(parts, sealed=True, created_at=0.0)
-        self.assertIn("relative", str(ctx.exception))
+    def test_manifest_builder_rejects_unsafe_paths(self) -> None:
+        for path, reason in UNSAFE_PATHS:
+            with self.subTest(path=path):
+                with self.assertRaises(ValueError) as caught:
+                    build_manifest_and_payload(
+                        [BackupFile(path=path, data=b"x", mtime=None)], sealed=True, created_at=0.0
+                    )
+                self.assertEqual(str(caught.exception), f"payload path {reason}")
 
-    def test_manifest_builder_rejects_backslash_paths(self) -> None:
-        parts = [BackupFile(path=r"dir\file.txt", data=b"x", mtime=None)]
-        with self.assertRaises(ValueError) as ctx:
-            build_manifest_and_payload(parts, sealed=True, created_at=0.0)
-        self.assertIn("POSIX separators", str(ctx.exception))
-
-    def test_manifest_builder_rejects_dotdot_segments(self) -> None:
-        parts = [BackupFile(path="dir/../file.txt", data=b"x", mtime=None)]
-        with self.assertRaises(ValueError) as ctx:
-            build_manifest_and_payload(parts, sealed=True, created_at=0.0)
-        self.assertIn("'.' or '..'", str(ctx.exception))
-
-    def test_manifest_builder_rejects_empty_segments(self) -> None:
-        parts = [BackupFile(path="dir//file.txt", data=b"x", mtime=None)]
-        with self.assertRaises(ValueError) as ctx:
-            build_manifest_and_payload(parts, sealed=True, created_at=0.0)
-        self.assertIn("empty path segments", str(ctx.exception))
+    def test_manifest_decoder_rejects_unsafe_paths(self) -> None:
+        for path, reason in UNSAFE_PATHS:
+            with self.subTest(path=path):
+                data = _make_manifest_cbor(
+                    sealed=True, seed=None, files=[_make_manifest_file_entry(path=path)]
+                )
+                with self.assertRaises(ValueError) as caught:
+                    BackupManifest.from_cbor(data, document_version=1)
+                self.assertEqual(str(caught.exception), f"manifest file path {reason}")
 
     def test_manifest_ascii_paths_unchanged(self) -> None:
         parts = [BackupFile(path="docs/file.txt", data=b"x", mtime=None)]
@@ -500,137 +538,6 @@ class TestBackupDocument(unittest.TestCase):
             ],
         )
         with self.assertRaises(ValueError):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_decoder_rejects_absolute_paths(self) -> None:
-        data = _make_manifest_cbor(
-            sealed=True,
-            seed=None,
-            files=[_make_manifest_file_entry(path="/abs/file.txt")],
-        )
-        with self.assertRaises(ValueError) as ctx:
-            BackupManifest.from_cbor(data, document_version=1)
-        self.assertIn("relative", str(ctx.exception))
-
-    def test_manifest_decoder_rejects_backslash_paths(self) -> None:
-        data = _make_manifest_cbor(
-            sealed=True,
-            seed=None,
-            files=[_make_manifest_file_entry(path=r"dir\file.txt")],
-        )
-        with self.assertRaises(ValueError) as ctx:
-            BackupManifest.from_cbor(data, document_version=1)
-        self.assertIn("POSIX separators", str(ctx.exception))
-
-    def test_manifest_decoder_rejects_dotdot_segments(self) -> None:
-        data = _make_manifest_cbor(
-            sealed=True,
-            seed=None,
-            files=[_make_manifest_file_entry(path="dir/../file.txt")],
-        )
-        with self.assertRaises(ValueError) as ctx:
-            BackupManifest.from_cbor(data, document_version=1)
-        self.assertIn("'.' or '..'", str(ctx.exception))
-
-    def test_manifest_decoder_rejects_empty_segments(self) -> None:
-        data = _make_manifest_cbor(
-            sealed=True,
-            seed=None,
-            files=[_make_manifest_file_entry(path="dir//file.txt")],
-        )
-        with self.assertRaises(ValueError) as ctx:
-            BackupManifest.from_cbor(data, document_version=1)
-        self.assertIn("empty path segments", str(ctx.exception))
-
-    def test_manifest_rejects_invalid_signing_seed(self) -> None:
-        data = _make_manifest_cbor(seed="not-bytes")
-        with self.assertRaises(ValueError):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_requires_input_origin(self) -> None:
-        data = _make_manifest_cbor()
-        del data["input_origin"]
-        with self.assertRaisesRegex(ValueError, "input_origin"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_invalid_input_origin(self) -> None:
-        data = _make_manifest_cbor(input_origin="archive")
-        with self.assertRaisesRegex(ValueError, "input_origin"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_requires_input_roots(self) -> None:
-        data = _make_manifest_cbor()
-        del data["input_roots"]
-        with self.assertRaisesRegex(ValueError, "input_roots"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_requires_path_encoding(self) -> None:
-        data = _make_manifest_cbor()
-        del data["path_encoding"]
-        with self.assertRaisesRegex(ValueError, "path_encoding"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_requires_payload_codec(self) -> None:
-        data = _make_manifest_cbor()
-        del data["payload_codec"]
-        with self.assertRaisesRegex(ValueError, "payload_codec"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_invalid_path_encoding(self) -> None:
-        data = _make_manifest_cbor(path_encoding="legacy")
-        with self.assertRaisesRegex(ValueError, "path_encoding"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_prefix_table_requires_path_prefixes(self) -> None:
-        data = _make_manifest_cbor(path_encoding=PATH_ENCODING_PREFIX_TABLE)
-        del data["path_prefixes"]
-        with self.assertRaisesRegex(ValueError, "path_prefixes"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_invalid_path_prefixes_shape(self) -> None:
-        data = _make_manifest_cbor(
-            path_encoding=PATH_ENCODING_PREFIX_TABLE,
-            path_prefixes="not-a-list",
-        )
-        with self.assertRaisesRegex(ValueError, "path_prefixes"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_invalid_path_prefixes_values(self) -> None:
-        data = _make_manifest_cbor(
-            path_encoding=PATH_ENCODING_PREFIX_TABLE,
-            path_prefixes=["", "dir//name"],
-            files=[_make_manifest_file_entry(prefix_index=1, suffix="payload.bin")],
-        )
-        with self.assertRaisesRegex(ValueError, "path_prefix"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_prefix_index_out_of_range(self) -> None:
-        data = _make_manifest_cbor(
-            path_encoding=PATH_ENCODING_PREFIX_TABLE,
-            path_prefixes=[""],
-            files=[_make_manifest_file_entry(prefix_index=1, suffix="payload.bin")],
-        )
-        with self.assertRaisesRegex(ValueError, "prefix_index"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_legacy_map_file_entries(self) -> None:
-        data = _make_manifest_cbor(
-            path_encoding=PATH_ENCODING_DIRECT,
-            files=[
-                {
-                    "path": "payload.bin",
-                    "size": 4,
-                    "hash": b"\x00" * 32,
-                    "mtime": None,
-                }
-            ],
-        )
-        with self.assertRaisesRegex(ValueError, "array encoding"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_bool_created_timestamp(self) -> None:
-        data = _make_manifest_cbor(created=True)
-        with self.assertRaisesRegex(ValueError, "created"):
             BackupManifest.from_cbor(data, document_version=1)
 
     def test_encode_manifest_rejects_bool_created_timestamp(self) -> None:
@@ -710,25 +617,6 @@ class TestBackupDocument(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     encode_manifest(manifest)
 
-    def test_manifest_rejects_direct_file_entry_with_trailing_values(self) -> None:
-        data = _make_manifest_cbor(files=[["payload.bin", 4, b"\x00" * 32, None, "extra"]])
-        with self.assertRaisesRegex(ValueError, "exactly 4 items"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_prefix_file_entry_with_trailing_values(self) -> None:
-        data = _make_manifest_cbor(
-            path_encoding=PATH_ENCODING_PREFIX_TABLE,
-            path_prefixes=[""],
-            files=[[0, "payload.bin", 4, b"\x00" * 32, None, "extra"]],
-        )
-        with self.assertRaisesRegex(ValueError, "exactly 5 items"):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_rejects_invalid_input_roots_shape(self) -> None:
-        data = _make_manifest_cbor(input_roots="root")
-        with self.assertRaisesRegex(ValueError, "input_roots"):
-            BackupManifest.from_cbor(data, document_version=1)
-
     def test_manifest_rejects_invalid_input_root_label(self) -> None:
         for root in ("dir/name", "a\\b", ".", "..", "C:notes", "/abs", "bad\x01"):
             with self.subTest(root=root):
@@ -751,11 +639,6 @@ class TestBackupDocument(unittest.TestCase):
         whitespace_manifest = BackupManifest.from_cbor(data, document_version=1)
         self.assertEqual(whitespace_manifest.input_roots, (" vault ",))
 
-    def test_manifest_rejects_file_origin_with_input_roots(self) -> None:
-        data = _make_manifest_cbor(input_origin="file", input_roots=["vault"])
-        with self.assertRaisesRegex(ValueError, "input_roots"):
-            BackupManifest.from_cbor(data, document_version=1)
-
     def test_manifest_rejects_directory_or_mixed_without_input_roots(self) -> None:
         data = _make_manifest_cbor(input_origin="directory", input_roots=[])
         with self.assertRaisesRegex(ValueError, "input_roots"):
@@ -777,22 +660,6 @@ class TestBackupDocument(unittest.TestCase):
         self.assertNotEqual(nondeterministic, deterministic)
         with self.assertRaisesRegex(ValueError, "deterministic CBOR"):
             decode_manifest(nondeterministic)
-
-    def test_manifest_rejects_hex_sha256(self) -> None:
-        data = _make_manifest_cbor(files=[_make_manifest_file_entry(hash_value="00" * 32)])
-        with self.assertRaises(ValueError) as ctx:
-            BackupManifest.from_cbor(data, document_version=1)
-        self.assertIn("hash", str(ctx.exception).lower())
-
-    def test_manifest_rejects_unsupported_version(self) -> None:
-        data = _make_manifest_cbor(version=4)
-        with self.assertRaises(ValueError):
-            BackupManifest.from_cbor(data, document_version=1)
-
-    def test_manifest_requires_seed_when_unsealed(self) -> None:
-        data = _make_manifest_cbor(seed=None)
-        with self.assertRaises(ValueError):
-            BackupManifest.from_cbor(data, document_version=1)
 
     def test_encode_manifest_respects_manifest_cbor_bound(self) -> None:
         manifest = BackupManifest(
@@ -862,11 +729,6 @@ class TestBackupDocument(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "MAX_MANIFEST_FILES"):
             encode_manifest(manifest)
-
-    def test_manifest_rejects_seed_when_sealed(self) -> None:
-        data = _make_manifest_cbor(sealed=True, seed=TEST_SIGNING_SEED)
-        with self.assertRaises(ValueError):
-            BackupManifest.from_cbor(data, document_version=1)
 
     def test_manifest_roundtrip_with_signing_seed(self) -> None:
         payload = b"hello"
@@ -961,24 +823,6 @@ class TestBackupDocument(unittest.TestCase):
                 signing_seed=TEST_SIGNING_SEED,
             )
         self.assertIn("duplicate", str(ctx.exception).lower())
-
-    def test_special_characters_in_path(self) -> None:
-        """Test paths with special characters."""
-        special_paths = [
-            "file with spaces.txt",
-            "file-with-dashes.txt",
-            "file_with_underscores.txt",
-            "dir/subdir/nested.txt",
-            "unicode-\u00e9\u00e8.txt",
-        ]
-        for path in special_paths:
-            parts = [BackupFile(path=path, data=b"content", mtime=None)]
-            manifest, payload = build_manifest_and_payload(
-                parts, sealed=False, created_at=0.0, signing_seed=TEST_SIGNING_SEED
-            )
-            encoded = encode_backup_document(payload, manifest)
-            decoded_manifest, _ = decode_backup_document(encoded)
-            self.assertEqual(decoded_manifest.files[0].path, path)
 
     def test_binary_payload_all_bytes(self) -> None:
         """Test payload containing all possible byte values."""
@@ -1108,29 +952,6 @@ class TestBackupDocument(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "overlong varint"):
             decode_backup_document(overlong)
 
-    def test_manifest_gzip_codec_roundtrip(self) -> None:
-        payload = b"hello " * 400
-        compressed = gzip.compress(payload, compresslevel=9, mtime=0)
-        manifest = BackupManifest(
-            created_at=0.0,
-            signing_seed=TEST_SIGNING_SEED,
-            payload_codec=PAYLOAD_CODEC_GZIP,
-            files=(
-                ManifestFile(
-                    path="payload.bin",
-                    size=len(payload),
-                    sha256=hashlib.sha256(payload).digest(),
-                    mtime=None,
-                ),
-            ),
-        )
-        encoded = encode_backup_document(compressed, manifest)
-        decoded_manifest, decoded_payload = decode_backup_document(encoded)
-        self.assertEqual(decoded_manifest.payload_codec, PAYLOAD_CODEC_GZIP)
-        self.assertEqual(decoded_manifest.payload_raw_len, len(payload))
-        extracted = extract_payloads(decoded_manifest, decoded_payload)
-        self.assertEqual(extracted[0][1], payload)
-
     def test_manifest_raw_rejects_payload_raw_len(self) -> None:
         manifest_data = _make_manifest_cbor(
             sealed=True,
@@ -1231,6 +1052,73 @@ class TestBackupDocument(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "invalid gzip payload"):
             extract_payloads(manifest, compressed[:-1])
+
+
+class TestPrepareBackupDocument(unittest.TestCase):
+    """What a run of a backup encrypts, made from its input files."""
+
+    @staticmethod
+    def _prepare(
+        *files: InputFile,
+        sealed: bool = False,
+        origin: str = "file",
+        roots: tuple[str, ...] = (),
+        codec: PayloadEncodingMode = PAYLOAD_ENCODING_AUTO,
+    ) -> tuple[BackupManifest, bytes]:
+        document, _ = _prepare_backup_document(
+            list(files),
+            DocumentPlan(sealed=sealed),
+            TEST_SIGNING_SEED,
+            origin,
+            list(roots),
+            payload_codec_mode=codec,
+        )
+        return decode_backup_document(document)
+
+    def test_a_sealed_backup_has_no_signing_seed(self) -> None:
+        manifest, _ = self._prepare(
+            InputFile(None, "sealed.txt", b"sealed content", None), sealed=True
+        )
+
+        self.assertTrue(manifest.sealed)
+        self.assertIsNone(manifest.signing_seed)
+
+    def test_an_unsealed_backup_has_its_files_in_order_and_the_signing_seed(self) -> None:
+        manifest, payload = self._prepare(
+            InputFile(None, "file1.txt", b"content1", 100),
+            InputFile(None, "dir/file2.txt", b"content2", 200),
+            InputFile(None, "file3.bin", b"content3", 300),
+            origin="mixed",
+            roots=("input",),
+        )
+
+        self.assertEqual(
+            [file.path for file in manifest.files], ["dir/file2.txt", "file1.txt", "file3.bin"]
+        )
+        self.assertEqual(payload, b"content2content1content3")
+        self.assertEqual(manifest.signing_seed, TEST_SIGNING_SEED)
+
+    def test_files_that_pack_well_stay_raw_when_asked(self) -> None:
+        data = b"A" * 4096
+
+        manifest, payload = self._prepare(
+            InputFile(None, "large.txt", data, None), codec=PAYLOAD_CODEC_RAW
+        )
+
+        self.assertEqual(manifest.payload_codec, PAYLOAD_CODEC_RAW)
+        self.assertIsNone(manifest.payload_raw_len)
+        self.assertEqual(extract_payloads(manifest, payload)[0][1], data)
+
+    def test_files_that_do_not_pack_are_packed_when_asked(self) -> None:
+        data = os.urandom(4096)
+
+        manifest, payload = self._prepare(
+            InputFile(None, "large.bin", data, None), codec=PAYLOAD_CODEC_GZIP
+        )
+
+        self.assertEqual(manifest.payload_codec, PAYLOAD_CODEC_GZIP)
+        self.assertEqual(manifest.payload_raw_len, len(data))
+        self.assertEqual(extract_payloads(manifest, payload)[0][1], data)
 
 
 if __name__ == "__main__":

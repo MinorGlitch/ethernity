@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import example, given, settings, strategies as st
 
 from ethernity.encoding.cbor import dumps_deterministic, loads_deterministic
 from ethernity.encoding.fallback_text import _is_valid_zbase32_line, filter_fallback_lines
@@ -62,11 +62,14 @@ def test_qr_payload_base64_roundtrip(payload: bytes) -> None:
 
 @PROPERTY_SETTINGS
 @given(
-    st.sampled_from([FrameType.MAIN_DOCUMENT, FrameType.AUTH, FrameType.KEY_DOCUMENT]),
+    st.sampled_from(FrameType),
     st.binary(min_size=DOC_ID_LEN, max_size=DOC_ID_LEN),
     st.binary(max_size=64),
     st.integers(min_value=1, max_value=8),
 )
+@example(FrameType.MAIN_DOCUMENT, b"\x00" * DOC_ID_LEN, b"test", 1)
+@example(FrameType.AUTH, b"\xff" * DOC_ID_LEN, b"test", 1)
+@example(FrameType.KEY_DOCUMENT, b"\x10" * DOC_ID_LEN, b"test", 1)
 def test_frame_roundtrip_property(
     frame_type: FrameType,
     doc_id: bytes,
