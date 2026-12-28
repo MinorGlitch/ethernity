@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from itertools import takewhile
 
 from textual.widgets import Button, Input, Tab, Tabs
 
@@ -80,5 +81,26 @@ def test_the_progress_bar_is_solid_in_every_state() -> None:
             bar.total = None
             await opened.pilot.pause()
             assert opened.desk.text.splitlines()[0] == "█" * 120
+
+    asyncio.run(run())
+
+
+def _filled(bar: PageProgress) -> int:
+    """How many cells at the start of a bar have the colour of its first one."""
+    first, *others = bar.query_one("#bar").render_line(0)
+    same = takewhile(lambda part: part.style == first.style, others)
+    return first.cell_length + sum(part.cell_length for part in same)
+
+
+def test_a_bar_fills_the_same_cells_whenever_it_was_told_how_far() -> None:
+    """The stock bar counts in half cells, but only when it knew its width as it was told."""
+
+    async def run() -> None:
+        early, late = PageProgress(total=360), PageProgress(total=360)
+        early.progress = 100
+        async with stand(early, late, size=(120, 36)) as opened:
+            late.progress = 100
+            await opened.desk.until(lambda: 0 < _filled(late) < 120, "the later bar")
+            assert _filled(early) == _filled(late) == 33
 
     asyncio.run(run())

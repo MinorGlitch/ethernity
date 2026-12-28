@@ -8,8 +8,10 @@ and the task's new rows come back in.
 from __future__ import annotations
 
 from collections.abc import Hashable, Iterator, Mapping, Sequence
+from math import floor
 from typing import Literal
 
+from rich.console import Console, ConsoleOptions, RenderResult
 from rich.style import Style
 from rich.text import Text
 from textual import events, on
@@ -852,8 +854,23 @@ class LoudButton(Button):
         self.label = words + key if self.shortcut else words
 
 
+# Less than any step of a bar. It keeps a whole cell whole when the sum came out a hair short.
+_HAIR = 1e-9
+
+
 class _SolidBar(Bar):
+    """A bar of whole cells. A cell is filled when all of it is done.
+
+    The stock bar has half cells, and counts in them only when it knew its width as it was told
+    how far the work is. Drawn solid, the same progress filled a cell more or a cell less.
+    """
+
     HALF_BAR_LEFT = BAR = HALF_BAR_RIGHT = "█"
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        start, end = self.highlight_range
+        self.highlight_range = (start, floor(end + _HAIR))
+        return super().__rich_console__(console, options)
 
 
 class PageProgress(ProgressBar):
