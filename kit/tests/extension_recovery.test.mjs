@@ -15,9 +15,20 @@ import {
   buildExtensionPlaintext,
   buildExtensionDocumentBytes,
   documentFromPlaintext,
+  rootDocument,
+  updateDocument,
   recoverLatestFromPlaintextDocuments,
   verifiedSignature,
 } from "./extension_test_data.mjs";
+
+function signWithRootKey(document) {
+  document.authPayload.signature = signAuthPayload(
+    document.docHash,
+    ROOT_SIGN_PUB,
+    ROOT_SIGNING_SEED,
+  );
+  return document;
+}
 
 for (const mode of ["cumulative", "incremental"]) {
   test(`${mode} recovery enforces its document dependencies`, async () => {
@@ -43,13 +54,7 @@ for (const mode of ["cumulative", "incremental"]) {
       });
       updates.push(update);
     }
-    for (const document of [root, ...updates]) {
-      document.authPayload.signature = signAuthPayload(
-        document.docHash,
-        ROOT_SIGN_PUB,
-        ROOT_SIGNING_SEED,
-      );
-    }
+    for (const document of [root, ...updates]) signWithRootKey(document);
     const complete = await recoverLatestFromPlaintextDocuments([root, ...updates]);
     assert.equal(complete.selectedExtensionIndex, 3);
     assert.equal(complete.files.length, 4);
@@ -66,10 +71,17 @@ for (const mode of ["cumulative", "incremental"]) {
       });
       assert.equal(selected.files.length, 2);
     } else {
-      await assert.rejects(
-        () => recoverLatestFromPlaintextDocuments([root, updates[2]]),
-        /index sequence/,
-      );
+      const misnumbered = signWithRootKey(updateDocument(0x23, { index: 2, root, text: "two" }));
+      for (const [name, update] of [
+        ["update 3 without updates 1 and 2", updates[2]],
+        ["update 2 that follows the root", misnumbered],
+      ]) {
+        await assert.rejects(
+          () => recoverLatestFromPlaintextDocuments([root, update]),
+          /extension index sequence is invalid/,
+          name,
+        );
+      }
     }
   });
 }
@@ -179,6 +191,24 @@ test("browser recovery resolves extension references to virtual root chunks", as
   );
 });
 
+test("browser plaintext recovery enforces its size caps before decoding", async () => {
+  const tooMany = Array.from({ length: MAX_RECOVERY_DOCUMENTS + 1 }, () => ({
+    plaintext: Uint8Array.of(0),
+  }));
+  const tooLarge = [{ plaintext: new Uint8Array(MAX_CIPHERTEXT_BYTES + 1) }];
+
+  for (const [name, documents, message] of [
+    ["document count", tooMany, /MAX_RECOVERY_DOCUMENTS/],
+    ["document bytes", tooLarge, /MAX_CIPHERTEXT_BYTES/],
+  ]) {
+    await assert.rejects(
+      () => recoverLatestFromPlaintextDocuments(documents, { verifySignature: verifiedSignature }),
+      message,
+      name,
+    );
+  }
+});
+
 test("browser plaintext recovery enforces document count cap before decoding", async () => {
   const documents = Array.from({ length: MAX_RECOVERY_DOCUMENTS + 1 }, () => ({
     plaintext: Uint8Array.of(0),
@@ -231,28 +261,28 @@ test("browser recovery rejects extensions signed with a different key", async ()
 });
 
 test("browser recovery authenticates extension documents before decoding their bodies", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x18),
-    plaintext: rootPlaintext,
-  });
-  const extension = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
+  const root = rootDocument(0x18);
+  const signPub = OTHER_SIGN_PUB;
+  const readable = updateDocument(0x22, { index: 1, root, text: "one", signPub });
+  const unreadable = documentFromPlaintext({
     ciphertextSeed: Uint8Array.of(0x28),
     plaintext: buildExtensionDocumentBytes({ bodyBytes: Uint8Array.of(0xff) }),
-    signPub: OTHER_SIGN_PUB,
+    signPub,
   });
 
-  await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, extension], {
-        verifySignature: verifiedSignature,
-      }),
-    /AUTH signing key does not match root signing key/,
-  );
+  for (const [name, update] of [
+    ["readable body", readable],
+    ["unreadable body", unreadable],
+  ]) {
+    await assert.rejects(
+      () =>
+        recoverLatestFromPlaintextDocuments([root, update], {
+          verifySignature: verifiedSignature,
+        }),
+      /AUTH signing key does not match root signing key/,
+      name,
+    );
+  }
 });
 
 test("browser recovery rejects root AUTH signed with a key different from the embedded seed", async () => {

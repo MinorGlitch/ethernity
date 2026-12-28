@@ -8,6 +8,7 @@ import {
   DOCUMENT_KIND_UPDATE,
   FRAME_TYPE_AUTH,
   FRAME_TYPE_MAIN,
+  textEncoder,
 } from "../app/constants.js";
 import { deriveSigningPublicKey } from "../app/auth.js";
 import { decodeExtensionDocumentHeader } from "../app/extensions/document.js";
@@ -156,6 +157,27 @@ function documentFromPlaintext({ docId, ciphertextSeed, plaintext, signPub = ROO
   };
 }
 
+function rootDocument(ciphertextByte, { signPub } = {}) {
+  return documentFromPlaintext({
+    ciphertextSeed: Uint8Array.of(ciphertextByte),
+    plaintext: buildRootPlaintext([{ path: "a.txt", data: textEncoder.encode("root") }]),
+    signPub,
+  });
+}
+
+function updateDocument(ciphertextByte, { index, root, parent = root, text, signPub }) {
+  return documentFromPlaintext({
+    ciphertextSeed: Uint8Array.of(ciphertextByte),
+    plaintext: buildExtensionPlaintext({
+      index,
+      parentDocHash: parent.docHash,
+      rootDocHash: root.docHash,
+      files: [{ path: "a.txt", data: textEncoder.encode(text) }],
+    }),
+    signPub,
+  });
+}
+
 function explicitPlaintextFreshness(documents, options = {}) {
   const target = options.extensionTarget ?? "latest";
   if (options.freshnessUnknownAcknowledged === true || target?.expectedHeadDocHashHex) {
@@ -248,6 +270,8 @@ export {
   buildDocument,
   createStore,
   documentFromPlaintext,
+  rootDocument,
+  updateDocument,
   explicitPlaintextFreshness,
   recoverLatestFromPlaintextDocuments,
   addSingleFrameDocument,

@@ -13,6 +13,8 @@ import {
   buildExtensionPlaintext,
   buildExtensionDocumentBytes,
   documentFromPlaintext,
+  rootDocument,
+  updateDocument,
   recoverLatestFromPlaintextDocuments,
   verifiedSignature,
 } from "./extension_test_data.mjs";
@@ -305,6 +307,40 @@ test("browser recovery reports bad selected doc hash AUTH instead of not supplie
   );
 });
 
+test("browser recovery ignores later documents that an explicit target does not need", async () => {
+  const root = rootDocument(0x61);
+  const update1 = updateDocument(0x62, { index: 1, root, text: "one" });
+  const secondUpdate = { index: 2, root, parent: update1, text: "two" };
+  const update2 = updateDocument(0x63, secondUpdate);
+  const duplicateUpdate2 = updateDocument(0x64, secondUpdate);
+  const foreignUpdate2 = updateDocument(0x65, { ...secondUpdate, signPub: OTHER_SIGN_PUB });
+  const byIndex = { kind: "index", index: 1 };
+  const byDocHash = { kind: "doc_hash", docHashHex: update1.docHashHex };
+
+  for (const [name, extensionTarget, documents] of [
+    ["index, duplicate update 2", byIndex, [root, update2, update1, duplicateUpdate2]],
+    ["doc hash, duplicate update 2", byDocHash, [duplicateUpdate2, root, update1, update2]],
+    ["index, update 2 signed by another key", byIndex, [root, update1, foreignUpdate2]],
+  ]) {
+    let result;
+    await assert.doesNotReject(async () => {
+      result = await recoverLatestFromPlaintextDocuments(documents, {
+        verifySignature: verifiedSignature,
+        extensionTarget,
+      });
+    }, name);
+
+    assert.equal(result.replayTarget, "extension", name);
+    assert.equal(result.selectedExtensionIndex, 1, name);
+    assert.equal(result.selectedExtensionDocHash, update1.docHashHex, name);
+    assert.deepEqual(
+      result.files.map((file) => [file.path, new TextDecoder().decode(file.data)]),
+      [["a.txt", "one"]],
+      name,
+    );
+  }
+});
+
 test("browser recovery ignores later duplicate indexes for an explicit index target", async () => {
   const rootPlaintext = buildRootPlaintext([
     { path: "a.txt", data: new TextEncoder().encode("root") },
@@ -493,6 +529,50 @@ test("browser recovery ignores a damaged later document for an explicit index ta
     result.files.map((file) => [file.path, new TextDecoder().decode(file.data)]),
     [["a.txt", "one"]],
   );
+});
+
+test("browser recovery rejects a supplied root AUTH that fails its checks", async () => {
+  const root = rootDocument(0x1d);
+  const foreignRoot = rootDocument(0x1e, { signPub: OTHER_SIGN_PUB });
+  const foreignRootUpdate = updateDocument(0x1f, { index: 1, root: foreignRoot, text: "one" });
+  const mismatchedRoot = {
+    ...root,
+    authPayload: { ...root.authPayload, docHash: new Uint8Array(32).fill(0xaa) },
+  };
+
+  for (const { name, documents, extensionTarget, verifySignature = verifiedSignature, message } of [
+    {
+      name: "other signing key, root alone",
+      documents: [foreignRoot],
+      extensionTarget: "root",
+      message: /AUTH signing key does not match root signing key/,
+    },
+    {
+      name: "other signing key, root with an update",
+      documents: [foreignRoot, foreignRootUpdate],
+      extensionTarget: "latest",
+      message: /AUTH signing key does not match root signing key/,
+    },
+    {
+      name: "hash of another ciphertext",
+      documents: [mismatchedRoot],
+      extensionTarget: "root",
+      message: /AUTH doc_hash does not match ciphertext/,
+    },
+    {
+      name: "invalid signature",
+      documents: [root],
+      extensionTarget: "root",
+      verifySignature: () => false,
+      message: /AUTH signature is invalid/,
+    },
+  ]) {
+    await assert.rejects(
+      () => recoverLatestFromPlaintextDocuments(documents, { verifySignature, extensionTarget }),
+      message,
+      name,
+    );
+  }
 });
 
 test("browser root-only recovery validates supplied root AUTH", async () => {

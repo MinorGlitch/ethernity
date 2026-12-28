@@ -243,6 +243,30 @@ test("browser encrypted recovery rejects caller-supplied doc hash metadata", asy
   );
 });
 
+test("browser encrypted recovery enforces its size caps before decrypting", async () => {
+  const tooMany = Array.from({ length: MAX_RECOVERY_DOCUMENTS + 1 }, (_value, index) => ({
+    ciphertext: Uint8Array.of(index & 0xff),
+  }));
+  const tooLarge = [{ ciphertext: new Uint8Array(MAX_CIPHERTEXT_BYTES + 1) }];
+
+  for (const [name, documents, message] of [
+    ["document count", tooMany, /MAX_RECOVERY_DOCUMENTS/],
+    ["document bytes", tooLarge, /MAX_CIPHERTEXT_BYTES/],
+  ]) {
+    let decryptCalls = 0;
+    const decrypt = async () => {
+      decryptCalls += 1;
+      return new Uint8Array();
+    };
+    await assert.rejects(
+      () => recoverLatestFromEncryptedDocuments(documents, "pw", decrypt),
+      message,
+      name,
+    );
+    assert.equal(decryptCalls, 0, name);
+  }
+});
+
 test("browser encrypted recovery enforces document count cap before decrypting", async () => {
   let decryptCalls = 0;
   const documents = Array.from({ length: MAX_RECOVERY_DOCUMENTS + 1 }, (_value, index) => ({
