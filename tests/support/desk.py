@@ -93,8 +93,14 @@ class Desk:
     async def resize(self, width: int, height: int) -> None:
         await self._pilot.resize_terminal(width, height)
         too_small = width < _COLUMNS or height < _LINES
+        # A window that was too small before says so already: only its numbers are new.
+        told = f"{width} x {height} now"
         await self.until(
-            lambda: self.app.size == (width, height) and self.sees(_TOO_SMALL) == too_small,
+            lambda: (
+                self.app.screen.size == (width, height)
+                and self.sees(_TOO_SMALL) == too_small
+                and (self.sees(told) or not too_small)
+            ),
             f"the desk at {width}x{height}",
         )
 

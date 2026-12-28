@@ -28,8 +28,13 @@ def _held() -> TaskModels:
     return tasks
 
 
-async def _asked(opened: Desk) -> None:
-    await opened.until(lambda: opened.sees(QUESTION), "the question")
+async def _asked(opened: Desk, *words: str) -> None:
+    """Wait for the question, and for the words that it is to show with it.
+
+    The question is drawn first and the rest a moment later, so words that are only
+    looked for once are missed where the desk is slow.
+    """
+    await opened.until(lambda: opened.sees(QUESTION, *words), f"the question with {words}")
 
 
 async def _gone(opened: Desk) -> None:
@@ -65,10 +70,9 @@ def test_it_asks_names_what_would_be_lost_and_stay_is_selected(key: str) -> None
     async def run() -> None:
         async with desk(tasks=_held()) as opened:
             await opened.press(key)
-            await _asked(opened)
-            assert opened.sees("New backup", "8 marked files", "Add files", "a typed passphrase")
+            await _asked(opened, "New backup", "8 marked files", "Add files", "a typed passphrase")
+            await _asked(opened, "←→ choose   enter go   esc stay")
             assert not opened.sees("correct")
-            assert opened.sees("←→ choose   enter go   esc stay")
             await opened.press("enter")
             await _gone(opened)
             assert len(opened.tasks.backup.input_paths) == 8
@@ -88,8 +92,7 @@ def test_it_asks_about_a_passphrase_that_is_being_typed(small: bool) -> None:
             if small:
                 await opened.resize(80, 24)
             await opened.press("ctrl+c" if small else "ctrl+q")
-            await _asked(opened)
-            assert opened.sees("Just typed", "a passphrase")
+            await _asked(opened, "Just typed", "a passphrase")
             assert not opened.sees("correct")
             await opened.press("enter")
             await _gone(opened)
@@ -109,9 +112,8 @@ def test_over_home_a_dialog_tells_its_own_keys_and_then_home_does_again() -> Non
             await opened.until(lambda: opened.sees("q quit"), "the keys of Home")
             before = opened.text.splitlines()[-1]
             await opened.press("q")
-            await _asked(opened)
+            await _asked(opened, "enter go", "esc stay")
             await opened.settle()
-            assert opened.sees("enter go", "esc stay")
             assert not opened.sees("enter open")
             assert not opened.sees("q quit")
             await opened.press("escape")
@@ -130,8 +132,7 @@ def test_the_question_names_unsaved_settings() -> None:
     async def run() -> None:
         async with desk(tasks=tasks) as opened:
             await opened.press("q")
-            await _asked(opened)
-            assert opened.sees("Settings", "unsaved settings")
+            await _asked(opened, "Settings", "unsaved settings")
 
     asyncio.run(run())
 
@@ -208,8 +209,7 @@ def test_in_a_window_that_is_too_small_it_still_asks_and_quits() -> None:
         async with desk(tasks=_held(), size=(90, 26)) as opened:
             await opened.until(lambda: opened.sees("Make the window larger"), "the message")
             await opened.press("ctrl+c")
-            await _asked(opened)
-            assert opened.sees("8 marked files", "Stay")
+            await _asked(opened, "8 marked files", "Stay")
             assert not opened.sees("Make the window larger")
             await opened.press("escape")
             await opened.until(lambda: opened.sees("Make the window larger"), "the message")
@@ -232,9 +232,8 @@ def test_in_a_tiny_window_the_question_the_losses_and_quit_are_in_view(
     async def run() -> None:
         async with desk(tasks=_held(), size=size) as opened:
             await opened.press("ctrl+c")
-            await _asked(opened)
-            assert opened.sees("New backup", "8 marked files", "Add files", "a typed passphrase")
-            assert _answers_in_view(opened)
+            await _asked(opened, "New backup", "8 marked files", "Add files", "a typed passphrase")
+            await opened.until(lambda: _answers_in_view(opened), "both answers")
             await opened.press("right", "enter")
             await opened.until(lambda: opened.closed, "the desk to close")
 
@@ -257,9 +256,8 @@ def test_what_does_not_fit_can_be_scrolled_between_the_question_and_the_answers(
     async def run() -> None:
         async with desk(tasks=_everything_held(), size=size) as opened:
             await opened.press("ctrl+c")
-            await _asked(opened)
-            assert opened.sees("New backup", "8 marked files")
-            assert _answers_in_view(opened)
+            await _asked(opened, "New backup", "8 marked files")
+            await opened.until(lambda: _answers_in_view(opened), "both answers")
             for _ in range(20):
                 await opened.press("down")
             await opened.until(lambda: opened.sees("unsaved settings"), "the last loss")

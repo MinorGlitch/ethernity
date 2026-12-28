@@ -130,8 +130,7 @@ def _look_at(papers: Papers) -> Seen:
 async def _put_up(opened: OpenStand, papers: Papers, size: tuple[int, int]) -> None:
     papers.styles.width, papers.styles.height = size
     papers.styles.margin = 0
-    await opened.pilot.pause()
-    assert papers.size == size
+    await opened.desk.until(lambda: papers.size == size, f"the papers at {size}")
 
 
 def _drawn(

@@ -159,10 +159,11 @@ async def test_the_faint_papers_have_the_room_of_a_locked_backup(
         finally:
             read.end.set()
         await opened.wait_to_see("No shards yet", "any shard", "8 pages")
-        assert opened.room_for_papers == room
+        # The ways below come a moment after the words, and only with them the room is right.
+        await opened.desk.until(lambda: opened.room_for_papers == room, "the same room")
         await _add_shard(opened, tmp_path)
         await opened.wait_to_see("1 of 2 shards", "✓ Shard 1", "8 pages")
-        assert opened.room_for_papers == room
+        await opened.desk.until(lambda: opened.room_for_papers == room, "the same room again")
 
 
 @on_the_desk
