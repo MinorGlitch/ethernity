@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import threading
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
@@ -16,6 +18,7 @@ from ethernity.app.path_selection import picker_root, resolve_picker_path
 from ethernity.tasks.file_scan import FolderListing, list_folder
 from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import OpenDialog, open_dialog, some_records
+from tests.support.locked_folder import needs_folder_rights
 
 
 def with_picker(
@@ -121,7 +124,7 @@ def test_an_open_folder_keeps_its_files_when_the_one_around_it_is_shown(tmp_path
         await opened.press("slash")
         await opened.type("records")
         await opened.press("enter")
-        await opened.wait_to_see("/records/", "▾ legal/", "will.pdf")
+        await opened.wait_to_see(f"{os.sep}records/", "▾ legal/", "will.pdf")
 
     with_picker(lambda: Picker("Open", start=records.parent), check, first="records/")
 
@@ -238,6 +241,7 @@ def test_what_is_chosen_now_is_lit_also_when_it_can_not_be_chosen_again(tmp_path
     with_picker(make, check)
 
 
+@needs_folder_rights
 def test_a_folder_that_can_not_be_opened_says_so(tmp_path: Path) -> None:
     records = some_records(tmp_path)
     (records / "letters").chmod(0)
@@ -339,7 +343,7 @@ def test_a_typed_folder_is_shown_and_not_taken(tmp_path: Path) -> None:
         assert opened.keys == "enter go there tab complete esc back"
         await opened.type("legal")
         await opened.press("enter")
-        await opened.wait_to_see("records/legal/", "will.pdf")
+        await opened.wait_to_see(f"records{os.sep}legal/", "will.pdf")
         assert opened.answers == []
 
     with_picker(lambda: Picker("Open", start=records), check)
@@ -364,7 +368,7 @@ def test_a_typed_file_is_marked_where_several_are_taken(tmp_path: Path) -> None:
         await opened.press("slash")
         await opened.type("legal/will.pdf")
         await opened.press("enter")
-        await opened.wait_to_see("1 marked", "records/legal/")
+        await opened.wait_to_see("1 marked", f"records{os.sep}legal/")
         await opened.wait_to_light("will.pdf")
         await opened.press("enter")
         assert await opened.answer() == (records / "legal" / "will.pdf",)
@@ -373,10 +377,10 @@ def test_a_typed_file_is_marked_where_several_are_taken(tmp_path: Path) -> None:
 
 
 def test_the_home_folder_can_be_typed_and_tab_completes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, set_home: Callable[[Path], None]
 ) -> None:
     some_records(tmp_path)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_home(tmp_path)
 
     async def check(opened: OpenDialog) -> None:
         await opened.press("slash")
@@ -469,6 +473,15 @@ def test_escape_from_the_path_line_does_not_stop_the_folder_above(tmp_path: Path
     with_picker(lambda: Picker("Open", start=records, read_folder=read_folder), check)
 
 
+def _makes_up_a_home_for(name: str) -> bool:
+    """Whether this system names a home folder for somebody who isn't there. Windows can."""
+    try:
+        Path(name).expanduser()
+    except RuntimeError:
+        return False
+    return True
+
+
 @pytest.mark.parametrize(
     ("typed", "words"),
     [
@@ -482,6 +495,8 @@ def test_a_wrong_path_says_why_and_stays_to_be_corrected(
     tmp_path: Path, typed: str, words: str
 ) -> None:
     records = some_records(tmp_path)
+    if typed.startswith("~") and _makes_up_a_home_for(typed):
+        words = "There is nothing at this path."
 
     async def check(opened: OpenDialog) -> None:
         await opened.press("slash")
@@ -502,6 +517,7 @@ def test_a_wrong_path_says_why_and_stays_to_be_corrected(
 # Names and the window
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such names")
 def test_no_name_or_path_sends_a_code_to_the_terminal(tmp_path: Path) -> None:
     strange = tmp_path / "tax\x1b]0;hi\x1b\\es"
     records = some_records(strange)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -258,7 +259,7 @@ def test_enter_on_a_folder_saves_in_there(tmp_path: Path) -> None:
     async def check(opened: OpenDialog, records: Path) -> None:
         await opened.press("tab")
         await opened.press("enter")
-        await opened.wait_to_see("records/legal/")
+        await opened.wait_to_see(f"records{os.sep}legal/")
         assert opened.answers == []
         await opened.press("tab")
         await opened.type("new.pdf")
@@ -273,7 +274,7 @@ def test_a_file_gives_its_name_and_its_folder_to_the_new_one(tmp_path: Path) -> 
         await opened.press("tab", "right")
         await opened.wait_to_see("will.pdf")
         await opened.press("down", "enter")
-        await opened.wait_to_see("records/legal/")
+        await opened.wait_to_see(f"records{os.sep}legal/")
         assert opened.answers == []
         await opened.press("enter")
         assert await opened.answer() == (records / "legal" / "will.pdf",)
@@ -300,7 +301,7 @@ def test_a_whole_path_in_the_place_of_the_name_goes_to_its_folder_first(tmp_path
     async def check(opened: OpenDialog, records: Path) -> None:
         await opened.type("letters/new.pdf")
         await opened.press("enter")
-        await opened.wait_to_see("records/letters/")
+        await opened.wait_to_see(f"records{os.sep}letters/")
         assert opened.answers == []
         await opened.press("enter")
         assert await opened.answer() == (records / "letters" / "new.pdf",)
