@@ -28,10 +28,10 @@ from ethernity.tasks.add_files import (
 )
 from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.backups import FILES, SmallBackup, backup_with_update, small_backup, write_scans
-from tests.support.counted_scans import count_scans
-from tests.support.counted_work import (
+from tests.support.counting import (
     CountedWork,
     Work,
+    count_scans,
     count_work,
     edit_in_place,
     on_the_ui,

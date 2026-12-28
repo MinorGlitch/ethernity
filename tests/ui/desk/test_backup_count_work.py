@@ -23,13 +23,7 @@ from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES, MAX_DECOMPRESSED_PAYLOAD
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup
 from ethernity.tasks.readiness import is_counting
-from tests.support.counted_work import (
-    CountedWork,
-    Work,
-    count_work,
-    edit_in_place,
-    on_the_ui,
-)
+from tests.support.counting import CountedWork, Work, count_work, edit_in_place, on_the_ui
 from tests.support.desk_backup import Elsewhere, NewBackup, on_the_desk, open_new_backup
 from tests.support.waiting import wait_for_the_test
 

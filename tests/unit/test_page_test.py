@@ -29,7 +29,7 @@ from ethernity.tasks.run_progress import KeyTest
 from ethernity.workflows.recovery.frame_inputs import frames_from_scan, scan_store
 from ethernity.workflows.recovery.scanned_files import ScannedFiles
 from ethernity.workflows.shared.requests import RecoveryRequest
-from tests.support.counted_scans import count_scans
+from tests.support.counting import count_scans
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures"
 _GOLDEN = _FIXTURES / "v1_0/golden/base64"

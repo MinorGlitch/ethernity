@@ -17,7 +17,7 @@ import pytest
 from ethernity.extensions.staging import extension_output_directory_name
 from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.backups import small_backup, write_scans
-from tests.support.counted_scans import CountedScans, count_scans
+from tests.support.counting import CountedScans, count_scans
 from tests.support.desk_add import AddHost
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import OpenedBackup, open_backup

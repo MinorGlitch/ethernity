@@ -9,7 +9,7 @@ import pytest
 from ethernity.app.desk.task_panel import TaskPanel
 from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.backups import PASSPHRASE, small_backup, write_codes, write_scans
-from tests.support.counted_scans import CountedScans, count_scans
+from tests.support.counting import CountedScans, count_scans
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import open_backup
 

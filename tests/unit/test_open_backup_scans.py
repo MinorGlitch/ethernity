@@ -34,7 +34,7 @@ from ethernity.workflows.recovery import scanned_files
 from ethernity.workflows.shared.events import event_session
 from ethernity.workflows.shared.source_files import source_files_version
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
-from tests.support.counted_scans import CountedScans, count_scans, write_pdf, write_picture
+from tests.support.counting import CountedScans, count_scans, write_pdf, write_picture
 
 PATIENCE = 30
 PAGES = ("page-1.png", "page-2.png", "page-3.png", "page-4.png")
