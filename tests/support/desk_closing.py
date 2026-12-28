@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import select
 import signal
 import subprocess
@@ -31,6 +32,12 @@ import termios
 
 SUPPORT = Path(__file__).parent
 _LOOKS_AGAIN_AFTER = 0.02
+# What moves the cursor, colours the text or asks the terminal something.
+_CONTROLS = re.compile(
+    rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\^_=>]"
+)
+_WORD = re.compile(r"[^\W\d_]{2}")
+_LAST_LINES = 60
 
 
 @dataclass
@@ -53,6 +60,13 @@ class TerminalSession:
             while not self.closing.is_set():
                 if select.select([self.master], [], [], 0.05)[0]:
                     self.output += os.read(self.master, 65536)
+
+    def shown(self) -> str:
+        """The last words that the app wrote, one piece to a line, for a failure to tell."""
+        text = _CONTROLS.sub(b"\n", bytes(self.output)).decode("utf-8", "replace")
+        # Drawings come in many pieces without a word, and would push the words out.
+        words = [piece.strip() for piece in text.split("\n") if _WORD.search(piece)]
+        return "\n".join(words[-_LAST_LINES:])
 
     def close_window(self) -> None:
         """Hang up for real: the kernel signals the app and its terminal stops working."""
@@ -99,6 +113,10 @@ def terminal_session(
     session = TerminalSession(process, master, directory)
     try:
         yield session
+    except AssertionError as failed:
+        # A wait that ran out says nothing about where the app stood.
+        failed.add_note(f"The terminal showed last:\n{session.shown()}")
+        raise
     finally:
         # Browser sessions share the server's process group. Reap them after a failure too.
         with contextlib.suppress(OSError):
