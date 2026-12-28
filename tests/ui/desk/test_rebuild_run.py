@@ -9,7 +9,7 @@ import pytest
 
 from ethernity.tasks.models import TaskExecutionResult
 from tests.support.desk import on_the_desk
-from tests.support.desk_rebuild import BARE, open_rebuild
+from tests.support.new_place_tasks import BARE, open_rebuild
 
 
 @on_the_desk

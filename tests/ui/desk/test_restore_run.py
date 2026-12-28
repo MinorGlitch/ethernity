@@ -15,7 +15,7 @@ from ethernity.tasks.endings.restore import RestoreStories
 from ethernity.tasks.models import TaskExecutionResult
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
-from tests.support.desk_restore import RestoreDesk, open_restore
+from tests.support.new_place_tasks import RestoreDesk, open_restore
 from tests.support.opened_backup import FILES, open_snapshot, with_files
 from tests.support.samples import MANY_FILES
 

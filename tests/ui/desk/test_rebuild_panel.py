@@ -14,7 +14,7 @@ from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.rebuild import DOES_NOT_FIT, RebuildCount
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
-from tests.support.desk_rebuild import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
+from tests.support.new_place_tasks import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
 from tests.support.opened_backup import locked_snapshot, open_snapshot, sheet, with_versions
 from tests.support.waiting import PATIENCE, wait_for_the_test
 

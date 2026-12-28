@@ -10,7 +10,7 @@ import pytest
 from ethernity.tasks.backup_snapshot import BackupSource, OpenProblem, WayOn
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
-from tests.support.desk_restore import held_place, open_restore
+from tests.support.new_place_tasks import held_place, open_restore
 from tests.support.opened_backup import (
     HeldChecks,
     held_signatures,

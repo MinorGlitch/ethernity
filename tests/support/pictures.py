@@ -33,8 +33,7 @@ from ethernity.tasks.page_plan import BackupCount, PagePlan, count_backup
 from ethernity.tasks.run_ending import RunFailure, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import Desk
-from tests.support.desk_rebuild import RebuildDesk, open_rebuild
-from tests.support.desk_restore import RestoreDesk, open_restore
+from tests.support.new_place_tasks import RebuildDesk, RestoreDesk, open_rebuild, open_restore
 from tests.support.opened_backup import with_files
 from tests.support.runs import NEW_FOLDER, OpenRun, backup_job, held_backup, open_run
 from tests.support.samples import ARCHIVE, CHOSEN, FILES, MANY_FILES, SECRET, UNREADABLE, Size

@@ -52,7 +52,7 @@ from tests.support.desk_press import (
     signs,
     words,
 )
-from tests.support.desk_rebuild import BARE, PAGES, WITH_SHEETS, RebuildDesk, open_rebuild
+from tests.support.new_place_tasks import BARE, PAGES, WITH_SHEETS, RebuildDesk, open_rebuild
 from tests.support.opened_backup import sheet
 from tests.support.runs import HeldBackup, HeldClock, held_backup
 from tests.support.waiting import wait_for_the_test

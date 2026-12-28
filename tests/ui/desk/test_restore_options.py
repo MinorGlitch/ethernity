@@ -7,7 +7,7 @@ from pathlib import Path
 from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.open_backup import OpenBackup
 from tests.support.desk import on_the_desk
-from tests.support.desk_restore import RestoreDesk, open_restore
+from tests.support.new_place_tasks import RestoreDesk, open_restore
 from tests.support.opened_backup import held_signatures, open_snapshot
 
 UNSIGNED = open_snapshot(signatures="missing", unsigned=True)

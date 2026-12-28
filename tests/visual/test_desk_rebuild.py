@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 import pytest
 
 from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
-from tests.support.desk_rebuild import RebuildDesk
+from tests.support.new_place_tasks import RebuildDesk
 from tests.support.opened_backup import sheet, with_files, with_versions
 from tests.support.pictures import PICTURED, Picture, check_picture, photograph, pictured_rebuild
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
