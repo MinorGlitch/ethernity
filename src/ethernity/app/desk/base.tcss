@@ -125,6 +125,11 @@ Footer {
     scrollbar-size: 0 0;
     padding: 0 1;
 
+    /* Every key that is told has room, so the line is not to be moved. */
+    &.-fitted {
+        overflow-x: hidden;
+    }
+
     FooterKey {
         margin-right: 2;
 

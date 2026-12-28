@@ -19,7 +19,7 @@ from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.pilot import Pilot
 from textual.widget import Widget
-from textual.widgets import Button, Footer, Label, ListView, Static, Tabs, Tree
+from textual.widgets import Button, Label, ListView, Static, Tabs, Tree
 
 from ethernity.app.desk.app import DeskApp, TaskModels
 from ethernity.app.desk.controls import (
@@ -30,6 +30,7 @@ from ethernity.app.desk.controls import (
     ValueRow,
 )
 from ethernity.app.desk.dialogs import DeskScreen
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.pictures import Document, PageView
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.file_scan import FileRow, with_shares
@@ -52,7 +53,7 @@ class Stand(DeskScreen[None]):
 
     def compose(self) -> ComposeResult:
         yield from self.controls
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     @on(FileTree.Marked)
     @on(FileTree.Chosen)
@@ -385,7 +386,7 @@ class Sampler(DeskScreen[None]):
             yield Label("backup-‹id›/", classes="loud-words")
             yield Label("new folder here", classes="aside-words")
             yield LoudButton("Review pages", shortcut="r")
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     def _head(self, title: str, fact: str) -> ComposeResult:
         with Horizontal(classes="slab-head"):

@@ -15,7 +15,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import reactive
-from textual.widgets import Footer, Input, Label, ListView
+from textual.widgets import Input, Label, ListView
 
 from ethernity.app.desk.commands import ScreenCommands
 from ethernity.app.desk.controls import DetailedValueList, DocumentItem, DocumentList, ValueRow
@@ -27,6 +27,7 @@ from ethernity.app.desk.dialogs import (
     RefusalLine,
     TaskScreen,
 )
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.parts import Words
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.pictures import Document, PageView
@@ -196,7 +197,7 @@ class NumberDialog(DeskDialog[None]):
             yield Label(self.limits, classes="reason")
             yield NumberInput(self.now, restrict=NO_CODES)
             yield RefusalLine().data_bind(words=NumberDialog.refusal)
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     @on(Input.Changed)
     def note_typed(self, event: Input.Changed) -> None:
@@ -270,7 +271,7 @@ class Settings(TaskScreen):
                     yield Words(classes="slab-fact").data_bind(words=Settings.design_words)
                 yield PageView().data_bind(document=Settings.page)
                 yield DocumentList().data_bind(Settings.documents)
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action == "put_wrong_values_back":

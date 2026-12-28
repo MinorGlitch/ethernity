@@ -16,11 +16,12 @@ from textual.containers import Horizontal, Vertical
 from textual.content import Content
 from textual.reactive import reactive
 from textual.suggester import Suggester
-from textual.widgets import Button, ContentSwitcher, Footer, Input, Label, Static, Tree
+from textual.widgets import Button, ContentSwitcher, Input, Label, Static, Tree
 from textual.worker import Worker
 
 from ethernity.app.desk.controls import FileTree
 from ethernity.app.desk.dialogs import NO_CODES, DeskDialog
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.path_selection import complete_picker_path, picker_root, resolve_picker_path
 from ethernity.tasks.file_scan import (
     NOT_A_FOLDER,
@@ -239,7 +240,7 @@ class Picker(DeskDialog[tuple[Path, ...]]):
                 ):
                     if self._fits(action):
                         yield KeyButton(key, words, action).data_bind(key_works=Picker.keys_work)
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     def compute_keys_work(self) -> bool:
         return not isinstance(self.focused, Input)

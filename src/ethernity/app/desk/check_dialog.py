@@ -16,12 +16,13 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import reactive
-from textual.widgets import Footer, Label, ListItem, ListView
+from textual.widgets import Label, ListItem, ListView
 
 from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.controls import Overflow
 from ethernity.app.desk.dialogs import DeskDialog, ErrorDetail, PassphraseDialog
 from ethernity.app.desk.drawing import DrawPage
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.picker import Picker
 from ethernity.app.desk.pictures import Pile, PrintedPage
 from ethernity.app.desk.press import KeyTestPicture, TestedFile, TestFacts
@@ -271,7 +272,7 @@ class CheckDialog(DeskDialog[bool]):
                     ),
                     TestItem("pdfs", "All the new PDFs", "See that they open the backup"),
                 )
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     # The pictures
 

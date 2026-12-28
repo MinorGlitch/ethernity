@@ -20,9 +20,10 @@ from textual.message import Message
 from textual.reactive import reactive
 from textual.screen import ModalScreen, Screen
 from textual.signal import Signal
-from textual.widgets import Button, Footer, Input, Label, Static
+from textual.widgets import Button, Input, Label, Static
 
 from ethernity.app.desk.controls import DetailedValueList, ValueRow
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.tasks.backup import passphrase_problem
 from ethernity.tasks.choices import ChoiceRow
 from ethernity.tasks.endings import StoryAct
@@ -345,7 +346,7 @@ class Confirm(DeskDialog[bool]):
                 with Horizontal(classes="answers"):
                     yield AnswerButton(Content(shown_text(self.no)), id="no")
                     yield AnswerButton(Content(shown_text(self.yes)), id="yes")
-                yield Footer(show_command_palette=False)
+                yield KeyRow()
 
     def compose_details(self) -> ComposeResult:
         """What stands between the reason and the answers. Nothing, unless a subclass has some."""
@@ -425,7 +426,7 @@ class OptionsDialog(DeskDialog[None]):
                 yield Label(shown_text(self.question), classes="ask", markup=False)
                 yield Label(shown_text(self.note), classes="note", markup=False)
             yield DetailedValueList().data_bind(OptionsDialog.rows)
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     @on(ValueRow.Changed)
     def change(self, event: ValueRow.Changed) -> None:
@@ -524,7 +525,7 @@ class PassphraseDialog(DeskDialog[str]):
             if self._again is not None:
                 yield self._again
             yield RefusalLine().data_bind(words=PassphraseDialog.refusal)
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action == "show_typed" and parameters == (self.shown,):
@@ -592,7 +593,7 @@ class ErrorDetail(DeskDialog[None]):
             yield Label("What the error says", classes="ask")
             with VerticalScroll():
                 yield Label(self.detail, markup=False)
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     def action_copy_all(self) -> None:
         self.app.copy_to_clipboard(self.detail)

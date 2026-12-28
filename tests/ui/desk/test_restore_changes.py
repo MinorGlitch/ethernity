@@ -661,14 +661,18 @@ async def test_the_folder_can_be_changed_while_its_key_is_not_told(tmp_path: Pat
 
 @on_the_desk
 async def test_the_key_for_the_folder_is_told_where_it_fits(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, many(), size=(149, 36)) as desk:
-        await desk.wait_to_see("Restore files  r", OFFERED)
-        assert FOLDER not in key_row(desk)
+    async with open_restore(tmp_path, many(), size=(160, 36)) as desk:
+        await desk.wait_to_see("Restore files  r", OFFERED, FOLDER)
         await desk.press("c")
-        await desk.wait_to_see(LISTED)
-        await desk.desk.resize(150, 36)
-        await desk.wait_to_see(FOLDER, LISTED)
+        await desk.wait_to_see(LISTED, FOLDER)
         assert key_row(desk).rstrip().endswith("esc home   ? help")
+        # One column fewer than all keys need, and the one for the folder gives way.
+        needed = len(key_row(desk).rstrip()) + 1
+        await desk.desk.resize(needed - 1, 36)
+        await desk.wait_until_gone(FOLDER)
+        assert key_row(desk).rstrip().endswith("m more options   esc home   ? help")
+        await desk.desk.resize(needed, 36)
+        await desk.wait_to_see(FOLDER, LISTED)
         await desk.desk.resize(116, 34)
         await desk.wait_until_gone(FOLDER)
         # The key for the changes is not there in the search, so there is room.

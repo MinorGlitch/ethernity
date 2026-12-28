@@ -11,9 +11,10 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.content import Content
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Label, Static
+from textual.widgets import Button, Label, Static
 
 from ethernity.app.desk.dialogs import AnswerButton, DeskDialog
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.output_paths import open_page
 from ethernity.tasks.shown_text import shown_text
 from ethernity.tasks.update_check import RELEASES_PAGE, Release
@@ -169,7 +170,7 @@ class UpdateDialog(_NewsPanel):
                 yield PanelButton("Later", id="no")
                 words = "Open the download" if way.needs_download else "Copy the command"
                 yield PanelButton(words, id="yes")
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     @on(Button.Pressed)
     def answer(self, event: Button.Pressed) -> None:
@@ -220,7 +221,7 @@ class NewsDialog(_NewsPanel):
                     with Horizontal(classes="point"):
                         yield Label(point.name, classes="name", markup=False)
                         yield Label(point.words, classes="reason", markup=False)
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     def action_all_notes(self) -> None:
         self.open_release()

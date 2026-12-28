@@ -13,9 +13,10 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import reactive
-from textual.widgets import Footer, Label, ListItem, ListView
+from textual.widgets import Label, ListItem, ListView
 
 from ethernity.app.desk.dialogs import DeskScreen
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.pictures import Arrangement, Fan, Logo, PageFan, Paper
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.held_work import HeldWork, held_work
@@ -174,7 +175,7 @@ class Home(DeskScreen[None]):
             with Vertical(classes="papers"):
                 yield PageFan().data_bind(Home.fan)
                 yield Explanation().data_bind(Home.lines)
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     # Textual also calls the method of this name in DeskScreen.
     def on_screen_resume(self) -> None:

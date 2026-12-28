@@ -19,7 +19,7 @@ from textual.content import Content
 from textual.geometry import Size
 from textual.message import Message
 from textual.reactive import reactive
-from textual.widgets import Button, Digits, Footer, Label, ListItem, ListView, Static
+from textual.widgets import Button, Digits, Label, ListItem, ListView, Static
 
 from ethernity.app.desk.attempt import Attempt
 from ethernity.app.desk.check_dialog import CheckDialog, CheckPapers
@@ -35,6 +35,7 @@ from ethernity.app.desk.dialogs import DeskScreen, ErrorDetail, Masthead
 from ethernity.app.desk.drawing import DrawPage
 from ethernity.app.desk.files_picture import FilesFacts, FilesPicture, FilesState
 from ethernity.app.desk.home import TASK_NAMES
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.picker import FolderLine
 from ethernity.app.desk.pictures import Document, PageWall, PaperState, Pile
 from ethernity.app.desk.press import PdfPlaces, Press, TestedFile, TestFacts
@@ -759,7 +760,7 @@ class RunScreen(DeskScreen[RunEnding | None]):
                 )
                 yield NextSteps().data_bind(RunScreen.story, RunScreen.ticked)
                 yield Fingerprint().data_bind(RunScreen.story)
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     def on_mount(self) -> None:
         self.story = self.below = self.job.stories.confirm()

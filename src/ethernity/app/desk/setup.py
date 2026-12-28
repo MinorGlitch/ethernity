@@ -13,11 +13,12 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.reactive import Initialize, reactive
-from textual.widgets import Button, ContentSwitcher, Footer, Label, ListItem, ListView
+from textual.widgets import Button, ContentSwitcher, Label, ListItem, ListView
 
 from ethernity.app.desk.controls import LoudButton
 from ethernity.app.desk.dialogs import DeskScreen
 from ethernity.app.desk.home import Claim, Explanation
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.picker import KeyButton
 from ethernity.app.desk.pictures import (
     BlankPapers,
@@ -165,7 +166,7 @@ class Setup(DeskScreen[SetupEnd]):
             with Vertical(classes="papers"):
                 yield SetupPapers().data_bind(Setup.picture)
                 yield Explanation().data_bind(Setup.lines)
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     def _question(self, step: SetupStep, answers: Iterable[ListItem], lit: int) -> Vertical:
         return Vertical(

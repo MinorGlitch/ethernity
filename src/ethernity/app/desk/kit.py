@@ -15,10 +15,11 @@ from textual.containers import Horizontal, Vertical
 from textual.content import Content
 from textual.message import Message
 from textual.reactive import reactive
-from textual.widgets import Button, Footer, Label, ListItem, ListView, Static
+from textual.widgets import Button, Label, ListItem, ListView, Static
 
 from ethernity.app.desk.controls import DocumentList
 from ethernity.app.desk.dialogs import DeskDialog, Masthead, OptionsDialog, TaskScreen
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.parts import (
     READY_SIGNS,
     BackupDocuments,
@@ -137,12 +138,13 @@ class Kit(TaskScreen):
     AUTO_FOCUS = "GoOnButton"
     HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (120, "-usual"), (150, "-wide")]
     BINDINGS = [
+        # Before tab, where the button tells it too while it has the focus.
+        Binding("w", "change_folder", "change folder"),
         Binding("tab", "app.focus_next", "next"),
         Binding("m", "more_options", "more options"),
         Binding("escape", "dismiss", "home", key_display="esc"),
         Binding("question_mark", "help", "help", key_display="?"),
         Binding("r", "review", "review pages", show=False),
-        Binding("w", "change_folder", "change folder", show=False),
     ]
 
     folder: reactive[Path] = reactive(_folder_here, init=False)
@@ -225,7 +227,7 @@ class Kit(TaskScreen):
                 words=Kit.named_option, value=Kit.named_value
             )
             yield GoOnButton().data_bind(words=Kit.button_words, shortcut=Kit.button_key)
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     def prints_panel(self) -> ComposeResult:
         with Vertical(classes="slab prints"):

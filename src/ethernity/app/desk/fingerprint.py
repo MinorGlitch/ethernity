@@ -10,9 +10,10 @@ from textual.binding import Binding
 from textual.containers import Vertical
 from textual.content import Content
 from textual.reactive import reactive
-from textual.widgets import Footer, Input, Label, Static
+from textual.widgets import Input, Label, Static
 
 from ethernity.app.desk.dialogs import NO_CODES, DeskDialog, PassphraseInput
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.parts import Words
 from ethernity.tasks.fingerprint import (
     FingerprintGroup,
@@ -93,7 +94,7 @@ class FingerprintDialog(DeskDialog[FingerprintMatch]):
             yield TypedGroups().data_bind(FingerprintDialog.groups)
             yield Words(classes="outcome").data_bind(words=FingerprintDialog.outcome)
             yield Words(classes="advice").data_bind(words=FingerprintDialog.advice)
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     def _compare(self) -> FingerprintMatch:
         return compare_fingerprint(self._typed.value, self._versions)

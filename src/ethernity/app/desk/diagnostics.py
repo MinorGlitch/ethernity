@@ -9,9 +9,10 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.reactive import reactive
-from textual.widgets import Footer, Label
+from textual.widgets import Label
 
 from ethernity.app.desk.dialogs import DeskScreen, Masthead
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_debug import blocks_without_secrets
@@ -76,7 +77,7 @@ class Diagnostics(DeskScreen[None]):
     def compose(self) -> ComposeResult:
         yield Masthead("Backup diagnostics")
         yield DiagnosticText(classes="page").data_bind(Diagnostics.blocks)
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     def on_mount(self) -> None:
         self.read_files()

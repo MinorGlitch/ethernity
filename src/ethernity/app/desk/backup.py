@@ -19,7 +19,6 @@ from textual.reactive import reactive
 from textual.widgets import (
     Button,
     ContentSwitcher,
-    Footer,
     Input,
     Label,
     ListView,
@@ -42,6 +41,7 @@ from ethernity.app.desk.dialogs import (
     PassphraseDialog,
     TaskScreen,
 )
+from ethernity.app.desk.key_row import KeyRow
 from ethernity.app.desk.parts import (
     READY_SIGNS,
     BackupDocuments,
@@ -151,12 +151,12 @@ class Backup(TaskScreen):
     HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (120, "-usual"), (150, "-wide")]
     BINDINGS = [
         Binding("tab", "app.focus_next", "next"),
+        Binding("w", "change_folder", "change folder"),
         Binding("m", "more_options", "more options"),
         Binding("escape", "close_find", "close find", key_display="esc"),
         Binding("escape", "leave", "home", key_display="esc"),
         Binding("question_mark", "help", "help", key_display="?"),
         Binding("r", "review", "review pages", show=False),
-        Binding("w", "change_folder", "change folder", show=False),
         Binding("x", "leave_out", "leave out", show=False),
         Binding("b", "biggest(True)", "biggest", show=False),
         Binding("b", "biggest(False)", "back to folders", show=False),
@@ -265,7 +265,7 @@ class Backup(TaskScreen):
                 yield from self.key_panel()
             yield from self.prints_panel()
         yield from self.bar_panel()
-        yield Footer(show_command_palette=False)
+        yield KeyRow()
 
     def files_panel(self) -> ComposeResult:
         with Vertical(classes="slab files"):

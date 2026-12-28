@@ -7,9 +7,10 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.reactive import reactive
-from textual.widgets import Footer, Label, TextArea
+from textual.widgets import Label, TextArea
 
 from ethernity.app.desk.dialogs import DeskDialog, RefusalLine
+from ethernity.app.desk.key_row import KeyRow
 
 
 class GuideText(TextArea):
@@ -51,7 +52,7 @@ class PasteDialog(DeskDialog[str]):
             )
             yield self._field
             yield RefusalLine().data_bind(words=PasteDialog.refusal)
-            yield Footer(show_command_palette=False)
+            yield KeyRow()
 
     def on_mount(self) -> None:
         self._field.move_cursor(self._field.document.end)
