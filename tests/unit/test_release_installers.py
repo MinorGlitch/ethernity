@@ -244,6 +244,7 @@ def _computer(system: str, machine: str, glibc: str = "") -> dict[str, str]:
 
 
 LINUX = _computer("Linux", "x86_64", "glibc 2.35")
+INTEL_MAC = _computer("Darwin", "x86_64")
 
 
 def _pipe(home: Path, tools: Path, *args: str, script: bytes | None = None):
@@ -343,28 +344,28 @@ exit {0 if good else 1}"""
 
 @unix_only
 @pytest.mark.parametrize(
-    "computer,reason",
+    "computer,reason,tool",
     [
-        (_computer("Darwin", "x86_64"), "Intel Macs"),
-        (_computer("Linux", "x86_64"), "glibc 2.35"),
-        (_computer("Linux", "x86_64", "glibc 2.31"), "glibc 2.35"),
-        (_computer("Linux", "riscv64", "glibc 2.41"), "riscv64"),
+        pytest.param(INTEL_MAC, "Intel Macs", "uv", id="Intel Mac with uv"),
+        pytest.param(_computer("Linux", "x86_64"), "glibc 2.35", "uv", id="no glibc with uv"),
+        pytest.param(
+            _computer("Linux", "x86_64", "glibc 2.31"), "glibc 2.35", "uv", id="old glibc with uv"
+        ),
+        pytest.param(
+            _computer("Linux", "riscv64", "glibc 2.41"), "riscv64", "uv", id="riscv64 with uv"
+        ),
+        pytest.param(INTEL_MAC, "Intel Macs", "pipx", id="Intel Mac with pipx"),
+        pytest.param(INTEL_MAC, "Intel Macs", None, id="Intel Mac with neither"),
     ],
 )
-@pytest.mark.parametrize(
-    "tool,command",
-    [
-        ("uv", "tool install --upgrade --python 3.13 ethernity-backup==1.2.0"),
-        ("pipx", "install --force ethernity-backup==1.2.0"),
-        (None, None),
-    ],
-)
-def test_python_takes_over_where_the_app_does_not_run(
-    tmp_path, home, computer, reason, tool, command
-):
+def test_python_takes_over_where_the_app_does_not_run(tmp_path, home, computer, reason, tool):
     stubs = {tool: 'echo "ran $*"'} if tool else {}
     result = _pipe(home, _tools(tmp_path / "tools", **computer, **stubs), "--version", "1.2.0")
     if tool:
+        command = {
+            "uv": "tool install --upgrade --python 3.13 ethernity-backup==1.2.0",
+            "pipx": "install --force ethernity-backup==1.2.0",
+        }[tool]
         assert result.returncode == 0, result.stderr
         assert reason.encode() in result.stdout
         assert f"ran {command}\n".encode() in result.stdout

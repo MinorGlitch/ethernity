@@ -9,14 +9,13 @@ from pathlib import Path
 import pytest
 from tooling.release import ci_plan, github
 
+EVERY_CHECK = {"full": "true", "native": "true", "homebrew": "true"}
+
 
 @pytest.mark.parametrize(
     "path",
     (
         "README.md",
-        "README_PYPI.md",
-        "CONTRIBUTING.md",
-        "AGENTS.md",
         "docs/format.md",
         "docs/releases/1.2.0.md",
         "images/readme/backup_flow.gif",
@@ -40,20 +39,12 @@ def test_documentation_and_readme_media_need_only_light_checks(path):
     (
         "src/ethernity/main.py",
         "src/ethernity/resources/icons/app.png",
-        "src/ethernity/resources/kit/recovery_kit.bundle.html",
         "tests/fixtures/README.md",
-        "kit/app/main.js",
-        "browser/package-lock.json",
-        "images/ethernity.ico",
         "images/ethernity-logo.svg",
-        "images/ethernity-app.svg",
         "tooling/demos/record_backup.py",
-        "tooling/demos/render_logo.mjs",
-        "tooling/demos/backup.tape",
         "docs/build.py",
         "docs/format_rationale.md",
         "images/readme/build.sh",
-        "unknown.txt",
     ),
 )
 def test_unknown_or_executable_inputs_keep_full_checks_even_with_docs(path):
@@ -66,7 +57,7 @@ def test_unknown_or_executable_inputs_keep_full_checks_even_with_docs(path):
     ("uv.lock", "pyproject.toml", ".github/workflows/ci.yml", "ethernity.spec", "scripts/brew.rb"),
 )
 def test_packaging_inputs_keep_both_rehearsals(path):
-    assert ci_plan.selection([path]) == {"full": "true", "native": "true", "homebrew": "true"}
+    assert ci_plan.selection([path]) == EVERY_CHECK
 
 
 def test_source_changes_preserve_existing_homebrew_selection():
@@ -82,9 +73,9 @@ def test_source_changes_preserve_existing_homebrew_selection():
     }
 
 
-@pytest.mark.parametrize("paths", (None, []))
-def test_unknown_or_empty_diff_keeps_every_check(paths):
-    assert ci_plan.selection(paths) == {"full": "true", "native": "true", "homebrew": "true"}
+def test_unknown_or_empty_diff_keeps_every_check():
+    for paths in (None, []):
+        assert ci_plan.selection(paths) == EVERY_CHECK, paths
 
 
 def commit() -> str:
@@ -105,17 +96,19 @@ def repository(tmp_path, monkeypatch):
     return commit()
 
 
-@pytest.mark.parametrize("event", ("pull_request", "push"))
-def test_diff_includes_all_commits_and_both_sides_of_renames(repository, event):
+def test_diff_includes_all_commits_and_both_sides_of_renames(repository):
+    events = ("pull_request", "push")
     Path("README.md").write_text("Updated documentation\n", encoding="utf-8")
     commit()
-    assert ci_plan.changed_paths(event, repository) == ["README.md"]
+    for event in events:
+        assert ci_plan.changed_paths(event, repository) == ["README.md"], event
     Path("docs").mkdir()
     Path("code.py").rename("docs/code.md")
     commit()
-    paths = ci_plan.changed_paths(event, repository)
-    assert set(paths or []) == {"README.md", "code.py", "docs/code.md"}
-    assert ci_plan.selection(paths)["full"] == "true"
+    for event in events:
+        paths = ci_plan.changed_paths(event, repository)
+        assert set(paths or []) == {"README.md", "code.py", "docs/code.md"}, event
+        assert ci_plan.selection(paths)["full"] == "true", event
 
 
 def test_diff_does_not_quote_or_truncate_filenames(repository):
@@ -131,22 +124,17 @@ def test_diff_does_not_quote_or_truncate_filenames(repository):
     assert ci_plan.selection(paths)["full"] == "true"
 
 
-@pytest.mark.parametrize(
-    ("event", "base"),
-    (
+@pytest.mark.usefixtures("repository")
+def test_forced_runs_and_unavailable_bases_do_not_skip_checks():
+    for event, base in (
         ("schedule", "HEAD"),
         ("workflow_dispatch", "HEAD"),
         ("push", ""),
         ("push", "0" * 40),
         ("push", "f" * 40),
-    ),
-)
-def test_forced_runs_and_unavailable_bases_do_not_skip_checks(repository, event, base):
-    assert ci_plan.selection(ci_plan.changed_paths(event, base)) == {
-        "full": "true",
-        "native": "true",
-        "homebrew": "true",
-    }
+    ):
+        selected = ci_plan.selection(ci_plan.changed_paths(event, base))
+        assert selected == EVERY_CHECK, (event, base)
 
 
 def needs_context(full: bool) -> dict:

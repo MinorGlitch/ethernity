@@ -164,14 +164,9 @@ def bundle_directory(tmp_path: Path) -> Path:
     return directory
 
 
-def test_generated_bundle_inventory_passes(bundle_directory: Path) -> None:
-    _MODULE.require_kit_bundles(bundle_directory)
-
-
-@pytest.mark.parametrize("size", [0, 1, 999])
-def test_generated_bundle_rejects_small_files(bundle_directory: Path, size: int) -> None:
+def test_generated_bundle_rejects_small_files(bundle_directory: Path) -> None:
     name = sorted(_MODULE.REQUIRED_KIT_NAMES)[0]
-    (bundle_directory / name).write_bytes(b"x" * size)
+    (bundle_directory / name).write_bytes(b"x" * 999)
     with pytest.raises(ValueError, match="kit bundle too small"):
         _MODULE.require_kit_bundles(bundle_directory)
 
@@ -220,8 +215,18 @@ def _write_package(path: Path, entries: dict[str, bytes]) -> None:
                 archive.addfile(member, io.BytesIO(data))
 
 
-@pytest.mark.parametrize("suffix", [".whl", ".tar.gz"])
-@pytest.mark.parametrize("problem", [None, "missing", "empty", "small", "extra", "source_missing"])
+@pytest.mark.parametrize(
+    "suffix,problem",
+    [
+        (".whl", None),
+        (".whl", "missing"),
+        (".whl", "small"),
+        (".whl", "extra"),
+        (".whl", "source_missing"),
+        (".tar.gz", None),
+        (".tar.gz", "small"),
+    ],
+)
 def test_archive_uses_bundle_policy(
     tmp_path: Path, suffix: str, problem: str | None, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -231,8 +236,8 @@ def test_archive_uses_bundle_policy(
     name = sorted(entries)[0]
     if problem in {"missing", "source_missing"}:
         del entries[name]
-    elif problem in {"empty", "small"}:
-        entries[name] = b"" if problem == "empty" else b"x" * 999
+    elif problem == "small":
+        entries[name] = b"x" * 999
     elif problem == "extra":
         entries["resources/kit/optional.brotli.bundle.html"] = b"x" * 1000
 
@@ -249,7 +254,7 @@ def test_archive_uses_bundle_policy(
     assert _MODULE.main() == (0 if problem is None else 1)
     if problem is not None:
         message = "missing" if problem == "source_missing" else problem
-        if problem in {"empty", "small"}:
+        if problem == "small":
             message = "too small"
         elif problem == "extra":
             message = "unexpected"

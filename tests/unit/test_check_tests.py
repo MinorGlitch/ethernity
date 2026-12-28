@@ -84,20 +84,22 @@ def test_failed_core_does_not_run_coverage_or_hide_other_suites(commands, monkey
     assert not any(cmd[2] == "coverage" for cmd, _ in commands)
 
 
-@pytest.mark.parametrize(
-    "path", ["src/ethernity/*", "src/ethernity/app/desk/*", "tooling/document_inspector_app/*"]
-)
-def test_any_coverage_failure_fails_full_run(commands, monkeypatch, tmp_path, path):
+def test_any_coverage_failure_fails_full_run(commands, monkeypatch, tmp_path):
     successful_run = check_tests.subprocess.run
 
-    def fail_gate(command, **kwargs):
-        result = successful_run(command, **kwargs)
-        result.returncode = 2 if f"--include={path}" in command else 0
-        return result
+    for number, path in enumerate(
+        ("src/ethernity/*", "src/ethernity/app/desk/*", "tooling/document_inspector_app/*")
+    ):
 
-    monkeypatch.setattr(check_tests.subprocess, "run", fail_gate)
-    assert check_tests.main(["--results-dir", str(tmp_path)]) == 1
-    assert sum(cmd[2:4] == ["coverage", "report"] for cmd, _ in commands) == 3
+        def fail_gate(command, *, gate=f"--include={path}", **kwargs):
+            result = successful_run(command, **kwargs)
+            result.returncode = 2 if gate in command else 0
+            return result
+
+        monkeypatch.setattr(check_tests.subprocess, "run", fail_gate)
+        commands.clear()
+        assert check_tests.main(["--results-dir", str(tmp_path / str(number))]) == 1, path
+        assert sum(cmd[2:4] == ["coverage", "report"] for cmd, _ in commands) == 3, path
 
 
 def test_incomplete_coverage_cannot_pass_using_previous_combined_data(commands, tmp_path, capsys):

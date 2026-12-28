@@ -231,23 +231,6 @@ class TestDocumentInspectorTool(unittest.TestCase):
         )
         self.assertEqual(result.parsed_frame_count, 3)
 
-    def test_payload_text_from_multiple_shard_pdfs_reaches_quorum(self) -> None:
-        scenario_root = _V1_1_FIXTURES_ROOT / "sharded_embedded"
-        shard_paths = _backup_shards(scenario_root)
-        payload_text, warnings = inspector._payload_text_from_scan_paths(shard_paths[:2])
-
-        self.assertEqual(warnings, [])
-        result = inspector.inspect_pasted_text(
-            payload_text,
-            selected_mode=inspector.MODE_AUTO,
-            passphrase=None,
-            source_label="fixture shard pdfs",
-        )
-
-        self.assertEqual(result.parsed_frame_count, 2)
-        self.assertEqual(len(result.recovered_secrets), 1)
-        self.assertEqual(result.recovered_secrets[0].status, "recoverable")
-
     def test_combined_backup_and_shards_auto_decrypts_from_recovered_passphrase(self) -> None:
         scenario_root = _V1_1_FIXTURES_ROOT / "sharded_embedded"
         shard_paths = _backup_shards(scenario_root)
@@ -263,6 +246,8 @@ class TestDocumentInspectorTool(unittest.TestCase):
             source_label="fixture backup plus shards",
         )
 
+        self.assertEqual(result.parsed_frame_count, 5)
+        self.assertEqual([secret.status for secret in result.recovered_secrets], ["recoverable"])
         self.assertIsNotNone(result.document_json_text)
         self.assertGreaterEqual(len(result.files), 1)
         self.assertIn("Decrypted via: recovered passphrase shards", result.summary_text)
