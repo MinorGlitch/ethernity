@@ -18,7 +18,7 @@ from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.open_backup import OpenBackup
 from ethernity.tasks.papers import Asked, PapersFacts
 from tests.support.desk import on_the_desk
-from tests.support.desk_open import OpenedBackup, open_backup
+from tests.support.opened_backup import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability
 

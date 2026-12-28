@@ -10,7 +10,8 @@ import pytest
 from ethernity.app.desk.app import TaskModels
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, desk, on_the_desk
-from tests.support.desk_restore import open_restore, with_versions
+from tests.support.desk_restore import open_restore
+from tests.support.opened_backup import with_versions
 from tests.support.samples import MANY_FILES
 
 TROUBLES = (

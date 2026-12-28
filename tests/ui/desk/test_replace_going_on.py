@@ -10,13 +10,13 @@ from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
-from tests.support.desk_open import HeldChecks, open_snapshot
 from tests.support.desk_replace import (
     NEW_SHARDS_FOLDER,
     open_replace,
     shards_refused_at_the_end,
     shards_saved_at_once,
 )
+from tests.support.opened_backup import HeldChecks, open_snapshot
 
 
 @on_the_desk

@@ -27,23 +27,21 @@ from ethernity.tasks.backup_snapshot import (
 from ethernity.tasks.read_files import Began, Expected, FileCodes
 from tests.support.cells import SamplePage
 from tests.support.desk import Host, on_the_desk
-from tests.support.desk_open import (
+from tests.support.opened_backup import (
+    PAGES_MISSING,
     WRONG_PASSPHRASE,
     HeldLook,
     MadeUp,
     OpenedBackup,
     Reader,
     locked_snapshot,
+    one_pdf,
     open_backup,
     open_snapshot,
-    sheet,
-)
-from tests.support.desk_papers import (
-    PAGES_MISSING,
-    one_pdf,
     photo,
     photos,
     shard_in,
+    sheet,
     steps_of,
     things_in,
 )

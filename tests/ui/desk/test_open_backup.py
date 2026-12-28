@@ -13,7 +13,7 @@ import pytest
 from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask
 from tests.support.desk import on_the_desk
-from tests.support.desk_open import (
+from tests.support.opened_backup import (
     WRONG_PASSPHRASE,
     Checker,
     MadeUp,

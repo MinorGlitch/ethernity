@@ -31,7 +31,7 @@ from tests.support.desk_add import (
     update_refused_at_the_end,
     update_saved_at_once,
 )
-from tests.support.desk_open import HeldChecks, sheet
+from tests.support.opened_backup import HeldChecks, sheet
 
 # Sheets 1 and 3 of the original opened the backup.
 _ORIGINAL = backup_with_updates().versions[0].fingerprint

@@ -15,8 +15,8 @@ from ethernity.tasks.endings.restore import RestoreStories
 from ethernity.tasks.models import TaskExecutionResult
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
-from tests.support.desk_open import FILES, open_snapshot
-from tests.support.desk_restore import RestoreDesk, open_restore, with_files
+from tests.support.desk_restore import RestoreDesk, open_restore
+from tests.support.opened_backup import FILES, open_snapshot, with_files
 from tests.support.samples import MANY_FILES
 
 UNSIGNED = open_snapshot(signatures="missing", unsigned=True)

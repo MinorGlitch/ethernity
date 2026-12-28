@@ -16,8 +16,8 @@ from ethernity.tasks import palettes
 from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import OpenBackupSnapshot, OpenTask
 from tests.support.desk import on_the_desk
-from tests.support.desk_open import HeldLook
-from tests.support.desk_restore import RestoreDesk, open_restore, with_versions
+from tests.support.desk_restore import RestoreDesk, open_restore
+from tests.support.opened_backup import HeldLook, with_versions
 from tests.support.samples import MANY_FILES
 
 FEW = {"legal/deed.txt": 100, "legal/will.txt": 200, "notes.txt": 300}

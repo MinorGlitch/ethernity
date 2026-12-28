@@ -34,7 +34,6 @@ from ethernity.workflows.shared.events import (
 )
 from tests.support import desk_add, desk_replace, screens
 from tests.support.desk import Desk, on_the_desk, some_records
-from tests.support.desk_open import sheet
 from tests.support.desk_press import (
     LINE,
     NEXT,
@@ -55,6 +54,7 @@ from tests.support.desk_press import (
 )
 from tests.support.desk_rebuild import BARE, PAGES, WITH_SHEETS, RebuildDesk, open_rebuild
 from tests.support.desk_run import HeldBackup, HeldClock, held_backup
+from tests.support.opened_backup import sheet
 from tests.support.waiting import wait_for_the_test
 
 SIZES = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]

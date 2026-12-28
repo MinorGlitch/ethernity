@@ -26,14 +26,14 @@ from ethernity.tasks.readiness import Readiness
 from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.run_ending import RunEnding
 from tests.support.desk import on_the_desk, some_records
-from tests.support.desk_open import (
+from tests.support.desk_run import OtherStories, backup_job, held_backup
+from tests.support.opened_backup import (
     MadeUp,
     OpenedBackup,
     locked_snapshot,
     open_backup,
     open_snapshot,
 )
-from tests.support.desk_run import OtherStories, backup_job, held_backup
 
 PAPER = Path("/visual-fixtures/restored-files/notes.txt")
 PAGES = BackupSource("folder", (Path("/visual-fixtures/backup-8d44f129"),))

@@ -21,8 +21,8 @@ from tests.support.desk_add import (
     saved_without_sheets,
     update_saved_at_once,
 )
-from tests.support.desk_open import fingerprint_of
 from tests.support.desk_pictures import Picture, check_picture, photograph
+from tests.support.opened_backup import fingerprint_of
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))

@@ -23,7 +23,7 @@ from ethernity.app.desk.pictures import Canvas, Look, PageDrawing, PrintedPage
 from ethernity.tasks import palettes
 from ethernity.tasks.papers import TO_OPEN, Paper, PapersFacts, Tone
 from tests.support.cells import Band, CodeSlot, Drawing, OpenStand, SamplePage, drawing, stand
-from tests.support.desk_papers import things_in
+from tests.support.opened_backup import things_in
 
 # The room for the papers in the smallest window, in the usual one, and in larger ones.
 SMALLEST, USUAL, WIDE, TALL, LARGE, HUGE = (

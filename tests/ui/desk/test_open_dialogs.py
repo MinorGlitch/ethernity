@@ -11,7 +11,7 @@ from ethernity.app.desk.fingerprint import FingerprintDialog
 from ethernity.app.desk.paste import PasteDialog
 from ethernity.app.desk.unlock_panel import WrongPassphrase
 from tests.support.desk import on_the_desk, open_dialog
-from tests.support.desk_open import (
+from tests.support.opened_backup import (
     WRONG_PASSPHRASE,
     MadeUp,
     fingerprint_of,

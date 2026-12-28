@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -36,17 +36,17 @@ from ethernity.tasks.restore import RestoreTaskState, restore_folder_in
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_event
 from tests.support.desk import Host
-from tests.support.desk_open import (
+from tests.support.desk_pictures import photograph
+from tests.support.desk_run import HeldRun, Told
+from tests.support.opened_backup import (
     Checker,
     MadeUp,
     OpenedBackup,
     Pages,
     open_backup,
     open_snapshot,
-    with_their_changes,
+    with_files,
 )
-from tests.support.desk_pictures import photograph
-from tests.support.desk_run import HeldRun, Told
 from tests.support.samples import ARCHIVE, CHOSEN, FILES, Size
 from tests.support.waiting import wait_for_the_test
 
@@ -55,25 +55,6 @@ PICTURED = {name: size for name, size in FILES.items() if name.startswith(CHOSEN
 # What a run says about the signatures.
 VERIFIED = "Signatures valid; newer updates may be missing"
 NOT_VERIFIED = "Restored without verifying authenticity"
-
-
-def with_versions(*versions: Mapping[str, int], **changes: Any) -> OpenBackupSnapshot:
-    """An opened backup whose versions, from the original on, have these files, by their size."""
-
-    snapshot = open_snapshot(len(versions) - 1, **changes)
-    made = (
-        replace(version, files=tuple(files.items()))
-        for version, files in zip(snapshot.versions, versions, strict=True)
-    )
-    return replace(snapshot, versions=with_their_changes(made))
-
-
-def with_files(files: Mapping[str, int], *, updates: int = 2, **changes: Any) -> OpenBackupSnapshot:
-    """An opened backup whose newest version has these files. Each update added the next one."""
-
-    each = list(files.items())
-    versions = (dict(each[: len(each) - later]) for later in range(updates, -1, -1))
-    return with_versions(*versions, **changes)
 
 
 def _written(done: int, total: int) -> Told:
@@ -374,13 +355,11 @@ def _panel(check_folder: Callable[[Path], TaskIssue | None]) -> type[RestorePane
 
 
 __all__ = [
-    "PICTURED",
     "HeldRestore",
+    "PICTURED",
     "RestoreDesk",
     "held_place",
     "open_restore",
     "pictured_restore",
     "unplugged_restore",
-    "with_files",
-    "with_versions",
 ]

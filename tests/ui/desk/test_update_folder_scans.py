@@ -20,7 +20,7 @@ from tests.support.backups import small_backup, write_scans
 from tests.support.counting import CountedScans, count_scans
 from tests.support.desk import on_the_desk
 from tests.support.desk_add import AddHost
-from tests.support.desk_open import OpenedBackup, open_backup
+from tests.support.opened_backup import OpenedBackup, open_backup
 from tests.support.waiting import wait_for_the_test
 
 IS_THERE = "Update 01 is already here"

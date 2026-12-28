@@ -43,7 +43,7 @@ from ethernity.workflows.shared.events import (
     report_render_page,
 )
 from tests.support.desk import Host
-from tests.support.desk_open import (
+from tests.support.opened_backup import (
     ID,
     MadeUp,
     OpenedBackup,

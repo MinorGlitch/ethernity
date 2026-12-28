@@ -1,12 +1,29 @@
-"""Open a backup in a folder of the test's own, and use it the way a person does."""
+"""Open a backup in a folder of the test's own, and use it the way a person does.
+
+``open_snapshot`` makes up what is known of a backup, ``with_versions`` and ``with_files`` its
+versions and its files.
+
+``photo`` and the names after it make up photos of a backup: what each file has, told step by step
+as a worker tells it. That backup has 70 codes on 8 pages: 9 on each, and on the last one 7 and the
+signature.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import errno
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager, chdir, contextmanager
 from dataclasses import replace
+from itertools import groupby
 from pathlib import Path
 from threading import Event
 from typing import Any, Generic, TypeVar
@@ -43,7 +60,16 @@ from ethernity.tasks.backup_snapshot import (
     WayOn,
 )
 from ethernity.tasks.file_scan import FolderListing, list_folder
+from ethernity.tasks.page_layouts import PageLayout
 from ethernity.tasks.papers import PapersFacts
+from ethernity.tasks.read_files import (
+    Began,
+    DocumentCodes,
+    Expected,
+    FileCodes,
+    PagesRead,
+    ReadStep,
+)
 from ethernity.tasks.recovery_inputs import CheckedSheet, SheetFault
 from ethernity.tasks.restore import chosen_version
 from ethernity.tasks.settings import SettingsTaskState
@@ -536,23 +562,144 @@ async def open_backup(
             yield opened
 
 
+def with_versions(*versions: Mapping[str, int], **changes: Any) -> OpenBackupSnapshot:
+    """An opened backup whose versions, from the original on, have these files, by their size."""
+
+    snapshot = open_snapshot(len(versions) - 1, **changes)
+    made = (
+        replace(version, files=tuple(files.items()))
+        for version, files in zip(snapshot.versions, versions, strict=True)
+    )
+    return replace(snapshot, versions=with_their_changes(made))
+
+
+def with_files(files: Mapping[str, int], *, updates: int = 2, **changes: Any) -> OpenBackupSnapshot:
+    """An opened backup whose newest version has these files. Each update added the next one."""
+
+    each = list(files.items())
+    versions = (dict(each[: len(each) - later]) for later in range(updates, -1, -1))
+    return with_versions(*versions, **changes)
+
+
+BACKUP = b"a backup"
+CODES, PAGES = 70, 8
+_ON_A_PAGE = 9
+
+# What reading a backup finds when codes are missing.
+PAGES_MISSING = OpenProblem(
+    "SOURCE_PAGES_MISSING",
+    "Some pages are missing",
+    "The backup needs every page.",
+    (WayOn("add_files", "Add a better scan"), WayOn("type_text", "Type its text")),
+)
+
+
+def photo(number: int, *, codes: int | None = None, document: bytes = BACKUP) -> FileCodes:
+    """A photo of a page. With ``codes``, only so many of its codes could be read."""
+    start = _ON_A_PAGE * (number - 1)
+    places = frozenset(range(start, min(CODES, start + _ON_A_PAGE))[:codes])
+    found = DocumentCodes(document, CODES, places)
+    signatures = frozenset({document} if number == PAGES else ())
+    file = Path(f"/photos/photo-{number}.jpg")
+    return FileCodes(file, len(places) + len(signatures), (found,), signatures=signatures)
+
+
+def photos(
+    *, without: Collection[int] = (), partly: dict[int, int] | None = None
+) -> list[FileCodes]:
+    """The photos of all pages. ``partly`` says how many codes could be read of some."""
+    partly = partly or {}
+    return [
+        photo(number, codes=partly.get(number))
+        for number in range(1, PAGES + 1)
+        if number not in without
+    ]
+
+
+def one_pdf(codes: int = CODES) -> FileCodes:
+    """A PDF with all pages. ``codes`` are those that could be read."""
+    found = DocumentCodes(BACKUP, CODES, frozenset(range(codes)))
+    return FileCodes(Path("/photos/backup.pdf"), codes, (found,), one_page=False)
+
+
+def shard_in(
+    file: Path, number: int, *, needed: int = 2, total: int = 3, backup: bytes = BACKUP
+) -> FileCodes:
+    """A file with one shard, as the shard names itself. It is for the backup it names."""
+    named = CheckedSheet(
+        file=file,
+        kind="passphrase",
+        number=number,
+        needed=needed,
+        total=total,
+        words=f"Shard {number} of another backup",
+        fault="another_backup",
+        backup_id=backup.hex(),
+    )
+    return FileCodes(file, 1, sheets=(named,))
+
+
+def steps_of(files: Sequence[FileCodes], *, as_shards: bool = False) -> Iterator[ReadStep]:
+    """The steps of reading these files one after the other."""
+    yield Expected(tuple(found.file for found in files), as_shards)
+    for found in files:
+        yield Began(found.file)
+        yield found
+    if not as_shards:
+        yield PagesRead((PageLayout(_ON_A_PAGE, _ON_A_PAGE),))
+
+
+def things_in(picture: Drawing) -> list[Region]:
+    """What lies beside each other in a picture of gathered papers, from left to right.
+
+    A paper counts with the edges of those behind it. A free place is only a line, and does not
+    count. Above and below, a place is given in half lines.
+    """
+    ground = picture.halves[-1][0]
+    columns = [
+        {y for y, row in enumerate(picture.halves) if row[x] != ground}
+        | {2 * y for y, line in enumerate(picture.letters) if line[x] in "▌▐"}
+        for x in range(len(picture.halves[0]))
+    ]
+    things = []
+    for drawn, group in groupby(enumerate(columns), key=lambda column: bool(column[1])):
+        if drawn:
+            beside, lines = zip(*group, strict=True)
+            rows = set().union(*lines)
+            corners = (beside[0], min(rows), beside[-1] + 1, max(rows) + 1)
+            things.append(Region.from_corners(*corners))
+    return things
+
+
 __all__ = [
-    "FILES",
-    "ID",
-    "WRONG_PASSPHRASE",
+    "BACKUP",
+    "CODES",
     "Checker",
+    "FILES",
     "HeldChecks",
     "HeldLook",
+    "ID",
     "MadeUp",
     "OpenedBackup",
+    "PAGES",
+    "PAGES_MISSING",
     "Pages",
     "Reader",
+    "WRONG_PASSPHRASE",
     "fingerprint_of",
     "held_signatures",
     "held_sources",
     "locked_snapshot",
+    "one_pdf",
     "open_backup",
     "open_snapshot",
+    "photo",
+    "photos",
+    "shard_in",
     "sheet",
+    "steps_of",
+    "things_in",
+    "with_files",
     "with_their_changes",
+    "with_versions",
 ]

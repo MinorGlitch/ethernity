@@ -25,7 +25,7 @@ from tests.support.desk_add import (
     made_up_update_count,
     open_add,
 )
-from tests.support.desk_open import HeldLook, held_sources, locked_snapshot
+from tests.support.opened_backup import HeldLook, held_sources, locked_snapshot
 from tests.support.waiting import wait_for_the_test
 
 

@@ -8,7 +8,7 @@ import pytest
 
 from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.desk import on_the_desk
-from tests.support.desk_open import MadeUp, OpenedBackup, open_backup, open_snapshot
+from tests.support.opened_backup import MadeUp, OpenedBackup, open_backup, open_snapshot
 
 PAGES = BackupSource("folder", (Path("backup-8d44f129"),))
 
