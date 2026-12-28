@@ -311,10 +311,12 @@ def _room_beside(width: int, edge: int) -> int:
     return max(_FEWEST, (width - edge + 2) // (_SMALLEST + 2)) - 1
 
 
-def _side_by_side(count: int, width: int, height: int, edge: int, ratio: float) -> list[Region]:
+def _side_by_side(
+    count: int, width: int, height: int, edge: int, ratio: float, *, key_last: bool = False
+) -> list[Region]:
     """Lay a few large papers in one row. The first has ``edge`` columns of pages behind it.
 
-    In a row of three, there is room for the smallest key in place of the third paper.
+    With ``key_last`` the row has three places, and the third one is for the smallest key.
     """
 
     gap = 2 if count > 5 else 5 if width > 90 and count < 5 else 3
@@ -322,7 +324,7 @@ def _side_by_side(count: int, width: int, height: int, edge: int, ratio: float) 
     columns = min(max(40, width // 4), room // count)
     last = _AFTER_OR + KEY_SIZE.width
     beside_key = (room - last) // 2
-    has_room_for_key = count == 3 and beside_key >= _SMALLEST
+    has_room_for_key = key_last and beside_key >= _SMALLEST
     if has_room_for_key:
         columns = min(columns, beside_key)
     while columns > 4 and _lines_of(columns, ratio) + _BELOW > height:
@@ -494,13 +496,14 @@ class _PapersDrawing:
     def _draw_needed(self, needed: Needed) -> None:
         """Draw every page, and the shards or the key.
 
-        The papers lie where those of a backup lie as long as one more shard is enough, or no
-        shard is there yet: a pile of pages, and the first shard beside it. The key is about
-        where the second one will be. A row of more shards has smaller papers.
+        A pile of pages, one shard beside it, and the key in the third place. The papers of a
+        backup are laid out for themselves later, so they can be larger than these.
         """
 
         page, shard = self.sketches.first_page, self.sketches.shard
-        pages, shards, _ = _side_by_side(3, self.width, self.height, _MOST_BEHIND, self.ratio)
+        pages, shards, _ = _side_by_side(
+            3, self.width, self.height, _MOST_BEHIND, self.ratio, key_last=True
+        )
         if page is None or shard is None or pages.width < _DRAWN:
             # While the design is still being read, too: the print would show after its paper.
             return
@@ -545,7 +548,7 @@ class _PapersDrawing:
         edge = min(_MOST_BEHIND, ceil(behind / 2))
         beside, free = _that_fit(papers, shards, self.facts.places, _room_beside(self.width, edge))
         lit = 1 + len(beside)
-        large = self._row_of(lit + len(free), edge)
+        large = _side_by_side(lit + len(free), self.width, self.height, edge, self.ratio)
         part = self.moment.gathered
         landed = part > _LANDED
 
@@ -571,17 +574,6 @@ class _PapersDrawing:
                 self._label(place, paper, room=after - place.x - 1)
         if landed and self.moment.unlock is not None:
             self._light_over(large[:lit], self.moment.unlock)
-
-    def _row_of(self, count: int, edge: int) -> list[Region]:
-        """The places for the pile and for what lies beside it. A pile alone is in the middle.
-
-        A pile with one thing beside it lies where it does with two, however many pages it has.
-        So it stays in its place from the start until the last shard, when two are enough.
-        """
-
-        if count not in (2, 3):
-            return _side_by_side(count, self.width, self.height, edge, self.ratio)
-        return _side_by_side(3, self.width, self.height, _MOST_BEHIND, self.ratio)[:count]
 
     def _as_one(self, stack: Sequence[int], top: int, alone: Collection[Tone]) -> Paper:
         """Several shards that share a place, with their count and what is wrong with all."""

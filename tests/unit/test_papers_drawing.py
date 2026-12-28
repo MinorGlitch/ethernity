@@ -605,36 +605,10 @@ def _has_the_whole_key(seen: Seen, place: Region) -> bool:
     return drawn == [[half == ink for half in row] for row in canvas.halves]
 
 
-@pytest.mark.parametrize("size", [*ROOMS, (68, 40), (91, 30)])
-@pytest.mark.parametrize("pages", [1, 2, 8, 40])
-def test_the_pile_stays_where_the_faint_one_was_until_the_last_of_two_shards(
-    size: tuple[int, int], pages: int
-) -> None:
-    pile, _, _ = things_in(_drawn(TO_OPEN, size, sketches=EXAMPLES).picture)
-    behind = min(4, pages // 2)
-    for beside in (
-        replace(_gathered(places=("any shard",)), pages=pages),
-        replace(_gathered(_shard(1), places=("shard 2 or 3",)), pages=pages),
-        replace(_gathered(_shard(1), _shard(2)), pages=pages),
-    ):
-        later, *_ = things_in(_drawn(beside, size, sketches=EXAMPLES).picture)
-        # With fewer pages there are only fewer edges behind the first one.
-        assert (later.offset, later.size) == (pile.offset, pile.size - (4 - behind, 0))
-
-
 @pytest.mark.parametrize("size", ROOMS)
-def test_the_first_shard_and_the_key_have_the_places_of_two_shards(size: tuple[int, int]) -> None:
+def test_the_faint_pile_has_four_edges_behind_it_and_the_shard_one(size: tuple[int, int]) -> None:
     before = _drawn(TO_OPEN, size, sketches=EXAMPLES)
-    later = _drawn(_gathered(_shard(1), places=("shard 2 or 3",)), size, sketches=EXAMPLES)
 
-    pages, shards, key = things_in(before.picture)
-    pile, shard = things_in(later.picture)
-    # The pile has the same edges behind it. The one behind the shard is the second shard.
-    assert pages == pile
-    assert (shards.offset, shards.size) == (shard.offset, shard.size + (1, 0))
-    # The key is where the place for the second shard is.
-    free_place, _ = later.place_of("╭")
-    assert abs(key.x - free_place) <= 4
     letters = "\n".join(before.picture.letters)
     assert max(line.count("▌") for line in letters.split("\n")) == 4 + 1
 

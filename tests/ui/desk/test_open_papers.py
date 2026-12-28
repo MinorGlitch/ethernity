@@ -142,14 +142,13 @@ async def test_it_shows_what_a_backup_needs_above_the_two_ways_to_open_one(
 
 @pytest.mark.parametrize("size", SIZES)
 @on_the_desk
-async def test_the_papers_of_a_backup_come_where_the_faint_ones_were(
+async def test_the_faint_papers_have_the_room_of_a_locked_backup(
     tmp_path: Path, size: tuple[int, int]
 ) -> None:
-    """The room for the pile stays the same from nothing open until the backup is unlocked."""
     loaded = sheet(1, file=tmp_path / "shard.png")
     read = MadeUp(locked_snapshot(), locked_snapshot(loaded), held=True)
     async with _nothing_open(tmp_path, read, size=size) as opened:
-        room, (pages, shards, _) = opened.room_for_papers, things_in(opened.papers)
+        room = opened.room_for_papers
         try:
             await opened.open("will")
             await opened.wait_to_see("Reading", "Still reading it")
@@ -161,13 +160,9 @@ async def test_the_papers_of_a_backup_come_where_the_faint_ones_were(
             read.end.set()
         await opened.wait_to_see("No shards yet", "any shard", "8 pages")
         assert opened.room_for_papers == room
-        assert things_in(opened.papers)[0] == pages
         await _add_shard(opened, tmp_path)
         await opened.wait_to_see("1 of 2 shards", "✓ Shard 1", "8 pages")
         assert opened.room_for_papers == room
-        pile, shard = things_in(opened.papers)
-        assert pile == pages
-        assert (shard.offset, shard.height) == (shards.offset, shards.height)
 
 
 @on_the_desk
