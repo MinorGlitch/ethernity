@@ -69,7 +69,8 @@ class TestedPaper:
 class PageTest:
     """What a scan holds, in words. ``pages`` has a line for each page or sheet that needs one.
 
-    ``papers`` has all of them one by one, in the order of the backup and then of the sheets.
+    ``papers`` has all of them one by one: the backup in its order, then its sheets, then the
+    papers of other backups.
 
     ``passed`` is True when there is a page, every one is of this backup, and no code of them is
     known to be missing.
@@ -216,8 +217,15 @@ class _Saved:
         self._id = None if head is None else bytes.fromhex(head)[:DOC_ID_LEN]
 
     def find(self, frames: Iterable[Frame]) -> Iterator[_Found]:
-        """Tell the pages and sheets of a scan apart. A code that was read twice counts once."""
+        """Tell the pages and sheets of a scan apart. A code that was read twice counts once.
 
+        Those of this backup come first: its pages, its sheets, and those that are damaged. Then
+        come the ones of another backup.
+        """
+
+        yield from sorted(self._find(frames), key=lambda found: _RANKS[found.paper.fault])
+
+    def _find(self, frames: Iterable[Frame]) -> Iterator[_Found]:
         different = set(frames)
         sheets = {frame for frame in different if frame.frame_type == FrameType.KEY_DOCUMENT}
         codes = different - sheets
@@ -313,6 +321,9 @@ def _sheet_paper(sheet: Frame) -> TestedPaper:
 def _sheet_name(paper: TestedPaper) -> str:
     name = "Signing-key shard" if paper.kind == "signing_sheet" else "Shard"
     return f"{name} {paper.number} of {paper.total}"
+
+
+_RANKS = {None: 0, "damaged": 1, "another": 2}
 
 
 def _place(sheet: TestedPaper) -> tuple[bool, str, int]:

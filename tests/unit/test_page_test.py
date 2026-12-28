@@ -290,12 +290,57 @@ def test_the_papers_stand_in_the_order_of_the_backup_and_of_its_sheets(tmp_path:
     ]
 
 
-def test_a_sheet_with_a_changed_code_is_not_good(tmp_path: Path) -> None:
+def test_paper_of_another_backup_comes_after_that_of_this_one(tmp_path: Path) -> None:
+    """Whichever of the two has the lower ID."""
+
+    signing = next(_SIGNING.glob("signing-key-shard-*-1-of-*.pdf"))
+    for own, other in ((_CHAIN, _SMALL), (_SMALL, _CHAIN), (_SIGNING, _SMALL), (_SMALL, _SIGNING)):
+        pages = [(folder / "qr_document.pdf", 1) for folder in (other, own)]
+        sheets = [(_sheets(folder)[0], 1) for folder in (other, own)]
+        papers = check_page(_scan(tmp_path, *pages, *sheets, (signing, 1)), _request(own)).papers
+        own_signing = [("signing_sheet", None)] if own == _SIGNING else []
+        assert [(paper.kind, paper.fault) for paper in papers] == [
+            ("backup", None),
+            ("sheet", None),
+            *own_signing,
+            ("backup", "another"),
+            ("sheet", "another"),
+            *([] if own_signing else [("signing_sheet", "another")]),
+        ]
+
+
+def _changed_shard() -> bytes:
+    """The code of a shard of the small backup that is not as it was printed."""
+
     (frame,) = frames_from_scan([str(_sheets(_SMALL)[0])])
     payload = decode_shard_payload(frame.data)
     changed = replace(payload, share=bytes(len(payload.share)))
-    code = encode_frame(replace(frame, data=encode_shard_payload(changed)))
-    answer = check_page(_picture(tmp_path / "photo.png", [qr_bytes(code)]), _request(_SMALL))
+    return qr_bytes(encode_frame(replace(frame, data=encode_shard_payload(changed))))
+
+
+@pytest.mark.parametrize("folder", [_CHAIN, _SIGNING])
+def test_a_damaged_sheet_comes_before_the_paper_of_another_backup(
+    tmp_path: Path, folder: Path
+) -> None:
+    """A page and a shard of the other one, whichever of the two has the lower ID."""
+
+    others = [
+        PdfReader(source).pages[0].images[0].data
+        for source in (folder / "qr_document.pdf", _sheets(folder)[0])
+    ]
+    own = PdfReader(_SMALL / "qr_document.pdf").pages[0].images[0].data
+    photo = _picture(tmp_path / "photo.png", [*others, _changed_shard(), own])
+    papers = check_page(photo, _request(_SMALL)).papers
+    assert [(paper.kind, paper.fault) for paper in papers] == [
+        ("backup", None),
+        ("sheet", "damaged"),
+        ("backup", "another"),
+        ("sheet", "another"),
+    ]
+
+
+def test_a_sheet_with_a_changed_code_is_not_good(tmp_path: Path) -> None:
+    answer = check_page(_picture(tmp_path / "photo.png", [_changed_shard()]), _request(_SMALL))
     assert (answer.passed, answer.title) == (False, "This shard is not good yet")
     assert _lines(answer)[0][0] == "Damaged shard"
 
