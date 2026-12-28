@@ -195,7 +195,7 @@ async def test_the_end_does_not_wait_until_every_report_is_drawn(tmp_path: Path)
         handled = len(run.host.said)
         run.report_many_files(1000)
         await run.go_to_the_end()
-        assert run.sees("Your backup is ready")
+        await run.wait_to_see("Your backup is ready")
         assert len(run.host.said) - handled < 100
 
 
