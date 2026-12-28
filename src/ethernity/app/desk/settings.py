@@ -325,7 +325,10 @@ class Settings(TaskScreen):
             self._tell_app(file.settings)
 
     def _tell_app(self, settings: SettingsTaskState) -> None:
-        self.post_message(TaskScreen.SettingsChanged(settings.model_copy(deep=True)))
+        # Straight to the app, the way the end of a save is told. On the way up from this screen
+        # the word of a save that began came after the word that it had ended, when it ended
+        # fast, and the app took saved settings for unsaved.
+        self.app.post_message(TaskScreen.SettingsChanged(settings.model_copy(deep=True)))
 
     def _save(self, settings: SettingsTaskState) -> None:
         asked = settings.not_saved_yet()

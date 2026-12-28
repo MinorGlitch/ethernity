@@ -518,3 +518,19 @@ async def test_a_folder_that_cannot_be_opened_is_told(
         answer.set()
 
         await settings.wait_to_see("The folder can't be opened.")
+
+
+@on_the_desk
+async def test_a_save_that_ends_at_once_leaves_nothing_unsaved(tmp_path: Path) -> None:
+    """The end of a quick save reached the app before the word that the save had begun."""
+
+    def at_once(screen: settings_screen.Settings, asked: SettingsTaskState) -> None:
+        screen.saves._take_saved(screen.app, asked, save_settings(asked))
+
+    async with open_settings(tmp_path) as settings:
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(settings_screen.Settings, "write_file", at_once)
+            await settings.light("Paper size")
+            await settings.press("right")
+
+            await settings.wait_until_saved("page_size", "LETTER")
