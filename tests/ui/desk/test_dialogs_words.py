@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from ethernity.app.desk.dialogs import Confirm, ErrorDetail, QuitDialog
-from tests.support.desk_dialogs import open_dialog
+from tests.support.desk import open_dialog
 
 ERROR = "Traceback [bold]\n  File 'a[/].py'\n\x1b[31mOSError: disk full"
 

@@ -22,9 +22,7 @@ from ethernity.tasks.page_plan import documents_to_make
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.desk import Desk, desk
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import Desk, desk, on_the_desk, some_records
 from tests.support.desk_run import HeldRun, OtherStories, backup_job, held_backup
 
 CLAIM = "backups that live on paper"

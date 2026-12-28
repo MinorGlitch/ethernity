@@ -25,8 +25,7 @@ from ethernity.tasks.models import TaskExecutionResult, TaskValidation
 from ethernity.tasks.readiness import Readiness
 from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.run_ending import RunEnding
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
 from tests.support.desk_open import (
     MadeUp,
     OpenedBackup,

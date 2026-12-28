@@ -8,7 +8,7 @@ from textual import events
 from textual.message import Message
 
 from ethernity.app.desk.dialogs import ErrorDetail
-from tests.support.desk_dialogs import OpenDialog, open_dialog
+from tests.support.desk import OpenDialog, open_dialog
 
 
 def test_clicks_on_the_message_leave_the_desk_open_while_the_window_changes() -> None:

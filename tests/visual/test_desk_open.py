@@ -19,7 +19,7 @@ from ethernity.tasks.backup_snapshot import (
     WayOn,
 )
 from ethernity.tasks.recovery_inputs import CheckedSheet
-from tests.support.desk_dialogs import Host
+from tests.support.desk import Host
 from tests.support.desk_open import (
     WRONG_PASSPHRASE,
     MadeUp,

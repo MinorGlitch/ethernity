@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.app.desk.picker import Picker
-from tests.support.desk_dialogs import OpenDialog, open_dialog, some_records
+from tests.support.desk import OpenDialog, open_dialog, some_records
 
 Check = Callable[[OpenDialog, Path], Awaitable[None]]
 

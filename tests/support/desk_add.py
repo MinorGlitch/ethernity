@@ -42,7 +42,7 @@ from ethernity.workflows.shared.events import (
     emit_progress,
     report_render_page,
 )
-from tests.support.desk_dialogs import Host
+from tests.support.desk import Host
 from tests.support.desk_open import (
     ID,
     MadeUp,

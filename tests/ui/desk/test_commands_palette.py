@@ -10,8 +10,7 @@ import pytest
 
 from ethernity.app.desk.app import DeskApp, TaskModels
 from ethernity.tasks.settings import read_settings_file
-from tests.support.desk import Desk, desk, open_desk
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import Desk, desk, on_the_desk, open_desk
 from tests.support.desk_settings import BUILT_IN, open_settings
 
 SECRET = "quincemarbleotter"

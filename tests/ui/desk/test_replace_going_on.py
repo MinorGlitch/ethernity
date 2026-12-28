@@ -9,7 +9,7 @@ import pytest
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from tests.support.commands import needs_folder_rights
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 from tests.support.desk_open import HeldChecks, open_snapshot
 from tests.support.desk_replace import (
     NEW_SHARDS_FOLDER,

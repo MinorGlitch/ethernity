@@ -22,8 +22,7 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks import palettes
 from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.page_test import TestedPaper as Paper
-from tests.support.desk import Desk, drawing, open_desk
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import Desk, drawing, on_the_desk, open_desk
 from tests.support.desk_replace import open_replace
 from tests.support.desk_sampler import stand
 from tests.support.press_drawing import (

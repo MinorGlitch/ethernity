@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.open_backup import OpenBackup
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 from tests.support.desk_open import held_signatures, open_snapshot
 from tests.support.desk_restore import RestoreDesk, open_restore
 

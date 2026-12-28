@@ -13,7 +13,7 @@ from ethernity.tasks.backup_snapshot import BackupSource, OpenTask
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.rebuild import DOES_NOT_FIT, RebuildCount
 from tests.support.commands import needs_folder_rights
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 from tests.support.desk_open import locked_snapshot, open_snapshot, sheet
 from tests.support.desk_rebuild import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
 from tests.support.desk_restore import with_versions

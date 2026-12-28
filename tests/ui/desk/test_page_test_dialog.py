@@ -17,7 +17,7 @@ from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.page_plan import DocumentPages
 from ethernity.tasks.page_test import PageTest
 from ethernity.tasks.recovery_check import GeneratedRecoveryCheckRequest
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk, some_records
 from tests.support.desk_check import (
     BACKUP,
     OTHER_BACKUP,
@@ -28,7 +28,6 @@ from tests.support.desk_check import (
     papers_of,
     scan_of,
 )
-from tests.support.desk_dialogs import some_records
 from tests.support.desk_run import backup_job, held_backup, open_run
 from tests.support.waiting import wait_for_the_test
 

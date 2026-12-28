@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager, chdir
 from dataclasses import replace
-from functools import wraps
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from typing import Any, ParamSpec
+from typing import Any
 from unittest import mock
 
 from textual import on
@@ -28,11 +26,8 @@ from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.output_checks import check_save_folder
 from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup, documents_to_make
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.desk import Desk, open_desk
-from tests.support.desk_dialogs import Host, OpenDialog
+from tests.support.desk import Desk, Host, OpenDialog, open_desk
 from tests.support.waiting import wait_for_the_test
-
-Asked = ParamSpec("Asked")
 
 
 def made_up_backup_count(state: BackupTaskState, *, pages: int = 14) -> BackupCount:
@@ -48,19 +43,6 @@ def made_up_backup_count(state: BackupTaskState, *, pages: int = 14) -> BackupCo
     return BackupCount(
         key=key, measure=measure_inputs(state.marked), plan=replace(plan, documents=documents)
     )
-
-
-def on_the_desk(test: Callable[Asked, Awaitable[None]]) -> Callable[Asked, None]:
-    """Run an async test."""
-
-    @wraps(test)
-    def run(*args: Asked.args, **kwargs: Asked.kwargs) -> None:
-        async def play() -> None:
-            await test(*args, **kwargs)
-
-        asyncio.run(play())
-
-    return run
 
 
 class HeldBackupCount:
@@ -249,7 +231,6 @@ __all__ = [
     "HeldFolderCheck",
     "NewBackup",
     "count_backup",
-    "on_the_desk",
-    "open_new_backup",
     "made_up_backup_count",
+    "open_new_backup",
 ]

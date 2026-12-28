@@ -16,8 +16,7 @@ from ethernity.app.desk.dialogs import QuitDialog
 from ethernity.app.desk.look import DESK_THEME, theme_of
 from ethernity.tasks import palettes
 from ethernity.tasks.palettes import Palette
-from tests.support.desk import Desk, open_desk
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import Desk, on_the_desk, open_desk
 from tests.support.desk_settings import BUILT_IN, OpenSettings, open_settings
 
 NORD = theme_of(palettes.find("nord", Path("unused")))

@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.support.desk import desk
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import desk, on_the_desk
 
 
 @on_the_desk

@@ -8,8 +8,7 @@ from pathlib import Path
 from ethernity.app.desk.run_screen import RunJob
 from ethernity.tasks.endings import StoryButton, StoryText
 from ethernity.tasks.page_plan import PagePlan
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
 from tests.support.desk_run import HeldBackup, backup_job, held_backup, open_run
 
 ONLY_CREATE = (StoryButton("create", "Create anyway"), StoryButton("go_back", "Go back"))

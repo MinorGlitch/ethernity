@@ -13,7 +13,7 @@ import aiohttp
 import psutil
 import pytest
 
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 
 # On Windows this skips these tests as well: its consoles send no such signals.
 from tests.support.terminal_session import (

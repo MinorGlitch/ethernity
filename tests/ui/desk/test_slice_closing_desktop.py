@@ -12,7 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from ethernity.app import browser
 from ethernity.app.desktop_session import DesktopStatus
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 
 pytestmark = pytest.mark.portability
 

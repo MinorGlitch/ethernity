@@ -10,7 +10,7 @@ from ethernity.app.desk.dialogs import OptionsDialog
 from ethernity.app.desk.picker import Picker
 from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow
 from ethernity.tasks.models import TaskIssue
-from tests.support.desk_dialogs import OpenDialog, open_dialog
+from tests.support.desk import OpenDialog, open_dialog
 
 SIZES = (256, 512, 1024)
 

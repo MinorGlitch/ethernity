@@ -11,7 +11,7 @@ from textual import events
 from textual.worker import Worker
 
 from ethernity.app.desk.dialogs import PassphraseDialog
-from tests.support.desk_dialogs import OpenDialog, open_dialog
+from tests.support.desk import OpenDialog, open_dialog
 
 SECRET = "plum orbit candle"
 

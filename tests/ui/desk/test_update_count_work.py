@@ -36,8 +36,8 @@ from tests.support.counting import (
     edit_in_place,
     on_the_ui,
 )
+from tests.support.desk import on_the_desk
 from tests.support.desk_add import AddHost
-from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import OpenedBackup, open_backup
 
 Change = Callable[[AddFilesTaskState], object]

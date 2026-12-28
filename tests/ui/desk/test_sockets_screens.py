@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.app.desk.open_desk import OpenDesk
-from tests.support.desk import Desk, desk
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import Desk, desk, on_the_desk
 
 CLAIM = "backups that live on paper"
 KEYS = {

@@ -12,8 +12,7 @@ from pypdf import PdfReader
 from ethernity.app.desk.app import DeskApp
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.run.cli import cli
-from tests.support.desk import open_desk, quick_clock
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk, open_desk, quick_clock
 
 # Not one of the portability tests: their run has no built recovery kit to print.
 

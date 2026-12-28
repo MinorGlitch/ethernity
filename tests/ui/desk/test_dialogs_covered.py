@@ -7,8 +7,7 @@ from textual.reactive import reactive
 
 from ethernity.app.desk.dialogs import DeskScreen, ErrorDetail
 from ethernity.app.desk.parts import Words
-from tests.support.desk import desk
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import desk, on_the_desk
 
 
 class Covered(DeskScreen[None]):

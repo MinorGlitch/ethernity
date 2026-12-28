@@ -6,13 +6,8 @@ from pathlib import Path
 
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.page_plan import BackupCount, backup_count_key
-from tests.support.desk_backup import (
-    HeldBackupCount,
-    made_up_backup_count,
-    on_the_desk,
-    open_new_backup,
-)
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
+from tests.support.desk_backup import HeldBackupCount, made_up_backup_count, open_new_backup
 
 
 @on_the_desk

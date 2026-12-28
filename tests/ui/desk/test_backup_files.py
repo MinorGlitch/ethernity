@@ -13,13 +13,8 @@ import pytest
 from ethernity.tasks.file_scan import measure_inputs
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup
-from tests.support.desk_backup import (
-    HeldBackupCount,
-    made_up_backup_count,
-    on_the_desk,
-    open_new_backup,
-)
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
+from tests.support.desk_backup import HeldBackupCount, made_up_backup_count, open_new_backup
 
 # A line break for a file name. Windows refuses the usual one there, but takes this other one (NEL).
 LINE_BREAK = "\x85" if sys.platform == "win32" else "\n"

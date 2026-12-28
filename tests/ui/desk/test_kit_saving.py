@@ -8,7 +8,7 @@ from unittest import mock
 from ethernity.app.desk import run_screen
 from ethernity.tasks.kit import ApprovedKit, PrintKitTaskState
 from tests.support.commands import needs_folder_rights
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 from tests.support.desk_kit import USUAL_NAME, kit_refused_at_the_end, kit_saved_at_once, open_kit
 
 OLD = b"somebody else's file"

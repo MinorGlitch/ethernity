@@ -16,9 +16,7 @@ from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.run.cli import cli
-from tests.support.desk import desk, open_desk, quick_clock
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import desk, on_the_desk, open_desk, quick_clock, some_records
 
 pytestmark = pytest.mark.portability
 

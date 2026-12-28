@@ -9,8 +9,7 @@ from textual.binding import Binding
 
 from ethernity.app.desk.dialogs import DeskScreen
 from ethernity.app.desk.key_row import KeyRow
-from tests.support.desk import Desk, desk
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import Desk, desk, on_the_desk
 
 _MOVE = Binding.Group("move", compact=True)
 UP = Binding("up", "note('up')", "up", group=_MOVE)

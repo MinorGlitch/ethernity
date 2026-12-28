@@ -48,8 +48,7 @@ from ethernity.tasks.recovery_inputs import CheckedSheet, SheetFault
 from ethernity.tasks.restore import chosen_version
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.backups import PASSPHRASE
-from tests.support.desk import Drawing, drawing, open_desk
-from tests.support.desk_dialogs import Host, OpenDialog
+from tests.support.desk import Drawing, Host, OpenDialog, drawing, open_desk
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
 ID = "8d44f12960c1b7aa"

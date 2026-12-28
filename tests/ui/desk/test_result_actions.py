@@ -9,8 +9,7 @@ import pytest
 
 from ethernity.app.desk import run_screen
 from ethernity.app.output_paths import ViewerLaunchError
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
 from tests.support.desk_run import FINGERPRINT, held_backup, open_run
 from tests.support.waiting import wait_for_the_test
 

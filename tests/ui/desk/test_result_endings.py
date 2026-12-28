@@ -14,8 +14,7 @@ import pytest
 from ethernity.tasks.endings import StoryButton, StoryStep, StoryText
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.workflows.shared import issue_codes
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
 from tests.support.desk_run import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
 
 _SMALLER_CODES = {

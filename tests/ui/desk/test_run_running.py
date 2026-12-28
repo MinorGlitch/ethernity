@@ -15,8 +15,7 @@ from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.tasks.reviewed import ReviewedTask
 from ethernity.tasks.run_progress import RunProgress
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
 from tests.support.desk_run import (
     PASSPHRASE,
     HeldClock,

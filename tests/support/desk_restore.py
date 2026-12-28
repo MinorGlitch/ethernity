@@ -35,7 +35,7 @@ from ethernity.tasks.models import (
 from ethernity.tasks.restore import RestoreTaskState, restore_folder_in
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_event
-from tests.support.desk_dialogs import Host
+from tests.support.desk import Host
 from tests.support.desk_open import (
     Checker,
     MadeUp,

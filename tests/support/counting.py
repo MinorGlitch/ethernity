@@ -24,7 +24,7 @@ from ethernity.formats import document_codec
 from ethernity.qr import scan as qr_scan
 from ethernity.qr.codec import qr_bytes
 from ethernity.workflows.shared import file_inputs
-from tests.support.desk_dialogs import OpenDialog
+from tests.support.desk import OpenDialog
 
 
 class CountedScans:

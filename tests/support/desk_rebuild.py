@@ -31,7 +31,7 @@ from ethernity.tasks.rebuild import (
 )
 from ethernity.tasks.run_ending import RunEnding, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
-from tests.support.desk_dialogs import Host
+from tests.support.desk import Host
 from tests.support.desk_open import (
     MadeUp,
     OpenedBackup,

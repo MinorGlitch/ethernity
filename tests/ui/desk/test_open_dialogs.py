@@ -10,8 +10,7 @@ import pytest
 from ethernity.app.desk.fingerprint import FingerprintDialog
 from ethernity.app.desk.paste import PasteDialog
 from ethernity.app.desk.unlock_panel import WrongPassphrase
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import open_dialog
+from tests.support.desk import on_the_desk, open_dialog
 from tests.support.desk_open import (
     WRONG_PASSPHRASE,
     MadeUp,

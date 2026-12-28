@@ -15,7 +15,7 @@ from ethernity.app.desk.versions_panel import VersionList
 from ethernity.tasks import palettes
 from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import OpenBackupSnapshot, OpenTask
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 from tests.support.desk_open import HeldLook
 from tests.support.desk_restore import RestoreDesk, open_restore, with_versions
 from tests.support.samples import MANY_FILES

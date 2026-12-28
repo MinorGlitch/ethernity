@@ -10,7 +10,7 @@ from pypdf import PdfReader
 
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.run.cli import cli
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 from tests.support.desk_open import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability

@@ -17,6 +17,7 @@ from ethernity.tasks.add_files import AddFilesTaskState, UpdateFolderCheck
 from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.page_plan import DocumentPages
+from tests.support.desk import on_the_desk
 from tests.support.desk_add import (
     FINGERPRINT,
     UPDATE_FOLDER,
@@ -30,7 +31,6 @@ from tests.support.desk_add import (
     update_refused_at_the_end,
     update_saved_at_once,
 )
-from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import HeldChecks, sheet
 
 # Sheets 1 and 3 of the original opened the backup.

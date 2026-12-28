@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.desk_backup import HeldBackupCount, on_the_desk, open_new_backup
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
+from tests.support.desk_backup import HeldBackupCount, open_new_backup
 
 OWN = "  correct [b]horse[/b] battery  "
 

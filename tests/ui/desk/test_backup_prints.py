@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.support.desk_backup import Elsewhere, on_the_desk, open_new_backup
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import on_the_desk, some_records
+from tests.support.desk_backup import Elsewhere, open_new_backup
 
 
 @on_the_desk

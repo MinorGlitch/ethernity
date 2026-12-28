@@ -15,9 +15,7 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.render.errors import RenderValidationError
 from ethernity.tasks.page_plan import documents_to_make
 from ethernity.tasks.saved_defaults import load_saved_settings
-from tests.support.desk import Desk, desk
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import Desk, desk, on_the_desk, some_records
 from tests.support.desk_run import HeldRun, held_backup
 
 pytestmark = pytest.mark.portability

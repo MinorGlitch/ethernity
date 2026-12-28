@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.tasks.models import TaskExecutionResult
-from tests.support.desk_backup import on_the_desk
+from tests.support.desk import on_the_desk
 from tests.support.desk_rebuild import BARE, open_rebuild
 
 

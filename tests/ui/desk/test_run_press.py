@@ -33,9 +33,7 @@ from ethernity.workflows.shared.events import (
     report_render_page,
 )
 from tests.support import desk_add, desk_kit, desk_replace
-from tests.support.desk import Desk
-from tests.support.desk_backup import on_the_desk
-from tests.support.desk_dialogs import some_records
+from tests.support.desk import Desk, on_the_desk, some_records
 from tests.support.desk_open import sheet
 from tests.support.desk_press import (
     LINE,
