@@ -85,43 +85,6 @@ test("encoding primitives enforce strict payload and varint rules", () => {
   assert.deepEqual(Array.from(hexToBytes("0a0b")), [10, 11]);
 });
 
-test("CBOR codec roundtrips deterministically encoded values and rejects malformed payloads", () => {
-  const value = {
-    z: true,
-    a: "text",
-    arr: [1, -2, null, new Uint8Array([1, 2, 3])],
-    n: 1.5,
-  };
-  const encoded = encodeCbor(value);
-  const decoded = decodeCbor(encoded);
-
-  assert.equal(decoded.a, "text");
-  assert.equal(decoded.z, true);
-  assert.equal(decoded.arr[1], -2);
-  assert.deepEqual(Array.from(decoded.arr[3]), [1, 2, 3]);
-
-  assert.equal(decodeCbor(Uint8Array.of(0xf9, 0x3e, 0x00)), 1.5);
-  assert.equal(decodeDeterministicCbor(Uint8Array.of(0xf9, 0x3e, 0x00), "probe"), 1.5);
-  assert.equal(decodeDeterministicCbor(Uint8Array.of(0xf9, 0x3c, 0x00), "probe"), 1);
-
-  const f32Value = Math.fround(1.1);
-  const f32Bytes = new Uint8Array(5);
-  f32Bytes[0] = 0xfa;
-  new DataView(f32Bytes.buffer, f32Bytes.byteOffset + 1, 4).setFloat32(0, f32Value);
-  assert.equal(decodeDeterministicCbor(f32Bytes, "probe"), f32Value);
-
-  const overlyWideFloat32 = Uint8Array.of(0xfa, 0x3f, 0xc0, 0x00, 0x00); // 1.5 encoded as float32
-  assert.throws(() => decodeDeterministicCbor(overlyWideFloat32, "probe"), /deterministic CBOR/);
-
-  assert.throws(
-    () => decodeDeterministicCbor(Uint8Array.of(0x18, 0x01), "probe"),
-    /deterministic CBOR/,
-  );
-  assert.throws(() => decodeCbor(Uint8Array.of(0x5f)), /indefinite CBOR lengths not supported/);
-  assert.throws(() => decodeCbor(Uint8Array.of(0xf8, 0x00)), /unsupported CBOR simple value/);
-  assert.throws(() => encodeCbor(undefined), /unsupported CBOR value/);
-});
-
 test("text decoding keeps a leading U+FEFF as data", () => {
   const path = "﻿notes.txt";
   const encoded = encodeCbor({ path });

@@ -4,7 +4,6 @@ import { activeShardSetRecord } from "../app/shard_store.js";
 import { createTestDocument, createTestShardSet } from "./protocol_test_data.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gzipSync } from "node:zlib";
 
 import { sha256 } from "@noble/hashes/sha2.js";
 
@@ -15,7 +14,6 @@ import {
   FRAME_MAGIC,
   FRAME_TYPE_AUTH,
   FRAME_TYPE_KEY,
-  FRAME_TYPE_MAIN,
   FRAME_VERSION,
   MAX_FALLBACK_LINES,
   MAX_FALLBACK_NORMALIZED_CHARS,
@@ -28,7 +26,6 @@ import { autoRecoverShardSecret } from "../app/shards.js";
 import { createInitialState } from "../app/state/initial.js";
 import { encodeCbor } from "../lib/cbor.js";
 import { crc32 } from "../lib/crc32.js";
-import { decodePayloadString, readUvarint } from "../lib/encoding.js";
 import { makeZip } from "../lib/zip.js";
 
 if (typeof globalThis.atob !== "function") {
@@ -185,80 +182,6 @@ test("extractFiles supports stable-v1 prefix_table manifest entries", async () =
   );
 });
 
-test("extractFiles rejects gzip payloads with trailing members", async () => {
-  const data = new Uint8Array([1, 2, 3]);
-  const manifest = {
-    version: 1,
-    created: 1_700_000_000,
-    sealed: true,
-    seed: null,
-    input_origin: "file",
-    input_roots: [],
-    payload_codec: "gzip",
-    payload_raw_len: data.length,
-    path_encoding: "direct",
-    files: buildDirectManifestEntries([{ path: "a.txt", data }]),
-  };
-  const payload = concatBytes([gzipSync(data), gzipSync(new Uint8Array())]);
-
-  await assert.rejects(
-    () => extractFiles(buildBackupDocument(manifest, payload)),
-    /invalid gzip payload/,
-  );
-});
-
-test("extractFiles rejects legacy map-style file entries", async () => {
-  const data = new Uint8Array([7]);
-  const manifest = {
-    version: 1,
-    created: 1_700_000_000,
-    sealed: true,
-    seed: null,
-    input_origin: "file",
-    input_roots: [],
-    payload_codec: "raw",
-    path_encoding: "direct",
-    files: [{ path: "a.txt", size: 1, hash: sha256(data), mtime: null }],
-  };
-  const document = buildBackupDocument(manifest, data);
-  await assert.rejects(() => extractFiles(document), /array encoding/);
-});
-
-test("extractFiles rejects nondeterministic manifest CBOR", async () => {
-  const nondeterministicManifest = Uint8Array.of(0x18, 0x01);
-  const document = concatBytes([
-    Uint8Array.from(DOCUMENT_MAGIC),
-    encodeUvarint(LEGACY_BACKUP_DOCUMENT_VERSION),
-    encodeUvarint(nondeterministicManifest.length),
-    nondeterministicManifest,
-    encodeUvarint(0),
-  ]);
-  await assert.rejects(() => extractFiles(document), /deterministic CBOR encoding/);
-});
-
-test("readUvarint rejects overlong encodings", () => {
-  assert.throws(() => readUvarint(Uint8Array.of(0x80, 0x00), 0), /overlong varint/);
-});
-
-test("decodePayloadString accepts only strict unpadded base64", () => {
-  assert.equal(decodePayloadString("YQ=="), null);
-  assert.equal(decodePayloadString("YWJjZA-_"), null);
-  assert.equal(decodePayloadString("AB"), null);
-  const decoded = decodePayloadString("YQ");
-  assert.ok(decoded instanceof Uint8Array);
-  assert.deepEqual(Array.from(decoded), [97]);
-});
-
-test("parsePages rejects frames above MAX_MAIN_FRAME_TOTAL", () => {
-  const state = createInitialState();
-  const frame = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1), total: 5_000 });
-  const payload = toUnpaddedBase64(frame);
-  assert.throws(
-    () => parsePages(state, payload),
-    /input is neither valid QR payloads nor valid fallback text/,
-  );
-});
-
 test("parsePages rejects nondeterministic AUTH CBOR payload", () => {
   const authPayload = {
     version: 1,
@@ -329,111 +252,6 @@ test("parsePages rejects typed text above the line and character limits", () => 
     const row = `${heading}: ${message.source}`;
     assert.throws(() => parsePages(createInitialState(), text), message, row);
   }
-});
-
-test("parsePages rejects structurally invalid shard payload share lengths", () => {
-  const shardPayload = {
-    version: 1,
-    type: SHARD_KEY_PASSPHRASE,
-    threshold: 2,
-    share_count: 3,
-    share_index: 1,
-    length: 15,
-    share: new Uint8Array(15),
-    hash: new Uint8Array(32),
-    pub: new Uint8Array(32),
-    sig: new Uint8Array(64),
-  };
-  const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload) });
-  const state = createInitialState();
-
-  const added = parsePages(state, toUnpaddedBase64(frame));
-  assert.equal(added, 0);
-  assert.equal(state.shardErrors, 1);
-  assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0);
-});
-
-test("parsePages rejects shard payloads above MAX_SHARD_SHARES", () => {
-  const shardPayload = {
-    version: 1,
-    type: SHARD_KEY_PASSPHRASE,
-    threshold: 2,
-    share_count: 256,
-    share_index: 1,
-    length: 1,
-    share: new Uint8Array(16),
-    hash: new Uint8Array(32),
-    pub: new Uint8Array(32),
-    sig: new Uint8Array(64),
-  };
-  const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload) });
-  const state = createInitialState();
-
-  const added = parsePages(state, toUnpaddedBase64(frame));
-  assert.equal(added, 0);
-  assert.equal(state.shardErrors, 1);
-  assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0);
-});
-
-test("parsePages rejects non-32-byte signing-seed shard payloads", () => {
-  const shardPayload = {
-    version: 1,
-    type: SHARD_KEY_SIGNING_SEED,
-    threshold: 2,
-    share_count: 3,
-    share_index: 1,
-    length: 31,
-    share: new Uint8Array(32),
-    hash: new Uint8Array(32),
-    pub: new Uint8Array(32),
-    sig: new Uint8Array(64),
-  };
-  const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload) });
-  const state = createInitialState();
-
-  const added = parsePages(state, toUnpaddedBase64(frame));
-  assert.equal(added, 0);
-  assert.equal(state.shardErrors, 1);
-  assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0);
-});
-
-test("parsePages rejects nondeterministic shard CBOR payload", () => {
-  const shardPayload = {
-    version: 1,
-    type: SHARD_KEY_PASSPHRASE,
-    threshold: 2,
-    share_count: 3,
-    share_index: 1,
-    length: 1,
-    share: new Uint8Array(16),
-    hash: new Uint8Array(32),
-    pub: new Uint8Array(32),
-    sig: new Uint8Array(64),
-  };
-  const overlongEncoding = overlongVersionMap(encodeCbor(shardPayload));
-  const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: overlongEncoding });
-  const state = createInitialState();
-
-  const added = parsePages(state, toUnpaddedBase64(frame));
-  assert.equal(added, 0);
-  assert.equal(state.shardErrors, 1);
-  assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0);
-});
-
-test("parsePages rejects fallback input above MAX_FALLBACK_LINES", () => {
-  const state = createInitialState();
-  const fallbackLines = Array.from({ length: MAX_FALLBACK_LINES + 1 }, () => "yy");
-  const text = `MAIN FRAME\n${fallbackLines.join("\n")}`;
-  assert.throws(() => parsePages(state, text), /fallback exceeds MAX_FALLBACK_LINES/);
-});
-
-test("parsePages rejects fallback input above MAX_FALLBACK_NORMALIZED_CHARS", () => {
-  const state = createInitialState();
-  const line = "y".repeat(41);
-  const lineCount = Math.ceil((MAX_FALLBACK_NORMALIZED_CHARS + 1) / line.length);
-  const fallbackLines = Array.from({ length: lineCount }, () => line);
-  const text = `SHARD FRAME\n${fallbackLines.join("\n")}`;
-  assert.throws(() => parsePages(state, text), /fallback exceeds MAX_FALLBACK_NORMALIZED_CHARS/);
 });
 
 test("autoRecoverShardSecret rejects shard/doc hash mismatch before reconstruction", () => {

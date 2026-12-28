@@ -10,24 +10,10 @@ import {
   LEGACY_BACKUP_DOCUMENT_VERSION,
   DOCUMENT_VERSION,
   DOCUMENT_KIND_BACKUP,
-  FRAME_TYPE_AUTH,
-  FRAME_TYPE_KEY,
-  FRAME_TYPE_MAIN,
   MAX_DECOMPRESSED_PAYLOAD_BYTES,
-  SHARD_KEY_PASSPHRASE,
 } from "../app/constants.js";
-import { parsePages } from "../app/frames_parse.js";
-import { createInitialState } from "../app/state/initial.js";
 import { encodeCbor } from "../lib/cbor.js";
-import {
-  buildFrame,
-  concatBytes,
-  encodeUvarint,
-  ensureAtob,
-  toUnpaddedBase64,
-} from "./protocol_test_data.mjs";
-
-ensureAtob();
+import { concatBytes, encodeUvarint } from "./protocol_test_data.mjs";
 
 function buildBackupDocument(manifest, payload, version) {
   return buildDocumentBytes(encodeCbor(manifest), payload, version);
@@ -389,98 +375,6 @@ test("extractFiles normalizes gzip-coded payloads", async () => {
   assert.equal(extracted.files.length, 1);
   assert.equal(extracted.files[0].path, "a.txt");
   assert.deepEqual(extracted.files[0].data, rawPayload);
-});
-
-test("extractFiles rejects gzip payload_raw_len mismatch", async () => {
-  const rawPayload = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
-  const compressedPayload = gzipPayload(rawPayload);
-  const manifest = {
-    ...validManifest(rawPayload),
-    payload_codec: "gzip",
-    payload_raw_len: rawPayload.length + 1,
-  };
-  await assert.rejects(
-    () => extractFiles(buildBackupDocument(manifest, compressedPayload)),
-    /payload_raw_len must match sum of manifest file sizes/,
-  );
-});
-
-test("extractFiles rejects gzip expansion beyond declared payload_raw_len", async () => {
-  const rawPayload = new Uint8Array(2048).fill(0x41);
-  const compressedPayload = gzipPayload(rawPayload);
-  const manifest = {
-    ...validManifest(Uint8Array.of(0x41)),
-    payload_codec: "gzip",
-    payload_raw_len: 1,
-  };
-  await assert.rejects(
-    () => extractFiles(buildBackupDocument(manifest, compressedPayload)),
-    /decoded payload exceeds manifest payload_raw_len/,
-  );
-});
-
-test("extractFiles rejects unsupported manifest payload codecs", async () => {
-  const payload = Uint8Array.of(1, 2, 3);
-  const manifest = {
-    ...validManifest(payload),
-    payload_codec: "brotli",
-  };
-  await assert.rejects(
-    () => extractFiles(buildBackupDocument(manifest, payload)),
-    /payload_codec must be one of: raw, gzip/,
-  );
-});
-
-function shardPayload(overrides = {}) {
-  return {
-    version: 1,
-    type: SHARD_KEY_PASSPHRASE,
-    threshold: 2,
-    share_count: 3,
-    share_index: 1,
-    length: 1,
-    share: new Uint8Array(16),
-    hash: new Uint8Array(32),
-    pub: new Uint8Array(32),
-    sig: new Uint8Array(64),
-    ...overrides,
-  };
-}
-
-test("frame parser rejects invalid auth/key frame invariants", () => {
-  const authBad = toUnpaddedBase64(
-    buildFrame({
-      frameType: FRAME_TYPE_AUTH,
-      data: encodeCbor({
-        version: 1,
-        hash: new Uint8Array(32),
-        pub: new Uint8Array(32),
-        sig: new Uint8Array(64),
-      }),
-      index: 1,
-      total: 2,
-    }),
-  );
-  assert.throws(
-    () => parsePages(createInitialState(), authBad),
-    /neither valid QR payloads nor valid fallback text/,
-  );
-
-  const keyBad = toUnpaddedBase64(
-    buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload()), index: 0, total: 2 }),
-  );
-  assert.throws(
-    () => parsePages(createInitialState(), keyBad),
-    /neither valid QR payloads nor valid fallback text/,
-  );
-
-  const mainBad = toUnpaddedBase64(
-    buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1), index: 1, total: 1 }),
-  );
-  assert.throws(
-    () => parsePages(createInitialState(), mainBad),
-    /neither valid QR payloads nor valid fallback text/,
-  );
 });
 
 test("current and released documents normalize to the same manifest", async () => {

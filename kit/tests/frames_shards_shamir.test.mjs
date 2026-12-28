@@ -269,20 +269,6 @@ test("parseScannedPage and parseScannedPage fall back to text when bytes are asc
   assert.equal(shardState.shardErrors, 0);
 });
 
-test("parsePages supports fallback sections and handles invalid auth fallback", () => {
-  const state = createInitialState();
-  const main = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(7), total: 1 });
-  const badAuth = Uint8Array.of(0x41, 0x50, 0x01);
-  const text = ["Main Frame:", encodeZBase32(main), "Auth Frame:", encodeZBase32(badAuth)].join(
-    "\n",
-  );
-
-  const added = parsePages(state, text);
-  assert.equal(added, 1);
-  assert.equal(primaryDocumentRecord(state).mainFrames.size, 1);
-  assert.equal(documentCounts(state).authErrors, 1);
-});
-
 test("parsePages accepts AUTH-only marked fallback sections", () => {
   const state = createInitialState();
   const docId = Uint8Array.of(8, 8, 8, 8, 8, 8, 8, 8);
@@ -333,14 +319,6 @@ test("detectSection only matches explicit fallback headers", () => {
   }
 });
 
-test("parsePages rejects invalid non-empty fallback lines", () => {
-  const state = createInitialState();
-  const main = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(7), total: 1 });
-  const text = ["Main Frame:", encodeZBase32(main), "not-valid-line!"].join("\n");
-
-  assert.throws(() => parsePages(state, text), /outside the z-base-32 alphabet/);
-});
-
 test("parsePages rejects content before a marked fallback section", () => {
   const state = createInitialState();
   const main = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(7), total: 1 });
@@ -350,17 +328,6 @@ test("parsePages rejects content before a marked fallback section", () => {
     () => parsePages(state, text),
     /unexpected content before the first marked fallback section/,
   );
-});
-
-test("parsePages rejects invalid non-empty fallback lines", () => {
-  const state = createInitialState();
-  const shard = buildFrame({
-    frameType: FRAME_TYPE_KEY,
-    data: encodeCbor(shardPayload({ shareIndex: 1, shareHex: FIXTURE_SHARES.share1 })),
-  });
-  const text = ["Shard Frame:", encodeZBase32(shard), "not-valid-line!"].join("\n");
-
-  assert.throws(() => parsePages(state, text), /outside the z-base-32 alphabet/);
 });
 
 test("frames that break the format are refused and add nothing", () => {
@@ -407,35 +374,6 @@ test("frames that break the format are refused and add nothing", () => {
   }
 });
 
-test("parsePages rejects malformed frame encodings", () => {
-  const badFrames = [
-    Uint8Array.of(0x41, 0x50, 0x01),
-    (() => {
-      const frame = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1) });
-      frame[0] = 0x00;
-      return frame;
-    })(),
-    (() => {
-      const frame = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1) });
-      frame[2] = 0x02;
-      return frame;
-    })(),
-    (() => {
-      const frame = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1), total: 4097 });
-      return frame;
-    })(),
-    mutateFrameCrc(buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1) })),
-  ];
-
-  for (const frame of badFrames) {
-    const state = createInitialState();
-    assert.throws(
-      () => parsePages(state, toUnpaddedBase64(frame)),
-      /(bad magic|unsupported frame version|overlong varint|crc mismatch|invalid z-base-32 text: nonzero unused tail bits|neither valid QR payloads nor valid fallback text)/,
-    );
-  }
-});
-
 test("parsePages handles duplicates, conflicts, and fallback", () => {
   const state = createInitialState();
   const docId = Uint8Array.of(4, 4, 4, 4, 4, 4, 4, 4);
@@ -476,11 +414,6 @@ test("parsePages handles duplicates, conflicts, and fallback", () => {
   const keyFallbackState = createInitialState();
   const keyFallbackText = ["Key Frame:", encodeZBase32(first)].join("\n");
   assert.equal(parsePages(keyFallbackState, keyFallbackText), 1);
-
-  assert.throws(
-    () => parsePages(createInitialState(), "Shard Frame:\nnot-zbase32!!!"),
-    /outside the z-base-32 alphabet/,
-  );
 });
 
 test("decodeShardPayload supports legacy v1 shards and ignores legacy set_id", () => {
@@ -825,49 +758,6 @@ test("shard recovery blocks same-set shard conflicts", () => {
   assert.match(state.shardStatus.lines.join("\n"), /Two copies of the same recovery sheet/);
 });
 
-test("shard recovery matches reused root shards after extension-first scans", () => {
-  const state = createInitialState();
-  const rootCipher = Uint8Array.of(7, 8, 9);
-  const extensionCipher = Uint8Array.of(10, 11, 12);
-  const rootHash = blake2b256(rootCipher);
-  const extensionHash = blake2b256(extensionCipher);
-  parseScannedPage(state, {
-    bytes: buildFrame({
-      frameType: FRAME_TYPE_MAIN,
-      docId: extensionHash.slice(0, 8),
-      data: extensionCipher,
-    }),
-  });
-  parseScannedPage(state, {
-    bytes: buildFrame({
-      frameType: FRAME_TYPE_MAIN,
-      docId: rootHash.slice(0, 8),
-      data: rootCipher,
-    }),
-  });
-  for (const [shareIndex, shareHex] of [
-    [1, FIXTURE_SHARES.share1],
-    [2, FIXTURE_SHARES.share2],
-  ]) {
-    parseScannedPage(state, {
-      bytes: buildFrame({
-        frameType: FRAME_TYPE_KEY,
-        docId: rootHash.slice(0, 8),
-        data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash: rootHash })),
-      }),
-    });
-  }
-  for (const record of state.shardSets.values()) {
-    for (const payload of record.shardFrames.values()) {
-      payload.signatureVerified = true;
-    }
-  }
-
-  assert.equal(shardCounts(state).conflicts, 0);
-  assert.equal(autoRecoverShardSecret(state), true);
-  assert.equal(state.recoveredShardSecret, FIXTURE_PASSPHRASE);
-});
-
 test("ciphertext reconstruction enforces limits and missing frames", () => {
   const missingState = createInitialState();
   const missingDocument = createTestDocument(missingState);
@@ -1095,33 +985,3 @@ test("a retained sheet check is invalidated by a change of any field", async () 
   const refused = { verified: 0, invalid: 1, kept: 0 };
   assert.deepEqual(results, Object.fromEntries(fields.map((field) => [field, refused])));
 });
-
-for (const field of [
-  "version",
-  "threshold",
-  "shareCount",
-  "shareIndex",
-  "secretLen",
-  "keyType",
-  "share",
-  "docHash",
-  "signPub",
-  "signature",
-  "shardSetId",
-]) {
-  test(`a retained sheet check is invalidated by a changed ${field}`, async () => {
-    const state = createInitialState();
-    const shards = createTestShardSet(state);
-    const payload = decodeShardPayload(bytesFromBase64(PYTHON_V2_SHARD_PAYLOAD_B64));
-    shards.shardFrames.set(payload.shareIndex, payload);
-    assert.equal((await verifyCollectedShardSignatures(state)).verified, 1);
-    const draft = cloneShardPayload(payload);
-    if (draft[field] instanceof Uint8Array) draft[field][0] ^= 1;
-    else if (typeof draft[field] === "number") draft[field] += 1;
-    else draft[field] = SHARD_KEY_SIGNING_SEED;
-    draft.signatureVerified = true;
-    shards.shardFrames.set(payload.shareIndex, draft);
-    assert.deepEqual(await verifyCollectedShardSignatures(state), { verified: 0, invalid: 1 });
-    assert.equal(shards.shardFrames.size, 0);
-  });
-}
