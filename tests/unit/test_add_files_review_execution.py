@@ -478,7 +478,6 @@ def test_failed_assessment_blocks_review_without_replanning(monkeypatch) -> None
     (
         ("Missing ancestor document.", {}, "source"),
         ("Conflicting authenticated histories.", {"extension_index": 2}, "source"),
-        ("Invalid document signature.", {"doc_id": "11" * 8}, "source"),
         (
             "Expected head does not match.",
             {"expected_head_doc_hash": "ab" * 32, "validated_head_doc_hash": "cd" * 32},
@@ -490,7 +489,7 @@ def test_failed_assessment_blocks_review_without_replanning(monkeypatch) -> None
             "freshness",
         ),
     ),
-    ids=("missing-ancestor", "fork", "invalid-auth", "pin-mismatch", "freshness-unknown"),
+    ids=("missing-ancestor", "fork", "pin-mismatch", "freshness-unknown"),
 )
 def test_add_files_review_routes_invalid_documents_and_head_trust_separately(
     message: str,

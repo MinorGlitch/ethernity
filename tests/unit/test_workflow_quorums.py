@@ -11,6 +11,15 @@ from ethernity.workflows.shared.requests import BackupRequest, ReplacementRecove
 
 Operation = Literal["backup", "replacement"]
 
+INVALID_BOUNDS = (
+    (0, 3, "threshold must be >= 1"),
+    (-1, 3, "threshold must be >= 1"),
+    (256, 256, "threshold must be <= 255"),
+    (2, 0, "count must be >="),
+    (3, 2, "count must be >="),
+    (2, 256, "count must be <= 255"),
+)
+
 
 def _validate_quorum(
     operation: Operation, signing: bool, threshold: int | None, count: int | None
@@ -47,26 +56,31 @@ def _validate_quorum(
     replacement_service._validate_replacement_args(replacement)
 
 
-@pytest.mark.parametrize("operation", ["backup", "replacement"])
-@pytest.mark.parametrize("signing", [False, True])
-@pytest.mark.parametrize("threshold,count", [(1, 1), (1, 255), (2, 3), (255, 255)])
+@pytest.mark.parametrize(
+    "operation,signing,threshold,count",
+    [
+        ("backup", False, 1, 1),
+        ("backup", False, 1, 255),
+        ("backup", False, 2, 3),
+        ("backup", False, 255, 255),
+        ("backup", True, 2, 3),
+        ("replacement", False, 2, 3),
+        ("replacement", True, 2, 3),
+    ],
+)
 def test_workflow_quorum_accepts_valid_bounds(
     operation: Operation, signing: bool, threshold: int, count: int
 ) -> None:
     _validate_quorum(operation, signing, threshold, count)
 
 
-@pytest.mark.parametrize("operation", ["backup", "replacement"])
-@pytest.mark.parametrize("signing", [False, True])
 @pytest.mark.parametrize(
-    "threshold,count,reason",
+    "operation,signing,threshold,count,reason",
     [
-        (0, 3, "threshold must be >= 1"),
-        (-1, 3, "threshold must be >= 1"),
-        (256, 256, "threshold must be <= 255"),
-        (2, 0, "count must be >="),
-        (3, 2, "count must be >="),
-        (2, 256, "count must be <= 255"),
+        *(("backup", False, *bounds) for bounds in INVALID_BOUNDS),
+        ("backup", True, 2, 256, "count must be <= 255"),
+        *(("replacement", False, *bounds) for bounds in INVALID_BOUNDS),
+        *(("replacement", True, *bounds) for bounds in INVALID_BOUNDS),
     ],
 )
 def test_workflow_quorum_rejects_invalid_bounds(

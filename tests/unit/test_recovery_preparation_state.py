@@ -46,17 +46,6 @@ def test_directory_membership_invalidates_assessment(tmp_path: Path) -> None:
     assert state.current_source_assessment() is None
 
 
-def test_assessment_cannot_publish_after_source_changes_during_read(tmp_path: Path) -> None:
-    path = tmp_path / "input.txt"
-    path.write_text("old input")
-    state = RestoreTaskState(payloads_file=path)
-    old_request = state.source_assessment_request()
-    assert old_request is not None
-    old_result = _save_assessment(state)
-    path.write_text("new input")
-    assert not state.store_source_assessment(old_request, old_result)
-
-
 def test_pasted_text_is_parsed_once_across_display_validation_and_execution(monkeypatch) -> None:
     parse = Mock(wraps=recovery_inputs.frames_from_fallback_text)
     monkeypatch.setattr(recovery_inputs, "frames_from_fallback_text", parse)

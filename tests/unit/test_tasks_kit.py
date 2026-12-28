@@ -146,15 +146,21 @@ def test_a_name_that_is_no_pdf_is_a_problem() -> None:
 
 def test_an_empty_name_and_a_file_in_place_of_the_folder_are_refused(tmp_path: Path) -> None:
     (tmp_path / "not-a-folder").write_text("occupied", encoding="utf-8")
+    with_a_web_page = PrintKitTaskState(output_path=Path(""), save_html=True)
     cases = (
-        (Path(""), "KIT_OUTPUT_REQUIRED"),
-        (tmp_path / "not-a-folder" / "kit.pdf", "KIT_OUTPUT_PARENT_INVALID"),
+        (PrintKitTaskState(output_path=Path("")), "KIT_OUTPUT_REQUIRED"),
+        (with_a_web_page, "KIT_OUTPUT_REQUIRED"),
+        (
+            PrintKitTaskState(output_path=tmp_path / "not-a-folder" / "kit.pdf"),
+            "KIT_OUTPUT_PARENT_INVALID",
+        ),
     )
-    for output_path, code in cases:
-        validation = PrintKitTaskState(output_path=output_path).validate_task()
-        assert not validation.ready
-        assert [issue.code for issue in validation.issues] == [code]
-        assert validation.sections[0].status == "blocked"
+    for state, code in cases:
+        validation = state.validate_task()
+        assert not validation.ready, state
+        assert [issue.code for issue in validation.issues] == [code], state
+        assert validation.sections[0].status == "blocked", state
+    assert with_a_web_page.preview().items[0].detail == "Choose a PDF file name."
 
 
 @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs folder rights")
@@ -219,7 +225,7 @@ def test_a_kit_that_can_not_be_counted_blocks_and_says_why() -> None:
 
 
 def test_the_pages_are_counted_without_leaving_a_file(tmp_path: Path) -> None:
-    state = PrintKitTaskState(output_path=tmp_path / "new" / "kit.pdf")
+    state = PrintKitTaskState(output_path=tmp_path / "new" / "kit.pdf", save_html=True)
     count = count_kit(state)
     assert count.key == state.count_key()
     assert count.pages is not None
@@ -227,11 +233,12 @@ def test_the_pages_are_counted_without_leaving_a_file(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_both_kinds_can_be_counted_from_one_kit() -> None:
+def test_both_kinds_can_be_counted_from_one_kit(tmp_path: Path) -> None:
     state = PrintKitTaskState()
     count = count_kit(state, "scanner")
     assert count.key == state.count_key("scanner") != state.count_key()
     assert state.variant == "lean"
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("level", ("Q", "H"))
@@ -273,6 +280,8 @@ def test_counting_can_be_stopped() -> None:
 def test_an_approved_kit_is_made_and_names_its_pages(tmp_path: Path) -> None:
     state = PrintKitTaskState(output_path=Path("kit.pdf"))
     result = ApprovedKit.of(state, may_replace=False).execute()
+    assert result.output_paths == (tmp_path / "kit.pdf",)
+    assert list(tmp_path.iterdir()) == [tmp_path / "kit.pdf"]
     (document,) = result.documents
     assert document.path == tmp_path / "kit.pdf"
     assert document.pages == len(PdfReader(tmp_path / "kit.pdf").pages) == count_kit(state).pages
@@ -315,12 +324,6 @@ def test_the_kit_is_saved_as_a_web_page_next_to_the_pdf(tmp_path: Path, variant:
     assert any("HTML" in step for step in result.next_steps)
 
 
-def test_no_web_page_is_saved_unless_it_was_asked_for(tmp_path: Path) -> None:
-    result = PrintKitTaskState(output_path=tmp_path / "kit.pdf").execute()
-    assert result.output_paths == (tmp_path / "kit.pdf",)
-    assert list(tmp_path.iterdir()) == [tmp_path / "kit.pdf"]
-
-
 def test_a_web_page_that_is_there_is_named_before_it_is_replaced(tmp_path: Path) -> None:
     (tmp_path / "kit.html").write_bytes(b"old")
     state = PrintKitTaskState(output_path=tmp_path / "kit.pdf")
@@ -340,24 +343,12 @@ def test_a_folder_in_the_way_of_the_web_page_is_refused(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == [tmp_path / "kit.html"]
 
 
-def test_an_empty_name_is_refused_in_words_also_with_a_web_page() -> None:
-    state = PrintKitTaskState(output_path=Path(""), save_html=True)
-    assert [issue.code for issue in state.validate_task().issues] == ["KIT_OUTPUT_REQUIRED"]
-    assert state.preview().items[0].detail == "Choose a PDF file name."
-
-
 def test_the_command_asks_for_the_web_page(tmp_path: Path) -> None:
     command = ["print-kit", "--output", "kit.pdf", "--preview"]
     assert "kit.html" not in CliRunner().invoke(cli, command).output
     result = CliRunner().invoke(cli, [*command, "--save-html"])
     assert result.exit_code == 0
     assert "kit.html" in result.output
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_counting_the_pages_saves_no_web_page(tmp_path: Path) -> None:
-    state = PrintKitTaskState(output_path=tmp_path / "kit.pdf", save_html=True)
-    assert count_kit(state).pages is not None
     assert list(tmp_path.iterdir()) == []
 
 

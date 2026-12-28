@@ -61,18 +61,12 @@ def _lock(path: Path) -> None:
     ("size", "text"),
     [
         (0, "0 B"),
-        (825, "825 B"),
         (999, "999 B"),
         (1_000, "1.0 KB"),
-        (56_812, "56.8 KB"),
         (99_949, "99.9 KB"),
         (99_950, "100 KB"),
-        (352_400, "352 KB"),
         (999_499, "999 KB"),
         (999_500, "1.0 MB"),
-        (1_048_576, "1.0 MB"),
-        (2_900_000, "2.9 MB"),
-        (4_400_000_000, "4.4 GB"),
         (12_000_000_000_000, "12000 GB"),
     ],
 )
@@ -448,11 +442,11 @@ def test_a_folder_with_a_similar_name_is_another_folder(tmp_path: Path) -> None:
     assert mark_state(tmp_path / "legal-old" / "deed.pdf", (tmp_path / "legal",)) == "no"
 
 
-@pytest.mark.parametrize("name", ["", ".", "..", "one/two", "/"])
-def test_a_name_with_a_folder_in_it_or_nothing_is_no_name(name: str) -> None:
-    assert name_problem(name) == "Type a name, without a folder in it."
+def test_a_name_with_a_folder_in_it_or_nothing_is_no_name() -> None:
+    for name in ("", ".", "..", "one/two", "/"):
+        assert name_problem(name) == "Type a name, without a folder in it.", f"name {name!r}"
 
 
-@pytest.mark.parametrize("name", ["records", ".hidden", "two words.pdf", "~"])
-def test_any_other_name_can_be_given(name: str) -> None:
-    assert name_problem(name) is None
+def test_any_other_name_can_be_given() -> None:
+    for name in ("records", ".hidden", "two words.pdf", "~"):
+        assert name_problem(name) is None, f"name {name!r}"

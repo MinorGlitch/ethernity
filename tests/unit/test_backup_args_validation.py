@@ -32,24 +32,6 @@ class TestBackupArgsValidation(unittest.TestCase):
             validate_backup_request(args)
         self.assertIn("qr chunk size", str(ctx.exception).lower())
 
-    def test_shard_count_over_255_rejected(self) -> None:
-        args = BackupRequest(shard_threshold=2, shard_count=256)
-        with self.assertRaises(ValueError) as ctx:
-            validate_backup_request(args)
-        self.assertIn("shard count", str(ctx.exception).lower())
-
-    def test_signing_key_shard_count_over_255_rejected(self) -> None:
-        args = BackupRequest(
-            shard_threshold=2,
-            shard_count=3,
-            signing_key_mode="sharded",
-            signing_key_shard_threshold=2,
-            signing_key_shard_count=256,
-        )
-        with self.assertRaises(ValueError) as ctx:
-            validate_backup_request(args)
-        self.assertIn("signing key shard count", str(ctx.exception).lower())
-
     def test_base_dir_existence_is_not_validated_in_preflight(self) -> None:
         args = BackupRequest(base_dir="~/definitely-missing")
         validate_backup_request(args)

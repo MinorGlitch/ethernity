@@ -32,10 +32,9 @@ def test_task_paper_sizes_normalize_on_load_assignment_and_json_round_trip(
     assert restored.model_dump()["paper_size"] == "A4"
 
 
-@pytest.mark.parametrize("state_type", _TASK_STATE_TYPES)
-def test_task_paper_sizes_reject_unregistered_names(state_type: type[BaseModel]) -> None:
+def test_task_paper_sizes_reject_unregistered_names() -> None:
     with pytest.raises(ValidationError, match="unknown paper size"):
-        state_type.model_validate({"paper_size": "TABLOID"})
+        AddFilesTaskState.model_validate({"paper_size": "TABLOID"})
 
 
 def test_add_files_preserves_unspecified_paper_size() -> None:

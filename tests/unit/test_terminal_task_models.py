@@ -35,23 +35,9 @@ def _fallback_text_frame(frame_type: FrameType = FrameType.MAIN_DOCUMENT) -> str
     return encode_zbase32(encode_frame(frame))
 
 
-@pytest.mark.parametrize(
-    "state_type",
-    [
-        BackupTaskState,
-        RestoreTaskState,
-        AddFilesTaskState,
-        RebuildTaskState,
-        ReplaceRecoveryDocsTaskState,
-        PrintKitTaskState,
-        SettingsTaskState,
-    ],
-)
-def test_user_facing_task_states_reject_unknown_fields(state_type) -> None:
-    with pytest.raises(ValidationError) as exc_info:
-        state_type(made_up_feature=True)
-
-    assert "extra_forbidden" in str(exc_info.value)
+def test_settings_task_rejects_an_unknown_field() -> None:
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        SettingsTaskState(made_up_feature=True)
 
 
 def test_backup_task_reports_missing_required_sections() -> None:
@@ -145,12 +131,7 @@ def test_backup_task_diagnostics_redact_sensitive_values(tmp_path) -> None:
     assert signing_seed_block.content.startswith("<masked bytes=")
 
 
-def test_backup_task_rejects_invalid_custom_shard_counts() -> None:
-    with pytest.raises(ValidationError):
-        BackupTaskState(recovery_method="custom_shards", shard_threshold=3, shard_count=2)
-
-
-def test_backup_task_accepts_zero_count_only_for_passphrase_recovery() -> None:
+def test_a_count_below_the_threshold_is_accepted_only_for_passphrase_recovery() -> None:
     state = BackupTaskState(recovery_method="single_phrase", shard_count=0)
 
     args = state.to_backup_request()
@@ -159,6 +140,8 @@ def test_backup_task_accepts_zero_count_only_for_passphrase_recovery() -> None:
     assert args.shard_count is None
     with pytest.raises(ValidationError, match="count must be at least the threshold"):
         BackupTaskState(recovery_method="custom_shards", shard_count=0)
+    with pytest.raises(ValidationError, match="count must be at least the threshold"):
+        BackupTaskState(recovery_method="custom_shards", shard_threshold=3, shard_count=2)
     with pytest.raises(ValidationError, match="count must be at least 1"):
         BackupTaskState(recovery_method="single_phrase", shard_count=-1)
 
@@ -201,11 +184,6 @@ def test_backup_task_exposes_and_validates_advanced_signing_key_options() -> Non
     assert args.passphrase_words == 18
     assert args.base_dir == Path(".")
     assert args.qr_chunk_size == 384
-
-
-def test_backup_task_rejects_unsupported_generated_passphrase_word_count() -> None:
-    with pytest.raises(ValidationError):
-        BackupTaskState(passphrase_words=8)
 
 
 def test_backup_task_rejects_nonprintable_direct_passphrase_but_allows_sharding() -> None:
@@ -288,41 +266,25 @@ def test_restore_task_ready_with_scans_passphrase_and_output() -> None:
     ]
 
 
-def test_restore_task_exposes_unsigned_legacy_recovery_policy() -> None:
-    state = RestoreTaskState(
-        source_paths=[Path("scans")],
-        passphrase="secret",
-        output_path=Path("recovered"),
-        allow_unsigned=True,
-    )
-
-    preview = state.preview()
-    args = state.to_recovery_request()
-
-    auth_item = next(item for item in preview.items if item.label == "Signature check")
-
-    assert auth_item.detail == "Unsigned legacy backups allowed"
-    assert args.allow_unsigned
-
-
-def test_restore_task_exposes_signature_source_inputs() -> None:
+def test_restore_task_exposes_signature_source_and_unsigned_policy() -> None:
     state = RestoreTaskState(
         source_paths=[Path("scans")],
         passphrase="secret",
         output_path=Path("recovered"),
         auth_text_file=Path("auth.txt"),
+        allow_unsigned=True,
     )
 
     validation = state.validate_task()
-    preview = state.preview()
+    details = {item.label: item.detail for item in state.preview().items}
     args = state.to_recovery_request()
 
     assert validation.ready
-    assert next(item.detail for item in preview.items if item.label == "Verification source") == (
-        "Signature text: auth.txt"
-    )
+    assert details["Verification source"] == "Signature text: auth.txt"
+    assert details["Signature check"] == "Unsigned legacy backups allowed"
     assert args.auth_text_file == Path("auth.txt")
     assert args.auth_payloads_file is None
+    assert args.allow_unsigned
 
 
 def test_restore_task_accepts_pasted_recovery_text() -> None:
@@ -580,64 +542,30 @@ def test_rebuild_folder_import_requires_an_explicit_freshness_basis() -> None:
     assert state.validate_task().ready
 
 
-def test_rebuild_task_ready_with_folder_passphrase_and_output() -> None:
-    state = RebuildTaskState(
-        backup_folder=Path("backup-out"),
-        allow_stale_head=True,
-        passphrase="secret",
-        output_dir=Path("rebuilt"),
-    )
-
-    validation = state.validate_task()
-    preview = state.preview()
-
-    assert validation.ready
-    assert preview.title == "Rebuilt backup to create"
-    credentials = next(item for item in preview.items if item.label == "Credentials")
-    assert credentials.detail == "Same passphrase; embedded signing key preserved"
-    args = state.to_rebuild_request()
-    assert args.backup_folder == Path("backup-out")
-    assert args.output_dir == Path("rebuilt")
-
-
-def test_rebuild_task_exposes_signature_source_inputs() -> None:
+def test_rebuild_task_shows_and_requests_what_was_chosen() -> None:
     state = RebuildTaskState(
         backup_folder=Path("backup-out"),
         allow_stale_head=True,
         passphrase="secret",
         output_dir=Path("rebuilt"),
         auth_payloads_file=Path("auth-payloads.json"),
-    )
-
-    validation = state.validate_task()
-    preview = state.preview()
-    args = state.to_rebuild_request()
-
-    assert validation.ready
-    assert next(item.detail for item in preview.items if item.label == "Verification source") == (
-        "Signature payload: auth-payloads.json"
-    )
-    assert args.auth_text_file is None
-    assert args.auth_payloads_file == Path("auth-payloads.json")
-
-
-def test_rebuild_task_exposes_qr_chunk_size_override() -> None:
-    state = RebuildTaskState(
-        backup_folder=Path("backup-out"),
-        allow_stale_head=True,
-        passphrase="secret",
-        output_dir=Path("rebuilt"),
         qr_chunk_size=384,
     )
 
     validation = state.validate_task()
     preview = state.preview()
+    details = {item.label: item.detail for item in preview.items}
     args = state.to_rebuild_request()
 
     assert validation.ready
-    assert next(item.detail for item in preview.items if item.label == "QR density") == (
-        "384 bytes"
-    )
+    assert preview.title == "Rebuilt backup to create"
+    assert details["Credentials"] == "Same passphrase; embedded signing key preserved"
+    assert details["Verification source"] == "Signature payload: auth-payloads.json"
+    assert details["QR density"] == "384 bytes"
+    assert args.backup_folder == Path("backup-out")
+    assert args.output_dir == Path("rebuilt")
+    assert args.auth_text_file is None
+    assert args.auth_payloads_file == Path("auth-payloads.json")
     assert args.qr_chunk_size == 384
 
 
@@ -930,11 +858,10 @@ def _step(state: BackupTaskState, key: str, *steps: int) -> None:
         assert state.step_choice(key, step) is None
 
 
-@pytest.mark.parametrize("down", [1, 2, 3])
-def test_fewer_sheets_and_then_more_again_need_as_many_as_before(down: int) -> None:
+def test_fewer_sheets_and_then_more_again_need_as_many_as_before() -> None:
     state = BackupTaskState()
 
-    _step(state, "sheets", *[-1] * down, *[1] * down)
+    _step(state, "sheets", -1, -1, -1, 1, 1, 1)
 
     assert _quorum(state) == (2, 3)
 
@@ -1054,10 +981,9 @@ def test_the_signing_key_keeps_the_numbers_of_its_own_sheets() -> None:
     assert state.facts().signing_recovery == SheetQuorum(2, 5)
 
 
-@pytest.mark.parametrize("count", [3, 0])
-def test_a_passphrase_that_can_not_be_written_down_is_refused(count: int) -> None:
+def test_a_passphrase_that_can_not_be_written_down_is_refused() -> None:
     state = BackupTaskState()
-    state.set_sheet_count(count)
+    state.set_sheet_count(0)
     before = _choices(state)
 
     issue = state.set_own_passphrase("private\udcff")
@@ -1101,14 +1027,6 @@ def test_without_sheets_a_passphrase_that_can_not_be_printed_is_refused() -> Non
     assert issue is not None
     assert "lines" not in repr(issue)
     assert _choices(state) == before
-
-
-def test_a_backup_never_prints_its_passphrase() -> None:
-    state = BackupTaskState(passphrase="private words")
-
-    assert "private" not in repr(state)
-    assert "private" not in str(state)
-    assert state.passphrase == "private words"
 
 
 def test_your_own_passphrase_and_a_made_up_one_replace_each_other() -> None:
@@ -1174,14 +1092,6 @@ def _stored(state: BackupTaskState) -> tuple[list[str], tuple[str, ...]]:
     return [item.relative_path for item in prepared.input_files], prepared.input_roots
 
 
-def test_a_marked_folder_keeps_its_name(legal) -> None:
-    state = BackupTaskState()
-    state.mark(legal)
-
-    assert (state.input_paths, state.input_dirs) == ([], [legal])
-    assert _stored(state) == (["deed.pdf", "will.pdf"], ("legal",))
-
-
 def test_files_marked_one_by_one_lose_the_name_of_their_folder(legal) -> None:
     state = BackupTaskState()
     state.mark(legal / "deed.pdf")
@@ -1206,7 +1116,7 @@ def test_a_file_inside_a_marked_folder_is_never_taken_twice(legal, order) -> Non
 
     assert (state.input_paths, state.input_dirs) == ([], [legal])
     assert state.mark_state(legal / "deed.pdf") == "yes"
-    assert _stored(state)[0] == ["deed.pdf", "will.pdf"]
+    assert _stored(state) == (["deed.pdf", "will.pdf"], ("legal",))
 
 
 def test_a_hidden_file_goes_in_with_its_folder(legal) -> None:

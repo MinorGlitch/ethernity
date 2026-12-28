@@ -18,6 +18,7 @@ from ethernity.tasks.presentation.recovery import (
     unlock_input_summary,
 )
 from ethernity.tasks.rebuild import RebuildTaskState
+from ethernity.tasks.recovery_check import GeneratedRecoveryCheckRequest
 from ethernity.tasks.recovery_inputs import (
     ParsedRecoveryText,
     has_recovery_source,
@@ -25,6 +26,8 @@ from ethernity.tasks.recovery_inputs import (
 )
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
+from ethernity.tasks.source_assessment import SourceSelection
+from ethernity.workflows.shared.requests import RecoveryRequest
 
 SECRET = "zulu-marmalade-4471"
 # The fields of each task that hold what was typed or read to open a backup.
@@ -112,10 +115,11 @@ def test_a_task_never_shows_what_was_typed_to_open_a_backup(
     } - {"design", "expected_head_doc_hash", "extension_doc_hash"}
     assert texts == secret_fields, "A new text field: is it a secret?"
 
-    state = task(**dict.fromkeys(secret_fields, SECRET))
+    state = task(**dict.fromkeys(secret_fields, SECRET), config_path=Path("settings.toml"))
 
     assert all(getattr(state, name) == SECRET for name in secret_fields)
     for shown in (repr(state), str(state), repr([state.model_copy()])):
+        assert "settings.toml" in shown
         assert SECRET not in shown
         assert not any(f"{name}=" in shown for name in secret_fields)
 
@@ -125,6 +129,28 @@ def test_read_recovery_text_is_not_shown() -> None:
 
     assert parsed.text == SECRET
     assert SECRET not in repr(parsed)
+
+
+def test_a_chosen_source_does_not_show_pasted_recovery_text() -> None:
+    selection = SourceSelection(
+        source_kind="recovery_text",
+        source_summary="1 line",
+        issue_section="source",
+        recovery_text=SECRET,
+    )
+
+    assert SECRET not in repr(selection)
+    assert SECRET not in repr(selection.snapshot())
+
+
+def test_a_check_of_new_pages_does_not_show_the_passphrase() -> None:
+    request = GeneratedRecoveryCheckRequest(
+        documents=(Path("backup.pdf"),),
+        passphrase=SECRET,
+        base_request=RecoveryRequest(passphrase=SECRET),
+    )
+
+    assert SECRET not in repr(request)
 
 
 @pytest.mark.parametrize(
@@ -145,7 +171,6 @@ def test_an_error_about_a_task_never_repeats_a_value(
     attempts: list[Callable[[], object]] = [
         # What was typed ends up in the wrong field, or in a wrong form.
         lambda: setattr(state, "config_path", [SECRET]),
-        lambda: task(unknown=SECRET),
         lambda: task.model_validate(SECRET),
         *(partial(setattr, state, name, [SECRET]) for name in secret_fields),
         # Something else is wrong while the task holds a secret.
@@ -158,3 +183,7 @@ def test_an_error_about_a_task_never_repeats_a_value(
             attempt()
         assert SECRET not in str(refused.value)
         assert SECRET not in repr(refused.value)
+    with pytest.raises(ValidationError, match="extra_forbidden") as refused:
+        task(unknown=SECRET)
+    assert SECRET not in str(refused.value)
+    assert SECRET not in repr(refused.value)
