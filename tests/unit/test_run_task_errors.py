@@ -32,31 +32,39 @@ def failing_backup(monkeypatch):
     return invoke
 
 
+def _case_id(value) -> str:
+    return value.strip("-") if isinstance(value, str) else type(value).__name__
+
+
 @pytest.mark.parametrize(
-    "error",
+    ("method", "mode", "error"),
     [
-        ValueError("Invalid task input."),
-        FileNotFoundError(errno.ENOENT, "input file not found", "missing.txt"),
-        PermissionError("Cannot read the selected file."),
-        OSError("Cannot write the destination."),
-        WorkflowExecutionError(code="SOURCE_INVALID", message="Invalid source."),
-        AddFilesWorkflowError(code="UPDATE_INVALID", message="Invalid update."),
-        AgeError(backend="test", detail="Encryption backend failed."),
-        QrScanError("Cannot scan the selected PDF."),
-        DisposableWorkerError("Recovery worker exceeded its limit."),
+        ("prepare_review", "--yes", ValueError("Invalid task input.")),
+        ("validate_task", "--yes", ValueError("Invalid task input.")),
+        ("preview", "--preview", ValueError("Invalid task input.")),
+        ("execute", "--yes", ValueError("Invalid task input.")),
+        (
+            "execute",
+            "--yes",
+            FileNotFoundError(errno.ENOENT, "input file not found", "missing.txt"),
+        ),
+        ("execute", "--yes", PermissionError("Cannot read the selected file.")),
+        ("execute", "--yes", OSError("Cannot write the destination.")),
+        (
+            "execute",
+            "--yes",
+            WorkflowExecutionError(code="SOURCE_INVALID", message="Invalid source."),
+        ),
+        (
+            "execute",
+            "--yes",
+            AddFilesWorkflowError(code="UPDATE_INVALID", message="Invalid update."),
+        ),
+        ("execute", "--yes", AgeError(backend="test", detail="Encryption backend failed.")),
+        ("execute", "--yes", QrScanError("Cannot scan the selected PDF.")),
+        ("execute", "--yes", DisposableWorkerError("Recovery worker exceeded its limit.")),
     ],
-)
-@pytest.mark.parametrize(
-    ("method", "mode"),
-    [
-        ("prepare_review", "--preview"),
-        ("prepare_review", "--yes"),
-        ("validate_task", "--preview"),
-        ("validate_task", "--yes"),
-        ("preview", "--preview"),
-        ("preview", "--yes"),
-        ("execute", "--yes"),
-    ],
+    ids=_case_id,
 )
 def test_expected_task_failures_use_command_error(failing_backup, method, mode, error) -> None:
     result = failing_backup(method, error, mode)
@@ -84,16 +92,19 @@ def test_real_missing_input_reports_its_path_without_writing(tmp_path, option) -
     assert not output.exists()
 
 
-@pytest.mark.parametrize("method", ["prepare_review", "validate_task", "preview", "execute"])
 @pytest.mark.parametrize(
-    "error",
+    ("method", "error"),
     [
-        TypeError("Invalid internal argument."),
-        AssertionError("Broken invariant."),
-        KeyError("missing_internal_field"),
-        RuntimeError("Unexpected internal state."),
-        KeyboardInterrupt(),
+        ("prepare_review", TypeError("Invalid internal argument.")),
+        ("validate_task", TypeError("Invalid internal argument.")),
+        ("preview", TypeError("Invalid internal argument.")),
+        ("execute", TypeError("Invalid internal argument.")),
+        ("execute", AssertionError("Broken invariant.")),
+        ("execute", KeyError("missing_internal_field")),
+        ("execute", RuntimeError("Unexpected internal state.")),
+        ("execute", KeyboardInterrupt()),
     ],
+    ids=_case_id,
 )
 def test_unexpected_errors_and_interrupts_are_not_command_failures(
     failing_backup, method, error

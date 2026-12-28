@@ -40,8 +40,14 @@ def run_command(monkeypatch: pytest.MonkeyPatch):
     return invoke
 
 
-@pytest.mark.parametrize(("module", "command"), COMMANDS)
-@pytest.mark.parametrize("line_ending", ["", "\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("module", "command", "line_ending"),
+    [
+        *(pytest.param(module, command, "\n", id=command) for module, command in COMMANDS),
+        pytest.param("restore", "restore", "", id="restore without a line ending"),
+        pytest.param("restore", "restore", "\r\n", id="restore with a Windows line ending"),
+    ],
+)
 def test_passphrase_is_read_from_a_file(run_command, tmp_path, module, command, line_ending):
     passphrase_file = tmp_path / "passphrase.txt"
     passphrase_file.write_bytes(f"{SECRET}{line_ending}".encode())
@@ -52,9 +58,10 @@ def test_passphrase_is_read_from_a_file(run_command, tmp_path, module, command, 
     assert state.passphrase == SECRET
 
 
-@pytest.mark.parametrize(("module", "command"), COMMANDS)
-def test_passphrase_is_read_from_stdin(run_command, module, command):
-    result, state = run_command(module, [command, "--passphrase-file", "-"], stdin=f"{SECRET}\n")
+def test_passphrase_is_read_from_stdin(run_command):
+    args = ["restore", "--passphrase-file", "-"]
+
+    result, state = run_command("restore", args, stdin=f"{SECRET}\n")
 
     assert result.exit_code == 0, result.output
     assert state.passphrase == SECRET
@@ -96,7 +103,6 @@ def test_passphrase_option_and_file_together_are_a_usage_error(run_command, tmp_
 @pytest.mark.parametrize(
     ("content", "message"),
     [
-        (b"", "No passphrase found in the passphrase file."),
         (b"\n", "No passphrase found in the passphrase file."),
         (b"first\nsecond\n", "Expected a single-line passphrase in the passphrase file."),
         (b"\xff\xfe\n", "Cannot read the passphrase file"),

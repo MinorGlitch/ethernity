@@ -133,6 +133,7 @@ def test_backup_without_saved_settings_keeps_the_recommended_setup(run_command):
     assert (state.design, state.paper_size) == ("sentinel", "A4")
     assert state.base_dir is None
     assert state.output_dir is None
+    assert state.to_backup_request().output_dir is None
 
 
 @pytest.mark.parametrize(
