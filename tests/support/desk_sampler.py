@@ -82,6 +82,10 @@ class OpenStand:
     desk: Desk
     pilot: Pilot[Any]
 
+    async def wait_to_see(self, *words: str) -> None:
+        """Wait for words on screen. A failure shows the screen."""
+        await self.desk.until(lambda: self.desk.sees(*words), " and ".join(map(repr, words)))
+
     async def press(self, *keys: str) -> None:
         await self.desk.press(*keys)
         await self.pilot.pause()

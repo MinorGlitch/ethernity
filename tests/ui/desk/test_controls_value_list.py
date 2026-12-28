@@ -158,13 +158,13 @@ def test_a_click_beside_the_arrows_only_lights_the_row() -> None:
 
 def test_enter_or_a_click_opens_what_is_picked_in_a_dialog() -> None:
     async def check(opened: OpenStand, values: ValueList) -> None:
-        assert opened.desk.sees("←→ change")
+        await opened.wait_to_see("←→ change")
         assert not opened.desk.sees("enter choose")
         await opened.press("enter")
         assert picked(opened) == []
 
         await opened.press("down", "down")
-        assert opened.desk.sees("enter choose")
+        await opened.wait_to_see("enter choose")
         assert not opened.desk.sees("←→ change")
         await opened.press("enter", "left", "right")
         assert picked(opened) == ["base"]

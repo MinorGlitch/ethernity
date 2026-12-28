@@ -400,7 +400,7 @@ def test_left_on_a_file_goes_to_its_folder() -> None:
 
 def test_enter_chooses_only_where_something_is_chosen() -> None:
     async def choosing(opened: OpenStand, tree: FileTree) -> None:
-        assert opened.desk.sees("enter choose")
+        await opened.wait_to_see("enter choose")
         assert not opened.desk.sees("space mark")
         await opened.press("down", "enter", "space")
         assert [message.row.key for message in opened.screen.heard(FileTree.Chosen)] == ["/r/legal"]
@@ -411,7 +411,7 @@ def test_enter_chooses_only_where_something_is_chosen() -> None:
         assert marked(opened) == []
 
     async def marking(opened: OpenStand, tree: FileTree) -> None:
-        assert opened.desk.sees("space mark", "→ open folder")
+        await opened.wait_to_see("space mark", "→ open folder")
         assert not opened.desk.sees("enter choose")
         await opened.press("enter")
         assert opened.screen.heard(FileTree.Chosen) == []
@@ -422,8 +422,12 @@ def test_enter_chooses_only_where_something_is_chosen() -> None:
 
 def test_the_last_line_names_the_keys_in_the_approved_order() -> None:
     def expect(words: str) -> Callable[[OpenStand, FileTree], Awaitable[None]]:
+        def last_line(opened: OpenStand) -> str:
+            return " ".join(opened.desk.text.splitlines()[-1].split())
+
         async def check(opened: OpenStand, tree: FileTree) -> None:
-            assert " ".join(opened.desk.text.splitlines()[-1].split()) == words
+            # The line of keys is drawn after the tree has the focus.
+            await opened.desk.until(lambda: last_line(opened) == words, words)
 
         return check
 
