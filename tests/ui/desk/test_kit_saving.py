@@ -8,7 +8,7 @@ from unittest import mock
 from ethernity.app.desk import run_screen
 from ethernity.tasks.kit import ApprovedKit, PrintKitTaskState
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_kit import USUAL_NAME, open_kit, refused_at_the_end, saved_at_once
+from tests.support.desk_kit import USUAL_NAME, kit_refused_at_the_end, kit_saved_at_once, open_kit
 from tests.support.locked_folder import needs_folder_rights
 
 OLD = b"somebody else's file"
@@ -123,7 +123,7 @@ async def test_a_read_only_folder_is_noticed_before_the_last_look(tmp_path: Path
 
 @on_the_desk
 async def test_a_refused_save_leads_to_another_place_and_keeps_the_kit(tmp_path: Path) -> None:
-    with mock.patch.object(ApprovedKit, "execute", refused_at_the_end):
+    with mock.patch.object(ApprovedKit, "execute", kit_refused_at_the_end):
         async with open_kit(tmp_path) as kit:
             await kit.wait_to_see("5 pages", "6 pages")
             await kit.click("Paste text and scan QR codes")
@@ -140,7 +140,7 @@ async def test_a_refused_save_leads_to_another_place_and_keeps_the_kit(tmp_path:
 async def test_f_opens_the_folder_of_a_finished_kit_and_not_the_pdf(tmp_path: Path) -> None:
     opened: list[Path] = []
     with (
-        mock.patch.object(ApprovedKit, "execute", saved_at_once),
+        mock.patch.object(ApprovedKit, "execute", kit_saved_at_once),
         mock.patch.object(run_screen, "open_folder", opened.append),
     ):
         async with open_kit(tmp_path) as kit:

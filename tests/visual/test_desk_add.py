@@ -18,8 +18,8 @@ from tests.support.desk_add import (
     AddDesk,
     backup_with_updates,
     open_add,
-    saved_at_once,
     saved_without_sheets,
+    update_saved_at_once,
 )
 from tests.support.desk_open import fingerprint_of
 from tests.support.desk_pictures import (
@@ -63,7 +63,11 @@ def _some_files(folder: Path) -> tuple[Path, Path]:
 
 @asynccontextmanager
 async def _pictured(
-    size: Size, *, run: Callable[..., Any] = saved_at_once, gone: bool = False, **options: Any
+    size: Size,
+    *,
+    run: Callable[..., Any] = update_saved_at_once,
+    gone: bool = False,
+    **options: Any,
 ) -> AsyncIterator[AddDesk]:
     options = {"source": PAGES, "check_folder": _new_folder} | options
     with TemporaryDirectory() as name:

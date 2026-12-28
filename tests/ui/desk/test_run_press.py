@@ -661,7 +661,7 @@ async def test_an_update_shows_its_pages_and_no_test(tmp_path: Path) -> None:
         emit_phase(phase="render", label="Raw label")
         _made("main", 5, checked=3)
 
-    run = HeldPrinting(tells, desk_add.saved_at_once)
+    run = HeldPrinting(tells, desk_add.update_saved_at_once)
     async with desk_add.open_add(desk_add.files_to_add(tmp_path), run=run) as desk:
         try:
             await desk.wait_to_see("Choose files  r")
@@ -735,7 +735,7 @@ async def test_new_sheets_show_their_pages(tmp_path: Path) -> None:
         _made("shard", 1, checked=0)
 
     def saves(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
-        return desk_replace.saved_at_once(state)
+        return desk_replace.shards_saved_at_once(state)
 
     run = HeldPrinting(tells, saves)
     async with desk_replace.open_replace(tmp_path, run=lambda state: run(state)) as desk:
@@ -760,7 +760,7 @@ async def test_a_kit_shows_its_pages_while_it_is_checked(tmp_path: Path) -> None
         report_checked_page("kit", 2, 5)
 
     def saves(state: PrintKitTaskState) -> TaskExecutionResult:
-        return desk_kit.saved_at_once(state)
+        return desk_kit.kit_saved_at_once(state)
 
     run = HeldPrinting(tells, saves)
     with mock.patch.object(ApprovedKit, "execute", lambda state: run(state)):

@@ -206,13 +206,13 @@ class RestoreHost(Host):
     @tasks.setter
     def tasks(self, tasks: TaskModels) -> None:
         if not isinstance(tasks.restore, HeldRestore):
-            held = HeldRestore(**{name: getattr(tasks.restore, name) for name in _FIELDS})
+            held = HeldRestore(**{name: getattr(tasks.restore, name) for name in _RESTORE_FIELDS})
             held._run = self.run_of_files
             tasks = replace(tasks, restore=held)
         self._tasks = tasks
 
 
-_FIELDS = tuple(RestoreTaskState.model_fields)
+_RESTORE_FIELDS = tuple(RestoreTaskState.model_fields)
 
 
 class RestoreDesk(OpenedBackup):

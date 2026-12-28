@@ -19,16 +19,16 @@ from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.page_plan import DocumentPages
 from tests.support.desk_add import (
     FINGERPRINT,
-    FOLDER,
+    UPDATE_FOLDER,
     AddDesk,
     backup_with_updates,
     files_to_add,
     held_leaving_out,
     open_add,
-    refused_at_the_end,
-    saved_at_once,
     saved_without_sheets,
     unreadable_codes,
+    update_refused_at_the_end,
+    update_saved_at_once,
 )
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import HeldChecks, sheet
@@ -87,7 +87,7 @@ async def test_a_finished_update_says_where_to_keep_it_and_leaves_nothing_behind
         await desk.say_newest()
         await desk.run("Update 03 is ready", "2 PDFs, 7 pages, all checked")
         await desk.wait_to_see("Made on your word that 02 was the last update")
-        assert (records / FOLDER).is_dir()
+        assert (records / UPDATE_FOLDER).is_dir()
         assert not desk.sees("Try again")
         await desk.press("escape")
         await desk.wait_to_see("or open a backup you have")
@@ -115,7 +115,7 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
 
     def run(state: AddFilesTaskState) -> TaskExecutionResult:
         made.append(state.output_dir)
-        return saved_at_once(state)
+        return update_saved_at_once(state)
 
     async with open_ready(files_to_add(tmp_path), check_folder=look, run=run) as desk:
         try:
@@ -133,7 +133,7 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
         await desk.wait_to_see("Create update 03?", "enter go")
         await desk.press("enter")
         await desk.wait_to_see("Update 03 is ready")
-        assert made == [tmp_path / "elsewhere" / FOLDER]
+        assert made == [tmp_path / "elsewhere" / UPDATE_FOLDER]
 
 
 @on_the_desk
@@ -142,7 +142,7 @@ async def test_a_file_that_is_left_out_after_r_is_not_in_the_update(tmp_path: Pa
 
     def run(state: AddFilesTaskState) -> TaskExecutionResult:
         made.append(state.new_files)
-        return saved_at_once(state)
+        return update_saved_at_once(state)
 
     added = (records / "keys.txt", records / "insurance.pdf")
     with held_leaving_out() as leaving:
@@ -183,7 +183,7 @@ async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) ->
 async def test_a_folder_that_came_meanwhile_stops_the_last_look(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
     async with open_ready(records) as desk:
-        (records / FOLDER).mkdir()
+        (records / UPDATE_FOLDER).mkdir()
         await desk.press("r")
         await desk.wait_to_see("Update 03 is already here", "Change folder  w")
         await desk.desk.settle()
@@ -196,7 +196,7 @@ async def test_a_folder_that_was_refused_is_changed_without_adding_the_files_aga
     tmp_path: Path,
 ) -> None:
     records = files_to_add(tmp_path)
-    async with open_ready(records, run=refused_at_the_end) as desk:
+    async with open_ready(records, run=update_refused_at_the_end) as desk:
         await desk.run("Update 03 was not made", "Nothing was saved")
         await desk.click("Choose another folder")
         await desk.wait_to_see("Save the update in")
@@ -251,7 +251,7 @@ async def test_sheets_that_were_not_made_are_made_alone(tmp_path: Path) -> None:
         # The update that was just made belongs to the backup, and no question is asked about it.
         opened = desk.host.opened_backup
         assert opened.source is not None
-        assert records / FOLDER / "0-backup.pdf" in opened.source.paths
+        assert records / UPDATE_FOLDER / "0-backup.pdf" in opened.source.paths
         assert opened.newest_answer == "fingerprint"
         replace = desk.host.tasks.replace_recovery_docs
         assert (replace.recovery_threshold, replace.recovery_document_count) == (3, 3)
@@ -291,7 +291,9 @@ async def test_the_test_of_an_update_without_sheets_shows_those_that_open_the_or
     tmp_path: Path, without: str
 ) -> None:
     opened = backup_with_updates(sheets=_OPENED_WITH)
-    run = partial(saved_without_sheets, drawn=3) if without != "not wanted" else saved_at_once
+    run = (
+        partial(saved_without_sheets, drawn=3) if without != "not wanted" else update_saved_at_once
+    )
     async with open_ready(files_to_add(tmp_path), opened, run=run, animated=False) as desk:
         if without != "not wanted":
             await desk.press("tab", "tab", "right", "down", "right")

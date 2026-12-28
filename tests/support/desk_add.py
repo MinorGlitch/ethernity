@@ -55,7 +55,7 @@ from tests.support.desk_open import (
 )
 
 # The folder of the update, for a backup whose fingerprint starts with ID.
-FOLDER = f"backup-{ID}-update-03"
+UPDATE_FOLDER = f"backup-{ID}-update-03"
 FINGERPRINT = "5ad07c13e96b4f2288c1d0b7f3a6915e4c7be2190ad86f35b1e47092cd58a3f6"
 _PAGES: Mapping[DocumentKind, int] = {"backup": 5, "guide": 2, "sheet": 1}
 # What the core calls each document while it draws it, and when it has checked it.
@@ -102,7 +102,9 @@ def _draw(kind: DocumentKind, number: int, total: int) -> None:
     )
 
 
-def saved_at_once(state: AddFilesTaskState, folder: Path | None = None) -> TaskExecutionResult:
+def update_saved_at_once(
+    state: AddFilesTaskState, folder: Path | None = None
+) -> TaskExecutionResult:
     """A run that saves an update and its sheets in no time. No file is a real PDF.
 
     ``folder`` is where they are in fact, when the one on screen is on no disk.
@@ -145,7 +147,7 @@ def saved_without_sheets(
     sheets = [made for made in update_documents(state).documents if made.kind == "sheet"]
     alone = state.model_copy()
     alone.create_recovery_sheets = False
-    made = saved_at_once(alone, folder)
+    made = update_saved_at_once(alone, folder)
     emit_phase(phase="output", label="Raw label of the core")
     for number in range(1, drawn + 1):
         emit_phase(phase="render", label="Raw label of the core")
@@ -156,7 +158,7 @@ def saved_without_sheets(
     )
 
 
-def refused_at_the_end(state: AddFilesTaskState) -> TaskExecutionResult:
+def update_refused_at_the_end(state: AddFilesTaskState) -> TaskExecutionResult:
     """A run that gets as far as saving, where the disk refuses the folder."""
 
     emit_phase(phase="prepare", label="Raw label of the core")
@@ -289,7 +291,7 @@ async def open_add(
     measure: Measure = measure_update,
     count: Count = made_up_update_count,
     check_folder: Callable[[Path], UpdateFolderCheck] = check_update_folder,
-    run: Callable[[AddFilesTaskState], TaskExecutionResult] = saved_at_once,
+    run: Callable[[AddFilesTaskState], TaskExecutionResult] = update_saved_at_once,
     panels: Mapping[Any, Callable[..., TaskPanel]] | None = None,
     added: Sequence[Path] = (),
     animated: bool = True,
@@ -330,15 +332,15 @@ async def open_add(
 
 __all__ = [
     "FINGERPRINT",
-    "FOLDER",
+    "UPDATE_FOLDER",
     "AddDesk",
     "backup_with_updates",
     "files_to_add",
     "held_leaving_out",
     "open_add",
     "made_up_update_count",
-    "refused_at_the_end",
-    "saved_at_once",
+    "update_refused_at_the_end",
+    "update_saved_at_once",
     "saved_without_sheets",
     "unreadable_codes",
 ]

@@ -47,7 +47,7 @@ class HeldKitCount:
         return quick_kit_count(state, variant)
 
 
-def saved_at_once(kit: PrintKitTaskState) -> TaskExecutionResult:
+def kit_saved_at_once(kit: PrintKitTaskState) -> TaskExecutionResult:
     """A run that saves a file in no time. It is no PDF, so nothing may open it."""
     kit.output_path.write_bytes(b"a kit")
     return TaskExecutionResult(
@@ -58,7 +58,7 @@ def saved_at_once(kit: PrintKitTaskState) -> TaskExecutionResult:
     )
 
 
-def refused_at_the_end(kit: PrintKitTaskState) -> TaskExecutionResult:
+def kit_refused_at_the_end(kit: PrintKitTaskState) -> TaskExecutionResult:
     """A run that gets as far as saving, where the disk refuses the file."""
     for phase in ("prepare", "output", "render", "verify"):
         emit_phase(phase=phase, label="Raw label of the core")
@@ -137,6 +137,6 @@ __all__ = [
     "OpenKit",
     "open_kit",
     "quick_kit_count",
-    "refused_at_the_end",
-    "saved_at_once",
+    "kit_refused_at_the_end",
+    "kit_saved_at_once",
 ]

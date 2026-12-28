@@ -144,13 +144,13 @@ class RebuildHost(Host):
     @tasks.setter
     def tasks(self, tasks: TaskModels) -> None:
         if not isinstance(tasks.rebuild, HeldRebuild):
-            held = HeldRebuild(**{name: getattr(tasks.rebuild, name) for name in _FIELDS})
+            held = HeldRebuild(**{name: getattr(tasks.rebuild, name) for name in _REBUILD_FIELDS})
             held._run = self.run_of_pages
             tasks = replace(tasks, rebuild=held)
         self._tasks = tasks
 
 
-_FIELDS = tuple(RebuildTaskState.model_fields)
+_REBUILD_FIELDS = tuple(RebuildTaskState.model_fields)
 
 
 class RebuildDesk(OpenedBackup):

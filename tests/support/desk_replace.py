@@ -29,7 +29,7 @@ from ethernity.workflows.shared.events import emit_finalizing, emit_phase
 from tests.support.desk import wait_for_the_test
 from tests.support.desk_open import MadeUp, OpenedBackup, Pages, open_backup, open_snapshot
 
-FOLDER = "replacement-recovery-docs"
+NEW_SHARDS_FOLDER = "replacement-recovery-docs"
 
 
 def made_up_shard_count(_state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
@@ -48,7 +48,7 @@ class HeldShardCount:
         return made_up_shard_count(state, sheets)
 
 
-def saved_at_once(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
+def shards_saved_at_once(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
     """A run that saves three files in no time. They are no PDFs, so nothing may open them."""
     assert state.output_dir is not None
     state.output_dir.mkdir()
@@ -63,7 +63,7 @@ def saved_at_once(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
     )
 
 
-def refused_at_the_end(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
+def shards_refused_at_the_end(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
     """A run that gets as far as saving, where the disk refuses the folder."""
     emit_phase(phase="prepare", label="Raw label of the core")
     emit_finalizing()
@@ -112,7 +112,7 @@ async def open_replace(
     answered: bool = True,
     check_folder: Callable[[Path], Any] = check_new_sheets_folder,
     count: Callable[[ReplaceRecoveryDocsTaskState, NewSheets], CountedSheets] = made_up_shard_count,
-    run: Callable[[ReplaceRecoveryDocsTaskState], TaskExecutionResult] = saved_at_once,
+    run: Callable[[ReplaceRecoveryDocsTaskState], TaskExecutionResult] = shards_saved_at_once,
     **options: Any,
 ) -> AsyncIterator[ReplaceDesk]:
     """Replace the sheets of a made-up backup that lies in ``folder``.
@@ -148,11 +148,11 @@ async def open_replace(
 
 
 __all__ = [
-    "FOLDER",
+    "NEW_SHARDS_FOLDER",
     "HeldShardCount",
     "ReplaceDesk",
     "open_replace",
     "made_up_shard_count",
-    "refused_at_the_end",
-    "saved_at_once",
+    "shards_refused_at_the_end",
+    "shards_saved_at_once",
 ]

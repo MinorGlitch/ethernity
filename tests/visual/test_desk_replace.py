@@ -24,7 +24,7 @@ from tests.support.desk_pictures import (
     check_picture,
     photograph,
 )
-from tests.support.desk_replace import FOLDER, ReplaceDesk, open_replace
+from tests.support.desk_replace import NEW_SHARDS_FOLDER, ReplaceDesk, open_replace
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
 TEXT = BackupSource("text_file", (ARCHIVE / "backup-8d44f129.txt",))
@@ -59,7 +59,7 @@ async def _ready(size: Size) -> str:
 
 async def _exists(size: Size) -> str:
     async with _pictured(size, check_folder=_folder_that_exists) as desk:
-        await desk.wait_to_see("Already here", FOLDER, "Change folder  w")
+        await desk.wait_to_see("Already here", NEW_SHARDS_FOLDER, "Change folder  w")
         return await photograph(desk.desk)
 
 

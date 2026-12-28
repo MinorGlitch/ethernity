@@ -18,7 +18,7 @@ from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot
 from tests.support.desk import wait_for_the_test
 from tests.support.desk_add import (
-    FOLDER,
+    UPDATE_FOLDER,
     AddDesk,
     backup_with_updates,
     files_to_add,
@@ -50,7 +50,7 @@ async def test_files_and_folders_are_listed_with_what_they_are(tmp_path: Path) -
 async def test_there_are_no_page_counts_before_the_question_is_answered(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
     async with open_add(records, added=[records / "keys.txt"]) as desk:
-        await desk.wait_to_see("1 question left", "Update 03", FOLDER[:20])
+        await desk.wait_to_see("1 question left", "Update 03", UPDATE_FOLDER[:20])
         assert not desk.sees("Review pages  r")
         await desk.press("r")
         await desk.desk.settle()
@@ -150,7 +150,7 @@ async def test_new_sheets_are_printed_with_the_update(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_the_pages_of_an_update_that_is_there_are_loaded(tmp_path: Path) -> None:
-    pages = tmp_path / FOLDER
+    pages = tmp_path / UPDATE_FOLDER
 
     def with_pages(folder: Path) -> UpdateFolderCheck:
         return check_update_folder(folder, look=lambda paths: tuple(paths))
@@ -174,7 +174,7 @@ async def test_the_pages_of_an_update_that_is_there_are_loaded(tmp_path: Path) -
 
 @on_the_desk
 async def test_a_folder_that_is_no_update_makes_way_for_another(tmp_path: Path) -> None:
-    (tmp_path / FOLDER).mkdir()
+    (tmp_path / UPDATE_FOLDER).mkdir()
     (tmp_path / "elsewhere").mkdir()
     async with open_add(tmp_path, added=[files_to_add(tmp_path)]) as desk:
         await desk.say_newest()
@@ -189,12 +189,12 @@ async def test_a_folder_that_is_no_update_makes_way_for_another(tmp_path: Path) 
         await desk.press("enter")
         await desk.back()
         await desk.wait_to_see("Review pages  r", "elsewhere")
-        assert desk.state.output_dir == tmp_path / "elsewhere" / FOLDER
+        assert desk.state.output_dir == tmp_path / "elsewhere" / UPDATE_FOLDER
 
 
 @on_the_desk
 async def test_a_backup_that_came_as_text_can_not_load_the_folder(tmp_path: Path) -> None:
-    (tmp_path / FOLDER).mkdir()
+    (tmp_path / UPDATE_FOLDER).mkdir()
     records = files_to_add(tmp_path)
 
     def with_pages(folder: Path, *, can_load: bool) -> UpdateFolderCheck:

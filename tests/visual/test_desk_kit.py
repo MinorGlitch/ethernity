@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 
 from ethernity.tasks.kit import ApprovedKit, KitFileLook, KitPlace, PrintKitTaskState
-from tests.support.desk_kit import USUAL_NAME, OpenKit, open_kit, refused_at_the_end
+from tests.support.desk_kit import USUAL_NAME, OpenKit, kit_refused_at_the_end, open_kit
 from tests.support.desk_pictures import (
     ARCHIVE,
     LARGE_WINDOW,
@@ -66,7 +66,7 @@ def _last_look(found: KitFileLook) -> Callable[[Size], Awaitable[str]]:
 
 
 async def _refused(size: Size) -> str:
-    with mock.patch.object(ApprovedKit, "execute", refused_at_the_end):
+    with mock.patch.object(ApprovedKit, "execute", kit_refused_at_the_end):
         async with _kit(size, "taken") as kit:
             await kit.last_look()
             await kit.press("up", "enter")
