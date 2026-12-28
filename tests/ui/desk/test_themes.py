@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -297,6 +298,9 @@ async def test_a_terminal_that_cannot_be_asked_is_not_offered(
         await settings.wait_until_saved("ui_see_through", True)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a Windows terminal is not asked for its colours"
+)
 @on_the_desk
 async def test_the_colours_of_the_terminal_wait_for_the_next_start(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:

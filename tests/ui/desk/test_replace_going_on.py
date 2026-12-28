@@ -16,6 +16,7 @@ from tests.support.desk_replace import (
     refused_at_the_end,
     saved_at_once,
 )
+from tests.support.locked_folder import needs_folder_rights
 
 
 @on_the_desk
@@ -56,8 +57,12 @@ async def test_a_folder_that_exists_is_never_used_and_another_name_is(tmp_path: 
 @pytest.mark.parametrize("size", [(116, 34), (120, 36)])
 @pytest.mark.parametrize(
     ("closed", "reason"),
-    [(False, "it won't be replaced"), (True, "this folder can't be made here")],
-    ids=["exists", "closed"],
+    [
+        pytest.param(False, "it won't be replaced", id="exists"),
+        pytest.param(
+            True, "this folder can't be made here", id="closed", marks=needs_folder_rights
+        ),
+    ],
 )
 @on_the_desk
 async def test_why_a_folder_is_refused_is_told_whole_beside_changed_options(

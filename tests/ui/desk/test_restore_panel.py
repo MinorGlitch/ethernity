@@ -12,6 +12,7 @@ from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import HeldChecks, held_signatures, locked_snapshot, open_snapshot
 from tests.support.desk_pictures import MANY_FILES
 from tests.support.desk_restore import held_place, open_restore, with_files
+from tests.support.locked_folder import needs_folder_rights
 
 
 @on_the_desk
@@ -99,6 +100,7 @@ async def test_a_wrong_signature_is_told_before_the_last_look(tmp_path: Path) ->
         assert not desk.sees("Nobody can tell")
 
 
+@needs_folder_rights
 @on_the_desk
 async def test_a_folder_that_can_not_be_used_is_told_and_another_one_can_be_chosen(
     tmp_path: Path,
@@ -136,6 +138,7 @@ async def test_a_usual_folder_that_was_filled_meanwhile_gives_way_to_a_new_one(
         await desk.wait_to_see("restored-files-2/", "new folder here", "Restore files  r")
 
 
+@needs_folder_rights
 @on_the_desk
 async def test_a_new_usual_folder_that_can_not_be_made_is_told_at_once(tmp_path: Path) -> None:
     backups = tmp_path / "backups"

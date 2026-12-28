@@ -17,6 +17,7 @@ from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import FILES, open_snapshot
 from tests.support.desk_pictures import MANY_FILES
 from tests.support.desk_restore import RestoreDesk, open_restore, with_files
+from tests.support.locked_folder import needs_folder_rights
 
 UNSIGNED = open_snapshot(signatures="missing", unsigned=True)
 
@@ -293,6 +294,7 @@ async def test_what_may_be_there_is_looked_at_and_not_written_twice(
         assert not desk.sees("Try again")
 
 
+@needs_folder_rights
 @on_the_desk
 async def test_a_folder_that_is_closed_meanwhile_is_an_ending_and_no_crash(tmp_path: Path) -> None:
     around = tmp_path / "around"

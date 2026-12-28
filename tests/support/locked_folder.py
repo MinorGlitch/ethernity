@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+
+# For a test that closes a folder with its rights. Windows keeps such a folder open, and so does
+# a user who may do everything.
+needs_folder_rights = pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs folder rights"
+)
 
 
 @contextmanager

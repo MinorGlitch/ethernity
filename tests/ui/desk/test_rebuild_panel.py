@@ -17,6 +17,7 @@ from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import locked_snapshot, open_snapshot, sheet
 from tests.support.desk_rebuild import BARE, WITH_SHEETS, open_rebuild, quick_count
 from tests.support.desk_restore import with_versions
+from tests.support.locked_folder import needs_folder_rights
 
 FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
 
@@ -276,6 +277,7 @@ async def test_a_folder_that_can_not_be_used_is_told_and_another_one_can_be_chos
         assert desk.state.output_dir == tmp_path / "elsewhere"
 
 
+@needs_folder_rights
 @on_the_desk
 async def test_a_folder_that_was_closed_meanwhile_is_noticed_before_the_last_look(
     tmp_path: Path,

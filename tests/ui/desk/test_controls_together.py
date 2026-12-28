@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 
 import pytest
@@ -84,6 +85,7 @@ def test_no_control_sends_a_code_to_the_terminal_or_breaks_its_row() -> None:
     asyncio.run(run())
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such names")
 @pytest.mark.parametrize(
     ("name", "shown"),
     [(TITLE_CODE, "tax\ufffd]0;hi\ufffd\\es"), ("two\nlines", "two\ufffdlines")],

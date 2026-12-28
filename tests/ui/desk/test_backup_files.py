@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -14,6 +15,9 @@ from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup
 from tests.support.desk_backup import HeldCount, on_the_desk, open_backup, quick_count
 from tests.support.desk_dialogs import some_records
+
+# A line break for a file name. Windows refuses the usual one there, but takes this other one (NEL).
+LINE_BREAK = "\x85" if sys.platform == "win32" else "\n"
 
 
 @on_the_desk
@@ -81,7 +85,7 @@ async def test_a_folder_marked_before_is_measured_when_the_screen_opens(tmp_path
 async def test_names_are_shown_as_text_however_odd_or_long(tmp_path: Path) -> None:
     (tmp_path / "[red]taxes").mkdir()
     (tmp_path / "[red]taxes" / ("long-" * 40 + ".pdf")).write_bytes(b"x")
-    (tmp_path / "line\nbreak.txt").write_bytes(b"x")
+    (tmp_path / f"line{LINE_BREAK}break.txt").write_bytes(b"x")
     async with open_backup(tmp_path) as backup:
         await backup.wait_to_see("[red]taxes/", "line\N{REPLACEMENT CHARACTER}break.txt")
         await backup.press("right")

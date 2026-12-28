@@ -2,22 +2,16 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 from unittest import mock
-
-import pytest
 
 from ethernity.app.desk import run_screen
 from ethernity.tasks.kit import ApprovedKit, PrintKitTaskState
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_kit import USUAL_NAME, open_kit, refused_at_the_end, saved_at_once
+from tests.support.locked_folder import needs_folder_rights
 
 OLD = b"somebody else's file"
-needs_folder_rights = pytest.mark.skipif(
-    sys.platform == "win32" or os.geteuid() == 0, reason="needs folder rights"
-)
 
 
 @on_the_desk

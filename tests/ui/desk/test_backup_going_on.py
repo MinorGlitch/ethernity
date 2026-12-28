@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,6 +16,10 @@ from ethernity.tasks.models import TaskIssue
 from tests.support.desk import wait_for_the_test
 from tests.support.desk_backup import HeldCount, HeldFolderCheck, on_the_desk, open_backup
 from tests.support.desk_dialogs import some_records
+from tests.support.locked_folder import needs_folder_rights
+
+# A line break for a file name. Windows refuses the usual one there, but takes this other one (NEL).
+LINE_BREAK = "\x85" if sys.platform == "win32" else "\n"
 
 
 @pytest.mark.parametrize("way", ["r", "enter", "click", "enter and r", "twice"])
@@ -105,6 +110,7 @@ async def test_review_with_nothing_marked_says_so_and_goes_to_the_files(tmp_path
         await backup.desk.until(lambda: backup.marked == {"notes.txt"}, "the mark")
 
 
+@needs_folder_rights
 @on_the_desk
 async def test_a_read_only_folder_says_so_and_another_can_be_chosen(tmp_path: Path) -> None:
     records, locked = some_records(tmp_path), tmp_path / "locked"
@@ -137,7 +143,7 @@ async def test_a_file_as_save_folder_is_refused(tmp_path: Path) -> None:
 @on_the_desk
 async def test_the_save_place_is_shown_as_text_that_fits(tmp_path: Path) -> None:
     records = some_records(tmp_path)
-    place = tmp_path / ("\N{CJK UNIFIED IDEOGRAPH-6587}" * 40) / "[red]new\nplace"
+    place = tmp_path / ("\N{CJK UNIFIED IDEOGRAPH-6587}" * 40) / f"[red]new{LINE_BREAK}place"
     place.mkdir(parents=True)
     async with open_backup(records, save_in=place) as backup:
         await backup.wait_to_see(
