@@ -57,6 +57,29 @@ class Handled:
 HANDLED = Handled()
 
 
+class Waits:
+    """How many waits for a calm app there were, and how many gave up at their longest time.
+
+    A wait that gives up ends with the app still at work, as Textual's does. Many of them say
+    that the machine is too slow for the tests, which a single failed test does not.
+    """
+
+    def __init__(self) -> None:
+        self.all = 0
+        self.given_up = 0
+
+    def add(self, others: tuple[int, int]) -> None:
+        self.all += others[0]
+        self.given_up += others[1]
+
+    @property
+    def counted(self) -> tuple[int, int]:
+        return self.all, self.given_up
+
+
+WAITS = Waits()
+
+
 def hear_every_message(hook: Callable[[Message], None]) -> None:
     """Let the hook of an app also hear the screens that the test itself opens.
 
@@ -71,6 +94,7 @@ async def wait_until_calm(
 ) -> None:
     """Textual's wait for an idle app, which also asks that no message was handled meanwhile."""
     start = perf_counter()
+    WAITS.all += 1
     while True:
         handled, worked = HANDLED.count, textual_wait.process_time()
         await textual_wait.sleep(textual_wait.SLEEP_GRANULARITY)
@@ -79,6 +103,7 @@ async def wait_until_calm(
         waited = perf_counter() - start
 
         if waited >= max_sleep:
+            WAITS.given_up += 1
             break
         idle = worked < textual_wait.SLEEP_IDLE and HANDLED.count == handled
         if waited > min_sleep and idle and not _has_work_waiting(active_app.get(None)):
@@ -130,7 +155,10 @@ async def pause_until_drawn(pilot: Pilot[object], delay: float | None = None) ->
         screen._on_timer_update()
         await _turns()
         set_going = asked or HANDLED.count != handled or _has_work_waiting(pilot.app)
-        if perf_counter() - start >= _LONGEST or not set_going:
+        if not set_going:
+            break
+        if perf_counter() - start >= _LONGEST:
+            WAITS.given_up += 1
             break
 
 
@@ -142,4 +170,12 @@ def pause_until_calm() -> None:
     setattr(Pilot, "pause", pause_until_drawn)  # noqa: B010
 
 
-__all__ = ["HANDLED", "Handled", "hear_every_message", "pause_until_calm", "wait_until_calm"]
+__all__ = [
+    "HANDLED",
+    "WAITS",
+    "Handled",
+    "Waits",
+    "hear_every_message",
+    "pause_until_calm",
+    "wait_until_calm",
+]
