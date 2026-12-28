@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from collections.abc import Awaitable, Callable, Iterable
 from itertools import pairwise
 
@@ -135,7 +136,11 @@ def test_the_last_name_of_a_row_goes_on_where_nothing_is_beside_it() -> None:
     legal = tuple((f"legal/{name}-of-the-house.pdf", 9) for name in ("deed", "plan", "will", "tax"))
     others = tuple((name, 9) for name in ("accounts-at-the-bank.kdbx", "recovery-codes.txt"))
     words = words_of(still(saved((*legal, *others)), (61, 23)))
-    assert "✓ accounts-at…  ✓ recovery-codes.txt" in words
+    # These papers have moved apart for the first name. The row above has no room for that.
+    assert "✓ accounts-at-the-bank.kdbx  ✓ recovery-codes.txt" in words
+    # The last name there has the fewest cells, and the others are cut as that one is.
+    cut = [f"✓ {name}" for name in ("deed-of-th…", "plan-of-th…", "will-of-th…", "tax-of-the…")]
+    assert "   ".join(cut) in words
     # Beside another folder it ends before that one begins.
     names = ("deed-of-the-house.pdf", "accounts-at-the-bank.kdbx")
     files = tuple((f"{folder}/{name}", 9) for folder in ("one", "two") for name in names)
@@ -155,7 +160,8 @@ def test_a_name_of_joined_emoji_does_not_run_into_the_next_one() -> None:
         ticks = [line for line in words.splitlines() if "\U0001f468" in line]
         assert sum(line.count("✓") for line in ticks) == 8
         assert all(re.search(r"\S✓", line) is None for line in ticks)
-        assert sum(line.count("us.png") + line.count("…") for line in ticks) == 8
+        # At the least it lacks its kind, which is on the paper.
+        assert sum(line.count(" us") + line.count("…") for line in ticks) == 8
 
 
 def test_a_name_that_is_cut_keeps_what_tells_it_from_the_next_one() -> None:
@@ -172,6 +178,8 @@ def test_a_name_that_is_cut_keeps_what_tells_it_from_the_next_one() -> None:
 def test_names_are_whole_or_begin_as_they_do_and_never_run_together(size: tuple[int, int]) -> None:
     words = words_of(still(saved(OWN), size))
     names = {path.rpartition("/")[2] for path, _ in OWN}
+    # A name can lack its kind and nothing else. The paper above it has the kind on it.
+    stems = {name.rpartition(".")[0] for name in names}
     shown = re.findall(r"✓ ([a-z]\S*?)(?= |$)(?=( *✓)?)", words, re.MULTILINE)
     shown = [(name, before_next) for name, before_next in shown if not name.endswith("/")]
     assert len(shown) == len(OWN)
@@ -182,8 +190,131 @@ def test_names_are_whole_or_begin_as_they_do_and_never_run_together(size: tuple[
             # A whole name can end next to the tick after it. A cut one would look like a whole.
             assert before_next != " ✓" or size[0] < 65
         else:
-            assert name in names
+            assert name in names | stems
     assert "accounts.kdbx" in words
+
+
+SERIES = {
+    "photos": [f"IMG_20240812_1530{at:02}_original.jpg" for at in range(1, 7)],
+    "scans": [f"IMG_{at:04}-original.jpg" for at in range(1, 7)],
+    "contracts": [f"Purchase agreement, signed copy {at}.pdf" for at in range(1, 5)],
+    "two contracts": [f"Purchase agreement for the house, signed copy {at}.pdf" for at in (1, 2)],
+}
+
+
+@pytest.mark.parametrize("names", SERIES.values(), ids=SERIES)
+def test_the_files_of_a_series_are_told_apart(names: list[str]) -> None:
+    """The last one of a row has more room, or less. It is cut like the others all the same."""
+
+    sizes = [*ROOMS, (61, 23), (65, 25), (105, 34)]
+    facts = saved(tuple((name, 9) for name in names))
+    for cells in stills((facts, size) for size in sizes):
+        shown = names_in(cells)
+        assert len(shown) == len(set(shown)) == len(names)
+        # Each has something that only this one has, and not just more or less of the same.
+        numbers = [name.rpartition(".")[0].removesuffix("original").strip("-_") for name in names]
+        for name, number in zip(shown, numbers, strict=True):
+            assert number[-1] in name.replace("original", "").replace("20240812", "")
+
+
+def names_in(cells: Cells) -> list[str]:
+    """The words after each tick, without the line above a folder."""
+
+    lines = words_of(cells).splitlines()
+    found = [part.strip() for line in lines for part in line.split("✓")[1:]]
+    return [name for name in found if not re.search(r"  \d+$", name)]
+
+
+@pytest.mark.parametrize("width", range(58, 125, 3))
+def test_no_name_is_cut_while_there_is_free_room_beside_it(width: int) -> None:
+    """The papers of a folder take the free cells of their row, as far as the names need them."""
+
+    names = [f"Purchase agreement for the house, signed by {name}.pdf" for name in ("Ann", "Bob")]
+    row = next(
+        text
+        for text in map(text_of, still(saved(tuple((name, 9) for name in names)), (width, 20)))
+        if text.count("✓") == 2
+    )
+    first, second = (part.strip() for part in row.split("✓")[1:])
+    left, right = (width - len(text) for text in (row.lstrip(), row.rstrip()))
+    assert "  ✓" in row[left + 1 :] or first in names
+    if "…" in row:
+        # Both have the same room, and no cell is free but the two between them and an odd one.
+        assert first[:-3] == second[:-3] and first[-3:] + second[-3:] == "AnnBob"
+        assert left + right <= 1
+    else:
+        # What a name lacks is its kind at most, and only while there is no room for it.
+        assert first.startswith(names[0][:-4]) and second.startswith(names[1][:-4])
+        assert [first, second] == names or left + right < 8
+        # The papers and their names are in the middle together.
+        assert abs(left - right) <= 1
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_papers_and_their_names_are_in_the_middle_together(size: tuple[int, int]) -> None:
+    """The last name of a row goes on after its paper. So the paper is not in the middle alone."""
+
+    names = [f"tax-return-{year}-with-all-receipts-and-notes.pdf" for year in range(2015, 2019)]
+    texts = [text_of(row) for row in still(saved(tuple((name, 9) for name in names)), size)]
+    rows = [text for text in texts if "tax-return" in text]
+    assert len(rows) == 2
+    for row in rows:
+        left, right = (size[0] - len(text) for text in (row.lstrip(), row.rstrip()))
+        assert abs(left - right) <= 1
+        # A name is only cut where the row takes the whole width.
+        assert "…" not in row or left == 0
+
+
+@pytest.mark.parametrize("size", [(58, 20), (61, 27), (73, 25), (85, 33), (109, 20), (150, 27)])
+def test_papers_of_folders_below_each_other_stand_in_line(size: tuple[int, int]) -> None:
+    rows = [text for text in map(text_of, still(saved(OWN), size)) if text.count("✓") == 4]
+    above, below = ([x for x, letter in enumerate(row) if letter == "✓"] for row in rows)
+    assert above == below
+
+
+@pytest.mark.parametrize("size", [(85, 33), (109, 20), (121, 23), (150, 38)])
+def test_two_free_cells_follow_a_name_where_the_row_has_them(size: tuple[int, int]) -> None:
+    """With one free cell the next tick looks like a part of the name."""
+
+    words = words_of(still(saved(OWN), size))
+    assert "recovery-codes.txt" in words
+    assert re.search(r"\S ✓", words) is None
+
+
+def test_many_folders_with_long_names_take_little_work() -> None:
+    """The app stands still while the picture is laid out, so the work grows with their number."""
+
+    def work_for(folders: int) -> int:
+        files = tuple(
+            (f"folder-{at:02}/certificate-of-the-insurance-for-the-house-{at}.pdf", 9)
+            for at in range(folders)
+        )
+        calls = 0
+
+        def count(_frame: object, event: str, _argument: object) -> None:
+            nonlocal calls
+            calls += event == "call"
+
+        async def look(picture: FilesPicture, _: HeldClock) -> None:
+            picture.facts = saved(files)
+            before = sys.getprofile()
+            sys.setprofile(count)
+            try:
+                draw(picture, HUGE)
+            finally:
+                sys.setprofile(before)
+
+        with_files(look, animations=False)
+        return calls
+
+    assert work_for(80) < 4 * work_for(20)
+
+
+def test_every_name_ends_with_a_free_cell_before_the_next_mark() -> None:
+    sets = [tuple((f"{'n' * length}{at}.txt", 9) for at in range(4)) for length in range(4, 24)]
+    sizes = ((61, 23), (65, 25), (105, 34))
+    for cells in stills((saved(files), size) for files in sets for size in sizes):
+        assert all(re.search(r"\S✓", text_of(row)) is None for row in cells)
 
 
 def test_papers_move_apart_when_more_names_are_whole_then() -> None:
@@ -266,12 +397,16 @@ def test_a_name_with_wide_letters_or_signs_of_a_terminal_stays_in_its_place() ->
     # Such a sign is one that everybody can see, and what follows it stays in its column.
     for size in (USUAL, LARGE):
         cells = still(saved(files), size)
-        (line,) = (row for row in cells if sum(cell.letter == "✓" for cell in row) == 3)
-        ticks = [x for x, cell in enumerate(line) if cell.letter == "✓"]
-        assert ticks[1] - ticks[0] == ticks[2] - ticks[1]
-        assert all(line[x + 1].letter == " " != line[x + 2].letter for x in ticks)
-        assert shown_text("\x1b") in text_of(line[ticks[1] :])
-        assert "\u202e" not in text_of(line)
+        lines = [row for row in cells if any(cell.letter == "✓" for cell in row)][1:]
+        marks = [[x for x, cell in enumerate(line) if cell.letter == "✓"] for line in lines]
+        assert sum(map(len, marks)) == 3
+        for line, ticks in zip(lines, marks, strict=True):
+            assert all(line[x + 1].letter == " " != line[x + 2].letter for x in ticks)
+            # Each paper is in one of the columns of the first row.
+            assert set(ticks) <= set(marks[0])
+        assert len({after - before for before, after in pairwise(marks[0])}) == 1
+        assert shown_text("\x1b") in text_of(lines[0][marks[0][1] :])
+        assert "\u202e" not in words_of(cells)
 
 
 @pytest.mark.parametrize("files", SETS.values(), ids=SETS)

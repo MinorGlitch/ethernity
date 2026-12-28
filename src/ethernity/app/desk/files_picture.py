@@ -7,11 +7,12 @@ saved, and comes only once the run has ended well.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from itertools import zip_longest
+from itertools import groupby, zip_longest
 from math import ceil
 from pathlib import PurePosixPath
 from time import monotonic
@@ -23,6 +24,7 @@ from textual.reactive import reactive
 
 from ethernity.app.desk.drawing import Drawing, SmallPicture, clipped, clipped_middle, lay
 from ethernity.app.desk.pictures import Canvas, Look, WallLook, colours_of, letters_of
+from ethernity.app.desk.short_names import short_names
 from ethernity.tasks.file_scan import format_size
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.shown_text import shown_text
@@ -42,6 +44,12 @@ _NARROWEST_CARD, _WIDEST_CARD, _MOST_HEIGHT = 11, 28, 0.85
 # can also be this much narrower for that.
 _BETWEEN, _MOST_BETWEEN = 3, 9
 _NARROWER = 3
+# The free cells after a name, before the tick of the next one. One is enough for a name that is
+# whole only then. A cut one would look like a whole one.
+_AFTER_NAME = 2
+# Papers of two folders that are nearly as far apart, by so many cells, are exactly as far apart.
+# The larger number counts when that costs nothing.
+_NEARLY, _NEARLY_FREE = 3, 6
 _WITH_SIZE = 15
 _BETWEEN_GROUPS = 3
 # More files than this don't share a dot while their folders are told apart.
@@ -103,10 +111,17 @@ _DOT = _small(1)
 
 
 class _Place(NamedTuple):
+    """Where a folder is, how many papers are beside each other, and how far it is to the next.
+
+    ``words`` are the cells that the line above it needs.
+    """
+
     x: int
     y: int
     beside: int
     width: int
+    along: int
+    words: int
 
 
 class _Layout(NamedTuple):
@@ -157,49 +172,206 @@ def _layout(files: tuple[tuple[str, int], ...], width: int, height: int) -> _Lay
 
 
 def _with_names(paths: Sequence[str], found: _Layout, width: int, height: int) -> _Layout:
-    """The same papers, or slightly narrower ones, so far apart that the most names are whole."""
+    """The same papers, or slightly narrower ones, so far apart that the names lack the least.
 
-    best: tuple[int, _Layout] | None = None
+    The papers and their names are in the middle together. So a name is only cut when its row
+    takes the whole width.
+    """
+
+    names = [shown_text(PurePosixPath(path).name) for path in paths]
+    cells = [_NameCells(_cells(name), _cells(PurePosixPath(name).stem)) for name in names]
+    best: tuple[_Lost, _Layout] | None = None
     paper = found.paper
     for columns in range(paper.columns, max(_NARROWEST_CARD, paper.columns - _NARROWER) - 1, -1):
         for between in range(paper.along - paper.columns, _MOST_BETWEEN + 1):
             tried = _try(found.folders, _card(columns, between), 1, width, height)
             if tried.size.width > width or tried.size.height > height:
                 break
-            names, cut = _names(paths, tried, width)
-            if best is None or cut < best[0]:
-                best = cut, tried._replace(names=names)
-    return found if best is None else best[1]
+            tried = _spread(cells, tried, width, height)
+            lost = _lost(cells, tried, width)
+            if best is None or lost < best[0]:
+                best = lost, tried
+    layout = found if best is None else _in_step(cells, best[1], width, height)
+    for folder, lacking in zip(layout.folders, _lacking(cells, layout, width), strict=True):
+        # The others have room for all of their name.
+        rooms = [lacking.get(index, cells[index].whole) for index in folder.members]
+        short = short_names([names[index] for index in folder.members], rooms)
+        for index, name in zip(folder.members, short, strict=True):
+            names[index] = name
+    ends = (x + 2 + _cells(names[index]) for index, x in _columns_of(layout))
+    size = Size(max(layout.size.width, *ends), layout.size.height)
+    return layout._replace(names=tuple(names), size=size)
 
 
-def _names(paths: Sequence[str], layout: _Layout, width: int) -> tuple[tuple[str, ...], int]:
-    """The name below every paper, and how many of them are cut."""
+def _columns_of(layout: _Layout) -> Iterator[tuple[int, int]]:
+    """Each file and where its paper begins, from the left edge of the first one."""
 
-    names, cut = [""] * len(paths), 0
-    left = (width - layout.size.width) // 2
+    for folder, place in zip(layout.folders, layout.places, strict=True):
+        for number, index in enumerate(folder.members):
+            yield index, place.x + number % place.beside * place.along
+
+
+def _spread(cells: Sequence[_NameCells], layout: _Layout, width: int, height: int) -> _Layout:
+    """Share out the cells of each row, so that all names in it have the same room or are whole."""
+
+    alongs: list[int] = []
+    numbered = zip(layout.folders, layout.places, strict=True)
+    for _, row in groupby(numbered, key=lambda one: one[1].y):
+        alongs += _Row([_Needs.of(*one, cells) for one in row], layout.paper).alongs(width)
+    return _moved(layout, alongs, width, height) or layout
+
+
+def _in_step(cells: Sequence[_NameCells], layout: _Layout, width: int, height: int) -> _Layout:
+    """Put the papers of folders below each other in line when they nearly are.
+
+    A cell or two off looks like a mistake, so this may cost a name its last letters. A few more
+    cells are taken only when no name loses by it.
+    """
+
+    alongs = [place.along for place in layout.places]
+    seen = [
+        number for number, place in enumerate(layout.places) if not place.x and place.beside > 1
+    ]
+    left = sorted({alongs[number] for number in seen})
+    while left:
+        for apart in (_NEARLY_FREE, _NEARLY):
+            near = [along for along in left if along <= left[0] + apart]
+            group = [number for number in seen if alongs[number] in near]
+            ways = []
+            for along in range(near[0], near[-1] + 1):
+                tried = [along if number in group else old for number, old in enumerate(alongs)]
+                if (moved := _moved(layout, tried, width, height)) is not None:
+                    ways.append((_lost(cells, moved, width), -along, tried, moved))
+            if not ways:
+                continue
+            lost, _, tried, moved = min(ways, key=lambda way: way[:2])
+            if near[-1] <= near[0] + _NEARLY or lost <= _lost(cells, layout, width):
+                alongs, layout = tried, moved
+                break
+        left = left[len(near) :]
+    return layout
+
+
+def _moved(layout: _Layout, alongs: Sequence[int], width: int, height: int) -> _Layout | None:
+    """The same rows with so many cells from paper to paper. None when they don't stay the same."""
+
+    moved = _try(layout.folders, layout.paper, 1, width, height, alongs=alongs)
+    rows = [[place.y for place in one.places] for one in (layout, moved)]
+    return moved if moved.size.width <= width and rows[0] == rows[1] else None
+
+
+class _Needs(NamedTuple):
+    """What a folder needs for its names.
+
+    ``inner`` are the cells of the longest name with a paper after it. ``last`` has the names
+    with nothing after them, each with the number of papers before it. ``words`` are the cells of
+    the line above them.
+    """
+
+    beside: int
+    words: int
+    inner: int
+    last: tuple[tuple[int, int], ...]
+
+    @classmethod
+    def of(cls, folder: _Folder, place: _Place, cells: Sequence[_NameCells]) -> _Needs:
+        beside = place.beside
+        whole = [cells[index].whole for index in folder.members]
+        # The last file can have a free place beside it.
+        ends = {*range(beside - 1, len(whole), beside), len(whole) - 1}
+        inner = max((need for at, need in enumerate(whole) if at not in ends), default=0)
+        longest: dict[int, int] = {}
+        for at in ends:
+            longest[at % beside] = max(whole[at], longest.get(at % beside, 0))
+        return cls(beside, place.words, inner, tuple(longest.items()))
+
+
+class _Row(NamedTuple):
+    """Folders beside each other."""
+
+    folders: list[_Needs]
+    paper: _Paper
+
+    def alongs(self, width: int) -> list[int]:
+        """How far it is from paper to paper in each folder, when the row is so wide at most.
+
+        Every name has the same room, and what a short one doesn't need goes to the others.
+        """
+
+        longest = max(max(one.inner, *(need for _, need in one.last)) for one in self.folders)
+        for after in (_AFTER_NAME, 1):
+            if self._ends_at(longest, after) <= width:
+                return self._steps(longest, after)
+        room = bisect_right(range(longest), width, key=lambda room: self._ends_at(room)) - 1
+        return self._steps(max(0, room))
+
+    def _steps(self, room: int, after: int = _AFTER_NAME) -> list[int]:
+        least = min(_BETWEEN, self.paper.along - self.paper.columns)
+        # The tick is before the name.
+        needs = [
+            one.inner if one is self.folders[-1] else max(one.inner, *(n for _, n in one.last))
+            for one in self.folders
+        ]
+        return [max(self.paper.columns + least, 2 + min(need, room) + after) for need in needs]
+
+    def _ends_at(self, room: int, after: int = _AFTER_NAME) -> int:
+        """How wide the row is when no name is longer than this."""
+
+        x = 0
+        steps = self._steps(room, after)
+        for one, along in zip(self.folders[:-1], steps, strict=False):
+            x += max(one.beside * along - 1, one.words) + _BETWEEN_GROUPS
+        end, along = self.folders[-1], steps[-1]
+        names = [before * along + 2 + min(need, room) for before, need in end.last]
+        return x + max((end.beside - 1) * along + self.paper.columns, end.words, *names)
+
+
+class _NameCells(NamedTuple):
+    """The cells of a whole name, and of one that lacks only what is printed on its paper."""
+
+    whole: int
+    stem: int
+
+
+class _Lost(NamedTuple):
+    """What the names lack: ``letters`` is what the worst one of each folder lacks, all in all.
+
+    ``cut`` counts the names that are not whole. That matters less: a name that is whole at the
+    cost of the one beside it would be no gain.
+    """
+
+    letters: int
+    cut: int
+
+
+def _lost(cells: Sequence[_NameCells], layout: _Layout, width: int) -> _Lost:
+    """Names in a folder that are alike are cut to the least room. So that one counts for all."""
+
+    letters = cut = 0
+    for rooms in _lacking(cells, layout, width):
+        least = min(rooms.values(), default=0)
+        letters += max(0, max((cells[index].stem for index in rooms), default=0) - least)
+        cut += len(rooms)
+    return _Lost(letters, cut)
+
+
+def _lacking(cells: Sequence[_NameCells], layout: _Layout, width: int) -> list[dict[int, int]]:
+    """The names of each folder that have too little room below their papers, and how much it is."""
+
+    lacking = []
     for folder, place, end in zip(layout.folders, layout.places, _ends(layout, width), strict=True):
         rooms = {}
         for number, index in enumerate(folder.members):
-            name = shown_text(PurePosixPath(paths[index]).name)
             # Its tick is before it. The edge of the picture can be nearer than what comes next.
             column = number % place.beside
-            x = place.x + column * layout.paper.along
+            x = place.x + column * place.along
             is_last = column == place.beside - 1 or index == folder.members[-1]
-            to_next = (end if is_last else x + layout.paper.along) - x - 2
-            to_edge = width - left - x - 2
-            if _cells(name) <= min(to_next - 1, to_edge):
-                names[index] = name
-            else:
-                rooms[index] = name, min(to_next - 2, to_edge)
-        cut += len(rooms)
-        short = {index: _cut_end(name, room) for index, (name, room) in rooms.items()}
-        often = Counter(short.values())
-        # The names of a series are cut at one place, also where one has more room.
-        least = min((room for _, room in rooms.values()), default=0)
-        for index, (name, _) in rooms.items():
-            alike = often[short[index]] > 1
-            names[index] = _cut_middle(name, least) if alike else short[index]
-    return tuple(names), cut
+            to_next = (end if is_last else x + place.along) - x - 2
+            to_edge = width - x - 2
+            if cells[index].whole > min(to_next - 1, to_edge):
+                rooms[index] = min(to_next - _AFTER_NAME, to_edge)
+        lacking.append(rooms)
+    return lacking
 
 
 def _ends(layout: _Layout, width: int) -> Iterator[int]:
@@ -212,17 +384,6 @@ def _ends(layout: _Layout, width: int) -> Iterator[int]:
 def _cells(words: str) -> int:
     """The cells that the words take on a canvas, where joined emoji have their own cells."""
     return sum(cells for _, cells in letters_of(words))
-
-
-def _cut_end(name: str, room: int) -> str:
-    """The start of a name. What it ends with, its kind, is printed on the paper."""
-
-    return clipped(f"{PurePosixPath(name).stem}…", room)
-
-
-def _cut_middle(name: str, room: int) -> str:
-    """The same for the names of a series, which differ at their end."""
-    return clipped_middle(PurePosixPath(name).stem, room, end=room)
 
 
 def _headings(layout: _Layout, width: int) -> tuple[str, ...]:
@@ -340,8 +501,13 @@ def _try(
     height: int,
     *,
     has_folders: bool = True,
+    alongs: Sequence[int] = (),
 ) -> _Layout:
-    """Lay the folders beside and below each other. It ends early when they don't fit."""
+    """Lay the folders beside and below each other. It ends early when they don't fit.
+
+    ``alongs`` says for each folder how far it is from one paper to the next, where that is not
+    the same in all.
+    """
 
     between = paper.along - paper.columns
     # The names of two folders beside each other have a free cell between them too.
@@ -352,19 +518,19 @@ def _try(
     y = 2 if has_folders and layout.has_summary else 0
     places: list[_Place] = []
     x = row_height = widest = 0
-    for folder in folders:
+    for folder, along in zip(folders, alongs or [paper.along] * len(folders), strict=True):
         count = ceil(len(folder.members) / each)
         # Rows of one length, or nearly: no paper is alone on the last one.
         rows = ceil(count / most)
         beside = ceil(count / rows)
         words = min(width, _cells(shown_text(folder.name)) + _beside_name(folder, layout))
         # At the end of a row the papers can go up to the edge.
-        needs = max(beside * paper.along - between, words)
-        wide = max(beside * paper.along - beyond, words)
+        needs = max((beside - 1) * along + paper.columns, words)
+        wide = max(beside * along - beyond, words)
         high = 1 + ceil(((rows - 1) * paper.down + paper.halves) / 2) + paper.named
         if x and x + needs > width:
             x, y, row_height = 0, y + row_height + 1, 0
-        places.append(_Place(x, y, beside, wide))
+        places.append(_Place(x, y, beside, wide, along, words))
         widest, row_height = max(widest, x + needs), max(row_height, high)
         x += wide + _BETWEEN_GROUPS
         if y + row_height > height and len(places) < len(folders):
@@ -558,7 +724,7 @@ class FilesPicture(Drawing):
             part = sum(shared) / len(shared)
             index = folder.members[number * each]
             path, size = self.facts.files[index]
-            x = place.x + number % place.beside * paper.along
+            x = place.x + number % place.beside * place.along
             y = 2 * (place.y + 1) + number // place.beside * paper.down
             picture = _paper_of(
                 _kind_of(path) if paper.named else "",
