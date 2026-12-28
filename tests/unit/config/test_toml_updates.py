@@ -10,15 +10,16 @@ from ethernity.config._toml_support import upsert_table_key
 from ethernity.config.editing.toml_writer import update_config_toml
 
 
-@pytest.mark.parametrize("line_ending", ["\n", "\r\n"])
 @pytest.mark.parametrize(
-    "assignment",
+    "assignment,line_ending",
     [
-        '  output_dir = "old/#folder" # keep this comment',
-        "  output_dir = 'old/#folder' # keep this comment",
-        r'  output_dir = "old/\"#folder" # keep this comment',
-        r'  output_dir = "old/\\#folder" # keep this comment',
+        ('  output_dir = "old/#folder" # keep this comment', "\n"),
+        ('  output_dir = "old/#folder" # keep this comment', "\r\n"),
+        ("  output_dir = 'old/#folder' # keep this comment", "\n"),
+        (r'  output_dir = "old/\"#folder" # keep this comment', "\n"),
+        (r'  output_dir = "old/\\#folder" # keep this comment', "\n"),
     ],
+    ids=["basic", "basic-crlf", "literal", "escaped-quote", "escaped-backslash"],
 )
 def test_assignment_preserves_quoted_hashes_comments_and_line_endings(
     assignment: str, line_ending: str

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 
 import pytest
 
@@ -62,30 +61,10 @@ def test_generated_check_requires_explicit_carriers_without_filename_fallback(
     assert generated_recovery_request(reviewed, result).documents == ()
 
 
-def test_generated_check_preserves_typed_carriers_without_guessing_filenames(
+def test_the_check_of_a_new_or_rebuilt_backup_pins_the_head_of_the_result(
     tmp_path: Path,
 ) -> None:
-    carriers = (tmp_path / "first-page.pdf", tmp_path / "second-page.pdf")
-    result = TaskExecutionResult(
-        status="succeeded",
-        message="Created.",
-        output_paths=(*carriers, tmp_path / "qr_document.pdf"),
-        recovery_check_paths=carriers,
-    )
-    assert generated_recovery_request(_reviewed(AddFilesTaskState()), result).documents == carriers
-
-
-@pytest.mark.parametrize("task", ("backup", "rebuild"))
-def test_root_document_checks_pin_new_result_identity(
-    task: Literal["backup", "rebuild"], tmp_path: Path
-) -> None:
     new_hash = "42" * 32
-    state: BackupTaskState | RebuildTaskState = (
-        BackupTaskState()
-        if task == "backup"
-        else RebuildTaskState(expected_head_doc_hash="13" * 32)
-    )
-    reviewed = ReviewedTask.capture(state)
     carrier = tmp_path / "arbitrary-created-document.pdf"
     result = TaskExecutionResult(
         status="succeeded",
@@ -94,8 +73,9 @@ def test_root_document_checks_pin_new_result_identity(
         recovery_check_paths=(carrier,),
         details=(TaskResultDetail(key="doc_hash", label="Full fingerprint", value=new_hash),),
     )
-    generated = generated_recovery_request(reviewed, result)
-    assert generated.expected_head_doc_hash == new_hash
+    for state in (BackupTaskState(), RebuildTaskState(expected_head_doc_hash="13" * 32)):
+        generated = generated_recovery_request(ReviewedTask.capture(state), result)
+        assert generated.expected_head_doc_hash == new_hash, type(state).__name__
 
 
 _ORIGINAL, _UPDATE = "11" * 32, "22" * 32

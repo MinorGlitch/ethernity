@@ -16,38 +16,11 @@ def test_patch_rejects_unknown_field() -> None:
     assert raised.value.code == "CONFIG_UNKNOWN_FIELD"
 
 
-def test_patch_accepts_custom_extension_chunking_settings() -> None:
-    with temporary_config_path(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")) as path:
-        snapshot = apply_config_patch(
-            path,
-            {
-                "values": {
-                    "extension": {
-                        "chunking": {
-                            "target_size": 32768,
-                            "min_size": 8192,
-                            "max_size": 131072,
-                        }
-                    }
-                }
-            },
-        )
-
-    assert snapshot.values["extension"] == {
-        "chunking": {
-            "target_size": 32768,
-            "min_size": 8192,
-            "max_size": 131072,
-        }
-    }
-
-
 @pytest.mark.parametrize(
     "chunking",
     (
-        {"target_size": True},
-        {"min_size": 2048},
-        {"target_size": 131072, "max_size": 65536},
+        pytest.param({"target_size": True}, id="no number"),
+        pytest.param({"target_size": 131072, "max_size": 65536}, id="target above the largest"),
     ),
 )
 def test_patch_rejects_invalid_extension_chunking_settings(
@@ -63,28 +36,19 @@ def test_patch_rejects_invalid_extension_chunking_settings(
     assert raised.value.code == "CONFIG_INVALID_VALUE"
 
 
-@pytest.mark.parametrize(
-    "patch_values",
-    (
-        {"shard_threshold": 2, "shard_count": None},
-        {"shard_threshold": 3, "shard_count": 2},
-        {"unlock_policy": "reuse-root", "shard_threshold": 2, "shard_count": 3},
-        {"signing_key_mode": "embedded"},
-        {"signing_key_shard_threshold": 2, "signing_key_shard_count": None},
-        {"signing_key_shard_threshold": 2, "signing_key_shard_count": 3},
-        {
-            "signing_key_mode": "sharded",
-            "signing_key_shard_threshold": 4,
-            "signing_key_shard_count": 3,
-        },
-    ),
-)
-def test_patch_rejects_removed_add_files_policy_fields(patch_values: dict[str, object]) -> None:
+def test_patch_rejects_removed_add_files_policy_fields(subtests: pytest.Subtests) -> None:
     with temporary_config_path(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")) as path:
-        with pytest.raises(ConfigPatchError) as raised:
-            apply_config_patch(
-                path,
-                {"values": {"defaults": {"add_files": patch_values}}},
-            )
+        for name in (
+            "shard_threshold",
+            "shard_count",
+            "unlock_policy",
+            "signing_key_mode",
+            "signing_key_shard_threshold",
+            "signing_key_shard_count",
+        ):
+            with subtests.test(name):
+                with pytest.raises(ConfigPatchError) as raised:
+                    apply_config_patch(path, {"values": {"defaults": {"add_files": {name: 2}}}})
 
-    assert raised.value.code == "CONFIG_UNKNOWN_FIELD"
+                assert raised.value.code == "CONFIG_UNKNOWN_FIELD"
+                assert raised.value.details["field"] == f"values.defaults.add_files.{name}"

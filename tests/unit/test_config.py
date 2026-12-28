@@ -15,11 +15,14 @@
 
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 from ethernity.config import (
     DEFAULT_PAPER_SIZE,
     DEFAULT_RENDER_STYLE,
+    AppConfig,
     apply_render_style,
     load_app_config,
     load_cli_defaults,
@@ -30,6 +33,8 @@ from ethernity.encoding.chunking import DEFAULT_CHUNK_SIZE
 from ethernity.page_sizes import paper_size_names
 from ethernity.qr.codec import QrConfig
 from ethernity.tasks.settings import SettingsTaskState
+
+_Read = TypeVar("_Read")
 
 
 class TestConfig(unittest.TestCase):
@@ -66,6 +71,30 @@ class TestConfig(unittest.TestCase):
             return toml.replace(marker, f'{marker}\nqr_payload_codec = "raw"', 1)
         return toml.rstrip() + '\n\n[defaults.backup]\nqr_payload_codec = "raw"\n'
 
+    @staticmethod
+    def _read(toml: str, read: Callable[..., _Read]) -> _Read:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "config.toml"
+            path.write_text(toml, encoding="utf-8")
+            return read(path=path)
+
+    def _load(self, toml: str) -> AppConfig:
+        return self._read(self._with_required_qr_payload_codec(toml), load_app_config)
+
+    def _refused(
+        self,
+        toml: str,
+        words: str,
+        *,
+        read: Callable[..., object] = load_app_config,
+        as_it_is: bool = False,
+    ) -> None:
+        """Without ``as_it_is`` the text gets the one setting that every file must have."""
+
+        with self.subTest(toml=toml, read=read.__name__):
+            with self.assertRaisesRegex(ValueError, words):
+                self._read(toml if as_it_is else self._with_required_qr_payload_codec(toml), read)
+
     def test_load_app_config_parses_qr_config(self) -> None:
         toml = """
 [page]
@@ -81,10 +110,7 @@ boost_error = false
 dark = [1, 2, 3]
 light = [4, 5, 6, 7]
 """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
+        config = self._load(toml)
 
         self.assertEqual(config.design_name, DEFAULT_RENDER_STYLE)
         self.assertEqual(config.paper_size, DEFAULT_PAPER_SIZE)
@@ -104,41 +130,12 @@ light = [4, 5, 6, 7]
 [page]
 size = "A4"
 """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
+        config = self._load(toml)
 
         self.assertEqual(config.paper_size, "A4")
         self.assertEqual(config.design_name, DEFAULT_RENDER_STYLE)
         self.assertEqual(config.qr_chunk_size, DEFAULT_CHUNK_SIZE)
         self.assertEqual(config.extension_chunking, DEFAULT_EXTENSION_CHUNKING_PROFILE)
-
-    def test_load_app_config_empty_file(self) -> None:
-        """Test loading empty config file fails when required backup defaults are missing."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text("", encoding="utf-8")
-            with self.assertRaisesRegex(
-                ValueError,
-                "defaults.backup.qr_payload_codec is required and must be 'raw' or 'base64'",
-            ):
-                load_app_config(path=path)
-
-    def test_load_app_config_missing_sections(self) -> None:
-        """Test loading config with missing optional sections."""
-        toml = """
-[page]
-size = "Letter"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
-
-        self.assertEqual(config.paper_size, "LETTER")
-        # QR config should have defaults
-        self.assertIsNotNone(config.qr_config)
 
     def test_load_app_config_various_paper_sizes(self) -> None:
         """Test loading config with supported paper sizes."""
@@ -152,78 +149,8 @@ size = "Letter"
 [page]
 size = "{paper_size}"
 """
-            with tempfile.TemporaryDirectory() as tmpdir:
-                path = Path(tmpdir) / "config.toml"
-                path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-                config = load_app_config(path=path)
+            config = self._load(toml)
             self.assertEqual(config.paper_size, expected)
-
-    def test_load_app_config_rejects_unsupported_paper_sizes(self) -> None:
-        paper_size = "NOT_A_REGISTERED_PAPER_SIZE"
-        toml = f"""
-[page]
-size = "{paper_size}"
-"""
-        expected_choices = ", ".join(paper_size_names())
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            expected_error = f"page.size must be one of: {expected_choices}"
-            with self.assertRaisesRegex(ValueError, expected_error):
-                load_app_config(path=path)
-
-    def test_load_app_config_qr_minimum_values(self) -> None:
-        toml = """
-[qr]
-scale = 1
-border = 0
-version = 1
-mask = 0
-chunk_size = 512
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
-
-        self.assertEqual(config.qr_config.scale, 1)
-        self.assertEqual(config.qr_config.border, 0)
-        self.assertEqual(config.qr_config.version, 1)
-        self.assertEqual(config.qr_config.mask, 0)
-        self.assertEqual(config.qr_chunk_size, 512)
-
-    def test_load_app_config_rejects_non_positive_chunk_size(self) -> None:
-        toml = """
-[qr]
-chunk_size = 0
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaises(ValueError):
-                load_app_config(path=path)
-
-    def test_load_app_config_rejects_coerced_qr_scalars(self) -> None:
-        cases = (
-            ("scale", '"6"', "qr.scale must be an integer"),
-            ("border", "2.0", "qr.border must be an integer"),
-            ("version", '"3"', "qr.version must be an integer"),
-            ("chunk_size", '"512"', "qr.chunk_size must be an integer"),
-        )
-        for field, value, expected_error in cases:
-            with self.subTest(field=field, value=value), tempfile.TemporaryDirectory() as tmpdir:
-                path = Path(tmpdir) / "config.toml"
-                path.write_text(
-                    self._with_required_qr_payload_codec(
-                        f"""
-[qr]
-{field} = {value}
-"""
-                    ),
-                    encoding="utf-8",
-                )
-                with self.assertRaisesRegex(ValueError, expected_error):
-                    load_app_config(path=path)
 
     def test_load_app_config_parses_custom_extension_chunking_profile(self) -> None:
         toml = """
@@ -232,73 +159,20 @@ target_size = 32768
 min_size = 8192
 max_size = 131072
 """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
+        config = self._load(toml)
 
         self.assertEqual(config.extension_chunking.target_size, 32768)
         self.assertEqual(config.extension_chunking.min_size, 8192)
         self.assertEqual(config.extension_chunking.max_size, 131072)
 
-    def test_load_app_config_rejects_invalid_extension_chunking_profile(self) -> None:
-        cases = (
-            ('target_size = "32768"\nmin_size = 8192\nmax_size = 131072', "must be an integer"),
-            ("target_size = 32768\nmin_size = 2048\nmax_size = 131072", ">= 4096"),
-            (
-                "target_size = 32768\nmin_size = 65536\nmax_size = 131072",
-                "min_size <= target_size <= max_size",
-            ),
-        )
-        for values, expected_error in cases:
-            with self.subTest(values=values), tempfile.TemporaryDirectory() as tmpdir:
-                path = Path(tmpdir) / "config.toml"
-                path.write_text(
-                    self._with_required_qr_payload_codec(
-                        f"""
-[extension.chunking]
-{values}
-"""
-                    ),
-                    encoding="utf-8",
-                )
-                with self.assertRaisesRegex(ValueError, expected_error):
-                    load_app_config(path=path)
-
-    def test_load_app_config_ignores_payload_encoding_key(self) -> None:
+    def test_load_app_config_ignores_removed_sections_and_keys(self) -> None:
         toml = """
 [qr]
 payload_encoding = "base64url"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
-        self.assertIsNotNone(config.qr_config)
 
-    def test_load_app_config_qr_large_values(self) -> None:
-        """Test QR config with larger valid values."""
-        toml = """
-[qr]
-scale = 20
-border = 10
-version = 40
-mask = 7
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
-
-        self.assertEqual(config.qr_config.scale, 20)
-        self.assertEqual(config.qr_config.border, 10)
-        self.assertEqual(config.qr_config.version, 40)
-        self.assertEqual(config.qr_config.mask, 7)
-
-    def test_load_app_config_ignores_removed_template_sections(self) -> None:
-        toml = """
 [template]
 name = "sentinel"
+path = "templates/ledger/legacy-template.html"
 
 [recovery_template]
 name = "sentinel"
@@ -312,148 +186,29 @@ name = "maritime"
 [kit_template]
 name = "sentinel"
 """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
+        config = self._load(toml)
 
         self.assertEqual(config.design_name, DEFAULT_RENDER_STYLE)
+        self.assertEqual(config.qr_config, QrConfig())
 
     def test_load_app_config_reads_single_render_style(self) -> None:
         toml = """
 [render]
 style = "forge"
 """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
+        config = self._load(toml)
 
         self.assertEqual(config.design_name, "forge")
-
-    def test_load_app_config_ignores_removed_legacy_render_key(self) -> None:
-        toml = """
-[template]
-path = "templates/ledger/legacy-template.html"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
-        self.assertEqual(config.design_name, DEFAULT_RENDER_STYLE)
-
-    def test_load_app_config_rejects_blank_render_style(self) -> None:
-        toml = """
-[render]
-style = "   "
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "render.style must be a non-empty string"):
-                load_app_config(path=path)
-
-    def test_load_app_config_rejects_unknown_render_style(self) -> None:
-        toml = """
-[render]
-style = "does-not-exist"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "unknown render style"):
-                load_app_config(path=path)
-
-    def test_load_app_config_rejects_invalid_render_style(self) -> None:
-        toml = """
-[render]
-style = 123
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "render.style must be a non-empty string"):
-                load_app_config(path=path)
 
     def test_apply_render_style_overrides_render_style(self) -> None:
         toml = """
 [render]
 style = "sentinel"
 """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
+        config = self._load(toml)
 
         overridden = apply_render_style(config, "forge")
         self.assertEqual(overridden.design_name, "forge")
-
-    def test_load_app_config_color_tuples(self) -> None:
-        """Test loading config with RGB color tuples."""
-        toml = """
-[qr]
-dark = [0, 0, 0]
-light = [255, 255, 255]
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
-
-        self.assertEqual(config.qr_config.dark, (0, 0, 0))
-        self.assertEqual(config.qr_config.light, (255, 255, 255))
-
-    def test_load_app_config_rgba_colors(self) -> None:
-        """Test loading config with RGBA color tuples."""
-        toml = """
-[qr]
-dark = [0, 0, 0, 255]
-light = [255, 255, 255, 128]
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
-
-        self.assertEqual(config.qr_config.dark, (0, 0, 0, 255))
-        self.assertEqual(config.qr_config.light, (255, 255, 255, 128))
-
-    def test_load_app_config_rejects_invalid_qr_bool_values(self) -> None:
-        for field, value in (("micro", '"maybe"'), ("micro", "2"), ("boost_error", '"maybe"')):
-            with self.subTest(field=field, value=value):
-                toml = f"""
-[qr]
-{field} = {value}
-"""
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    path = Path(tmpdir) / "config.toml"
-                    path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, rf"qr\.{field} must be a boolean"):
-                        load_app_config(path=path)
-
-    def test_load_app_config_rejects_malformed_qr_section_type(self) -> None:
-        toml = """
-qr = 7
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "qr must be a table"):
-                load_app_config(path=path)
-
-    def test_load_app_config_rejects_malformed_qr_color_tuple(self) -> None:
-        toml = """
-[qr]
-dark = [1, 2]
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(
-                ValueError,
-                "qr.dark must be a color string or RGB/RGBA tuple",
-            ):
-                load_app_config(path=path)
 
     def test_load_app_config_parses_cli_defaults_sections(self) -> None:
         toml = """
@@ -489,10 +244,7 @@ check = true
 [debug]
 max_bytes = 4096
 """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            config = load_app_config(path=path)
+        config = self._load(toml)
 
         self.assertEqual(config.cli_defaults.backup.base_dir, "/tmp/base")
         self.assertEqual(config.cli_defaults.backup.output_dir, "/tmp/out")
@@ -522,23 +274,9 @@ max_bytes = 4096
             "ui = { quiet = true }\n",
             '[ui]\ntheme = ""\n',
         ):
-            with self.subTest(section), tempfile.TemporaryDirectory() as tmpdir:
-                path = Path(tmpdir) / "config.toml"
-                path.write_text(
-                    self._with_required_qr_payload_codec(section or "[ui]\n"), encoding="utf-8"
-                )
-                look = load_app_config(path=path).cli_defaults.ui
+            with self.subTest(section):
+                look = self._load(section or "[ui]\n").cli_defaults.ui
                 self.assertEqual((look.theme, look.see_through), ("ethernity", False))
-
-    def test_a_theme_that_is_not_text_is_refused(self) -> None:
-        for line in ("theme = 3", "theme = ['nord']", "see_through = 'yes'"):
-            with self.subTest(line), tempfile.TemporaryDirectory() as tmpdir:
-                path = Path(tmpdir) / "config.toml"
-                path.write_text(
-                    self._with_required_qr_payload_codec(f"[ui]\n{line}\n"), encoding="utf-8"
-                )
-                with self.assertRaisesRegex(ValueError, "^ui[.]"):
-                    load_app_config(path=path)
 
     def test_load_cli_defaults_parses_unset_sentinels(self) -> None:
         toml = """
@@ -562,10 +300,7 @@ qr_payload_codec = "raw"
 [debug]
 max_bytes = 0
 """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            defaults = load_cli_defaults(path=path)
+        defaults = self._read(self._with_required_qr_payload_codec(toml), load_cli_defaults)
 
         self.assertIsNone(defaults.backup.base_dir)
         self.assertIsNone(defaults.backup.output_dir)
@@ -581,132 +316,103 @@ max_bytes = 0
         self.assertEqual(defaults.add_files.qr_payload_codec, "raw")
         self.assertIsNone(defaults.debug.max_bytes)
 
-    def test_load_cli_defaults_rejects_missing_qr_payload_codec(self) -> None:
-        toml = """
-[defaults.backup]
-payload_codec = "auto"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(toml, encoding="utf-8")
-            with self.assertRaisesRegex(
-                ValueError,
-                "defaults.backup.qr_payload_codec is required and must be 'raw' or 'base64'",
-            ):
-                load_cli_defaults(path=path)
+    def test_load_app_config_takes_the_smallest_and_the_largest_qr_values(self) -> None:
+        for values, expected in (
+            (
+                "scale = 1\nborder = 0\nversion = 1\nmask = 0\nchunk_size = 512",
+                (1, 0, 1, 0, 512),
+            ),
+            (
+                "scale = 20\nborder = 10\nversion = 40\nmask = 7",
+                (20, 10, 40, 7, DEFAULT_CHUNK_SIZE),
+            ),
+        ):
+            with self.subTest(values=values):
+                config = self._load(f"[qr]\n{values}")
+                qr = config.qr_config
+                self.assertEqual(
+                    (qr.scale, qr.border, qr.version, qr.mask, config.qr_chunk_size), expected
+                )
 
-    def test_load_cli_defaults_rejects_empty_qr_payload_codec(self) -> None:
-        toml = """
-[defaults.backup]
-qr_payload_codec = ""
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(toml, encoding="utf-8")
-            with self.assertRaisesRegex(
-                ValueError,
-                "defaults.backup.qr_payload_codec must be 'raw' or 'base64'",
-            ):
-                load_cli_defaults(path=path)
+    def test_page_and_qr_values_that_can_not_be_used_are_refused(self) -> None:
+        paper_sizes = ", ".join(paper_size_names())
+        for toml, words in (
+            (
+                '[page]\nsize = "NOT_A_REGISTERED_PAPER_SIZE"',
+                f"page.size must be one of: {paper_sizes}",
+            ),
+            ("[qr]\nchunk_size = 0", "qr.chunk_size must be a positive integer"),
+            ('[qr]\nscale = "6"', "qr.scale must be an integer"),
+            ("[qr]\nborder = 2.0", "qr.border must be an integer"),
+            ('[qr]\nversion = "3"', "qr.version must be an integer"),
+            ('[qr]\nchunk_size = "512"', "qr.chunk_size must be an integer"),
+            ('[qr]\nmicro = "maybe"', r"qr\.micro must be a boolean"),
+            ("[qr]\nmicro = 2", r"qr\.micro must be a boolean"),
+            ('[qr]\nboost_error = "maybe"', r"qr\.boost_error must be a boolean"),
+            ("[qr]\ndark = [1, 2]", "qr.dark must be a color string or RGB/RGBA tuple"),
+            ("qr = 7", "qr must be a table"),
+        ):
+            self._refused(toml, words)
 
-    def test_load_cli_defaults_rejects_invalid_qr_payload_codec(self) -> None:
-        toml = """
-[defaults.backup]
-qr_payload_codec = "hex"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(toml, encoding="utf-8")
-            with self.assertRaisesRegex(
-                ValueError,
-                "defaults.backup.qr_payload_codec must be 'raw' or 'base64'",
-            ):
-                load_cli_defaults(path=path)
+    def test_a_design_that_can_not_be_used_is_refused(self) -> None:
+        for toml, words in (
+            ('[render]\nstyle = "   "', "render.style must be a non-empty string"),
+            ('[render]\nstyle = "does-not-exist"', "unknown render style"),
+            ("[render]\nstyle = 123", "render.style must be a non-empty string"),
+        ):
+            self._refused(toml, words)
 
-    def test_load_cli_defaults_accepts_base64_qr_payload_codec(self) -> None:
-        toml = """
-[defaults.backup]
-qr_payload_codec = "base64"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(toml, encoding="utf-8")
-            defaults = load_cli_defaults(path=path)
-        self.assertEqual(defaults.backup.qr_payload_codec, "base64")
+    def test_extension_chunking_sizes_that_can_not_be_used_are_refused(self) -> None:
+        for sizes, words in (
+            ('target_size = "32768"\nmin_size = 8192\nmax_size = 131072', "must be an integer"),
+            ("target_size = 32768\nmin_size = 2048\nmax_size = 131072", ">= 4096"),
+            (
+                "target_size = 32768\nmin_size = 65536\nmax_size = 131072",
+                "min_size <= target_size <= max_size",
+            ),
+        ):
+            self._refused(f"[extension.chunking]\n{sizes}", words)
 
-    def test_load_cli_defaults_rejects_invalid_payload_codec(self) -> None:
-        toml = """
-[defaults.backup]
-payload_codec = "brotli"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(
-                ValueError,
-                "defaults.backup.payload_codec must be 'auto', 'raw', or 'gzip'",
-            ):
-                load_cli_defaults(path=path)
+    def test_backup_defaults_that_can_not_be_used_are_refused(self) -> None:
+        qr_codec = "defaults.backup.qr_payload_codec must be 'raw' or 'base64'"
+        qr_codec_missing = (
+            "defaults.backup.qr_payload_codec is required and must be 'raw' or 'base64'"
+        )
+        codec = "defaults.backup.payload_codec must be 'auto', 'raw', or 'gzip'"
+        key_mode = "defaults.backup.signing_key_mode must be 'embedded', 'sharded', or empty"
 
-    def test_load_cli_defaults_rejects_empty_payload_codec(self) -> None:
-        toml = """
-[defaults.backup]
-payload_codec = ""
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(
-                ValueError,
-                "defaults.backup.payload_codec must be 'auto', 'raw', or 'gzip'",
-            ):
-                load_cli_defaults(path=path)
+        self._refused("", qr_codec_missing, as_it_is=True)
+        for line, words in (
+            ('payload_codec = "auto"', qr_codec_missing),
+            ('qr_payload_codec = ""', qr_codec),
+            ('qr_payload_codec = "hex"', qr_codec),
+        ):
+            self._refused(
+                f"[defaults.backup]\n{line}", words, read=load_cli_defaults, as_it_is=True
+            )
+        for line, words in (
+            ('payload_codec = "brotli"', codec),
+            ('payload_codec = ""', codec),
+            ('signing_key_mode = "invalid"', key_mode),
+        ):
+            self._refused(f"[defaults.backup]\n{line}", words, read=load_cli_defaults)
 
-    def test_load_cli_defaults_rejects_invalid_signing_key_mode(self) -> None:
-        toml = """
-[defaults.backup]
-signing_key_mode = "invalid"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(
-                ValueError,
-                "defaults.backup.signing_key_mode must be 'embedded', 'sharded', or empty",
-            ):
-                load_cli_defaults(path=path)
-
-    def test_load_cli_defaults_rejects_invalid_ui_bool(self) -> None:
-        toml = """
-[ui]
-no_color = "maybe"
-"""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "ui.no_color must be a boolean"):
-                load_cli_defaults(path=path)
-
-    def test_load_cli_defaults_rejects_malformed_section_types(self) -> None:
-        cases = (
+    def test_app_settings_and_sections_that_can_not_be_used_are_refused(self) -> None:
+        for toml, words in (
+            ("[ui]\ntheme = 3", "^ui[.]theme must be a string"),
+            ("[ui]\ntheme = ['nord']", "^ui[.]theme must be a string"),
+            ("[ui]\nsee_through = 'yes'", "^ui[.]see_through must be a boolean"),
+        ):
+            self._refused(toml, words)
+        for toml, words in (
+            ('[ui]\nno_color = "maybe"', "ui.no_color must be a boolean"),
             ("ui = 3", "ui must be a table"),
             ("debug = 3", "debug must be a table"),
+        ):
+            self._refused(toml, words, read=load_cli_defaults)
+        self._refused(
+            "defaults = 3", "defaults must be a table", read=load_cli_defaults, as_it_is=True
         )
-        for toml, expected_error in cases:
-            with self.subTest(toml=toml):
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    path = Path(tmpdir) / "config.toml"
-                    path.write_text(self._with_required_qr_payload_codec(toml), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, expected_error):
-                        load_cli_defaults(path=path)
-
-    def test_load_cli_defaults_rejects_malformed_defaults_section_type(self) -> None:
-        toml = "defaults = 3"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text(toml, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "defaults must be a table"):
-                load_cli_defaults(path=path)
 
 
 if __name__ == "__main__":

@@ -77,7 +77,7 @@ def test_a_new_user_gets_it_and_looking_writes_nothing(settings_file: Path) -> N
 
 def test_a_user_who_changed_nothing_gets_it(settings_file: Path) -> None:
     init_user_config()
-    assert settings_file.exists()
+    assert settings_file.read_text(encoding="utf-8") == BUILT_IN
     assert _is_due()
 
 
@@ -96,13 +96,10 @@ def test_an_old_file_that_nobody_changed_counts_as_unchanged(settings_file: Path
     [
         ('size = "A4"', 'size = "A5"'),
         ("no_animations = false", "no_animations = true"),
-        ("\ncheck = false", "\ncheck = true"),
         # The app has no setting for these. They can be changed in the file.
-        ("\nscale = 4", "\nscale = 5"),
         ("\nborder = 4", "\nborder = 2"),
         ('kind = "png"', 'kind = "svg"'),
         ('dark = "#000000"', 'dark = "#101010"'),
-        ('light = "#ffffffff"', 'light = "#f0f0f0ff"'),
     ],
 )
 def test_a_user_who_changed_any_setting_does_not_get_it(

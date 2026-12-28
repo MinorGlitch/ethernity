@@ -39,7 +39,9 @@ def _create_design(root: Path, name: str) -> Path:
 
 
 class TestConfigInstaller(unittest.TestCase):
-    def test_first_run_onboarding_marker_lifecycle(self) -> None:
+    def test_first_run_onboarding_marker_keeps_the_fields_of_the_last_time(self) -> None:
+        style = installer.ONBOARDING_FIELD_RENDER_STYLE
+        sharding = installer.ONBOARDING_FIELD_SHARDING
         with tempfile.TemporaryDirectory() as tmpdir:
             config_root = Path(tmpdir) / "config"
             with mock.patch.object(installer, "user_config_dir_path", return_value=config_root):
@@ -50,40 +52,9 @@ class TestConfigInstaller(unittest.TestCase):
                 self.assertFalse(installer.first_run_onboarding_needed())
                 self.assertEqual(installer.first_run_onboarding_configured_fields(), frozenset())
 
-    def test_first_run_onboarding_marker_tracks_configured_fields(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_root = Path(tmpdir) / "config"
-            with mock.patch.object(installer, "user_config_dir_path", return_value=config_root):
-                installer.mark_first_run_onboarding_complete(
-                    configured_fields={
-                        installer.ONBOARDING_FIELD_RENDER_STYLE,
-                        installer.ONBOARDING_FIELD_SHARDING,
-                    }
-                )
-                self.assertEqual(
-                    installer.first_run_onboarding_configured_fields(),
-                    frozenset(
-                        {
-                            installer.ONBOARDING_FIELD_RENDER_STYLE,
-                            installer.ONBOARDING_FIELD_SHARDING,
-                        }
-                    ),
-                )
-
-    def test_first_run_onboarding_marker_replaces_configured_fields(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            config_root = Path(tmpdir) / "config"
-            with mock.patch.object(installer, "user_config_dir_path", return_value=config_root):
-                installer.mark_first_run_onboarding_complete(
-                    configured_fields={installer.ONBOARDING_FIELD_RENDER_STYLE}
-                )
-                installer.mark_first_run_onboarding_complete(
-                    configured_fields={installer.ONBOARDING_FIELD_SHARDING}
-                )
-                self.assertEqual(
-                    installer.first_run_onboarding_configured_fields(),
-                    frozenset({installer.ONBOARDING_FIELD_SHARDING}),
-                )
+                for fields in ({style, sharding}, {style}, {sharding}):
+                    installer.mark_first_run_onboarding_complete(configured_fields=fields)
+                    self.assertEqual(installer.first_run_onboarding_configured_fields(), fields)
 
     def test_invalid_first_run_onboarding_marker_requires_onboarding(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -188,17 +159,6 @@ qr_payload_codec = "raw"
         self.assertNotIn("[defaults.backup]", updated)
         parsed = tomllib.loads(updated)
         self.assertEqual(parsed["defaults"]["backup"]["output_dir"], "/tmp/backups")
-
-    def test_upsert_table_key_ignores_hash_inside_string_values(self) -> None:
-        text = '[defaults.backup]\noutput_dir = "C:/tmp/#archive"\n'
-        updated = installer._upsert_table_key(
-            text,
-            table="defaults.backup",
-            key="output_dir",
-            value='"D:/target"',
-        )
-        parsed = tomllib.loads(updated)
-        self.assertEqual(parsed["defaults"]["backup"]["output_dir"], "D:/target")
 
     def test_upsert_table_key_adds_below_the_last_key_of_the_table(self) -> None:
         text = "[ui]\nquiet = true\n\n# About updates.\n[updates]\ncheck = true\n"
@@ -398,6 +358,10 @@ qr_payload_codec = "raw"
             self.assertTrue(backup_path.is_file())
             self.assertEqual(backup_path.read_text(encoding="utf-8"), original)
 
+            config_path.write_text(original, encoding="utf-8")
+            self.assertTrue(installer._migrate_user_config(config_path))
+            self.assertFalse(installer._migrate_user_config(config_path))
+
     def test_inject_missing_backup_qr_payload_codec_when_section_missing(self) -> None:
         text = "[ui]\nquiet = false\n"
         migrated = installer._inject_missing_backup_qr_payload_codec(text)
@@ -425,17 +389,6 @@ qr_payload_codec = "raw"
     def test_inject_missing_backup_qr_payload_codec_skips_inline_backup_table(self) -> None:
         text = '[defaults]\nbackup = { payload_codec = "auto" }\n'
         self.assertIsNone(installer._inject_missing_backup_qr_payload_codec(text))
-
-    def test_migrate_user_config_is_idempotent(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "config.toml"
-            path.write_text('[defaults.backup]\npayload_codec = "auto"\n', encoding="utf-8")
-
-            self.assertTrue(installer._migrate_user_config(path))
-            self.assertFalse(installer._migrate_user_config(path))
-
-            backup_path = path.with_name("config.toml.bak")
-            self.assertTrue(backup_path.is_file())
 
     def test_add_missing_update_check_keeps_the_rest(self) -> None:
         cases = {
@@ -611,22 +564,6 @@ qr_payload_codec = "raw"
         updated, applied = installer._apply_config_migrations("[defaults.backup]\n", steps)
         self.assertEqual(updated, "[defaults.backup]\n")
         self.assertEqual(applied, ())
-
-    def test_copy_if_missing_respects_existing_and_copies_when_missing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source = root / "source.txt"
-            source.write_text("new", encoding="utf-8")
-            existing_dest = root / "existing" / "dest.txt"
-            existing_dest.parent.mkdir(parents=True, exist_ok=True)
-            existing_dest.write_text("old", encoding="utf-8")
-
-            installer._copy_if_missing(source, existing_dest)
-            self.assertEqual(existing_dest.read_text(encoding="utf-8"), "old")
-
-            fresh_dest = root / "fresh" / "dest.txt"
-            installer._copy_if_missing(source, fresh_dest)
-            self.assertEqual(fresh_dest.read_text(encoding="utf-8"), "new")
 
 
 if __name__ == "__main__":

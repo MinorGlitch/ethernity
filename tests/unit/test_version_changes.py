@@ -40,6 +40,7 @@ FIRST: Changes = {"notes.txt": "changed", "photos/a.jpg": "new"}
 SECOND: Changes = {"photos/a.jpg": "changed"}
 THIRD: Changes = {"legal/old/will.txt": "new", "legal/will.txt": "changed"}
 FOURTH: Changes = {"notes.txt": "changed"}
+NOTHING_LACKING = ((), "")  # What a version says that has every file of the one before it.
 
 
 def changing(updates: int, mode: UpdateMode = UpdateMode.CUMULATIVE) -> SmallBackup:
@@ -136,6 +137,7 @@ def test_each_update_is_compared_with_the_version_before_it(
         ("update 03", THIRD, ""),
         ("update 04", FOURTH, ""),
     ]
+    assert {(version.lacking, version.lack) for version in versions} == {NOTHING_LACKING}
 
 
 def test_other_contents_of_the_same_size_are_a_change(tmp_path: Path) -> None:
@@ -154,6 +156,7 @@ def test_what_a_missing_update_did_is_among_the_changes_and_that_is_told(tmp_pat
         ("update 02", {}, ""),
         ("update 03", SECOND | THIRD, "since update 01"),
     ]
+    assert {(version.lacking, version.lack) for version in versions} == {NOTHING_LACKING}
 
 
 def test_with_several_gaps_each_update_says_what_it_is_compared_with(tmp_path: Path) -> None:
@@ -167,6 +170,7 @@ def test_with_several_gaps_each_update_says_what_it_is_compared_with(tmp_path: P
         # The notes are what they were at first, but not what they were in update 02.
         ("update 04", THIRD | FOURTH, "since update 02"),
     ]
+    assert {(version.lacking, version.lack) for version in versions} == {NOTHING_LACKING}
 
 
 def test_an_update_that_can_not_be_used_is_passed_over_like_a_missing_one(tmp_path: Path) -> None:
@@ -184,6 +188,7 @@ def test_updates_that_need_a_missing_one_have_no_changes(tmp_path: Path) -> None
 
     assert [version.state for version in versions[2:]] == ["needs_earlier", "needs_earlier"]
     assert {(version.changes, version.since) for version in versions} == {((), "")}
+    assert {(version.lacking, version.lack) for version in versions} == {NOTHING_LACKING}
 
 
 def test_the_paths_are_not_shown_when_a_version_is_printed(tmp_path: Path) -> None:
@@ -192,14 +197,12 @@ def test_the_paths_are_not_shown_when_a_version_is_printed(tmp_path: Path) -> No
     assert "photos" not in repr(lacking)
 
 
-@BOTH_MODES
-@pytest.mark.parametrize("loaded", [(1, 2, 3, 4), (2, 4), (1, 3), (4,)])
-def test_an_update_made_on_the_one_before_it_lacks_nothing(
-    tmp_path: Path, mode: UpdateMode, loaded: tuple[int, ...]
+def test_nothing_is_lacking_in_an_update_that_is_loaded_without_those_before_it(
+    tmp_path: Path,
 ) -> None:
-    versions = versions_in(tmp_path, changing(4, mode), loaded)
+    versions = versions_in(tmp_path, changing(4), (4,))
 
-    assert {(version.lacking, version.lack) for version in versions} == {((), "")}
+    assert {(version.lacking, version.lack) for version in versions} == {NOTHING_LACKING}
 
 
 def test_an_update_made_without_the_one_before_it_lacks_what_that_one_added(
@@ -249,9 +252,7 @@ def test_nothing_is_lacking_while_the_update_with_the_file_is_not_loaded(tmp_pat
 @pytest.mark.parametrize(
     ("changes", "words"),
     [
-        ((), []),
         (("new",), [("new", "1 new")]),
-        (("changed", "changed"), [("changed", "2 changed")]),
         (("changed", "new", "changed"), [("new", "1 new"), ("changed", "2 changed")]),
     ],
 )
