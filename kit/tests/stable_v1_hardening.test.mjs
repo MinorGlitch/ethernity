@@ -23,6 +23,7 @@ import {
   SHARD_KEY_SIGNING_SEED,
 } from "../app/constants.js";
 import { parsePages } from "../app/frames_parse.js";
+import { decodeShardPayload } from "../app/frames_protocol.js";
 import { autoRecoverShardSecret } from "../app/shards.js";
 import { createInitialState } from "../app/state/initial.js";
 import { encodeCbor } from "../lib/cbor.js";
@@ -88,6 +89,22 @@ function buildFrame({
     body,
     Uint8Array.of((crc >>> 24) & 0xff, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff),
   ]);
+}
+
+function shardPayload(overrides = {}) {
+  return {
+    version: 1,
+    type: SHARD_KEY_PASSPHRASE,
+    threshold: 2,
+    share_count: 3,
+    share_index: 1,
+    length: 1,
+    share: new Uint8Array(16),
+    hash: new Uint8Array(32),
+    pub: new Uint8Array(32),
+    sig: new Uint8Array(64),
+    ...overrides,
+  };
 }
 
 function overlongVersionMap(deterministicBytes) {
@@ -257,6 +274,61 @@ test("parsePages rejects nondeterministic AUTH CBOR payload", () => {
   assert.equal(added, 0);
   assert.equal(documentCounts(state).authErrors, 1);
   assert.equal(Array.from(state.documents.values())[0].authPayload, null);
+});
+
+test("parsePages counts an invalid shard payload as an error and stores no sheet", () => {
+  for (const [name, payload, message] of [
+    [
+      "share of 15 bytes",
+      encodeCbor(shardPayload({ length: 15, share: new Uint8Array(15) })),
+      "shard share length must be a multiple of block size",
+    ],
+    [
+      "256 shares",
+      encodeCbor(shardPayload({ share_count: 256 })),
+      "shard share_count must be <= 255",
+    ],
+    [
+      "signing seed of 31 bytes",
+      encodeCbor(
+        shardPayload({ type: SHARD_KEY_SIGNING_SEED, length: 31, share: new Uint8Array(32) }),
+      ),
+      "signing-seed shard length must be 32",
+    ],
+    [
+      "nondeterministic CBOR",
+      overlongVersionMap(encodeCbor(shardPayload())),
+      "shard payload must use deterministic CBOR encoding (indefinite-length items are not allowed)",
+    ],
+  ]) {
+    assert.throws(() => decodeShardPayload(payload), { message }, name);
+
+    const state = createInitialState();
+    const frame = buildFrame({ frameType: FRAME_TYPE_KEY, data: payload });
+    assert.equal(parsePages(state, toUnpaddedBase64(frame)), 0, name);
+    assert.equal(state.shardErrors, 1, name);
+    assert.equal(activeShardSetRecord(state)?.shardFrames.size ?? 0, 0, name);
+  }
+});
+
+test("parsePages rejects typed text above the line and character limits", () => {
+  const line = "y".repeat(41);
+  for (const [heading, lines, message] of [
+    [
+      "MAIN FRAME",
+      new Array(MAX_FALLBACK_LINES + 1).fill("yy"),
+      /fallback exceeds MAX_FALLBACK_LINES/,
+    ],
+    [
+      "SHARD FRAME",
+      new Array(Math.ceil((MAX_FALLBACK_NORMALIZED_CHARS + 1) / line.length)).fill(line),
+      /fallback exceeds MAX_FALLBACK_NORMALIZED_CHARS/,
+    ],
+  ]) {
+    const text = [heading, ...lines].join("\n");
+    const row = `${heading}: ${message.source}`;
+    assert.throws(() => parsePages(createInitialState(), text), message, row);
+  }
 });
 
 test("parsePages rejects structurally invalid shard payload share lengths", () => {

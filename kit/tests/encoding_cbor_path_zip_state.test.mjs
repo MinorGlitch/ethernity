@@ -52,6 +52,8 @@ test("encoding primitives enforce strict payload and varint rules", () => {
   assert.equal(decodePayloadString("abc-"), null);
   assert.equal(decodePayloadString("abcde"), null);
   assert.equal(decodePayloadString("AB"), null);
+  assert.equal(decodePayloadString("YQ=="), null);
+  assert.equal(decodePayloadString("YWJjZA-_"), null);
 
   const decoded = decodePayloadString("YQ");
   assert.ok(decoded instanceof Uint8Array);
@@ -69,6 +71,7 @@ test("encoding primitives enforce strict payload and varint rules", () => {
   assert.throws(() => decodeZBase32("\u212a"), /invalid z-base-32 character/);
 
   assert.throws(() => readUvarint(Uint8Array.of(0x80), 0), /truncated varint/);
+  assert.throws(() => readUvarint(Uint8Array.of(0x80, 0x00), 0), /overlong varint/);
   assert.throws(
     () => readUvarint(Uint8Array.of(0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02), 0),
     /varint too large/,

@@ -125,14 +125,23 @@ test("text with one unreadable part adds nothing", () => {
 });
 
 test("unreadable AUTH text keeps the other parts and is reported", () => {
-  const state = createInitialState();
-  const text = [
-    typed("MAIN FRAME", first.main),
-    typed("AUTH FRAME", first.auth.slice(0, -1)),
-    typed("SHARD PAYLOAD", first.sheet(1)),
-  ];
-  assert.equal(parsePages(state, text.join("\n")), 2);
-  assert.equal(documentCounts(state).authErrors, 1);
+  for (const [name, auth] of [
+    ["last byte missing", first.auth.slice(0, -1)],
+    ["three bytes", Uint8Array.of(0x41, 0x50, 0x01)],
+  ]) {
+    const state = createInitialState();
+    const text = [
+      typed("MAIN FRAME", first.main),
+      typed("AUTH FRAME", auth),
+      typed("SHARD PAYLOAD", first.sheet(1)),
+    ];
+    let added;
+    assert.doesNotThrow(() => {
+      added = parsePages(state, text.join("\n"));
+    }, name);
+    assert.equal(added, 2, name);
+    assert.equal(documentCounts(state).authErrors, 1, name);
+  }
 });
 
 test("a heading without text is refused", () => {

@@ -29,8 +29,11 @@ import {
 
 ensureAtob();
 
-function buildBackupDocument(manifest, payload, version = LEGACY_BACKUP_DOCUMENT_VERSION) {
-  const manifestBytes = encodeCbor(manifest);
+function buildBackupDocument(manifest, payload, version) {
+  return buildDocumentBytes(encodeCbor(manifest), payload, version);
+}
+
+function buildDocumentBytes(manifestBytes, payload, version = LEGACY_BACKUP_DOCUMENT_VERSION) {
   return concatBytes([
     Uint8Array.from(DOCUMENT_MAGIC),
     encodeUvarint(version),
@@ -138,13 +141,21 @@ test("manifest decoder rejects invalid stable-v1 structures", async () => {
       ),
       error: /input_roots must be non-empty/,
     },
-    ...["dir/name", "a\\b", ".", "..", "C:notes", "/abs", "bad\u0001"].map((root) => ({
+    ...[
+      ["dir/name", /manifest input_root must be a leaf label without path separators/],
+      ["a\\b", /manifest input_root must use POSIX separators/],
+      [".", /manifest input_root must not contain '\.' or '\.\.' path segments/],
+      ["..", /manifest input_root must not contain '\.' or '\.\.' path segments/],
+      ["C:notes", /manifest input_root must be relative/],
+      ["/abs", /manifest input_root must be relative/],
+      ["bad\u0001", /manifest input_root must not contain control characters/],
+    ].map(([root, error]) => ({
       name: `directory rejects invalid root label ${JSON.stringify(root)}`,
       document: buildBackupDocument(
         { ...validManifest(payload), input_origin: "directory", input_roots: [root] },
         payload,
       ),
-      error: /manifest input_root/,
+      error,
     })),
     {
       name: "path encoding invalid",
@@ -228,6 +239,66 @@ test("manifest decoder rejects invalid stable-v1 structures", async () => {
         gzipPayload(Uint8Array.of(1)),
       ),
       error: /MAX_DECOMPRESSED_PAYLOAD_BYTES/,
+    },
+    {
+      name: "gzip payload_raw_len does not match the file sizes",
+      document: buildBackupDocument(
+        {
+          ...validManifest(Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8)),
+          payload_codec: "gzip",
+          payload_raw_len: 9,
+        },
+        gzipPayload(Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8)),
+      ),
+      error: /payload_raw_len must match sum of manifest file sizes/,
+    },
+    {
+      name: "gzip data larger than payload_raw_len",
+      document: buildBackupDocument(
+        {
+          ...validManifest(Uint8Array.of(0x41)),
+          payload_codec: "gzip",
+          payload_raw_len: 1,
+        },
+        gzipPayload(new Uint8Array(2048).fill(0x41)),
+      ),
+      error: /decoded payload exceeds manifest payload_raw_len/,
+    },
+    {
+      name: "second gzip member",
+      document: buildBackupDocument(
+        {
+          ...validManifest(payload),
+          payload_codec: "gzip",
+          payload_raw_len: payload.length,
+        },
+        concatBytes([gzipSync(payload), gzipSync(new Uint8Array())]),
+      ),
+      error: /invalid gzip payload/,
+    },
+    {
+      name: "unknown payload codec",
+      document: buildBackupDocument(
+        { ...validManifest(payload), payload_codec: "brotli" },
+        payload,
+      ),
+      error: /payload_codec must be one of: raw, gzip/,
+    },
+    {
+      name: "map-style file entry",
+      document: buildBackupDocument(
+        {
+          ...validManifest(Uint8Array.of(7)),
+          files: [{ path: "a.txt", size: 1, hash: sha256(Uint8Array.of(7)), mtime: null }],
+        },
+        Uint8Array.of(7),
+      ),
+      error: /array encoding/,
+    },
+    {
+      name: "nondeterministic manifest CBOR",
+      document: buildDocumentBytes(Uint8Array.of(0x18, 0x01), new Uint8Array()),
+      error: /deterministic CBOR encoding/,
     },
   ];
 

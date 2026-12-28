@@ -31,7 +31,7 @@ import {
 } from "../app/constants.js";
 import { updateAuthStatus } from "../app/auth.js";
 import { detectSection, parsePages, parseScannedPage } from "../app/frames_parse.js";
-import { decodeShardPayload } from "../app/frames_protocol.js";
+import { decodeFrame, decodeShardPayload } from "../app/frames_protocol.js";
 import { verifyCollectedShardSignatures } from "../app/shard_auth.js";
 import { listMissing } from "../app/frame_list.js";
 import {
@@ -305,6 +305,23 @@ test("parsePages accepts AUTH-only marked fallback sections", () => {
   assert.equal(documentCounts(state).authErrors, 0);
 });
 
+test("parsePages rejects unreadable lines under a heading", () => {
+  const main = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(7) });
+  const shard = buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload({})) });
+  for (const lines of [
+    ["Main Frame:", encodeZBase32(main), "not-valid-line!"],
+    ["Shard Frame:", encodeZBase32(shard), "not-valid-line!"],
+    ["Shard Frame:", "not-zbase32!!!"],
+  ]) {
+    const text = lines.join("\n");
+    assert.throws(
+      () => parsePages(createInitialState(), text),
+      /outside the z-base-32 alphabet/,
+      text,
+    );
+  }
+});
+
 test("detectSection only matches explicit fallback headers", () => {
   assert.equal(detectSection("=== Main Frame ==="), "main");
   assert.equal(detectSection("Auth Frame:"), "auth");
@@ -344,6 +361,50 @@ test("parsePages rejects invalid non-empty fallback lines", () => {
   const text = ["Shard Frame:", encodeZBase32(shard), "not-valid-line!"].join("\n");
 
   assert.throws(() => parsePages(state, text), /outside the z-base-32 alphabet/);
+});
+
+test("frames that break the format are refused and add nothing", () => {
+  const mainFrame = (fields) =>
+    buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1), ...fields });
+  const withByte = (offset, value) => {
+    const frame = mainFrame();
+    frame[offset] = value;
+    return frame;
+  };
+  const authData = encodeCbor({
+    version: AUTH_VERSION,
+    hash: new Uint8Array(32),
+    pub: new Uint8Array(32),
+    sig: new Uint8Array(64),
+  });
+  const notInput = "input is neither valid QR payloads nor valid fallback text";
+  for (const [frame, message, pastedMessage = notInput] of [
+    [Uint8Array.of(0x41, 0x50, 0x01), "frame too short"],
+    [withByte(0, 0x00), "bad magic", "invalid z-base-32 text: nonzero unused tail bits"],
+    [withByte(2, 0x02), "unsupported frame version: 2"],
+    [mainFrame({ total: 4097 }), "MAIN_DOCUMENT total exceeds MAX_MAIN_FRAME_TOTAL (4096): 4097"],
+    [mainFrame({ total: 5_000 }), "MAIN_DOCUMENT total exceeds MAX_MAIN_FRAME_TOTAL (4096): 5000"],
+    [mutateFrameCrc(mainFrame()), "crc mismatch"],
+    [
+      buildFrame({ frameType: FRAME_TYPE_AUTH, data: authData, index: 1, total: 2 }),
+      "AUTH payload must be a single-frame payload (index=0,total=1)",
+    ],
+    [
+      buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload({})), total: 2 }),
+      "KEY_DOCUMENT payload must be a single-frame payload (index=0,total=1)",
+    ],
+    [mainFrame({ index: 1, total: 1 }), "index must be < total"],
+  ]) {
+    assert.throws(() => decodeFrame(frame), { message }, message);
+
+    const state = createInitialState();
+    assert.throws(
+      () => parsePages(state, toUnpaddedBase64(frame)),
+      { message: pastedMessage },
+      message,
+    );
+    assert.deepEqual([state.documents.size, state.shardSets.size], [0, 0], message);
+  }
 });
 
 test("parsePages rejects malformed frame encodings", () => {
@@ -528,26 +589,20 @@ test("parseScannedPage keeps same-share shards when signature differs", () => {
   assert.deepEqual(activeShardSetRecord(state).shardFrames.get(1).signature, firstSignature);
 });
 
-test("shard recovery matches extension-bound shards after root-first scans", () => {
+test("sheets bound to the second of two scanned documents unlock it", () => {
   const state = createInitialState();
-  const rootCipher = Uint8Array.of(1, 2, 3);
-  const extensionCipher = Uint8Array.of(4, 5, 6);
-  const rootHash = blake2b256(rootCipher);
-  const extensionHash = blake2b256(extensionCipher);
-  parseScannedPage(state, {
-    bytes: buildFrame({
-      frameType: FRAME_TYPE_MAIN,
-      docId: rootHash.slice(0, 8),
-      data: rootCipher,
-    }),
-  });
-  parseScannedPage(state, {
-    bytes: buildFrame({
-      frameType: FRAME_TYPE_MAIN,
-      docId: extensionHash.slice(0, 8),
-      data: extensionCipher,
-    }),
-  });
+  const firstCiphertext = Uint8Array.of(1, 2, 3);
+  const secondCiphertext = Uint8Array.of(4, 5, 6);
+  const secondHash = blake2b256(secondCiphertext);
+  for (const data of [firstCiphertext, secondCiphertext]) {
+    parseScannedPage(state, {
+      bytes: buildFrame({
+        frameType: FRAME_TYPE_MAIN,
+        docId: blake2b256(data).slice(0, 8),
+        data,
+      }),
+    });
+  }
   for (const [shareIndex, shareHex] of [
     [1, FIXTURE_SHARES.share1],
     [2, FIXTURE_SHARES.share2],
@@ -555,8 +610,8 @@ test("shard recovery matches extension-bound shards after root-first scans", () 
     parseScannedPage(state, {
       bytes: buildFrame({
         frameType: FRAME_TYPE_KEY,
-        docId: extensionHash.slice(0, 8),
-        data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash: extensionHash })),
+        docId: secondHash.slice(0, 8),
+        data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash: secondHash })),
       }),
     });
   }
@@ -1003,6 +1058,42 @@ test("autoRecoverShardSecret reports ciphertext reassembly failures as shardStat
   assert.equal(autoRecoverShardSecret(state), false);
   assert.equal(state.shardStatus.type, "error");
   assert.match(state.shardStatus.lines.join("\n"), /The backup could not be checked/);
+});
+
+test("a retained sheet check is invalidated by a change of any field", async () => {
+  const payload = decodeShardPayload(bytesFromBase64(PYTHON_V2_SHARD_PAYLOAD_B64));
+  const verifiedState = createInitialState();
+  createTestShardSet(verifiedState).shardFrames.set(payload.shareIndex, payload);
+  assert.equal((await verifyCollectedShardSignatures(verifiedState)).verified, 1);
+
+  const fields = [
+    "version",
+    "threshold",
+    "shareCount",
+    "shareIndex",
+    "secretLen",
+    "keyType",
+    "share",
+    "docHash",
+    "signPub",
+    "signature",
+    "shardSetId",
+  ];
+  const results = {};
+  for (const field of fields) {
+    const draft = cloneShardPayload(payload);
+    if (draft[field] instanceof Uint8Array) draft[field][0] ^= 1;
+    else if (typeof draft[field] === "number") draft[field] += 1;
+    else draft[field] = SHARD_KEY_SIGNING_SEED;
+    draft.signatureVerified = true;
+    const state = createInitialState();
+    const shards = createTestShardSet(state);
+    shards.shardFrames.set(payload.shareIndex, draft);
+    const counts = await verifyCollectedShardSignatures(state);
+    results[field] = { ...counts, kept: shards.shardFrames.size };
+  }
+  const refused = { verified: 0, invalid: 1, kept: 0 };
+  assert.deepEqual(results, Object.fromEntries(fields.map((field) => [field, refused])));
 });
 
 for (const field of [
