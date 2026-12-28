@@ -41,62 +41,22 @@ from tests.support.desk_backup import (
 )
 from tests.support.desk_run import FINGERPRINT, OpenRun, backup_job, held_backup, open_run
 from tests.support.desk_sampler import stand
+from tests.support.samples import (
+    ARCHIVE,
+    CHOSEN,
+    FILES,
+    MANY_FILES,
+    SECRET,
+    UNREADABLE,
+    Size,
+)
 from tests.visual.snapshot_support import assert_svg_snapshot
 
-Size = tuple[int, int]
-USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW = (120, 36), (116, 34), (160, 45)
-# A window in which the column of Home is twice as large.
-DOUBLE_WINDOW = (205, 54)
-
 SNAPSHOTS = Path(__file__).parents[1] / "visual" / "snapshots"
-
-# The passphrase in the pictures that have one. No picture may show it.
-SECRET = "quincemarbleotter"
-
-# Where the run screens say they are. It is on no disk.
-ARCHIVE = Path("/visual-fixtures/family-records/long-archive-name-for-responsive-layout-testing")
 NEW_FOLDER = ARCHIVE / f"backup-{FINGERPRINT[:16]}"
 
 # How many pages the backup and its guide have: about what 57 KB make, and what 350 KB make.
 FEW, MANY = (14, 54), (81, 335)
-
-# The file that a run can fail to open.
-UNREADABLE = "legal/trust.pdf"
-
-FILES = {
-    "letters-to-the-kids/first-letter.txt": 31_400,
-    "legal/deed-14-elm-street.pdf": 14_200,
-    "legal/life-insurance.pdf": 9_800,
-    "legal/power-of-attorney.pdf": 5_900,
-    "legal/trust.pdf": 4_100,
-    "legal/will-2026.pdf": 4_900,
-    "photos/summer.jpg": 45_000,
-    "accounts.kdbx": 11_300,
-    "gpg-secret-key.asc": 5_200,
-    "house-inventory.csv": 7_700,
-    "recovery-codes.txt": 1_400,
-}
-CHOSEN = ("legal", "accounts.kdbx", "gpg-secret-key.asc", "recovery-codes.txt")
-
-_FOLDERS = {
-    "accounts": ("statement", 39),
-    "certificates": ("certificate", 14),
-    "house/deeds": ("policy", 12),
-    "house/insurance": ("policy", 12),
-    "house/repairs": ("invoice", 15),
-    "keys-and-codes": ("code", 11),
-    "letters": ("letter", 95),
-    "medical": ("report", 45),
-    "tax": ("return", 55),
-}
-MANY_FILES = {
-    f"{folder}/{name}-{number:02}.pdf": 500 + 97 * number
-    for folder, (name, count) in _FOLDERS.items()
-    for number in range(1, count + 1)
-} | {"will-2026.pdf": 4_900}
-TOO_MUCH = MANY_FILES | {
-    f"photos/2019-summer/photo-{number:02}.jpg": 20_000 + 331 * number for number in range(1, 84)
-}
 
 
 # One picture
@@ -393,23 +353,12 @@ def draw_together(asked: Sequence[tuple[Widget, Size]], theme: str = "") -> list
 
 
 __all__ = [
-    "ARCHIVE",
     "CORNER",
     "DOT",
-    "DOUBLE_WINDOW",
     "FEW_CODES",
-    "FILES",
-    "LARGE_WINDOW",
-    "MANY_FILES",
-    "SECRET",
-    "SMALLEST_WINDOW",
+    "Picture",
     "SNAPSHOTS",
     "TILE",
-    "TOO_MUCH",
-    "UNREADABLE",
-    "USUAL_WINDOW",
-    "Picture",
-    "Size",
     "check_picture",
     "draw_together",
     "mixed",

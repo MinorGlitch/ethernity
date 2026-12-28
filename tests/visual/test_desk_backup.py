@@ -10,17 +10,14 @@ import pytest
 
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk_backup import HeldBackupCount
-from tests.support.desk_pictures import (
+from tests.support.desk_pictures import Picture, check_picture, photograph, pictured_backup
+from tests.support.samples import (
     LARGE_WINDOW,
     MANY_FILES,
     SMALLEST_WINDOW,
     TOO_MUCH,
     USUAL_WINDOW,
-    Picture,
     Size,
-    check_picture,
-    photograph,
-    pictured_backup,
 )
 
 _MANY = {"files": MANY_FILES, "chosen": tuple({name.split("/")[0]: 0 for name in MANY_FILES})}

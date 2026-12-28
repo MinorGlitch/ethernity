@@ -45,8 +45,9 @@ from tests.support.desk_open import (
     open_snapshot,
     with_their_changes,
 )
-from tests.support.desk_pictures import ARCHIVE, CHOSEN, FILES, Size, photograph
+from tests.support.desk_pictures import photograph
 from tests.support.desk_run import HeldRun, Told
+from tests.support.samples import ARCHIVE, CHOSEN, FILES, Size
 from tests.support.waiting import wait_for_the_test
 
 # The 8 files in the pictures: 56.8 KB.

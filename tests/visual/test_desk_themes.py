@@ -17,16 +17,9 @@ from ethernity.tasks import palettes
 from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import Desk, desk
 from tests.support.desk_check import BACKUP, OTHER_BACKUP, open_check, papers_of, scan_of
-from tests.support.desk_pictures import (
-    MANY_FILES,
-    USUAL_WINDOW,
-    Picture,
-    Size,
-    check_picture,
-    photograph,
-    pictured_run,
-)
+from tests.support.desk_pictures import Picture, check_picture, photograph, pictured_run
 from tests.support.desk_restore import PICTURED, pictured_restore, with_files
+from tests.support.samples import MANY_FILES, USUAL_WINDOW, Size
 
 
 async def _choose(opened: Desk, theme: str, *, still: bool = False) -> None:

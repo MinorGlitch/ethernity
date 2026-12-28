@@ -11,8 +11,8 @@ from ethernity.app.desk.app import TaskModels
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, desk
 from tests.support.desk_backup import on_the_desk
-from tests.support.desk_pictures import MANY_FILES
 from tests.support.desk_restore import open_restore, with_versions
+from tests.support.samples import MANY_FILES
 
 TROUBLES = (
     "A page won't scan",

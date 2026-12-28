@@ -8,17 +8,9 @@ from unittest import mock
 import pytest
 
 from ethernity.app.desk.app import DeskApp
-from tests.support.desk_pictures import (
-    LARGE_WINDOW,
-    SMALLEST_WINDOW,
-    USUAL_WINDOW,
-    Picture,
-    Size,
-    check_picture,
-    home_with,
-    photograph,
-)
+from tests.support.desk_pictures import Picture, check_picture, home_with, photograph
 from tests.support.desk_settings import BUILT_IN, open_settings
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 
 
 def _settings(

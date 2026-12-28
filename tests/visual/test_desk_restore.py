@@ -9,18 +9,16 @@ import pytest
 
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk_open import locked_snapshot, sheet
-from tests.support.desk_pictures import (
+from tests.support.desk_pictures import Picture, check_picture, photograph
+from tests.support.desk_restore import PICTURED, pictured_restore, with_files, with_versions
+from tests.support.samples import (
     DOUBLE_WINDOW,
     LARGE_WINDOW,
     MANY_FILES,
     SMALLEST_WINDOW,
     USUAL_WINDOW,
-    Picture,
     Size,
-    check_picture,
-    photograph,
 )
-from tests.support.desk_restore import PICTURED, pictured_restore, with_files, with_versions
 
 Take = Callable[[Size], Awaitable[str]]
 

@@ -8,17 +8,10 @@ import pytest
 
 from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
 from tests.support.desk_open import sheet
-from tests.support.desk_pictures import (
-    LARGE_WINDOW,
-    SMALLEST_WINDOW,
-    USUAL_WINDOW,
-    Picture,
-    Size,
-    check_picture,
-    photograph,
-)
+from tests.support.desk_pictures import Picture, check_picture, photograph
 from tests.support.desk_rebuild import RebuildDesk, pictured_rebuild
 from tests.support.desk_restore import PICTURED, with_files, with_versions
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 
 Take = Callable[[Size], Awaitable[str]]
 

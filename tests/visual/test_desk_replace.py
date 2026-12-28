@@ -14,17 +14,9 @@ from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.replace_recovery_docs import check_new_sheets_folder
 from tests.support.desk_dialogs import Host
-from tests.support.desk_pictures import (
-    ARCHIVE,
-    LARGE_WINDOW,
-    SMALLEST_WINDOW,
-    USUAL_WINDOW,
-    Picture,
-    Size,
-    check_picture,
-    photograph,
-)
+from tests.support.desk_pictures import Picture, check_picture, photograph
 from tests.support.desk_replace import NEW_SHARDS_FOLDER, ReplaceDesk, open_replace
+from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
 TEXT = BackupSource("text_file", (ARCHIVE / "backup-8d44f129.txt",))

@@ -40,8 +40,9 @@ from tests.support.desk_open import (
     open_snapshot,
     sheet,
 )
-from tests.support.desk_pictures import ARCHIVE, NEW_FOLDER, Size
+from tests.support.desk_pictures import NEW_FOLDER
 from tests.support.desk_run import HeldRun
+from tests.support.samples import ARCHIVE, Size
 
 # What the new backup is made of, when the test doesn't care: 9 pages and a guide of 2.
 PAGES: Mapping[DocumentKind, int] = {"backup": 9, "guide": 2, "inventory": 1}

@@ -31,18 +31,9 @@ from tests.support.desk_open import (
     sheet,
 )
 from tests.support.desk_papers import PAGES_MISSING, photos, steps_of
-from tests.support.desk_pictures import (
-    ARCHIVE,
-    LARGE_WINDOW,
-    SECRET,
-    SMALLEST_WINDOW,
-    USUAL_WINDOW,
-    Picture,
-    Size,
-    check_picture,
-    photograph,
-)
+from tests.support.desk_pictures import Picture, check_picture, photograph
 from tests.support.desk_restore import pictured_restore
+from tests.support.samples import ARCHIVE, LARGE_WINDOW, SECRET, SMALLEST_WINDOW, USUAL_WINDOW, Size
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
 OTHER_SHEET = sheet(2, "Shard 2 of another backup", fault="another_backup", file="other.png")
