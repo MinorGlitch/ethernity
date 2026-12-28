@@ -30,6 +30,18 @@ const FIXTURES_ROOT = path.resolve(
   "extension_golden",
 );
 
+const decrypted = new Map();
+
+// The two tests share documents, so each one is decrypted once.
+async function decryptOnce(ciphertext, passphrase, options) {
+  const key = `${bytesToHex(ciphertext)}:${passphrase}`;
+  if (!decrypted.has(key)) {
+    decrypted.set(key, await decryptAgePassphrase(ciphertext, passphrase, options));
+  }
+  return decrypted.get(key);
+}
+decryptOnce.preflightBatch = decryptAgePassphrase.preflightBatch;
+
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
 }
@@ -89,12 +101,9 @@ async function restoreScenarioWithPassphrase(snapshotPath, passphrase) {
   );
   assert.equal(parsePages(state, payloadText), snapshot.payload_fixtures.chain.frame_count);
   const documents = collectedRecoveryDocuments(state);
-  const result = await recoverLatestFromEncryptedDocuments(
-    documents,
-    passphrase,
-    decryptAgePassphrase,
-    { freshnessUnknownAcknowledged: true },
-  );
+  const result = await recoverLatestFromEncryptedDocuments(documents, passphrase, decryptOnce, {
+    freshnessUnknownAcknowledged: true,
+  });
   const extension = snapshot.document_projection.find((document) => document.kind === "extension");
   assert.equal(extension.schema_version, undefined);
   assert.equal(result.updateMode, extension.update_mode);
@@ -131,14 +140,6 @@ test("frozen root-bound quorum restores root and an intact prefix when the lates
     );
   }
   const documents = collectedRecoveryDocuments(state);
-  const decrypted = new Map();
-  const decrypt = async (ciphertext, secret, options) => {
-    const key = bytesToHex(ciphertext);
-    if (!decrypted.has(key)) {
-      decrypted.set(key, await decryptAgePassphrase(ciphertext, secret, options));
-    }
-    return decrypted.get(key);
-  };
   for (const [extensionTarget, stateKey] of [
     [{ kind: "root", expectedHeadDocHashHex: snapshot.root_doc_hash }, "root"],
     [
@@ -146,7 +147,7 @@ test("frozen root-bound quorum restores root and an intact prefix when the lates
       "extension_01",
     ],
   ]) {
-    const result = await recoverLatestFromEncryptedDocuments(documents, passphrase, decrypt, {
+    const result = await recoverLatestFromEncryptedDocuments(documents, passphrase, decryptOnce, {
       extensionTarget,
     });
     assert.deepEqual(recoveredFileHashes(result.files), snapshot.states[stateKey]);
@@ -155,7 +156,7 @@ test("frozen root-bound quorum restores root and an intact prefix when the lates
   }
   await assert.rejects(
     () =>
-      recoverLatestFromEncryptedDocuments(documents, passphrase, decrypt, {
+      recoverLatestFromEncryptedDocuments(documents, passphrase, decryptOnce, {
         extensionTarget: {
           kind: "latest",
           expectedHeadDocHashHex: snapshot.extension_doc_hashes.extension_02,
