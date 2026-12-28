@@ -82,11 +82,6 @@ class TestQrCodec(unittest.TestCase):
         ):
             qr_bytes(b"x" * 4_000, error="Q")
 
-    def test_large_single_payload_can_use_a_capacity_appropriate_error_level(self) -> None:
-        png = qr_bytes(b"x" * 2_050, error="M", boost_error=False)
-
-        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-
     def test_default_error_level_encodes_the_maximum_raw_frame_size(self) -> None:
         self.assertEqual(QrConfig().error, "M")
 

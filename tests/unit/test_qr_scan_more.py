@@ -214,33 +214,14 @@ class TestQrScanMore(unittest.TestCase):
 
         self.assertEqual([path.relative_to(root).as_posix() for path in files], sorted(paths))
 
-    def test_scan_qr_payloads_decodes_all_supplied_directory_content(self) -> None:
-        decoder = QrDecoder(
-            name="dummy", decode_image_path=lambda _: [], decode_image_bytes=lambda _: []
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            for relative in ("extensions/01/renamed.pdf", "extensions/another-folder/x.pdf"):
-                path = root / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b"%PDF-1.7\n")
-            with (
-                mock.patch.object(qr_scan, "_load_decoder", return_value=decoder),
-                mock.patch.object(
-                    qr_scan, "_scan_pdf", side_effect=lambda path, _decoder: [path.name.encode()]
-                ),
-            ):
-                payloads = qr_scan.scan_qr_payloads([root])
-
-        self.assertCountEqual(payloads, [b"renamed.pdf", b"x.pdf"])
-
     def test_directory_import_skips_unpublished_staging_without_hiding_explicit_files(self) -> None:
         decoder = QrDecoder(
             name="dummy", decode_image_path=lambda _: [], decode_image_bytes=lambda _: []
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            published_pdf = root / "root.pdf"
+            published_pdf = root / "extensions" / "01" / "root.pdf"
+            published_pdf.parent.mkdir(parents=True)
             published_pdf.write_bytes(b"%PDF-1.7\n")
             staged_dir = create_sibling_staging_dir(root / "rebuilt")
             partial_pdf = staged_dir / "partial.pdf"
@@ -313,63 +294,38 @@ class TestQrScanMore(unittest.TestCase):
             ):
                 qr_scan.scan_qr_payloads([root_pdf, loose_extension_pdf])
 
-    def test_scan_qr_payloads_accepts_content_typed_file_without_suffix(self) -> None:
+    def test_scan_qr_payloads_knows_an_image_by_its_content_whatever_its_name(self) -> None:
         decoder = QrDecoder(
             name="dummy",
             decode_image_path=lambda path: [Path(path).name.encode()],
             decode_image_bytes=lambda _: [],
         )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "camera-export"
-            path.write_bytes(b"\x89PNG\r\n\x1a\nfake")
-            with mock.patch.object(qr_scan, "_load_decoder", return_value=decoder):
-                payloads = qr_scan.scan_qr_payloads([path])
-        self.assertEqual(payloads, [b"camera-export"])
+        for name in ("camera-export.pdf", "camera-export"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+                path = Path(tmpdir) / name
+                path.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+                with (
+                    mock.patch.object(qr_scan, "_load_decoder", return_value=decoder),
+                    mock.patch.object(qr_scan, "_scan_pdf") as scan_pdf,
+                ):
+                    payloads = qr_scan.scan_qr_payloads([path])
+                self.assertEqual(payloads, [name.encode()])
+                scan_pdf.assert_not_called()
 
-    def test_scan_qr_payloads_accepts_content_typed_pdf_without_suffix(self) -> None:
+    def test_scan_qr_payloads_knows_a_pdf_by_its_content_whatever_its_name(self) -> None:
         decoder = QrDecoder(
             name="dummy", decode_image_path=lambda _: [], decode_image_bytes=lambda _: []
         )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "paper-scan"
-            path.write_bytes(b"%PDF-1.7\n")
-            with (
-                mock.patch.object(qr_scan, "_load_decoder", return_value=decoder),
-                mock.patch.object(qr_scan, "_scan_pdf", return_value=[b"pdf-payload"]),
-            ):
-                payloads = qr_scan.scan_qr_payloads([path])
-        self.assertEqual(payloads, [b"pdf-payload"])
-
-    def test_scan_qr_payloads_prefers_image_magic_over_pdf_suffix(self) -> None:
-        decoder = QrDecoder(
-            name="dummy",
-            decode_image_path=lambda path: [Path(path).name.encode()],
-            decode_image_bytes=lambda _: [],
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "camera-export.pdf"
-            path.write_bytes(b"\x89PNG\r\n\x1a\nfake")
-            with (
-                mock.patch.object(qr_scan, "_load_decoder", return_value=decoder),
-                mock.patch.object(qr_scan, "_scan_pdf") as scan_pdf,
-            ):
-                payloads = qr_scan.scan_qr_payloads([path])
-        self.assertEqual(payloads, [b"camera-export.pdf"])
-        scan_pdf.assert_not_called()
-
-    def test_scan_qr_payloads_prefers_pdf_magic_over_image_suffix(self) -> None:
-        decoder = QrDecoder(
-            name="dummy", decode_image_path=lambda _: [], decode_image_bytes=lambda _: []
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "paper-scan.png"
-            path.write_bytes(b"%PDF-1.7\n")
-            with (
-                mock.patch.object(qr_scan, "_load_decoder", return_value=decoder),
-                mock.patch.object(qr_scan, "_scan_pdf", return_value=[b"pdf-payload"]),
-            ):
-                payloads = qr_scan.scan_qr_payloads([path])
-        self.assertEqual(payloads, [b"pdf-payload"])
+        for name in ("paper-scan.png", "paper-scan"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+                path = Path(tmpdir) / name
+                path.write_bytes(b"%PDF-1.7\n")
+                with (
+                    mock.patch.object(qr_scan, "_load_decoder", return_value=decoder),
+                    mock.patch.object(qr_scan, "_scan_pdf", return_value=[b"pdf-payload"]),
+                ):
+                    payloads = qr_scan.scan_qr_payloads([path])
+                self.assertEqual(payloads, [b"pdf-payload"])
 
     def test_scan_qr_payloads_rejects_unsupported_type(self) -> None:
         decoder = QrDecoder(

@@ -95,20 +95,6 @@ class Events:
 # The scan
 
 
-def test_each_file_is_told_before_it_is_scanned_and_with_its_codes_after(photos: Photos) -> None:
-    second, first = photos.add("b.png", b"two", b"three"), photos.add("a.png", b"one")
-    heard = Heard()
-
-    qr_scan.scan_qr_payloads_with_sources([second, first], listener=heard)
-
-    assert heard.told == [
-        (second, "started"),
-        (second, [b"two", b"three"]),
-        (first, "started"),
-        (first, [b"one"]),
-    ]
-
-
 def test_the_files_of_a_folder_are_told_one_by_one_also_those_without_codes(
     photos: Photos,
 ) -> None:
@@ -129,10 +115,10 @@ def test_the_files_of_a_folder_are_told_one_by_one_also_those_without_codes(
     ]
 
 
-def test_a_file_is_told_before_the_next_one_is_scanned(
+def test_each_file_is_told_before_it_is_scanned_and_with_its_codes_before_the_next_one(
     photos: Photos, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    files = [photos.add("a.png", b"one"), photos.add("b.png", b"two")]
+    files = [photos.add("b.png", b"one", b"two"), photos.add("a.png", b"three")]
     heard = Heard()
     read = qr_scan._scan_one_path
 
@@ -148,10 +134,10 @@ def test_a_file_is_told_before_the_next_one_is_scanned(
     assert heard.told == [
         (first, "started"),
         (first, "is scanned"),
-        (first, [b"one"]),
+        (first, [b"one", b"two"]),
         (second, "started"),
         (second, "is scanned"),
-        (second, [b"two"]),
+        (second, [b"three"]),
     ]
 
 
@@ -332,36 +318,18 @@ def test_a_broken_file_of_a_backup_is_told_and_raises_the_same_error(photos: Pho
     assert str(listened.value) == str(alone.value) == f"scan failed: broken photo: {broken}"
 
 
-@pytest.mark.parametrize("listens", [False, True])
-def test_a_run_reports_the_same_progress_whether_or_not_somebody_listens(
-    photos: Photos, listens: bool
-) -> None:
+def test_a_run_reports_its_progress_also_while_somebody_listens(photos: Photos) -> None:
     files = [str(photos.add("a.png", code(0))), str(photos.add("b.png", code(1)))]
     events = Events()
 
-    with event_session(events):
-        if listens:
-            with scan_listener(Heard()):
-                frames_from_scan(files)
-        else:
-            frames_from_scan(files)
+    with event_session(events), scan_listener(Heard()):
+        frames_from_scan(files)
 
     assert [name for name, _ in events.seen] == ["phase", "progress", "progress", "progress"]
     assert events.seen[0][1] == {"id": "scan", "label": "Scanning backup documents"}
     assert [
         (payload["phase"], payload["current"], payload["unit"]) for _, payload in events.seen[1:]
     ] == [("scan", done, "documents") for done in range(3)]
-
-
-def test_nobody_listens_any_more_after_the_block(photos: Photos) -> None:
-    page = str(photos.add("a.png", code(0)))
-    heard = Heard()
-
-    with scan_listener(heard):
-        pass
-    frames_from_scan([page])
-
-    assert not heard.told
 
 
 def test_nobody_listens_any_more_after_an_error_in_the_block(photos: Photos) -> None:

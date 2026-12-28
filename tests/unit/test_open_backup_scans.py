@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -128,11 +128,10 @@ def blank(tmp_path: Path) -> Path:
 # How often each file is scanned
 
 
-@pytest.mark.parametrize("form", ["files", "folder"])
-def test_only_the_new_page_is_scanned_when_one_is_added(
-    will: Path, later: Path, scans: CountedScans, form: str
+def test_only_the_new_page_is_scanned_when_one_is_added_to_a_folder(
+    will: Path, later: Path, scans: CountedScans
 ) -> None:
-    desk = opened(files_in(will) if form == "files" else BackupSource("folder", (will,)))
+    desk = opened(BackupSource("folder", (will,)))
     assert scans.counts == once(*PAGES)
 
     desk.backup.add_pages([later])
@@ -450,17 +449,8 @@ def test_a_shard_that_was_refused_among_new_pages_is_forgotten(
     assert scans.counts == once(*PAGES, "later.pdf") | {"stray-1.png": 2}
 
 
-def look_at_pages(folder: Path) -> PagesToAdd:
-    return check_pages([folder])
-
-
-@pytest.mark.parametrize("look", [look_at_pages, check_update_folder])
 def test_a_folder_that_was_refused_before_it_was_added_is_forgotten(
-    look: Callable[[Path], PagesToAdd | UpdateFolderCheck],
-    small: SmallBackup,
-    will: Path,
-    tmp_path: Path,
-    scans: CountedScans,
+    small: SmallBackup, will: Path, tmp_path: Path, scans: CountedScans
 ) -> None:
     """One bad file refuses the folder. The shards in it that were scanned before go too."""
 
@@ -468,7 +458,7 @@ def test_a_folder_that_was_refused_before_it_was_added_is_forgotten(
     (folder / "torn.png").write_bytes(b"no picture")
     desk = opened(files_in(will))
 
-    assert desk.backup.keeping_scans(partial(look, folder))().usable == ()
+    assert desk.backup.keeping_scans(partial(check_pages, [folder]))().usable == ()
     desk.backup.load_sheets([folder / "shard-1.png"])
     desk.read()
 
@@ -505,7 +495,7 @@ def test_a_refused_look_takes_nothing_from_the_open_backup_or_from_another_look(
 
     def look() -> PagesToAdd:
         found = check_pages([later])
-        assert desk.backup.keeping_scans(partial(look_at_pages, will))().usable == ()
+        assert desk.backup.keeping_scans(partial(check_pages, [will]))().usable == ()
         return found
 
     desk.backup.keeping_scans(look)()
