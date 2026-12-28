@@ -32,7 +32,7 @@ from ethernity.workflows.shared.events import (
     report_checked_page,
     report_render_page,
 )
-from tests.support import desk_add, desk_kit, desk_replace
+from tests.support import desk_add, desk_replace, screens
 from tests.support.desk import Desk, on_the_desk, some_records
 from tests.support.desk_open import sheet
 from tests.support.desk_press import (
@@ -759,11 +759,11 @@ async def test_a_kit_shows_its_pages_while_it_is_checked(tmp_path: Path) -> None
         report_checked_page("kit", 2, 5)
 
     def saves(state: PrintKitTaskState) -> TaskExecutionResult:
-        return desk_kit.kit_saved_at_once(state)
+        return screens.kit_saved_at_once(state)
 
     run = HeldPrinting(tells, saves)
     with mock.patch.object(ApprovedKit, "execute", lambda state: run(state)):
-        async with desk_kit.open_kit(tmp_path) as kit:
+        async with screens.open_kit(tmp_path) as kit:
             try:
                 await kit.wait_to_see("1 PDF, 5 pages", "Review pages")
                 await kit.last_look()

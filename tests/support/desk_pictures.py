@@ -29,12 +29,6 @@ from ethernity.tasks.page_plan import BackupCount, PagePlan, count_backup
 from ethernity.tasks.run_ending import RunFailure, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import Desk
-from tests.support.desk_backup import (
-    HeldBackupCount,
-    NewBackup,
-    made_up_backup_count,
-    open_new_backup,
-)
 from tests.support.desk_run import FINGERPRINT, OpenRun, backup_job, held_backup, open_run
 from tests.support.samples import (
     ARCHIVE,
@@ -45,6 +39,7 @@ from tests.support.samples import (
     UNREADABLE,
     Size,
 )
+from tests.support.screens import HeldBackupCount, NewBackup, made_up_backup_count, open_new_backup
 from tests.visual.snapshot_support import assert_svg_snapshot
 
 SNAPSHOTS = Path(__file__).parents[1] / "visual" / "snapshots"

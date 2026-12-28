@@ -19,7 +19,7 @@ from ethernity.tasks.settings import (
     save_settings,
 )
 from tests.support.desk import on_the_desk
-from tests.support.desk_settings import BUILT_IN, OpenSettings, open_settings
+from tests.support.screens import BUILT_IN, OpenSettings, open_settings
 from tests.support.waiting import wait_for_the_test
 
 BROKEN = BUILT_IN.replace('style = "sentinel"', 'style = "forge"').replace(

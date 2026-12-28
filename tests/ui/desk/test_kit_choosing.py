@@ -7,7 +7,7 @@ from pathlib import Path
 from ethernity.tasks.kit import KitCount, KitVariant, PrintKitTaskState
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk import on_the_desk
-from tests.support.desk_kit import HeldKitCount, open_kit
+from tests.support.screens import HeldKitCount, open_kit
 
 
 @on_the_desk

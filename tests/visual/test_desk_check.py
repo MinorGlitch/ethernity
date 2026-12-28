@@ -17,7 +17,9 @@ from ethernity.app.desk import check_dialog
 from ethernity.tasks.endings import StoryText
 from ethernity.tasks.page_test import PageTest, TestedPaper as Paper
 from ethernity.tasks.recovery_check import GeneratedRecoveryPassphraseRequired
-from tests.support.desk_check import (
+from tests.support.desk_pictures import Picture, check_picture, photograph
+from tests.support.samples import DOUBLE_WINDOW, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.screens import (
     BACKUP,
     OTHER_BACKUP,
     SHEET,
@@ -28,8 +30,6 @@ from tests.support.desk_check import (
     saved_pdfs,
     scan_of,
 )
-from tests.support.desk_pictures import Picture, check_picture, photograph
-from tests.support.samples import DOUBLE_WINDOW, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.waiting import wait_for_the_test
 
 _SCAN = "scan-of-monday.pdf"

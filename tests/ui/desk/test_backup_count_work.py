@@ -25,7 +25,7 @@ from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backu
 from ethernity.tasks.readiness import is_counting
 from tests.support.counting import CountedWork, Work, count_work, edit_in_place, on_the_ui
 from tests.support.desk import on_the_desk
-from tests.support.desk_backup import Elsewhere, NewBackup, open_new_backup
+from tests.support.screens import Elsewhere, NewBackup, open_new_backup
 from tests.support.waiting import wait_for_the_test
 
 Change = Callable[[BackupTaskState], object]

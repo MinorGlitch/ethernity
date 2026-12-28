@@ -11,9 +11,9 @@ from unittest import mock
 import pytest
 
 from ethernity.tasks.kit import ApprovedKit, KitFileLook, KitPlace, PrintKitTaskState
-from tests.support.desk_kit import USUAL_NAME, OpenKit, kit_refused_at_the_end, open_kit
 from tests.support.desk_pictures import Picture, check_picture, photograph
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.screens import USUAL_NAME, OpenKit, kit_refused_at_the_end, open_kit
 
 
 @asynccontextmanager

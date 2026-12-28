@@ -17,7 +17,8 @@ from ethernity.tasks.recovery_check import (
     GeneratedRecoveryPassphraseRequired,
 )
 from tests.support.desk import on_the_desk, some_records
-from tests.support.desk_check import (
+from tests.support.desk_run import PASSPHRASE, held_backup, open_run
+from tests.support.screens import (
     CAME_OUT,
     OTHER_BACKUP,
     SHEET,
@@ -28,7 +29,6 @@ from tests.support.desk_check import (
     saved_pdfs,
     scan_of,
 )
-from tests.support.desk_run import PASSPHRASE, held_backup, open_run
 
 _WITHOUT_SHEETS = GeneratedRecoveryCheckRequest(documents=())
 

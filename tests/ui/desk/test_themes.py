@@ -17,7 +17,7 @@ from ethernity.app.desk.look import DESK_THEME, theme_of
 from ethernity.tasks import palettes
 from ethernity.tasks.palettes import Palette
 from tests.support.desk import Desk, on_the_desk, open_desk
-from tests.support.desk_settings import BUILT_IN, OpenSettings, open_settings
+from tests.support.screens import BUILT_IN, OpenSettings, open_settings
 
 NORD = theme_of(palettes.find("nord", Path("unused")))
 LATTE = theme_of(palettes.find("catppuccin-latte", Path("unused")))

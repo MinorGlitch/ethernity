@@ -28,15 +28,7 @@ from ethernity.tasks.settings import SavedSettings, SettingsTaskState
 from ethernity.tasks.update_check import UpdateCheck
 from tests.support.cells import drawing
 from tests.support.desk import Desk, on_the_desk, open_desk, quick_clock
-from tests.support.desk_setup import (
-    DESIGN,
-    PAGES,
-    PAPER,
-    SHEETS,
-    NewComputer,
-    made_up_pages,
-    see,
-)
+from tests.support.screens import DESIGN, PAGES, PAPER, SHEETS, NewComputer, made_up_pages, see
 from tests.support.waiting import wait_for_the_test
 
 HOME = "or open a backup you have"

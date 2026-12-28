@@ -24,7 +24,7 @@ from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, desk, open_desk
-from tests.support.desk_kit import quick_kit_count
+from tests.support.screens import quick_kit_count
 
 SECRET = "correct horse battery staple"
 
