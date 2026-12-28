@@ -42,8 +42,7 @@ from ethernity.formats.manifest import BackupFile
 from ethernity.workflows.add_files.planning import resolve_add_files_state
 from ethernity.workflows.add_files.request import AddFilesRequest
 from ethernity.workflows.recovery import inputs, inspection, root_selection
-from ethernity.workflows.recovery.frame_inputs import FrameInputResult
-from ethernity.workflows.recovery.inputs import load_recovery_frames, load_shard_frames
+from ethernity.workflows.recovery.inputs import load_shard_frames
 from ethernity.workflows.recovery.inspection import _inspect_auth_payload
 from ethernity.workflows.recovery.models import RecoveryInspection
 from ethernity.workflows.recovery.planning import (
@@ -174,24 +173,6 @@ class TestInspectAuthPayload(unittest.TestCase):
         )
         self.assertEqual(plan.passphrase, exact)
 
-    def test_frames_from_args_decodes_sources_before_content_version_selection(self) -> None:
-        main = _main_frame(b"root")
-        with mock.patch(
-            "ethernity.workflows.recovery.inputs.frame_inputs.recovery_frames_from_scan",
-            return_value=FrameInputResult(frames=(main,)),
-        ) as scan_mock:
-            frames, label, detail = load_recovery_frames(
-                RecoveryRequest(scan_paths=["backup-root"], extension_index=1),
-                allow_unsigned=False,
-            )
-
-        self.assertEqual(frames, [main])
-        self.assertEqual((label, detail), ("Backup PDF or images", "backup-root"))
-        scan_mock.assert_called_once_with(
-            ["backup-root"],
-            notice_sink=mock.ANY,
-        )
-
     @staticmethod
     def _auth_frame(*, doc_id: bytes) -> Frame:
         return Frame(
@@ -264,42 +245,6 @@ class TestInspectAuthPayload(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "multiple auth payloads provided"):
                 plan_from_request(args)
 
-    def test_inspect_filters_separate_auth_to_selected_root_document(self) -> None:
-        root_ciphertext = _root_document()
-        _root_doc_id, root_doc_hash = doc_id_and_hash_from_ciphertext(root_ciphertext)
-        extension_ciphertext = _extension_document(root_doc_hash)
-        frames = [_main_frame(root_ciphertext), _main_frame(extension_ciphertext)]
-        extra_auth_frames = [_auth_frame(root_ciphertext), _auth_frame(extension_ciphertext)]
-        args = RecoveryRequest(passphrase="secret")
-
-        with (
-            mock.patch(
-                "ethernity.workflows.recovery.inputs.load_recovery_frames",
-                return_value=(frames, "Recovery input", "inline"),
-            ),
-            mock.patch(
-                "ethernity.workflows.recovery.inputs.load_extra_auth_frames",
-                return_value=extra_auth_frames,
-            ),
-            mock.patch(
-                "ethernity.workflows.recovery.inputs.load_shard_frames",
-                return_value=([], [], [], []),
-            ),
-            mock.patch(
-                "ethernity.extensions.recovery.decrypt_bytes",
-                side_effect=lambda data, *, passphrase, debug=False: data,
-            ),
-        ):
-            inspection = inspect_from_request(args)
-
-        self.assertEqual(inspection.doc_hash, root_doc_hash)
-        self.assertEqual(inspection.auth_status, "verified")
-        self.assertEqual(len(inspection.auth_frames), 1)
-        self.assertNotIn(
-            "AUTH_PAYLOAD_MULTIPLE",
-            {issue.code for issue in inspection.blocking_issues},
-        )
-
     def test_extension_local_shards_select_root_and_replay_imported_chain(self) -> None:
         root_ciphertext = _root_document()
         root_doc_id, root_doc_hash = doc_id_and_hash_from_ciphertext(root_ciphertext)
@@ -339,29 +284,6 @@ class TestInspectAuthPayload(unittest.TestCase):
             [(entry.path, data) for entry, data in result.extracted],
             [("a.txt", b"root!")],
         )
-
-    def test_arg_resolved_passphrase_selects_root_from_multiple_imported_docs(self) -> None:
-        root_ciphertext = _root_document()
-        root_doc_id, root_doc_hash = doc_id_and_hash_from_ciphertext(root_ciphertext)
-        extension_ciphertext = _extension_document(root_doc_hash)
-        frames = [
-            _main_frame(root_ciphertext),
-            _auth_frame(root_ciphertext),
-            _main_frame(extension_ciphertext),
-            _auth_frame(extension_ciphertext),
-        ]
-        args = RecoveryRequest(passphrase="secret")
-
-        with mock.patch(
-            "ethernity.extensions.recovery.decrypt_bytes",
-            side_effect=lambda data, *, passphrase, debug=False: data,
-        ):
-            plan = plan_from_request(replace(args, frames=frames))
-
-        self.assertEqual(plan.doc_id, root_doc_id)
-        self.assertEqual(plan.doc_hash, root_doc_hash)
-        self.assertEqual(plan.passphrase, "secret")
-        self.assertEqual(len(plan.import_documents), 2)
 
     def test_inspect_reports_extension_local_shards_as_root_unlock(self) -> None:
         root_ciphertext = _root_document()
@@ -524,7 +446,7 @@ def test_root_selection_preserves_sources_and_decoded_session(
     request = RecoveryRequest(passphrase=None if use_shards else "secret")
     result = inspect_from_request(request) if inspect_only else plan_from_request(request)
     root = imported_chain.frames[1]
-    assert result.doc_id == root.doc_id
+    assert (result.doc_id, result.doc_hash) == doc_id_and_hash_from_ciphertext(root.data)
     assert result.auth_status == "verified"
     assert result.main_frames == (root,)
     assert result.auth_frames == (imported_chain.auth_frames[1],)
@@ -584,8 +506,11 @@ def test_selection_failures_are_inspection_blockers_and_execution_errors(
     assert inspection.loaded_source.extra_auth_frames == tuple(imported_chain.auth_frames)
     assert inspection.shard_frames == tuple(imported_chain.shard_frames)
     issue = next(issue for issue in inspection.blocking_issues if issue.code == code)
-    assert issue.details["stage"] == "root_selection"
-    assert issue.details["main_document_count"] == 2
+    assert issue.details == {
+        "stage": "root_selection",
+        "main_document_count": 2,
+        "candidate_doc_ids": sorted(frame.doc_id.hex() for frame in imported_chain.frames),
+    }
     with pytest.raises(ValueError):
         plan_from_request(request)
 

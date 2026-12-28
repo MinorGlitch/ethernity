@@ -127,36 +127,6 @@ def _chain(*, extension: bool = True) -> SimpleNamespace:
 
 
 class TestReplacementRecoveryPreparation(unittest.TestCase):
-    def test_sheets_use_root_binding_after_validating_selected_chain_head(self) -> None:
-        plan = _plan(import_documents=(object(), object()))
-        args = ReplacementRecoveryRequest(allow_stale_head=True)
-        with (
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service._recover_replacement_chain",
-                return_value=_chain(),
-            ) as recover,
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service.create_replacement_documents"
-            ) as generate,
-        ):
-            result = _replacement_from_plan(
-                plan=plan,
-                config=mock.sentinel.config,
-                args=args,
-                passphrase_shard_frames=[],
-                signing_key_frames=[],
-                debug=False,
-            )
-        self.assertIs(result, generate.return_value)
-        material = generate.call_args.args[0]
-        self.assertEqual(material.trust.doc_id, plan.doc_id)
-        self.assertEqual(material.trust.doc_hash, plan.doc_hash)
-        self.assertEqual(material.trust.sign_pub, ROOT_SIGN_PUB)
-        self.assertEqual(material.signing_seed, ROOT_SIGNING_SEED)
-        self.assertEqual(material.selected_extension_index, 1)
-        self.assertEqual(material.selected_extension_doc_hash, "44" * 32)
-        recover.assert_called_once_with(plan, debug=False, allow_stale_head=True, session=None)
-
     def test_chain_failure_stops_generation_and_preserves_the_error(self) -> None:
         plan = _plan(import_documents=(object(), object()))
         with (
@@ -166,7 +136,7 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
                     issue_codes.RECOVERY_HEAD_UNTRUSTED,
                     "imported extension chain could not be trusted",
                 ),
-            ),
+            ) as recover,
             mock.patch(
                 "ethernity.workflows.replacement_recovery.service.create_replacement_documents"
             ) as generate,
@@ -178,8 +148,9 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
                 args=ReplacementRecoveryRequest(),
                 passphrase_shard_frames=[],
                 signing_key_frames=[],
-                debug=False,
+                debug=True,
             )
+        recover.assert_called_once_with(plan, debug=True)
         self.assertEqual(caught.exception.code, issue_codes.RECOVERY_HEAD_UNTRUSTED)
         self.assertIn("chain could not be trusted", caught.exception.message)
         generate.assert_not_called()

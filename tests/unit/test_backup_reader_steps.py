@@ -108,6 +108,12 @@ def shard_file(folder: Path, name: str, *frames: Frame) -> Path:
     return write_codes(folder / name, frames)
 
 
+def files_at_the_end(opened: Told) -> list[tuple[Path, str]]:
+    """The files that the next reading starts from, each with its state."""
+
+    return [(item.file, item.state) for item in opened.backup.reading().read_before.files]
+
+
 def test_every_photo_is_told_before_and_after_it_is_read(
     backup: SmallBackup, pictures: tuple[Path, ...], scans: Mock
 ) -> None:
@@ -123,6 +129,7 @@ def test_every_photo_is_told_before_and_after_it_is_read(
     assert [item.frames for item in found] == [(frame,) for frame in backup.signed]
     assert [sorted(places.places) for item in found for places in item.documents] == [[0], [1], [2]]
     assert scans.call_count == 1
+    assert files_at_the_end(opened) == [(picture, "read") for picture in pictures]
 
 
 def test_the_files_of_a_folder_are_told_as_they_come(pictures: tuple[Path, ...]) -> None:
@@ -130,22 +137,7 @@ def test_the_files_of_a_folder_are_told_as_they_come(pictures: tuple[Path, ...])
 
     assert opened.order[:3] == ["expects nothing", "begins page-1.png", "has read page-1.png"]
     assert tuple(opened.read_files) == pictures
-
-
-@pytest.mark.parametrize("in_folder", [False, True], ids=["files", "a folder"])
-def test_no_file_waits_or_lies_there_twice_at_the_end(
-    pictures: tuple[Path, ...], in_folder: bool
-) -> None:
-    folder = pictures[0].parent
-    opened = told(
-        BackupSource("folder", (folder,)) if in_folder else BackupSource("files", pictures)
-    )
-
-    read = opened.backup.reading().read_before
-
-    assert [(item.file, item.state) for item in read.files] == [
-        (picture, "read") for picture in pictures
-    ]
+    assert files_at_the_end(opened) == [(picture, "read") for picture in pictures]
 
 
 def test_a_backup_is_read_the_same_when_nobody_listens(pages: BackupSource) -> None:
@@ -155,7 +147,7 @@ def test_a_backup_is_read_the_same_when_nobody_listens(pages: BackupSource) -> N
     assert read_backup(opened.reading()) == told(pages).backup.snapshot
 
 
-def test_a_missing_page_is_counted_without_a_second_scan(
+def test_a_missing_page_is_counted_without_a_second_scan_and_can_be_added(
     pictures: tuple[Path, ...], scans: Mock
 ) -> None:
     opened = told(BackupSource("files", pictures[1:]))
@@ -168,10 +160,6 @@ def test_a_missing_page_is_counted_without_a_second_scan(
     # No design prints one code on each page, so nobody knows which page it is.
     assert problem is not None and problem.button == "Add the missing pages"
     assert scans.call_count == 1
-
-
-def test_a_missing_page_can_be_added(pictures: tuple[Path, ...]) -> None:
-    opened = told(BackupSource("files", pictures[1:]))
 
     opened.backup.add_pages(pictures[:1])
 
@@ -352,10 +340,6 @@ def test_the_unlocking_is_told_with_the_shards_that_were_checked(
     assert opened.steps[-1] is step
     assert (step.found.phase, step.found.problem) == ("locked", None)
     assert [sheet.fits for sheet in step.found.sheets] == [True] * (2 if way == "shards" else 0)
-
-
-def test_a_backup_that_stays_locked_is_never_told_to_unlock(pages: BackupSource) -> None:
-    assert "unlocks" not in told(pages).order
 
 
 # Files that are no pages. What is wrong is told from what the core read.

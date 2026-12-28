@@ -811,37 +811,6 @@ class TestSigningSeedFromShardFrames(unittest.TestCase):
                     allow_unsigned=False,
                 )
 
-    def test_recovers_signing_seed(self) -> None:
-        payload = ShardPayload(
-            share_index=1,
-            threshold=1,
-            share_count=1,
-            key_type="signing-seed",
-            share=b"A" * 32,
-            secret_len=32,
-            doc_hash=b"\x20" * 32,
-            sign_pub=b"p" * 32,
-            signature=b"s" * 64,
-            shard_set_id=TEST_SHARD_SET_ID,
-        )
-        with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", return_value=payload
-        ):
-            with mock.patch("ethernity.workflows.recovery.keys.verify_shard", return_value=True):
-                with mock.patch(
-                    "ethernity.workflows.recovery.keys.recover_signing_seed",
-                    return_value=b"z" * 32,
-                ) as recover:
-                    result = signing_seed_from_shard_frames(
-                        [self._shard_frame(doc_id=b"\x42" * DOC_ID_LEN)],
-                        expected_doc_id=b"\x42" * DOC_ID_LEN,
-                        expected_doc_hash=None,
-                        expected_sign_pub=None,
-                        allow_unsigned=False,
-                    )
-        self.assertEqual(result, b"z" * 32)
-        recover.assert_called_once()
-
 
 if __name__ == "__main__":
     unittest.main()

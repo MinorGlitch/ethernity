@@ -132,6 +132,9 @@ def test_new_sets_always_unlock_original_root(
     assert result.doc_hash == chain.plan.doc_hash
     assert result.selected_extension_index == chain.chain.selected_extension_index
     assert result.selected_extension_doc_hash == chain.chain.selected_extension_doc_hash
+    assert result.signing_key_source == (
+        "signing-key shards" if sealed else "embedded signing seed"
+    )
     binding = {
         "expected_doc_id": chain.plan.doc_id,
         "expected_doc_hash": chain.plan.doc_hash,

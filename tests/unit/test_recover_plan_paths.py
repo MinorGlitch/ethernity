@@ -51,52 +51,27 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
             notice_sink=mock.ANY,
         )
 
-    def test_frames_from_args_scan_expands_user_paths(self) -> None:
-        args = RecoveryRequest(scan_paths=["~/backup-dir"])
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = Path(tmpdir) / "home"
-            home.mkdir()
-            with mock.patch.dict("os.environ", home_environment(home), clear=False):
-                with mock.patch.object(
-                    recover_inputs.frame_inputs,
-                    "recovery_frames_from_scan",
-                    return_value=FrameInputResult(frames=("main", "auth")),
-                ) as scan_mock:
-                    frames, label, detail = recover_inputs.load_recovery_frames(
-                        args,
-                        allow_unsigned=False,
-                    )
-        self.assertEqual(frames, ["main", "auth"])
-        self.assertEqual(label, "Backup PDF or images")
-        self.assertEqual(detail, str(home / "backup-dir"))
-        scan_mock.assert_called_once_with(
-            [str(home / "backup-dir")],
-            notice_sink=mock.ANY,
-        )
-
-    def test_frames_from_args_root_selection_does_not_change_scan_inputs(self) -> None:
-        args = RecoveryRequest(scan_paths=["~/backup-dir"], extension_index=0)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = Path(tmpdir) / "home"
-            home.mkdir()
-            with mock.patch.dict("os.environ", home_environment(home), clear=False):
-                with mock.patch.object(
+    def test_frames_from_args_version_selection_does_not_change_scan_inputs(self) -> None:
+        for extension_index in (0, 1):
+            with (
+                self.subTest(extension_index=extension_index),
+                tempfile.TemporaryDirectory() as home,
+                mock.patch.dict("os.environ", home_environment(Path(home)), clear=False),
+                mock.patch.object(
                     recover_inputs.frame_inputs,
                     "recovery_frames_from_scan",
                     return_value=FrameInputResult(frames=("root-main", "root-auth")),
-                ) as scan_mock:
-                    frames, label, detail = recover_inputs.load_recovery_frames(
-                        args,
-                        allow_unsigned=False,
-                    )
+                ) as scan_mock,
+            ):
+                frames, label, detail = recover_inputs.load_recovery_frames(
+                    RecoveryRequest(scan_paths=["~/backup-dir"], extension_index=extension_index),
+                    allow_unsigned=False,
+                )
 
-        self.assertEqual(frames, ["root-main", "root-auth"])
-        self.assertEqual(label, "Backup PDF or images")
-        self.assertEqual(detail, str(home / "backup-dir"))
-        scan_mock.assert_called_once_with(
-            [str(home / "backup-dir")],
-            notice_sink=mock.ANY,
-        )
+                backup = str(Path(home) / "backup-dir")
+                self.assertEqual(frames, ["root-main", "root-auth"])
+                self.assertEqual((label, detail), ("Backup PDF or images", backup))
+                scan_mock.assert_called_once_with([backup], notice_sink=mock.ANY)
 
     def test_frames_from_args_can_mix_scan_with_fallback_text(self) -> None:
         args = RecoveryRequest(recovery_text_file="~/extension.txt", scan_paths=["~/root.pdf"])

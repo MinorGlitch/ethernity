@@ -21,6 +21,7 @@ from ethernity.workflows.shared import events
 _CONFIG = AppConfig(
     design_name="sentinel", paper_size="A4", qr_config=QrConfig(), qr_chunk_size=1024
 )
+_UNREADABLE = replace(_CONFIG, qr_config=QrConfig(dark="#fefefe", light="white"))
 
 
 def _create_kit(
@@ -38,41 +39,43 @@ def _create_kit(
     )
 
 
-@pytest.mark.parametrize("existing", (False, True))
-@pytest.mark.parametrize("failure", ("paint", "validation"))
-def test_failed_kit_preserves_destination_and_cleans_staging(
-    tmp_path: Path, existing: bool, failure: str
-) -> None:
+@pytest.fixture
+def older_kit(tmp_path: Path) -> tuple[Path, Path]:
+    """The PDF and the web page of a kit that was saved before."""
+
+    destination, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
+    destination.write_bytes(b"older PDF")
+    html.write_bytes(b"older web page")
+    return destination, html
+
+
+def test_a_kit_that_can_not_be_drawn_leaves_the_old_one_and_nothing_else(tmp_path: Path) -> None:
     destination = tmp_path / "kit.pdf"
-    if existing:
-        _create_kit(destination)
-    original = destination.read_bytes() if existing else None
+    destination.write_bytes(b"older PDF")
 
     def fail_after_write(inputs):
         Path(inputs.output_path).write_bytes(b"partial PDF")
         raise OSError("paint failed")
 
-    if failure == "paint":
-        with pytest.raises(OSError, match="paint failed"):
-            _create_kit(destination, renderer=fail_after_write)
-    else:
-        config = replace(_CONFIG, qr_config=QrConfig(dark="#fefefe", light="white"))
-        with pytest.raises(RenderValidationError, match="no usable QR"):
-            _create_kit(destination, config=config)
+    with pytest.raises(OSError, match="paint failed"):
+        _create_kit(destination, renderer=fail_after_write)
 
-    assert (destination.read_bytes() if destination.exists() else None) == original
-    assert set(tmp_path.iterdir()) == ({destination} if existing else set())
+    assert destination.read_bytes() == b"older PDF"
+    assert set(tmp_path.iterdir()) == {destination}
 
 
-def test_validated_kit_replaces_existing_output(tmp_path: Path) -> None:
-    destination = tmp_path / "kit.pdf"
-    destination.write_bytes(b"previous contents")
-    result = _create_kit(destination)
+def test_a_validated_kit_replaces_the_older_pdf_and_web_page(
+    tmp_path: Path, older_kit: tuple[Path, Path]
+) -> None:
+    destination, html = older_kit
+    result = _create_kit(destination, html_path=html)
     assert result.output_path == destination
+    assert result.html_path == html
     # Three codes, and the two startup codes once more.
     assert result.chunk_count == 5
     assert len(PdfReader(destination).pages) > 0
-    assert set(tmp_path.iterdir()) == {destination}
+    assert html.read_bytes() == b"test bundle"
+    assert set(tmp_path.iterdir()) == {destination, html}
 
 
 @pytest.mark.parametrize("level", ("Q", "H"))
@@ -125,6 +128,8 @@ def test_a_kit_prints_spares_and_both_startup_codes_twice(tmp_path: Path) -> Non
         ("START COPY", 2),
     ]
     assert {config.error for config in inputs.qr_configs[2:-2]} == {"L"}
+    # No web page was asked for.
+    assert set(tmp_path.iterdir()) == {tmp_path / "kit.pdf"}
     printed_text = " ".join(page.extract_text() for page in PdfReader(tmp_path / "kit.pdf").pages)
     for words in ("START 01", "PART 03", f"SPARE {len(codes) - 2:02d}", "START COPY 02"):
         assert words in printed_text
@@ -169,30 +174,6 @@ def test_cancelled_kit_preserves_existing_output_and_removes_staging(tmp_path: P
     assert set(tmp_path.iterdir()) == {destination}
 
 
-@pytest.mark.parametrize("existing", (False, True))
-def test_the_kit_is_also_saved_as_a_web_page(tmp_path: Path, existing: bool) -> None:
-    destination, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
-    if existing:
-        html.write_bytes(b"older kit")
-    result = _create_kit(destination, html_path=html)
-    assert result.html_path == html
-    assert html.read_bytes() == b"test bundle"
-    assert set(tmp_path.iterdir()) == {destination, html}
-
-
-@pytest.mark.parametrize("existing", (False, True))
-def test_a_kit_that_fails_its_check_saves_no_web_page(tmp_path: Path, existing: bool) -> None:
-    html = tmp_path / "kit.html"
-    if existing:
-        html.write_bytes(b"older kit")
-    unreadable = replace(_CONFIG, qr_config=QrConfig(dark="#fefefe", light="white"))
-    with pytest.raises(RenderValidationError, match="no usable QR"):
-        _create_kit(tmp_path / "kit.pdf", config=unreadable, html_path=html)
-    assert set(tmp_path.iterdir()) == ({html} if existing else set())
-    if existing:
-        assert html.read_bytes() == b"older kit"
-
-
 class HeardPages:
     """Keeps the phases and the pages of a run, in the order they are told."""
 
@@ -211,12 +192,13 @@ class HeardPages:
 
 
 def test_every_page_of_a_kit_is_told_when_drawn_and_again_when_checked(tmp_path: Path) -> None:
+    destination, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
     heard = HeardPages()
 
     with events.event_session(heard):
-        _create_kit(tmp_path / "kit.pdf")
+        result = _create_kit(destination, html_path=html)
 
-    pages = len(PdfReader(tmp_path / "kit.pdf").pages)
+    pages = len(PdfReader(destination).pages)
     assert pages > 1
     assert heard.told[heard.told.index(("render",)) :] == [
         ("render",),
@@ -225,17 +207,32 @@ def test_every_page_of_a_kit_is_told_when_drawn_and_again_when_checked(tmp_path:
         *(("checked pages", page, pages) for page in range(1, pages + 1)),
         ("save",),
     ]
+    assert result.html_path == html
+    assert html.read_bytes() == b"test bundle"
+    assert set(tmp_path.iterdir()) == {destination, html}
 
 
-def test_a_page_of_a_kit_with_unreadable_codes_is_not_told_as_checked(tmp_path: Path) -> None:
+def test_a_kit_with_unreadable_codes_keeps_the_older_one_and_tells_no_checked_page(
+    tmp_path: Path, older_kit: tuple[Path, Path]
+) -> None:
+    destination, html = older_kit
     heard = HeardPages()
-    config = replace(_CONFIG, qr_config=QrConfig(dark="#fefefe", light="white"))
 
     with events.event_session(heard), pytest.raises(RenderValidationError, match="no usable QR"):
-        _create_kit(tmp_path / "kit.pdf", config=config)
+        _create_kit(destination, config=_UNREADABLE, html_path=html)
 
     assert ("verify",) in heard.told
     assert heard.checked() == []
+    assert destination.read_bytes() == b"older PDF"
+    assert html.read_bytes() == b"older web page"
+    assert set(tmp_path.iterdir()) == {destination, html}
+
+
+def test_a_kit_with_unreadable_codes_leaves_an_empty_folder_empty(tmp_path: Path) -> None:
+    with pytest.raises(RenderValidationError, match="no usable QR"):
+        _create_kit(tmp_path / "kit.pdf", config=_UNREADABLE, html_path=tmp_path / "kit.html")
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_stop_while_a_kit_is_checked_keeps_the_old_one(tmp_path: Path) -> None:

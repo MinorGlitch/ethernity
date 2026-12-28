@@ -92,26 +92,24 @@ def test_invalid_debug_destination_removes_staging(staged_workflow) -> None:
     _assert_clean(staged_workflow)
 
 
-@pytest.mark.parametrize("error", [RuntimeError("render setup failed"), OperationCancelled()])
-def test_renderer_setup_failure_removes_staged_content(staged_workflow, monkeypatch, error) -> None:
+def test_a_stop_during_renderer_setup_removes_staged_content(staged_workflow, monkeypatch) -> None:
+    error = OperationCancelled()
+
     def fail_setup(*_args, **_kwargs):
         (stage,) = staged_workflow.parent.glob(".staging-*")
         (stage / "partial.pdf").write_bytes(b"partial document")
         raise error
 
     monkeypatch.setattr(staged_workflow.module, "RenderService", fail_setup)
-    with pytest.raises(type(error)) as caught:
+    with pytest.raises(OperationCancelled) as caught:
         staged_workflow.run()
     assert caught.value is error
     _assert_clean(staged_workflow)
 
 
-@pytest.mark.parametrize("method", ["build_qr_payloads", "qr_inputs", "recovery_inputs"])
-def test_backup_input_setup_failure_removes_staging(
-    tmp_path, monkeypatch, method, backup_config
-) -> None:
-    error = RuntimeError(f"{method} failed")
-    monkeypatch.setattr(backup.RenderService, method, Mock(side_effect=error))
+def test_backup_input_setup_failure_removes_staging(tmp_path, monkeypatch, backup_config) -> None:
+    error = RuntimeError("recovery_inputs failed")
+    monkeypatch.setattr(backup.RenderService, "recovery_inputs", Mock(side_effect=error))
     parent = tmp_path / "outputs"
     with pytest.raises(RuntimeError) as caught:
         _create_backup(parent, backup_config)

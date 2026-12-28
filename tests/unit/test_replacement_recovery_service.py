@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -10,32 +12,70 @@ from unittest import mock
 from ethernity.workflows.replacement_recovery import service as replacement_service
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
+from ethernity.workflows.shared.operation_types import ReplacementRecoveryOperationResult
 from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
 
 
-def _chain_for_plan(plan: SimpleNamespace) -> SimpleNamespace:
-    return SimpleNamespace(
+@contextmanager
+def _mocked_steps(
+    *resolutions: replacement_service._ReplacementShardResolution,
+) -> Iterator[dict[str, mock.MagicMock]]:
+    """Stand in for the chain, the keys, the old shards and the PDFs of a replacement."""
+
+    chain = SimpleNamespace(
         manifest=SimpleNamespace(signing_seed=b"s" * 32),
-        head=SimpleNamespace(
-            doc_id=plan.doc_id,
-            doc_hash=plan.doc_hash,
-            auth_payload=plan.auth_payload,
-        ),
         selected_extension_index=None,
         selected_extension_doc_hash=None,
+    )
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        mock.patch.multiple(
+            replacement_service,
+            _recover_replacement_chain=mock.DEFAULT,
+            derive_public_key=mock.DEFAULT,
+            _replacement_payloads_from_frames=mock.DEFAULT,
+            create_replacement_shards=mock.DEFAULT,
+            split_passphrase=mock.DEFAULT,
+            _ensure_replacement_output_dir=mock.DEFAULT,
+            RenderService=mock.DEFAULT,
+        ) as steps,
+    ):
+        steps["_recover_replacement_chain"].return_value = chain
+        steps["derive_public_key"].return_value = b"p" * 32
+        steps["_replacement_payloads_from_frames"].side_effect = resolutions
+        steps["create_replacement_shards"].return_value = []
+        steps["split_passphrase"].return_value = []
+        steps["_ensure_replacement_output_dir"].return_value = str(Path(folder) / "replacement")
+        yield steps
+
+
+def _replace_from_plan(
+    args: ReplacementRecoveryRequest, *, signing_key_frames: Sequence[mock.Mock] = ()
+) -> ReplacementRecoveryOperationResult:
+    return replacement_service._replacement_from_plan(
+        plan=cast(
+            Any,
+            SimpleNamespace(
+                doc_id=b"d" * 16,
+                doc_hash=b"h" * 32,
+                passphrase="replacement-passphrase",
+                auth_payload=SimpleNamespace(sign_pub=b"p" * 32),
+            ),
+        ),
+        config=cast(
+            Any,
+            SimpleNamespace(
+                cli_defaults=SimpleNamespace(backup=SimpleNamespace(qr_payload_codec="raw"))
+            ),
+        ),
+        args=args,
+        passphrase_shard_frames=[mock.Mock(name="passphrase-frame")],
+        signing_key_frames=list(signing_key_frames),
+        debug=False,
     )
 
 
 class TestReplacementRecoveryService(unittest.TestCase):
-    def _mock_replacement_output_dir(
-        self,
-        ensure_replacement_output_dir: mock.MagicMock,
-        tmpdir: str,
-    ) -> Path:
-        output_dir = Path(tmpdir) / "replacement"
-        ensure_replacement_output_dir.return_value = str(output_dir)
-        return output_dir
-
     def test_validate_replacement_args_requires_output_selection(self) -> None:
         args = ReplacementRecoveryRequest(
             payloads_file="qr.txt",
@@ -122,121 +162,35 @@ class TestReplacementRecoveryService(unittest.TestCase):
                 secret_label="passphrase",
             )
 
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service._replacement_payloads_from_frames",
-        side_effect=[
-            replacement_service._ReplacementShardResolution(provided_count=1, threshold=2),
-            replacement_service._ReplacementShardResolution(),
-        ],
-    )
-    @mock.patch("ethernity.workflows.replacement_recovery.service._ensure_replacement_output_dir")
-    @mock.patch("ethernity.workflows.replacement_recovery.service.RenderService")
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service.derive_public_key", return_value=b"p" * 32
-    )
-    def test_replacement_from_plan_rejects_under_quorum_replacement_request(
-        self,
-        _derive_public_key: mock.MagicMock,
-        _render_service: mock.MagicMock,
-        ensure_replacement_output_dir: mock.MagicMock,
-        _replacement_payloads_from_frames: mock.MagicMock,
-    ) -> None:
-        args = ReplacementRecoveryRequest(
-            shard_payload_files=("original-shards.txt",),
-            passphrase_replacement_count=1,
-            create_signing_key_shards=False,
-        )
-        plan = SimpleNamespace(
-            ciphertext=b"ciphertext",
-            doc_id=b"d" * 16,
-            doc_hash=b"h" * 32,
-            passphrase="replacement-passphrase",
-            auth_payload=SimpleNamespace(sign_pub=b"p" * 32),
-        )
-        config = SimpleNamespace(
-            cli_defaults=SimpleNamespace(backup=SimpleNamespace(qr_payload_codec="raw"))
-        )
-
+    def test_replacement_from_plan_rejects_under_quorum_replacement_request(self) -> None:
+        resolution = replacement_service._ReplacementShardResolution(provided_count=1, threshold=2)
         with (
-            mock.patch.object(
-                replacement_service,
-                "_recover_replacement_chain",
-                return_value=_chain_for_plan(plan),
-            ),
-            self.assertRaisesRegex(
-                ValueError,
-                r"need at least 2 validated shard\(s\), got 1",
-            ),
+            _mocked_steps(resolution) as steps,
+            self.assertRaisesRegex(ValueError, r"need at least 2 validated shard\(s\), got 1"),
         ):
-            replacement_service._replacement_from_plan(
-                plan=plan,
-                config=config,
-                args=args,
-                passphrase_shard_frames=[mock.Mock()],
-                signing_key_frames=[],
-                debug=False,
-            )
-        ensure_replacement_output_dir.assert_not_called()
-
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service._replacement_payloads_from_frames",
-        side_effect=[
-            replacement_service._ReplacementShardResolution(
-                payloads=(cast(Any, SimpleNamespace(version=1)),),
-                shard_version=1,
-            ),
-            replacement_service._ReplacementShardResolution(),
-        ],
-    )
-    @mock.patch("ethernity.workflows.replacement_recovery.service._ensure_replacement_output_dir")
-    @mock.patch("ethernity.workflows.replacement_recovery.service.RenderService")
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service.create_replacement_shards",
-        return_value=[],
-    )
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service.derive_public_key", return_value=b"p" * 32
-    )
-    def test_replacement_from_plan_adds_legacy_replacement_note(
-        self,
-        _derive_public_key: mock.MagicMock,
-        _replacement_replacement_shards: mock.MagicMock,
-        _render_service: mock.MagicMock,
-        ensure_replacement_output_dir: mock.MagicMock,
-        _replacement_payloads_from_frames: mock.MagicMock,
-    ) -> None:
-        args = ReplacementRecoveryRequest(
-            shard_payload_files=("original-shards.txt",),
-            passphrase_replacement_count=1,
-            create_signing_key_shards=False,
-        )
-        plan = SimpleNamespace(
-            ciphertext=b"ciphertext",
-            doc_id=b"d" * 16,
-            doc_hash=b"h" * 32,
-            passphrase="replacement-passphrase",
-            auth_payload=SimpleNamespace(sign_pub=b"p" * 32),
-        )
-        config = SimpleNamespace(
-            design_name="sentinel",
-            cli_defaults=SimpleNamespace(backup=SimpleNamespace(qr_payload_codec="raw")),
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            self._mock_replacement_output_dir(ensure_replacement_output_dir, tmpdir)
-            with mock.patch.object(
-                replacement_service,
-                "_recover_replacement_chain",
-                return_value=_chain_for_plan(plan),
-            ):
-                result = replacement_service._replacement_from_plan(
-                    plan=plan,
-                    config=config,
-                    args=args,
-                    passphrase_shard_frames=[mock.Mock()],
-                    signing_key_frames=[],
-                    debug=False,
+            _replace_from_plan(
+                ReplacementRecoveryRequest(
+                    shard_payload_files=("original-shards.txt",),
+                    passphrase_replacement_count=1,
+                    create_signing_key_shards=False,
                 )
+            )
+
+        steps["_ensure_replacement_output_dir"].assert_not_called()
+
+    def test_replacement_from_plan_adds_legacy_replacement_note(self) -> None:
+        resolution = replacement_service._ReplacementShardResolution(
+            payloads=(cast(Any, SimpleNamespace(version=1)),),
+            shard_version=1,
+        )
+        with _mocked_steps(resolution):
+            result = _replace_from_plan(
+                ReplacementRecoveryRequest(
+                    shard_payload_files=("original-shards.txt",),
+                    passphrase_replacement_count=1,
+                    create_signing_key_shards=False,
+                )
+            )
 
         self.assertEqual(len(result.notes), 1)
         self.assertIn("Legacy v1 passphrase shards detected", result.notes[0])
@@ -250,79 +204,21 @@ class TestReplacementRecoveryService(unittest.TestCase):
 
         self.assertEqual(notes, ())
 
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service._replacement_payloads_from_frames"
-    )
-    @mock.patch("ethernity.workflows.replacement_recovery.service._ensure_replacement_output_dir")
-    @mock.patch("ethernity.workflows.replacement_recovery.service.RenderService")
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service.split_passphrase", return_value=[]
-    )
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service.derive_public_key", return_value=b"p" * 32
-    )
     def test_replacement_from_plan_skips_unused_shard_validation_for_fresh_replacement(
         self,
-        _derive_public_key: mock.MagicMock,
-        _split_passphrase: mock.MagicMock,
-        _render_service: mock.MagicMock,
-        ensure_replacement_output_dir: mock.MagicMock,
-        replacement_payloads_from_frames: mock.MagicMock,
     ) -> None:
-        args = ReplacementRecoveryRequest(
-            shard_threshold=2,
-            shard_count=2,
-            create_signing_key_shards=False,
-        )
-        plan = SimpleNamespace(
-            ciphertext=b"ciphertext",
-            doc_id=b"d" * 16,
-            doc_hash=b"h" * 32,
-            passphrase="replacement-passphrase",
-            auth_payload=SimpleNamespace(sign_pub=b"p" * 32),
-        )
-        config = SimpleNamespace(
-            cli_defaults=SimpleNamespace(backup=SimpleNamespace(qr_payload_codec="raw"))
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            self._mock_replacement_output_dir(ensure_replacement_output_dir, tmpdir)
-            with mock.patch.object(
-                replacement_service,
-                "_recover_replacement_chain",
-                return_value=_chain_for_plan(plan),
-            ):
-                result = replacement_service._replacement_from_plan(
-                    plan=plan,
-                    config=config,
-                    args=args,
-                    passphrase_shard_frames=[mock.Mock(name="unused-passphrase-frame")],
-                    signing_key_frames=[mock.Mock(name="unused-signing-frame")],
-                    debug=False,
-                )
+        with _mocked_steps() as steps:
+            result = _replace_from_plan(
+                ReplacementRecoveryRequest(
+                    shard_threshold=2,
+                    shard_count=2,
+                    create_signing_key_shards=False,
+                ),
+                signing_key_frames=[mock.Mock(name="unused-signing-frame")],
+            )
 
         self.assertEqual(result.notes, ())
-        replacement_payloads_from_frames.assert_not_called()
-
-    @mock.patch(
-        "ethernity.workflows.replacement_recovery.service.signing_seed_from_shard_frames",
-        return_value=b"s" * 32,
-    )
-    def test_recover_signing_seed_uses_signing_key_shards_when_sealed(
-        self,
-        signing_seed_from_frames: mock.MagicMock,
-    ) -> None:
-        seed, source = replacement_service._recover_signing_seed(
-            manifest_signing_seed=None,
-            signing_key_frames=[mock.Mock()],
-            doc_id=b"d" * 16,
-            doc_hash=b"h" * 32,
-            expected_sign_pub=b"p" * 32,
-        )
-
-        self.assertEqual(seed, b"s" * 32)
-        self.assertEqual(source, "signing-key shards")
-        signing_seed_from_frames.assert_called_once()
+        steps["_replacement_payloads_from_frames"].assert_not_called()
 
     def test_recover_signing_seed_requires_shards_with_issue_code(self) -> None:
         with self.assertRaises(ApiCommandError) as caught:

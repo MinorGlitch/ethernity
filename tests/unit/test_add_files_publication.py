@@ -306,6 +306,8 @@ def test_assessment_does_not_create_the_destination_or_parent_directories(
         execution, "encrypt_prepared_extension_document", lambda *_args: assessed.encrypted
     )
     result = execution.assess_prepared_add_files(prepared)
+    assert result.prepared is prepared
+    assert result.output_settings is assessed.output_settings
     assert result.encrypted is assessed.encrypted
     assert sorted(path.name for path in tmp_path.iterdir()) == ["carrier.pdf"]
 
@@ -341,6 +343,7 @@ def test_failed_debug_sidecar_promotion_preserves_published_documents(
 
 def test_assessment_rejects_diagnostics_inside_output_without_writing(
     assessed: execution.AssessedAddFilesRun,
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     prepared = replace(
@@ -350,7 +353,10 @@ def test_assessment_rejects_diagnostics_inside_output_without_writing(
             layout_debug_directory=str(tmp_path / "chosen-output" / "debug"),
         ),
     )
+    encrypt = mock.Mock()
+    monkeypatch.setattr(execution, "encrypt_prepared_extension_document", encrypt)
     with pytest.raises(AddFilesWorkflowError) as caught:
         execution.assess_prepared_add_files(prepared)
     assert caught.value.code == issue_codes.ADD_FILES_RENDER_OPTIONS_INVALID
+    encrypt.assert_not_called()
     assert sorted(path.name for path in tmp_path.iterdir()) == ["carrier.pdf"]

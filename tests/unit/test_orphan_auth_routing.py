@@ -42,10 +42,10 @@ def orphan_auth() -> Frame:
     )
 
 
-@pytest.fixture(params=[False, True])
-def error_wording(request, monkeypatch) -> None:
-    if request.param:
-        monkeypatch.setattr(OrphanAuthFramesError, "__str__", lambda _self: "Unrelated wording.")
+@pytest.fixture
+def error_wording(monkeypatch) -> None:
+    """The error says something else, so only its type can tell what went wrong."""
+    monkeypatch.setattr(OrphanAuthFramesError, "__str__", lambda _self: "Unrelated wording.")
 
 
 def test_importer_reports_all_orphan_document_ids(main_frames, orphan_auth) -> None:

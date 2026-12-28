@@ -25,6 +25,7 @@ from unittest import mock
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext, doc_id_from_doc_hash
 from ethernity.crypto.sharding import (
     KEY_TYPE_PASSPHRASE,
+    ShardPayload,
     encode_shard_payload,
     split_passphrase,
     split_signing_seed,
@@ -43,71 +44,48 @@ from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
 from ethernity.workflows.shared.operation_types import BackupResult
 from ethernity.workflows.shared.requests import (
+    BackupRequest,
     RebuildRequest,
     RecoveryRequest,
 )
 
+_ROOT_ID = b"\x22" * 8
+_ROOT_HASH = b"\x44" * 32
+_UPDATE_HASH = b"\x55" * 16 + b"\x66" * 16
+_SIGNING_SEED = b"\x33" * 32
+_SIGN_PUB = derive_public_key(_SIGNING_SEED)
+_PASSPHRASE = "secret passphrase"
+
+
+def _shard_frame(shard: ShardPayload, doc_id: bytes) -> Frame:
+    return Frame(
+        version=VERSION,
+        frame_type=FrameType.KEY_DOCUMENT,
+        doc_id=doc_id,
+        index=0,
+        total=1,
+        data=encode_shard_payload(shard),
+    )
+
 
 def _passphrase_shard_frames(
-    passphrase: str,
+    passphrase: str = _PASSPHRASE,
     *,
-    threshold: int,
-    share_count: int,
-    doc_id: bytes,
-    doc_hash: bytes,
-    sign_priv: bytes,
+    share_count: int = 3,
+    doc_id: bytes = _ROOT_ID,
+    doc_hash: bytes = _ROOT_HASH,
 ) -> tuple[Frame, ...]:
-    sign_pub = derive_public_key(sign_priv)
+    """All shards of a passphrase, where any two give it back."""
+
     shards = split_passphrase(
         passphrase,
-        threshold=threshold,
+        threshold=2,
         shares=share_count,
         doc_hash=doc_hash,
-        sign_priv=sign_priv,
-        sign_pub=sign_pub,
+        sign_priv=_SIGNING_SEED,
+        sign_pub=_SIGN_PUB,
     )
-    return tuple(
-        Frame(
-            version=VERSION,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=encode_shard_payload(shard),
-        )
-        for shard in shards
-    )
-
-
-def _signing_seed_shard_frames(
-    seed: bytes,
-    *,
-    threshold: int,
-    share_count: int,
-    doc_id: bytes,
-    doc_hash: bytes,
-    sign_priv: bytes,
-) -> tuple[Frame, ...]:
-    sign_pub = derive_public_key(sign_priv)
-    shards = split_signing_seed(
-        seed,
-        threshold=threshold,
-        shares=share_count,
-        doc_hash=doc_hash,
-        sign_priv=sign_priv,
-        sign_pub=sign_pub,
-    )
-    return tuple(
-        Frame(
-            version=VERSION,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=encode_shard_payload(shard),
-        )
-        for shard in shards
-    )
+    return tuple(_shard_frame(shard, doc_id) for shard in shards)
 
 
 def _recovery_plan(**kwargs) -> SimpleNamespace:
@@ -169,6 +147,12 @@ def _chain(
         extracted=((_SOURCE_FILE, b"data"),),
         **selected_head,
     )
+
+
+def _updated_chain() -> SimpleNamespace:
+    """A chain that was recovered up to its first update."""
+
+    return _chain(selected_extension_index=1, selected_extension_doc_hash=_UPDATE_HASH.hex())
 
 
 def _sheet_settings(
@@ -259,6 +243,32 @@ def _stubbed_rebuild(
                 else stub("_infer_recovery_sheet_settings", return_value=sheet_settings)
             ),
         )
+
+
+def _rebuild_with_shards(
+    shard_frames: tuple[Frame, ...], chain: SimpleNamespace, scanned: list[str]
+) -> tuple[BackupResult, BackupRequest]:
+    """Rebuild a folder that these shards unlock. Gives the result and what was asked for it."""
+
+    recover_plan = _recovery_plan(
+        passphrase=_PASSPHRASE,
+        doc_id=_ROOT_ID,
+        doc_hash=_ROOT_HASH,
+        auth_payload=SimpleNamespace(sign_pub=_SIGN_PUB),
+        shard_frames=shard_frames,
+    )
+    with tempfile.TemporaryDirectory() as tmpdir, _stubbed_rebuild(recover_plan, chain) as stubs:
+        root_dir = Path(tmpdir) / "root"
+        root_dir.mkdir()
+        result = execute_rebuild_operation(
+            RebuildRequest(
+                backup_folder=str(root_dir),
+                output_dir=str(Path(tmpdir) / "rebuilt"),
+                shard_scan_paths=scanned,
+                allow_stale_head=True,
+            )
+        )
+    return result, stubs.plan_backup_request.call_args.args[0]
 
 
 class TestRebuildService(unittest.TestCase):
@@ -409,83 +419,24 @@ class TestRebuildService(unittest.TestCase):
                     )
                 )
 
-    def test_infer_recovery_sheet_settings_uses_external_passphrase_shard_frames(self) -> None:
-        doc_id = b"\x22" * 8
-        doc_hash = b"\x44" * 32
-        sign_priv = b"\x33" * 32
-        sign_pub = derive_public_key(sign_priv)
-        shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=3,
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            sign_priv=sign_priv,
-        )[:2]
-        policy = _infer_recovery_sheet_settings(
-            root_doc_id=doc_id,
-            root_doc_hash=doc_hash,
-            sign_pub=sign_pub,
-            passphrase_shard_frames=shard_frames,
-        )
-
-        self.assertEqual(policy.passphrase_shard_threshold, 2)
-        self.assertEqual(policy.passphrase_shard_count, 3)
-        self.assertIsNone(policy.signing_key_shard_threshold)
-        self.assertEqual(policy.signing_key_shard_count, 0)
-
-    def test_infer_recovery_sheet_settings_scans_renamed_shard_content(self) -> None:
-        doc_id = b"\x22" * 8
-        doc_hash = b"\x44" * 32
-        sign_priv = b"\x33" * 32
-        sign_pub = derive_public_key(sign_priv)
-        shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=3,
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            sign_priv=sign_priv,
-        )[:2]
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root_dir = Path(tmpdir)
-            renamed = root_dir / "renamed-root-policy.pdf"
-            renamed.write_bytes(b"not really a pdf; scanner is mocked")
-            loaded = _loaded_source([str(renamed)], shard_frames)
-            policy = _infer_recovery_sheet_settings(
-                source_key_frames=loaded.sheet_frames,
-                root_doc_id=doc_id,
-                root_doc_hash=doc_hash,
-                sign_pub=sign_pub,
-            )
-
-        self.assertEqual(policy.passphrase_shard_threshold, 2)
-        self.assertEqual(policy.passphrase_shard_count, 3)
-
     def test_infer_recovery_sheet_settings_classifies_signing_key_shards_by_payload(self) -> None:
-        doc_id = b"\x22" * 8
-        doc_hash = b"\x44" * 32
-        sign_priv = b"\x33" * 32
-        sign_pub = derive_public_key(sign_priv)
-        shard_frames = _signing_seed_shard_frames(
+        shards = split_signing_seed(
             b"\x55" * 32,
             threshold=2,
-            share_count=4,
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            sign_priv=sign_priv,
-        )[:2]
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root_dir = Path(tmpdir)
-            renamed = root_dir / "not-a-signing-key-name.pdf"
-            renamed.write_bytes(b"scanner is mocked")
-            loaded = _loaded_source([str(renamed)], shard_frames)
-            policy = _infer_recovery_sheet_settings(
-                source_key_frames=loaded.sheet_frames,
-                root_doc_id=doc_id,
-                root_doc_hash=doc_hash,
-                sign_pub=sign_pub,
-            )
+            shares=4,
+            doc_hash=_ROOT_HASH,
+            sign_priv=_SIGNING_SEED,
+            sign_pub=_SIGN_PUB,
+        )
+        loaded = _loaded_source(
+            ["not-a-signing-key-name.pdf"], [_shard_frame(shard, _ROOT_ID) for shard in shards[:2]]
+        )
+        policy = _infer_recovery_sheet_settings(
+            source_key_frames=loaded.sheet_frames,
+            root_doc_id=_ROOT_ID,
+            root_doc_hash=_ROOT_HASH,
+            sign_pub=_SIGN_PUB,
+        )
 
         self.assertIsNone(policy.passphrase_shard_threshold)
         self.assertEqual(policy.passphrase_shard_count, 0)
@@ -495,55 +446,32 @@ class TestRebuildService(unittest.TestCase):
     def test_infer_recovery_sheet_settings_selects_shards_by_binding_regardless_of_location(
         self,
     ) -> None:
-        doc_hash = b"\x44" * 32
-        doc_id = doc_id_from_doc_hash(doc_hash)
-        sign_priv = b"\x33" * 32
-        root_shards = _passphrase_shard_frames(
-            "secret",
-            threshold=2,
-            share_count=3,
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            sign_priv=sign_priv,
-        )[:2]
+        doc_id = doc_id_from_doc_hash(_ROOT_HASH)
+        root_shards = _passphrase_shard_frames("secret", doc_id=doc_id)[:2]
         unrelated_shards = _passphrase_shard_frames(
-            "other",
-            threshold=2,
-            share_count=5,
-            doc_id=b"\x99" * 8,
-            doc_hash=b"\x99" * 32,
-            sign_priv=sign_priv,
+            "other", share_count=5, doc_id=b"\x99" * 8, doc_hash=b"\x99" * 32
         )[:2]
         loaded = _loaded_source(["arbitrary-documents"], [*unrelated_shards, *root_shards])
         policy = _infer_recovery_sheet_settings(
             source_key_frames=loaded.sheet_frames,
             root_doc_id=doc_id,
-            root_doc_hash=doc_hash,
-            sign_pub=derive_public_key(sign_priv),
+            root_doc_hash=_ROOT_HASH,
+            sign_pub=_SIGN_PUB,
         )
         self.assertEqual(policy.passphrase_shard_threshold, 2)
         self.assertEqual(policy.passphrase_shard_count, 3)
+        self.assertIsNone(policy.signing_key_shard_threshold)
+        self.assertEqual(policy.signing_key_shard_count, 0)
 
     def test_infer_recovery_sheet_settings_rejects_shards_without_a_trusted_signing_key(
         self,
     ) -> None:
-        doc_id = b"\x22" * 8
-        doc_hash = b"\x44" * 32
-        shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=3,
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            sign_priv=b"\x33" * 32,
-        )[:2]
-
         with self.assertRaises(ApiCommandError) as ctx:
             _infer_recovery_sheet_settings(
-                root_doc_id=doc_id,
-                root_doc_hash=doc_hash,
+                root_doc_id=_ROOT_ID,
+                root_doc_hash=_ROOT_HASH,
                 sign_pub=None,
-                passphrase_shard_frames=shard_frames,
+                passphrase_shard_frames=_passphrase_shard_frames()[:2],
             )
 
         self.assertEqual(ctx.exception.code, issue_codes.REBUILD_INVALID_POLICY)
@@ -551,109 +479,43 @@ class TestRebuildService(unittest.TestCase):
 
     def test_infer_source_shard_policy_rejects_shards_without_a_trusted_signing_key(self) -> None:
         shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=3,
-            doc_id=doc_id_from_doc_hash(b"\x44" * 32),
-            doc_hash=b"\x44" * 32,
-            sign_priv=b"\x33" * 32,
+            doc_id=doc_id_from_doc_hash(_UPDATE_HASH), doc_hash=_UPDATE_HASH
         )[:2]
 
         with self.assertRaises(ApiCommandError) as ctx:
             _infer_recovery_sheet_settings(
                 source_key_frames=shard_frames,
                 sign_pub=None,
-                root_doc_id=b"\x11" * 8,
-                root_doc_hash=b"\x55" * 32,
-                selected_extension_doc_hash=(b"\x44" * 32).hex(),
+                root_doc_id=_ROOT_ID,
+                root_doc_hash=_ROOT_HASH,
+                selected_extension_doc_hash=_UPDATE_HASH.hex(),
             )
 
         self.assertEqual(ctx.exception.code, issue_codes.REBUILD_INVALID_POLICY)
         self.assertEqual(ctx.exception.details, {"stage": "source_shard_policy"})
 
     def test_run_rebuild_preserves_external_unlock_shard_policy(self) -> None:
-        doc_id = b"\x22" * 8
-        doc_hash = b"\x44" * 32
-        sign_priv = b"\x33" * 32
-        sign_pub = derive_public_key(sign_priv)
-        shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=3,
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            sign_priv=sign_priv,
-        )[:2]
-        chain = _chain()
-        recover_plan = _recovery_plan(
-            passphrase="secret passphrase",
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            auth_payload=SimpleNamespace(sign_pub=sign_pub),
-            shard_frames=shard_frames,
+        result, backup_args = _rebuild_with_shards(
+            _passphrase_shard_frames()[:2],
+            _chain(),
+            ["/separate/shard-a.pdf", "/separate/shard-b.pdf"],
         )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root_dir = Path(tmpdir) / "root"
-            root_dir.mkdir()
-            output_dir = Path(tmpdir) / "rebuilt"
-            with _stubbed_rebuild(recover_plan, chain) as stubs:
-                result = execute_rebuild_operation(
-                    RebuildRequest(
-                        backup_folder=str(root_dir),
-                        output_dir=str(output_dir),
-                        shard_scan_paths=["/separate/shard-a.pdf", "/separate/shard-b.pdf"],
-                        allow_stale_head=True,
-                    )
-                )
 
         self.assertEqual(result.doc_id, b"\xaa" * 8)
-        backup_args = stubs.plan_backup_request.call_args.args[0]
         self.assertEqual(backup_args.shard_threshold, 2)
         self.assertEqual(backup_args.shard_count, 3)
         self.assertTrue(backup_args.sealed)
 
     def test_run_rebuild_preserves_extension_local_unlock_shard_policy(self) -> None:
-        root_doc_id = b"\x22" * 8
-        root_doc_hash = b"\x44" * 32
-        extension_doc_hash = b"\x55" * 16 + b"\x66" * 16
-        extension_doc_id = doc_id_from_doc_hash(extension_doc_hash)
-        sign_priv = b"\x33" * 32
-        sign_pub = derive_public_key(sign_priv)
-        shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=3,
-            doc_id=extension_doc_id,
-            doc_hash=extension_doc_hash,
-            sign_priv=sign_priv,
-        )[:2]
-        chain = _chain(
-            selected_extension_index=1,
-            selected_extension_doc_hash=extension_doc_hash.hex(),
+        result, backup_args = _rebuild_with_shards(
+            _passphrase_shard_frames(
+                doc_id=doc_id_from_doc_hash(_UPDATE_HASH), doc_hash=_UPDATE_HASH
+            )[:2],
+            _updated_chain(),
+            ["/separate/extension-shard-a.pdf"],
         )
-        recover_plan = _recovery_plan(
-            passphrase="secret passphrase",
-            doc_id=root_doc_id,
-            doc_hash=root_doc_hash,
-            auth_payload=SimpleNamespace(sign_pub=sign_pub),
-            shard_frames=shard_frames,
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root_dir = Path(tmpdir) / "root"
-            root_dir.mkdir()
-            output_dir = Path(tmpdir) / "rebuilt"
-            with _stubbed_rebuild(recover_plan, chain) as stubs:
-                result = execute_rebuild_operation(
-                    RebuildRequest(
-                        backup_folder=str(root_dir),
-                        output_dir=str(output_dir),
-                        shard_scan_paths=["/separate/extension-shard-a.pdf"],
-                        allow_stale_head=True,
-                    )
-                )
 
         self.assertEqual(result.doc_id, b"\xaa" * 8)
-        backup_args = stubs.plan_backup_request.call_args.args[0]
         self.assertEqual(backup_args.shard_threshold, 2)
         self.assertEqual(backup_args.shard_count, 3)
         self.assertTrue(backup_args.sealed)
@@ -661,98 +523,29 @@ class TestRebuildService(unittest.TestCase):
     def test_run_rebuild_rejects_selected_extension_unlock_shard_with_wrong_frame_doc_id(
         self,
     ) -> None:
-        root_doc_id = b"\x22" * 8
-        root_doc_hash = b"\x44" * 32
-        extension_doc_hash = b"\x55" * 16 + b"\x66" * 16
-        sign_priv = b"\x33" * 32
-        sign_pub = derive_public_key(sign_priv)
-        shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=3,
-            doc_id=b"\x99" * 8,
-            doc_hash=extension_doc_hash,
-            sign_priv=sign_priv,
-        )[:2]
-        chain = _chain(
-            selected_extension_index=1,
-            selected_extension_doc_hash=extension_doc_hash.hex(),
-        )
-        recover_plan = _recovery_plan(
-            passphrase="secret passphrase",
-            doc_id=root_doc_id,
-            doc_hash=root_doc_hash,
-            auth_payload=SimpleNamespace(sign_pub=sign_pub),
-            shard_frames=shard_frames,
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root_dir = Path(tmpdir) / "root"
-            root_dir.mkdir()
-            output_dir = Path(tmpdir) / "rebuilt"
-            with _stubbed_rebuild(recover_plan, chain):
-                with self.assertRaises(ApiCommandError) as ctx:
-                    execute_rebuild_operation(
-                        RebuildRequest(
-                            backup_folder=str(root_dir),
-                            output_dir=str(output_dir),
-                            shard_scan_paths=["/separate/extension-shard-a.pdf"],
-                            allow_stale_head=True,
-                        )
-                    )
+        shard_frames = _passphrase_shard_frames(doc_id=b"\x99" * 8, doc_hash=_UPDATE_HASH)[:2]
+
+        with self.assertRaises(ApiCommandError) as ctx:
+            _rebuild_with_shards(
+                shard_frames, _updated_chain(), ["/separate/extension-shard-a.pdf"]
+            )
 
         self.assertEqual(ctx.exception.code, issue_codes.REBUILD_INVALID_POLICY)
         self.assertEqual(ctx.exception.details, {"stage": "source_shard_policy"})
 
     def test_run_rebuild_filters_mixed_unlock_shards_to_selected_head_policy(self) -> None:
-        root_doc_id = b"\x22" * 8
-        root_doc_hash = b"\x44" * 32
-        extension_doc_hash = b"\x55" * 16 + b"\x66" * 16
-        extension_doc_id = doc_id_from_doc_hash(extension_doc_hash)
-        sign_priv = b"\x33" * 32
-        sign_pub = derive_public_key(sign_priv)
-        root_shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=5,
-            doc_id=root_doc_id,
-            doc_hash=root_doc_hash,
-            sign_priv=sign_priv,
-        )[:2]
+        root_shard_frames = _passphrase_shard_frames(share_count=5)[:2]
         extension_shard_frames = _passphrase_shard_frames(
-            "secret passphrase",
-            threshold=2,
-            share_count=3,
-            doc_id=extension_doc_id,
-            doc_hash=extension_doc_hash,
-            sign_priv=sign_priv,
+            doc_id=doc_id_from_doc_hash(_UPDATE_HASH), doc_hash=_UPDATE_HASH
         )[:2]
-        chain = _chain(
-            selected_extension_index=1,
-            selected_extension_doc_hash=extension_doc_hash.hex(),
+
+        result, backup_args = _rebuild_with_shards(
+            (*root_shard_frames, *extension_shard_frames),
+            _updated_chain(),
+            ["/mixed/root-a.pdf", "/mixed/ext-a.pdf"],
         )
-        recover_plan = _recovery_plan(
-            passphrase="secret passphrase",
-            doc_id=root_doc_id,
-            doc_hash=root_doc_hash,
-            auth_payload=SimpleNamespace(sign_pub=sign_pub),
-            shard_frames=(*root_shard_frames, *extension_shard_frames),
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root_dir = Path(tmpdir) / "root"
-            root_dir.mkdir()
-            output_dir = Path(tmpdir) / "rebuilt"
-            with _stubbed_rebuild(recover_plan, chain) as stubs:
-                result = execute_rebuild_operation(
-                    RebuildRequest(
-                        backup_folder=str(root_dir),
-                        output_dir=str(output_dir),
-                        shard_scan_paths=["/mixed/root-a.pdf", "/mixed/ext-a.pdf"],
-                        allow_stale_head=True,
-                    )
-                )
 
         self.assertEqual(result.doc_id, b"\xaa" * 8)
-        backup_args = stubs.plan_backup_request.call_args.args[0]
         self.assertEqual(backup_args.shard_threshold, 2)
         self.assertEqual(backup_args.shard_count, 3)
         self.assertTrue(backup_args.sealed)
@@ -970,16 +763,7 @@ class TestRebuildService(unittest.TestCase):
 
 
 def test_rebuild_policy_decodes_unique_sheets_once_and_reuses_verified_quorum() -> None:
-    doc_id, doc_hash = b"\x22" * 8, b"\x44" * 32
-    sign_pub = derive_public_key(b"\x33" * 32)
-    frames = _passphrase_shard_frames(
-        "secret passphrase",
-        threshold=2,
-        share_count=3,
-        doc_id=doc_id,
-        doc_hash=doc_hash,
-        sign_priv=b"\x33" * 32,
-    )
+    frames = _passphrase_shard_frames()
     with (
         mock.patch.object(keys, "decode_shard_payload", wraps=keys.decode_shard_payload) as decode,
         mock.patch.object(keys, "verify_shard", wraps=keys.verify_shard) as verify,
@@ -987,18 +771,18 @@ def test_rebuild_policy_decodes_unique_sheets_once_and_reuses_verified_quorum() 
         policy = _infer_recovery_sheet_settings(
             source_key_frames=frames,
             passphrase_shard_frames=frames,
-            root_doc_id=doc_id,
-            root_doc_hash=doc_hash,
-            sign_pub=sign_pub,
+            root_doc_id=_ROOT_ID,
+            root_doc_hash=_ROOT_HASH,
+            sign_pub=_SIGN_PUB,
         )
         assert (policy.passphrase_shard_threshold, policy.passphrase_shard_count) == (2, 3)
         assert decode.call_count == 3
         assert verify.call_count == 3
         validated = keys.validate_decoded_shards(
             [keys.DecodedShard.decode(frame) for frame in frames],
-            expected_doc_id=doc_id,
-            expected_doc_hash=doc_hash,
-            expected_sign_pub=sign_pub,
+            expected_doc_id=_ROOT_ID,
+            expected_doc_hash=_ROOT_HASH,
+            expected_sign_pub=_SIGN_PUB,
             key_type=KEY_TYPE_PASSPHRASE,
             secret_label="passphrase",
         )
@@ -1008,9 +792,9 @@ def test_rebuild_policy_decodes_unique_sheets_once_and_reuses_verified_quorum() 
             _infer_recovery_sheet_settings(
                 source_key_frames=frames,
                 passphrase_shard_frames=frames,
-                root_doc_id=doc_id,
-                root_doc_hash=doc_hash,
-                sign_pub=sign_pub,
+                root_doc_id=_ROOT_ID,
+                root_doc_hash=_ROOT_HASH,
+                sign_pub=_SIGN_PUB,
                 validated_shards=validated,
             )
             == policy
