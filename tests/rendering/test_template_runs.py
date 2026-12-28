@@ -21,17 +21,17 @@ from ethernity.render.direct_pdf.types import PdfRect, TextStyle
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.template import LayoutElement, Template
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.rendering.external_design import (
+from tests.support.documents import (
     A4,
     LETTER,
     QR,
     STYLES,
     edges,
+    inputs_for,
     load_elements,
     plan_elements,
     render_elements,
 )
-from tests.support.template_samples import inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 

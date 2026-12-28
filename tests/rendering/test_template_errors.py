@@ -8,7 +8,7 @@ import pytest
 
 from ethernity.page_sizes import PaperSize
 from ethernity.render.design_style import load_design_style, load_page_template
-from tests.rendering.external_design import QR, plan_elements
+from tests.support.documents import QR, plan_elements
 
 TITLE = {"key": "title", "kind": "text", "box": [10, 10, 50, 8], "text": "x", "style": "body"}
 

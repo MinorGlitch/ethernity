@@ -29,9 +29,8 @@ from ethernity.render.direct_pdf.document import build_surface
 from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
-from tests.rendering.external_design import INK, QR, write_design
+from tests.support.documents import INK, QR, with_codes, write_design
 from tests.support.samples import A4, A5, LETTER
-from tests.support.template_samples import with_codes
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 

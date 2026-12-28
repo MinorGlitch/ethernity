@@ -14,7 +14,7 @@ from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.rendering.external_design import (
+from tests.support.documents import (
     A4,
     LETTER,
     QR,

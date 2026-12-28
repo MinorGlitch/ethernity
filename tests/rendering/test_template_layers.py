@@ -8,8 +8,7 @@ from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.direct_pdf import flow
 from ethernity.render.direct_pdf.components import LinePlan
-from tests.rendering.external_design import A4, LETTER, QR, edges, plan_elements
-from tests.support.template_samples import inputs_for
+from tests.support.documents import A4, LETTER, QR, edges, inputs_for, plan_elements
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 

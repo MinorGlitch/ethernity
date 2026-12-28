@@ -17,9 +17,8 @@ from ethernity.render.backend_dispatch import (
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
-from tests.rendering.external_design import QR, load_elements, write_design
+from tests.support.documents import QR, inputs_for, load_elements, with_codes, write_design
 from tests.support.samples import A4, A5, NARROW_PAPER, PRINTED_PAPERS
-from tests.support.template_samples import inputs_for, with_codes
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 

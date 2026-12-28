@@ -36,12 +36,12 @@ from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
 from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.page_sketch import Mark, PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.task_types import TaskKey
-from tests.support.template_samples import inputs_for
+from tests.support.documents import inputs_for
 
 PICTURES = Path(__file__).parents[2] / "src" / "ethernity" / "app" / "desk" / "pictures.py"
 
 SHEET = ShardPosition(index=1, total=3, threshold=2)
-# Each document as template_samples prints it, and the name it has in the design files.
+# Each document as tests.support.documents prints it, and the name it has in the design files.
 DOCUMENTS: dict[str, PrintedDocument] = {
     "main": PrintedDocument("backup"),
     "recovery": PrintedDocument("guide"),

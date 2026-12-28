@@ -13,7 +13,7 @@ from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.rendering.external_design import (
+from tests.support.documents import (
     A4,
     INK,
     LETTER,

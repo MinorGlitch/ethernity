@@ -7,13 +7,7 @@ from functools import partial
 import pytest
 
 from ethernity.render.direct_pdf import flow
-from tests.rendering.external_design import (
-    A4,
-    LETTER,
-    QR,
-    load_elements,
-    plan_elements,
-)
+from tests.support.documents import A4, LETTER, QR, load_elements, plan_elements
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 

@@ -1,0 +1,479 @@
+"""Documents for the tests of the printed pages: their inputs, their layout and the finished PDF.
+
+``inputs_for`` gives the inputs of any document. ``write_design`` makes a small design outside the
+package, for template settings that no built-in design uses. ``plain`` and ``lay_out`` make a
+recovery document that is only fallback lines, and ``long_recovery`` makes that of a built-in
+design with a main frame of any size.
+
+pytest loads this module as a plugin, for its fixtures. They reuse what never changes, and every
+PDF is still checked. A test asks for a fixture by its name and does not import it.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, replace
+from functools import cache, lru_cache
+from pathlib import Path
+from shutil import copyfile
+from tempfile import mkdtemp
+from typing import Protocol
+
+import pypdfium2 as pdfium
+import pytest
+from PIL import ImageDraw, ImageOps
+from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
+
+from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
+from ethernity.page_sizes import PaperSize, resolve_paper_size
+from ethernity.render.backend_dispatch import render_frames_to_pdf
+from ethernity.render.design_style import load_design_style
+from ethernity.render.designs import list_design_definitions
+from ethernity.render.direct_pdf import document_inputs, engine
+from ethernity.render.direct_pdf.components import TextBoxPlan
+from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan, build_document_surface
+from ethernity.render.direct_pdf.engine import plan_document
+from ethernity.render.direct_pdf.page import PaintPlan
+from ethernity.render.direct_pdf.surface import PdfSurface
+from ethernity.render.doc_types import DOC_TYPE_RECOVERY
+from ethernity.render.recovery_meta import build_recovery_meta
+from ethernity.render.template import Template
+from ethernity.render.types import (
+    DocumentOrigin,
+    FallbackSection,
+    RenderInputs,
+    RenderResult,
+    ShardPosition,
+)
+from tests.support.samples import LAID_OUT_PAPERS
+
+
+def inputs_for(
+    tmp_path: Path,
+    design: str,
+    kind: str,
+    *,
+    size: PaperSize = LAID_OUT_PAPERS[0],
+    payload_size: int = 400,
+    phrase: str | None = "alpha bravo charlie",
+) -> RenderInputs:
+    shard = kind in ("shard", "signing_key_shard")
+    frame = Frame(
+        VERSION,
+        FrameType.KEY_DOCUMENT if shard else FrameType.MAIN_DOCUMENT,
+        b"\x88" * 8,
+        0,
+        1,
+        b"s" * payload_size,
+    )
+    return RenderInputs(
+        frames=() if kind == "kit_index" else (frame,),
+        output_path=tmp_path / "document.pdf",
+        design_name=design,
+        doc_type=kind,
+        page_size=size,
+        origin=DocumentOrigin(kind="root_backup"),
+        context={
+            "created_timestamp_utc": "2026-07-06 12:00 UTC",
+            "doc_id": "88" * 8,
+        },
+        shard=ShardPosition(index=1, total=3, threshold=2) if shard else None,
+        render_qr=kind in ("main", "kit", "shard", "signing_key_shard"),
+        render_fallback=kind == "recovery" or shard,
+        recovery_meta=build_recovery_meta(
+            passphrase=phrase, quorum_threshold=2, quorum_shares=3, signing_pub=b"\x31" * 32
+        )
+        if kind == "recovery"
+        else None,
+        fallback_sections=(FallbackSection("SHARD PAYLOAD" if shard else "MAIN FRAME", frame),)
+        if kind == "recovery" or shard
+        else (),
+    )
+
+
+def with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
+    """Return the inputs of a backup or a kit with this many frames, and so this many QR codes.
+
+    The codes repeat the ones of the inputs, whatever the count is: a drawn code can be reused.
+    """
+    frames, payloads = inputs.frames, inputs.encoded_payloads()
+    made = tuple(replace(frames[i % len(frames)], index=i, total=count) for i in range(count))
+    repeated = tuple(payloads[i % len(payloads)] for i in range(count))
+    return replace(inputs, frames=made, qr_payloads=repeated)
+
+
+@dataclass(frozen=True)
+class PrintedSample:
+    """An unchanged sample document that tests share: they read it and never write to it."""
+
+    inputs: RenderInputs
+    result: RenderResult
+    layout_path: Path
+
+    @property
+    def path(self) -> Path:
+        return Path(self.inputs.output_path)
+
+    def layout(self) -> dict:
+        """Read the layout report that was written with the document."""
+        return json.loads(self.layout_path.read_text(encoding="utf-8"))
+
+
+class PrintedSamples(Protocol):
+    """Give the sample of a design, a kind of document and a paper."""
+
+    def __call__(
+        self, design: str, kind: str, paper: str | PaperSize = "A4", /
+    ) -> PrintedSample: ...
+
+
+class SampleCopies(Protocol):
+    """Give the inputs and the result of a sample whose PDF belongs to the caller."""
+
+    def __call__(self, design: str, kind: str, /) -> tuple[RenderInputs, RenderResult]: ...
+
+
+@pytest.fixture(scope="session")
+def _qr_images():
+    # The complete payload and frozen QrConfig form the cache key. Opt-in layout
+    # tests still paint and decode each PDF; codec tests use the uncached function.
+    cached = lru_cache(maxsize=256)(document_inputs.qr_image)
+    yield cached
+    cached.cache_clear()
+
+
+@pytest.fixture
+def reuse_qr_images(monkeypatch, _qr_images):
+    monkeypatch.setattr(document_inputs, "qr_image", _qr_images)
+
+
+@pytest.fixture(scope="session")
+def printed_sample(tmp_path_factory, _qr_images) -> PrintedSamples:
+    """Print the sample of a design, a kind and a paper once for all tests of a process."""
+    root = tmp_path_factory.mktemp("printed-samples")
+
+    @cache
+    def render(design: str, kind: str, paper: PaperSize) -> PrintedSample:
+        # Several papers have the name CUSTOM.
+        name = f"{design}-{kind}-{paper.name}-{paper.width_mm:g}x{paper.height_mm:g}"
+        case = VisualBaselineCase(design, kind, paper.name, paper)
+        inputs = build_sample_inputs(case, root / f"{name}.pdf")
+        layout_path = root / f"{name}.json"
+        # A fixture of a module asks for samples before ``reuse_qr_images`` is active.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(document_inputs, "qr_image", _qr_images)
+            result = render_frames_to_pdf(replace(inputs, layout_debug_json_path=layout_path))
+        # A test that prints over a shared document fails, and not the tests that read it later.
+        Path(inputs.output_path).chmod(0o444)
+        return PrintedSample(inputs, result, layout_path)
+
+    def sample(design: str, kind: str, paper: str | PaperSize = "A4", /) -> PrintedSample:
+        size = resolve_paper_size(paper) if isinstance(paper, str) else paper
+        return render(design, kind, size)
+
+    return sample
+
+
+@pytest.fixture
+def rendered_sample(tmp_path: Path, printed_sample: PrintedSamples) -> SampleCopies:
+    """Give every caller a private PDF, including tests that deliberately damage it."""
+    count = 0
+
+    def copy(design: str, kind: str, /) -> tuple[RenderInputs, RenderResult]:
+        nonlocal count
+        shared = printed_sample(design, kind)
+        path = tmp_path / f"{design}-{kind}-{count}.pdf"
+        count += 1
+        copyfile(shared.path, path)
+        summary = shared.result.document_summary
+        assert summary is not None
+        copied_result = replace(
+            shared.result, document_summary=replace(summary, output_path=str(path))
+        )
+        return replace(shared.inputs, output_path=path), copied_result
+
+    return copy
+
+
+A4, LETTER = LAID_OUT_PAPERS[:2]
+INK = "#14285a"
+STYLES = {
+    "body": {"family": "Helvetica", "size_pt": 10, "color": INK},
+    "strong": {"family": "Helvetica", "size_pt": 10, "style": "B", "color": "#961414"},
+    "numeral": {"family": "Times", "size_pt": 34, "style": "B", "color": "#961414"},
+    "label": {"family": "Public Sans", "size_pt": 8, "color": INK, "char_spacing_pt": 0.6},
+}
+QR = {"key": "code", "kind": "image", "box": [60, 200, 80, 80], "qr_slot": 0}
+
+
+def write_design(root: Path, elements: list[dict], components: dict | None = None) -> Path:
+    """Write a design for backup pages; loaded designs are cached, so each has its own directory."""
+
+    directory = Path(mkdtemp(dir=root))
+    support = {"minimum_width_mm": 148.0, "minimum_height_mm": 210.0}
+    definition = {
+        "schema_version": 2,
+        "name": "external",
+        "style": "style.json",
+        "documents": ["main"],
+        "page_support": {"main": support},
+    }
+    template = {
+        "styles": STYLES,
+        "components": components or {},
+        "documents": {"main": {"first": {"elements": elements}}},
+    }
+    (directory / "design.json").write_text(json.dumps(definition))
+    (directory / "style.json").write_text(json.dumps({"name": "external", "template": template}))
+    return directory
+
+
+def load_elements(root: Path, *elements: dict) -> None:
+    load_design_style(write_design(root, list(elements)))
+
+
+def plan_elements(
+    root: Path, *elements: dict, size: PaperSize = A4, components: dict | None = None
+) -> dict[str, PaintPlan]:
+    """Lay out one page and return its plans by element key."""
+
+    directory = write_design(root, list(elements), components)
+    inputs = inputs_for(directory, str(directory), "main", size=size)
+    (page,) = plan_document(build_document_surface(inputs), inputs).page_plans
+    return {plan.component_id.removeprefix("p1-"): plan for plan in page.plans}
+
+
+def render_elements(
+    root: Path, *elements: dict, size: PaperSize = A4, components: dict | None = None
+) -> tuple[RenderInputs, RenderResult]:
+    directory = write_design(root, list(elements), components)
+    inputs = inputs_for(directory, str(directory), "main", size=size)
+    return inputs, render_frames_to_pdf(inputs)
+
+
+def ink_outside(path: Path, regions) -> tuple[int, int, int, int] | None:
+    """Return the bounds, in tenths of a millimeter, of ink on page one outside the regions."""
+
+    with pdfium.PdfDocument(path) as document:
+        ink = ImageOps.invert(document[0].render(scale=254 / 72).to_pil().convert("L"))
+    draw = ImageDraw.Draw(ink)
+    for region in regions:
+        # Edge smoothing may color the next pixel.
+        left, top, right, bottom = (round(value * 10) for value in edges(region))
+        draw.rectangle((left - 1, top - 1, right + 1, bottom + 1), fill=0)
+    # Smoothing also leaves a trace of gray, invisible in print, one pixel further away.
+    return ink.point(lambda value: 255 if value >= 16 else 0).getbbox()
+
+
+def edges(rect) -> tuple[float, float, float, float]:
+    return rect.x_mm, rect.y_mm, rect.right_mm, rect.bottom_mm
+
+
+MONO = {"family": "Courier", "size_pt": 7, "color": "#000000"}
+ROW_MM = 4
+GAP_MM = 1.5
+# What a line of a core font is higher than its size.
+_CORE_LINE = 1.055
+
+
+def plain(
+    first=(10, 40, 180, 24),
+    later=None,
+    *,
+    columns=1,
+    gap=0,
+    mono=MONO,
+    row_mm=ROW_MM,
+    lines=None,
+    styles=None,
+):
+    """Return a recovery document that is only a stack of fallback lines on each page.
+
+    A row is a little lower than ``row_mm``, so a stack that many times as high holds
+    exactly that many rows. ``lines`` are settings of the lines that replace these.
+    """
+    line_mm = _CORE_LINE * mono["size_pt"] * 25.4 / 72
+    padding = round((row_mm - line_mm) / 2 - 0.005, 3)
+    settings = {
+        "style": "mono",
+        "number_style": "mono",
+        "title_style": "mono",
+        "padding": [padding, 0, padding, 0],
+        "gap": GAP_MM,
+        "sizes": [{"columns": columns}],
+        "section_gap_rows": gap,
+    } | (lines or {})
+
+    def page(box):
+        stack = {"key": "lines", "kind": "stack", "box": list(box), "stack": {"lines": settings}}
+        return {"elements": [stack]}
+
+    phrase = {"key": "phrase", "kind": "text", "box": [10, 10, 100, 100], "style": "mono"}
+    recovery = {
+        "passphrase": {
+            "page": {"elements": [phrase | {"text": "{continuation_text}"}]},
+            "style": "mono",
+            "guidance_style": "mono",
+            "width": 100,
+            "height": 20,
+        },
+    }
+    document = {"first": page(first), "continuation": page(later or first), "recovery": recovery}
+    template = {"styles": {"mono": mono} | (styles or {}), "documents": {"recovery": document}}
+    return Template.model_validate_json(json.dumps(template))
+
+
+def width_for(groups, mono=MONO):
+    """Return a width that holds `groups` groups after a two-digit number, and no digit more."""
+    character_mm = 0.6 * mono["size_pt"] * 25.4 / 72
+    return (len("00.") + 5 * groups - 1 + 0.5) * character_mm + GAP_MM + 0.2
+
+
+@dataclass(frozen=True)
+class Line:
+    """One printed fallback line: the name of its row, its number if it has one, its words."""
+
+    key: str
+    number: TextBoxPlan | None
+    words: TextBoxPlan
+
+    @property
+    def text(self) -> str:
+        """Return the line as a reader of the page copies it."""
+        words = self.words.lines[0].text
+        return words if self.number is None else f"{self.number.lines[0].text} {words}"
+
+
+def lines_of(plans: list[PaintPlan]) -> list[Line]:
+    """Return the fallback lines among the plans of a page, in the order they are printed."""
+    texts = {plan.component_id: plan for plan in plans if isinstance(plan, TextBoxPlan)}
+    return [
+        Line(name.removesuffix("-words"), texts.get(name.removesuffix("words") + "number"), plan)
+        for name, plan in texts.items()
+        if "-fallback-" in name and name.endswith("-words")
+    ]
+
+
+@dataclass(frozen=True)
+class LaidOut:
+    """A recovery document laid out, with the surface that measured it."""
+
+    inputs: RenderInputs
+    surface: PdfSurface
+    plan: DirectPdfDocumentPlan
+
+    def page(self, number: int = 1) -> list[PaintPlan]:
+        return list(self.plan.page_plans[number - 1].plans)
+
+    def part(self, number: int, name: str):
+        """Return the one plan of a page whose name ends like this."""
+        (found,) = (plan for plan in self.page(number) if plan.component_id.endswith(name))
+        return found
+
+
+def lay_out(
+    tmp_path,
+    monkeypatch,
+    template,
+    *payloads,
+    design="archive",
+    size=LAID_OUT_PAPERS[0],
+    titled=True,
+) -> LaidOut:
+    """Lay out a recovery document that has one section for each payload, titled or not."""
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+    inputs = inputs_for(tmp_path, design, "recovery", size=size)
+    frames = tuple(replace(inputs.frames[0], data=payload) for payload in payloads)
+    sections = tuple(
+        FallbackSection(f"FRAME {i}" if titled else None, frame) for i, frame in enumerate(frames)
+    )
+    inputs = replace(inputs, frames=frames, fallback_sections=sections)
+    surface = build_document_surface(inputs)
+    return LaidOut(inputs, surface, engine.plan_document(surface, inputs))
+
+
+def characters_of(byte_count: int) -> int:
+    """Return how many characters the fallback text of this many bytes has."""
+    return (byte_count * 8 + 4) // 5
+
+
+def characters_in(line: str) -> int:
+    """Return how many characters of the fallback text one printed line holds."""
+    return sum(character not in {" ", "-"} for character in line)
+
+
+def _recovery_paper(design: str, name: str) -> PaperSize:
+    if name != "MINIMUM":
+        return resolve_paper_size(name)
+    support = list_design_definitions()[design].page_support_for(DOC_TYPE_RECOVERY)
+    return PaperSize(
+        "MINIMUM",
+        f"{design} minimum recovery page",
+        support.minimum_width_mm,
+        support.minimum_height_mm,
+    )
+
+
+def long_recovery(design: str, paper: str, *, main_bytes: int = 12_000) -> RenderInputs:
+    """Return a recovery document with a main frame of this size. It is laid out, not written."""
+    page_size = _recovery_paper(design, paper)
+    doc_id = b"\x33" * DOC_ID_LEN
+    auth = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, b"a" * 500)
+    main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, b"m" * main_bytes)
+    return RenderInputs(
+        frames=(auth, main),
+        output_path=Path("not-written.pdf"),
+        context={
+            "paper_size": page_size.name,
+            "doc_id": doc_id.hex(),
+            "created_timestamp_utc": "2026-07-13 12:00 UTC",
+        },
+        doc_type=DOC_TYPE_RECOVERY,
+        design_name=design,
+        origin=DocumentOrigin(kind="root_backup"),
+        render_qr=False,
+        render_fallback=True,
+        recovery_meta=build_recovery_meta(
+            passphrase="alpha bravo charlie delta echo foxtrot",
+            quorum_threshold=2,
+            quorum_shares=3,
+            signing_pub=b"\x31" * 32,
+        ),
+        fallback_sections=(
+            FallbackSection(label="AUTH FRAME", frame=auth),
+            FallbackSection(label="MAIN FRAME", frame=main),
+        ),
+        page_size=page_size,
+    )
+
+
+__all__ = [
+    "A4",
+    "GAP_MM",
+    "INK",
+    "LETTER",
+    "LaidOut",
+    "Line",
+    "MONO",
+    "PrintedSample",
+    "PrintedSamples",
+    "QR",
+    "ROW_MM",
+    "STYLES",
+    "SampleCopies",
+    "characters_in",
+    "characters_of",
+    "edges",
+    "ink_outside",
+    "inputs_for",
+    "lay_out",
+    "lines_of",
+    "load_elements",
+    "long_recovery",
+    "plain",
+    "plan_elements",
+    "render_elements",
+    "width_for",
+    "with_codes",
+    "write_design",
+]

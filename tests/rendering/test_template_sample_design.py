@@ -17,9 +17,8 @@ from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.rendering.external_design import ink_outside
+from tests.support.documents import ink_outside, inputs_for
 from tests.support.samples import LAID_OUT_PAPERS
-from tests.support.template_samples import inputs_for
 
 SEAL = Path(__file__).parents[1] / "fixtures/render/sample-designs/seal"
 WORDS = {

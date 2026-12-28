@@ -22,9 +22,8 @@ from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.rendering.fallback_lines import MONO, ROW_MM, lay_out, lines_of, plain, width_for
+from tests.support.documents import MONO, ROW_MM, inputs_for, lay_out, lines_of, plain, width_for
 from tests.support.samples import A4, A5, DESIGNS, LAID_OUT_PAPERS, LARGE_PAPER
-from tests.support.template_samples import inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 

@@ -26,8 +26,8 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
+from tests.support.documents import with_codes
 from tests.support.samples import A5, LARGE_PAPER, NARROW_PAPER, PRINTED_PAPERS
-from tests.support.template_samples import with_codes
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
