@@ -20,7 +20,7 @@ from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.template_samples import SIZES, inputs_for
+from tests.support.template_samples import LAID_OUT_PAPERS, inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -37,7 +37,7 @@ UPDATES_TO_KEEP = {
 
 
 @pytest.mark.parametrize("design,kind", ROUTES)
-@pytest.mark.parametrize("size", SIZES, ids=lambda size: size.name)
+@pytest.mark.parametrize("size", LAID_OUT_PAPERS, ids=lambda size: size.name)
 def test_every_template_document_and_geometry_preserves_content(tmp_path, design, kind, size):
     inputs = inputs_for(tmp_path, design, kind, size=size)
     result = render_frames_to_pdf(inputs)
@@ -48,7 +48,9 @@ def test_every_template_document_and_geometry_preserves_content(tmp_path, design
 
 
 @pytest.mark.parametrize("design", tuple(list_design_definitions()))
-@pytest.mark.parametrize("size", (*SIZES[:2], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize(
+    "size", (*LAID_OUT_PAPERS[:2], LAID_OUT_PAPERS[-1]), ids=lambda size: size.name
+)
 @pytest.mark.parametrize(
     ("kind", "mode"),
     (
@@ -86,7 +88,9 @@ def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
 
 
 @pytest.mark.parametrize("design", tuple(list_design_definitions()))
-@pytest.mark.parametrize("size", (*SIZES[:2], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize(
+    "size", (*LAID_OUT_PAPERS[:2], LAID_OUT_PAPERS[-1]), ids=lambda size: size.name
+)
 @pytest.mark.parametrize("quorum", (None, 255))
 def test_recovery_document_without_a_printed_passphrase_fits(tmp_path, design, size, quorum):
     inputs = replace(
@@ -117,7 +121,9 @@ def test_add_template_without_registering_code(tmp_path):
         validate_rendered_pdf_document(inputs=inputs, result=result, document_label="new template")
 
 
-@pytest.mark.parametrize("size", (SIZES[0], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize(
+    "size", (LAID_OUT_PAPERS[0], LAID_OUT_PAPERS[-1]), ids=lambda size: size.name
+)
 def test_kit_keeps_every_qr_in_reading_order_and_includes_instructions(tmp_path, size):
     inputs = inputs_for(tmp_path, "forge", "kit", size=size)
     frames = tuple(replace(inputs.frames[0], index=i, total=19) for i in range(19))
@@ -132,7 +138,9 @@ def test_kit_keeps_every_qr_in_reading_order_and_includes_instructions(tmp_path,
     )
 
 
-@pytest.mark.parametrize("size", (SIZES[0], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize(
+    "size", (LAID_OUT_PAPERS[0], LAID_OUT_PAPERS[-1]), ids=lambda size: size.name
+)
 def test_inventory_wraps_long_rows_and_paginates_without_loss(tmp_path, size):
     inputs = inputs_for(tmp_path, "forge", "kit_index", size=size)
     rows = [{"component_id": f"ROW-{i:04d}", "detail": "Long description " * 12} for i in range(30)]

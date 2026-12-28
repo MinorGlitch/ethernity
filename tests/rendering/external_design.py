@@ -16,9 +16,9 @@ from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.types import RenderInputs, RenderResult
-from tests.support.template_samples import SIZES, inputs_for
+from tests.support.template_samples import LAID_OUT_PAPERS, inputs_for
 
-A4, LETTER = SIZES[:2]
+A4, LETTER = LAID_OUT_PAPERS[:2]
 INK = "#14285a"
 STYLES = {
     "body": {"family": "Helvetica", "size_pt": 10, "color": INK},

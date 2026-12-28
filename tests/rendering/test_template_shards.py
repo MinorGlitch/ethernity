@@ -25,7 +25,7 @@ from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.template import Template
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.template_samples import DESIGNS, SIZES, inputs_for
+from tests.support.template_samples import DESIGNS, LAID_OUT_PAPERS, inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -60,7 +60,7 @@ def _shard_cases():
                 support.minimum_height_mm,
             )
             seen = set()
-            for size in (*SIZES[:3], SIZES[-1], minimum):
+            for size in (*LAID_OUT_PAPERS[:3], LAID_OUT_PAPERS[-1], minimum):
                 geometry = (size.width_mm, size.height_mm)
                 if geometry not in seen:
                     seen.add(geometry)
@@ -126,7 +126,9 @@ def test_code_of_a_maximum_shard_is_read_from_its_whole_page(rendered_shard, des
 
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("kind", ("shard", "signing_key_shard"))
-@pytest.mark.parametrize("size", (SIZES[0], SIZES[1], SIZES[3]), ids=lambda size: size.name)
+@pytest.mark.parametrize(
+    "size", (LAID_OUT_PAPERS[0], LAID_OUT_PAPERS[1], LAID_OUT_PAPERS[3]), ids=lambda size: size.name
+)
 def test_shard_fallback_panel_is_full_width_and_bottom_anchored(rendered_shard, design, kind, size):
     case = baselines.VisualBaselineCase(design, kind, size.name, size)
 
@@ -183,7 +185,11 @@ def test_shard_fallback_panel_is_full_width_and_bottom_anchored(rendered_shard, 
         "replacement-all-255-needed",
     ),
 )
-@pytest.mark.parametrize("size", (SIZES[0], SIZES[1], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize(
+    "size",
+    (LAID_OUT_PAPERS[0], LAID_OUT_PAPERS[1], LAID_OUT_PAPERS[-1]),
+    ids=lambda size: size.name,
+)
 def test_reissued_shard_captions_fit_and_preserve_origin(
     tmp_path, design, kind, origin, payload_size, shard, size
 ):
@@ -205,7 +211,9 @@ def test_reissued_shard_captions_fit_and_preserve_origin(
     "index,total,threshold,needed",
     ((4, 5, 3, "any 3 of the 5 shards"), (2, 2, 1, "any one of the 2 shards")),
 )
-@pytest.mark.parametrize("size", (SIZES[0], SIZES[-1]), ids=lambda size: size.name)
+@pytest.mark.parametrize(
+    "size", (LAID_OUT_PAPERS[0], LAID_OUT_PAPERS[-1]), ids=lambda size: size.name
+)
 def test_signing_sheet_instructions_and_specs_use_actual_quorum(
     tmp_path, index, total, threshold, needed, size
 ):

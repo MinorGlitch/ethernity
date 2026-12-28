@@ -19,11 +19,11 @@ from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
 from tests.rendering.fallback_lines import GAP_MM, MONO, ROW_MM, lay_out, lines_of, plain, width_for
-from tests.support.template_samples import A4, LARGE, LETTER, PRINTED_SIZES
+from tests.support.template_samples import A4, LARGE_PAPER, LETTER, PRINTED_PAPERS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-PAPERS = PRINTED_SIZES
+PAPERS = PRINTED_PAPERS
 KINDS = ("recovery", "shard", "signing_key_shard")
 # The most that a design keeps free at the end of a line.
 MOST_SAFETY_MM = 0.6
@@ -134,7 +134,7 @@ def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, 
 
 
 # Groups in a full line of Forge's two columns, beside numbers of two and of three digits.
-FORGE_GROUPS = {A4: {2: 10, 3: 9}, LETTER: {2: 10, 3: 10}, LARGE: {2: 12, 3: 11}}
+FORGE_GROUPS = {A4: {2: 10, 3: 9}, LETTER: {2: 10, 3: 10}, LARGE_PAPER: {2: 12, 3: 11}}
 
 
 @pytest.mark.parametrize("size", FORGE_GROUPS, ids=lambda size: f"{size.width_mm:g}")

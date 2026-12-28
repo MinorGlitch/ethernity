@@ -18,7 +18,7 @@ from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.rendering.external_design import ink_outside
-from tests.support.template_samples import SIZES, inputs_for
+from tests.support.template_samples import LAID_OUT_PAPERS, inputs_for
 
 SEAL = Path(__file__).parents[1] / "fixtures/render/sample-designs/seal"
 WORDS = {
@@ -33,7 +33,7 @@ def render(tmp_path: Path, kind: str, size) -> tuple[RenderInputs, RenderResult]
     return inputs, render_frames_to_pdf(inputs)
 
 
-@pytest.mark.parametrize("size", SIZES[:4], ids=lambda size: size.name)
+@pytest.mark.parametrize("size", LAID_OUT_PAPERS[:4], ids=lambda size: size.name)
 @pytest.mark.parametrize("kind", ("main", "shard"))
 def test_sample_design_prints_checked_documents(tmp_path, kind, size):
     inputs, result = render(tmp_path, kind, size)
@@ -69,7 +69,7 @@ def test_sample_design_prints_checked_documents(tmp_path, kind, size):
     ids=("angle", "size", "upright", "place", "color", "missing"),
 )
 def test_changed_turned_text_is_refused(tmp_path, printed, changed):
-    inputs, result = render(tmp_path, "shard", SIZES[0])
+    inputs, result = render(tmp_path, "shard", LAID_OUT_PAPERS[0])
     writer = PdfWriter(clone_from=PdfReader(inputs.output_path))
     page = writer.pages[0]
     content, count = re.subn(printed, changed, page.get_contents().get_data(), count=1)

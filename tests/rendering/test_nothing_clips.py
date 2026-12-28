@@ -26,11 +26,11 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
-from tests.support.template_samples import A5, LARGE, NARROW, PRINTED_SIZES, with_codes
+from tests.support.template_samples import A5, LARGE_PAPER, NARROW_PAPER, PRINTED_PAPERS, with_codes
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-SIZES = PRINTED_SIZES[:4]
+SIZES = PRINTED_PAPERS[:4]
 SHARDS = ("shard", "signing_key_shard")
 # The documents that print fallback text.
 TYPED = ("recovery", *SHARDS)
@@ -68,9 +68,9 @@ FREE_TEXT = {
 # Rows with a name or a status too long for its one line in the table of the larger papers:
 # they are refused there. The papers with the compact layout print every row.
 ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
-COMPACT = (A5, NARROW)
+COMPACT = (A5, NARROW_PAPER)
 # Forge's table has room for a name on two lines on the largest paper: these rows are printed.
-TWO_LINE_NAMES = {("forge", LARGE): ("no-break",)}
+TWO_LINE_NAMES = {("forge", LARGE_PAPER): ("no-break",)}
 
 
 def _cases(kinds, sizes=SIZES):
@@ -269,13 +269,13 @@ def test_long_values_are_printed_whole(tmp_path, design, kind, size):
         assert "you need no earlier update" in text
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(TYPED, (LARGE,))))
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(TYPED, (LARGE_PAPER,))))
 def test_long_fallback_text_is_printed_whole_on_large_paper(tmp_path, design, kind, size):
     _whole(tmp_path, _long_values(tmp_path, design, kind, size))
 
 
 @pytest.mark.parametrize(
-    "design,kind,size", (*_cases((*TYPED, "main", "kit")), *_cases(TYPED, (LARGE,)))
+    "design,kind,size", (*_cases((*TYPED, "main", "kit")), *_cases(TYPED, (LARGE_PAPER,)))
 )
 def test_sample_is_printed_whole(printed_sample, design, kind, size):
     sample = printed_sample(design, kind, size)
@@ -302,7 +302,7 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
 
 
 @pytest.mark.parametrize("rows", tuple(FREE_TEXT))
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(("kit_index",), (*SIZES, LARGE))))
+@pytest.mark.parametrize("design,kind,size", tuple(_cases(("kit_index",), (*SIZES, LARGE_PAPER))))
 def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, size, rows):
     made = _sample(tmp_path, design, kind, size)
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})

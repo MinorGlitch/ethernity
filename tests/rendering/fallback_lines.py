@@ -22,7 +22,7 @@ from ethernity.render.doc_types import DOC_TYPE_RECOVERY
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import Template
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
-from tests.support.template_samples import SIZES, inputs_for
+from tests.support.template_samples import LAID_OUT_PAPERS, inputs_for
 
 MONO = {"family": "Courier", "size_pt": 7, "color": "#000000"}
 ROW_MM = 4
@@ -134,7 +134,13 @@ class LaidOut:
 
 
 def lay_out(
-    tmp_path, monkeypatch, template, *payloads, design="archive", size=SIZES[0], titled=True
+    tmp_path,
+    monkeypatch,
+    template,
+    *payloads,
+    design="archive",
+    size=LAID_OUT_PAPERS[0],
+    titled=True,
 ) -> LaidOut:
     """Lay out a recovery document that has one section for each payload, titled or not."""
     monkeypatch.setattr(engine, "load_page_template", lambda *_: template)

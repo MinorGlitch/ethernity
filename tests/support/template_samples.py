@@ -12,7 +12,7 @@ from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
 DESIGNS = tuple(list_design_definitions())
 
 A4, LETTER, A5 = PAPER_SIZES["A4"], PAPER_SIZES["LETTER"], PAPER_SIZES["A5"]
-SIZES = (
+LAID_OUT_PAPERS = (
     A4,
     LETTER,
     # The part of a page that A4 and Letter have in common.
@@ -21,11 +21,11 @@ SIZES = (
     A5,
 )
 # Paper that every design prints with its compact layout, though it is larger than A5.
-NARROW = PaperSize("CUSTOM", "Custom", 190, 285)
+NARROW_PAPER = PaperSize("CUSTOM", "Custom", 190, 285)
 # Paper that is larger than the drawing of every design: a row of fallback text is longer on it.
-LARGE = PaperSize("CUSTOM", "Custom", 250, 353)
+LARGE_PAPER = PaperSize("CUSTOM", "Custom", 250, 353)
 # The papers of the program, and one that is narrower and one that is larger than A4.
-PRINTED_SIZES = (A4, A5, LETTER, NARROW, LARGE)
+PRINTED_PAPERS = (A4, A5, LETTER, NARROW_PAPER, LARGE_PAPER)
 
 
 def inputs_for(
@@ -33,7 +33,7 @@ def inputs_for(
     design: str,
     kind: str,
     *,
-    size: PaperSize = SIZES[0],
+    size: PaperSize = LAID_OUT_PAPERS[0],
     payload_size: int = 400,
     phrase: str | None = "alpha bravo charlie",
 ) -> RenderInputs:

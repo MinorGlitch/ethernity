@@ -21,8 +21,8 @@ from tests.rendering.external_design import QR, load_elements, write_design
 from tests.support.template_samples import (
     A4,
     A5,
-    NARROW,
-    PRINTED_SIZES,
+    NARROW_PAPER,
+    PRINTED_PAPERS,
     inputs_for,
     with_codes,
 )
@@ -142,7 +142,7 @@ def test_card_is_never_printed_smaller_than_the_smallest_of_its_grid(tmp_path):
 
 @pytest.mark.parametrize(
     ("size", "paper"),
-    ((A5, r"paper A5 \(148 x 210 mm\)"), (NARROW, r"paper CUSTOM \(190 x 285 mm\)")),
+    ((A5, r"paper A5 \(148 x 210 mm\)"), (NARROW_PAPER, r"paper CUSTOM \(190 x 285 mm\)")),
 )
 def test_page_with_no_room_for_one_card_is_refused_by_design_document_and_paper(
     tmp_path, size, paper
@@ -286,7 +286,7 @@ BUILT_IN = tuple(
     )
     for design in list_design_definitions().values()
     for kind in ("main", "kit")
-    for size in PRINTED_SIZES
+    for size in PRINTED_PAPERS
 )
 # The QR codes on the first page and on each later page, on A4, A5, Letter, 190 x 285 and
 # 250 x 353 mm. They follow from the room a page leaves its grid, so they are written here.
@@ -307,7 +307,7 @@ CODES_ON_A_PAGE = {
 @pytest.mark.parametrize("design,kind", tuple(CODES_ON_A_PAGE))
 def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
     held = []
-    for size in PRINTED_SIZES:
+    for size in PRINTED_PAPERS:
         pages = plan_qr_pages(design, size, kind)
         held.append(f"{pages.first.capacity}/{pages.later.capacity}")
 
