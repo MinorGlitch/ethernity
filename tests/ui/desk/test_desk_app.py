@@ -529,6 +529,7 @@ def test_a_crash_report_holds_no_values(capsys: pytest.CaptureFixture[str]) -> N
         asyncio.run(run())
     report = capsys.readouterr().err
     assert "RuntimeError: unexpected failure after 28 characters" in report
-    assert "in action_fail" in report
+    # The name alone: a long path of the checkout wraps the line right before it.
+    assert "action_fail" in report
     assert SECRET not in report
     assert "locals" not in report
