@@ -9,9 +9,9 @@ import pytest
 
 from tests.support.desk import Desk, desk
 from tests.support.desk_pictures import (
-    LARGE,
-    SMALLEST,
-    USUAL,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -49,9 +49,9 @@ async def _over_restore(size: Size) -> str:
 
 
 PICTURES = [
-    *(Picture("help", size, _over_home) for size in (USUAL, SMALLEST, LARGE)),
-    Picture("help-new", USUAL, _over_new_backup),
-    Picture("help-restore", SMALLEST, _over_restore),
+    *(Picture("help", size, _over_home) for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    Picture("help-new", USUAL_WINDOW, _over_new_backup),
+    Picture("help-restore", SMALLEST_WINDOW, _over_restore),
 ]
 
 

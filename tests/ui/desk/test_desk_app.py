@@ -25,7 +25,7 @@ from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support import desk_pictures
 from tests.support.desk import desk, open_desk
-from tests.support.desk_pictures import USUAL, Picture, Size, check_picture, photograph
+from tests.support.desk_pictures import USUAL_WINDOW, Picture, Size, check_picture, photograph
 from tests.support.desk_sampler import stand
 
 SECRET = "correct horse battery staple"
@@ -162,7 +162,7 @@ def test_pictures_of_the_desk_are_the_same_each_time(
             await opened.show(Field())
             return await photograph(opened)
 
-    picture = Picture("field", USUAL, take)
+    picture = Picture("field", USUAL_WINDOW, take)
     check_picture(picture, update=True)
     # It is taken again, and compared with the first one.
     check_picture(picture, update=False)

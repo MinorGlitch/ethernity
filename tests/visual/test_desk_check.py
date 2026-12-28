@@ -30,10 +30,10 @@ from tests.support.desk_check import (
     scan_of,
 )
 from tests.support.desk_pictures import (
-    DOUBLE,
-    LARGE,
-    SMALLEST,
-    USUAL,
+    DOUBLE_WINDOW,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -189,33 +189,49 @@ _TEN, _HUNDREDS = _many(10, (4,)), _many(335, (12, 118))
 _NEEDS_PASSPHRASE = GeneratedRecoveryPassphraseRequired("Enter it")
 
 PICTURES = [
-    *(Picture("check-asking", size, _asking) for size in (USUAL, SMALLEST, LARGE)),
+    *(
+        Picture("check-asking", size, _asking)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+    ),
     *(
         Picture("check-page-good", size, _page("This page is good", (BACKUP, 3)))
-        for size in (USUAL, LARGE)
+        for size in (USUAL_WINDOW, LARGE_WINDOW)
     ),
-    *(Picture("check-pages-mixed", size, _SEVERAL) for size in (USUAL, SMALLEST, LARGE)),
-    *(Picture("check-page-bad", size, _answered(_BAD)) for size in (USUAL, SMALLEST, DOUBLE)),
-    Picture("check-pages-ten", USUAL, _answered(_TEN)),
-    *(Picture("check-pages-many", size, _answered(_HUNDREDS, 335)) for size in (USUAL, SMALLEST)),
-    Picture("check-no-codes", USUAL, _page("No codes found", (_GUIDE, 1))),
-    Picture("check-other-backup", USUAL, _page("not of the new PDFs", (OTHER_BACKUP, 1))),
-    Picture("check-reading", USUAL, _reading),
-    Picture("check-asking-pdfs", USUAL, _asking_for_pdfs),
-    Picture("check-testing", USUAL, _testing),
+    *(
+        Picture("check-pages-mixed", size, _SEVERAL)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+    ),
+    *(
+        Picture("check-page-bad", size, _answered(_BAD))
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, DOUBLE_WINDOW)
+    ),
+    Picture("check-pages-ten", USUAL_WINDOW, _answered(_TEN)),
+    *(
+        Picture("check-pages-many", size, _answered(_HUNDREDS, 335))
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
+    ),
+    Picture("check-no-codes", USUAL_WINDOW, _page("No codes found", (_GUIDE, 1))),
+    Picture("check-other-backup", USUAL_WINDOW, _page("not of the new PDFs", (OTHER_BACKUP, 1))),
+    Picture("check-reading", USUAL_WINDOW, _reading),
+    Picture("check-asking-pdfs", USUAL_WINDOW, _asking_for_pdfs),
+    Picture("check-testing", USUAL_WINDOW, _testing),
     *(
         Picture("check-pdfs-good", size, partial(_pdfs, "The PDFs open the backup", None))
-        for size in (USUAL, SMALLEST)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
     ),
     Picture(
-        "check-pdfs-phrase", USUAL, partial(_pdfs, "The PDFs open the backup", None, sheets=())
+        "check-pdfs-phrase",
+        USUAL_WINDOW,
+        partial(_pdfs, "The PDFs open the backup", None, sheets=()),
     ),
-    Picture("check-pdfs-broken", USUAL, _broken),
+    Picture("check-pdfs-broken", USUAL_WINDOW, _broken),
     # The disk failed here, so this says nothing about the PDFs.
-    Picture("check-pdfs-failed", USUAL, partial(_pdfs, "The test failed", OSError("Not there"))),
+    Picture(
+        "check-pdfs-failed", USUAL_WINDOW, partial(_pdfs, "The test failed", OSError("Not there"))
+    ),
     Picture(
         "check-passphrase",
-        USUAL,
+        USUAL_WINDOW,
         partial(_pdfs, "needs the passphrase", _NEEDS_PASSPHRASE, sheets=()),
     ),
 ]

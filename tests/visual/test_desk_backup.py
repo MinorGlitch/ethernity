@@ -11,11 +11,11 @@ import pytest
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk_backup import HeldCount
 from tests.support.desk_pictures import (
-    LARGE,
+    LARGE_WINDOW,
     MANY_FILES,
-    SMALLEST,
+    SMALLEST_WINDOW,
     TOO_MUCH,
-    USUAL,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -70,18 +70,26 @@ def _read_only(_folder: Path) -> TaskIssue:
 
 
 PICTURES = [
-    Picture("backup-empty", USUAL, _new_backup(chosen=(), wait="Mark something")),
-    *(Picture("backup-ready", size, _open_folder) for size in (USUAL, SMALLEST, LARGE)),
-    Picture("backup-key", USUAL, _new_backup("tab", "down", "down")),
-    Picture("backup-counting", USUAL, _counting),
-    *(Picture("large-files", size, _new_backup(**_MANY)) for size in (USUAL, SMALLEST)),
-    Picture("large-find", USUAL, _new_backup("slash", *"polic", then="24 found", **_MANY)),
-    Picture("large-over", USUAL, _new_backup(wait="Too much for paper", **_OVER)),
-    Picture("large-biggest", USUAL, _new_backup("b", wait="Too much for paper", **_OVER)),
-    Picture("gone-backup", USUAL, _new_backup(prepare=_lose_a_file, wait="1 file is gone")),
-    Picture("save-readonly", USUAL, _new_backup(check_folder=_read_only, wait="read-only")),
-    Picture("options-backup", USUAL, _new_backup("m", "down", "right", then="More options")),
-    Picture("options-chip", USUAL, _new_backup("m", "down", "left", "escape", then="density:")),
+    Picture("backup-empty", USUAL_WINDOW, _new_backup(chosen=(), wait="Mark something")),
+    *(
+        Picture("backup-ready", size, _open_folder)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+    ),
+    Picture("backup-key", USUAL_WINDOW, _new_backup("tab", "down", "down")),
+    Picture("backup-counting", USUAL_WINDOW, _counting),
+    *(
+        Picture("large-files", size, _new_backup(**_MANY))
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
+    ),
+    Picture("large-find", USUAL_WINDOW, _new_backup("slash", *"polic", then="24 found", **_MANY)),
+    Picture("large-over", USUAL_WINDOW, _new_backup(wait="Too much for paper", **_OVER)),
+    Picture("large-biggest", USUAL_WINDOW, _new_backup("b", wait="Too much for paper", **_OVER)),
+    Picture("gone-backup", USUAL_WINDOW, _new_backup(prepare=_lose_a_file, wait="1 file is gone")),
+    Picture("save-readonly", USUAL_WINDOW, _new_backup(check_folder=_read_only, wait="read-only")),
+    Picture("options-backup", USUAL_WINDOW, _new_backup("m", "down", "right", then="More options")),
+    Picture(
+        "options-chip", USUAL_WINDOW, _new_backup("m", "down", "left", "escape", then="density:")
+    ),
 ]
 
 

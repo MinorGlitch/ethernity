@@ -23,8 +23,8 @@ from tests.support.desk_sampler import OpenStand, stand
 PAPER, INK = "#fbf6ef", "#0b1a26"
 PAGE = SamplePage(paper=PAPER, ink=INK, rule=None)
 # The room that the run screen has for these pictures in windows of 116x34, 120x36, 116x60, 205x54.
-SMALL, USUAL, HIGH, LARGE = (61, 27), (65, 29), (61, 53), (150, 47)
-SIZES = [SMALL, USUAL, HIGH, LARGE]
+SMALL_ROOM, USUAL_ROOM, HIGH_ROOM, LARGE_ROOM = (61, 27), (65, 29), (61, 53), (150, 47)
+EVERY_ROOM = [SMALL_ROOM, USUAL_ROOM, HIGH_ROOM, LARGE_ROOM]
 # Longer than anything takes to ease.
 LONG = 10.0
 
@@ -194,7 +194,7 @@ def draw(picture: Drawing, size: tuple[int, int]) -> Cells:
 
 @asynccontextmanager
 async def on_screen(
-    picture: Drawing, room: tuple[int, int] = USUAL, *, animations: bool = True
+    picture: Drawing, room: tuple[int, int] = USUAL_ROOM, *, animations: bool = True
 ) -> AsyncIterator[OpenStand]:
     """Put one picture into a room of this size."""
 
@@ -208,19 +208,19 @@ async def on_screen(
 
 __all__ = [
     "ALL_READ",
-    "HIGH",
+    "HIGH_ROOM",
     "KEY_BACK",
     "MOMENTS",
     "ONE_READ",
     "OPENED",
     "INK",
-    "LARGE",
+    "LARGE_ROOM",
     "LONG",
     "PAGE",
     "PAPER",
-    "SIZES",
-    "SMALL",
-    "USUAL",
+    "EVERY_ROOM",
+    "SMALL_ROOM",
+    "USUAL_ROOM",
     "Cell",
     "Cells",
     "brightness",

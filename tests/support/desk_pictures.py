@@ -39,9 +39,9 @@ from tests.support.desk_sampler import stand
 from tests.visual.snapshot_support import assert_svg_snapshot
 
 Size = tuple[int, int]
-USUAL, SMALLEST, LARGE = (120, 36), (116, 34), (160, 45)
+USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW = (120, 36), (116, 34), (160, 45)
 # A window in which the column of Home is twice as large.
-DOUBLE = (205, 54)
+DOUBLE_WINDOW = (205, 54)
 
 SNAPSHOTS = Path(__file__).parents[1] / "visual" / "snapshots"
 
@@ -391,18 +391,18 @@ __all__ = [
     "ARCHIVE",
     "CORNER",
     "DOT",
-    "DOUBLE",
+    "DOUBLE_WINDOW",
     "FEW_CODES",
     "FILES",
-    "LARGE",
+    "LARGE_WINDOW",
     "MANY_FILES",
     "SECRET",
-    "SMALLEST",
+    "SMALLEST_WINDOW",
     "SNAPSHOTS",
     "TILE",
     "TOO_MUCH",
     "UNREADABLE",
-    "USUAL",
+    "USUAL_WINDOW",
     "Picture",
     "Size",
     "check_picture",

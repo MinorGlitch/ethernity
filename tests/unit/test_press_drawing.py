@@ -20,13 +20,13 @@ from tests.support.desk import drawing
 from tests.support.desk_run import HeldClock
 from tests.support.desk_sampler import OpenStand
 from tests.support.press_drawing import (
-    LARGE,
+    EVERY_ROOM,
+    LARGE_ROOM,
     LONG,
     PAGE,
     PAPER,
-    SIZES,
-    SMALL,
-    USUAL,
+    SMALL_ROOM,
+    USUAL_ROOM,
     Cells,
     brightness,
     draw,
@@ -39,7 +39,7 @@ from tests.support.press_drawing import (
 
 RATIO = PAGE.height_mm / PAGE.width_mm
 # Also the room in windows of 160x45 and 300x90.
-ROOMS = [*SIZES, (105, 38), (245, 83)]
+ROOMS = [*EVERY_ROOM, (105, 38), (245, 83)]
 TINY = [(40, 15), (20, 8), (8, 4), (3, 2), (1, 1)]
 PLANS = {
     "one page": (1,),
@@ -119,9 +119,9 @@ def test_every_page_has_its_place_in_every_window(
 @pytest.mark.parametrize("sheets", [60, 255])
 def test_as_many_sheets_as_a_backup_can_have_fit_into_the_smallest_window(sheets: int) -> None:
     pages = (9, 32, 2, *(1,) * sheets)
-    layout = _layout(pages, SMALL)
-    assert layout.size.width <= SMALL[0]
-    assert layout.size.height <= SMALL[1]
+    layout = _layout(pages, SMALL_ROOM)
+    assert layout.size.width <= SMALL_ROOM[0]
+    assert layout.size.height <= SMALL_ROOM[1]
     # Only the sheets come together, and all of them have a place.
     assert layout.pdfs == (1, 1, 1, sheets)
     _assert_nothing_touches(layout, pages)
@@ -130,9 +130,9 @@ def test_as_many_sheets_as_a_backup_can_have_fit_into_the_smallest_window(sheets
 def test_only_pdfs_of_one_kind_come_together() -> None:
     kinds = ("backup", "inventory", *("sheet",) * 200, *("signing_sheet",) * 100)
     pages = (1,) * len(kinds)
-    layout = grid_layout(pages, (9,) * len(pages), RATIO, *SMALL, kinds)
+    layout = grid_layout(pages, (9,) * len(pages), RATIO, *SMALL_ROOM, kinds)
     assert layout.pdfs == (1, 1, 200, 100)
-    assert layout.size.width <= SMALL[0] and layout.size.height <= SMALL[1]
+    assert layout.size.width <= SMALL_ROOM[0] and layout.size.height <= SMALL_ROOM[1]
 
 
 @pytest.mark.parametrize("room", ROOMS)
@@ -165,7 +165,7 @@ def test_no_two_places_touch_whatever_the_room(
 ) -> None:
     layout = _layout(pages, (width, height))
     _assert_nothing_touches(layout, pages)
-    if width >= SMALL[0] and height >= SMALL[1]:
+    if width >= SMALL_ROOM[0] and height >= SMALL_ROOM[1]:
         assert layout.size.width <= width and layout.size.height <= height
 
 
@@ -209,7 +209,7 @@ def _with_grid(
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("room", SIZES)
+@pytest.mark.parametrize("room", EVERY_ROOM)
 def test_a_page_is_dark_then_grey_when_drawn_and_white_when_checked(room: tuple[int, int]) -> None:
     async def look(grid: PageGrid, clock: HeldClock, _: OpenStand) -> None:
         dark = hex_of(grid.wall_look().empty)
@@ -237,19 +237,19 @@ def test_a_page_is_dark_then_grey_when_drawn_and_white_when_checked(room: tuple[
 def test_the_white_eases_in_and_only_ever_grows() -> None:
     async def look(grid: PageGrid, clock: HeldClock, _: OpenStand) -> None:
         grid.pdfs = (_pdf(drawn=9),)
-        grey = _corners(grid, USUAL)[0][0]
+        grey = _corners(grid, USUAL_ROOM)[0][0]
         grid.pdfs = (_pdf(drawn=9, checked=1),)
-        seen = [_corners(grid, USUAL)[0][0]]
+        seen = [_corners(grid, USUAL_ROOM)[0][0]]
         while grid.is_moving():
             clock.now += 0.05
-            seen.append(_corners(grid, USUAL)[0][0])
+            seen.append(_corners(grid, USUAL_ROOM)[0][0])
         levels = [brightness(colour) for colour in seen]
         assert seen[0] == grey and seen[-1] == PAPER
         assert levels == sorted(levels) and len(set(levels)) > 3
 
         # One more page does not begin the first one again.
         grid.pdfs = (_pdf(drawn=9, checked=2),)
-        assert _corners(grid, USUAL)[0][:3] == [PAPER, grey, grey]
+        assert _corners(grid, USUAL_ROOM)[0][:3] == [PAPER, grey, grey]
 
     _with_grid(look)
 
@@ -270,7 +270,7 @@ def test_nothing_moves_once_the_white_is_there(animations: bool) -> None:
 def test_without_animations_a_checked_page_is_white_at_once() -> None:
     async def look(grid: PageGrid, _: HeldClock, opened: OpenStand) -> None:
         grid.pdfs = (_pdf(drawn=9, checked=5),)
-        corners = _corners(grid, USUAL)[0]
+        corners = _corners(grid, USUAL_ROOM)[0]
         assert corners[:5] == [PAPER] * 5
         assert PAPER not in corners[5:]
 
@@ -281,14 +281,14 @@ def test_a_new_run_begins_dark_and_eases_again() -> None:
     async def look(grid: PageGrid, clock: HeldClock, _: OpenStand) -> None:
         grid.pdfs = (_pdf(drawn=9, checked=9, state="checked"),)
         clock.now += LONG
-        assert _corners(grid, USUAL) == [[PAPER] * 9]
+        assert _corners(grid, USUAL_ROOM) == [[PAPER] * 9]
         assert grid.all_checked_since == clock.now - LONG
 
         grid.pdfs = (_pdf(state="empty"),)
-        assert _corners(grid, USUAL) == [[hex_of(grid.wall_look().empty)] * 9]
+        assert _corners(grid, USUAL_ROOM) == [[hex_of(grid.wall_look().empty)] * 9]
         assert grid.all_checked_since is None
         grid.pdfs = (_pdf(drawn=9, checked=9, state="checked"),)
-        assert PAPER not in _corners(grid, USUAL)[0]
+        assert PAPER not in _corners(grid, USUAL_ROOM)[0]
         assert grid.all_checked_since == clock.now
 
     _with_grid(look)
@@ -299,9 +299,9 @@ def test_white_pages_stay_white_when_a_later_pdf_has_more_pages_than_were_counte
         done = _pdf(drawn=9, checked=9, state="checked")
         grid.pdfs = (done, PdfPlaces(pile("guide", 4, "preparing")))
         clock.now += LONG
-        assert _corners(grid, USUAL)[0] == [PAPER] * 9
+        assert _corners(grid, USUAL_ROOM)[0] == [PAPER] * 9
         grid.pdfs = (done, PdfPlaces(pile("guide", 5, "preparing"), drawn=1))
-        assert _corners(grid, USUAL)[0] == [PAPER] * 9
+        assert _corners(grid, USUAL_ROOM)[0] == [PAPER] * 9
 
     _with_grid(look)
 
@@ -312,7 +312,7 @@ def test_only_the_pdf_that_has_another_number_of_pages_begins_again() -> None:
         grid.pdfs = (done, PdfPlaces(pile("guide", 4, "checking"), 4, 2))
         clock.now += LONG
         grid.pdfs = (done, PdfPlaces(pile("guide", 5, "checking"), 5, 2))
-        backup, guide = _corners(grid, USUAL)
+        backup, guide = _corners(grid, USUAL_ROOM)
         assert backup == [PAPER] * 9
         assert PAPER not in guide and len(set(guide)) == 1
 
@@ -333,7 +333,7 @@ def _many_sheets(count: int, checked: int, *, stopping: bool = False) -> tuple[P
     return tuple(sheet(number) for number in range(1, count + 1))
 
 
-@pytest.mark.parametrize("room", [SMALL, USUAL])
+@pytest.mark.parametrize("room", [SMALL_ROOM, USUAL_ROOM])
 @pytest.mark.parametrize("checked", [0, 1, 99, 200])
 def test_each_of_very_many_sheets_has_a_place_of_its_own(
     checked: int, room: tuple[int, int]
@@ -364,8 +364,8 @@ def test_very_many_sheets_are_only_as_far_as_the_run() -> None:
             sheets[index] = replace(sheets[index], drawn=1, checked=1)
         grid.pdfs = tuple(sheets)
         clock.now += LONG
-        assert "2 of 200" not in _words(draw(grid, SMALL))
-        looks = [colour for places in _corners(grid, SMALL) for colour in places]
+        assert "2 of 200" not in _words(draw(grid, SMALL_ROOM))
+        looks = [colour for places in _corners(grid, SMALL_ROOM) for colour in places]
         assert len(set(looks[:2])) == len(set(looks[2:])) == 1
         assert looks[0] != looks[2] == hex_of(grid.wall_look().empty)
 
@@ -377,8 +377,8 @@ def test_very_many_sheets_that_are_given_up_have_no_tick() -> None:
         grid.pdfs = _many_sheets(200, 50, stopping=True)
         clock.now += LONG
         colours = grid.wall_look()
-        assert _signs(draw(grid, SMALL)) == [("■", hex_of(colours.empty_label))]
-        assert PAPER not in _corners(grid, SMALL)[0]
+        assert _signs(draw(grid, SMALL_ROOM)) == [("■", hex_of(colours.empty_label))]
+        assert PAPER not in _corners(grid, SMALL_ROOM)[0]
 
     _with_grid(look)
 
@@ -387,10 +387,10 @@ def test_the_pages_of_a_pdf_that_the_run_stopped_at_fade_too() -> None:
     async def look(grid: PageGrid, clock: HeldClock, _: OpenStand) -> None:
         grid.pdfs = (_pdf(9, 9, "given up"), _pdf(9, 3, "given up"))
         clock.now += LONG
-        done, stopped = _corners(grid, LARGE)
+        done, stopped = _corners(grid, LARGE_ROOM)
         assert stopped[:3] == done[:3]
         assert PAPER not in stopped
-        assert [sign for sign, _ in _signs(draw(grid, LARGE))] == ["✓", "■"]
+        assert [sign for sign, _ in _signs(draw(grid, LARGE_ROOM))] == ["✓", "■"]
 
     _with_grid(look)
 
@@ -412,18 +412,18 @@ def test_all_are_checked_only_when_the_last_page_is() -> None:
 
 def test_a_place_of_several_pages_waits_for_the_last_of_them() -> None:
     async def look(grid: PageGrid, clock: HeldClock, _: OpenStand) -> None:
-        each = grid_layout((600,), (8,), RATIO, *SMALL).each
+        each = grid_layout((600,), (8,), RATIO, *SMALL_ROOM).each
         assert each > 1
         dark = hex_of(grid.wall_look().empty)
         grid.pdfs = (_pdf(drawn=each - 1, pages=600),)
-        assert set(_corners(grid, SMALL)[0]) == {dark}
+        assert set(_corners(grid, SMALL_ROOM)[0]) == {dark}
         grid.pdfs = (_pdf(drawn=600, checked=2 * each - 1, pages=600),)
         clock.now += LONG
-        first, *others = _corners(grid, SMALL)[0]
+        first, *others = _corners(grid, SMALL_ROOM)[0]
         assert first == PAPER and PAPER not in others and dark not in others
         grid.pdfs = (_pdf(drawn=600, checked=600, pages=600),)
         clock.now += LONG
-        assert set(_corners(grid, SMALL)[0]) == {PAPER}
+        assert set(_corners(grid, SMALL_ROOM)[0]) == {PAPER}
 
     _with_grid(look)
 
@@ -433,10 +433,10 @@ def test_pages_that_are_given_up_fade_and_promise_nothing() -> None:
         grid.pdfs = (_pdf(drawn=9, checked=9, state="given up"), SHEET)
         clock.now += LONG
         colours = grid.wall_look()
-        faded = set(_corners(grid, USUAL)[0])
+        faded = set(_corners(grid, USUAL_ROOM)[0])
         assert len(faded) == 1
         assert brightness(hex_of(colours.empty)) < brightness(faded.pop()) < brightness(PAPER)
-        assert _signs(draw(grid, USUAL)) == [
+        assert _signs(draw(grid, USUAL_ROOM)) == [
             ("✓", hex_of(colours.empty_label)),
             ("■", hex_of(colours.empty_label)),
         ]
@@ -458,7 +458,7 @@ def test_only_a_pdf_that_was_checked_has_a_tick() -> None:
         for state in get_args(PaperState):
             grid.pdfs = (_pdf(drawn=9, checked=9, state=state),)
             clock.now += LONG
-            [(sign, ink)] = _signs(draw(grid, USUAL))
+            [(sign, ink)] = _signs(draw(grid, USUAL_ROOM))
             assert (sign == "✓") == (state in ("checked", "given up")), state
             assert (ink == hex_of(grid.wall_look().checked)) == (state == "checked"), state
 
@@ -474,7 +474,7 @@ def test_the_words_count_the_pages_only_while_they_are_checked() -> None:
         words = {}
         for state in ("empty", "preparing", "checking", "checked", "given up"):
             grid.pdfs = (_pdf(drawn=9, checked=3, state=state), SHEET)
-            words[state] = _words(draw(grid, USUAL))
+            words[state] = _words(draw(grid, USUAL_ROOM))
         assert words == {
             "empty": "■ Backup 9 pages ■ Shard 1",
             "preparing": "■ Backup 9 pages ■ Shard 1",
@@ -491,7 +491,9 @@ def test_the_name_of_the_pdf_that_is_made_now_is_bold() -> None:
     async def look(grid: PageGrid, _: HeldClock, opened: OpenStand) -> None:
         for state in get_args(PaperState):
             grid.pdfs = (_pdf(drawn=9, state=state), SHEET)
-            bold = "".join(cell.letter for line in draw(grid, USUAL) for cell in line if cell.bold)
+            bold = "".join(
+                cell.letter for line in draw(grid, USUAL_ROOM) for cell in line if cell.bold
+            )
             assert bold == ("Backup" if state in ("checking", "preparing") else ""), state
 
     _with_grid(look)
@@ -500,7 +502,7 @@ def test_the_name_of_the_pdf_that_is_made_now_is_bold() -> None:
 def test_a_narrow_pdf_has_its_short_name_and_a_wide_one_the_whole() -> None:
     async def look(grid: PageGrid, _: HeldClock, opened: OpenStand) -> None:
         grid.pdfs = (PdfPlaces(pile("guide", 2, "empty")), SHEET)
-        assert "Recovery guide" in words_of(draw(grid, LARGE))
+        assert "Recovery guide" in words_of(draw(grid, LARGE_ROOM))
         # In little room the words are cut nowhere: the short name is there, whole.
         narrow = words_of(draw(grid, (24, 8)))
         assert "Guide" in narrow and "Recovery" not in narrow
@@ -520,7 +522,7 @@ def test_the_picture_fills_exactly_its_room(pages: tuple[int, ...]) -> None:
 
 def test_without_pdfs_nothing_is_drawn() -> None:
     async def look(grid: PageGrid, _: HeldClock, opened: OpenStand) -> None:
-        cells = draw(grid, USUAL)
+        cells = draw(grid, USUAL_ROOM)
         ground = hex_of(grid.wall_look().page.ground)
         assert {(cell.upper, cell.lower, cell.letter) for line in cells for cell in line} == {
             (ground, ground, " ")

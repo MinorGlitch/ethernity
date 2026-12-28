@@ -16,9 +16,9 @@ from ethernity.tasks.replace_recovery_docs import check_new_sheets_folder
 from tests.support.desk_dialogs import Host
 from tests.support.desk_pictures import (
     ARCHIVE,
-    LARGE,
-    SMALLEST,
-    USUAL,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -77,10 +77,10 @@ async def _confirm(size: Size) -> str:
 
 
 PICTURES = [
-    *(Picture("replace", size, _ready) for size in (USUAL, SMALLEST, LARGE)),
-    *(Picture("save-exists", size, _exists) for size in (USUAL, LARGE)),
-    *(Picture("options-replace", size, _options) for size in (USUAL, LARGE)),
-    Picture("replace-confirm", USUAL, _confirm),
+    *(Picture("replace", size, _ready) for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    *(Picture("save-exists", size, _exists) for size in (USUAL_WINDOW, LARGE_WINDOW)),
+    *(Picture("options-replace", size, _options) for size in (USUAL_WINDOW, LARGE_WINDOW)),
+    Picture("replace-confirm", USUAL_WINDOW, _confirm),
 ]
 
 

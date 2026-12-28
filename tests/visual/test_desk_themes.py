@@ -19,7 +19,7 @@ from tests.support.desk import Desk, desk
 from tests.support.desk_check import BACKUP, OTHER_BACKUP, open_check, papers_of, scan_of
 from tests.support.desk_pictures import (
     MANY_FILES,
-    USUAL,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -95,7 +95,7 @@ def _restore(theme: str, files: Mapping[str, int], ready: int) -> Callable[[Size
 
 
 PICTURES = [
-    Picture(f"theme-{theme}-{name}", USUAL, take(theme))
+    Picture(f"theme-{theme}-{name}", USUAL_WINDOW, take(theme))
     for theme in ("catppuccin-latte", "nord")
     for name, take in (
         ("home", _home),

@@ -14,9 +14,9 @@ from ethernity.tasks.kit import ApprovedKit, KitFileLook, KitPlace, PrintKitTask
 from tests.support.desk_kit import USUAL_NAME, OpenKit, open_kit, refused_at_the_end
 from tests.support.desk_pictures import (
     ARCHIVE,
-    LARGE,
-    SMALLEST,
-    USUAL,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -75,13 +75,13 @@ async def _refused(size: Size) -> str:
 
 
 PICTURES = [
-    *(Picture("kit", size, _screen()) for size in (USUAL, SMALLEST, LARGE)),
-    Picture("kit-confirm", USUAL, _last_look("taken")),
-    Picture("kit-confirm-new", USUAL, _last_look("free")),
-    Picture("failed-kit", USUAL, _refused),
+    *(Picture("kit", size, _screen()) for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    Picture("kit-confirm", USUAL_WINDOW, _last_look("taken")),
+    Picture("kit-confirm-new", USUAL_WINDOW, _last_look("free")),
+    Picture("failed-kit", USUAL_WINDOW, _refused),
     *(
         Picture("options-kit", size, _screen("m", "left", then="1792 bytes"))
-        for size in (USUAL, LARGE)
+        for size in (USUAL_WINDOW, LARGE_WINDOW)
     ),
 ]
 

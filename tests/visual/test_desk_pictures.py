@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.desk_pictures import SNAPSHOTS, USUAL, Picture, Size, picture_faults
+from tests.support.desk_pictures import SNAPSHOTS, USUAL_WINDOW, Picture, Size, picture_faults
 
 
 async def _nothing(_size: Size) -> str:
@@ -18,7 +18,7 @@ async def _nothing(_size: Size) -> str:
 
 
 def _picture(name: str) -> Picture:
-    return Picture(name, USUAL, _nothing)
+    return Picture(name, USUAL_WINDOW, _nothing)
 
 
 def test_each_picture_has_one_owner_and_each_owner_its_picture() -> None:

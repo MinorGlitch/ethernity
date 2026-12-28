@@ -15,9 +15,9 @@ from ethernity.tasks.update_check import UpdateCheck
 from ethernity.tasks.update_ways import UpdateWay
 from tests.support.desk import open_desk, quick_clock
 from tests.support.desk_pictures import (
-    LARGE,
-    SMALLEST,
-    USUAL,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -68,16 +68,16 @@ def _start(
 
 
 PICTURES = [
-    Picture("update-question", USUAL, _start(sees="Look for new versions", looks=False)),
+    Picture("update-question", USUAL_WINDOW, _start(sees="Look for new versions", looks=False)),
     *(
         Picture("update", size, _start(sees="brew upgrade ethernity"))
-        for size in (USUAL, SMALLEST, LARGE)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
     ),
-    Picture("update-deb", USUAL, _start(sees="Open the download", way=_DEB)),
-    Picture("update-download", USUAL, _start(sees="Open the download", way=_DOWNLOAD)),
+    Picture("update-deb", USUAL_WINDOW, _start(sees="Open the download", way=_DEB)),
+    Picture("update-download", USUAL_WINDOW, _start(sees="Open the download", way=_DOWNLOAD)),
     *(
         Picture("update-news", size, _start("w", sees="What's new in"))
-        for size in (USUAL, SMALLEST)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
     ),
 ]
 

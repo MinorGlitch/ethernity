@@ -27,9 +27,9 @@ from tests.support.desk_backup import on_the_desk
 from tests.support.desk_replace import open_replace
 from tests.support.desk_sampler import stand
 from tests.support.press_drawing import (
-    LARGE,
-    SMALL,
-    USUAL,
+    LARGE_ROOM,
+    SMALL_ROOM,
+    USUAL_ROOM,
     cells_of,
     draw,
     halves_in,
@@ -76,7 +76,7 @@ def _faint(halves: Iterable[str], ground: str) -> dict[str, float]:
 async def test_paper_that_waits_can_be_seen(name: str) -> None:
     picture = KeyTestPicture()
     # Three sheets with room for their print, and sixteen small cards.
-    tests = [(USUAL, key_test(0)), (SMALL, key_test(0, sheets=16, needed=8))]
+    tests = [(USUAL_ROOM, key_test(0)), (SMALL_ROOM, key_test(0, sheets=16, needed=8))]
 
     async with stand(Container(picture)) as opened:
         await _wear(opened.desk, name)
@@ -123,7 +123,9 @@ async def test_the_place_of_the_passphrase_can_be_read(name: str) -> None:
 
 @pytest.mark.parametrize("name", EVERY_LOOK)
 @pytest.mark.parametrize(
-    ("count", "size"), [(3, USUAL), (100, LARGE), (100, USUAL), (300, USUAL)], ids=str
+    ("count", "size"),
+    [(3, USUAL_ROOM), (100, LARGE_ROOM), (100, USUAL_ROOM), (300, USUAL_ROOM)],
+    ids=str,
 )
 @on_the_desk
 async def test_a_file_that_is_back_can_be_told_from_one_that_waits(
@@ -179,7 +181,7 @@ async def test_the_tick_on_a_green_paper_can_be_read(name: str) -> None:
             picture.facts = ScanFacts(papers=tuple(map(_green, range(1, count + 1))), over=True)
             ticks = {
                 (cell.ink, cell.lower)
-                for line in draw(picture, USUAL)
+                for line in draw(picture, USUAL_ROOM)
                 for cell in line
                 if cell.letter == "\u2713"
             }
@@ -198,7 +200,7 @@ async def test_the_tick_that_is_drawn_on_a_green_paper_can_be_seen(name: str) ->
         await _wear(opened.desk, name)
         opened.desk.app.animation_level = "none"
         picture.facts = ScanFacts(papers=papers, over=True)
-        cells = draw(picture, USUAL)
+        cells = draw(picture, USUAL_ROOM)
         look = picture.wall_look().page
         ground, ink = hex_of(look.ground), hex_of(look.ink)
         paper = places_of(cells, ground.__ne__)[-1]

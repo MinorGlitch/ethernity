@@ -9,9 +9,9 @@ import pytest
 
 from ethernity.app.desk.app import DeskApp
 from tests.support.desk_pictures import (
-    LARGE,
-    SMALLEST,
-    USUAL,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -55,21 +55,21 @@ _CHANGED = {"style": '"maritime"', "payload_codec": '"raw"', "show_internals": "
 PICTURES = [
     *(
         Picture("settings", size, _settings(style='"maritime"'))
-        for size in (USUAL, SMALLEST, LARGE)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
     ),
     Picture(
         "settings-density",
-        USUAL,
+        USUAL_WINDOW,
         _settings(light="QR code density", style='"maritime"', chunk_size="1024"),
     ),
-    Picture("settings-rare", USUAL, _settings(light="Compression", **_CHANGED)),
-    Picture("settings-end", USUAL, _settings(light="Put everything back", **_CHANGED)),
+    Picture("settings-rare", USUAL_WINDOW, _settings(light="Compression", **_CHANGED)),
+    Picture("settings-end", USUAL_WINDOW, _settings(light="Put everything back", **_CHANGED)),
     Picture(
         "settings-number",
-        USUAL,
+        USUAL_WINDOW,
         _settings(light="QR code density", then=("enter", "0", "enter"), wait="not such a"),
     ),
-    Picture("settings-wrong", USUAL, _settings(chunk_size='"many"', wait="put the wrong")),
+    Picture("settings-wrong", USUAL_WINDOW, _settings(chunk_size='"many"', wait="put the wrong")),
 ]
 
 

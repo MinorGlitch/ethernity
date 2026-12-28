@@ -11,10 +11,10 @@ import pytest
 from ethernity.render.errors import RenderValidationError
 from ethernity.workflows.shared import issue_codes
 from tests.support.desk_pictures import (
-    LARGE,
-    SMALLEST,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
     UNREADABLE,
-    USUAL,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -132,34 +132,40 @@ def _drive_unplugged(_records: Path) -> Exception:
 
 
 PICTURES = [
-    *(Picture("backup-confirm", size, _look()) for size in (USUAL, SMALLEST, LARGE)),
-    Picture("large-confirm", USUAL, _look(large=True)),
-    Picture("backup-starting", USUAL, _running("reading", "Read files")),
-    Picture("backup-working", USUAL, _running("drawn 2", "Recovery guide, checking")),
+    *(
+        Picture("backup-confirm", size, _look())
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+    ),
+    Picture("large-confirm", USUAL_WINDOW, _look(large=True)),
+    Picture("backup-starting", USUAL_WINDOW, _running("reading", "Read files")),
+    Picture("backup-working", USUAL_WINDOW, _running("drawn 2", "Recovery guide, checking")),
     *(
         Picture("large-working", size, _running("drawn 2", "Recovery guide, checking", large=True))
-        for size in (USUAL, SMALLEST)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
     ),
-    Picture("backup-checking", USUAL, _running("testing", "open the backup?")),
-    Picture("backup-half-checked", USUAL, _step("page 30 of 2", "Recovery guide, checking")),
-    Picture("backup-stopping", USUAL, _stopping),
-    Picture("backup-sheet-read", USUAL, _step("shard 1", "open the backup?")),
+    Picture("backup-checking", USUAL_WINDOW, _running("testing", "open the backup?")),
+    Picture("backup-half-checked", USUAL_WINDOW, _step("page 30 of 2", "Recovery guide, checking")),
+    Picture("backup-stopping", USUAL_WINDOW, _stopping),
+    Picture("backup-sheet-read", USUAL_WINDOW, _step("shard 1", "open the backup?")),
     *(
         Picture("backup-opened", size, _step("open", "✓ 8 files"))
-        for size in (USUAL, SMALLEST, LARGE)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
     ),
-    Picture("large-opened", USUAL, _step("open", "✓ 299 files", large=True)),
-    Picture("backup-key-failed", USUAL, _key_failed),
-    Picture("backup-saving", USUAL, _step("saving", "This can't be stopped now")),
-    *(Picture("backup-done", size, _done()) for size in (USUAL, SMALLEST, LARGE)),
-    Picture("done-density", USUAL, _done(_SMALLER_CODES)),
-    Picture("stopped", USUAL, _stopped),
+    Picture("large-opened", USUAL_WINDOW, _step("open", "✓ 299 files", large=True)),
+    Picture("backup-key-failed", USUAL_WINDOW, _key_failed),
+    Picture("backup-saving", USUAL_WINDOW, _step("saving", "This can't be stopped now")),
+    *(
+        Picture("backup-done", size, _done())
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+    ),
+    Picture("done-density", USUAL_WINDOW, _done(_SMALLER_CODES)),
+    Picture("stopped", USUAL_WINDOW, _stopped),
     *(
         Picture("failed-early", size, _failed("encrypting", _no_right_to_read))
-        for size in (USUAL, SMALLEST)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
     ),
-    Picture("failed-page", USUAL, _failed("drawn 2", _bad_page)),
-    Picture("failed-saving", USUAL, unplugged_restore(_drive_unplugged)),
+    Picture("failed-page", USUAL_WINDOW, _failed("drawn 2", _bad_page)),
+    Picture("failed-saving", USUAL_WINDOW, unplugged_restore(_drive_unplugged)),
 ]
 
 

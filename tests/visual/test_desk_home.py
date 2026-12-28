@@ -15,11 +15,11 @@ from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import desk
 from tests.support.desk_open import MadeUp, open_backup, open_snapshot
 from tests.support.desk_pictures import (
-    DOUBLE,
-    LARGE,
+    DOUBLE_WINDOW,
+    LARGE_WINDOW,
     SECRET,
-    SMALLEST,
-    USUAL,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -99,11 +99,14 @@ async def _wrong_folder(size: Size) -> str:
 
 
 PICTURES = [
-    *(Picture("home", size, _home()) for size in (USUAL, SMALLEST, LARGE, DOUBLE)),
-    Picture("home-held", USUAL, _home("down", holding=True)),
-    Picture("quit", USUAL, _question),
-    Picture("picker", USUAL, _picker),
-    Picture("wrong-folder", USUAL, _wrong_folder),
+    *(
+        Picture("home", size, _home())
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW, DOUBLE_WINDOW)
+    ),
+    Picture("home-held", USUAL_WINDOW, _home("down", holding=True)),
+    Picture("quit", USUAL_WINDOW, _question),
+    Picture("picker", USUAL_WINDOW, _picker),
+    Picture("wrong-folder", USUAL_WINDOW, _wrong_folder),
     Picture("too-small", (115, 34), _too_small),
     Picture("too-small", (116, 33), _too_small),
 ]

@@ -10,11 +10,11 @@ import pytest
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk_open import locked_snapshot, sheet
 from tests.support.desk_pictures import (
-    DOUBLE,
-    LARGE,
+    DOUBLE_WINDOW,
+    LARGE_WINDOW,
     MANY_FILES,
-    SMALLEST,
-    USUAL,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -133,33 +133,41 @@ async def _done_unsigned(size: Size) -> str:
 PICTURES = [
     *(
         Picture("restore-ready", size, _shows("Restore files  r"))
-        for size in (USUAL, SMALLEST, LARGE)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
     ),
-    Picture("restore-locked", USUAL, _shows("shard 2 or 3", found=locked_snapshot(sheet(1)))),
-    Picture("restore-unsigned", USUAL, _unsigned),
+    Picture(
+        "restore-locked", USUAL_WINDOW, _shows("shard 2 or 3", found=locked_snapshot(sheet(1)))
+    ),
+    Picture("restore-unsigned", USUAL_WINDOW, _unsigned),
     *(
         Picture("restore-lacking", size, _shows("not in this one:", "winter.jpg.", found=LACKING))
-        for size in (USUAL, SMALLEST)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
     ),
-    Picture("restore-no-place", USUAL, _shows("Can't save here", refusal=FULL)),
+    Picture("restore-no-place", USUAL_WINDOW, _shows("Can't save here", refusal=FULL)),
     *(
         Picture("large-restore", size, _shows("letter-04.pdf", found=MANY, keys=_LETTERS))
-        for size in (USUAL, LARGE)
+        for size in (USUAL_WINDOW, LARGE_WINDOW)
     ),
     Picture(
         "large-restore-find",
-        USUAL,
+        USUAL_WINDOW,
         _shows("esc close find", found=MANY, keys=("slash", *"policy-1", "enter", "down")),
     ),
-    Picture("options-restore", USUAL, _options),
-    *(Picture("restore-confirm", size, _look) for size in (USUAL, SMALLEST)),
-    *(Picture("large-restore-confirm", size, _look_at_many) for size in (USUAL, SMALLEST)),
-    Picture("restoring", USUAL, _all_written),
-    Picture("large-restoring", USUAL, _restoring),
-    Picture("restore-stopped", USUAL, _stopped),
-    *(Picture("large-restored", size, _many_done) for size in (USUAL, SMALLEST, DOUBLE)),
-    *(Picture("restore-done", size, _done) for size in (USUAL, LARGE)),
-    Picture("done-unsigned", USUAL, _done_unsigned),
+    Picture("options-restore", USUAL_WINDOW, _options),
+    *(Picture("restore-confirm", size, _look) for size in (USUAL_WINDOW, SMALLEST_WINDOW)),
+    *(
+        Picture("large-restore-confirm", size, _look_at_many)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
+    ),
+    Picture("restoring", USUAL_WINDOW, _all_written),
+    Picture("large-restoring", USUAL_WINDOW, _restoring),
+    Picture("restore-stopped", USUAL_WINDOW, _stopped),
+    *(
+        Picture("large-restored", size, _many_done)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, DOUBLE_WINDOW)
+    ),
+    *(Picture("restore-done", size, _done) for size in (USUAL_WINDOW, LARGE_WINDOW)),
+    Picture("done-unsigned", USUAL_WINDOW, _done_unsigned),
 ]
 
 

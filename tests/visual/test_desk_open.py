@@ -33,10 +33,10 @@ from tests.support.desk_open import (
 from tests.support.desk_papers import PAGES_MISSING, photos, steps_of
 from tests.support.desk_pictures import (
     ARCHIVE,
-    LARGE,
+    LARGE_WINDOW,
     SECRET,
-    SMALLEST,
-    USUAL,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -189,17 +189,19 @@ async def _pasting(size: Size) -> str:
 PICTURES = [
     *(
         Picture("open-nothing", size, _shows("Open a folder, scans or PDFs", source=None))
-        for size in (USUAL, SMALLEST, LARGE)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
     ),
-    Picture("open-reading", USUAL, _reading),
+    Picture("open-reading", USUAL_WINDOW, _reading),
     *(
         Picture("open-locked", size, _locked(sheet(1), words=["1 of 2 shards", "Backup 8 pages"]))
-        for size in (USUAL, LARGE)
+        for size in (USUAL_WINDOW, LARGE_WINDOW)
     ),
-    Picture("open-no-shards", USUAL, _locked(words=["any shard", "The first one shows how many"])),
+    Picture(
+        "open-no-shards", USUAL_WINDOW, _locked(words=["any shard", "The first one shows how many"])
+    ),
     Picture(
         "open-many-shards",
-        USUAL,
+        USUAL_WINDOW,
         _locked(
             *(sheet(number, needed=12, total=20) for number in (1, 2, 3)),
             words=["3 of 12 shards", "9 more"],
@@ -216,44 +218,49 @@ PICTURES = [
                 sheets=[Path("other.png")],
             ),
         )
-        for size, why in ((USUAL, "Another backup"), (LARGE, "From another backup"))
+        for size, why in ((USUAL_WINDOW, "Another backup"), (LARGE_WINDOW, "From another backup"))
     ),
-    Picture("open-unlocking", USUAL, _unlocking),
+    Picture("open-unlocking", USUAL_WINDOW, _unlocking),
     Picture(
         "open-missing-page",
-        USUAL,
+        USUAL_WINDOW,
         _pages_missing(tuple(steps_of(photos(without=[4]))), "Page 4 is missing", "Add page 4"),
     ),
     Picture(
         "open-partly-read",
-        USUAL,
+        USUAL_WINDOW,
         _pages_missing(
             tuple(steps_of(photos(partly={4: 7}))), "7 of 9", "Some codes could not be read"
         ),
     ),
     Picture(
         "open-wrong-page",
-        USUAL,
+        USUAL_WINDOW,
         _shows("Type its text", found=locked_snapshot(phase="failed", problem=WRONG_PAGE)),
     ),
-    Picture("open-wrong-passphrase", USUAL, _wrong_passphrase),
-    *(Picture("open-versions", size, _ready_to_restore) for size in (USUAL, SMALLEST, LARGE)),
+    Picture("open-wrong-passphrase", USUAL_WINDOW, _wrong_passphrase),
+    *(
+        Picture("open-versions", size, _ready_to_restore)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+    ),
     *(
         Picture("open-question", size, _shows("Did you ever", "Not sure", task="add_files"))
-        for size in (USUAL, SMALLEST, LARGE)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
     ),
     Picture(
         "open-refused",
-        USUAL,
+        USUAL_WINDOW,
         _shows(
             "Load signing-key shards",
             found=open_snapshot(sealed=True),
             task="replace_recovery_docs",
         ),
     ),
-    Picture("open-fingerprint", USUAL, _fingerprint(fingerprint_of(2)[:12], "12 of 64")),
-    Picture("open-wrong-fingerprint", USUAL, _fingerprint("ab" * 32, "Enter lets you load it")),
-    Picture("open-paste", USUAL, _pasting),
+    Picture("open-fingerprint", USUAL_WINDOW, _fingerprint(fingerprint_of(2)[:12], "12 of 64")),
+    Picture(
+        "open-wrong-fingerprint", USUAL_WINDOW, _fingerprint("ab" * 32, "Enter lets you load it")
+    ),
+    Picture("open-paste", USUAL_WINDOW, _pasting),
 ]
 
 

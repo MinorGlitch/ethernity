@@ -24,9 +24,9 @@ from tests.support.desk_add import (
 from tests.support.desk_open import fingerprint_of
 from tests.support.desk_pictures import (
     ARCHIVE,
-    LARGE,
-    SMALLEST,
-    USUAL,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -158,7 +158,7 @@ async def _partly(size: Size) -> str:
         return await photograph(desk.desk)
 
 
-_ALL, _TWO = (USUAL, SMALLEST, LARGE), (USUAL, LARGE)
+_ALL, _TWO = (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW), (USUAL_WINDOW, LARGE_WINDOW)
 PICTURES = [
     *(Picture("add-unconfirmed", size, _question("1 question left")) for size in _ALL),
     *(Picture("add-answered", size, _answered("Review pages  r")) for size in _ALL),
@@ -177,7 +177,7 @@ PICTURES = [
     *(Picture("options-add", size, _options) for size in _TWO),
     *(Picture("add-confirm", size, _confirm) for size in _TWO),
     *(Picture("add-done", size, _done) for size in _ALL),
-    Picture("done-stale", USUAL, _stale),
+    Picture("done-stale", USUAL_WINDOW, _stale),
     *(Picture("partly-done", size, _partly) for size in _ALL),
 ]
 

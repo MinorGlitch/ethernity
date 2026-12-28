@@ -17,12 +17,12 @@ from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.page_test import TestedPaper as Paper
 from tests.support.desk_run import HeldClock
 from tests.support.press_drawing import (
-    HIGH,
-    LARGE,
+    EVERY_ROOM,
+    HIGH_ROOM,
+    LARGE_ROOM,
     LONG,
-    SIZES,
-    SMALL,
-    USUAL,
+    SMALL_ROOM,
+    USUAL_ROOM,
     Cells,
     draw,
     halves_in,
@@ -35,7 +35,7 @@ from tests.support.press_drawing import (
 )
 
 HUGE = (245, 83)
-ROOMS = [*SIZES, HUGE]
+ROOMS = [*EVERY_ROOM, HUGE]
 TINY = [(1, 1), (2, 2), (3, 1), (5, 3), (12, 4)]
 Look = Callable[[ScanPicture, HeldClock], Awaitable[None]]
 
@@ -205,7 +205,7 @@ class _Seen:
         return next(y for y, row in enumerate(self.cells) if words in text_of(row))
 
 
-def still(facts: ScanFacts, size: tuple[int, int] = USUAL) -> _Seen:
+def still(facts: ScanFacts, size: tuple[int, int] = USUAL_ROOM) -> _Seen:
     """The picture with animations off."""
     return stills([(facts, size)])[0]
 
@@ -250,7 +250,7 @@ def green_and_red(seen: _Seen) -> tuple[int, int]:
     return green, red
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", EVERY_ROOM)
 def test_every_code_that_was_read_is_green(size: tuple[int, int]) -> None:
     seen = still(found(page(2, 3)), size)
     green, red = green_and_red(seen)
@@ -259,7 +259,7 @@ def test_every_code_that_was_read_is_green(size: tuple[int, int]) -> None:
     assert "✓ Page 2 of 3" in seen.words
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", EVERY_ROOM)
 @pytest.mark.parametrize("missing", [(0,), (4, 7), (0, 3, 6, 8)])
 def test_a_code_that_was_not_read_is_red_with_a_cross(
     size: tuple[int, int], missing: tuple[int, ...]
@@ -312,8 +312,21 @@ def test_all_pages_of_a_scan_are_shown_and_a_bad_one_has_its_number(
 # On the widest papers that fit here, the codes of some page would touch. On slightly narrower ones
 # all have room.
 _NARROW = {
-    "sentinel": [(SMALL, 12), (SMALL, 18), (USUAL, 16), (HIGH, 30), (LARGE, 50), (LARGE, 70)],
-    "archive": [(SMALL, 19), (SMALL, 21), (USUAL, 24), (HIGH, 37), (LARGE, 90)],
+    "sentinel": [
+        (SMALL_ROOM, 12),
+        (SMALL_ROOM, 18),
+        (USUAL_ROOM, 16),
+        (HIGH_ROOM, 30),
+        (LARGE_ROOM, 50),
+        (LARGE_ROOM, 70),
+    ],
+    "archive": [
+        (SMALL_ROOM, 19),
+        (SMALL_ROOM, 21),
+        (USUAL_ROOM, 24),
+        (HIGH_ROOM, 37),
+        (LARGE_ROOM, 90),
+    ],
 }
 
 
@@ -322,7 +335,7 @@ _NARROW = {
 def test_every_paper_of_a_scan_shows_its_codes(design: str, last: int | None) -> None:
     """The first page of sentinel has codes of two sizes, which need more room than the others."""
 
-    counts = [(size, count) for size in SIZES for count in (3, 5, 9, 11, 14)]
+    counts = [(size, count) for size in EVERY_ROOM for count in (3, 5, 9, 11, 14)]
     counts += _NARROW["sentinel" if design == "sentinel" else "archive"]
     cases = [(scan(count, design=design, last=last), size) for size, count in counts]
     for (papers, _), seen in zip(
@@ -366,7 +379,7 @@ def test_only_a_page_without_room_has_a_plain_mark() -> None:
     papers[4] = ShownPaper(
         Paper("backup", 5, 9, 100, frozenset(range(100)), codes_in_all=172), crowded
     )
-    seen = still(found(*papers), SMALL)
+    seen = still(found(*papers), SMALL_ROOM)
     for number, paper in enumerate(seen.sheets, 1):
         assert len(seen.codes_on(paper)) == (0 if number == 5 else 9)
         assert (seen.mark_on(paper) is not None) == (number == 5)
@@ -374,7 +387,7 @@ def test_only_a_page_without_room_has_a_plain_mark() -> None:
 
 @pytest.mark.parametrize("design", DESIGNS)
 def test_papers_without_room_for_codes_all_have_a_tick(design: str) -> None:
-    for size in SIZES:
+    for size in EVERY_ROOM:
         papers = scan(120, design=design)
         seen = still(found(*papers), size)
         if len(seen.codes_on(seen.sheets[1])) > 1:
@@ -430,7 +443,7 @@ def test_the_square_of_a_shard_is_where_it_is_printed(
 
 
 def test_a_shard_does_not_push_the_codes_of_the_pages_out_of_the_middle() -> None:
-    for size in SIZES:
+    for size in EVERY_ROOM:
         for count in (3, 5, 8):
             papers = [*(page(at, count, design="forge") for at in range(1, count + 1)), sheet(1)]
             seen = still(found(*papers), size)
@@ -446,7 +459,7 @@ def test_a_shard_has_no_part_in_whether_the_pages_have_room_for_codes() -> None:
     for design in DESIGNS:
         with_shard = [*scan(60, design=design), sheet(1, design=design)]
         pages = with_shard[:-1] + [page(2, 60, design=design)]
-        seen, without = stills((found(*some), USUAL) for some in (with_shard, pages))
+        seen, without = stills((found(*some), USUAL_ROOM) for some in (with_shard, pages))
         assert seen.sheets[0].width < 7
         assert not any(seen.codes_on(paper) for paper in seen.sheets)
         assert seen.sheets == without.sheets
@@ -454,7 +467,7 @@ def test_a_shard_has_no_part_in_whether_the_pages_have_room_for_codes() -> None:
 
 @pytest.mark.parametrize("design", DESIGNS)
 def test_the_codes_of_the_last_page_are_in_the_columns_of_the_others(design: str) -> None:
-    for size, count in ((SMALL, 5), (USUAL, 5), (USUAL, 9), (LARGE, 14)):
+    for size, count in ((SMALL_ROOM, 5), (USUAL_ROOM, 5), (USUAL_ROOM, 9), (LARGE_ROOM, 14)):
         usual = len(page(2, count, design=design).paper.read)
         for last in range(1, usual):
             papers = scan(count, design=design, last=last)
@@ -631,7 +644,7 @@ def test_a_printed_last_page_has_its_codes_where_a_full_one_has_them(design: str
 
 def test_with_too_many_pages_the_bad_ones_stay_and_the_rest_is_counted() -> None:
     papers = [page(at, 900, [1] if at in (3, 899) else ()) for at in range(1, 901)]
-    seen = still(found(*papers), SMALL)
+    seen = still(found(*papers), SMALL_ROOM)
     assert "3" in seen.words and "899" in seen.words
     rest = text_of(seen.cells[-1])
     assert "more pages" in rest and "good" not in rest
@@ -643,7 +656,7 @@ def test_with_too_many_pages_the_bad_ones_stay_and_the_rest_is_counted() -> None
 )
 def test_the_pages_without_room_are_told_to_be_bad_too(good: int, words: str) -> None:
     papers = [page(at, 900, () if at <= good else [1]) for at in range(1, 901)]
-    seen = still(found(*papers), SMALL)
+    seen = still(found(*papers), SMALL_ROOM)
     shown = len(seen.sheets)
     bad = max(0, 900 - good - shown)
     assert text_of(seen.cells[-1]).strip() == f"{900 - shown} {words.format(bad)}"
@@ -672,7 +685,7 @@ def test_a_page_and_a_shard_of_the_same_number_are_told_apart() -> None:
 
     pages = [page(at, 10) for at in range(1, 11)]
     papers = [*pages, sheet(1), sheet(1, kind="signing_sheet"), damaged()]
-    for size in (SMALL, USUAL):
+    for size in (SMALL_ROOM, USUAL_ROOM):
         words = still(found(*papers), size).words
         for name in ("Page 1", "Shard 1", "Key 1", "Damaged"):
             assert name in words
@@ -710,11 +723,13 @@ def test_the_pages_keep_their_long_names_beside_a_key_shard() -> None:
 
 
 def test_a_page_grows_with_the_room() -> None:
-    heights = [still(found(page(2, 3)), size).papers.height for size in (SMALL, LARGE, HUGE)]
+    heights = [
+        still(found(page(2, 3)), size).papers.height for size in (SMALL_ROOM, LARGE_ROOM, HUGE)
+    ]
     assert heights == sorted(set(heights))
-    for size, height in zip((SMALL, LARGE, HUGE), heights, strict=True):
+    for size, height in zip((SMALL_ROOM, LARGE_ROOM, HUGE), heights, strict=True):
         assert 0.6 * size[1] < height <= size[1]
-    assert still(found(page(2, 3)), HIGH).papers.width > 0.8 * HIGH[0]
+    assert still(found(page(2, 3)), HIGH_ROOM).papers.width > 0.8 * HIGH_ROOM[0]
 
 
 @pytest.mark.parametrize("size", TINY)
@@ -739,13 +754,13 @@ def test_the_light_runs_over_a_blank_paper_while_the_scan_is_read() -> None:
     async def look(picture: ScanPicture, clock: HeldClock) -> None:
         picture.facts = ScanFacts(example=example)
         assert not picture.is_moving()
-        printed = _Seen.of(picture, USUAL)
+        printed = _Seen.of(picture, USUAL_ROOM)
         picture.facts = ScanFacts(example=example, reading=True)
         moments = []
         for _ in range(4):
             clock.now += 0.2
             assert picture.is_moving()
-            moments.append(_Seen.of(picture, USUAL).cells)
+            moments.append(_Seen.of(picture, USUAL_ROOM).cells)
         assert all(moment != other for moment, other in zip(moments, moments[1:], strict=False))
         # Nobody knows yet which page this is.
         assert "MAIN" in printed.words
@@ -762,7 +777,7 @@ def test_the_codes_turn_one_after_the_other_and_then_nothing_moves(
         picture.facts = ScanFacts(reading=True)
         clock.now += LONG
         picture.facts = found(*papers)
-        start = _Seen.of(picture, USUAL)
+        start = _Seen.of(picture, USUAL_ROOM)
         assert green_and_red(start) == (0, 0)
         letters = [cell for row in start.cells for cell in row if cell.letter.strip()]
         assert all(cell.ink == cell.upper for cell in letters)
@@ -770,14 +785,14 @@ def test_the_codes_turn_one_after_the_other_and_then_nothing_moves(
         for _ in range(60):
             assert picture.is_moving()
             clock.now += 0.025
-            coloured.append(sum(green_and_red(_Seen.of(picture, USUAL))))
+            coloured.append(sum(green_and_red(_Seen.of(picture, USUAL_ROOM))))
             if not picture.is_moving():
                 break
         # Nothing may be left to do when the picture says that it has ended.
-        end = _Seen.of(picture, USUAL)
+        end = _Seen.of(picture, USUAL_ROOM)
         assert not picture.is_moving()
         clock.now += LONG
-        assert _Seen.of(picture, USUAL) == end
+        assert _Seen.of(picture, USUAL_ROOM) == end
         # More and more of it has its colour, not all of it at once. A cross that is drawn on a
         # code takes a little of it away again.
         cross = 16
@@ -798,7 +813,7 @@ def test_with_animations_off_the_end_is_there_at_once() -> None:
     async def look(picture: ScanPicture, clock: HeldClock) -> None:
         picture.facts = found(*papers)
         clock.now += LONG
-        ends.append(_Seen.of(picture, USUAL))
+        ends.append(_Seen.of(picture, USUAL_ROOM))
 
     with_scan(look)
     assert still(found(*papers)) == ends[0]
@@ -807,9 +822,9 @@ def test_with_animations_off_the_end_is_there_at_once() -> None:
 def test_with_animations_off_the_light_stands_still() -> None:
     async def look(picture: ScanPicture, clock: HeldClock) -> None:
         picture.facts = ScanFacts(reading=True)
-        first = _Seen.of(picture, USUAL)
+        first = _Seen.of(picture, USUAL_ROOM)
         clock.now += 0.4
-        assert _Seen.of(picture, USUAL) == first
+        assert _Seen.of(picture, USUAL_ROOM) == first
         assert first.light in first.colours or len(first.colours) > 3
         assert not picture.is_moving()
 
@@ -821,6 +836,6 @@ def test_the_paper_of_a_test_that_was_stopped_has_no_light() -> None:
         picture.facts = ScanFacts(reading=True)
         picture.facts = ScanFacts(over=True)
         assert not picture.is_moving()
-        assert len(_Seen.of(picture, USUAL).colours) == 2
+        assert len(_Seen.of(picture, USUAL_ROOM).colours) == 2
 
     with_scan(look)

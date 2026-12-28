@@ -9,9 +9,9 @@ import pytest
 from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
 from tests.support.desk_open import sheet
 from tests.support.desk_pictures import (
-    LARGE,
-    SMALLEST,
-    USUAL,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
     Picture,
     Size,
     check_picture,
@@ -103,17 +103,23 @@ def _done(title: str, create: str, found: OpenBackupSnapshot) -> Take:
 
 PRINT_IT, MAKE_IT = "Print the passphrase in the guide?", "Create this new backup?"
 PICTURES = [
-    *(Picture("rebuild", size, _asked) for size in (USUAL, SMALLEST, LARGE)),
-    *(Picture("bare", size, _bare) for size in (USUAL, SMALLEST, LARGE)),
-    Picture("bare-agreed", USUAL, _bare_agreed),
-    *(Picture("rebuild-lacking", size, _lacking) for size in (USUAL, SMALLEST)),
-    *(Picture("options-rebuild", size, _options("down", "left")) for size in (USUAL, LARGE)),
-    Picture("rebuild-confirm", USUAL, _look(MAKE_IT, WITH_SHEETS)),
-    *(Picture("bare-confirm", size, _look(PRINT_IT, BARE)) for size in (USUAL, SMALLEST, LARGE)),
-    Picture("rebuild-done", USUAL, _done(MAKE_IT, "Create the PDFs", WITH_SHEETS)),
+    *(Picture("rebuild", size, _asked) for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    *(Picture("bare", size, _bare) for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    Picture("bare-agreed", USUAL_WINDOW, _bare_agreed),
+    *(Picture("rebuild-lacking", size, _lacking) for size in (USUAL_WINDOW, SMALLEST_WINDOW)),
+    *(
+        Picture("options-rebuild", size, _options("down", "left"))
+        for size in (USUAL_WINDOW, LARGE_WINDOW)
+    ),
+    Picture("rebuild-confirm", USUAL_WINDOW, _look(MAKE_IT, WITH_SHEETS)),
+    *(
+        Picture("bare-confirm", size, _look(PRINT_IT, BARE))
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+    ),
+    Picture("rebuild-done", USUAL_WINDOW, _done(MAKE_IT, "Create the PDFs", WITH_SHEETS)),
     *(
         Picture("bare-done", size, _done(PRINT_IT, "Create 3 PDFs", BARE))
-        for size in (USUAL, SMALLEST, LARGE)
+        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
     ),
 ]
 

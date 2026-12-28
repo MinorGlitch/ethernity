@@ -15,15 +15,15 @@ from ethernity.app.desk.press import KeyTestPicture, TestedFile as OpenedFile, T
 from tests.support.desk_run import HeldClock
 from tests.support.desk_sampler import OpenStand
 from tests.support.press_drawing import (
+    EVERY_ROOM,
     KEY_BACK,
     LONG,
     MOMENTS,
     ONE_READ,
     OPENED,
     PAPER,
-    SIZES,
-    SMALL,
-    USUAL,
+    SMALL_ROOM,
+    USUAL_ROOM,
     Cell,
     Cells,
     brightness,
@@ -129,7 +129,7 @@ def _with_test(
 
 
 def _in_each_size(
-    facts: Facts, sizes: Sequence[tuple[int, int]] = SIZES, *, animations: bool = True
+    facts: Facts, sizes: Sequence[tuple[int, int]] = EVERY_ROOM, *, animations: bool = True
 ) -> list[_Seen]:
     """The picture long after the run said this, in rooms of these sizes."""
 
@@ -144,7 +144,7 @@ def _in_each_size(
     return seen
 
 
-def _after(facts: Facts, size: tuple[int, int] = USUAL, *, animations: bool = True) -> _Seen:
+def _after(facts: Facts, size: tuple[int, int] = USUAL_ROOM, *, animations: bool = True) -> _Seen:
     return _in_each_size(facts, [size], animations=animations)[0]
 
 
@@ -154,7 +154,9 @@ def test_nothing_is_drawn_without_a_backup() -> None:
         for facts in (Facts(), replace(OPENED, backup=None)):
             picture.facts = facts
             clock.now += LONG
-            assert {cell for row in draw(picture, USUAL) for cell in row} == {Cell(ground, ground)}
+            assert {cell for row in draw(picture, USUAL_ROOM) for cell in row} == {
+                Cell(ground, ground)
+            }
             assert not picture.is_moving()
 
     _with_test(look)
@@ -163,7 +165,7 @@ def test_nothing_is_drawn_without_a_backup() -> None:
 # With sheets
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", EVERY_ROOM)
 def test_each_step_turns_green_only_when_it_has_passed(size: tuple[int, int]) -> None:
     async def look(picture: KeyTestPicture, clock: HeldClock, _: OpenStand) -> None:
         signs, stubs, backup = [], [], []
@@ -194,7 +196,7 @@ def test_no_moment_is_ahead_of_the_run(facts: Facts, animations: bool) -> None:
         picture.facts = facts
         read, ticks, greens = facts.parts.count("read"), [], []
         for _step in range(50):
-            seen = _Seen(picture, USUAL)
+            seen = _Seen(picture, USUAL_ROOM)
             signs = set(seen.signs)
             ticks.append(len(signs))
             greens.append(seen.lines.count(seen.green))
@@ -215,12 +217,12 @@ def test_a_line_grows_from_the_sheet_on_after_it_was_read() -> None:
     async def look(picture: KeyTestPicture, clock: HeldClock, _: OpenStand) -> None:
         picture.facts = key_test(0)
         clock.now += LONG
-        before = _Seen(picture, USUAL)
+        before = _Seen(picture, USUAL_ROOM)
         assert before.green not in before.lines
         picture.facts = ONE_READ
         greens = []
         for _step in range(12):
-            seen = _Seen(picture, USUAL)
+            seen = _Seen(picture, USUAL_ROOM)
             greens.append(seen.lines.count(seen.green))
             clock.now += 0.05
         assert greens[0] == 0
@@ -265,11 +267,11 @@ def test_before_a_test_no_line_has_a_light_and_nothing_moves(sheets: int) -> Non
     async def look(picture: KeyTestPicture, clock: HeldClock, _: OpenStand) -> None:
         picture.facts = replace(key_test(0, sheets=sheets, needed=2), resting=True)
         clock.now += LONG
-        seen = _Seen(picture, USUAL)
+        seen = _Seen(picture, USUAL_ROOM)
         assert seen.signs == [] and seen.green not in seen.lines
         assert not picture.is_moving()
         clock.now += 0.4
-        assert _Seen(picture, USUAL).cells == seen.cells
+        assert _Seen(picture, USUAL_ROOM).cells == seen.cells
         picture.facts = replace(picture.facts, resting=False)
         assert picture.is_moving()
 
@@ -279,7 +281,7 @@ def test_before_a_test_no_line_has_a_light_and_nothing_moves(sheets: int) -> Non
 # A test that failed
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", EVERY_ROOM)
 @pytest.mark.parametrize(
     ("facts", "signs"),
     [
@@ -329,14 +331,14 @@ def test_a_failed_test_stops_at_a_red_step(
 
 def test_a_failure_at_a_sheet_that_is_not_shown_has_a_red_line_too() -> None:
     # In the smallest window only the first of 16 sheets are shown.
-    seen = _after(key_test(10, sheets=16, needed=12, failed=True), SMALL)
+    seen = _after(key_test(10, sheets=16, needed=12, failed=True), SMALL_ROOM)
     assert "+" in seen.words
     assert seen.red in seen.lines
     assert seen.stubs == [seen.green] * 8 + [seen.red]
     assert seen.line_to_the_key == {seen.red}
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", EVERY_ROOM)
 @pytest.mark.parametrize(("sheets", "read"), [(3, 0), (3, 1), (5, 3), (16, 4), (16, 11)])
 def test_only_the_red_line_goes_on_to_the_key_when_a_sheet_failed(
     sheets: int, read: int, size: tuple[int, int]
@@ -351,7 +353,7 @@ def test_the_sheets_that_are_only_counted_have_a_line_once_the_test_is_at_them()
         def stubs(read: int) -> list[str]:
             picture.facts = key_test(read, sheets=16, needed=12)
             clock.now += LONG
-            seen = _Seen(picture, SMALL)
+            seen = _Seen(picture, SMALL_ROOM)
             return ["green" if ink == seen.green else "other" for ink in seen.stubs]
 
         assert stubs(7) == ["green"] * 7 + ["other"]
@@ -401,7 +403,7 @@ def test_a_light_runs_only_along_the_line_that_the_test_is_at() -> None:
         clock.now += LONG
         lit = set()
         for _step in range(30):
-            seen = _Seen(picture, USUAL)
+            seen = _Seen(picture, USUAL_ROOM)
             lit.add(tuple(seen.last_line))
             others = len(seen.lines) - len(seen.last_line)
             assert seen.lines.count(seen.green) == others
@@ -416,10 +418,10 @@ def test_without_animations_the_end_is_there_at_once() -> None:
         for facts in MOMENTS:
             picture.facts = facts
             assert not picture.is_moving()
-            at_once = _Seen(picture, USUAL)
+            at_once = _Seen(picture, USUAL_ROOM)
             clock.now += LONG
-            assert _Seen(picture, USUAL).cells == at_once.cells
-        assert _Seen(picture, USUAL).signs == ["✓Shard 1", "✓Shard 2", "✓Key", "✓2 files"]
+            assert _Seen(picture, USUAL_ROOM).cells == at_once.cells
+        assert _Seen(picture, USUAL_ROOM).signs == ["✓Shard 1", "✓Shard 2", "✓Key", "✓2 files"]
 
     _with_test(look, animations=False)
 
@@ -429,10 +431,10 @@ def test_a_new_run_begins_without_any_tick() -> None:
         picture.facts = OPENED
         clock.now += LONG
         picture.facts = key_test(0)
-        assert _Seen(picture, USUAL).signs == []
+        assert _Seen(picture, USUAL_ROOM).signs == []
         assert picture.open_since is None
         picture.facts = OPENED
-        assert _Seen(picture, USUAL).signs == []
+        assert _Seen(picture, USUAL_ROOM).signs == []
         assert picture.open_since is None
 
     _with_test(look)
@@ -560,7 +562,7 @@ def test_sheets_that_do_not_fit_are_counted(sheets: int) -> None:
 
 
 def test_sixteen_sheets_in_the_smallest_window_show_eight() -> None:
-    assert "+8" in _after(key_test(1, sheets=16, needed=3), SMALL).words
+    assert "+8" in _after(key_test(1, sheets=16, needed=3), SMALL_ROOM).words
 
 
 @pytest.mark.parametrize("sheets", [0, 1, 3, 16])

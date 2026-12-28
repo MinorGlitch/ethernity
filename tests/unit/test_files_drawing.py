@@ -14,11 +14,11 @@ from ethernity.app.desk.files_picture import FilesFacts, FilesPicture, FilesStat
 from ethernity.tasks.shown_text import shown_text
 from tests.support.desk_run import HeldClock
 from tests.support.press_drawing import (
-    LARGE,
+    EVERY_ROOM,
+    LARGE_ROOM,
     LONG,
-    SIZES,
-    SMALL,
-    USUAL,
+    SMALL_ROOM,
+    USUAL_ROOM,
     Cells,
     brightness,
     draw,
@@ -30,7 +30,7 @@ from tests.support.press_drawing import (
 )
 
 HUGE = (245, 83)
-ROOMS = [*SIZES, HUGE]
+ROOMS = [*EVERY_ROOM, HUGE]
 TINY = [(1, 1), (2, 2), (3, 1), (5, 3), (12, 4)]
 Files = tuple[tuple[str, int], ...]
 FEW: Files = (
@@ -79,7 +79,7 @@ def with_files(
     asyncio.run(run())
 
 
-def still(facts: FilesFacts, size: tuple[int, int] = USUAL) -> Cells:
+def still(facts: FilesFacts, size: tuple[int, int] = USUAL_ROOM) -> Cells:
     """The picture with animations off."""
     return stills([(facts, size)])[0]
 
@@ -250,7 +250,7 @@ def test_no_name_is_cut_while_there_is_free_room_beside_it(width: int) -> None:
         assert abs(left - right) <= 1
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", EVERY_ROOM)
 def test_papers_and_their_names_are_in_the_middle_together(size: tuple[int, int]) -> None:
     """The last name of a row goes on after its paper. So the paper is not in the middle alone."""
 
@@ -353,7 +353,9 @@ def test_files_in_one_folder_have_one_line_above_them() -> None:
             (FilesFacts(files, 900, "running"), "900 of 3000"),
             (FilesFacts(files), "3000"),
         ):
-            lines = [line for line in words_of(still(facts, SMALL)).splitlines() if line.strip()]
+            lines = [
+                line for line in words_of(still(facts, SMALL_ROOM)).splitlines() if line.strip()
+            ]
             assert len(lines) == 1
             assert re.search(rf"[✓▪] {name}  {count}, \d+ to a dot$", lines[0].rstrip())
 
@@ -385,17 +387,17 @@ def test_a_path_that_is_cut_keeps_what_tells_it_from_the_others() -> None:
 
 def test_files_of_one_name_in_two_folders_keep_their_folders_apart() -> None:
     files = tuple((f"photos/{year}/cover.jpg", 9) for year in range(2015, 2025))
-    for size in SIZES:
+    for size in EVERY_ROOM:
         words = words_of(still(saved(files), size))
         assert "cover" not in words or "2015/" in words
 
 
 def test_a_name_with_wide_letters_or_signs_of_a_terminal_stays_in_its_place() -> None:
     files = (("写真写真写真写真写真写真写真.jpg", 5), ("a\x1b[31mred\n.txt", 5), ("‮txt.exe", 5))
-    for cells in stills((saved(files), size) for size in (*SIZES, *TINY)):
+    for cells in stills((saved(files), size) for size in (*EVERY_ROOM, *TINY)):
         assert "\x1b" not in words_of(cells) and "\n" not in "".join(map(text_of, cells))
     # Such a sign is one that everybody can see, and what follows it stays in its column.
-    for size in (USUAL, LARGE):
+    for size in (USUAL_ROOM, LARGE_ROOM):
         cells = still(saved(files), size)
         lines = [row for row in cells if any(cell.letter == "✓" for cell in row)][1:]
         marks = [[x for x, cell in enumerate(line) if cell.letter == "✓"] for line in lines]
@@ -444,13 +446,15 @@ def _pieces(cells: Cells, ground: str) -> int:
 
 
 def test_the_smallest_window_keeps_the_folders_of_hundreds_of_files() -> None:
-    words = words_of(still(saved(many(301, 9)), SMALL))
+    words = words_of(still(saved(many(301, 9)), SMALL_ROOM))
     assert all(f"box{at:03}/" in words for at in range(9))
 
 
 def test_too_many_folders_are_counted_and_a_dot_says_how_many_files_it_is() -> None:
-    assert "120 files in 40 folders" in words_of(still(saved(many(120, 40)), SMALL))
-    assert re.search(r"3000 files, \d+ to a dot", words_of(still(saved(many(3000, 12)), SMALL)))
+    assert "120 files in 40 folders" in words_of(still(saved(many(120, 40)), SMALL_ROOM))
+    assert re.search(
+        r"3000 files, \d+ to a dot", words_of(still(saved(many(3000, 12)), SMALL_ROOM))
+    )
 
 
 @pytest.mark.parametrize("size", TINY)
@@ -488,17 +492,17 @@ def test_the_light_is_never_ahead_of_the_count(files: Files) -> None:
 def test_each_moment_has_at_most_as_much_light_as_the_run_has_files() -> None:
     async def look(picture: FilesPicture, clock: HeldClock) -> None:
         picture.facts = FilesFacts(FEW, 0, "running")
-        dark = paper_light(draw(picture, USUAL))
+        dark = paper_light(draw(picture, USUAL_ROOM))
         picture.facts = FilesFacts(FEW, 5, "running")
         clock.now += LONG
-        all_lit = paper_light(draw(picture, USUAL))
+        all_lit = paper_light(draw(picture, USUAL_ROOM))
         clock.now += LONG
         picture.facts = FilesFacts(FEW, 0, "waiting")
         picture.facts = FilesFacts(FEW, 2, "running")
         seen = []
         for _ in range(40):
             clock.now += 0.05
-            seen.append(paper_light(draw(picture, USUAL)))
+            seen.append(paper_light(draw(picture, USUAL_ROOM)))
         assert all(before <= after for before, after in pairwise(seen))
         assert dark < seen[-1] < dark + 0.6 * (all_lit - dark)
 
@@ -516,9 +520,9 @@ def test_the_ticks_come_once_the_light_is_there() -> None:
     async def look(picture: FilesPicture, clock: HeldClock) -> None:
         picture.facts = FilesFacts(FEW, 0, "running")
         picture.facts = saved(FEW)
-        assert ticks(draw(picture, USUAL)) == 0
+        assert ticks(draw(picture, USUAL_ROOM)) == 0
         clock.now += 1.3
-        assert ticks(draw(picture, USUAL)) == len(FEW) + 2
+        assert ticks(draw(picture, USUAL_ROOM)) == len(FEW) + 2
         assert not picture.is_moving()
 
     with_files(look)
@@ -530,16 +534,16 @@ def test_a_run_that_is_given_up_goes_dark_and_nothing_makes_it_brighter_again() 
         picture.facts = FilesFacts(FEW, 3, "running")
         clock.now += LONG
         picture.facts = FilesFacts(FEW, 3, "given up")
-        seen = [paper_light(draw(picture, USUAL))]
+        seen = [paper_light(draw(picture, USUAL_ROOM))]
         for done in (3, 4, 5, 5, 5, 5, 5):
             clock.now += 0.06
             # A report of the run can still be on its way.
             picture.facts = FilesFacts(FEW, done, "given up")
-            seen.append(paper_light(draw(picture, USUAL)))
+            seen.append(paper_light(draw(picture, USUAL_ROOM)))
         assert all(before >= after for before, after in pairwise(seen))
         assert seen[-1] == paper_light(dark)
         assert not picture.is_moving()
-        assert ticks(draw(picture, USUAL)) == 0
+        assert ticks(draw(picture, USUAL_ROOM)) == 0
 
     with_files(look)
 
@@ -556,7 +560,7 @@ def test_a_run_that_is_given_up_is_dark_at_once_with_animations_off() -> None:
 
 def draw_at(picture: FilesPicture, facts: FilesFacts) -> Cells:
     picture.facts = facts
-    return draw(picture, USUAL)
+    return draw(picture, USUAL_ROOM)
 
 
 def test_nothing_moves_from_its_place() -> None:
@@ -564,7 +568,7 @@ def test_nothing_moves_from_its_place() -> None:
 
     places = []
     for facts in (FilesFacts(FEW), FilesFacts(FEW, 2, "running"), saved(FEW)):
-        cells = still(facts, LARGE)
+        cells = still(facts, LARGE_ROOM)
         ground = cells[0][0].upper
         places.append(
             [
@@ -586,7 +590,7 @@ def test_with_animations_off_the_end_is_there_at_once(state: FilesState) -> None
         picture.facts = FilesFacts(FEW, 3, "running")
         picture.facts = FilesFacts(FEW, 3 if state != "saved" else 5, state)
         clock.now += LONG
-        ends.append(draw(picture, USUAL))
+        ends.append(draw(picture, USUAL_ROOM))
 
     with_files(look)
     assert still(FilesFacts(FEW, 3 if state != "saved" else 5, state)) == ends[0]
@@ -605,7 +609,7 @@ def test_the_tick_is_green() -> None:
     async def look(picture: FilesPicture, _: HeldClock) -> None:
         picture.facts = saved(FEW)
         green = hex_of(picture.wall_look().checked)
-        inks = {cell.ink for row in draw(picture, USUAL) for cell in row if cell.letter == "✓"}
+        inks = {cell.ink for row in draw(picture, USUAL_ROOM) for cell in row if cell.letter == "✓"}
         assert inks == {green}
 
     with_files(look, animations=False)
