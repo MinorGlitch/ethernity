@@ -23,8 +23,9 @@ from ethernity.tasks.kit import (
 from ethernity.tasks.models import CreatedDocument, TaskExecutionResult
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.shared.events import emit_finalizing, emit_phase
-from tests.support.desk import open_desk, wait_for_the_test
+from tests.support.desk import open_desk
 from tests.support.desk_dialogs import Host, OpenDialog
+from tests.support.waiting import wait_for_the_test
 
 USUAL_NAME = "recovery_kit_qr.pdf"
 

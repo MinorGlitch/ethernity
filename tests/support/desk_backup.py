@@ -28,8 +28,9 @@ from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.output_checks import check_save_folder
 from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup, documents_to_make
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.desk import Desk, open_desk, wait_for_the_test
+from tests.support.desk import Desk, open_desk
 from tests.support.desk_dialogs import Host, OpenDialog
+from tests.support.waiting import wait_for_the_test
 
 Asked = ParamSpec("Asked")
 

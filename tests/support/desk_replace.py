@@ -26,8 +26,8 @@ from ethernity.tasks.replace_recovery_docs import (
 )
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_finalizing, emit_phase
-from tests.support.desk import wait_for_the_test
 from tests.support.desk_open import MadeUp, OpenedBackup, Pages, open_backup, open_snapshot
+from tests.support.waiting import wait_for_the_test
 
 NEW_SHARDS_FOLDER = "replacement-recovery-docs"
 

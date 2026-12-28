@@ -26,7 +26,7 @@ from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.first_setup import FirstSetup
 from ethernity.tasks.settings import SavedSettings, SettingsTaskState
 from ethernity.tasks.update_check import UpdateCheck
-from tests.support.desk import Desk, drawing, open_desk, quick_clock, wait_for_the_test
+from tests.support.desk import Desk, drawing, open_desk, quick_clock
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_setup import (
     DESIGN,
@@ -37,6 +37,7 @@ from tests.support.desk_setup import (
     made_up_pages,
     see,
 )
+from tests.support.waiting import wait_for_the_test
 
 HOME = "or open a backup you have"
 QUESTION = "Look for new versions once a day?"

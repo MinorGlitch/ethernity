@@ -18,9 +18,9 @@ from ethernity.tasks.settings import (
     read_settings_file,
     save_settings,
 )
-from tests.support.desk import wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_settings import BUILT_IN, OpenSettings, open_settings
+from tests.support.waiting import wait_for_the_test
 
 BROKEN = BUILT_IN.replace('style = "sentinel"', 'style = "forge"').replace(
     "chunk_size = 512", 'chunk_size = "x"', 1

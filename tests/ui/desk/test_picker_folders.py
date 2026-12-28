@@ -17,8 +17,8 @@ from ethernity.app.desk.picker import Picker
 from ethernity.app.path_selection import picker_root, resolve_picker_path
 from ethernity.tasks.file_scan import FolderListing, list_folder
 from tests.support.commands import needs_folder_rights
-from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import OpenDialog, open_dialog, some_records
+from tests.support.waiting import wait_for_the_test
 
 
 def with_picker(

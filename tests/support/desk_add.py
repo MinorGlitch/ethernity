@@ -42,7 +42,6 @@ from ethernity.workflows.shared.events import (
     emit_progress,
     report_render_page,
 )
-from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
     ID,
@@ -53,6 +52,7 @@ from tests.support.desk_open import (
     open_backup,
     open_snapshot,
 )
+from tests.support.waiting import wait_for_the_test
 
 # The folder of the update, for a backup whose fingerprint starts with ID.
 UPDATE_FOLDER = f"backup-{ID}-update-03"

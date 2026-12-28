@@ -16,7 +16,6 @@ from itertools import count
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
-from threading import Event
 from typing import Any
 
 from rich.color import Color
@@ -39,7 +38,7 @@ from ethernity.app.desk.settings import Settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.page_sketch import Mark
-from tests.support.calm import HANDLED, hear_every_message
+from tests.support.waiting import HANDLED, PATIENCE, hear_every_message
 
 # The smallest window that shows the desk. Written out here, so that a change of it is noticed.
 _COLUMNS, _LINES = 116, 34
@@ -58,18 +57,6 @@ _SVG_GROUND = re.compile(
 )
 _SVG_COLOUR = re.compile(r"fill(?:=\"|: )(#[0-9a-f]{6})")
 _LOOK_AGAIN = 0.2  # seconds a waiting test trusts "nothing changed" before it looks again
-# Seconds a test waits for an outcome before it fails. A passing test never waits this long. On a
-# machine with every core taken, opening one screen took nine seconds, so ten was too few.
-PATIENCE = 60
-# Seconds that work a test holds back waits to be let go. The driver gives up before that, so held
-# work never goes on by itself in the middle of a slow test.
-HOLD = 2 * PATIENCE
-
-
-def wait_for_the_test(go_on: Event, what: str) -> None:
-    """Hold work back until the test lets it go on. Work that nobody lets go is the test's fault."""
-    if not go_on.wait(HOLD):
-        raise AssertionError(f"The test never let {what} go on.")
 
 
 def quick_clock() -> Callable[[], float]:

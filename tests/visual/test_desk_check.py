@@ -17,7 +17,6 @@ from ethernity.app.desk import check_dialog
 from ethernity.tasks.endings import StoryText
 from ethernity.tasks.page_test import PageTest, TestedPaper as Paper
 from ethernity.tasks.recovery_check import GeneratedRecoveryPassphraseRequired
-from tests.support.desk import wait_for_the_test
 from tests.support.desk_check import (
     BACKUP,
     OTHER_BACKUP,
@@ -39,6 +38,7 @@ from tests.support.desk_pictures import (
     check_picture,
     photograph,
 )
+from tests.support.waiting import wait_for_the_test
 
 _SCAN = "scan-of-monday.pdf"
 _GUIDE = BACKUP.with_name("recovery_document.pdf")

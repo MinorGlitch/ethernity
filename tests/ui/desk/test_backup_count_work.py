@@ -30,8 +30,8 @@ from tests.support.counted_work import (
     edit_in_place,
     on_the_ui,
 )
-from tests.support.desk import wait_for_the_test
 from tests.support.desk_backup import Elsewhere, NewBackup, on_the_desk, open_new_backup
+from tests.support.waiting import wait_for_the_test
 
 Change = Callable[[BackupTaskState], object]
 SIZE = 12_000

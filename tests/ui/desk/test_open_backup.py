@@ -12,7 +12,6 @@ import pytest
 
 from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask
-from tests.support.desk import PATIENCE, wait_for_the_test
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_open import (
     WRONG_PASSPHRASE,
@@ -25,6 +24,7 @@ from tests.support.desk_open import (
     open_snapshot,
     sheet,
 )
+from tests.support.waiting import PATIENCE, wait_for_the_test
 
 # Not on the disk: what is in it is made up.
 PAGES = BackupSource("folder", (Path("/visual-fixtures/backup-8d44f129"),))

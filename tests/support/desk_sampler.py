@@ -37,8 +37,8 @@ from ethernity.tasks.file_scan import FileRow, with_shares
 from ethernity.tasks.page_plan import DocumentRow
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.settings import SettingsTaskState
-from tests.support.calm import HANDLED, hear_every_message
 from tests.support.desk import Desk
+from tests.support.waiting import HANDLED, hear_every_message
 
 _Heard = TypeVar("_Heard", bound=Message)
 

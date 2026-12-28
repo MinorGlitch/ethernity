@@ -33,7 +33,7 @@ from ethernity.workflows.shared.events import (
     report_render_page,
 )
 from tests.support import desk_add, desk_kit, desk_replace
-from tests.support.desk import Desk, wait_for_the_test
+from tests.support.desk import Desk
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import some_records
 from tests.support.desk_open import sheet
@@ -57,6 +57,7 @@ from tests.support.desk_press import (
 )
 from tests.support.desk_rebuild import BARE, PAGES, WITH_SHEETS, RebuildDesk, open_rebuild
 from tests.support.desk_run import HeldBackup, HeldClock, held_backup
+from tests.support.waiting import wait_for_the_test
 
 SIZES = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]
 # The usual run here: a backup of 3 pages, a guide of 2, an inventory and 3 sheets, so 9 pages.

@@ -45,9 +45,10 @@ from ethernity.tasks.run_ending import RunEnding, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.shared.events import emit_event
-from tests.support.desk import PATIENCE, Desk, drawing, open_desk, wait_for_the_test
+from tests.support.desk import Desk, drawing, open_desk
 from tests.support.desk_backup import made_up_backup_count
 from tests.support.desk_dialogs import OpenDialog
+from tests.support.waiting import PATIENCE, wait_for_the_test
 
 Told = tuple[str, dict[str, Any]]
 

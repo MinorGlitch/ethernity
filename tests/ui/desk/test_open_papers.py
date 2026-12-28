@@ -25,7 +25,7 @@ from ethernity.tasks.backup_snapshot import (
     WayOn,
 )
 from ethernity.tasks.read_files import Began, Expected, FileCodes
-from tests.support.desk import SamplePage, wait_for_the_test
+from tests.support.desk import SamplePage
 from tests.support.desk_backup import on_the_desk
 from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
@@ -48,6 +48,7 @@ from tests.support.desk_papers import (
     steps_of,
     things_in,
 )
+from tests.support.waiting import wait_for_the_test
 
 SIZES = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]
 # In these windows the papers are so narrow that the shorter words for a wrong shard are taken.

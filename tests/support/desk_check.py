@@ -29,9 +29,9 @@ from ethernity.tasks.recovery_check import (
 )
 from ethernity.tasks.run_progress import KeyTest, TellKeyTest
 from ethernity.workflows.recovery.session import RecoverySession
-from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import OpenDialog, open_dialog
 from tests.support.press_drawing import pile
+from tests.support.waiting import wait_for_the_test
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures"
 _SMALL = _FIXTURES / "v1_0/golden/base64/sharded_embedded/backup"

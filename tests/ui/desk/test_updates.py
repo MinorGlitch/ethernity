@@ -17,8 +17,9 @@ from ethernity.tasks.models import TaskIssue
 from ethernity.tasks.settings import SavedSettings, read_settings_file
 from ethernity.tasks.update_check import UpdateCheck
 from ethernity.tasks.update_ways import UpdateWay
-from tests.support.desk import Desk, open_desk, quick_clock, wait_for_the_test
+from tests.support.desk import Desk, open_desk, quick_clock
 from tests.support.desk_backup import on_the_desk
+from tests.support.waiting import wait_for_the_test
 
 QUESTION = "Look for new versions once a day?"
 NEW = "A new version is out"

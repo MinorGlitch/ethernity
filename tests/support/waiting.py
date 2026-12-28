@@ -1,4 +1,4 @@
-"""The pause of a test ends when the app is calm, however busy the machine is.
+"""How long a test waits, and a pause that ends when the app is calm, however busy the machine is.
 
 Textual ends a pause when the process used next to no processor time for 20 ms. Where every core
 is taken, the app is kept from the processor for longer than that with work still to do. The
@@ -15,12 +15,27 @@ nothing more going.
 
 What a thread works out is not waited for: tests hold such work back on purpose. A test waits for
 its outcome instead.
+
+On Windows both halves of Textual's wait were off. It counts processor time in steps of about
+16 ms, so the app mostly seemed to have used none. It also counts the processor cycles of a
+process, exactly, and the clock here is made of those. The clock of asyncio has the same steps
+there before Python 3.13, and a sleep ends as soon as it is within one step of its end. A sleep of
+20 ms could end at once, before the timer that draws the screen came. The sleep here is slept in a
+thread, where it lasts as long as it says.
+
+``conftest.py`` imports this before it sets the folders of the run, so it imports nothing of
+``ethernity``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import sys
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from time import perf_counter
 
 import textual._wait as textual_wait
@@ -32,6 +47,101 @@ from textual.app import App
 from textual.message import Message
 from textual.message_pump import MessagePump
 from textual.pilot import Pilot
+
+# Seconds of work that the speed of the processor is measured on, and how often. Another process
+# can take the processor in the middle of one, so the fastest of them counts.
+_MEASURED, _TIMES = 0.01, 5
+
+
+class CycleClock:
+    """The processor time of this process in seconds, from the cycles Windows counted for it."""
+
+    def __init__(self) -> None:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.QueryProcessCycleTime.restype = ctypes.c_int
+        kernel.QueryProcessCycleTime.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_ulonglong),
+        ]
+        # The library is kept with the function that is called in it.
+        self._kernel, self._ask = kernel, kernel.QueryProcessCycleTime
+        self._process = kernel.GetCurrentProcess()
+        self._in_a_second = max(self._speed() for _ in range(_TIMES))
+        if self._in_a_second <= 0:
+            raise OSError("Windows counted no processor cycles for this process")
+
+    def cycles(self) -> int:
+        counted = ctypes.c_ulonglong()
+        if not self._ask(self._process, ctypes.byref(counted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return counted.value
+
+    def _speed(self) -> float:
+        """Cycles in a second, from a short while of nothing but work."""
+        before, started = self.cycles(), time.perf_counter()
+        while (spent := time.perf_counter() - started) < _MEASURED:
+            pass
+        return (self.cycles() - before) / spent
+
+    def seconds(self) -> float:
+        return self.cycles() / self._in_a_second
+
+    @property
+    def cycles_in_a_second(self) -> float:
+        return self._in_a_second
+
+
+# Threads of their own, so that a sleep never waits behind work that a test holds back.
+_SLEEPERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-sleep")
+
+
+async def whole_sleep(seconds: float) -> None:
+    """Sleep as long as it says, while the app goes on. The sleep of a thread is exact."""
+    await asyncio.get_running_loop().run_in_executor(_SLEEPERS, time.sleep, seconds)
+
+
+def cost_of_a_sleep(clock: Callable[[], float]) -> float:
+    """The processor time in seconds that one whole sleep takes by itself, the middle of five.
+
+    The wait counts it as work of the app. Near Textual's limit for an idle app, no pause would end
+    before its longest time.
+    """
+
+    async def one() -> float:
+        before = clock()
+        await whole_sleep(textual_wait.SLEEP_GRANULARITY)
+        return clock() - before
+
+    async def five() -> list[float]:
+        return sorted([await one() for _ in range(5)])
+
+    return asyncio.run(five())[2]
+
+
+def use_an_exact_process_clock() -> str:
+    """Let Textual wait with a clock and a sleep that are exact on Windows. Elsewhere its own are.
+
+    It says which clock the tests have, for the head of the report. Where Windows does not give
+    the exact one the tests keep Textual's, since a run with a coarse clock tells more than none.
+    """
+    if sys.platform != "win32":
+        return ""
+    assert hasattr(textual_wait, "process_time"), "Textual reads another clock now"
+    assert hasattr(textual_wait, "sleep"), "Textual sleeps another way now"
+    # By name, since the sleep of asyncio can also give a result back and this one can not.
+    setattr(textual_wait, "sleep", whole_sleep)  # noqa: B010
+    try:
+        clock = CycleClock()
+    except (OSError, AttributeError) as error:
+        return f"process clock: Textual's own, Windows refused the exact one: {error!r}"
+    textual_wait.process_time = clock.seconds
+    cost, limit = cost_of_a_sleep(clock.seconds) * 1000, textual_wait.SLEEP_IDLE * 1000
+    return (
+        f"process clock: processor cycles, {clock.cycles_in_a_second:.3g} in a second; "
+        f"a sleep costs {cost:.2f} ms of them, idle is below {limit:.0f} ms"
+    )
+
 
 # Turns of the event loop after the sleep, for messages that were on their way when it ended.
 _TURNS = 3
@@ -170,12 +280,33 @@ def pause_until_calm() -> None:
     setattr(Pilot, "pause", pause_until_drawn)  # noqa: B010
 
 
+# Seconds a test waits for an outcome before it fails. A passing test never waits this long. On a
+# machine with every core taken, opening one screen took nine seconds, so ten was too few.
+PATIENCE = 60
+# Seconds that work a test holds back waits to be let go. The driver gives up before that, so held
+# work never goes on by itself in the middle of a slow test.
+HOLD = 2 * PATIENCE
+
+
+def wait_for_the_test(go_on: Event, what: str) -> None:
+    """Hold work back until the test lets it go on. Work that nobody lets go is the test's fault."""
+    if not go_on.wait(HOLD):
+        raise AssertionError(f"The test never let {what} go on.")
+
+
 __all__ = [
+    "CycleClock",
     "HANDLED",
-    "WAITS",
+    "HOLD",
     "Handled",
+    "PATIENCE",
+    "WAITS",
     "Waits",
+    "cost_of_a_sleep",
     "hear_every_message",
     "pause_until_calm",
+    "use_an_exact_process_clock",
+    "wait_for_the_test",
     "wait_until_calm",
+    "whole_sleep",
 ]

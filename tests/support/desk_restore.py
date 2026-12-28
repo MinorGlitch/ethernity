@@ -35,7 +35,6 @@ from ethernity.tasks.models import (
 from ethernity.tasks.restore import RestoreTaskState, restore_folder_in
 from ethernity.tasks.run_ending import RunEnding
 from ethernity.workflows.shared.events import emit_event
-from tests.support.desk import wait_for_the_test
 from tests.support.desk_dialogs import Host
 from tests.support.desk_open import (
     Checker,
@@ -48,6 +47,7 @@ from tests.support.desk_open import (
 )
 from tests.support.desk_pictures import ARCHIVE, CHOSEN, FILES, Size, photograph
 from tests.support.desk_run import HeldRun, Told
+from tests.support.waiting import wait_for_the_test
 
 # The 8 files in the pictures: 56.8 KB.
 PICTURED = {name: size for name, size in FILES.items() if name.startswith(CHOSEN)}
