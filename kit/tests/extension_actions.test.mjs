@@ -76,6 +76,42 @@ test("browser decrypt action recovers latest supplied extension status", async (
   );
 });
 
+test("browser decrypt action tries an exact passphrase once and extracts the root document", async () => {
+  const words = Array(11).fill("abandon");
+  for (const [name, exactPassphrase] of [
+    ["whitespace only", " \t "],
+    ["wordlist phrase with an invalid checksum", [...words, "above"].join(" ")],
+    ["mnemonic with double spaces", [...words, "about"].join("  ")],
+  ]) {
+    const store = createStore();
+    const state = store.getState();
+    state.agePassphrase = exactPassphrase;
+    addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0x5a) });
+    const rootPlaintext = buildRootPlaintext([
+      { path: "a.txt", data: new TextEncoder().encode("root") },
+    ]);
+    const attemptedPassphrases = [];
+
+    assert.equal(selectActionState(state).canDecryptCiphertext, true, name);
+    await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+      async decrypt(_ciphertext, passphrase) {
+        attemptedPassphrases.push(passphrase);
+        return rootPlaintext;
+      },
+      verifySignature: verifiedSignature,
+    });
+
+    const finalState = store.getState();
+    assert.deepEqual(attemptedPassphrases, [exactPassphrase], name);
+    assert.deepEqual(finalState.extractStatus.lines, [], name);
+    assert.deepEqual(
+      finalState.extractedFiles.map((file) => [file.path, new TextDecoder().decode(file.data)]),
+      [["a.txt", "root"]],
+      name,
+    );
+  }
+});
+
 test("browser decrypt action attempts a whitespace-only passphrase exactly", async () => {
   const store = createStore();
   const state = store.getState();
@@ -248,6 +284,56 @@ test("browser decrypt action can recover root only from multiple supplied docume
     ),
     true,
   );
+});
+
+test("browser decrypt action names the partial documents that root-only recovery skips", async () => {
+  const store = createStore();
+  const state = store.getState();
+  state.agePassphrase = "pw";
+  const rootCiphertext = Uint8Array.of(0x1d);
+  state.expectedHeadDocHashText = bytesToHex(blake2b256(rootCiphertext));
+  const rootPlaintext = buildRootPlaintext([
+    { path: "a.txt", data: new TextEncoder().encode("root") },
+  ]);
+  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
+  const incompleteMain = buildFrame({
+    frameType: FRAME_TYPE_MAIN,
+    docId: EXT1_DOC_ID,
+    index: 0,
+    total: 2,
+    data: Uint8Array.of(0x2d),
+  });
+  const authOnly = buildFrame({
+    frameType: FRAME_TYPE_AUTH,
+    docId: EXT2_DOC_ID,
+    data: encodeCbor({
+      version: 1,
+      hash: new Uint8Array(32).fill(0xaa),
+      pub: ROOT_SIGN_PUB,
+      sig: SIGNATURE,
+    }),
+  });
+  for (const frame of [incompleteMain, authOnly]) addFrame(state, decodeFrame(frame));
+
+  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+    extensionTarget: "root",
+    async decrypt(ciphertext) {
+      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
+      throw new Error("unexpected ciphertext");
+    },
+    verifySignature: verifiedSignature,
+  });
+
+  const finalState = store.getState();
+  assert.equal(finalState.extractedFiles.length > 0, true);
+  assert.equal(finalState.decryptStatus.type, "ok");
+  for (const line of [
+    "Recovered the original backup.",
+    `Skipped incomplete documents: ${bytesToHex(EXT1_DOC_ID)}.`,
+    `Skipped documents with only an AUTH section: ${bytesToHex(EXT2_DOC_ID)}.`,
+  ]) {
+    assert.equal(finalState.decryptStatus.lines.includes(line), true, line);
+  }
 });
 
 test("browser decrypt action can recover root only with incomplete extension frames", async () => {
