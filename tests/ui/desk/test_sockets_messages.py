@@ -132,6 +132,8 @@ async def test_a_task_that_saved_is_over_also_when_it_names_a_way_on(
         assert opened.tasks.backup.marked == ()
         await (opened.press("escape") if act is None else opened.click("Only shards"))
         await opened.until(lambda: opened.sees(MINE if act else CLAIM), "what comes next")
+        # The words of the task are in view before its screen is told of the end.
+        await opened.until(lambda: len(screen.came_back) == 1, "the end to come back")
         [(ending, taken)] = screen.came_back
         assert (ending.result, taken) == (opened.result, act)
 

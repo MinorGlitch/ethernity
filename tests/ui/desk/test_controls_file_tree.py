@@ -874,7 +874,10 @@ def test_the_list_follows_the_width_of_the_window() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         narrow = place(tree, "7.7 KB")[0]
         await opened.desk.resize(160, 45)
-        assert place(tree, "7.7 KB")[0] == narrow + 40
+        # The window has its size before the list has its new width.
+        await opened.desk.until(
+            lambda: place(tree, "7.7 KB")[0] == narrow + 40, "the list at the new width"
+        )
 
     with_tree(check)
 
