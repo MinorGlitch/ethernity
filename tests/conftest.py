@@ -14,9 +14,13 @@ from tests.support.process_clock import use_an_exact_process_clock
 os.environ["ETHERNITY_NO_UPDATE_CHECK"] = "1"
 os.environ["ETHERNITY_NO_SETUP"] = "1"
 # Before any test pauses: on Windows a pause would end while the app still works.
-use_an_exact_process_clock()
+_PROCESS_CLOCK = use_an_exact_process_clock()
 
 pytest_plugins = ("tests.support.decryption", "tests.support.rendering")
+
+
+def pytest_report_header() -> list[str]:
+    return [_PROCESS_CLOCK] if _PROCESS_CLOCK else []
 
 
 @pytest.fixture

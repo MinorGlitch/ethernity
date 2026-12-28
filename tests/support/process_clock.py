@@ -30,9 +30,12 @@ class CycleClock:
             ctypes.c_void_p,
             ctypes.POINTER(ctypes.c_ulonglong),
         ]
-        self._ask = kernel.QueryProcessCycleTime
+        # The library is kept with the function that is called in it.
+        self._kernel, self._ask = kernel, kernel.QueryProcessCycleTime
         self._process = kernel.GetCurrentProcess()
         self._in_a_second = max(self._speed() for _ in range(_TIMES))
+        if self._in_a_second <= 0:
+            raise OSError("Windows counted no processor cycles for this process")
 
     def cycles(self) -> int:
         counted = ctypes.c_ulonglong()
@@ -50,12 +53,26 @@ class CycleClock:
     def seconds(self) -> float:
         return self.cycles() / self._in_a_second
 
+    @property
+    def cycles_in_a_second(self) -> float:
+        return self._in_a_second
 
-def use_an_exact_process_clock() -> None:
-    """Let Textual wait with a clock that Windows keeps exactly. Elsewhere its own one is."""
-    if sys.platform == "win32":
-        assert hasattr(textual_wait, "process_time"), "Textual reads another clock now"
-        textual_wait.process_time = CycleClock().seconds
+
+def use_an_exact_process_clock() -> str:
+    """Let Textual wait with a clock that Windows keeps exactly. Elsewhere its own one is.
+
+    It says which clock the tests have, for the head of the report. Where Windows does not give
+    the exact one the tests keep Textual's, since a run with a coarse clock tells more than none.
+    """
+    if sys.platform != "win32":
+        return ""
+    assert hasattr(textual_wait, "process_time"), "Textual reads another clock now"
+    try:
+        clock = CycleClock()
+    except (OSError, AttributeError) as error:
+        return f"process clock: Textual's own, Windows refused the exact one: {error!r}"
+    textual_wait.process_time = clock.seconds
+    return f"process clock: processor cycles, {clock.cycles_in_a_second:.3g} in a second"
 
 
 __all__ = ["CycleClock", "use_an_exact_process_clock"]
