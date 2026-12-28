@@ -427,6 +427,31 @@ def test_escape_stops_the_look_at_a_typed_path(
     with_picker(lambda: Picker("Open", start=records), check)
 
 
+def test_a_path_that_is_typed_while_the_first_list_comes_is_not_cut_off(tmp_path: Path) -> None:
+    records = some_records(tmp_path.resolve())
+    release, reading = threading.Event(), threading.Event()
+
+    def read_folder(folder: Path) -> FolderListing:
+        if folder == records and not reading.is_set():
+            reading.set()
+            wait_for_the_test(release, "the first list")
+        return list_folder(folder)
+
+    async def check(opened: OpenDialog) -> None:
+        await opened.desk.until(reading.is_set, "the first list to be read")
+        await opened.press("slash")
+        await opened.type("leg")
+        release.set()
+        await opened.wait_to_see("notes.txt")
+        await opened.type("al")
+        await opened.press("enter")
+        await opened.wait_to_see("will.pdf")
+
+    with_picker(
+        lambda: Picker("Open", start=records, read_folder=read_folder), check, first="Type a path"
+    )
+
+
 def test_escape_stops_the_reading_of_a_typed_folder(tmp_path: Path) -> None:
     records = some_records(tmp_path.resolve())
     release, reading, was_read = threading.Event(), threading.Event(), threading.Event()

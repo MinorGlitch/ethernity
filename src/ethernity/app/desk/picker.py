@@ -279,14 +279,21 @@ class Picker(DeskDialog[tuple[Path, ...]]):
     @work(group="folders", exclusive=True, description="Read the folder to begin in")
     async def start_reading(self) -> None:
         self.folder = await asyncio.to_thread(_first_folder, self._start)
-        await self._show(self.folder, lit=self._chosen)
+        # A path can be typed from here on. Its list comes in behind it and leaves it alone.
+        await self._show(self.folder, lit=self._chosen, ends_typing=False)
 
     @work(group="folders", exclusive=True, description="Read another folder")
     async def show_folder(self, folder: Path, lit: Path | None = None) -> None:
         await self._show(folder, lit=lit)
 
-    async def _show(self, folder: Path, *, lit: Path | None = None) -> bool:
-        """List another folder. One that can't be read changes nothing, and False comes back."""
+    async def _show(
+        self, folder: Path, *, lit: Path | None = None, ends_typing: bool = True
+    ) -> bool:
+        """List another folder. One that can't be read changes nothing, and False comes back.
+
+        What was being typed belongs to the folder before, so it ends, unless this is the first
+        list of the folder that is shown already.
+        """
 
         listing = await asyncio.to_thread(self._read_folder, folder)
         if listing.problem is not None:
@@ -301,7 +308,7 @@ class Picker(DeskDialog[tuple[Path, ...]]):
         self.refusal = None
         if (row := self._first_to_light(lit)) is not None:
             self._tree.light(row.key)
-        if self.line != "shown":
+        if ends_typing and self.line != "shown":
             self._stop_typing()
         self.add_facts(self.rows)
         return True
