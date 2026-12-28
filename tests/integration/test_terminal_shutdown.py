@@ -13,7 +13,7 @@ import aiohttp
 import psutil
 import pytest
 
-from tests.support.desk_closing import (
+from tests.support.terminal_session import (
     TerminalSession,
     check_exit,
     end_session,
