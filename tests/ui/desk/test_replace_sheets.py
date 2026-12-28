@@ -14,8 +14,8 @@ from ethernity.tasks.replace_recovery_docs import (
     count_new_sheets,
 )
 from tests.support.desk import on_the_desk
-from tests.support.desk_replace import HeldShardCount, made_up_shard_count, open_replace
 from tests.support.opened_backup import open_snapshot, sheet
+from tests.support.update_tasks import HeldShardCount, made_up_shard_count, open_replace
 
 
 @on_the_desk

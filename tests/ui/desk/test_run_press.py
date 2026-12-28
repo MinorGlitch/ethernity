@@ -32,7 +32,7 @@ from ethernity.workflows.shared.events import (
     report_checked_page,
     report_render_page,
 )
-from tests.support import desk_add, desk_replace, screens
+from tests.support import screens, update_tasks
 from tests.support.desk import Desk, on_the_desk, some_records
 from tests.support.desk_press import (
     LINE,
@@ -660,8 +660,8 @@ async def test_an_update_shows_its_pages_and_no_test(tmp_path: Path) -> None:
         emit_phase(phase="render", label="Raw label")
         _made("main", 5, checked=3)
 
-    run = HeldPrinting(tells, desk_add.update_saved_at_once)
-    async with desk_add.open_add(desk_add.files_to_add(tmp_path), run=run) as desk:
+    run = HeldPrinting(tells, update_tasks.update_saved_at_once)
+    async with update_tasks.open_add(update_tasks.files_to_add(tmp_path), run=run) as desk:
         try:
             await desk.wait_to_see("Choose files  r")
             await desk.add("keys.txt")
@@ -699,11 +699,13 @@ async def test_an_update_with_new_sheets_keeps_every_place(tmp_path: Path) -> No
         _made("shard", 1, checked=0)
 
     def saves(state: AddFilesTaskState) -> TaskExecutionResult:
-        return desk_add.saved_without_sheets(state, drawn=3)
+        return update_tasks.saved_without_sheets(state, drawn=3)
 
     run = HeldPrinting(tells, saves)
-    snapshot = desk_add.backup_with_updates(sheets=(sheet(1), sheet(2)))
-    async with desk_add.open_add(desk_add.files_to_add(tmp_path), snapshot, run=run) as desk:
+    snapshot = update_tasks.backup_with_updates(sheets=(sheet(1), sheet(2)))
+    async with update_tasks.open_add(
+        update_tasks.files_to_add(tmp_path), snapshot, run=run
+    ) as desk:
         try:
             await desk.wait_to_see("Choose files  r")
             await desk.add("keys.txt")
@@ -734,10 +736,10 @@ async def test_new_sheets_show_their_pages(tmp_path: Path) -> None:
         _made("shard", 1, checked=0)
 
     def saves(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
-        return desk_replace.shards_saved_at_once(state)
+        return update_tasks.shards_saved_at_once(state)
 
     run = HeldPrinting(tells, saves)
-    async with desk_replace.open_replace(tmp_path, run=lambda state: run(state)) as desk:
+    async with update_tasks.open_replace(tmp_path, run=lambda state: run(state)) as desk:
         try:
             await desk.last_look()
             await desk.press("enter")

@@ -14,16 +14,16 @@ import pytest
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.tasks.add_files import UpdateFolderCheck, check_update_folder
 from ethernity.tasks.backup_snapshot import BackupSource
-from tests.support.desk_add import (
+from tests.support.desk_pictures import Picture, check_picture, photograph
+from tests.support.opened_backup import fingerprint_of
+from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.update_tasks import (
     AddDesk,
     backup_with_updates,
     open_add,
     saved_without_sheets,
     update_saved_at_once,
 )
-from tests.support.desk_pictures import Picture, check_picture, photograph
-from tests.support.opened_backup import fingerprint_of
-from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
 TAX, FAMILY = "2026-tax-return.pdf", "new-family-photos-and-records"

@@ -37,8 +37,8 @@ from tests.support.counting import (
     on_the_ui,
 )
 from tests.support.desk import on_the_desk
-from tests.support.desk_add import AddHost
 from tests.support.opened_backup import OpenedBackup, open_backup
+from tests.support.update_tasks import AddHost
 
 Change = Callable[[AddFilesTaskState], object]
 SIZE = 12_000

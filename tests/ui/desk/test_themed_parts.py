@@ -37,7 +37,7 @@ from tests.support.cells import (
     stand,
 )
 from tests.support.desk import Desk, on_the_desk, open_desk
-from tests.support.desk_replace import open_replace
+from tests.support.update_tasks import open_replace
 
 READY_MADE = [name for name in palettes.names() if name not in (palettes.USUAL, palettes.TERMINAL)]
 EVERY_LOOK = [palettes.USUAL, *READY_MADE]

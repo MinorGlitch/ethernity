@@ -17,7 +17,8 @@ from ethernity.tasks.add_files import (
 from ethernity.tasks.backup_files import PagesToAdd
 from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot
 from tests.support.desk import on_the_desk
-from tests.support.desk_add import (
+from tests.support.opened_backup import HeldLook, held_sources, locked_snapshot
+from tests.support.update_tasks import (
     UPDATE_FOLDER,
     AddDesk,
     backup_with_updates,
@@ -25,7 +26,6 @@ from tests.support.desk_add import (
     made_up_update_count,
     open_add,
 )
-from tests.support.opened_backup import HeldLook, held_sources, locked_snapshot
 from tests.support.waiting import wait_for_the_test
 
 
