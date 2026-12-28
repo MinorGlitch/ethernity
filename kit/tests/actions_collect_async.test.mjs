@@ -280,6 +280,34 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
   }
 });
 
+test("changing a recovery input clears stale recovered output", () => {
+  for (const [field, value] of [
+    ["extensionTargetText", "root"],
+    ["expectedHeadDocHashText", "a".repeat(64)],
+    ["payloadText", "next page"],
+    ["agePassphrase", "typed"],
+    ["freshnessUnknownAcknowledged", true],
+  ]) {
+    const store = createStore({
+      extractedFiles: [{ path: "old.txt", data: new Uint8Array([1]) }],
+      extractStatus: { lines: ["1 file(s) ready."], type: "ok" },
+      decryptStatus: { lines: ["Recovery complete."], type: "ok" },
+      isDecrypting: true,
+      decryptRequestId: 3,
+    });
+
+    updateField(store.dispatch, store.getState, field, value);
+
+    const finalState = store.getState();
+    assert.equal(finalState[field], value, field);
+    assert.deepEqual(finalState.extractedFiles, [], field);
+    assert.deepEqual(finalState.extractStatus.lines, [], field);
+    assert.deepEqual(finalState.decryptStatus.lines, [], field);
+    assert.equal(finalState.isDecrypting, false, field);
+    assert.equal(finalState.decryptRequestId, 4, field);
+  }
+});
+
 test("changing recovery target clears stale recovered output", () => {
   const store = createStore();
   const state = store.getState();
@@ -347,22 +375,31 @@ test("accepted pasted main frames clear stale recovered output", async () => {
   assert.deepEqual(finalState.decryptStatus.lines, []);
 });
 
-test("unreadable scans report an error and clear stale output", async () => {
-  const store = createStore();
-  store.getState().extractedFiles = [{ path: "old.txt", data: new Uint8Array([1]) }];
+test("unreadable scans report an error, clear stale output and keep the fingerprint", async () => {
+  const fingerprint = "aa".repeat(32);
+  const json = JSON.stringify({ expected_latest_head_hash: "bb".repeat(32) });
+  for (const [name, page] of [
+    ["text", { text: "not a valid payload" }],
+    ["JSON bytes", { bytes: new TextEncoder().encode(json) }],
+  ]) {
+    const store = createStore({
+      extractedFiles: [{ path: "old.txt", data: new Uint8Array([1]) }],
+      expectedHeadDocHashText: fingerprint,
+    });
 
-  await addPages(store.dispatch.bind(store), store.getState.bind(store), {
-    text: "not a valid payload",
-  });
+    await addPages(store.dispatch, store.getState, page);
 
-  const finalState = store.getState();
-  assert.equal(finalState.errors, 1);
-  assert.deepEqual(finalState.extractedFiles, []);
-  assert.equal(finalState.frameStatus.type, "error");
-  assert.equal(
-    finalState.frameStatus.lines[0],
-    "Some of this could not be read. Try again, one page at a time, with all of its text.",
-  );
+    const finalState = store.getState();
+    assert.equal(finalState.errors, 1, name);
+    assert.deepEqual(finalState.extractedFiles, [], name);
+    assert.equal(finalState.frameStatus.type, "error", name);
+    assert.equal(
+      finalState.frameStatus.lines[0],
+      "Some of this could not be read. Try again, one page at a time, with all of its text.",
+      name,
+    );
+    assert.equal(finalState.expectedHeadDocHashText, fingerprint, name);
+  }
 });
 
 for (const method of ["paste", "scan"]) {

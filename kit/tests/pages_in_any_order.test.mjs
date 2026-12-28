@@ -171,6 +171,13 @@ test("pages stay in the box when they could not be read, and leave it when added
   const refused = await add(`${typed("MAIN FRAME", first.main)}\nybnr`);
   assert.match(refused.payloadText, /^MAIN FRAME/);
   assert.equal(refused.frameStatus.type, "error");
+  const fingerprint = "aa".repeat(32);
+  store.getState().expectedHeadDocHashText = fingerprint;
+  const errors = store.getState().errors;
+  const json = await add(JSON.stringify({ expected_latest_head_hash: "bb".repeat(32) }));
+  assert.equal(json.frameStatus.type, "error");
+  assert.equal(json.errors, errors + 1);
+  assert.equal(json.expectedHeadDocHashText, fingerprint);
   const added = await add([first.main, first.sheet(1)].map(toUnpaddedBase64).join("\n"));
   assert.equal(added.payloadText, "");
   assert.equal(added.frameStatus.lines[0], "Added 2 parts.");
