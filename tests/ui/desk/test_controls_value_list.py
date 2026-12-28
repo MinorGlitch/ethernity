@@ -11,7 +11,7 @@ from textual.widgets import Input, ListView
 
 from ethernity.app.desk.controls import DetailedValueList, ValueList, ValueRow
 from ethernity.tasks.choices import ChoiceRow
-from tests.support.desk_sampler import OpenStand, stand
+from tests.support.cells import OpenStand, stand
 
 SHEETS = ChoiceRow(
     key="sheets", label="Shards", value="3", changed=False, can_go_down=True, can_go_up=True

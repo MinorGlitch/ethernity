@@ -15,8 +15,7 @@ from ethernity.app.desk.scan_picture import ScanFacts, ScanPicture, ShownPaper
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.page_test import TestedPaper as Paper
-from tests.support.desk_run import HeldClock
-from tests.support.press_drawing import (
+from tests.support.cells import (
     EVERY_ROOM,
     HIGH_ROOM,
     LARGE_ROOM,
@@ -33,6 +32,7 @@ from tests.support.press_drawing import (
     text_of,
     words_of,
 )
+from tests.support.desk_run import HeldClock
 
 HUGE = (245, 83)
 ROOMS = [*EVERY_ROOM, HUGE]

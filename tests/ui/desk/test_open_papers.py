@@ -25,7 +25,8 @@ from ethernity.tasks.backup_snapshot import (
     WayOn,
 )
 from ethernity.tasks.read_files import Began, Expected, FileCodes
-from tests.support.desk import Host, SamplePage, on_the_desk
+from tests.support.cells import SamplePage
+from tests.support.desk import Host, on_the_desk
 from tests.support.desk_open import (
     WRONG_PASSPHRASE,
     HeldLook,

@@ -16,9 +16,16 @@ from textual.geometry import Region
 
 from ethernity.app.desk.pictures import Document, Fan, PageFan, PageView, Paper, PrintedPage
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from tests.support.desk import Band, CodeSlot, Drawing, SamplePage, drawing
-from tests.support.desk_pictures import draw_together, shades
-from tests.support.desk_sampler import stand
+from tests.support.cells import (
+    Band,
+    CodeSlot,
+    Drawing,
+    SamplePage,
+    draw_together,
+    drawing,
+    shades,
+    stand,
+)
 
 ORANGE, PAPER, INK = "#f2a20d", "#fbf6ef", "#0b1a26"
 # The room for the page in the smallest, the usual and a large window.

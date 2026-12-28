@@ -14,7 +14,6 @@ import html
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
 from functools import wraps
 from itertools import count
 from pathlib import Path
@@ -22,13 +21,11 @@ from shutil import copyfile
 from tempfile import TemporaryDirectory
 from typing import Any, ParamSpec
 
-from rich.color import Color
 from textual import events
 from textual.keys import _character_to_key
 from textual.message import Message
 from textual.pilot import Pilot
 from textual.screen import Screen
-from textual.widget import Widget
 from textual.widgets import Button, Footer, Input, Label
 
 from ethernity.app.desk.app import DeskApp, TaskModels
@@ -43,7 +40,6 @@ from ethernity.app.desk.pictures import Fan, PageFan
 from ethernity.app.desk.settings import Settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.page_sketch import Mark
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.waiting import HANDLED, PATIENCE, hear_every_message
 
@@ -323,70 +319,6 @@ class Desk:
         return round(column), int(float(y) / _CELL_HEIGHT)
 
 
-@dataclass(frozen=True)
-class Band:
-    fill: str
-
-
-@dataclass(frozen=True)
-class CodeSlot:
-    x: float
-    y: float
-    width: float
-    height: float
-
-
-@dataclass(frozen=True)
-class SamplePage:
-    """A printed page with made-up facts, for a test or a picture."""
-
-    title: str = "MAIN DOCUMENT"
-    band: Band | None = None
-    codes: tuple[CodeSlot, ...] = ()
-    paper: str = "#ffffff"
-    ink: str = "#000000"
-    subtitle_ink: str | None = "#9c7f49"
-    rule: str | None = "#000000"
-    width_mm: float = 210
-    height_mm: float = 297
-    marks: tuple[Mark, ...] = ()
-    title_at: tuple[float, float] = (0.07, 0.05)
-
-
-@dataclass(frozen=True)
-class Drawing:
-    """What a drawing shows: two colours for each cell, one above the other, and the letters."""
-
-    halves: list[list[str]]
-    letters: list[str]
-
-    def colours(self) -> set[str]:
-        return {colour for row in self.halves for colour in row}
-
-
-def drawing(widget: Widget) -> Drawing:
-    """Read a drawing from the lines it gives to Textual."""
-    halves: list[list[str]] = []
-    letters: list[str] = []
-    for y in range(widget.size.height):
-        upper: list[str] = []
-        lower: list[str] = []
-        for text, style, _ in widget.render_line(y):
-            assert style is not None
-            ground = _hex(style.bgcolor)
-            for letter in text:
-                upper.append(_hex(style.color) if letter == "▀" else ground)
-                lower.append(ground)
-        halves += [upper, lower]
-        letters.append(widget.render_line(y).text.replace("▀", " "))
-    return Drawing(halves, letters)
-
-
-def _hex(colour: Color | None) -> str:
-    assert colour is not None
-    return colour.get_truecolor().hex
-
-
 @asynccontextmanager
 async def open_desk(
     app: DeskApp,
@@ -595,15 +527,10 @@ def on_the_desk(test: Callable[Asked, Awaitable[None]]) -> Callable[Asked, None]
 
 
 __all__ = [
-    "Band",
-    "CodeSlot",
     "Desk",
-    "Drawing",
     "Host",
     "OpenDialog",
-    "SamplePage",
     "desk",
-    "drawing",
     "on_the_desk",
     "open_desk",
     "open_dialog",

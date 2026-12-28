@@ -17,7 +17,7 @@ from ethernity.app.desk.pictures import PageWall, WallLook
 from ethernity.app.desk.press import KeyTestPicture, PageGrid
 from ethernity.app.desk.run_screen import Blocks, RunJob
 from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from tests.support.desk import drawing
+from tests.support.cells import drawing
 from tests.support.desk_run import HeldBackup, OpenRun, backup_job, open_run
 
 # Seconds after which a page has turned white, after which the test takes the place of the white

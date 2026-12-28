@@ -12,8 +12,7 @@ from textual.containers import Horizontal
 
 from ethernity.app.desk.logo import DEEP, LIGHT, LOGO, LOGO_CELLS, PLAIN, Cell, logo_moment
 from ethernity.app.desk.pictures import Logo
-from tests.support.desk import Drawing, drawing
-from tests.support.desk_sampler import OpenStand, stand
+from tests.support.cells import Drawing, OpenStand, drawing, stand
 
 # The free rows of dots above the logo and below it.
 _ABOVE, _BELOW = 3, 2

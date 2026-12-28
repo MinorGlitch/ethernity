@@ -12,10 +12,9 @@ from textual import on
 from ethernity.app.desk.app import DeskApp, TaskModels
 from ethernity.app.desk.press import KeyTestPicture, PageGrid, PdfPlaces, Press, TestFacts as Facts
 from ethernity.tasks.settings import SettingsTaskState
+from tests.support.cells import KEY_BACK, LONG, OPENED, Stand, key_test, passphrase_test, pile
 from tests.support.desk import open_desk
 from tests.support.desk_run import HeldClock
-from tests.support.desk_sampler import Stand
-from tests.support.press_drawing import KEY_BACK, LONG, OPENED, key_test, passphrase_test, pile
 
 
 class _PressStand(Stand):

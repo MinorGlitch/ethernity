@@ -17,9 +17,19 @@ from textual.geometry import Region
 
 from ethernity.app.desk.pictures import Arrangement, Fan, PageFan, Paper, PrintedPage
 from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
-from tests.support.desk import Band, CodeSlot, Drawing, SamplePage, drawing
-from tests.support.desk_pictures import CORNER, DOT, TILE, draw_together, mixed
-from tests.support.desk_sampler import stand
+from tests.support.cells import (
+    CORNER,
+    DOT,
+    TILE,
+    Band,
+    CodeSlot,
+    Drawing,
+    SamplePage,
+    draw_together,
+    drawing,
+    mixed,
+    stand,
+)
 
 ORANGE = "#f2a20d"
 BAND = Band(ORANGE)

@@ -15,8 +15,7 @@ from textual.containers import Container, VerticalScroll
 from ethernity.app.desk.pictures import Document, PageWall, PaperState, Pile
 from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from tests.support.desk import Band, Drawing, SamplePage, drawing
-from tests.support.desk_sampler import stand
+from tests.support.cells import Band, Drawing, SamplePage, drawing, stand
 
 ORANGE, PAPER, INK = "#f2a20d", "#fbf6ef", "#0b1a26"
 # The room beside the last look in the usual and in a large window.

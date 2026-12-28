@@ -29,8 +29,8 @@ from ethernity.tasks.file_scan import FileRow, list_folder, with_shares
 from ethernity.tasks.page_plan import DocumentRow
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.settings import SettingsTaskState
+from tests.support.cells import stand
 from tests.support.desk import desk
-from tests.support.desk_sampler import stand
 
 
 def _file(name: str, size: int, folder: str = "", *, marked: bool = True) -> FileRow:

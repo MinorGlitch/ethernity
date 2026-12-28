@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 
 from ethernity.app.desk.controls import FileTree
 from ethernity.tasks.file_scan import FileRow
-from tests.support.desk_sampler import OpenStand, stand
+from tests.support.cells import OpenStand, stand
 
 ROWS = (
     FileRow(key="/r/new", name="backup-new", folder=True),

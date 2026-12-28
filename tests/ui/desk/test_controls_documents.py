@@ -10,7 +10,7 @@ from textual.widgets import Input, Label, ListView
 
 from ethernity.app.desk.controls import DocumentItem, DocumentList
 from ethernity.tasks.page_plan import DocumentRow
-from tests.support.desk_sampler import OpenStand, stand
+from tests.support.cells import OpenStand, stand
 
 BACKUP = DocumentRow(kind="backup", name="Backup", pages=14)
 GUIDE = DocumentRow(kind="guide", name="Recovery guide", pages=54)

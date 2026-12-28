@@ -16,10 +16,7 @@ from textual.geometry import Region
 
 from ethernity.app.desk.pictures import PaperState
 from ethernity.app.desk.press import GridLayout, PageGrid, PdfPlaces, grid_layout
-from tests.support.desk import drawing
-from tests.support.desk_run import HeldClock
-from tests.support.desk_sampler import OpenStand
-from tests.support.press_drawing import (
+from tests.support.cells import (
     EVERY_ROOM,
     LARGE_ROOM,
     LONG,
@@ -28,14 +25,17 @@ from tests.support.press_drawing import (
     SMALL_ROOM,
     USUAL_ROOM,
     Cells,
+    OpenStand,
     brightness,
     draw,
+    drawing,
     hex_of,
     on_screen,
     pile,
     text_of,
     words_of,
 )
+from tests.support.desk_run import HeldClock
 
 RATIO = PAGE.height_mm / PAGE.width_mm
 # Also the room in windows of 160x45 and 300x90.

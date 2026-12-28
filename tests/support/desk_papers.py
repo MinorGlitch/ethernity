@@ -22,7 +22,7 @@ from ethernity.tasks.read_files import (
     ReadStep,
 )
 from ethernity.tasks.recovery_inputs import CheckedSheet
-from tests.support.desk import Drawing
+from tests.support.cells import Drawing
 
 BACKUP = b"a backup"
 CODES, PAGES = 70, 8

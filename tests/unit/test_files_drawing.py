@@ -12,8 +12,7 @@ import pytest
 
 from ethernity.app.desk.files_picture import FilesFacts, FilesPicture, FilesState
 from ethernity.tasks.shown_text import shown_text
-from tests.support.desk_run import HeldClock
-from tests.support.press_drawing import (
+from tests.support.cells import (
     EVERY_ROOM,
     LARGE_ROOM,
     LONG,
@@ -28,6 +27,7 @@ from tests.support.press_drawing import (
     text_of,
     words_of,
 )
+from tests.support.desk_run import HeldClock
 
 HUGE = (245, 83)
 ROOMS = [*EVERY_ROOM, HUGE]

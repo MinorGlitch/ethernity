@@ -45,7 +45,8 @@ from ethernity.tasks.run_ending import RunEnding, SuccessKind
 from ethernity.tasks.run_progress import RunProgress
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.workflows.shared.events import emit_event
-from tests.support.desk import Desk, OpenDialog, drawing, open_desk
+from tests.support.cells import drawing
+from tests.support.desk import Desk, OpenDialog, open_desk
 from tests.support.desk_backup import made_up_backup_count
 from tests.support.waiting import PATIENCE, wait_for_the_test
 

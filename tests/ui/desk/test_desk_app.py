@@ -24,9 +24,9 @@ from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support import desk_pictures
+from tests.support.cells import stand
 from tests.support.desk import desk, open_desk
 from tests.support.desk_pictures import Picture, check_picture, photograph
-from tests.support.desk_sampler import stand
 from tests.support.samples import USUAL_WINDOW, Size
 
 SECRET = "correct horse battery staple"

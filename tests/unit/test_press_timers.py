@@ -10,9 +10,8 @@ from textual.containers import Container
 from textual.widget import Widget
 
 from ethernity.app.desk.press import KeyTestPicture, PageGrid, PdfPlaces, Press, TestFacts as Facts
+from tests.support.cells import LONG, ONE_READ, OPENED, OpenStand, key_test, pile, stand
 from tests.support.desk_run import HeldClock
-from tests.support.desk_sampler import OpenStand, stand
-from tests.support.press_drawing import LONG, ONE_READ, OPENED, key_test, pile
 
 
 class _Steps:

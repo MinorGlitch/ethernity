@@ -22,21 +22,22 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks import palettes
 from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.page_test import TestedPaper as Paper
-from tests.support.desk import Desk, drawing, on_the_desk, open_desk
-from tests.support.desk_replace import open_replace
-from tests.support.desk_sampler import stand
-from tests.support.press_drawing import (
+from tests.support.cells import (
     LARGE_ROOM,
     SMALL_ROOM,
     USUAL_ROOM,
     cells_of,
     draw,
+    drawing,
     halves_in,
     hex_of,
     key_test,
     pile,
     places_of,
+    stand,
 )
+from tests.support.desk import Desk, on_the_desk, open_desk
+from tests.support.desk_replace import open_replace
 
 READY_MADE = [name for name in palettes.names() if name not in (palettes.USUAL, palettes.TERMINAL)]
 EVERY_LOOK = [palettes.USUAL, *READY_MADE]

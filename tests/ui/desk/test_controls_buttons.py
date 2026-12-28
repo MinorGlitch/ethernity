@@ -8,7 +8,7 @@ from itertools import takewhile
 from textual.widgets import Button, Input, Tab, Tabs
 
 from ethernity.app.desk.controls import DocTabs, LoudButton, PageProgress
-from tests.support.desk_sampler import stand
+from tests.support.cells import stand
 
 
 def test_the_loud_button_shows_its_words_and_key_letter_by_letter() -> None:

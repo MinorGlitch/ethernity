@@ -30,9 +30,7 @@ from ethernity.app.desk.pictures import (
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.models import DocumentKind, MarkKind
 from ethernity.tasks.page_sketch import CodeSlot, Mark, PageSketch, PrintedDocument, page_sketch
-from tests.support.desk import Drawing, drawing
-from tests.support.desk_pictures import FEW_CODES, draw_together, shades
-from tests.support.desk_sampler import stand
+from tests.support.cells import FEW_CODES, Drawing, draw_together, drawing, shades, stand
 
 DESIGNS = ("sentinel", "archive", "forge", "ledger", "maritime")
 # From this many columns on a page is drawn as it is printed.

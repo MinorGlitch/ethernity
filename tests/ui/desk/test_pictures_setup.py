@@ -24,9 +24,7 @@ from ethernity.page_sizes import PAPER_SIZES
 from ethernity.render.designs import list_design_definitions
 from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY
 from ethernity.tasks.task_story import task_story
-from tests.support.desk import Band, CodeSlot, Drawing, SamplePage, drawing
-from tests.support.desk_pictures import draw_together
-from tests.support.desk_sampler import stand
+from tests.support.cells import Band, CodeSlot, Drawing, SamplePage, draw_together, drawing, stand
 
 BAND = Band("#f2a20d")
 CODES = tuple(CodeSlot(x, 0.6, 0.21, 0.15) for x in (0.1, 0.4, 0.7))

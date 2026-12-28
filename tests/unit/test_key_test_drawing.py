@@ -12,9 +12,7 @@ from unicodedata import normalize
 import pytest
 
 from ethernity.app.desk.press import KeyTestPicture, TestedFile as OpenedFile, TestFacts as Facts
-from tests.support.desk_run import HeldClock
-from tests.support.desk_sampler import OpenStand
-from tests.support.press_drawing import (
+from tests.support.cells import (
     EVERY_ROOM,
     KEY_BACK,
     LONG,
@@ -26,6 +24,7 @@ from tests.support.press_drawing import (
     USUAL_ROOM,
     Cell,
     Cells,
+    OpenStand,
     brightness,
     draw,
     hex_of,
@@ -35,6 +34,7 @@ from tests.support.press_drawing import (
     text_of,
     words_of,
 )
+from tests.support.desk_run import HeldClock
 
 LINES = frozenset("━┃┓┛┗┏┫┣┳┻╋")
 

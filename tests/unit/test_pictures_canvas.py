@@ -11,7 +11,7 @@ from textual.color import Color
 from textual.geometry import Region
 
 from ethernity.app.desk.pictures import Canvas, letters_of
-from tests.support.press_drawing import Cells, cells_of, hex_of, text_of, words_of
+from tests.support.cells import Cells, cells_of, hex_of, text_of, words_of
 
 GROUND, PAPER, INK = Color.parse("#101010"), Color.parse("#f0f0f0"), Color.parse("#204060")
 WIDE = "日本"

@@ -26,7 +26,8 @@ from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.first_setup import FirstSetup
 from ethernity.tasks.settings import SavedSettings, SettingsTaskState
 from ethernity.tasks.update_check import UpdateCheck
-from tests.support.desk import Desk, drawing, on_the_desk, open_desk, quick_clock
+from tests.support.cells import drawing
+from tests.support.desk import Desk, on_the_desk, open_desk, quick_clock
 from tests.support.desk_setup import (
     DESIGN,
     PAGES,
