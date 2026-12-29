@@ -447,10 +447,36 @@ def test_every_mark_can_be_drawn_on_the_first_a_middle_and_the_last_page(
 
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("paper", PAPER_NAMES)
-@pytest.mark.parametrize("number", [1, 2])
-def test_a_recovery_document_has_words_in_every_column_of_its_text(
-    design: str, paper: str, number: int
+def test_the_text_of_a_guide_stands_about_where_it_is_printed(
+    subtests: pytest.Subtests, design: str, paper: str
 ) -> None:
+    for number in (1, 2):
+        with subtests.test(f"columns of page {number}"):
+            _check_columns(design, paper, number)
+
+    # The text stands below the details, and a guide has more or fewer of them. Its first line
+    # stands below the name of its part of the text.
+    usual, update = PrintedDocument("guide"), PrintedDocument("guide", "add_files")
+    with subtests.test("start in a usual guide"):
+        assert 0 < _start_below_the_sketch(design, paper, usual) < 9
+    with subtests.test("start in the guide of an update"):
+        assert 0 < _start_below_the_sketch(design, paper, update, sheets=None) < 9
+    with subtests.test("start in a guide with a passphrase"):
+        words = " ".join(["velvet"] * 24)
+        below = _start_below_the_sketch(design, paper, usual, sheets=None, passphrase=words)
+        assert 0 < below < 18
+
+
+def _start_below_the_sketch(
+    design: str, paper: str, document: PrintedDocument, **details: object
+) -> float:
+    """How far below the start in the sketch the first line is printed, in millimetres."""
+    printed = _lines_to_type(_printed_guide(design, paper, **details)[0])[0][0].y_mm
+    return printed - page_sketch(design, paper, document).marks[-1].y * PAPER_SIZES[paper].height_mm
+
+
+def _check_columns(design: str, paper: str, number: int) -> None:
+    """There are words in every column of the text, from its first line to its last."""
     size = PAPER_SIZES[paper]
     plans = _printed_guide(design, paper)[number - 1]
     printed = _lines_to_type(plans)
@@ -472,27 +498,6 @@ def test_a_recovery_document_has_words_in_every_column_of_its_text(
     for left, right in zip(columns, columns[1:], strict=False):
         assert left.x + left.width <= right.x
         assert (left.y, left.width, left.height) == (right.y, right.width, right.height)
-
-
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_the_text_of_a_guide_starts_about_where_it_is_printed(design: str, paper: str) -> None:
-    """It stands below the details, and a guide has more or fewer of them."""
-
-    def start(document: PrintedDocument) -> float:
-        return page_sketch(design, paper, document).marks[-1].y * PAPER_SIZES[paper].height_mm
-
-    def printed(**details: object) -> float:
-        lines = _lines_to_type(_printed_guide(design, paper, **details)[0])
-        return lines[0][0].y_mm
-
-    words = " ".join(["velvet"] * 24)
-    usual, update = start(PrintedDocument("guide")), start(PrintedDocument("guide", "add_files"))
-
-    # The first line stands below the name of its part of the text.
-    assert 0 < printed() - usual < 9
-    assert 0 < printed(sheets=None) - update < 9
-    assert 0 < printed(sheets=None, passphrase=words) - usual < 18
 
 
 def test_a_design_with_two_columns_of_text_is_checked_above() -> None:
