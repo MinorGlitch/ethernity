@@ -33,14 +33,12 @@ from tests.support.cells import (
     words_of,
 )
 from tests.support.runs import HeldClock
+from tests.support.samples import DESIGNS, size_id
 
 HUGE = (245, 83)
 ROOMS = [*EVERY_ROOM, HUGE]
 TINY = [(1, 1), (2, 2), (3, 1), (5, 3), (12, 4)]
 Look = Callable[[ScanPicture, HeldClock], Awaitable[None]]
-
-
-DESIGNS = ["archive", "forge", "ledger", "maritime", "sentinel"]
 
 
 def page(
@@ -250,7 +248,7 @@ def green_and_red(seen: _Seen) -> tuple[int, int]:
     return green, red
 
 
-@pytest.mark.parametrize("size", EVERY_ROOM)
+@pytest.mark.parametrize("size", EVERY_ROOM, ids=size_id)
 def test_every_code_that_was_read_is_green(size: tuple[int, int]) -> None:
     seen = still(found(page(2, 3)), size)
     green, red = green_and_red(seen)
@@ -259,7 +257,7 @@ def test_every_code_that_was_read_is_green(size: tuple[int, int]) -> None:
     assert "✓ Page 2 of 3" in seen.words
 
 
-@pytest.mark.parametrize("size", EVERY_ROOM)
+@pytest.mark.parametrize("size", EVERY_ROOM, ids=size_id)
 @pytest.mark.parametrize("missing", [(0,), (4, 7), (0, 3, 6, 8)])
 def test_a_code_that_was_not_read_is_red_with_a_cross(
     size: tuple[int, int], missing: tuple[int, ...]
@@ -296,7 +294,7 @@ def test_without_a_paper_it_says_why() -> None:
     assert seen.red in seen.colours
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 @pytest.mark.parametrize("count", [2, 5, 12, 37, 120])
 def test_all_pages_of_a_scan_are_shown_and_a_bad_one_has_its_number(
     size: tuple[int, int], count: int
@@ -460,9 +458,9 @@ def test_a_shard_has_no_part_in_whether_the_pages_have_room_for_codes() -> None:
         with_shard = [*scan(60, design=design), sheet(1, design=design)]
         pages = with_shard[:-1] + [page(2, 60, design=design)]
         seen, without = stills((found(*some), USUAL_ROOM) for some in (with_shard, pages))
-        assert seen.sheets[0].width < 7
-        assert not any(seen.codes_on(paper) for paper in seen.sheets)
-        assert seen.sheets == without.sheets
+        assert seen.sheets[0].width < 7, design
+        assert not any(seen.codes_on(paper) for paper in seen.sheets), design
+        assert seen.sheets == without.sheets, design
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -538,7 +536,7 @@ def test_codes_of_two_sizes_are_small_where_they_are_printed() -> None:
     assert checked > 5
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 @pytest.mark.parametrize("count", [2, 5, 9, 12, 20, 37, 60, 120])
 def test_a_bad_paper_among_others_shows_where_a_code_is_missing(
     size: tuple[int, int], count: int
@@ -732,7 +730,7 @@ def test_a_page_grows_with_the_room() -> None:
     assert still(found(page(2, 3)), HIGH_ROOM).papers.width > 0.8 * HIGH_ROOM[0]
 
 
-@pytest.mark.parametrize("size", TINY)
+@pytest.mark.parametrize("size", TINY, ids=size_id)
 @pytest.mark.parametrize("papers", FOUND)
 def test_it_draws_in_the_smallest_room(size: tuple[int, int], papers: tuple[ShownPaper]) -> None:
     for facts in (

@@ -20,6 +20,7 @@ from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_c
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import RecoveryMeta, build_recovery_meta
 from ethernity.render.types import ShardPosition
+from tests.support.samples import SHARD_KINDS
 
 
 class TestCopyCatalog(unittest.TestCase):
@@ -316,7 +317,7 @@ class TestCopyCatalog(unittest.TestCase):
         self.assertIn("backup", copy["subtitle"].lower())
 
     def test_shard_copy_refuses_to_guess_a_missing_position(self) -> None:
-        for doc_type in ("shard", "signing_key_shard"):
+        for doc_type in SHARD_KINDS:
             with self.subTest(doc_type=doc_type):
                 with self.assertRaisesRegex(ValueError, "shard position is required"):
                     build_copy_bundle(doc_type=doc_type, context={"shard_index": 2})

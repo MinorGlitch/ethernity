@@ -4,11 +4,11 @@ import pytest
 from pypdf import PdfReader
 
 from ethernity.page_sizes import resolve_paper_size
-from ethernity.render.designs import list_design_definitions
 from ethernity.tasks.design_preview import create_design_preview
+from tests.support.samples import DESIGNS
 
 
-@pytest.mark.parametrize("design", list_design_definitions())
+@pytest.mark.parametrize("design", DESIGNS)
 def test_preview_uses_selected_design_and_page_size_without_overwriting_open_pdf(
     tmp_path, design: str
 ) -> None:

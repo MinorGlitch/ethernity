@@ -39,6 +39,7 @@ from ethernity.tasks.page_plan import (
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.readiness import backup_readiness
 from tests.support.commands import locked_folder
+from tests.support.samples import DESIGNS
 
 SECRET = "zulu-marmalade-4471"
 FILE_KINDS: dict[str, DocumentKind] = {
@@ -92,7 +93,7 @@ def _expected(plan: PagePlan) -> Counter[tuple[DocumentKind, int | None]]:
     return Counter((document.kind, document.pages) for document in plan.documents)
 
 
-@pytest.mark.parametrize("design", list_design_definitions())
+@pytest.mark.parametrize("design", DESIGNS)
 def test_a_real_backup_has_exactly_the_planned_pages(state: BackupTaskState, design: str) -> None:
     state.design = design
     state.set_sheet_count(2)

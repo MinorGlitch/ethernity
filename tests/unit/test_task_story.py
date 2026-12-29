@@ -7,7 +7,6 @@ from typing import get_args
 import pytest
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.render.designs import list_design_definitions
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.backup_facts import SheetQuorum
@@ -16,6 +15,7 @@ from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.task_story import TaskStory, short_held_words, task_story
 from ethernity.tasks.task_types import TaskKey
+from tests.support.samples import DESIGNS
 
 USUAL = SheetQuorum(required=2, total=3)
 TASKS: list[TaskKey] = [task for task in get_args(TaskKey) if task != "settings"]
@@ -75,7 +75,7 @@ def test_each_task_shows_the_documents_it_is_about(
     assert _papers(task_story(task, USUAL)) == papers
 
 
-@pytest.mark.parametrize("design", list_design_definitions())
+@pytest.mark.parametrize("design", DESIGNS)
 def test_the_short_name_of_a_paper_is_part_of_what_is_printed_on_it(design: str) -> None:
     wrong = []
     for task in TASKS:

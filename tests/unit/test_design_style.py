@@ -8,8 +8,7 @@ from ethernity.page_sizes import PaperSize, resolve_paper_size
 from ethernity.render.backend_dispatch import plan_qr_pages
 from ethernity.render.design_style import load_design_style, load_page_template
 from ethernity.render.template import Template
-
-DESIGNS = ("archive", "forge", "ledger", "maritime", "sentinel")
+from tests.support.samples import DESIGNS
 
 
 def _template():
@@ -83,7 +82,7 @@ def test_builtin_styles_expose_template_settings_and_live_capabilities():
     for name in ("ledger", "maritime"):
         style = load_design_style(name)
         assert style.name == name
-        assert not style.capabilities.recovery_kit_index_document
+        assert not style.capabilities.recovery_kit_index_document, name
 
 
 def test_style_requires_explicit_artwork(tmp_path):

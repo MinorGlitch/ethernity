@@ -13,8 +13,8 @@ from ethernity.app.desk.pictures import PrintedCode
 from ethernity.app.desk.small_codes import Codes, SmallCodes, small_codes
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
+from tests.support.samples import DESIGNS
 
-DESIGNS = ["archive", "forge", "ledger", "maritime", "sentinel"]
 # A wider page is drawn as it is printed.
 WIDTHS = range(4, 23)
 A4, LETTER = 297 / 210, 11 / 8.5

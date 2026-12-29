@@ -23,6 +23,7 @@ from ethernity.render.designs import (
     load_design_definition,
     supported_paper_size_names,
 )
+from tests.support.samples import DESIGNS
 
 
 def _write_definition(directory: Path, payload: dict[str, object]) -> None:
@@ -148,7 +149,7 @@ class TestRenderDesigns(unittest.TestCase):
                 load_design_definition(directory)
 
     def test_every_builtin_design_advertises_current_registered_sizes(self) -> None:
-        for design_name in ("archive", "forge", "ledger", "maritime", "sentinel"):
+        for design_name in DESIGNS:
             with self.subTest(design_name=design_name):
                 self.assertEqual(
                     supported_paper_size_names(design_name),

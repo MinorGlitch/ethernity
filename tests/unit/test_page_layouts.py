@@ -68,9 +68,13 @@ def test_the_codes_are_shared_out_as_the_core_prints_them() -> None:
                 continue
             printed = plan_qr_pages(name, paper, DOC_TYPE_MAIN)
             layout = PageLayout(printed.first.capacity, printed.later.capacity)
-            assert layout in layouts
+            assert layout in layouts, (name, paper.name)
             for codes in range(1, 60):
-                assert tuple(map(len, layout.pages(codes))) == printed.split(codes)
+                assert tuple(map(len, layout.pages(codes))) == printed.split(codes), (
+                    name,
+                    paper.name,
+                    codes,
+                )
 
 
 @pytest.mark.parametrize(
