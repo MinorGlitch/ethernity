@@ -8,14 +8,15 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 import pytest
+from click.testing import CliRunner
 from textual import constants
 
 from ethernity.app.desk.run_screen import RunScreen
+from ethernity.run.cli import cli
 from ethernity.tasks.backup_reader import read_backup
 from ethernity.tasks.backup_snapshot import BackupSource
 from ethernity.tasks.open_backup import OpenBackup
 from ethernity.tasks.papers import Asked, PapersFacts
-from tests.support.commands import run_command
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
 
@@ -36,8 +37,10 @@ def back_up(tmp_path: Path, *options: str) -> dict[str, bytes]:
     (records / "legal").mkdir(parents=True)
     (records / "legal" / "will.pdf").write_bytes(bytes(range(256)) * 4)
     (records / "notes.txt").write_bytes(b"The key is under the third pot.\n")
-    command = ["backup", "--input-dir", records, "--base-dir", records]
-    run_command([*command, "--output-dir", tmp_path / "backup", *options, "--yes"])
+    command = ["backup", "--input-dir", str(records), "--base-dir", str(records)]
+    command += ["--output-dir", str(tmp_path / "backup"), *options, "--yes"]
+    result = CliRunner().invoke(cli, command)
+    assert result.exit_code == 0, result.output
     return contents(records)
 
 
