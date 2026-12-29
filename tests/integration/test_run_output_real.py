@@ -3,24 +3,34 @@
 ``run_output_real.txt`` holds the recorded output of a backup, the preview of an update and a
 restore, one command after the other. ``run_output_rebuild_and_kit.txt`` holds the runs of
 ``rebuild`` and ``print-kit``, each in a folder of its own. ``run_output_more_runs.txt`` holds many
-more runs of every command but ``rebuild``, refusals too, with what each did to the files. As with
-``tests/unit/test_run_output_is_unchanged.py``, do not refresh them to make these tests pass.
+more runs of every command but ``rebuild``, refusals too, with what each did to the files, and what
+is in the files: the words of a restored file, and of a PDF its paper, its design and its codes. As
+with ``tests/unit/test_run_output_is_unchanged.py``, do not refresh them to make these tests pass.
 """
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
-from collections.abc import Mapping
+import sys
+from collections.abc import Iterable, Mapping
+from functools import cache
 from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+import zxingcpp
 from click.testing import CliRunner
+from PIL import Image
+from pypdf import PageObject, PdfReader
 from rich.console import Console
 
+from ethernity.crypto.sharding import ShardPayload, decode_shard_payload, recover_passphrase
+from ethernity.encoding.framing import Frame, FrameType, decode_frame
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.run import output
 from ethernity.run.cli import cli
@@ -31,6 +41,9 @@ RECORDED_REBUILDS_AND_KITS = Path(__file__).with_name("run_output_rebuild_and_ki
 RECORDED_MORE_RUNS = Path(__file__).with_name("run_output_more_runs.txt")
 TERMINAL_WIDTH = 120
 WIDE_TERMINAL = 280  # Nothing is cut or wrapped, not even a path from the root of the disk.
+PAPERS = {(420, 595): "A5", (595, 842): "A4", (612, 792): "LETTER"}  # In points.
+PAGES_OF_A_BACKUP = ("qr_document", "recovery_document", "shard-", "signing-key-shard-")
+CODES = {FrameType.MAIN_DOCUMENT: "code", FrameType.AUTH: "signature"}
 HELP_WIDTH = 78  # What Click uses in a terminal of 80 columns or more.
 CONTENT = b"a tiny secret\n"
 
@@ -83,6 +96,8 @@ def _fingerprint_words(name: str) -> str:
 # own, so that a mix-up of two shows. What a run makes is "new".
 _NEW = "--input secret.txt --passphrase tiny-test-passphrase --output-dir made"
 _NEW_FROM = "--passphrase tiny-test-passphrase --output-dir made"
+_SAVED = "--config saved.toml"
+_NOT_AS_SAVED = "--paper A5 --design ledger --qr-chunk-size 100"
 BACKUPS = [
     f"--quiet backup {_NEW} --yes",
     "backup --input secret.txt --output-dir made --yes",
@@ -94,6 +109,22 @@ BACKUPS = [
     f"backup {_NEW} --qr-chunk-size 5000 --yes",
     # There is a backup in this folder already.
     "backup --input secret.txt --passphrase tiny-test-passphrase --output-dir kept --yes",
+    f"backup --input papers {_NEW_FROM} --yes",
+    f"backup --input secret.txt --input papers/deed.txt {_NEW_FROM} --yes",
+    f"backup {_NEW} --paper A5 --yes",
+    f"backup {_NEW} --preview",
+    # Only one of the two counts, or none of the kind that the mode has.
+    f"backup {_NEW} --recovery-count 2 --yes",
+    f"backup {_NEW} --recovery-threshold 3 --yes",
+    f"backup {_NEW} --recovery-threshold 1 --recovery-count 1 --yes",
+    f"backup {_NEW} --recovery-count 0 --yes",
+    f"backup {_NEW} --recovery-threshold 2 --recovery-count 0 --yes",
+    f"backup {_NEW} --signing-key-mode embedded --yes",
+    f"backup {_NEW} --signing-key-mode sharded --yes",
+    f"{_SAVED} backup --input papers/deed.txt --passphrase tiny-test-passphrase --yes",
+    f"{_SAVED} backup --input papers/deed.txt {_NEW_FROM} --base-dir . {_NOT_AS_SAVED}"
+    " --recovery-threshold 2 --recovery-count 4 --signing-key-threshold 3 --signing-key-count 3"
+    " --yes",
     # Refused from here on.
     f"backup {_NEW}",
     f"backup --input missing.txt {_NEW_FROM} --yes",
@@ -122,7 +153,17 @@ BACKUPS = [
     "backup --input secret.txt --passphrase-file empty.txt --output-dir made --yes",
     "backup --input secret.txt --passphrase-file two-lines.txt --output-dir made --yes",
     "backup --input - --passphrase-file - --output-dir made --yes",
+    "backup --input secret.txt --passphrase-file not-utf-8.txt --output-dir made --yes",
     f"--config missing.toml backup {_NEW} --yes",
+    f"--config broken.toml backup {_NEW} --yes",
+    f"backup --input link.txt {_NEW_FROM} --yes",
+    f"backup --input-dir link-folder {_NEW_FROM} --yes",
+    f"backup {_NEW} --base-dir added.txt --yes",
+    f"backup {_NEW} --recovery-threshold 4 --yes",
+    f"backup {_NEW} --signing-key-mode sharded --signing-key-count 2 --yes",
+    f"backup {_NEW} --signing-key-mode sharded --signing-key-threshold 1 --yes",
+    # The saved counts of the key shards do not go with a key that has no shards.
+    f"{_SAVED} backup --input papers/deed.txt {_NEW_FROM} --signing-key-mode embedded --yes",
 ]
 
 _OLD_SCAN = "--scan old --passphrase tiny-test-passphrase"
@@ -132,6 +173,9 @@ _TWO_SHARDS = "--recovery-document shards/shard-1.png --recovery-document shards
 _OTHER_SHARDS = _TWO_SHARDS.replace("shards/", "other-shards/")
 # What a real run of ``add-files`` made for the old backup.
 _OLD_AND_UPDATE = f"{_OLD_SCAN} --scan old-update"
+_ROOT = _fingerprint_words("small")
+_UPDATE_1, _UPDATE_2 = _fingerprint_words("update-1"), _fingerprint_words("update-2")
+_RESTORED = "--output restored --yes"
 RESTORES = [
     f"--quiet restore {_OLD_SCAN} --output restored --yes",
     f"restore {_OLD_SCAN} --expected-head {FINGERPRINT} --output restored --yes",
@@ -150,6 +194,20 @@ RESTORES = [
     f"restore --scan pages {_WORDS} --allow-unsigned --output restored --yes",
     f"restore --scan pages {_WORDS} {_SIGNATURE_TEXT} --output restored --yes",
     f"restore --scan pages {_WORDS} {_SIGNATURE_CODES} --output restored --yes",
+    f"restore --scan pages {_WORDS} --auth-fallback-file signature-text.txt {_RESTORED}",
+    f"restore --scan sealed {_WORDS} {_RESTORED}",
+    f"restore --scan updated {_TWO_SHARDS} {_RESTORED}",
+    f"restore --scan signed --payloads-file codes.txt {_WORDS} {_RESTORED}",
+    "restore --scan signed --recovery-document shards/shard-1.png"
+    f" --recovery-payloads-file shard-codes.txt {_RESTORED}",
+    f"restore --scan updated {_WORDS} --expected-head {_UPDATE_2} {_RESTORED}",
+    f"restore --scan without-update-1 {_WORDS} --extension-index 0 {_RESTORED}",
+    f"restore {_SIGNED} --allow-unsigned {_RESTORED}",
+    f"restore --scan pages {_WORDS} --auth-text other-signature-text.txt --allow-unsigned"
+    f" {_RESTORED}",
+    f"restore --scan pages {_WORDS} --allow-unsigned --expected-head {_ROOT} {_RESTORED}",
+    f"{_SAVED} restore {_SIGNED} --yes",
+    f"{_SAVED} restore {_SIGNED} {_RESTORED}",
     # Refused from here on.
     f"restore {_SIGNED} --output restored",
     f"restore --scan pages {_WORDS} --output restored --yes",
@@ -180,6 +238,37 @@ RESTORES = [
     f"restore {_SIGNED} --output taken --yes",
     f"restore {_SIGNED} --output added.txt --yes",
     f"restore {_SIGNED} --output added.txt/restored --yes",
+    f"restore {_SIGNED} --output link-folder --yes",
+    f"restore --scan updated {_WORDS} --expected-head {_ROOT} {_RESTORED}",
+    f"restore --scan updated {_WORDS} --extension-index 1 --expected-head {_UPDATE_2} {_RESTORED}",
+    f"restore --scan updated {_WORDS} --extension-doc-hash abc {_RESTORED}",
+    f"restore {_SIGNED} --extension-index 3 {_RESTORED}",
+    f"restore {_SIGNED} --extension-doc-hash {_UPDATE_1} {_RESTORED}",
+    # Shards that are missing or no shards: a scan, codes and other text.
+    f"restore --scan signed --recovery-document missing.png {_RESTORED}",
+    f"restore --scan signed --recovery-document blank.png {_RESTORED}",
+    f"restore --scan signed --recovery-document signed {_RESTORED}",
+    f"restore --scan signed --recovery-payloads-file missing.txt {_RESTORED}",
+    f"restore --scan signed --recovery-payloads-file codes.txt {_RESTORED}",
+    f"restore --scan signed --recovery-payloads-file added.txt {_RESTORED}",
+    "restore --scan signed --recovery-document shards/shard-1.png"
+    f" --recovery-document shards/shard-1.png {_RESTORED}",
+    f"restore --scan pages {_WORDS} --auth-text missing.txt {_RESTORED}",
+    f"restore --scan pages {_WORDS} --auth-text added.txt {_RESTORED}",
+    f"restore --scan pages {_WORDS} --auth-payloads-file missing.txt {_RESTORED}",
+    f"restore --scan pages {_WORDS} --auth-payloads-file codes.txt {_RESTORED}",
+    f"restore --scan pages {_WORDS} --auth-payloads-file added.txt {_RESTORED}",
+    f"restore --payloads-file missing.txt {_WORDS} {_RESTORED}",
+    f"restore --payloads-file empty.txt {_WORDS} {_RESTORED}",
+    f"restore --recovery-text empty.txt {_WORDS} {_RESTORED}",
+    f"restore --recovery-text not-utf-8.txt {_WORDS} {_RESTORED}",
+    f"restore --recovery-text link-text.txt {_WORDS} {_RESTORED}",
+    f"restore --scan blank.png {_WORDS} {_RESTORED}",
+    f"restore --scan broken.pdf {_WORDS} {_RESTORED}",
+    f"restore --scan added.txt {_WORDS} {_RESTORED}",
+    f"restore --scan shards {_WORDS} {_RESTORED}",
+    f"--config missing.toml restore {_SIGNED} {_RESTORED}",
+    f"--config broken.toml restore {_SIGNED} {_RESTORED}",
 ]
 
 _ADDED = "--input added.txt --output-dir update"
@@ -203,6 +292,23 @@ UPDATES = [
     f"add-files --scan pages {_SIGNATURE_TEXT} {_WORDS} {_ADDED} {_NEWEST} --yes",
     f"add-files {_SIGNED} --input added.txt {_NEWEST} --yes",
     f"add-files {_SIGNED} {_ADDED} --qr-chunk-size 5000 {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets --recovery-threshold 3"
+    f" --recovery-count 5 {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets --recovery-count 5 {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets --recovery-threshold 3 {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_ADDED} --no-new-recovery-sheets {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_ADDED} --update-mode cumulative {_NEWEST} --yes",
+    f"add-files --scan incremental {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan updated {_WORDS} {_ADDED} --expected-head {_UPDATE_2} --yes",
+    f"add-files {_SIGNED} {_ADDED} --expected-head {_ROOT} {_NEWEST} --yes",
+    f"add-files --scan signed --recovery-payloads-file shard-codes.txt {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan mixed {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan pages {_SIGNATURE_CODES} {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan signed --payloads-file codes.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"{_SAVED} add-files {_SIGNED} --input papers/letters/will.txt --output-dir update"
+    f" --new-recovery-sheets {_NEWEST} --yes",
+    f"{_SAVED} add-files {_SIGNED} --input papers/letters/will.txt --base-dir ."
+    f" --output-dir update {_NOT_AS_SAVED} --new-recovery-sheets {_NEWEST} --yes",
     # A file is where the folder of the shards would be: the update is made, the shards are not.
     f"add-files {_SIGNED} --input added.txt --output-dir half --new-recovery-sheets {_NEWEST}"
     " --yes",
@@ -229,9 +335,36 @@ UPDATES = [
     f"add-files {_SIGNED} --input added.txt --output-dir taken {_NEWEST} --yes",
     f"add-files {_SIGNED} --input added.txt --output-dir added.txt/update {_NEWEST} --yes",
     f"add-files {_SIGNED} {_ADDED} --design unknown {_NEWEST} --yes",
+    f"add-files --scan incremental {_WORDS} {_ADDED} --update-mode cumulative {_NEWEST} --yes",
+    f"add-files --scan updated {_WORDS} {_ADDED} --expected-head {_ROOT} --yes",
+    f"add-files --scan updated {_WORDS} {_ADDED} --expected-head {_ROOT} {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_TWO_SHARDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan signed {_OTHER_SHARDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan signed --recovery-payloads-file key-codes.txt {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan mixed {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan signed --scan other {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan without-update-1 {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan signed/page-1.png {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --scan pages --auth-text other-signature-text.txt {_WORDS} {_ADDED} {_NEWEST}"
+    " --yes",
+    f"add-files --payloads-file missing.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --payloads-file added.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --recovery-text missing.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files --recovery-text added.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_ADDED} --base-dir missing {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_ADDED} --base-dir papers {_NEWEST} --yes",
+    f"add-files {_SIGNED} {_ADDED} --input added.txt {_NEWEST} --yes",
+    f"add-files {_SIGNED} --input-dir empty --output-dir update {_NEWEST} --yes",
+    f"add-files {_SIGNED} --input-dir missing --output-dir update {_NEWEST} --yes",
+    f"add-files {_SIGNED} --input link.txt --output-dir update {_NEWEST} --yes",
+    f"add-files {_SIGNED} --input-dir link-folder --output-dir update {_NEWEST} --yes",
+    f"--config missing.toml add-files {_SIGNED} {_ADDED} {_NEWEST} --yes",
+    f"--config broken.toml add-files {_SIGNED} {_ADDED} {_NEWEST} --yes",
 ]
 
 _PRINTED = f"--output-dir new-shards {_NEWEST}"
+_KEY_CODES = "--signing-key-payloads-file key-codes.txt"
+_ONE_KEY_SHARD = "--signing-key-replacement-count 1 --signing-key-payloads-file"
 REPLACEMENTS = [
     f"replace-recovery-docs {_OLD_SCAN} {_PRINTED} --yes",
     f"--quiet replace-recovery-docs {_OLD_SCAN} {_PRINTED} --yes",
@@ -251,6 +384,21 @@ REPLACEMENTS = [
     f"replace-recovery-docs --recovery-text recovery-text.txt {_WORDS} {_PRINTED} --yes",
     "replace-recovery-docs --payloads-file codes.txt --recovery-payloads-file shard-codes.txt"
     f" {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} --signing-key-recovery {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} --passphrase-recovery {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} --no-passphrase-recovery --signing-key-threshold 1"
+    f" --signing-key-count 2 {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} {_TWO_SHARDS} {_PRINTED} --yes",
+    f"replace-recovery-docs --scan signed {_TWO_SHARDS} --passphrase-replacement-count 1"
+    f" {_ONE_KEY_SHARD} key-codes.txt {_PRINTED} --yes",
+    f"replace-recovery-docs --scan updated {_WORDS} --output-dir new-shards"
+    f" --expected-head {_UPDATE_2} --yes",
+    # Codes of a backup without updates need no word on the newest version.
+    f"replace-recovery-docs --payloads-file codes.txt {_WORDS} --output-dir new-shards --yes",
+    f"replace-recovery-docs --scan signed --payloads-file codes.txt {_WORDS} {_PRINTED} --yes",
+    f"--no-color --quiet replace-recovery-docs {_SIGNED} --paper A5 {_PRINTED} --yes",
+    f"{_SAVED} replace-recovery-docs {_SIGNED} {_PRINTED} --yes",
+    f"{_SAVED} replace-recovery-docs {_SIGNED} --paper A5 --design ledger {_PRINTED} --yes",
     # Refused from here on.
     f"replace-recovery-docs {_SIGNED} {_PRINTED}",
     f"replace-recovery-docs {_SIGNED} --output-dir new-shards --yes",
@@ -284,6 +432,35 @@ REPLACEMENTS = [
     f"replace-recovery-docs {_SIGNED} {_NEWEST} --yes",
     f"replace-recovery-docs {_SIGNED} --output-dir taken {_NEWEST} --yes",
     f"replace-recovery-docs {_SIGNED} --output-dir added.txt/new-shards {_NEWEST} --yes",
+    f"replace-recovery-docs {_SIGNED} --output-dir added.txt {_NEWEST} --yes",
+    f"replace-recovery-docs {_SIGNED} --signing-key-replacement-count 2 {_KEY_CODES} {_PRINTED}"
+    " --yes",
+    f"replace-recovery-docs {_SIGNED} {_ONE_KEY_SHARD} key-code-1.txt {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} {_ONE_KEY_SHARD} sealed-key-codes.txt {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} {_ONE_KEY_SHARD} shard-codes.txt {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} {_ONE_KEY_SHARD} missing.txt {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} --signing-key-count 2 {_ONE_KEY_SHARD} key-codes.txt"
+    f" {_PRINTED} --yes",
+    "replace-recovery-docs --scan signed --recovery-payloads-file shard-codes.txt"
+    f" --passphrase-replacement-count 1 {_PRINTED} --yes",
+    f"replace-recovery-docs --scan signed {_OTHER_SHARDS} {_PRINTED} --yes",
+    f"replace-recovery-docs {_SIGNED} {_OTHER_SHARDS} --passphrase-replacement-count 1"
+    f" {_PRINTED} --yes",
+    f"replace-recovery-docs --scan signed {_PRINTED} --yes",
+    f"replace-recovery-docs --scan mixed {_PRINTED} --yes",
+    f"replace-recovery-docs --scan updated {_WORDS} --output-dir new-shards"
+    f" --expected-head {_ROOT} --yes",
+    # The answer names another option than the one that is wrong.
+    f"replace-recovery-docs {_SIGNED} --output-dir new-shards --expected-head abc --yes",
+    f"replace-recovery-docs --scan signed --scan other {_WORDS} {_PRINTED} --yes",
+    f"replace-recovery-docs --scan without-update-1 {_WORDS} {_PRINTED} --yes",
+    f"replace-recovery-docs --scan updated-pages {_WORDS} {_PRINTED} --yes",
+    f"replace-recovery-docs --recovery-text missing.txt {_WORDS} {_PRINTED} --yes",
+    f"replace-recovery-docs --recovery-text added.txt {_WORDS} {_PRINTED} --yes",
+    f"replace-recovery-docs --payloads-file missing.txt {_WORDS} {_PRINTED} --yes",
+    f"replace-recovery-docs --payloads-file added.txt {_WORDS} {_PRINTED} --yes",
+    f"--config missing.toml replace-recovery-docs {_SIGNED} {_PRINTED} --yes",
+    f"--config broken.toml replace-recovery-docs {_SIGNED} {_PRINTED} --yes",
 ]
 
 MORE_KITS = [
@@ -291,6 +468,7 @@ MORE_KITS = [
     "print-kit --output old-kit.pdf --yes",
     "print-kit --output old-web.pdf --save-html --yes",
     "print-kit --output new/kit.pdf --paper LETTER --design archive --yes",
+    f"{_SAVED} print-kit --output kit.pdf --yes",
     # Refused from here on.
     "print-kit --output kit.pdf",
     "print-kit --output kit-folder.pdf --yes",
@@ -298,8 +476,35 @@ MORE_KITS = [
     "print-kit --output web.pdf --save-html --yes",
     "print-kit --output kit.pdf --qr-chunk-size 5000 --yes",
     "print-kit --output kit.pdf --design unknown --yes",
+    "--config missing.toml print-kit --output kit.pdf --yes",
+    "--config broken.toml print-kit --output kit.pdf --yes",
 ]
 MORE_RUNS = [*BACKUPS, *RESTORES, *UPDATES, *REPLACEMENTS, *MORE_KITS]
+
+# The settings that are not the built-in ones, for the runs with ``--config saved.toml``.
+SAVED_SETTINGS = """\
+[render]
+style = "archive"
+[page]
+size = "LETTER"
+[qr]
+chunk_size = 300
+[defaults.backup]
+base_dir = "papers"
+output_dir = "saved-backups"
+shard_threshold = 3
+shard_count = 5
+signing_key_mode = "sharded"
+signing_key_shard_threshold = 1
+signing_key_shard_count = 2
+qr_payload_codec = "raw"
+[defaults.add_files]
+base_dir = "papers"
+qr_payload_codec = "raw"
+[defaults.recover]
+output = "saved-restored"
+"""
+LINKS = {"link.txt": "secret.txt", "link-text.txt": "recovery-text.txt", "link-folder": "papers"}
 
 
 class RunSession:
@@ -428,6 +633,9 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
     write_scans(folder / "updated-pages", page=[p for d in updated.documents for p in d.pages])
     write_scans(folder / "other", page=other.signed)
     write_scans(
+        folder / "incremental", page=[*with_gap.original.signed, *with_gap.updates[0].signed]
+    )
+    write_scans(
         folder / "without-update-1",
         page=[*with_gap.original.signed, *with_gap.updates[1].signed],
     )
@@ -442,6 +650,7 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
     write_codes(folder / "shard-codes.txt", shards)
     # One of the three is lost.
     write_codes(folder / "key-codes.txt", key_shards[:2])
+    write_codes(folder / "key-code-1.txt", key_shards[:1])
     write_codes(folder / "sealed-key-codes.txt", sealed_key_shards)
     write_codes(folder / "sealed-key-code-1.txt", sealed_key_shards[:1])
 
@@ -465,10 +674,15 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
         "old-kit.pdf": "an old kit",
         "old-web.pdf": "an old kit",
         "old-web.html": "an old kit",
+        "broken.pdf": "%PDF-1.4 and no more",
+        "saved.toml": SAVED_SETTINGS,
+        "broken.toml": "[page",
     }
     for name, text in texts.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(text.encode())
+    (folder / "not-utf-8.txt").write_bytes(b"\xff\xfe")
+    Image.new("RGB", (200, 200), "white").save(folder / "blank.png")
     shutil.copytree(folder / "old", folder / "kept" / f"backup-{to_rebuild.fingerprint[:16]}")
     session = RunSession()
     with pytest.MonkeyPatch.context() as patch:
@@ -492,6 +706,7 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
         "update-2": updated.updates[1].fingerprint,
         "sealed": sealed.original.fingerprint,
         "other": other.original.fingerprint,
+        "incremental-1": with_gap.updates[0].fingerprint,
         "gap": with_gap.updates[1].fingerprint,
         "update": "0" * 64,
     }
@@ -533,13 +748,15 @@ def _run_one_of_many(command: str, samples: Samples, folder: Path) -> str:
     """Return what a run prints and what it did to the files, with fixed words."""
 
     shutil.copytree(samples.folder, folder, dirs_exist_ok=True)
+    for link, target in LINKS.items():
+        (folder / link).symlink_to(target)
     before = _files_in(folder)
     typed = command
     for name, fingerprint in samples.fingerprints.items():
         typed = typed.replace(_fingerprint_words(name), fingerprint)
     printed = _run_kit(typed) if "print-kit" in typed else _run(typed)
 
-    text = f"{printed}--- files\n{_file_changes(before, _files_in(folder))}".replace("\\", "/")
+    text = f"{printed}--- files\n{_file_changes(before, _files_in(folder))}"
     text = text.replace(folder.as_posix(), FOLDER)
     for name, fingerprint in samples.fingerprints.items():
         text = _name_sample(text, name, fingerprint)
@@ -573,16 +790,110 @@ def _files_in(folder: Path) -> dict[str, bytes | None]:
 
 
 def _file_changes(before: Mapping[str, bytes | None], after: Mapping[str, bytes | None]) -> str:
-    """Return a line for each file that a run made, changed or took away.
+    """Return a line for each file that a run made, changed or took away, with what is in it now.
 
     A new folder only has a line when there is nothing in it.
     """
 
     filled = {path.rpartition("/")[0] for path in after}
-    made = [f"made {path}" for path in after.keys() - before.keys() - filled]
-    changed = [f"changed {path}" for path in before.keys() & after if before[path] != after[path]]
-    gone = [f"gone {path}" for path in before.keys() - after.keys()]
-    return "".join(f"{line}\n" for line in sorted([*made, *changed, *gone]))
+    made = after.keys() - before.keys() - filled
+    changed = {path for path in before.keys() & after if before[path] != after[path]}
+    lines = [f"made {path}{_content(path, after[path])}" for path in made]
+    lines += [f"changed {path}{_content(path, after[path])}" for path in changed]
+    lines += [f"gone {path}" for path in before.keys() - after.keys()]
+    return "".join(f"{line}\n" for line in sorted(lines))
+
+
+def _content(path: str, data: bytes | None) -> str:
+    """Say what is in a file, but for the web page of the kit, which changes with every build."""
+
+    if data is None or path.endswith(".html"):
+        return ""
+    return f": {_pdf_facts(path, data) if data.startswith(b'%PDF') else ascii(data.decode())}"
+
+
+def _pdf_facts(path: str, data: bytes) -> str:
+    """Return the paper and the design of a PDF, and what the codes of a backup hold.
+
+    How many pages and codes a kit has changes with every build of the kit.
+    """
+
+    pages = PdfReader(io.BytesIO(data)).pages
+    [size] = {(round(page.mediabox.width), round(page.mediabox.height)) for page in pages}
+    facts = [PAPERS[size], _design_of(pages)]
+    if Path(path).name.startswith(PAGES_OF_A_BACKUP):
+        frames = _frames_in(pages)
+        kinds = [frame.frame_type for frame in frames]
+        facts += [
+            _count(len(pages), "page"),
+            *(_count(kinds.count(kind), word) for kind, word in CODES.items() if kind in kinds),
+            *(
+                f"{shard.key_type} shard {shard.share_index}, needs {shard.threshold} of"
+                f" {shard.share_count}"
+                for shard in _shards_in(frames)
+            ),
+        ]
+    return ", ".join(facts)
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def _design_of(pages: Iterable[PageObject]) -> str:
+    """Name the design of these pages by their colors: no other design has all of them.
+
+    Small paper has some colors that are the same in every design.
+    """
+
+    drawn = "".join(page.get_contents().get_data().decode("latin-1") for page in pages)
+    used = {
+        "#" + "".join(f"{round(float(part) * 255):02x}" for part in color)
+        for color in re.findall(r"([\d.]+) ([\d.]+) ([\d.]+) rg", drawn)
+    }
+    designs = dict(_colors_of_designs())
+    own = used - designs.pop("_shared")
+    [design] = [name for name, colors in designs.items() if own <= colors]
+    return design
+
+
+@cache
+def _colors_of_designs() -> dict[str, set[str]]:
+    """Return the colors that the settings of each design name, and those of ``_shared``."""
+
+    colors: dict[str, set[str]] = {}
+    for folder in files("ethernity.resources").joinpath("designs").iterdir():
+        if folder.is_dir():
+            texts = [file.read_text("utf-8") for file in folder.iterdir() if _is_json(file)]
+            colors[folder.name] = set(re.findall(r"#[0-9a-f]{6}\b", "".join(texts).lower()))
+    return colors
+
+
+def _is_json(file: Traversable) -> bool:
+    return file.name.endswith(".json")
+
+
+def _frames_in(pages: Iterable[PageObject]) -> list[Frame]:
+    """Return what the codes on these pages hold."""
+
+    return [
+        decode_frame(code.bytes)
+        for page in pages
+        for image in page.images
+        for code in zxingcpp.read_barcodes(image.image, zxingcpp.BarcodeFormat.QRCode)
+    ]
+
+
+def _shards_in(frames: Iterable[Frame]) -> list[ShardPayload]:
+    return [
+        decode_shard_payload(frame.data)
+        for frame in frames
+        if frame.frame_type == FrameType.KEY_DOCUMENT
+    ]
+
+
+def _shards_of(pdfs: Iterable[Path]) -> list[ShardPayload]:
+    return [shard for pdf in pdfs for shard in _shards_in(_frames_in(PdfReader(pdf).pages))]
 
 
 def test_backup_update_preview_and_restore_print_what_was_recorded(working_folder: Path) -> None:
@@ -635,6 +946,9 @@ def test_every_recorded_rebuild_and_kit_is_run() -> None:
     assert list(_recorded(RECORDED_REBUILDS_AND_KITS)) == [*REBUILDS, *REFUSED_REBUILDS, *KITS]
 
 
+# Not on Windows: some of the recorded words are those of the system, which has others there, making
+# a link needs a right of its own, and the paths are longer than Windows takes by default.
+@pytest.mark.skipif(sys.platform == "win32", reason="the record holds words and paths of POSIX")
 @pytest.mark.parametrize("command", MORE_RUNS)
 def test_a_run_prints_and_writes_what_was_recorded(
     command: str, samples: Samples, folder_with_a_long_path: Path
@@ -646,3 +960,61 @@ def test_a_run_prints_and_writes_what_was_recorded(
 
 def test_every_recorded_run_of_the_many_is_run() -> None:
     assert list(_recorded(RECORDED_MORE_RUNS)) == MORE_RUNS
+
+
+@pytest.mark.parametrize(
+    ("command", "passphrase", "backup", "restored"),
+    [
+        (
+            f"backup {_NEW}",
+            "tiny-test-passphrase",
+            "made/*/qr_document.pdf",
+            {"secret.txt": CONTENT},
+        ),
+        (
+            f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets {_NEWEST}",
+            PASSPHRASE,
+            "signed",
+            FILES,
+        ),
+        (f"replace-recovery-docs {_SIGNED} {_PRINTED}", PASSPHRASE, "signed", FILES),
+    ],
+)
+def test_the_shards_of_a_run_restore_with_the_number_that_was_asked_for(
+    command: str,
+    passphrase: str,
+    backup: str,
+    restored: Mapping[str, bytes],
+    samples: Samples,
+    working_folder: Path,
+) -> None:
+    shutil.copytree(samples.folder, working_folder, dirs_exist_ok=True)
+    made = _run(f"{command} --recovery-threshold 3 --recovery-count 5 --yes")
+    assert made.endswith("--- exit 0\n"), made
+    [scan] = working_folder.glob(backup)
+    shards = sorted(working_folder.rglob("shard-*-of-5.pdf"))
+    options = [f"--recovery-document {shard.relative_to(working_folder)}" for shard in shards]
+    assert len(options) == 5
+    assert recover_passphrase(_shards_of(shards)) == passphrase
+    restore = f"restore --scan {scan.relative_to(working_folder)} --output restored --yes"
+
+    with_two = _run(f"{restore} {' '.join(options[:2])}")
+    assert with_two.endswith("need at least 3 shard(s) to recover passphrase\n--- exit 1\n")
+    assert not (working_folder / "restored").exists()
+
+    with_three = _run(f"{restore} {' '.join(options[2:])}")
+    assert with_three.endswith("--- exit 0\n"), with_three
+    contents = _files_in(working_folder / "restored")
+    assert {path: data for path, data in contents.items() if data is not None} == restored
+
+
+@pytest.mark.parametrize("words", [12, 21])
+def test_a_generated_passphrase_has_the_number_of_words_that_was_asked_for(
+    words: int, working_folder: Path
+) -> None:
+    (working_folder / "secret.txt").write_bytes(CONTENT)
+    printed = _run(f"backup --input secret.txt --passphrase-words {words} --output-dir made --yes")
+    assert printed.endswith("--- exit 0\n"), printed
+
+    shards = _shards_of(working_folder.rglob("shard-*.pdf"))
+    assert len(recover_passphrase(shards).split()) == words
