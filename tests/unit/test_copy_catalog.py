@@ -22,6 +22,9 @@ from ethernity.render.recovery_meta import RecoveryMeta, build_recovery_meta
 from ethernity.render.types import ShardPosition
 from tests.support.samples import SHARD_KINDS
 
+UPDATE = {"origin": {"kind": "extension", "extension_index": 2}}
+REBUILT = {"origin": {"kind": "rebuilt_backup", "extension_index": None}}
+
 
 class TestCopyCatalog(unittest.TestCase):
     def test_instruction_copy_preserves_document_specific_instructions(self) -> None:
@@ -144,7 +147,6 @@ class TestCopyCatalog(unittest.TestCase):
                 self.assertEqual(copy["shards_needed"], f"Needed: {threshold} of {total} shards")
 
     def test_recovery_copy_says_what_else_the_holder_needs(self) -> None:
-        extension = {"origin": {"kind": "extension", "extension_index": 2}}
         printed = _recovery_meta(passphrase="one two three")
         split = _recovery_meta(threshold=2, shares=3)
         neither = _recovery_meta()
@@ -154,7 +156,7 @@ class TestCopyCatalog(unittest.TestCase):
             ({}, split, "you also need the passphrase, or 2 of 3 shards"),
             ({}, neither, "you also need the passphrase or enough shards"),
             (
-                extension,
+                UPDATE,
                 neither,
                 "you also need the passphrase. The original backup says how to get it.",
             ),
@@ -198,14 +200,13 @@ class TestCopyCatalog(unittest.TestCase):
 
     def test_no_sheet_names_shards_that_do_not_exist(self) -> None:
         printed = _recovery_meta(passphrase="one two three")
-        update = {"origin": {"kind": "extension", "extension_index": 2}}
         rebuilt = {"origin": {"kind": "rebuilt_backup"}}
         for doc_type, context, meta in (
             # A main document and an update do not know whether the backup has shards.
             ("main", {}, None),
             ("main", rebuilt, None),
-            ("main", update, None),
-            ("recovery", update, None),
+            ("main", UPDATE, None),
+            ("recovery", UPDATE, None),
             ("recovery", {}, printed),
             ("recovery", rebuilt, printed),
             ("kit_index", _inventory(), None),
@@ -268,53 +269,129 @@ class TestCopyCatalog(unittest.TestCase):
                 )
                 self.assertIn(str(copy["replacement_warning"]), str(copy["warning_body"]))
 
-    def test_main_bundle_contains_document_specific_copy(self) -> None:
-        copy = build_copy_bundle(doc_type="main", context={})
-        self.assertEqual(copy["title"], "Main Document")
-        self.assertEqual(copy["subtitle"], "Your encrypted files as QR codes")
-        self.assertEqual(copy["header_guidance"], "Keep apart from the other backup documents")
-        self.assertEqual(copy["segment_prefix"], "Segment")
+    def test_the_head_of_a_document_names_it_and_its_origin(self) -> None:
+        for doc_type, context, shard, expected in (
+            (
+                "main",
+                {},
+                None,
+                {
+                    "title": "Main Document",
+                    "subtitle": "Your encrypted files as QR codes",
+                    "header_guidance": "Keep apart from the other backup documents",
+                    "segment_prefix": "Segment",
+                },
+            ),
+            (
+                "main",
+                UPDATE,
+                None,
+                {
+                    "title": "Update Document",
+                    "subtitle": "Update 02 - Added and replaced files",
+                    "origin_badge": "Update 02",
+                    "header_guidance": "Keep original + all updates through this one",
+                    "security_notice_body": "It holds changes to your backup, encrypted. "
+                    "It cannot restore your files by itself.",
+                },
+            ),
+            (
+                "main",
+                REBUILT,
+                None,
+                {"title": "Rebuilt Backup Main Document", "origin_badge": "Rebuilt Backup"},
+            ),
+            (
+                "recovery",
+                UPDATE,
+                None,
+                {
+                    "subtitle": "Update 02 - Encrypted files as text",
+                    "origin_badge": "Update 02",
+                },
+            ),
+            (
+                "recovery",
+                REBUILT,
+                None,
+                {"title": "Recovery Document", "origin_badge": "Rebuilt Backup"},
+            ),
+            (
+                "shard",
+                {},
+                ShardPosition(index=2, total=5, threshold=3),
+                {"title": "Shard Document", "subtitle": "Shard 2 of 5"},
+            ),
+            (
+                "shard",
+                REBUILT,
+                ShardPosition(index=1, total=3, threshold=2),
+                {"title": "Rebuilt Backup Shard Document", "origin_badge": "Rebuilt Backup"},
+            ),
+            (
+                "signing_key_shard",
+                {},
+                ShardPosition(index=4, total=7, threshold=7),
+                {
+                    "title": "Signing Key Shard",
+                    "subtitle": "Signing key shard 4 of 7",
+                    "key_share_label": "Shard",
+                },
+            ),
+            (
+                "signing_key_shard",
+                REBUILT,
+                ShardPosition(index=4, total=7, threshold=7),
+                {
+                    "title": "Rebuilt Backup Signing Key Shard",
+                    "subtitle": "Rebuilt Backup - Signing key shard 4 of 7",
+                    "origin_badge": "Rebuilt Backup",
+                },
+            ),
+            (
+                "kit_index",
+                {},
+                None,
+                {
+                    "title": "Recovery Kit Index",
+                    "subtitle": "What was printed and where it is kept",
+                    "handling_log_label": "Handling Log",
+                },
+            ),
+            (
+                "kit_index",
+                REBUILT,
+                None,
+                {"title": "Rebuilt Backup Recovery Kit Index", "origin_badge": "Rebuilt Backup"},
+            ),
+        ):
+            with self.subTest(doc_type=doc_type, context=context):
+                copy = build_copy_bundle(doc_type=doc_type, context=context, shard=shard)
+                self.assertEqual({field: copy.get(field) for field in expected}, expected)
 
-    def test_extension_main_bundle_is_origin_aware(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="main",
-            context={"origin": {"kind": "extension", "extension_index": 2}},
-        )
-        self.assertEqual(copy["title"], "Update Document")
-        self.assertEqual(copy["subtitle"], "Update 02 - Added and replaced files")
-        self.assertEqual(copy["origin_badge"], "Update 02")
-        self.assertEqual(copy["header_guidance"], "Keep original + all updates through this one")
-        self.assertEqual(
-            copy["security_notice_body"],
-            "It holds changes to your backup, encrypted. It cannot restore your files by itself.",
-        )
+    def test_the_text_of_a_document_names_its_backup_and_its_shard(self) -> None:
+        second_of_five = ShardPosition(index=2, total=5, threshold=3)
+        for doc_type, context, shard, field, words in (
+            ("main", REBUILT, None, "subtitle", "backup"),
+            ("recovery", REBUILT, None, "warning_body", "rebuilt backup"),
+            ("kit_index", REBUILT, None, "warning_body", "rebuilt backup"),
+            (
+                "shard",
+                REBUILT,
+                ShardPosition(index=1, total=3, threshold=2),
+                "warning_body",
+                "backup shard",
+            ),
+            ("shard", {}, second_of_five, "warning_body", "shard 2 of 5"),
+            ("shard", {}, second_of_five, "warning_body", "you need any 3 of the 5 shards"),
+        ):
+            with self.subTest(doc_type=doc_type, context=context, words=words):
+                copy = build_copy_bundle(doc_type=doc_type, context=context, shard=shard)
+                self.assertIn(words, str(copy[field]))
 
-    def test_extension_recovery_bundle_describes_the_encrypted_text(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="recovery",
-            context={"origin": {"kind": "extension", "extension_index": 2}},
-        )
-        self.assertEqual(copy["origin_badge"], "Update 02")
-        self.assertEqual(copy["subtitle"], "Update 02 - Encrypted files as text")
-        self.assertNotIn("decrypted", " ".join(map(str, copy.values())).lower())
-
-    def test_rebuild_recovery_bundle_is_origin_aware(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="recovery",
-            context={"origin": {"kind": "rebuilt_backup", "extension_index": None}},
-        )
-        self.assertEqual(copy["title"], "Recovery Document")
-        self.assertEqual(copy["origin_badge"], "Rebuilt Backup")
-        self.assertIn("rebuilt backup", copy["warning_body"].lower())
-
-    def test_rebuild_main_bundle_is_origin_aware(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="main",
-            context={"origin": {"kind": "rebuilt_backup", "extension_index": None}},
-        )
-        self.assertEqual(copy["title"], "Rebuilt Backup Main Document")
-        self.assertEqual(copy["origin_badge"], "Rebuilt Backup")
-        self.assertIn("backup", copy["subtitle"].lower())
+        update = build_copy_bundle(doc_type="recovery", context=UPDATE)
+        words = " ".join(map(str, update.values())).lower()
+        self.assertNotIn("decrypted", words, "the text of an update is still encrypted")
 
     def test_shard_copy_refuses_to_guess_a_missing_position(self) -> None:
         for doc_type in SHARD_KINDS:
@@ -323,65 +400,6 @@ class TestCopyCatalog(unittest.TestCase):
                     build_copy_bundle(doc_type=doc_type, context={"shard_index": 2})
                 with self.assertRaisesRegex(ValueError, "shard position is required"):
                     build_instruction_copy(doc_type=doc_type, context={"shard_total": 5})
-
-    def test_shard_bundle_formats_dynamic_warning(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="shard",
-            context={},
-            shard=ShardPosition(index=2, total=5, threshold=3),
-        )
-        self.assertEqual(copy["title"], "Shard Document")
-        self.assertEqual(copy["subtitle"], "Shard 2 of 5")
-        self.assertIn("shard 2 of 5", copy["warning_body"])
-        self.assertIn("you need any 3 of the 5 shards", copy["warning_body"])
-
-    def test_signing_key_shard_bundle_formats_dynamic_subtitle(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="signing_key_shard",
-            context={},
-            shard=ShardPosition(index=4, total=7, threshold=7),
-        )
-        self.assertEqual(copy["title"], "Signing Key Shard")
-        self.assertEqual(copy["subtitle"], "Signing key shard 4 of 7")
-        self.assertEqual(copy["key_share_label"], "Shard")
-
-    def test_rebuild_signing_key_shard_bundle_mentions_backup(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="signing_key_shard",
-            context={"origin": {"kind": "rebuilt_backup", "extension_index": None}},
-            shard=ShardPosition(index=4, total=7, threshold=7),
-        )
-        self.assertEqual(copy["title"], "Rebuilt Backup Signing Key Shard")
-        self.assertEqual(
-            copy["subtitle"],
-            "Rebuilt Backup - Signing key shard 4 of 7",
-        )
-        self.assertEqual(copy["origin_badge"], "Rebuilt Backup")
-
-    def test_rebuild_shard_bundle_mentions_backup(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="shard",
-            context={"origin": {"kind": "rebuilt_backup", "extension_index": None}},
-            shard=ShardPosition(index=1, total=3, threshold=2),
-        )
-        self.assertEqual(copy["title"], "Rebuilt Backup Shard Document")
-        self.assertEqual(copy["origin_badge"], "Rebuilt Backup")
-        self.assertIn("backup shard", copy["warning_body"].lower())
-
-    def test_kit_index_bundle_contains_expected_copy(self) -> None:
-        copy = build_copy_bundle(doc_type="kit_index", context={})
-        self.assertEqual(copy["title"], "Recovery Kit Index")
-        self.assertEqual(copy["subtitle"], "What was printed and where it is kept")
-        self.assertEqual(copy["handling_log_label"], "Handling Log")
-
-    def test_rebuild_kit_index_bundle_mentions_backup(self) -> None:
-        copy = build_copy_bundle(
-            doc_type="kit_index",
-            context={"origin": {"kind": "rebuilt_backup", "extension_index": None}},
-        )
-        self.assertEqual(copy["title"], "Rebuilt Backup Recovery Kit Index")
-        self.assertEqual(copy["origin_badge"], "Rebuilt Backup")
-        self.assertIn("rebuilt backup", copy["warning_body"].lower())
 
     def test_strip_notice_names_what_the_holder_needs(self) -> None:
         alone, one_of_three = (
