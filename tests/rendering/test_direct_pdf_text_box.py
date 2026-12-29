@@ -265,39 +265,31 @@ class TestDirectPdfTextBox(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse(_is_font_size_config_name(name))
 
-    def test_center_alignment_positions_line_inside_rect(self) -> None:
-        box = TextBox(
-            component_id="centered",
-            text="Centered",
-            style=self.style,
-            policy=TextFitPolicy.FAIL,
-            align=TextAlign.CENTER,
-        )
+    def test_aligned_line_records_the_actual_used_horizontal_bounds(self) -> None:
         rect = PdfRect(10, 10, 60, 20)
+        # The part of the free width that lies before the line.
+        for align, text, share in (
+            (TextAlign.CENTER, "Centered", 0.5),
+            (TextAlign.RIGHT, "Right", 1),
+        ):
+            with self.subTest(align=align):
+                box = TextBox(
+                    component_id="aligned",
+                    text=text,
+                    style=self.style,
+                    policy=TextFitPolicy.FAIL,
+                    align=align,
+                )
 
-        plan = box.plan(self.surface, rect)
-        line = plan.lines[0]
+                plan = box.plan(self.surface, rect)
+                (line,) = plan.lines
 
-        self.assertGreater(line.x_mm, rect.x_mm)
-        self.assertLess(line.x_mm + line.width_mm, rect.right_mm)
-        self.assertAlmostEqual(plan.layout.used_rect.x_mm, line.x_mm)
-        self.assertAlmostEqual(plan.layout.used_rect.right_mm, line.x_mm + line.width_mm)
-
-    def test_right_alignment_records_the_actual_used_horizontal_bounds(self) -> None:
-        box = TextBox(
-            component_id="right-aligned",
-            text="Right",
-            style=self.style,
-            policy=TextFitPolicy.FAIL,
-            align=TextAlign.RIGHT,
-        )
-        rect = PdfRect(10, 10, 60, 20)
-
-        plan = box.plan(self.surface, rect)
-        line = plan.lines[0]
-
-        self.assertAlmostEqual(plan.layout.used_rect.x_mm, line.x_mm)
-        self.assertAlmostEqual(plan.layout.used_rect.right_mm, rect.right_mm)
+                self.assertLess(line.width_mm, rect.width_mm)
+                self.assertAlmostEqual(
+                    line.x_mm, rect.x_mm + share * (rect.width_mm - line.width_mm)
+                )
+                self.assertAlmostEqual(plan.layout.used_rect.x_mm, line.x_mm)
+                self.assertAlmostEqual(plan.layout.used_rect.right_mm, line.x_mm + line.width_mm)
 
 
 if __name__ == "__main__":
