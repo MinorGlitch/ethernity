@@ -10,6 +10,7 @@ from io import StringIO
 from threading import Thread, get_ident
 from time import monotonic
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from textual import constants
@@ -153,14 +154,17 @@ def test_without_a_background_no_other_colour_is_asked_for(monkeypatch: pytest.M
         assert asked() == HERE + b"\x1b]11;?\x1b\\" + HERE
 
 
-@pytest.mark.parametrize("told", [b"", OTHERS[24:], OTHERS[:-1], b"\x1b]10;rgb:x/y/z\x07"])
-def test_some_of_the_colours_are_not_enough(monkeypatch: pytest.MonkeyPatch, told: bytes) -> None:
+def test_some_of_the_colours_are_not_enough(
+    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
+) -> None:
     monkeypatch.setattr(terminal_colours, "COLOURS_WAIT", 0.1)
 
-    with _terminal((HERE, AT), (FIRST, GROUND + AT), (SECOND, told + AT)) as (terminal, _):
-        before = _state(terminal)
-        assert ask_colours(terminal, terminal) is None
-        assert _state(terminal) == before
+    for told in (b"", OTHERS[24:], OTHERS[:-1], b"\x1b]10;rgb:x/y/z\x07"):
+        answers = (HERE, AT), (FIRST, GROUND + AT), (SECOND, told + AT)
+        with subtests.test(told=told), _terminal(*answers) as (terminal, _):
+            before = _state(terminal)
+            assert ask_colours(terminal, terminal) is None
+            assert _state(terminal) == before
 
 
 def test_what_comes_too_late_is_not_taken_for_keys(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,19 +264,22 @@ class _Screen(StringIO):
         return -1
 
 
-@pytest.mark.parametrize("other", ["__stdin__", "__stdout__", "__stderr__", "driver", None])
-def test_only_a_real_terminal_is_asked(monkeypatch: pytest.MonkeyPatch, other: str | None) -> None:
-    asked = []
-    monkeypatch.setattr(terminal_colours, "ask_colours", lambda *ends: asked.append(ends))
-    monkeypatch.setattr(constants, "DRIVER", "some:Driver" if other == "driver" else None)
-    for stream in ("__stdin__", "__stdout__", "__stderr__"):
-        monkeypatch.setattr(sys, stream, StringIO() if stream == other else _Screen())
+def test_only_a_real_terminal_is_asked(
+    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
+) -> None:
+    for other in ("__stdin__", "__stdout__", "__stderr__", "driver", None):
+        with subtests.test(other=other), monkeypatch.context() as patch:
+            asked = Mock(return_value=None)
+            patch.setattr(terminal_colours, "ask_colours", asked)
+            patch.setattr(constants, "DRIVER", "some:Driver" if other == "driver" else None)
+            for stream in ("__stdin__", "__stdout__", "__stderr__"):
+                patch.setattr(sys, stream, StringIO() if stream == other else _Screen())
 
-    ask_terminal()
-    assert len(asked) == (other is None)
+            ask_terminal()
+            assert asked.call_count == (other is None)
 
-    monkeypatch.setattr(sys, "__stdin__", None)
-    assert ask_terminal() is None
+            patch.setattr(sys, "__stdin__", None)
+            assert ask_terminal() is None
 
 
 def test_windows_loads_this_and_is_never_asked() -> None:
