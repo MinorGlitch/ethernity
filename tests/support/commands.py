@@ -16,20 +16,24 @@
 """Run commands and programs from a test: their environment, their time and their output.
 
 ``conftest.py`` imports this before it sets the folders of the run, on Windows too. So it imports
-nothing of ``ethernity``, and nothing that is missing on one of the systems.
+nothing of ``ethernity``, and nothing that is missing on one of the systems. ``run_command`` loads
+the commands of the app when a test asks for the first one.
 """
 
 from __future__ import annotations
 
 import io
 import os
+import shlex
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
+from click.testing import CliRunner, Result
 
 
 def app_folders(home: Path) -> dict[str, str]:
@@ -93,6 +97,68 @@ def suppress_output():
         yield
 
 
+def run_command(
+    args: Sequence[str | Path],
+    *,
+    input: str | None = None,
+    env: Mapping[str, str | None] | None = None,
+    expect: int = 0,
+) -> Result:
+    """Run ``ethernity run`` with ``args`` in this process, and give back what it printed.
+
+    ``input`` is what it reads from stdin, and ``env`` changes the environment for it alone. When
+    the command does not end with the exit code ``expect``, the test fails and shows the output.
+    An error that Click lets through reaches the test as it is.
+    """
+    __tracebackhide__ = True
+    # Not at the top: conftest.py sets the folders of the run after it imports this module.
+    from ethernity.run.cli import cli
+
+    words = [str(arg) for arg in args]
+    result = CliRunner().invoke(cli, words, input=input, env=env)
+    if result.exit_code != expect:
+        raise AssertionError(_wrong_ending(words, result, expect)) from _defect(result)
+    return result
+
+
+def _wrong_ending(words: list[str], result: Result, expect: int) -> str:
+    return (
+        f"ethernity run {shlex.join(words)}\n"
+        f"ended with exit code {result.exit_code}, not {expect}\n"
+        f"exception: {result.exception!r}\n"
+        f"output:\n{result.output}"
+    )
+
+
+def _defect(result: Result) -> BaseException | None:
+    """The error whose traceback says more than the output. Click ends commands with SystemExit."""
+
+    return None if isinstance(result.exception, SystemExit) else result.exception
+
+
+def asked_of_the_task(
+    monkeypatch: pytest.MonkeyPatch,
+    module: str,
+    args: Sequence[str | Path],
+    *,
+    input: str | None = None,
+    expect: int = 0,
+) -> tuple[Result, Any]:
+    """Run a command up to its task, and give back the state that the task would have run with.
+
+    ``module`` is the one of ``ethernity.run.commands`` that holds the command. The state is
+    ``None`` when the command ended before it asked for the task.
+    """
+    __tracebackhide__ = True
+    states: list[Any] = []
+    monkeypatch.setattr(
+        f"ethernity.run.commands.{module}.run_task",
+        lambda state, **_options: states.append(state),
+    )
+    result = run_command(args, input=input, expect=expect)
+    return result, (states[0] if states else None)
+
+
 # For a test that closes a folder with its rights. Windows keeps such a folder open, and so does
 # a user who may do everything.
 needs_folder_rights = pytest.mark.skipif(
@@ -117,11 +183,13 @@ def locked_folder(parent: Path) -> Iterator[Path]:
 
 __all__ = [
     "app_folders",
+    "asked_of_the_task",
     "build_cli_env",
     "cli_subprocess_timeout_seconds",
     "home_environment",
     "locked_folder",
     "needs_folder_rights",
+    "run_command",
     "suppress_output",
     "temp_env",
 ]
