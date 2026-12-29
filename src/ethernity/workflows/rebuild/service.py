@@ -143,7 +143,6 @@ def _recovery_request_for_rebuild(args: RebuildRequest, root_dir: Path | None) -
     return replace(
         args.recovery_request(),
         scan_paths=scan_paths,
-        auth_frames=args.auth_frames,
         expected_head_doc_hash=args.expected_head_doc_hash,
     )
 

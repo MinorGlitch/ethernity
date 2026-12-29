@@ -85,7 +85,6 @@ class RebuildRequest(RecoveryUnlockInputs):
     backup_folder: str | Path | None = None
     scan_paths: Sequence[str | Path] = ()
     output_dir: str | Path | None = None
-    auth_frames: Sequence[Frame] = ()
     qr_chunk_size: int | None = None
     expected_head_doc_hash: str | None = None
     allow_stale_head: bool = False
