@@ -9,6 +9,7 @@ import shutil
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, replace
 from functools import cache
+from itertools import product
 from pathlib import Path
 from statistics import median
 
@@ -569,8 +570,15 @@ def test_an_inventory_has_the_words_of_its_rows(design: str, paper: str) -> None
     assert all(any(abs(y - mark) < 0.002 for mark in drawn) for y in printed)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_a_page_that_is_not_full_has_only_the_codes_that_are_left(design: str) -> None:
+def test_a_page_that_is_not_full_has_only_the_codes_that_are_left(
+    subtests: pytest.Subtests,
+) -> None:
+    for design in DESIGNS:
+        with subtests.test(design):
+            _check_codes_that_are_left(design)
+
+
+def _check_codes_that_are_left(design: str) -> None:
     document = PrintedDocument("backup")
     first = len(page_sketch(design, "A4", document).codes)
     later = page_sketch(design, "A4", document, 2).codes
@@ -587,33 +595,27 @@ def test_a_page_that_is_not_full_has_only_the_codes_that_are_left(design: str) -
     }
 
 
-@pytest.mark.parametrize(
-    "design,paper,ink,second_ink,rule,band",
-    [
-        ("archive", "#ffffff", "#111418", "#111418", "#0f172a", None),
-        ("forge", "#ffffff", "#0f172a", "#475569", "#0f172a", None),
-        ("ledger", "#fbf6ef", "#0b1a26", "#2f4352", "#2b3f46", None),
-        ("maritime", "#f2f6f7", "#0c2230", None, "#1f5e73", None),
-        ("sentinel", "#ffffff", "#000000", "#9c7f49", "#000000", "#f2a20d"),
-    ],
-)
-def test_each_design_has_its_own_colours(
-    design: str, paper: str, ink: str, second_ink: str | None, rule: str, band: str | None
-) -> None:
-    sketch = page_sketch(design, "A4", PrintedDocument("backup"))
+def test_each_design_has_its_own_colours(subtests: pytest.Subtests) -> None:
+    # The paper, the ink, the second ink, the rule and the band.
+    colours = {
+        "archive": ("#ffffff", "#111418", "#111418", "#0f172a", None),
+        "forge": ("#ffffff", "#0f172a", "#475569", "#0f172a", None),
+        "ledger": ("#fbf6ef", "#0b1a26", "#2f4352", "#2b3f46", None),
+        "maritime": ("#f2f6f7", "#0c2230", None, "#1f5e73", None),
+        "sentinel": ("#ffffff", "#000000", "#9c7f49", "#000000", "#f2a20d"),
+    }
 
-    assert (sketch.paper, sketch.ink) == (paper, ink)
-    assert (sketch.subtitle_ink, sketch.rule) == (second_ink, rule)
-    assert (sketch.band.fill if sketch.band else None) == band
-
-
-def test_every_design_has_its_colours_checked_above() -> None:
-    assert set(DESIGNS) == {"archive", "forge", "ledger", "maritime", "sentinel"}
+    for design, expected in colours.items():
+        with subtests.test(design):
+            sketch = page_sketch(design, "A4", PrintedDocument("backup"))
+            band = sketch.band.fill if sketch.band else None
+            found = (sketch.paper, sketch.ink, sketch.subtitle_ink, sketch.rule, band)
+            assert found == expected
+    assert set(colours) == set(DESIGNS)
 
 
-@pytest.mark.parametrize(
-    "document,task,title",
-    [
+def test_a_document_has_the_title_of_the_task_that_prints_it(subtests: pytest.Subtests) -> None:
+    titles: tuple[tuple[DocumentKind, TaskKey, str], ...] = (
         ("backup", "backup", "MAIN DOCUMENT"),
         ("backup", "add_files", "UPDATE DOCUMENT"),
         ("backup", "rebuild", "REBUILT BACKUP MAIN DOCUMENT"),
@@ -631,16 +633,13 @@ def test_every_design_has_its_colours_checked_above() -> None:
         ("signing_sheet", "rebuild", "REBUILT BACKUP SIGNING KEY SHARD"),
         ("signing_sheet", "replace_recovery_docs", "REPLACEMENT SIGNING KEY SHARD"),
         ("kit", "kit", "RECOVERY KIT"),
-    ],
-)
-def test_a_document_has_the_title_of_the_task_that_prints_it(
-    document: DocumentKind, task: TaskKey, title: str
-) -> None:
-    sheet = SHEET if document in ("sheet", "signing_sheet") else None
+    )
 
-    sketch = page_sketch("sentinel", "A4", PrintedDocument(document, task, sheet=sheet))
-
-    assert sketch.title == title
+    for document, task, title in titles:
+        with subtests.test(f"{document} of {task}"):
+            sheet = SHEET if document in ("sheet", "signing_sheet") else None
+            sketch = page_sketch("sentinel", "A4", PrintedDocument(document, task, sheet=sheet))
+            assert sketch.title == title
 
 
 def test_a_kit_never_comes_from_a_backup() -> None:
@@ -648,22 +647,21 @@ def test_a_kit_never_comes_from_a_backup() -> None:
     assert PrintedDocument("kit", "kit").origin == DocumentOrigin(kind="recovery_kit")
 
 
-@pytest.mark.parametrize(
-    "name,body",
-    [
-        ("main", "codes"),
-        ("recovery", "text"),
-        ("kit_index", "table"),
-        ("shard", "sheet"),
-        ("signing_key_shard", "sheet"),
-        ("kit", "codes"),
-    ],
-)
-def test_a_page_says_what_it_is_filled_with(name: str, body: str) -> None:
-    sketch = page_sketch("sentinel", "A4", DOCUMENTS[name])
+def test_a_page_says_what_it_is_filled_with(subtests: pytest.Subtests) -> None:
+    bodies = {
+        "main": "codes",
+        "recovery": "text",
+        "kit_index": "table",
+        "shard": "sheet",
+        "signing_key_shard": "sheet",
+        "kit": "codes",
+    }
 
-    assert sketch.body == body
-    assert bool(sketch.codes) == (body in ("codes", "sheet"))
+    for name, body in bodies.items():
+        with subtests.test(name):
+            sketch = page_sketch("sentinel", "A4", DOCUMENTS[name])
+            assert sketch.body == body
+            assert bool(sketch.codes) == (body in ("codes", "sheet"))
 
 
 def test_a_design_without_a_line_below_the_title_gets_none() -> None:
@@ -680,22 +678,31 @@ def test_a_design_prints_its_second_line_only_where_it_wants_to() -> None:
     assert page_sketch("maritime", "A4", update).subtitle_ink == "#0c2230"
 
 
-@pytest.mark.parametrize("known", [{}, {"update_number": 3}, {"backup_id": "8d44f129"}])
-def test_an_update_has_no_second_line_until_its_number_and_backup_are_known(known) -> None:
-    sketch = page_sketch("sentinel", "A4", PrintedDocument("backup", "add_files", **known))
+def test_an_update_has_no_second_line_until_its_number_and_backup_are_known(
+    subtests: pytest.Subtests,
+) -> None:
+    updates = {
+        "nothing known": PrintedDocument("backup", "add_files"),
+        "number known": PrintedDocument("backup", "add_files", update_number=3),
+        "backup known": PrintedDocument("backup", "add_files", backup_id="8d44f129"),
+    }
 
-    assert (sketch.title, sketch.subtitle_ink) == ("UPDATE DOCUMENT", None)
+    for known, update in updates.items():
+        with subtests.test(known):
+            sketch = page_sketch("sentinel", "A4", update)
+            assert (sketch.title, sketch.subtitle_ink) == ("UPDATE DOCUMENT", None)
 
 
-@pytest.mark.parametrize("document", ["sheet", "signing_sheet"])
-def test_a_sheet_must_say_which_one_it_is(document: DocumentKind) -> None:
-    with pytest.raises(ValueError, match="sheet"):
-        PrintedDocument(document)
+def test_a_shard_and_nothing_else_has_a_place_among_the_shards(subtests: pytest.Subtests) -> None:
+    refused: tuple[tuple[DocumentKind, ShardPosition | None], ...] = (
+        ("sheet", None),
+        ("signing_sheet", None),
+        ("backup", SHEET),
+    )
 
-
-def test_only_a_sheet_has_a_place_among_the_sheets() -> None:
-    with pytest.raises(ValueError, match="sheet"):
-        PrintedDocument("backup", sheet=SHEET)
+    for document, place in refused:
+        with subtests.test(document), pytest.raises(ValueError, match="sheet"):
+            PrintedDocument(document, sheet=place)
 
 
 def test_a_page_count_that_nobody_knows_stays_unknown() -> None:
@@ -708,10 +715,10 @@ def test_a_page_count_that_nobody_knows_stays_unknown() -> None:
     assert (known.page_number, known.page_count) == (21, 54)
 
 
-@pytest.mark.parametrize("number,count", [(0, None), (0, 3), (4, 3)])
-def test_a_page_that_does_not_exist_is_refused(number: int, count: int | None) -> None:
-    with pytest.raises(ValueError, match="page"):
-        page_sketch("sentinel", "A4", PrintedDocument("backup"), number, count)
+def test_a_page_that_does_not_exist_is_refused(subtests: pytest.Subtests) -> None:
+    for number, count in ((0, None), (0, 3), (4, 3)):
+        with subtests.test(f"page {number} of {count}"), pytest.raises(ValueError, match="page"):
+            page_sketch("sentinel", "A4", PrintedDocument("backup"), number, count)
 
 
 def test_a_paper_size_that_does_not_exist_is_refused() -> None:
@@ -733,15 +740,14 @@ def test_an_unknown_design_gives_a_plain_page_with_the_name_of_the_document() ->
     assert (sketch.page_number, sketch.page_count) == (2, 9)
 
 
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_a_document_that_a_design_never_prints_is_plain(paper: str) -> None:
+def test_a_document_that_a_design_never_prints_is_plain(subtests: pytest.Subtests) -> None:
     without = [name for name, design in DESIGNS.items() if "kit_index" not in design.documents]
 
     assert without
-    for design in without:
-        assert _is_plain(
-            page_sketch(design, paper, PrintedDocument("inventory")), "RECOVERY KIT INDEX"
-        ), design
+    for design, paper in product(without, PAPER_NAMES):
+        with subtests.test(f"{design} on {paper}"):
+            sketch = page_sketch(design, paper, PrintedDocument("inventory"))
+            assert _is_plain(sketch, "RECOVERY KIT INDEX")
 
 
 @pytest.fixture
