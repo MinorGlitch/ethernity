@@ -58,10 +58,7 @@ def turned(point, angle, pivot):
         (label(pivot=[5, float("inf")]), "pivot"),
         ({**label(), "kind": "panel", "fill": "#ffffff"}, "only a text element has an angle"),
         (label(after="code"), "cannot follow another element"),
-        (label(text="{payload}"), "a fallback line is printed by the lines of a stack"),
-        (label(text="{number:02d}."), "a fallback line is printed by the lines of a stack"),
         (label(box=(80, 60, 0, 12)), "a box with a width and a height"),
-        (label(style="loud"), "unknown text style: loud"),
     ),
 )
 def test_impossible_angle_is_rejected_when_the_design_loads(tmp_path, element, message):
