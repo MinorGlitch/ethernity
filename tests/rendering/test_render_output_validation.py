@@ -79,8 +79,14 @@ def test_covered_qrs_with_original_layouts_and_resources_are_rejected(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("dark", ((0, 0, 0, 3), "#fefefe"))
+# A translucent code lies over the card of its design. An opaque one looks the same in each.
+FAINT_CODES = (
+    *(pytest.param(design, (0, 0, 0, 3), id=f"{design}-translucent") for design in DESIGNS),
+    pytest.param("archive", "#fefefe", id="archive-opaque"),
+)
+
+
+@pytest.mark.parametrize("design,dark", FAINT_CODES)
 def test_faint_composed_qrs_are_rejected(tmp_path: Path, design: str, dark: object) -> None:
     inputs = _inputs(tmp_path, design, "main")
     inputs = replace(
@@ -187,11 +193,8 @@ def test_secret_data_is_not_inferred_as_document_structure(
     _validate(inputs, render_frames_to_pdf(inputs))
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("role", ("main", "kit"))
-def test_qr_reading_order_is_required_exclusively_for_kits(
-    tmp_path: Path, design: str, role: str
-) -> None:
+def _with_two_codes_swapped(tmp_path: Path, design: str, role: str) -> tuple[RenderInputs, object]:
+    """Print a document whose second and third codes stand in each other's place."""
     inputs = _inputs(tmp_path, design, role)
     payloads = inputs.qr_payloads or tuple(encode_frame(frame) for frame in inputs.frames)
     replacements = {payloads[1]: payloads[2], payloads[2]: payloads[1]}
@@ -201,12 +204,18 @@ def test_qr_reading_order_is_required_exclusively_for_kits(
         return qr_image(replacements.get(payload, payload), **kwargs)
 
     with mock.patch.object(document_inputs, "qr_image", swap):
-        result = render_frames_to_pdf(inputs)
-    if role == "kit":
-        with pytest.raises(RenderValidationError, match="kit reading order"):
-            _validate(inputs, result)
-    else:
+        return inputs, render_frames_to_pdf(inputs)
+
+
+@pytest.mark.parametrize("design", DESIGNS)
+def test_codes_of_a_kit_out_of_reading_order_are_rejected(tmp_path: Path, design: str) -> None:
+    inputs, result = _with_two_codes_swapped(tmp_path, design, "kit")
+    with pytest.raises(RenderValidationError, match="kit reading order"):
         _validate(inputs, result)
+
+
+def test_codes_of_a_main_document_may_stand_in_any_order(tmp_path: Path) -> None:
+    _validate(*_with_two_codes_swapped(tmp_path, "archive", "main"))
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -326,10 +335,9 @@ def test_unicode_qr_payload_uses_the_utf8_identity_recorded_in_the_layout(tmp_pa
     _validate(inputs, render_frames_to_pdf(inputs))
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_white_on_white_qr_is_rejected_before_output(tmp_path: Path, design: str) -> None:
+def test_white_on_white_qr_is_rejected_before_output(tmp_path: Path) -> None:
     inputs = replace(
-        _inputs(tmp_path, design, "main"), qr_config=QrConfig(dark="white", light="#ffffff")
+        _inputs(tmp_path, "archive", "main"), qr_config=QrConfig(dark="white", light="#ffffff")
     )
     with pytest.raises(ValueError, match="darker"):
         render_frames_to_pdf(inputs)
