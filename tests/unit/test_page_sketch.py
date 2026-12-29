@@ -506,12 +506,19 @@ def test_a_design_with_two_columns_of_text_is_checked_above() -> None:
     assert {len(_lines_to_type(guide)) for guide in guides} == {1, 2}
 
 
-@pytest.mark.parametrize("design,name,paper", every_document(kinds=SHARD_KINDS, papers=PAPER_NAMES))
-def test_a_sheet_has_its_text_to_type_and_what_is_drawn_around_it(
-    tmp_path: Path, design: str, paper: str, name: str
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
+def test_a_shard_has_its_text_to_type_and_what_is_drawn_around_it(
+    tmp_path: Path, subtests: pytest.Subtests, design: str, paper: str
 ) -> None:
+    for name in SHARD_KINDS:
+        with subtests.test(name):
+            _check_page_of_a_shard(tmp_path, design, paper, name)
+
+
+def _check_page_of_a_shard(tmp_path: Path, design: str, paper: str, name: str) -> None:
     size = PAPER_SIZES[paper]
-    # A usual sheet. A longer text can be printed in smaller letters.
+    # A usual shard. A longer text can be printed in smaller letters.
     inputs = inputs_for(tmp_path, design, name, size=size, payload_size=200)
     printed = _printed(inputs)
     around = tuple(
