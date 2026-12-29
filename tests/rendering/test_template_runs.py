@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from functools import partial
 
 import pytest
 from pypdf import PdfReader
@@ -300,21 +301,20 @@ def test_layout_debug_output_lists_the_bounds_of_runs(tmp_path):
     assert (component["line_count"], component["font_size_pt"]) == (1, 10)
 
 
-@pytest.mark.parametrize(
-    "change", ({"font_size_pt": 33}, {"color": (0, 0, 0)}, {"text": "3"}, {"x_mm": 21})
-)
-def test_run_printed_differently_than_planned_is_refused(tmp_path, change):
+def test_run_printed_differently_than_planned_is_refused(tmp_path, subtests):
     inputs, result = render_elements(tmp_path, text(QUORUM), QR)
+    check = partial(validate_rendered_pdf_document, inputs=inputs, document_label="external")
+    check(result=result)
+
     page = result.layout_report.pages[0]
     component = page.components[0]
     first, *others = component.text_lines
-    wrong = replace(component, text_lines=(replace(first, **change), *others))
-    pages = (replace(page, components=(wrong, *page.components[1:])),)
-    report = replace(result.layout_report, pages=pages)
-    with pytest.raises(RenderValidationError):
-        validate_rendered_pdf_document(
-            inputs=inputs, result=replace(result, layout_report=report), document_label="external"
-        )
+    for change in ({"font_size_pt": 33}, {"color": (0, 0, 0)}, {"text": "3"}, {"x_mm": 21}):
+        wrong = replace(component, text_lines=(replace(first, **change), *others))
+        pages = (replace(page, components=(wrong, *page.components[1:])),)
+        report = replace(result.layout_report, pages=pages)
+        with subtests.test(**change), pytest.raises(RenderValidationError):
+            check(result=replace(result, layout_report=report))
 
 
 def test_runs_over_a_code_are_refused(tmp_path):
