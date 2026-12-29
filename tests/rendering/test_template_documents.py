@@ -15,12 +15,10 @@ from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import plan_document_summary, render_frames_to_pdf
 from ethernity.render.design_style import load_design_style
 from ethernity.render.designs import list_design_definitions
-from ethernity.render.direct_pdf.document import build_document_surface
-from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import inputs_for
+from tests.support.documents import inputs_for, lay_out_document
 from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPERS, every_document, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -204,7 +202,7 @@ def test_impossible_inventory_row_fails_instead_of_looping(tmp_path):
         " inventory: page 1 has no room for p1-inventory-0-row"
     )
     with pytest.raises(ValueError, match=refusal):
-        plan_document(build_document_surface(inputs), inputs)
+        lay_out_document(inputs)
 
 
 def test_templates_contain_no_python_implementation():

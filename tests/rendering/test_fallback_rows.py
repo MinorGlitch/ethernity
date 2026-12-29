@@ -13,8 +13,7 @@ import pytest
 
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.render.design_style import load_page_template
-from ethernity.render.direct_pdf import engine, fallback_layout
-from ethernity.render.direct_pdf.document import build_document_surface
+from ethernity.render.direct_pdf import fallback_layout
 from ethernity.render.doc_types import DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
@@ -23,6 +22,7 @@ from tests.support.documents import (
     MONO,
     ROW_MM,
     lay_out,
+    lay_out_document,
     lines_of,
     plain,
     sample_document,
@@ -67,9 +67,8 @@ TYPED_LAYOUTS = tuple(
 def _sample(design, kind, size):
     """Return the surface and the pages of a sample document, as lists of plans."""
     inputs = sample_document(Path("not-written.pdf"), design, kind, size)
-    surface = build_document_surface(inputs)
-    plan = engine.plan_document(surface, inputs)
-    return surface, [list(page.plans) for page in plan.page_plans]
+    made = lay_out_document(inputs)
+    return made.surface, [list(page.plans) for page in made.plan.page_plans]
 
 
 @cache
@@ -79,9 +78,8 @@ def _long(design, size):
     frame = replace(inputs.frames[1], data=b"q" * 30_000)
     sections = (inputs.fallback_sections[0], FallbackSection("MAIN FRAME", frame))
     inputs = replace(inputs, frames=(inputs.frames[0], frame), fallback_sections=sections)
-    surface = build_document_surface(inputs)
-    plan = engine.plan_document(surface, inputs)
-    return surface, [list(page.plans) for page in plan.page_plans]
+    made = lay_out_document(inputs)
+    return made.surface, [list(page.plans) for page in made.plan.page_plans]
 
 
 def _columns(lines):

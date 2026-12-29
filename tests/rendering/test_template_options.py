@@ -6,13 +6,11 @@ import pytest
 from pypdf import PdfReader
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.direct_pdf import engine
 from ethernity.render.direct_pdf.components import ImageBoxPlan, LinePlan
-from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import changed_design, inputs_for
+from tests.support.documents import changed_design, inputs_for, lay_out_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -84,7 +82,7 @@ def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, 
 
         changed_design(monkeypatch, "ledger", "shard", add_line)
         inputs = inputs_for(tmp_path, "ledger", "shard")
-        plan = engine.plan_document(build_document_surface(inputs), inputs)
+        plan = lay_out_document(inputs).plan
         line = next(p for p in plan.page_plans[0].plans if isinstance(p, LinePlan))
         image = next(p for p in plan.page_plans[0].plans if isinstance(p, ImageBoxPlan))
         offsets.append((image.rect.y_mm, line.start_y_mm - image.rect.y_mm, line.start_x_mm))

@@ -12,12 +12,10 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import StreamObject
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.direct_pdf.document import build_document_surface
-from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import ink_outside, inputs_for
+from tests.support.documents import ink_outside, inputs_for, lay_out_document
 from tests.support.samples import A4, LETTER, paper_id
 
 SEAL = Path(__file__).parents[1] / "fixtures/render/sample-designs/seal"
@@ -96,7 +94,7 @@ def test_turned_text_in_a_fallback_row_keeps_its_size_and_box(tmp_path):
     (design / "style.json").write_text(json.dumps(data))
     inputs = inputs_for(tmp_path, str(design), "shard", payload_size=120)
 
-    (page,) = plan_document(build_document_surface(inputs), inputs).page_plans
+    (page,) = lay_out_document(inputs).plan.page_plans
 
     ticks = [plan.layout for plan in page.plans if plan.component_id.endswith("tick")]
     assert len(ticks) >= 3

@@ -8,9 +8,14 @@ import pytest
 
 from ethernity.render.backend_dispatch import plan_page_elements, plan_qr_pages
 from ethernity.render.designs import list_design_definitions
-from ethernity.render.direct_pdf.document import build_document_surface
-from ethernity.render.direct_pdf.engine import plan_document
-from tests.support.documents import QR, inputs_for, load_elements, with_codes, write_design
+from tests.support.documents import (
+    QR,
+    inputs_for,
+    lay_out_document,
+    load_elements,
+    with_codes,
+    write_design,
+)
 from tests.support.samples import A4, A5, PAPERS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -51,7 +56,7 @@ def planned(root, *elements, codes, size=A4):
     """Lay out a backup with this many codes; return the design and the plans of each page."""
     directory = write_design(root, list(elements), COMPONENTS)
     inputs = with_codes(inputs_for(directory, str(directory), "main", size=size), codes)
-    pages = plan_document(build_document_surface(inputs), inputs).page_plans
+    pages = lay_out_document(inputs).plan.page_plans
     return directory, [{plan.component_id: plan for plan in page.plans} for page in pages]
 
 

@@ -13,7 +13,7 @@ from ethernity.encoding.framing import encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
-from ethernity.render.direct_pdf import document_inputs, engine
+from ethernity.render.direct_pdf import document_inputs
 from ethernity.render.direct_pdf.artwork import Artwork, document_values
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import build_document_surface
@@ -28,6 +28,7 @@ from tests.support.documents import (
     changed_design,
     inputs_for,
     lay_out,
+    lay_out_document,
     lines_of,
     plain,
     width_for,
@@ -114,8 +115,7 @@ def _forge(change, change_template):
 
 def test_lines_of_a_row_stand_side_by_side_in_columns_of_one_width(tmp_path):
     inputs = inputs_for(tmp_path, "forge", "recovery", payload_size=900)
-    plan = engine.plan_document(build_document_surface(inputs), inputs)
-    lines = {line.key: line.words.rect for line in lines_of(plan.page_plans[0].plans)}
+    lines = {line.key: line.words.rect for line in lines_of(lay_out_document(inputs).page())}
     left = lines["p1-fallback-0-1-0"]
     right = lines["p1-fallback-0-1-1"]
 

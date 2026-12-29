@@ -19,12 +19,16 @@ from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.checks import extract_pdf_text
 from ethernity.render.design_style import load_page_template
-from ethernity.render.direct_pdf.document import build_document_surface
-from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import changed_design, inputs_for, lines_of, sample_document
+from tests.support.documents import (
+    changed_design,
+    inputs_for,
+    lay_out_document,
+    lines_of,
+    sample_document,
+)
 from tests.support.samples import (
     A4,
     A5,
@@ -184,7 +188,7 @@ def test_compact_layout_of_a_design_fills_larger_paper(tmp_path, design):
 
     def longest_line(size):
         inputs = inputs_for(tmp_path, str(outside), "shard", size=size, payload_size=900)
-        plan = plan_document(build_document_surface(inputs), inputs)
+        plan = lay_out_document(inputs).plan
         assert load_page_template(outside, size).reference_size == (148, 210)
         (page,) = plan.page_plans
         assert not build_direct_layout_report(plan.page_plans).overflow
@@ -302,4 +306,4 @@ def test_sheet_without_room_for_its_fallback_text_is_refused(tmp_path, monkeypat
     inputs = inputs_for(tmp_path, "archive", "shard")
     changed_design(monkeypatch, "archive", "shard", change_shard)
     with pytest.raises(ValueError, match=error):
-        plan_document(build_document_surface(inputs), inputs)
+        lay_out_document(inputs)
