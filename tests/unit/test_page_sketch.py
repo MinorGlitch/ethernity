@@ -73,10 +73,6 @@ def _grids(elements: Iterable[LayoutElement]) -> Iterator[GridLayout]:
             yield from _grids(element.stack.children)
 
 
-def _case(design: str, paper: str, name: str):
-    return pytest.param(design, paper, name, id=f"{design}-{paper}-{name}")
-
-
 def _has_field(design: str, paper: str) -> bool:
     """Tell whether the design prints a ruled field behind its codes."""
     template = load_page_template(DESIGNS[design].directory, PAPER_SIZES[paper])
@@ -412,37 +408,43 @@ def _check_code_of_a_shard(sketch: PageSketch, page: tuple[object, ...], paper: 
     assert -1e-6 <= y - printed_y < 0.02
 
 
-@pytest.mark.parametrize(
-    "design,paper,name",
-    [
-        _case(design, paper, name)
-        for design in DESIGNS
-        for paper in PAPER_NAMES
-        for name in (*DOCUMENTS, "update", "rebuilt")
-    ],
-)
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_every_mark_can_be_drawn_on_the_first_a_middle_and_the_last_page(
-    design: str, paper: str, name: str
+    subtests: pytest.Subtests, design: str, paper: str
 ) -> None:
-    others = {
-        "update": PrintedDocument("backup", "add_files"),
-        "rebuilt": PrintedDocument("backup", "rebuild"),
-    }
-    document = (DOCUMENTS | others)[name]
-    has_marks = name in others or name in DESIGNS[design].documents
+    documents = {name: DOCUMENTS[name] for name in DOCUMENTS if name in DESIGNS[design].documents}
+    documents["update"] = PrintedDocument("backup", "add_files")
+    documents["rebuilt"] = PrintedDocument("backup", "rebuild")
 
-    for number in (1, 3, 6):
-        page = page_sketch(design, paper, document, number, 6)
+    for name, document in documents.items():
+        for number in (1, 3, 6):
+            with subtests.test(f"{name}, page {number} of 6"):
+                _check_marks(page_sketch(design, paper, document, number, 6))
+    with subtests.test("instructions at the end of a kit"):
+        _check_last_page_of_a_kit(design, paper)
 
-        assert bool(page.marks) == has_marks
-        assert all(0 <= place < 1 for place in page.title_at)
-        for mark in page.marks:
-            assert mark.kind in ("fill", "frame", "words")
-            assert Color.parse(mark.colour).a == 1
-            assert mark.width > 0 and mark.height > 0
-            assert mark.x >= -OVERHANG and mark.x + mark.width <= 1 + OVERHANG
-            assert mark.y >= -OVERHANG and mark.y + mark.height <= 1 + OVERHANG
-            assert (mark.line > 0) == (mark.kind == "words")
+
+def _check_marks(page: PageSketch) -> None:
+    assert page.marks
+    assert all(0 <= place < 1 for place in page.title_at)
+    for mark in page.marks:
+        assert mark.kind in ("fill", "frame", "words")
+        assert Color.parse(mark.colour).a == 1
+        assert mark.width > 0 and mark.height > 0
+        assert mark.x >= -OVERHANG and mark.x + mark.width <= 1 + OVERHANG
+        assert mark.y >= -OVERHANG and mark.y + mark.height <= 1 + OVERHANG
+        assert (mark.line > 0) == (mark.kind == "words")
+
+
+def _check_last_page_of_a_kit(design: str, paper: str) -> None:
+    kit = PrintedDocument("kit", "kit")
+    before, last = (page_sketch(design, paper, kit, number, 6) for number in (5, 6))
+
+    assert before.body == "codes" and before.codes
+    assert last.body == "instructions" and not last.codes
+    assert last.title == "RECOVERY KIT"
+    assert (last.paper, last.ink) == (before.paper, before.ink)
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -694,18 +696,6 @@ def test_a_sheet_must_say_which_one_it_is(document: DocumentKind) -> None:
 def test_only_a_sheet_has_a_place_among_the_sheets() -> None:
     with pytest.raises(ValueError, match="sheet"):
         PrintedDocument("backup", sheet=SHEET)
-
-
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_the_last_page_of_a_kit_is_instructions(design: str, paper: str) -> None:
-    kit = PrintedDocument("kit", "kit")
-    before, last = (page_sketch(design, paper, kit, number, 6) for number in (5, 6))
-
-    assert before.body == "codes" and before.codes
-    assert last.body == "instructions" and not last.codes
-    assert last.title == "RECOVERY KIT"
-    assert (last.paper, last.ink) == (before.paper, before.ink)
 
 
 def test_a_page_count_that_nobody_knows_stays_unknown() -> None:
