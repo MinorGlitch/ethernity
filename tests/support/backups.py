@@ -382,7 +382,7 @@ def auth_frame(
     return frame(
         encode_auth_payload(auth.doc_hash, sign_pub=auth.sign_pub, signature=auth.signature),
         frame_type=FrameType.AUTH,
-        doc_id=doc_id or doc_id_from_doc_hash(doc_hash),
+        doc_id=doc_id_from_doc_hash(doc_hash) if doc_id is None else doc_id,
     )
 
 
@@ -392,7 +392,7 @@ def shard_frame(shard: ShardPayload, *, doc_id: bytes | None = None) -> Frame:
     return frame(
         encode_shard_payload(shard),
         frame_type=FrameType.KEY_DOCUMENT,
-        doc_id=doc_id or doc_id_from_doc_hash(shard.doc_hash),
+        doc_id=doc_id_from_doc_hash(shard.doc_hash) if doc_id is None else doc_id,
     )
 
 

@@ -67,6 +67,7 @@ def test_an_auth_frame_signs_the_document(data: bytes | None) -> None:
 
 def test_an_auth_frame_can_lie_beside_another_document() -> None:
     assert auth_frame(doc_id=ANOTHER).doc_id == ANOTHER
+    assert auth_frame(doc_id=b"").doc_id == b""
     assert auth_frame(doc_id=ANOTHER).data == auth_frame().data
     assert auth_frame(signing_seed=b"o" * 32).data != auth_frame().data
 
@@ -85,6 +86,7 @@ def test_shard_frames_belong_to_the_document_that_the_shards_name() -> None:
 
     assert [decode_frame(encode_frame(made)) for made in frames] == frames
     assert shard_frame(shards[0], doc_id=ANOTHER).doc_id == ANOTHER
+    assert shard_frame(shards[0], doc_id=b"").doc_id == b""
     opened = passphrase_from_shard_frames(
         frames[1:],
         expected_doc_id=original.pages[0].doc_id,
