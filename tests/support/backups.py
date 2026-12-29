@@ -38,13 +38,20 @@ from ethernity.crypto.document_identity import (
     doc_id_from_doc_hash,
 )
 from ethernity.crypto.sharding import (
+    LEGACY_SHARD_VERSION,
     ShardPayload,
     decode_shard_payload,
     encode_shard_payload,
     split_passphrase,
     split_signing_seed,
 )
-from ethernity.crypto.signing import AuthPayload, derive_public_key, encode_auth_payload, sign_auth
+from ethernity.crypto.signing import (
+    AuthPayload,
+    derive_public_key,
+    encode_auth_payload,
+    sign_auth,
+    sign_shard,
+)
 from ethernity.encoding.chunking import chunk_payload
 from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import encode_qr_payload
@@ -208,8 +215,13 @@ class SmallBackup:
     def signed(self) -> tuple[Frame, ...]:
         return tuple(frame for document in self.documents for frame in document.signed)
 
-    def sheets(self, *, needed: int = 2, total: int = 3, of: int = 0) -> tuple[Frame, ...]:
-        """Recovery sheets for the passphrase. Each call makes another set."""
+    def sheets(
+        self, *, needed: int = 2, total: int = 3, of: int = 0, legacy: bool = False
+    ) -> tuple[Frame, ...]:
+        """Recovery sheets for the passphrase. Each call makes another set.
+
+        With ``legacy`` they have version 1, which does not name the set that a shard is from.
+        """
 
         document = self.documents[of]
         shards = split_passphrase(
@@ -220,6 +232,8 @@ class SmallBackup:
             sign_priv=self.seed,
             sign_pub=derive_public_key(self.seed),
         )
+        if legacy:
+            shards = [_legacy_shard(shard, self.seed) for shard in shards]
         return tuple(shard_frame(shard) for shard in shards)
 
     def changed_sheet(self) -> Frame:
@@ -469,6 +483,22 @@ def _document(plain: bytes, seed: bytes, one_code: int = _ONE_CODE) -> SmallDocu
 def _auth(doc_hash: bytes, seed: bytes) -> AuthPayload:
     public = derive_public_key(seed)
     return AuthPayload(1, doc_hash, public, sign_auth(doc_hash, sign_pub=public, sign_priv=seed))
+
+
+def _legacy_shard(shard: ShardPayload, seed: bytes) -> ShardPayload:
+    signature = sign_shard(
+        shard.doc_hash,
+        shard_version=LEGACY_SHARD_VERSION,
+        key_type=shard.key_type,
+        threshold=shard.threshold,
+        share_count=shard.share_count,
+        share_index=shard.share_index,
+        secret_len=shard.secret_len,
+        share=shard.share,
+        sign_pub=shard.sign_pub,
+        sign_priv=seed,
+    )
+    return replace(shard, version=LEGACY_SHARD_VERSION, shard_set_id=None, signature=signature)
 
 
 def _scope(files: Mapping[str, bytes]) -> SelectedInputScope:

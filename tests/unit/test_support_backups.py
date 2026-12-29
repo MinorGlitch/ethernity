@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.sharding import split_passphrase
+from ethernity.crypto.sharding import LEGACY_SHARD_VERSION, decode_shard_payload, split_passphrase
 from ethernity.crypto.signing import derive_public_key
 from ethernity.encoding.chunking import reassemble_payload
 from ethernity.encoding.framing import (
@@ -89,6 +89,25 @@ def test_shard_frames_belong_to_the_document_that_the_shards_name() -> None:
     assert shard_frame(shards[0], doc_id=b"").doc_id == b""
     opened = passphrase_from_shard_frames(
         frames[1:],
+        expected_doc_id=original.pages[0].doc_id,
+        expected_doc_hash=original.doc_hash,
+        expected_sign_pub=original.signer,
+        allow_unsigned=False,
+    )
+    assert opened == PASSPHRASE
+
+
+def test_legacy_shards_of_a_small_backup_open_it() -> None:
+    original = small_backup().original
+    frames = small_backup().sheets(legacy=True)
+    shards = [decode_shard_payload(made.data) for made in frames]
+
+    assert [shard.share_index for shard in shards] == [1, 2, 3]
+    assert {(shard.version, shard.shard_set_id) for shard in shards} == {
+        (LEGACY_SHARD_VERSION, None)
+    }
+    opened = passphrase_from_shard_frames(
+        list(frames[:2]),
         expected_doc_id=original.pages[0].doc_id,
         expected_doc_hash=original.doc_hash,
         expected_sign_pub=original.signer,
