@@ -42,9 +42,8 @@ def test_a_wide_letter_takes_two_cells_and_the_next_one_stands_behind_it() -> No
     assert {(cell.ink, cell.bold) for cell in line[1:7]} == {(hex_of(INK), True)}
 
 
-@pytest.mark.parametrize(
-    ("x", "words", "shown"),
-    [
+def test_words_end_at_the_edge_and_no_half_letter_is_left(subtests: pytest.Subtests) -> None:
+    for x, words, shown in (
         (4, "abc", "    ab"),
         (4, "日b", "    日"),
         # Half a letter would be outside, so none of it is there.
@@ -56,15 +55,15 @@ def test_a_wide_letter_takes_two_cells_and_the_next_one_stands_behind_it() -> No
         (6, "abc", "      "),
         (-9, "abc", "      "),
         (0, "", "      "),
-    ],
-)
-def test_words_end_at_the_edge_and_no_half_letter_is_left(x: int, words: str, shown: str) -> None:
-    assert _written(x, words) == [shown, "      "]
+    ):
+        with subtests.test(x=x, words=words):
+            assert _written(x, words) == [shown, "      "]
 
 
-@pytest.mark.parametrize("y", [-2, 4, 40])
-def test_words_above_and_below_the_canvas_are_left_out(y: int) -> None:
-    assert _written(0, "abc", y) == ["      ", "      "]
+def test_words_above_and_below_the_canvas_are_left_out(subtests: pytest.Subtests) -> None:
+    for y in (-2, 4, 40):
+        with subtests.test(y=y):
+            assert _written(0, "abc", y) == ["      ", "      "]
 
 
 @given(
@@ -86,39 +85,42 @@ def test_a_line_is_as_long_as_the_canvas_whatever_is_written(
     )
 
 
-@pytest.mark.parametrize(
-    ("words", "shown"),
-    [
-        ("cafe\u0301", "caf\u00e9"),
-        ("\u1112\u1161\u11ab", "\ud55c"),
-        ("x\u0301", "x\u0301"),
-        ("\u0939\u093f", "\u0939\u093f"),
-        ("👩\u200d👧", "👩👧"),
-        ("❤\ufe0f", "❤"),
-        ("\u0301a", "a"),
-        ("a\x1bb", "ab"),
-    ],
-    ids=["accent", "korean", "only in parts", "vowel", "joined", "emoji", "mark first", "code"],
-)
-def test_marks_stay_with_their_letter_and_nothing_is_joined(words: str, shown: str) -> None:
-    assert "".join(letter for letter, _ in letters_of(words)) == shown
-    assert _written(0, words)[0].rstrip() == shown
+def test_marks_stay_with_their_letter_and_nothing_is_joined(subtests: pytest.Subtests) -> None:
+    for name, words, shown in (
+        ("accent", "cafe\u0301", "caf\u00e9"),
+        ("korean", "\u1112\u1161\u11ab", "\ud55c"),
+        ("only in parts", "x\u0301", "x\u0301"),
+        ("vowel", "\u0939\u093f", "\u0939\u093f"),
+        ("joined", "👩\u200d👧", "👩👧"),
+        ("emoji", "❤\ufe0f", "❤"),
+        ("mark first", "\u0301a", "a"),
+        ("code", "a\x1bb", "ab"),
+    ):
+        with subtests.test(name):
+            assert "".join(letter for letter, _ in letters_of(words)) == shown
+            assert _written(0, words)[0].rstrip() == shown
 
 
-@pytest.mark.parametrize("x", [1, 2])
-def test_a_letter_on_one_half_of_a_wide_one_takes_all_of_it_away(x: int) -> None:
-    canvas = _canvas()
-    canvas.write(1, 0, "日", INK)
-    canvas.write(x, 0, "a", INK)
-    assert text_of(_read(canvas)[0]).strip() == "a"
+def test_a_letter_on_one_half_of_a_wide_one_takes_all_of_it_away(
+    subtests: pytest.Subtests,
+) -> None:
+    for x in (1, 2):
+        with subtests.test(x=x):
+            canvas = _canvas()
+            canvas.write(1, 0, "日", INK)
+            canvas.write(x, 0, "a", INK)
+            assert text_of(_read(canvas)[0]).strip() == "a"
 
 
-@pytest.mark.parametrize("x", [1, 2])
-def test_a_colour_on_one_half_of_a_wide_letter_takes_all_of_it_away(x: int) -> None:
-    canvas = _canvas()
-    canvas.write(1, 0, "日", INK)
-    canvas.fill(Region(x, 0, 1, 2), PAPER)
-    assert text_of(_read(canvas)[0]).isspace()
+def test_a_colour_on_one_half_of_a_wide_letter_takes_all_of_it_away(
+    subtests: pytest.Subtests,
+) -> None:
+    for x in (1, 2):
+        with subtests.test(x=x):
+            canvas = _canvas()
+            canvas.write(1, 0, "日", INK)
+            canvas.fill(Region(x, 0, 1, 2), PAPER)
+            assert text_of(_read(canvas)[0]).isspace()
 
 
 def test_a_colour_beside_a_wide_letter_leaves_it_alone() -> None:
@@ -180,9 +182,8 @@ def test_a_canvas_between_two_lines_has_its_colours_and_no_letters() -> None:
     assert words_of(cells).isspace()
 
 
-@pytest.mark.parametrize(
-    ("x", "y", "colours", "letters"),
-    [
+def test_what_lies_outside_is_left_out(subtests: pytest.Subtests) -> None:
+    for x, y, colours, letters in (
         (-1, 0, ["#....", "#....", "#....", "#...."], ["b    ", "d    "]),
         (4, 0, ["....#", "....#", "....#", "....#"], ["    a", "    c"]),
         (0, -2, ["##...", "##...", ".....", "....."], ["cd   ", "     "]),
@@ -190,32 +191,31 @@ def test_a_canvas_between_two_lines_has_its_colours_and_no_letters() -> None:
         (5, 0, ["....."] * 4, ["     "] * 2),
         (0, 9, ["....."] * 4, ["     "] * 2),
         (-2, -4, ["....."] * 4, ["     "] * 2),
-    ],
-)
-def test_what_lies_outside_is_left_out(
-    x: int, y: int, colours: list[str], letters: list[str]
-) -> None:
-    canvas = _canvas(5, 2)
-    canvas.put(x, y, _sheet(), rows=4, through=GROUND)
-    cells = _read(canvas)
-    assert _colours(cells) == colours
-    assert [text_of(line) for line in cells] == letters
+    ):
+        with subtests.test(x=x, y=y):
+            canvas = _canvas(5, 2)
+            canvas.put(x, y, _sheet(), rows=4, through=GROUND)
+            cells = _read(canvas)
+            assert _colours(cells) == colours
+            assert [text_of(line) for line in cells] == letters
 
 
-@pytest.mark.parametrize("x", [-1, 4])
-def test_a_wide_letter_that_is_half_outside_is_not_laid(x: int) -> None:
-    canvas = _canvas(5, 2)
-    canvas.put(x, 0, _sheet("日"), rows=2, through=GROUND)
-    assert text_of(_read(canvas)[0]).isspace()
+def test_a_wide_letter_that_is_half_outside_is_not_laid(subtests: pytest.Subtests) -> None:
+    for x in (-1, 4):
+        with subtests.test(x=x):
+            canvas = _canvas(5, 2)
+            canvas.put(x, 0, _sheet("日"), rows=2, through=GROUND)
+            assert text_of(_read(canvas)[0]).isspace()
 
 
-@pytest.mark.parametrize("x", [0, 1, 2, 3])
-def test_a_canvas_covers_the_letters_below_it(x: int) -> None:
-    canvas = _canvas(5, 2)
-    canvas.write(2, 0, "日", INK)
-    canvas.put(x, 0, _sheet("日"), rows=2, through=GROUND)
+def test_a_canvas_covers_the_letters_below_it(subtests: pytest.Subtests) -> None:
     # A letter that is partly covered is gone, and one beside the canvas is still there.
-    assert text_of(_read(canvas)[0]).split() == (["日日"] if x == 0 else ["日"])
+    for x, left in ((0, "日日"), (1, "日"), (2, "日"), (3, "日")):
+        with subtests.test(x=x):
+            canvas = _canvas(5, 2)
+            canvas.write(2, 0, "日", INK)
+            canvas.put(x, 0, _sheet("日"), rows=2, through=GROUND)
+            assert text_of(_read(canvas)[0]).split() == [left]
 
 
 def test_a_wide_letter_is_laid_whole() -> None:
