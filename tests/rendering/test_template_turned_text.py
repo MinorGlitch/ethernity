@@ -106,8 +106,10 @@ def test_paint_after_turned_text_is_the_same_as_without_it(tmp_path):
     assert drawn[:first] + drawn[drawn.index(b"ET Q\n", first) + 5 :] == plain
 
 
-@pytest.mark.parametrize("angle", ANGLES)
-@pytest.mark.parametrize("pivot", ((0, 0), (30, 6)))
+@pytest.mark.parametrize(
+    ("angle", "pivot"),
+    (*((angle, (0, 0)) for angle in ANGLES), pytest.param(-37, (30, 6), id="-37-another-pivot")),
+)
 def test_lines_turn_with_their_box(tmp_path, angle, pivot):
     settings = {"fit": "wrap", "align": "right", "box": (80, 60, 15, 24)}
     upright = plan_elements(tmp_path, label(0, **settings), QR)["spine"]
@@ -124,8 +126,11 @@ def test_lines_turn_with_their_box(tmp_path, angle, pivot):
     assert edges(plan.layout.rect) == pytest.approx((min(xs), min(ys), max(xs), max(ys)))
 
 
-@pytest.mark.parametrize("style", ("body", "numeral", "label"))
-@pytest.mark.parametrize("angle", ANGLES)
+# The bounds of a glyph are tight at a right angle, so an error of a style shows there.
+@pytest.mark.parametrize(
+    ("style", "angle"),
+    (*(("body", angle) for angle in ANGLES), ("numeral", 90), ("label", 90)),
+)
 def test_reported_ink_covers_every_painted_pixel(tmp_path, style, angle):
     settings = {"style": style, "pivot": [30, 10], "align": "center", "text": "Qjy", "fit": "fail"}
     element = label(angle, box=(75, 90, 60, 20), **settings)

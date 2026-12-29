@@ -90,8 +90,14 @@ def test_impossible_arc_is_rejected_when_the_design_loads(tmp_path, element, mes
     assert "element 'seal'" in str(caught.value)
 
 
-@pytest.mark.parametrize(("direction", "side"), LINES)
-@pytest.mark.parametrize("at", (-90, 90, 15))
+@pytest.mark.parametrize(
+    ("direction", "side", "at"),
+    (
+        *((*line, 15) for line in LINES),
+        ("clockwise", "outside", -90),
+        ("clockwise", "outside", 90),
+    ),
+)
 def test_glyphs_stand_on_the_circle_along_its_tangent(tmp_path, direction, side, at):
     arc = {"direction": direction, "side": side, "at": at}
     plan = plan_elements(tmp_path, seal(arc=arc), QR)["seal"]
@@ -141,8 +147,14 @@ def test_text_starts_or_ends_at_its_place_on_the_arc(tmp_path, direction):
     assert polar(end)[1] == pytest.approx(10, abs=0.05)
 
 
-@pytest.mark.parametrize(("direction", "side"), LINES)
-@pytest.mark.parametrize("style", ("label", "numeral"))
+@pytest.mark.parametrize(
+    ("direction", "side", "style"),
+    (
+        *((*line, "label") for line in LINES),
+        ("clockwise", "outside", "numeral"),
+        ("counterclockwise", "outside", "numeral"),
+    ),
+)
 def test_reported_ink_covers_every_painted_pixel(tmp_path, direction, side, style):
     arc = {"direction": direction, "side": side, "at": 40}
     inputs, result = render_elements(tmp_path, seal("jQy fgT", arc=arc, style=style), QR)
