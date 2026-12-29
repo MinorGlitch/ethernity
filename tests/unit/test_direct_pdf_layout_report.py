@@ -43,6 +43,7 @@ class TestDirectPdfLayoutLayout(unittest.TestCase):
         self.assertFalse(layout.overflow)
         self.assertEqual(layout.pages[0].component_ids, ("panel", "title"))
         self.assertEqual(layout.pages[0].components[0].component_type, "panel")
+        self.assertEqual(layout.pages[0].components[1].component_type, "text")
         self.assertIsNotNone(layout.pages[0].components[1].used_rect)
         self.assertEqual(layout.pages[0].components[1].policy, "fail")
         self.assertEqual(layout.pages[0].components[1].line_count, 1)
