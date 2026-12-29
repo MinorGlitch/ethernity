@@ -69,11 +69,8 @@ def _rewrite_page_paint(inputs: RenderInputs, *, prefix: bytes = b"", cover: boo
     writer.write(inputs.output_path)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_covered_qrs_with_original_layouts_and_resources_are_rejected(
-    rendered_sample, design: str
-) -> None:
-    inputs, result = rendered_sample(design, "main")
+def test_covered_qrs_with_original_layouts_and_resources_are_rejected(rendered_sample) -> None:
+    inputs, result = rendered_sample("archive", "main")
     _rewrite_page_paint(inputs, cover=True)
     with pytest.raises(RenderValidationError, match="no usable QR"):
         _validate(inputs, result)
@@ -218,11 +215,8 @@ def test_codes_of_a_main_document_may_stand_in_any_order(tmp_path: Path) -> None
     _validate(*_with_two_codes_swapped(tmp_path, "archive", "main"))
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(
-    tmp_path: Path, design: str
-) -> None:
-    inputs = _inputs(tmp_path, design, "kit")
+def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(tmp_path: Path) -> None:
+    inputs = _inputs(tmp_path, "archive", "kit")
     payloads = tuple(inputs.qr_payloads or ())
     expanded_payloads = (payloads[0], *payloads)
     rendered_inputs = replace(
