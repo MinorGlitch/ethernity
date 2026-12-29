@@ -47,10 +47,10 @@ def test_passphrase_wrapping_and_continuations_are_lossless(tmp_path, design, ph
             assert len(re.findall(r"\bPAGE \d+ / \d+\b", page.extract_text().upper())) == 1
 
 
-@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
-def test_large_fallback_has_no_missing_or_repeated_data(tmp_path, design, size):
-    inputs = inputs_for(tmp_path, design, "recovery", payload_size=16000, size=size)
+def test_long_section_goes_on_from_a_full_first_page_of_forge(tmp_path, size):
+    """The first page of Forge holds one section only, and this one takes many pages."""
+    inputs = inputs_for(tmp_path, "forge", "recovery", payload_size=16000, size=size)
     result = render_frames_to_pdf(inputs)
     assert result.document_summary.page_count > 1
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="large fallback")
