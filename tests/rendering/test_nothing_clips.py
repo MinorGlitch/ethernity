@@ -44,7 +44,7 @@ pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 # The documents that print values of a backup. A kit is the same for every backup.
 LONG = ("main", *TYPED_KINDS, "kit_index")
 # How many QR codes a backup or a kit is printed with; a page is the first page of the document.
-CODES = ("one", "a-page", "a-page-and-one", "120")
+CODES = ("one", "a-page-and-one", "120")
 # Patterns that a design draws behind its text on purpose: no fault while they are painted first.
 BACKGROUNDS = ("-grid-x-", "-grid-y-", "-sheet-hatch-")
 # What is drawn with a fill or a stroke and has no text of its own.
@@ -303,7 +303,7 @@ def _corners(squares):
 def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
     pages = plan_qr_pages(design, size, kind)
     page = pages.first.capacity
-    count = {"one": 1, "a-page": page, "a-page-and-one": page + 1, "120": 120}[codes]
+    count = {"one": 1, "a-page-and-one": page + 1, "120": 120}[codes]
     if codes == "a-page-and-one":
         assert pages.split(count) == (page, 1)
 

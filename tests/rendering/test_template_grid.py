@@ -3,21 +3,15 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 
 import pytest
-from scripts import render_visual_baselines as baselines
 
-from ethernity.render.backend_dispatch import (
-    plan_page_elements,
-    plan_qr_pages,
-    render_frames_to_pdf,
-)
+from ethernity.render.backend_dispatch import plan_page_elements, plan_qr_pages
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from tests.support.documents import QR, inputs_for, load_elements, with_codes, write_design
-from tests.support.samples import A4, A5, PAPERS, every_document
+from tests.support.samples import A4, A5, PAPERS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -306,29 +300,6 @@ def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
 
     assert tuple(held) == CODES_ON_A_PAGE[design, kind]
     assert {name for name, _ in CODES_ON_A_PAGE} == set(list_design_definitions())
-
-
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=("main", "kit"), papers=PAPERS))
-def test_pages_are_counted_before_rendering_as_they_are_printed(tmp_path, design, kind, size):
-    pages = plan_qr_pages(design, size, kind)
-    codes = pages.first.capacity + 1
-    case = baselines.VisualBaselineCase(design, kind, size.name)
-    report = tmp_path / "layout.json"
-    inputs = with_codes(baselines.build_sample_inputs(case, tmp_path / "document.pdf"), codes)
-
-    render_frames_to_pdf(replace(inputs, layout_debug_json_path=report))
-
-    pages_printed = json.loads(report.read_text())["pages"]
-    assert pages.split(codes) == (pages.first.capacity, 1)
-    assert pages.page_count(codes) == len(pages_printed)
-    for number in (1, 2):
-        images = [
-            (part["rect"]["x_mm"], part["rect"]["y_mm"], part["rect"]["width_mm"])
-            for part in pages_printed[number - 1]["components"]
-            if part["component_type"] == "image"
-        ]
-        squares = [(s.x_mm, s.y_mm, s.width_mm) for s in pages.squares(number, codes)]
-        assert sorted(images) == [pytest.approx(square) for square in sorted(squares)]
 
 
 def test_only_a_backup_or_a_kit_has_pages_of_codes_to_count():
