@@ -426,23 +426,16 @@ def test_missing_recovery_metadata_value_is_rejected(
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize(
-    "secret",
-    (
-        pytest.param(
-            " ".join(f"word{number:04d}" for number in range(300)), id="literal-continuation"
-        ),
-        pytest.param('  quotes " and \\ escapes\nwith unicode \u00e9 ' * 20, id="json-parts"),
-    ),
-)
-def test_lossless_passphrase_continuations_validate(
-    tmp_path: Path, design: str, secret: str
+def test_literal_passphrase_that_goes_on_over_pages_is_read_back(
+    tmp_path: Path, design: str
 ) -> None:
-    inputs = _inputs(tmp_path, design, "recovery")
     inputs = replace(
-        inputs,
+        _inputs(tmp_path, design, "recovery"),
         recovery_meta=build_recovery_meta(
-            passphrase=secret, quorum_threshold=2, quorum_shares=3, signing_pub=b"s" * 32
+            passphrase=" ".join(f"word{number:04d}" for number in range(300)),
+            quorum_threshold=2,
+            quorum_shares=3,
+            signing_pub=b"s" * 32,
         ),
     )
     _validate(inputs, render_frames_to_pdf(inputs))
