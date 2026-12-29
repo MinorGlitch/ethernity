@@ -345,6 +345,15 @@ def test_new_shards_hold_the_passphrase_that_the_old_ones_gave(
     assert generate.call_args.kwargs["passphrase_shard_frames"] == list(old)
 
 
+def test_shards_of_another_backup_give_no_new_ones(tmp_path: Path, generate: mock.Mock) -> None:
+    others = write_codes(tmp_path / "others.txt", small_backup(seed=b"o" * 32).sheets())
+
+    with pytest.raises(ValueError, match="shard payload doc_id does not match"):
+        _replace_shards(tmp_path, small_backup().signed, shard_payload_files=[others])
+
+    generate.assert_not_called()
+
+
 @pytest.mark.usefixtures("remember_decryption")
 def test_the_original_can_be_chosen_and_named_as_the_latest(
     tmp_path: Path, generate: mock.Mock
