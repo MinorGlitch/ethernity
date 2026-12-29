@@ -13,7 +13,6 @@ import psutil
 import pytest
 from scripts import render_visual_baselines as baselines
 
-from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import (
     plan_document_summary,
     plan_document_words,
@@ -455,19 +454,6 @@ def test_pages_laid_out_one_after_another_leave_no_more_files_open():
 
 
 @counts_open_files
-def test_papers_laid_out_one_after_another_leave_no_more_files_open():
-    counts = []
-
-    for number in range(24):
-        odd_paper = PaperSize("CUSTOM", "Custom", 200.5 + number, 290.5 + number)
-        plan_page_elements(DESIGNS[0], odd_paper, "main")
-        counts.append(open_files())
-
-    # A surface that is no longer kept for its paper closes the fonts that it read.
-    assert max(counts[12:]) <= max(counts[:12])
-
-
-@counts_open_files
 @pytest.mark.parametrize("design", DESIGNS)
 def test_documents_printed_and_counted_leave_no_more_files_open(tmp_path, design):
     inputs = sample(tmp_path, design, "main", A4)
@@ -611,7 +597,5 @@ def test_page_that_cannot_be_is_refused(tmp_path):
         plan_page_elements("archive", A4, "main", page_number=4, page_count=3)
     with pytest.raises(ValueError, match="does not support 'recovery'"):
         plan_page_elements(design, A4, "recovery")
-    with pytest.raises(ValueError, match="page size|at least|support"):
-        plan_page_elements("archive", PaperSize("CUSTOM", "Custom", 100, 140), "main")
     with pytest.raises(ValueError, match="design 'external', document 'main', paper A4.*page 1"):
         plan_page_elements(design, A4, "main", {"copy_title": "words"})

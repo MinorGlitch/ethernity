@@ -7,10 +7,11 @@ from typing import Any, cast
 
 from ethernity.config import AppConfig
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
+from ethernity.page_sizes import PaperSize
 from ethernity.qr.codec import QrConfig
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin, RenderInputs
-from tests.support.samples import A5
+from tests.support.samples import A4, A5, LETTER
 
 
 def _service(*, paper_size: str = "Letter") -> RenderService:
@@ -30,6 +31,19 @@ def _frame() -> Frame:
         index=0,
         total=1,
         data=b"typed-page-size",
+    )
+
+
+def _inputs(context: dict[str, object], page_size: PaperSize | None = None) -> RenderInputs:
+    return RenderInputs(
+        frames=(),
+        output_path="ignored.pdf",
+        context=context,
+        doc_type="main",
+        origin=DocumentOrigin(kind="root_backup"),
+        page_size=page_size,
+        render_qr=False,
+        render_fallback=False,
     )
 
 
@@ -59,16 +73,24 @@ class TestRenderServicePageSize(unittest.TestCase):
 
     def test_page_size_cannot_be_another_paper_than_the_context_names(self) -> None:
         with self.assertRaisesRegex(ValueError, "conflicts with context paper_size: 'A5' != 'A4'"):
-            RenderInputs(
-                frames=(),
-                output_path="ignored.pdf",
-                context={"paper_size": "A4"},
-                doc_type="main",
-                origin=DocumentOrigin(kind="root_backup"),
-                page_size=A5,
-                render_qr=False,
-                render_fallback=False,
-            )
+            _inputs({"paper_size": "A4"}, A5)
+
+    def test_page_size_needs_no_name_in_the_context(self) -> None:
+        inputs = _inputs({}, A5)
+
+        self.assertIs(inputs.page_size, A5)
+        self.assertEqual(inputs.context["paper_size"], "A5")
+
+    def test_paper_named_only_in_the_context_is_the_registered_one(self) -> None:
+        for named, paper in ((" letter ", LETTER), ("a5", A5), ("A4", A4), ("", A4), (None, A4)):
+            with self.subTest(named=named):
+                inputs = _inputs({"paper_size": named})
+
+                self.assertIs(inputs.page_size, paper)
+                self.assertEqual(inputs.context["paper_size"], paper.name)
+
+        with self.assertRaisesRegex(ValueError, "registered paper sizes: A4, LETTER, A5"):
+            _inputs({"paper_size": "LEGAL"})
 
 
 if __name__ == "__main__":

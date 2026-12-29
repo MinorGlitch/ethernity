@@ -117,6 +117,19 @@ def resolve_paper_size(value: str) -> PaperSize:
     return paper
 
 
+def registered_paper(paper: PaperSize) -> PaperSize:
+    """Return the registered paper that this one is, or refuse it: no other paper is printed."""
+
+    registered = PAPER_SIZES.get(paper.name)
+    if registered is None or registered != paper:
+        raise ValueError(
+            f"not a registered paper size: {paper.name} "
+            f"({paper.width_mm:.3f}x{paper.height_mm:.3f} mm); "
+            f"take one from PAPER_SIZES: {', '.join(paper_size_names())}"
+        )
+    return registered
+
+
 def is_registered_paper_size(value: str) -> bool:
     """Return whether ``value`` names a registered paper size."""
 
@@ -138,6 +151,7 @@ __all__ = [
     "normalize_paper_size_name",
     "paper_size_display_name",
     "paper_size_names",
+    "registered_paper",
     "resolve_paper_size",
     "written_paper_size",
 ]

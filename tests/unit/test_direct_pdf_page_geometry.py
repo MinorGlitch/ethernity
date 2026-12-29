@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import unittest
-from dataclasses import replace
 
 from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
-from ethernity.page_sizes import PaperSize
 from ethernity.render.direct_pdf.page_geometry import (
     PageGeometry,
     page_geometry,
@@ -58,48 +56,6 @@ class TestDirectPdfPageGeometry(unittest.TestCase):
     def test_unknown_size_reports_the_central_registry(self) -> None:
         with self.assertRaisesRegex(ValueError, "registered paper sizes: A4, LETTER, A5"):
             page_geometry("TABLOID")
-
-    def test_explicit_dimensions_support_future_unregistered_page_sizes(self) -> None:
-        inputs = replace(
-            _inputs("A4"),
-            context={"paper_size": "future-portrait"},
-            page_size=PaperSize("FUTURE-PORTRAIT", "Future portrait", 190.0, 260.0),
-        )
-
-        geometry = resolve_page_geometry(inputs)
-
-        self.assertEqual(geometry.paper_size, "FUTURE-PORTRAIT")
-        self.assertEqual(geometry.rect.width_mm, 190.0)
-        self.assertEqual(geometry.rect.height_mm, 260.0)
-
-    def test_explicit_dimensions_do_not_require_a_context_name(self) -> None:
-        inputs = replace(
-            _inputs("A4"),
-            context={},
-            page_size=PaperSize("CUSTOM", "Custom", 190.0, 260.0),
-        )
-
-        geometry = resolve_page_geometry(inputs)
-
-        self.assertEqual(geometry.paper_size, "CUSTOM")
-        self.assertEqual(geometry.rect.width_mm, 190.0)
-        self.assertEqual(geometry.rect.height_mm, 260.0)
-
-    def test_registered_name_rejects_mismatched_explicit_dimensions(self) -> None:
-        inputs = replace(
-            _inputs("A4"),
-            page_size=PaperSize("A4", "A4", 190.0, 260.0),
-        )
-
-        with self.assertRaisesRegex(ValueError, "typed dimensions.*do not match"):
-            resolve_page_geometry(inputs)
-
-    def test_typed_page_size_must_match_display_context_name(self) -> None:
-        with self.assertRaisesRegex(ValueError, "conflicts with context paper_size"):
-            replace(
-                _inputs("A4"),
-                page_size=PaperSize("CUSTOM", "Custom", 190.0, 260.0),
-            )
 
 
 if __name__ == "__main__":

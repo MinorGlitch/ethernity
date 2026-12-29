@@ -8,7 +8,6 @@ from dataclasses import replace
 import pytest
 from scripts import render_visual_baselines as baselines
 
-from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import (
     plan_page_elements,
     plan_qr_pages,
@@ -334,5 +333,3 @@ def test_pages_are_counted_before_rendering_as_they_are_printed(tmp_path, design
 def test_only_a_backup_or_a_kit_has_pages_of_codes_to_count():
     with pytest.raises(ValueError, match="only a backup or a kit has pages of QR codes"):
         plan_qr_pages("archive", A4, "recovery")
-    with pytest.raises(ValueError, match="page size|at least|support"):
-        plan_qr_pages("archive", PaperSize("CUSTOM", "Custom", 100, 140), "main")

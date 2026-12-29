@@ -1,4 +1,5 @@
 import unittest
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -77,22 +78,38 @@ class TestRenderBackendDispatch(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "requires QR rendering"):
                 render_frames_to_pdf(inputs)
 
-    def test_direct_renderer_preflights_unproven_custom_geometry(self) -> None:
-        frame = _frame(FrameType.MAIN_DOCUMENT, data=b"main")
-        inputs = RenderInputs(
-            frames=(frame,),
-            output_path="ignored.pdf",
-            context={"paper_size": "A6"},
-            page_size=PaperSize("A6", "A6", 105.0, 148.0),
-            doc_type=DOC_TYPE_MAIN,
-            design_name="sentinel",
-            origin=DocumentOrigin(kind="root_backup"),
-            render_qr=True,
-            render_fallback=False,
-        )
+    def test_every_way_to_a_page_refuses_a_paper_that_is_not_registered(self) -> None:
+        def inputs(paper: PaperSize) -> RenderInputs:
+            return RenderInputs(
+                frames=(_frame(FrameType.MAIN_DOCUMENT, data=b"main"),),
+                output_path="ignored.pdf",
+                context={},
+                page_size=paper,
+                doc_type=DOC_TYPE_MAIN,
+                origin=DocumentOrigin(kind="root_backup"),
+                render_fallback=False,
+            )
 
-        with self.assertRaisesRegex(ValueError, "outside the supported dimensions"):
-            render_frames_to_pdf(inputs)
+        ways = {
+            "inputs": inputs,
+            "codes": lambda paper: plan_qr_pages("sentinel", paper, "main"),
+            "elements": lambda paper: plan_page_elements("sentinel", paper, "main"),
+        }
+        refused = {
+            "LEGAL (215.900x355.600 mm)": PaperSize("LEGAL", "Legal", 215.9, 355.6, unit="in"),
+            "A4 (190.000x260.000 mm)": PaperSize("A4", "A4", 190.0, 260.0),
+            # It has the size of the registered paper, but it is not sold in inches.
+            "LETTER (215.900x279.400 mm)": PaperSize("LETTER", "Letter", 215.9, 279.4),
+        }
+        for (way, ask), (named, paper) in product(ways.items(), refused.items()):
+            with self.subTest(way=way, paper=named):
+                with self.assertRaises(ValueError) as refusal:
+                    ask(paper)
+                self.assertEqual(
+                    str(refusal.exception),
+                    f"not a registered paper size: {named}; "
+                    "take one from PAPER_SIZES: A4, LETTER, A5",
+                )
 
     def test_every_way_to_a_page_asks_the_design_for_its_smallest_paper(self) -> None:
         with TemporaryDirectory() as tmp:

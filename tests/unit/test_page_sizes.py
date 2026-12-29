@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from ethernity.page_sizes import (
     DEFAULT_PAPER_SIZE_NAME,
+    PAPER_SIZES,
     PaperSize,
     is_registered_paper_size,
     paper_size_display_name,
     paper_size_names,
+    registered_paper,
     resolve_paper_size,
     written_paper_size,
 )
@@ -29,6 +32,22 @@ class TestPageSizes(unittest.TestCase):
     def test_unknown_size_reports_the_registry(self) -> None:
         with self.assertRaisesRegex(ValueError, "registered paper sizes: A4, LETTER"):
             resolve_paper_size("LEGAL")
+
+    def test_only_a_paper_that_equals_the_registered_one_is_taken(self) -> None:
+        for name, paper in PAPER_SIZES.items():
+            with self.subTest(paper=name):
+                self.assertIs(registered_paper(replace(paper)), paper)
+
+                others = (
+                    replace(paper, name="OTHER"),
+                    replace(paper, width_mm=paper.width_mm + 0.001),
+                    replace(paper, height_mm=paper.height_mm - 0.001),
+                    replace(paper, display_name="Other"),
+                    replace(paper, unit="mm" if paper.unit == "in" else "in"),
+                )
+                for other in others:
+                    with self.assertRaisesRegex(ValueError, "not a registered paper size"):
+                        registered_paper(other)
 
     def test_paper_size_requires_normalized_name_and_physical_dimensions(self) -> None:
         with self.assertRaisesRegex(ValueError, "normalized uppercase"):

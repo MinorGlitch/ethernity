@@ -29,6 +29,7 @@ from ethernity.page_sizes import (
     DEFAULT_PAPER_SIZE_NAME,
     PaperSize,
     normalize_paper_size_name,
+    registered_paper,
     resolve_paper_size,
 )
 from ethernity.render.doc_types import SHARD_DOC_TYPES
@@ -130,15 +131,16 @@ class RenderInputs:
         if self.page_size is not None and not isinstance(self.page_size, PaperSize):
             raise TypeError("page_size must be a PaperSize")
         configured_name = self.context.get("paper_size")
-        resolved_page_size = self.page_size
-        if resolved_page_size is None:
+        if self.page_size is None:
             raw_name = (
                 configured_name
                 if isinstance(configured_name, str) and configured_name.strip()
                 else DEFAULT_PAPER_SIZE_NAME
             )
             resolved_page_size = resolve_paper_size(raw_name)
-            object.__setattr__(self, "page_size", resolved_page_size)
+        else:
+            resolved_page_size = registered_paper(self.page_size)
+        object.__setattr__(self, "page_size", resolved_page_size)
         if (
             isinstance(configured_name, str)
             and configured_name.strip()

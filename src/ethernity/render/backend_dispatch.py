@@ -7,7 +7,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from ethernity.page_sizes import PaperSize
+from ethernity.page_sizes import PaperSize, registered_paper
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
 from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import load_design_definition
@@ -36,10 +36,9 @@ from ethernity.render.types import (
     ShardPosition,
 )
 
-# The surfaces that pages are measured with, by the size of their paper, and how many are kept.
+# The surfaces that pages are measured with, by the size of their paper: one for each paper.
 _MEASURING: dict[tuple[float, float], FpdfSurface] = {}
 _MEASURING_ONE_PAGE = threading.Lock()
-_PAPERS_KEPT = 4
 
 
 @contextmanager
@@ -55,20 +54,12 @@ def _measuring_surface(paper: PaperSize) -> Iterator[FpdfSurface]:
     size = (paper.width_mm, paper.height_mm)
     with _MEASURING_ONE_PAGE:
         if size not in _MEASURING:
-            if len(_MEASURING) >= _PAPERS_KEPT:
-                _close_measuring_surfaces()
             _MEASURING[size] = document.build_surface(*size)
         surface = _MEASURING[size]
         try:
             yield surface
         finally:
             surface.forget_measurements()
-
-
-def _close_measuring_surfaces() -> None:
-    for surface in _MEASURING.values():
-        surface.close()
-    _MEASURING.clear()
 
 
 def _require_supported(inputs: RenderInputs) -> str:
@@ -114,8 +105,10 @@ def plan_qr_pages(
     ``values`` are the words of the document. They matter only to a design that stacks text
     beside its codes and lets it take the room it needs: give the values the document is
     printed with. No design that comes with Ethernity does so. A design that does not print
-    the document on the paper is refused as it is when the document is rendered.
+    the document on the paper is refused as it is when the document is rendered, and so is a
+    paper that is not registered.
     """
+    paper = registered_paper(paper)
     kind = doc_type.strip().lower()
     if kind not in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
         raise ValueError(f"only a backup or a kit has pages of QR codes, not {doc_type!r}")
@@ -195,8 +188,10 @@ def plan_page_elements(
     to ``values``, as they are when it is printed: many designs put the text below them.
 
     A design that does not print the document on the paper is refused as it is when the
-    document is rendered, and every refusal is a ValueError.
+    document is rendered, and so is a paper that is not registered. Every refusal is a
+    ValueError.
     """
+    paper = registered_paper(paper)
     kind = doc_type.strip().lower()
     definition = load_design_definition(design_name)
     if not definition.supports_doc_type(kind):
