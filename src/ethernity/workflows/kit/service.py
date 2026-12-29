@@ -74,9 +74,7 @@ class KitRequest:
 class KitResult:
     output_path: Path
     chunk_count: int
-    chunk_size: int
     bytes_total: int
-    doc_id_hex: str
     html_path: Path | None = None
 
 
@@ -199,9 +197,7 @@ def render_kit_qr_document(
     return KitResult(
         output_path=output_path,
         chunk_count=len(qr_payloads),
-        chunk_size=resolved_chunk_size,
         bytes_total=len(bundle_bytes),
-        doc_id_hex=doc_id.hex(),
         html_path=html_path,
     )
 
