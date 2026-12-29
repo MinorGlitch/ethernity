@@ -13,6 +13,7 @@ from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inp
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.types import DocumentOrigin, ShardPosition
+from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.samples import DESIGNS, PAPER_NAMES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -32,22 +33,26 @@ MAIN_ORIGINS = tuple(origin for origin in ORIGINS if origin != "replacement")
 
 
 @pytest.fixture
-def first_page(tmp_path, printed_sample):
-    """Print a document of an origin; return the layout and the text of its first page."""
+def printed(tmp_path, printed_sample):
+    """Print a document of an origin; return its inputs and the answer of the renderer."""
 
-    def first_page(design, doc_type, paper, origin, **changes):
+    def printed(design, doc_type, paper, origin, **changes):
         if origin == "backup" and not changes:
             # The samples are the documents of a backup.
             sample = printed_sample(design, doc_type, paper)
-            result, path = sample.result, sample.path
-        else:
-            path = tmp_path / "sheet.pdf"
-            inputs = build_sample_inputs(VisualBaselineCase(design, doc_type, paper), path)
-            result = render_frames_to_pdf(replace(inputs, origin=ORIGINS[origin], **changes))
-        text = " ".join(PdfReader(path).pages[0].extract_text().split())
-        return result.layout_report.pages[0], text
+            return sample.inputs, sample.result
+        case = VisualBaselineCase(design, doc_type, paper)
+        inputs = build_sample_inputs(case, tmp_path / "sheet.pdf")
+        inputs = replace(inputs, origin=ORIGINS[origin], **changes)
+        return inputs, render_frames_to_pdf(inputs)
 
-    return first_page
+    return printed
+
+
+def _first_page(inputs, result):
+    """Return the layout and the text of the first page of a printed document."""
+    text = " ".join(PdfReader(inputs.output_path).pages[0].extract_text().split())
+    return result.layout_report.pages[0], text
 
 
 def _code_and_lines(page):
@@ -63,8 +68,8 @@ def _code_and_lines(page):
 @pytest.mark.parametrize("origin", MAIN_ORIGINS)
 @pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
-def test_steps_of_a_main_document_have_one_text_size(first_page, design, paper, origin):
-    page, _ = first_page(design, "main", paper, origin)
+def test_steps_of_a_main_document_have_one_text_size(printed, design, paper, origin):
+    page, _ = _first_page(*printed(design, "main", paper, origin))
     sizes = [
         part.font_size_pt
         for part in page.components
@@ -79,8 +84,8 @@ def test_steps_of_a_main_document_have_one_text_size(first_page, design, paper, 
 
 @pytest.mark.parametrize("origin", MAIN_ORIGINS)
 @pytest.mark.parametrize("paper", ("A4", "LETTER"))
-def test_checklists_of_a_sentinel_recovery_document_are_evenly_spaced(first_page, paper, origin):
-    page, _ = first_page("sentinel", "recovery", paper, origin)
+def test_checklists_of_a_sentinel_recovery_document_are_evenly_spaced(printed, paper, origin):
+    page, _ = _first_page(*printed("sentinel", "recovery", paper, origin))
     parts = {part.component_id.split("-0-0-")[-1]: part for part in page.components}
     sizes = set()
     for checklist in ("workspace", "completion"):
@@ -106,9 +111,9 @@ def test_cards_beside_the_kit_steps_have_one_text_size(printed_sample, design, p
     assert not any(part.overflow for part in cards)
 
 
-def test_warning_on_a_small_forge_sheet_stands_clear_of_the_typed_lines(first_page):
+def test_warning_on_a_small_forge_sheet_stands_clear_of_the_typed_lines(printed):
     shard = ShardPosition(index=200, total=255, threshold=128)
-    page, _ = first_page("forge", "shard", "A5", "replacement", shard=shard)
+    page, _ = _first_page(*printed("forge", "shard", "A5", "replacement", shard=shard))
     parts = {part.component_id.split("-0-")[-1]: part for part in page.components}
     warning, code = parts["replacement-warning"], parts["sheet-qr-image"]
     height = len(warning.text_lines) * warning.font_size_pt * 25.4 / 72 * 1.2
@@ -123,16 +128,20 @@ def test_warning_on_a_small_forge_sheet_stands_clear_of_the_typed_lines(first_pa
     (("shard", "restored"), ("signing_key_shard", "recovered the signing key")),
 )
 def test_replacement_shards_print_the_warning_about_older_shards(
-    first_page, doc_type, tested, design, paper
+    printed, doc_type, tested, design, paper
 ):
     warning = (
         f"Do not destroy any older shard until you have {tested} once "
         "with the shards you will keep."
     )
-    ordinary, text = first_page(design, doc_type, paper, "backup")
+    ordinary, text = _first_page(*printed(design, doc_type, paper, "backup"))
     assert "older shard" not in text
 
-    replacement, text = first_page(design, doc_type, paper, "replacement")
+    inputs, result = printed(design, doc_type, paper, "replacement")
+    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="replacement shard")
+    assert result.document_summary.page_count == 1
+    replacement, text = _first_page(inputs, result)
+    assert "replacement" in text.lower()
     assert text.count(warning) == 1
     assert not replacement.overflow_component_ids
     # The code and the lines to type keep their place and size.
