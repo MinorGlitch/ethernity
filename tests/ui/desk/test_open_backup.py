@@ -24,6 +24,7 @@ from tests.support.opened_backup import (
     open_snapshot,
     sheet,
 )
+from tests.support.samples import SMALLEST_WINDOW
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
 # Not on the disk: what is in it is made up.
@@ -265,7 +266,7 @@ async def test_the_line_of_keys_is_of_the_lit_option_when_a_key_comes_early(tmp_
 @on_the_desk
 async def test_the_chosen_one_of_many_versions_is_in_view(tmp_path: Path) -> None:
     read = MadeUp(open_snapshot(updates=15))
-    async with open_backup(tmp_path, read=read, source=PAGES, size=(116, 34)) as opened:
+    async with open_backup(tmp_path, read=read, source=PAGES, size=SMALLEST_WINDOW) as opened:
         await opened.wait_to_see("update 15", "newest you loaded")
         await opened.press(*["up"] * 15)
         await opened.wait_to_see("original")
@@ -343,7 +344,7 @@ async def test_a_double_click_on_an_answer_gives_it_once(tmp_path: Path) -> None
 async def test_the_answers_are_in_view_below_many_updates(tmp_path: Path) -> None:
     read = MadeUp(open_snapshot(updates=9))
     async with open_backup(
-        tmp_path, task="add_files", read=read, source=PAGES, size=(116, 34)
+        tmp_path, task="add_files", read=read, source=PAGES, size=SMALLEST_WINDOW
     ) as opened:
         await opened.wait_to_see("No, 09 is the last one", "Yes, load it", "Not sure")
 

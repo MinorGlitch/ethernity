@@ -10,6 +10,7 @@ from ethernity.tasks.endings import StoryButton, StoryText
 from ethernity.tasks.page_plan import PagePlan
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import HeldBackup, backup_job, held_backup, open_run
+from tests.support.samples import LARGE_WINDOW
 
 ONLY_CREATE = (StoryButton("create", "Create anyway"), StoryButton("go_back", "Go back"))
 TWO = (StoryText("1", "of 3 PDFs"), StoryText("0", "of 2 new shards"))
@@ -94,7 +95,7 @@ async def test_a_folder_with_brackets_in_its_name_is_shown_as_it_is(tmp_path: Pa
     folder = tmp_path / "a [red]b [c"
     folder.mkdir()
     state = held_backup(some_records(tmp_path), output_dir=folder)
-    async with open_run(state, size=(160, 45)) as run:
+    async with open_run(state, size=LARGE_WINDOW) as run:
         await run.wait_for_look()
         shown = f"a [red]b [c{os.sep}"
         assert shown in "".join(run.place_lines(folder.anchor))

@@ -9,6 +9,7 @@ from textual.widgets import Button, Input, Tab, Tabs
 
 from ethernity.app.desk.controls import DocTabs, LoudButton, PageProgress
 from tests.support.cells import stand
+from tests.support.samples import USUAL_WINDOW
 
 
 def test_the_loud_button_shows_its_words_and_key_letter_by_letter() -> None:
@@ -73,7 +74,7 @@ def test_tabs_are_clicked_and_never_take_the_focus() -> None:
 def test_the_progress_bar_is_solid_in_every_state() -> None:
     async def run() -> None:
         bar = PageProgress(total=6)
-        async with stand(bar, size=(120, 36)) as opened:
+        async with stand(bar, size=USUAL_WINDOW) as opened:
             for done in (0, 3, 6):
                 bar.progress = done
                 await opened.pilot.pause()
@@ -98,7 +99,7 @@ def test_a_bar_fills_the_same_cells_whenever_it_was_told_how_far() -> None:
     async def run() -> None:
         early, late = PageProgress(total=360), PageProgress(total=360)
         early.progress = 100
-        async with stand(early, late, size=(120, 36)) as opened:
+        async with stand(early, late, size=USUAL_WINDOW) as opened:
             late.progress = 100
             await opened.desk.until(lambda: 0 < _filled(late) < 120, "the later bar")
             assert _filled(early) == _filled(late) == 33

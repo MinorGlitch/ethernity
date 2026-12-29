@@ -13,6 +13,7 @@ from ethernity.app.desk.controls import FileTree
 from ethernity.tasks.backup_snapshot import ChangeWords
 from ethernity.tasks.file_scan import FileRow
 from tests.support.cells import OpenStand, stand
+from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW
 
 ROWS = (
     FileRow(key="/r/letters", name="letters", folder=True, size=31_400, count=9),
@@ -69,7 +70,7 @@ def marked(opened: OpenStand) -> list[str]:
 def with_tree(
     check: Callable[[OpenStand, FileTree], Awaitable[None]],
     tree: FileTree | None = None,
-    size: tuple[int, int] = (120, 36),
+    size: tuple[int, int] = USUAL_WINDOW,
 ) -> None:
     async def run() -> None:
         control = filled() if tree is None else tree
@@ -877,7 +878,7 @@ def test_the_screen_is_told_only_of_the_row_under_the_cursor_when_rows_change() 
 def test_the_list_follows_the_width_of_the_window() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         narrow = place(tree, "7.7 KB")[0]
-        await opened.desk.resize(160, 45)
+        await opened.desk.resize(*LARGE_WINDOW)
         # The window has its size before the list has its new width.
         await opened.desk.until(
             lambda: place(tree, "7.7 KB")[0] == narrow + 40, "the list at the new width"

@@ -17,6 +17,7 @@ from ethernity.tasks.page_plan import documents_to_make
 from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import Desk, desk, on_the_desk, some_records
 from tests.support.runs import HeldRun, held_backup
+from tests.support.samples import USUAL_WINDOW
 
 pytestmark = pytest.mark.portability
 
@@ -227,7 +228,7 @@ async def test_a_run_goes_on_in_a_window_that_is_too_small(tmp_path: Path) -> No
         await opened.resize(100, 30)
         run.release()
         await opened.until(lambda: not opened.app.busy, "the end of the run")
-        await opened.resize(120, 36)
+        await opened.resize(*USUAL_WINDOW)
         await opened.until(lambda: opened.sees("Your backup is ready"), "the result")
 
 

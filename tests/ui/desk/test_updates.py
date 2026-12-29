@@ -18,6 +18,7 @@ from ethernity.tasks.settings import SavedSettings, read_settings_file
 from ethernity.tasks.update_check import UpdateCheck
 from ethernity.tasks.update_ways import UpdateWay
 from tests.support.desk import Desk, on_the_desk, open_desk, quick_clock
+from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW
 from tests.support.waiting import wait_for_the_test
 
 QUESTION = "Look for new versions once a day?"
@@ -59,7 +60,7 @@ class Computer:
         return json.loads(self.state.read_text())[name] if self.state.exists() else None
 
     @asynccontextmanager
-    async def start(self, size: tuple[int, int] = (120, 36)) -> AsyncIterator[Desk]:
+    async def start(self, size: tuple[int, int] = USUAL_WINDOW) -> AsyncIterator[Desk]:
         check = UpdateCheck(self.state, installed="1.2.0", ask=self.github)
         app = DeskApp(settings_file=self.settings, clock=quick_clock(), updates=check)
         async with open_desk(app, size=size) as opened:
@@ -264,7 +265,7 @@ async def test_the_address_is_told_when_no_browser_opens(
     monkeypatch.setattr(panels, "open_page", fail)
     way(UpdateWay(None, needs_download=True))
     computer.look()
-    async with computer.start(size=(160, 45)) as opened:
+    async with computer.start(size=LARGE_WINDOW) as opened:
         await see(opened, NEW, "Open the download")
         await opened.press("enter")
         await see(opened, "No browser opened.", "github.com/MinorGlitch/ethernity/releases")
@@ -328,5 +329,5 @@ async def test_a_settings_file_that_can_not_be_read_means_no_question(computer: 
 async def test_it_waits_until_the_window_is_large_enough(computer: Computer) -> None:
     async with computer.start(size=(80, 24)) as opened:
         await see(opened, "Make the window larger")
-        await opened.resize(120, 36)
+        await opened.resize(*USUAL_WINDOW)
         await see(opened, QUESTION)

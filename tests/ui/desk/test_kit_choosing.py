@@ -7,6 +7,7 @@ from pathlib import Path
 from ethernity.tasks.kit import KitCount, KitVariant, PrintKitTaskState
 from ethernity.tasks.models import TaskIssue
 from tests.support.desk import on_the_desk
+from tests.support.samples import LARGE_WINDOW
 from tests.support.screens import HeldKitCount, open_kit
 
 
@@ -127,7 +128,7 @@ async def test_an_own_density_is_shown_and_named_in_the_last_look(tmp_path: Path
 
 @on_the_desk
 async def test_a_wide_window_names_the_density_beside_the_button(tmp_path: Path) -> None:
-    async with open_kit(tmp_path, size=(160, 45)) as kit:
+    async with open_kit(tmp_path, size=LARGE_WINDOW) as kit:
         await kit.press("m", "left")
         await kit.wait_to_see("QR code density: 1792 bytes")
         assert not kit.sees("1 option changed")

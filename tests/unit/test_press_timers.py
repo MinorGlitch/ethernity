@@ -12,6 +12,7 @@ from textual.widget import Widget
 from ethernity.app.desk.press import KeyTestPicture, PageGrid, PdfPlaces, Press, TestFacts as Facts
 from tests.support.cells import LONG, ONE_READ, OPENED, OpenStand, key_test, pile, stand
 from tests.support.runs import HeldClock
+from tests.support.samples import HIGH_WINDOW
 
 
 class _Steps:
@@ -59,7 +60,7 @@ async def _beside_a_moving_one(
 
     metronome = _Test(HeldClock())
     metronome.facts = ONE_READ
-    async with stand(Container(metronome), Container(picture), size=(116, 60)) as opened:
+    async with stand(Container(metronome), Container(picture), size=HIGH_WINDOW) as opened:
 
         async def runs() -> bool:
             await _steps(opened, metronome, 2)

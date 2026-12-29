@@ -9,6 +9,7 @@ from ethernity.app.desk import run_screen
 from ethernity.tasks.kit import ApprovedKit, PrintKitTaskState
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
+from tests.support.samples import LARGE_WINDOW
 from tests.support.screens import USUAL_NAME, kit_refused_at_the_end, kit_saved_at_once, open_kit
 
 OLD = b"somebody else's file"
@@ -41,7 +42,7 @@ async def test_another_folder_is_named_in_the_bar(tmp_path: Path) -> None:
     def save_there(state: PrintKitTaskState) -> None:
         state.output_path = tmp_path / "paper" / "kit.pdf"
 
-    async with open_kit(tmp_path, prepare=save_there, size=(160, 45)) as kit:
+    async with open_kit(tmp_path, prepare=save_there, size=LARGE_WINDOW) as kit:
         await kit.wait_to_see("kit.pdf", "new file in ", "paper/")
 
 

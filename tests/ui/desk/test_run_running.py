@@ -17,6 +17,7 @@ from ethernity.tasks.reviewed import ReviewedTask
 from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import PASSPHRASE, HeldClock, OpenRun, backup_job, held_backup, open_run
+from tests.support.samples import USUAL_WINDOW
 
 
 def saved(tmp_path: Path) -> list[str]:
@@ -278,7 +279,7 @@ async def test_a_run_ends_also_below_something_else(tmp_path: Path, cover: str) 
         if cover == "a question":
             await run.press("escape")
         else:
-            await run.desk.resize(120, 36)
+            await run.desk.resize(*USUAL_WINDOW)
         await run.wait_to_see("Your backup is ready")
 
 

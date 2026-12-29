@@ -9,6 +9,7 @@ from textual.message import Message
 
 from ethernity.app.desk.dialogs import ErrorDetail
 from tests.support.desk import OpenDialog, open_dialog
+from tests.support.samples import USUAL_WINDOW
 
 
 def test_clicks_on_the_message_leave_the_desk_open_while_the_window_changes() -> None:
@@ -35,7 +36,7 @@ def test_clicks_on_the_message_leave_the_desk_open_while_the_window_changes() ->
                 await opened.wait_to_see(f"{width} x 24 now")
                 assert clicks > before
             covered.clear()
-            await opened.desk.resize(120, 36)
+            await opened.desk.resize(*USUAL_WINDOW)
             await opened.wait_to_see("The disk is full.")
 
     asyncio.run(run())

@@ -18,7 +18,7 @@ from tests.support.opened_backup import (
     open_snapshot,
     with_files,
 )
-from tests.support.samples import MANY_FILES
+from tests.support.samples import MANY_FILES, SMALLEST_WINDOW
 
 
 @on_the_desk
@@ -83,7 +83,7 @@ async def test_what_is_wrong_and_what_helps_are_told_and_nothing_can_be_restored
 @on_the_desk
 async def test_a_short_list_that_does_not_fit_can_be_reached_and_moved(tmp_path: Path) -> None:
     files = {f"folder-{number:02}/file-{number:02}.txt": 1000 for number in range(20)}
-    async with open_restore(tmp_path, with_files(files), size=(116, 34)) as desk:
+    async with open_restore(tmp_path, with_files(files), size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("folder-00/", "Restore files  r")
         assert not desk.sees("file-19.txt")
         await desk.click("update 02")

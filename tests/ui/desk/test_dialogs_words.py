@@ -6,6 +6,7 @@ import asyncio
 
 from ethernity.app.desk.dialogs import Confirm, ErrorDetail, QuitDialog
 from tests.support.desk import open_dialog
+from tests.support.samples import SMALLEST_WINDOW
 
 ERROR = "Traceback [bold]\n  File 'a[/].py'\n\x1b[31mOSError: disk full"
 
@@ -29,7 +30,7 @@ def test_the_text_of_an_error_is_shown_as_it_is_and_can_be_copied() -> None:
 def test_a_long_error_scrolls_and_the_keys_stay_in_view() -> None:
     async def run() -> None:
         lines = "\n".join(f"line {number}." for number in range(200))
-        async with open_dialog(lambda: ErrorDetail(lines), size=(116, 34)) as opened:
+        async with open_dialog(lambda: ErrorDetail(lines), size=SMALLEST_WINDOW) as opened:
             await opened.wait_to_see("line 0.", "esc close")
             await opened.press("end")
             await opened.wait_to_see("line 199.", "esc close")

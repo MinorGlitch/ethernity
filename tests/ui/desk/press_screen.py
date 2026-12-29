@@ -19,6 +19,7 @@ from ethernity.app.desk.run_screen import Blocks, RunJob
 from ethernity.tasks.page_plan import DocumentPages, PagePlan
 from tests.support.cells import drawing
 from tests.support.runs import HeldBackup, OpenRun, backup_job, open_run
+from tests.support.samples import USUAL_WINDOW
 
 # Seconds after which a page has turned white, after which the test takes the place of the white
 # pages, and after which one line of the test is at its end.
@@ -244,7 +245,7 @@ async def open_press(
     job: Callable[[HeldBackup], RunJob] = _usual,
     makes: Sequence[DocumentPages] | None = None,
     animated: bool = False,
-    size: tuple[int, int] = (120, 36),
+    size: tuple[int, int] = USUAL_WINDOW,
 ) -> AsyncIterator[PressedRun]:
     """Open the last look at a run that reports every step.
 

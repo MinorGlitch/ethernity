@@ -10,6 +10,7 @@ import pytest
 from ethernity.tasks.models import TaskExecutionResult
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import BARE, open_rebuild
+from tests.support.samples import LARGE_WINDOW
 
 
 @on_the_desk
@@ -30,7 +31,7 @@ async def test_the_new_backup_is_ready_and_the_old_sheets_still_matter(tmp_path:
 
 @on_the_desk
 async def test_a_last_look_that_is_refused_says_why_and_makes_nothing(tmp_path: Path) -> None:
-    async with open_rebuild(tmp_path, size=(160, 45)) as desk:
+    async with open_rebuild(tmp_path, size=LARGE_WINDOW) as desk:
         await desk.say_newest()
         await desk.wait_to_see("Review pages  r")
         desk.refuse("Page 4 of the old backup is missing.")

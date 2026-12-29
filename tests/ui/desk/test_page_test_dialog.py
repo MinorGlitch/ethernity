@@ -19,6 +19,7 @@ from ethernity.tasks.page_test import PageTest
 from ethernity.tasks.recovery_check import GeneratedRecoveryCheckRequest
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import backup_job, held_backup, open_run
+from tests.support.samples import SMALLEST_WINDOW
 from tests.support.screens import (
     BACKUP,
     OTHER_BACKUP,
@@ -150,7 +151,7 @@ async def test_a_long_result_can_be_read_to_its_end(
     answer = PageTest(False, "Not all of this scan is good", "Print these pages again.", lines)
     monkeypatch.setattr(check_dialog, "check_page", lambda _scan, _request: answer)
     scan_of(scans / "scan.pdf", (SHEET, 1))
-    async with open_check(size=(116, 34)) as dialog:
+    async with open_check(size=SMALLEST_WINDOW) as dialog:
         await dialog.test_a_page("scan.pdf")
         await dialog.wait_to_see("Not all of this scan is good", "pgdn read on")
         assert not dialog.sees("page 8 of 12")

@@ -483,7 +483,7 @@ def test_a_shutdown_request_in_a_small_window_also_locks_what_appears_later() ->
             opened.app.post_message(DesktopShutdownRequested())
             await opened.until(lambda: message.disabled, "the desk to be locked")
 
-            await opened.resize(120, 36)
+            await opened.resize(*USUAL_WINDOW)
             assert opened.sees("The field")
             await opened.type("lost")
             assert field.field.value == ""

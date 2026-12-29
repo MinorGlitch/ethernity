@@ -16,6 +16,7 @@ from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
 from tests.support.opened_backup import locked_snapshot, open_snapshot, sheet, with_versions
+from tests.support.samples import SMALLEST_WINDOW
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
 FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
@@ -102,7 +103,7 @@ async def test_files_that_the_newest_version_lacks_are_said_to_be_left_out(tmp_p
     async with open_rebuild(tmp_path, found) as desk:
         await desk.wait_to_see("Files inside", "1 file of an earlier version", "will be left out.")
         assert desk.desk.text.count("1 not in this one") == 1
-    async with open_rebuild(tmp_path, found, size=(116, 34)) as desk:
+    async with open_rebuild(tmp_path, found, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Files inside", "will be left out.", "more.txt")
 
 

@@ -19,6 +19,7 @@ from ethernity.tasks.settings import (
     save_settings,
 )
 from tests.support.desk import on_the_desk
+from tests.support.samples import SMALLEST_WINDOW
 from tests.support.screens import BUILT_IN, OpenSettings, open_settings
 from tests.support.waiting import wait_for_the_test
 
@@ -136,7 +137,7 @@ async def test_own_sheets_for_the_signing_key_bring_rows_of_their_own(tmp_path: 
 
 @on_the_desk
 async def test_every_row_is_reached_with_the_keyboard_and_is_whole_in_view(tmp_path: Path) -> None:
-    async with open_settings(tmp_path, size=(116, 34)) as settings:
+    async with open_settings(tmp_path, size=SMALLEST_WINDOW) as settings:
         names = settings.names
         assert {"Largest chunk", "Colour"} < set(names)
         assert names[-1] == "Put everything back"
