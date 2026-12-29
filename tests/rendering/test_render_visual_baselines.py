@@ -290,10 +290,14 @@ class TestRenderVisualBaselines(unittest.TestCase):
                 design="sentinel",
                 doc_type=DOC_TYPE_MAIN,
             )
+            signing_case = baselines.VisualBaselineCase(
+                design="forge",
+                doc_type=DOC_TYPE_SIGNING_KEY_SHARD,
+            )
 
             report = baselines.render_visual_baselines(
                 root / "baselines",
-                cases=(forge_case, sentinel_case, sentinel_main_case),
+                cases=(forge_case, sentinel_case, sentinel_main_case, signing_case),
                 rasterize="never",
                 renderer=_fake_pdf_renderer,
                 require_checks=False,
@@ -307,6 +311,9 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertEqual(renders["forge/main"], ["direct"])
         self.assertEqual(renders["sentinel/recovery"], ["direct"])
         self.assertEqual(renders["sentinel/main"], ["direct"])
+        self.assertEqual(renders["forge/signing_key_shard"], ["direct"])
+        for case in report.cases:
+            self.assertTrue(case.direct_supported, case.case_id)
         self.assertEqual(report.schema_version, 10)
         self.assertIn("not pixel-perfect", report.visual_review_note)
         self.assertIn("existing render style", report.visual_review_note)
