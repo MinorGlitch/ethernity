@@ -2,42 +2,21 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
 from pypdf import PdfReader
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.design_style import load_page_template
 from ethernity.render.direct_pdf import engine
 from ethernity.render.direct_pdf.components import ImageBoxPlan, LinePlan
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect
-from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import inputs_for
-from tests.support.samples import A4
+from tests.support.documents import changed_design, inputs_for
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 LINE, FILL = PdfColor(1, 2, 3), PdfColor(4, 5, 6)
-
-
-@pytest.fixture
-def use_ledger(monkeypatch):
-    """Render Ledger with one document layout changed the way an external template may."""
-
-    def apply(kind, change):
-        data = load_page_template("ledger", A4).model_dump()
-        data["documents"][kind] = document = data["documents"][
-            data["documents"][kind].get("use", kind)
-        ]
-        change(document)
-        template = Template.model_validate_json(json.dumps(data))
-        monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
-
-    return apply
 
 
 def _components(result, page_number):
@@ -50,13 +29,13 @@ def _body(document):
     return body["stack"]["children"]
 
 
-def test_recovery_page_without_a_metadata_block_prints_its_fallback(tmp_path, use_ledger):
+def test_recovery_page_without_a_metadata_block_prints_its_fallback(tmp_path, monkeypatch):
     def leave_out_metadata(document):
         body = next(e for e in document["first"]["elements"] if e["key"] == "body")
         room = {"key": "room", "kind": "panel", "height": 17.1, "fill": "#ffffff"}
         body["stack"]["children"] = (room, *_body(document)[1:])
 
-    use_ledger("recovery", leave_out_metadata)
+    changed_design(monkeypatch, "ledger", "recovery", leave_out_metadata)
     inputs = inputs_for(tmp_path, "ledger", "recovery")
 
     result = render_frames_to_pdf(inputs)
@@ -66,11 +45,11 @@ def test_recovery_page_without_a_metadata_block_prints_its_fallback(tmp_path, us
     assert [c for c in _components(result, 1) if "-fallback-" in c.component_id]
 
 
-def test_repeated_metadata_leaves_out_a_passphrase_that_has_its_own_pages(tmp_path, use_ledger):
+def test_repeated_metadata_leaves_out_a_passphrase_that_has_its_own_pages(tmp_path, monkeypatch):
     def repeat_first_page(document):
         document["continuation"] = None
 
-    use_ledger("recovery", repeat_first_page)
+    changed_design(monkeypatch, "ledger", "recovery", repeat_first_page)
 
     def later_page_roles(phrase):
         inputs = inputs_for(tmp_path, "ledger", "recovery", payload_size=8000, phrase=phrase)
@@ -87,7 +66,7 @@ def test_repeated_metadata_leaves_out_a_passphrase_that_has_its_own_pages(tmp_pa
     assert later_page_roles(" ".join(f"word{n}" for n in range(700))) == others
 
 
-def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, use_ledger):
+def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, monkeypatch):
     offsets = []
     for area_top in (53, 70):
 
@@ -103,7 +82,7 @@ def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, 
                 {"key": "qr", "kind": "stack", "width": 64, "height": 64, "stack": mark},
             )
 
-        use_ledger("shard", add_line)
+        changed_design(monkeypatch, "ledger", "shard", add_line)
         inputs = inputs_for(tmp_path, "ledger", "shard")
         plan = engine.plan_document(build_document_surface(inputs), inputs)
         line = next(p for p in plan.page_plans[0].plans if isinstance(p, LinePlan))
@@ -114,13 +93,13 @@ def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, 
     assert first[1:] == pytest.approx(second[1:])
 
 
-def test_metadata_field_prints_another_value_of_the_document_in_capitals(tmp_path, use_ledger):
+def test_metadata_field_prints_another_value_of_the_document_in_capitals(tmp_path, monkeypatch):
     def change(document):
         (fields,) = _body(document)[0]["stack"]["children"]
         (value,) = fields["stack"]["children"][-1]["stack"]["children"]
         value["text"] = "{generator_upper}"
 
-    use_ledger("recovery", change)
+    changed_design(monkeypatch, "ledger", "recovery", change)
     result = render_frames_to_pdf(inputs_for(tmp_path, "ledger", "recovery"))
 
     texts = [

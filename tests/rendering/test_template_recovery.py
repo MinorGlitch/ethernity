@@ -22,7 +22,16 @@ from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import MONO, ROW_MM, inputs_for, lay_out, lines_of, plain, width_for
+from tests.support.documents import (
+    MONO,
+    ROW_MM,
+    changed_design,
+    inputs_for,
+    lay_out,
+    lines_of,
+    plain,
+    width_for,
+)
 from tests.support.samples import A4, A5, DESIGNS, LETTER, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -95,11 +104,10 @@ def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, d
     assert rows.line_length() <= short.line_length()
 
 
-def _forge(change, change_template=None):
-    """Return Forge on A4 with its recovery document changed."""
+def _forge(change, change_template):
+    """Return Forge on A4 with its template changed, and then its recovery document."""
     data = load_page_template("forge", A4).model_dump()
-    if change_template is not None:
-        change_template(data)
+    change_template(data)
     change(data["documents"]["recovery"])
     return Template.model_validate_json(json.dumps(data))
 
@@ -120,8 +128,7 @@ def test_recovery_page_without_a_stack_for_its_lines_is_refused(tmp_path, monkey
         elements = document["continuation"]["elements"]
         document["continuation"]["elements"] = [e for e in elements if e["key"] != "fallback"]
 
-    template = _forge(leave_out_rows)
-    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+    changed_design(monkeypatch, "forge", "recovery", leave_out_rows)
 
     with pytest.raises(ValueError, match="p2: this page has no stack that takes rows"):
         render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
@@ -133,8 +140,7 @@ def test_recovery_page_with_rows_of_its_own_for_its_lines_is_refused(tmp_path, m
         stack["stack"]["lines"] = None
         stack["stack"]["rows"] = {"row": {"key": "row", "kind": "panel", "height": 4}}
 
-    template = _forge(rows_of_its_own)
-    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+    changed_design(monkeypatch, "forge", "recovery", rows_of_its_own)
 
     with pytest.raises(
         ValueError, match="p2-fallback: a recovery page prints its text in a stack with lines"
@@ -148,8 +154,7 @@ def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypa
         rule = {"key": "rule", "kind": "rule", "box": [10, 10, 50, 1], "fill": "#000000"}
         page["elements"] = [rule]
 
-    template = _forge(leave_out_text)
-    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+    changed_design(monkeypatch, "forge", "recovery", leave_out_text)
 
     with pytest.raises(ValueError, match="no text outside a stack that prints {continuation_text}"):
         render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
@@ -167,8 +172,7 @@ def test_passphrase_page_with_its_passphrase_in_a_stack_is_refused(tmp_path, mon
         stack = {"key": "column", "kind": "stack", "box": [10, 10, 100, 100]}
         page["elements"] = [stack | {"stack": {"children": [text]}}]
 
-    template = _forge(move_text_into_a_stack)
-    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+    changed_design(monkeypatch, "forge", "recovery", move_text_into_a_stack)
 
     with pytest.raises(ValueError, match="no text outside a stack that prints {continuation_text}"):
         render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))

@@ -19,14 +19,12 @@ from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.checks import extract_pdf_text
 from ethernity.render.design_style import load_page_template
-from ethernity.render.direct_pdf import engine
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
-from ethernity.render.template import Template
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import inputs_for, lines_of, sample_document
+from tests.support.documents import changed_design, inputs_for, lines_of, sample_document
 from tests.support.samples import (
     A4,
     A5,
@@ -297,11 +295,11 @@ _NO_GROUP = "has no room for one group of a fallback line"
     ),
 )
 def test_sheet_without_room_for_its_fallback_text_is_refused(tmp_path, monkeypatch, change, error):
+    def change_shard(document):
+        elements = document["first"]["elements"]
+        change(next(element for element in elements if element["key"] == "sheet"))
+
     inputs = inputs_for(tmp_path, "archive", "shard")
-    data = load_page_template("archive", inputs.page_size).model_dump()
-    document = data["documents"][data["documents"]["shard"].get("use", "shard")]
-    change(next(element for element in document["first"]["elements"] if element["key"] == "sheet"))
-    template = Template.model_validate_json(json.dumps(data))
-    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
+    changed_design(monkeypatch, "archive", "shard", change_shard)
     with pytest.raises(ValueError, match=error):
         plan_document(build_document_surface(inputs), inputs)
