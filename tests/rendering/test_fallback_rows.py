@@ -13,8 +13,10 @@ import pytest
 from scripts import render_visual_baselines as baselines
 
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
+from ethernity.render.design_style import load_page_template
 from ethernity.render.direct_pdf import engine, fallback_layout
 from ethernity.render.direct_pdf.document import build_document_surface
+from ethernity.render.doc_types import DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
 from tests.support.documents import GAP_MM, MONO, ROW_MM, lay_out, lines_of, plain, width_for
@@ -30,10 +32,27 @@ from tests.support.samples import (
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-EVERY_TYPED_DOCUMENT = every_document(kinds=TYPED_KINDS, papers=PAPERS)
 # The most that a design keeps free at the end of a line.
 MOST_SAFETY_MM = 0.6
 NEAR_MM = 1e-6
+
+
+def _shares_its_template(design, kind, size):
+    """Return whether a signing key shard is laid out by the template of a passphrase shard.
+
+    Its fallback lines then stand where those of the other shard do.
+    """
+    template = load_page_template(design, size)
+    return kind == DOC_TYPE_SIGNING_KEY_SHARD and (
+        template.document(kind) is template.document(DOC_TYPE_SHARD)
+    )
+
+
+TYPED_LAYOUTS = tuple(
+    case
+    for case in every_document(kinds=TYPED_KINDS, papers=PAPERS)
+    if not _shares_its_template(*case.values)
+)
 
 
 @cache
@@ -79,10 +98,7 @@ def _widest(surface, text, style):
     )
 
 
-@pytest.mark.parametrize("design,kind,size", EVERY_TYPED_DOCUMENT)
-def test_numbers_of_a_page_have_one_column_before_the_words(design, kind, size):
-    surface, pages = _sample(design, kind, size)
-
+def _check_that_numbers_have_one_column_before_the_words(surface, pages):
     for page in pages:
         sizes = set()
         named = any(plan.component_id.endswith("-head-number-name") for plan in page)
@@ -109,13 +125,6 @@ def test_numbers_of_a_page_have_one_column_before_the_words(design, kind, size):
             assert width >= needed - NEAR_MM
             assert named or width == pytest.approx(needed)
         assert len(sizes) <= 1
-
-
-@pytest.mark.parametrize("design,kind,size", EVERY_TYPED_DOCUMENT)
-def test_line_has_as_many_groups_as_its_words_have_room_for(design, kind, size):
-    surface, pages = _sample(design, kind, size)
-
-    assert _pages_with_full_lines(surface, pages)
 
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("recovery",), papers=(A4, A5)))
@@ -178,10 +187,7 @@ def _pages_with_full_lines(surface, pages):
     return checked
 
 
-@pytest.mark.parametrize("design,kind,size", EVERY_TYPED_DOCUMENT)
-def test_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(design, kind, size):
-    _, pages = _sample(design, kind, size)
-
+def _check_that_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(pages):
     for page in pages:
         pitches = []
         for column in _columns(lines_of(page)):
@@ -195,6 +201,15 @@ def test_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(design, kin
                     fall = lower.words.lines[0].baseline_y_mm - upper.words.lines[0].baseline_y_mm
                     pitches.append(fall / rows)
         assert max(pitches, default=0) - min(pitches, default=0) < NEAR_MM
+
+
+@pytest.mark.parametrize("design,kind,size", TYPED_LAYOUTS)
+def test_lines_of_a_document_keep_their_columns_their_length_and_their_pitch(design, kind, size):
+    surface, pages = _sample(design, kind, size)
+
+    _check_that_numbers_have_one_column_before_the_words(surface, pages)
+    assert _pages_with_full_lines(surface, pages)
+    _check_that_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(pages)
 
 
 # The papers on which Sentinel prints a rule under each row of its first page.
