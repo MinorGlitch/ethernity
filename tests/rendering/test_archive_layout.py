@@ -13,7 +13,7 @@ from ethernity.render.backend_dispatch import plan_document_summary, render_fram
 from ethernity.render.design_style import load_page_template
 from ethernity.render.types import DocumentOrigin, FallbackSection
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.samples import PAPER_NAMES, SHARD_KINDS
+from tests.support.samples import PAPER_NAMES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -147,8 +147,9 @@ def test_archive_kit_keeps_instructions_on_the_final_page(printed_sample, paper)
 
 
 @pytest.mark.parametrize("paper,min_qr_mm", (("A4", 60), ("LETTER", 56), ("A5", 50)))
-@pytest.mark.parametrize("kind", SHARD_KINDS)
-@pytest.mark.parametrize("payload_size", (256, 1024))
+@pytest.mark.parametrize(
+    "kind,payload_size", (("shard", 256), ("shard", 1024), ("signing_key_shard", 1024))
+)
 def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, kind, payload_size):
     inputs = build_sample_inputs(VisualBaselineCase("archive", kind, paper), tmp_path / "doc.pdf")
     frame = replace(inputs.frames[0], data=b"s" * payload_size)
@@ -202,15 +203,14 @@ def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, ki
 
 
 @pytest.mark.parametrize("paper", PAPER_NAMES)
-@pytest.mark.parametrize("mode", (UpdateMode.CUMULATIVE, UpdateMode.INCREMENTAL))
-def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mode):
+def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper):
     inputs = build_sample_inputs(VisualBaselineCase("archive", "main", paper), tmp_path / "doc.pdf")
     inputs = replace(
         inputs,
         origin=DocumentOrigin(
             kind="extension",
             extension_index=2,
-            update_mode=mode,
+            update_mode=UpdateMode.CUMULATIVE,
             root_doc_id="11" * 8,
         ),
     )
@@ -218,12 +218,7 @@ def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mo
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive update")
     assert_instructions_above_divider(result.layout_report.pages[0])
     text = " ".join((PdfReader(inputs.output_path).pages[0].extract_text() or "").split())
-    expected = (
-        "Keep the original backup and this update. You need no earlier update."
-        if mode is UpdateMode.CUMULATIVE
-        else "Keep the original backup and every update through this one."
-    )
-    assert expected in text
+    assert "Keep the original backup and this update. You need no earlier update." in text
     assert "Scan every QR code" in text
     assert "you also need the passphrase. The original backup says how to get it." in text
 

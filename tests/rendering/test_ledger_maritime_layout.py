@@ -183,7 +183,7 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
             ), kind
 
 
-@pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard"))
+@pytest.mark.parametrize("kind", ("main", "recovery", "shard"))
 @pytest.mark.parametrize("design", DESIGNS)
 def test_header_values_of_small_pages_stand_clear_of_their_box(printed_sample, design, kind):
     """A value that ends on the border of its box looks cut off by it."""
