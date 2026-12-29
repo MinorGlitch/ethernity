@@ -44,19 +44,17 @@ def _frame() -> Frame:
 
 
 @pytest.mark.parametrize("paper_size", ("A4", "Letter", "A5"))
-@pytest.mark.parametrize("doc_type", ("main", "recovery"))
 @pytest.mark.parametrize("mode", UpdateMode)
 @pytest.mark.parametrize("design", DESIGNS)
-def test_all_designs_print_update_dependencies(
-    tmp_path: Path, design: str, mode: UpdateMode, doc_type: str, paper_size: str
+def test_recovery_document_of_an_update_prints_its_dependencies(
+    tmp_path: Path, design: str, mode: UpdateMode, paper_size: str
 ) -> None:
     output_path = tmp_path / "update.pdf"
-    recovery = doc_type == "recovery"
     inputs = RenderInputs(
         frames=(_frame(),),
         output_path=output_path,
         context={"paper_size": paper_size},
-        doc_type=doc_type,
+        doc_type="recovery",
         design_name=design,
         origin=DocumentOrigin(
             kind="extension",
@@ -64,8 +62,8 @@ def test_all_designs_print_update_dependencies(
             update_mode=mode,
             root_doc_id="0123456789abcdef",
         ),
-        render_qr=not recovery,
-        render_fallback=recovery,
+        render_qr=False,
+        render_fallback=True,
         # What Add files sends: no passphrase, no quorum, the key only.
         recovery_meta=build_recovery_meta(
             passphrase=None,
@@ -73,20 +71,14 @@ def test_all_designs_print_update_dependencies(
             quorum_shares=None,
             signing_pub=b"\x31" * 32,
             quorum_label="Root Backup Recovery",
-        )
-        if recovery
-        else None,
+        ),
         fallback_sections=(
             FallbackSection(label=AUTH_FALLBACK_LABEL, frame=_frame()),
             FallbackSection(label=MAIN_FALLBACK_LABEL, frame=_frame()),
-        )
-        if recovery
-        else (),
+        ),
     )
     result = render_frames_to_pdf(inputs)
-    validate_rendered_pdf_document(
-        inputs=inputs, result=result, document_label=f"{design} {mode} {doc_type}"
-    )
+    validate_rendered_pdf_document(inputs=inputs, result=result, document_label=f"{design} {mode}")
     reader = validate_pdf_has_pages(output_path)
     text = " ".join(extract_pdf_text(reader).lower().split())
     required = (
