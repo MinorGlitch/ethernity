@@ -72,7 +72,7 @@ MAY_SHOW_NO_IMPORTS = ("jobs", "page_sizes.py", "version.py", "publication.py")
 # job adds what that job needs, by full name, and takes it out again when it has moved.
 JOBS_MAY_STILL_IMPORT: tuple[str, ...] = ()
 # Lines of Python in each legacy package. They only go down: lower them when code leaves.
-LEGACY_CEILING = {"tasks": 20142, "workflows": 10723}
+LEGACY_CEILING = {"tasks": 20079, "workflows": 10619}
 
 
 # What the desk may use of the package around it. The rest of ethernity.app starts the desk.
