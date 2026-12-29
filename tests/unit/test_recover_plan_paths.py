@@ -226,36 +226,28 @@ def test_the_signature_and_shards_of_a_backup_are_read_from_the_home_folder(home
     assert scans == [str(home / "scans")]
 
 
-@pytest.mark.parametrize(
-    ("reader", "name", "options"),
-    [
-        (
-            "auth_frames_from_fallback",
-            "guide.txt",
-            {"allow_invalid_auth": False, "notice_sink": mock.ANY},
-        ),
-        ("frame_from_fallback", "typed.txt", {}),
-        ("frames_from_payloads", "codes.txt", {"label": "shard text lines"}),
-        ("shard_frames_from_scan", "scans", {"notice_sink": mock.ANY}),
-    ],
-    ids=["signature", "typed", "codes", "scans"],
-)
-def test_each_reader_is_given_the_whole_path(
-    home: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    reader: str,
-    name: str,
-    options: dict[str, object],
-) -> None:
+def test_each_reader_is_given_the_whole_path(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     request = _signature_and_shards_in(home, backups.small_backup().sheets())
-    read = mock.Mock(wraps=getattr(recover_inputs.frame_inputs, reader))
-    monkeypatch.setattr(recover_inputs.frame_inputs, reader, read)
+    expected = {
+        "auth_frames_from_fallback": mock.call(
+            str(home / "guide.txt"), allow_invalid_auth=False, notice_sink=mock.ANY
+        ),
+        "frame_from_fallback": mock.call(str(home / "typed.txt")),
+        "frames_from_payloads": mock.call(str(home / "codes.txt"), label="shard text lines"),
+        "shard_frames_from_scan": mock.call([str(home / "scans")], notice_sink=mock.ANY),
+    }
+    readers = {
+        name: mock.Mock(wraps=getattr(recover_inputs.frame_inputs, name)) for name in expected
+    }
+    for name, reader in readers.items():
+        monkeypatch.setattr(recover_inputs.frame_inputs, name, reader)
 
     recover_inputs.load_extra_auth_frames(request, allow_unsigned=False)
     recover_inputs.load_shard_frames(request)
 
-    path = str(home / name)
-    read.assert_called_once_with([path] if name == "scans" else path, **options)
+    assert {name: reader.mock_calls for name, reader in readers.items()} == {
+        name: [call] for name, call in expected.items()
+    }
 
 
 if __name__ == "__main__":
