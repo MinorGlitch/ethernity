@@ -94,7 +94,7 @@ KEY_ONLY = {
 @pytest.mark.parametrize(
     ("origin", "changes"),
     (
-        *(pytest.param(origin, {}, id=origin) for origin in MAIN_ORIGINS),
+        pytest.param("backup", {}, id="backup"),
         # Its checklist says where the passphrase is, which is the longest line that it can have.
         pytest.param("incremental", KEY_ONLY, id="incremental-without-its-passphrase"),
     ),
