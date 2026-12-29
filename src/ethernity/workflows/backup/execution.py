@@ -589,7 +589,6 @@ def run_backup(
         kit_index_path=final_kit_index_path,
         shard_paths=final_shard_paths,
         signing_key_shard_paths=final_signing_key_shard_paths,
-        passphrase_used=passphrase_final,
     )
 
 

@@ -107,7 +107,6 @@ def _backup_result() -> BackupResult:
         recovery_path="/tmp/out/recovery.pdf",
         shard_paths=(),
         signing_key_shard_paths=(),
-        passphrase_used="secret",
     )
 
 

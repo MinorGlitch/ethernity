@@ -28,7 +28,6 @@ class BackupResult:
     recovery_path: str
     shard_paths: tuple[str, ...]
     signing_key_shard_paths: tuple[str, ...]
-    passphrase_used: str | None
     kit_index_path: str | None = None
     signing_key_preserved: bool | None = None
     source_head_index: int | None = None

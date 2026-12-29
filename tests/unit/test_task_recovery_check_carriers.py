@@ -37,7 +37,6 @@ def test_backup_adapters_preserve_the_new_document_identity(
         recovery_path="guide.pdf",
         shard_paths=(),
         signing_key_shard_paths=(),
-        passphrase_used="secret",
         source_head_doc_hash=(b"S" * 32).hex(),
         doc_hash=doc_hash,
     )
