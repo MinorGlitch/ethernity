@@ -14,7 +14,6 @@ from itertools import combinations
 
 import pytest
 from pypdf import PdfReader
-from scripts import render_visual_baselines as baselines
 
 from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
@@ -30,7 +29,7 @@ from ethernity.render.recovery_kit_index import build_recovery_kit_index_invento
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import with_codes
+from tests.support.documents import sample_document, with_codes
 from tests.support.samples import (
     A5,
     PAPERS,
@@ -97,14 +96,9 @@ def _largest_inventory():
     return tuple(rows)
 
 
-def _sample(tmp_path, design, kind, size):
-    case = baselines.VisualBaselineCase(design, kind, size.name)
-    return baselines.build_sample_inputs(case, tmp_path / "document.pdf")
-
-
 def _long_values(tmp_path, design, kind, size):
     """Return the inputs of one document with the longest values that it accepts."""
-    made = _sample(tmp_path, design, kind, size)
+    made = sample_document(tmp_path / "document.pdf", design, kind, size)
     if kind == "recovery":
         frame = replace(made.frames[1], data=b"q" * 12_000)
         meta = build_recovery_meta(
@@ -307,7 +301,7 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
     if codes == "a-page-and-one":
         assert pages.split(count) == (page, 1)
 
-    inputs = with_codes(_sample(tmp_path, design, kind, size), count)
+    inputs = with_codes(sample_document(tmp_path / "document.pdf", design, kind, size), count)
     result, layout = _printed(tmp_path, inputs)
 
     codes_of = [
@@ -332,7 +326,7 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
 @pytest.mark.parametrize("rows", tuple(FREE_TEXT))
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=PAPERS))
 def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, size, rows):
-    made = _sample(tmp_path, design, kind, size)
+    made = sample_document(tmp_path / "document.pdf", design, kind, size)
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
     if rows in ONE_LINE_NAMES and size != A5:
         with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-(component|status)-0"):

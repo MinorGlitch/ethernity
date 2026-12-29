@@ -26,7 +26,7 @@ from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from ethernity.render.template import Template
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import inputs_for, lines_of
+from tests.support.documents import inputs_for, lines_of, sample_document
 from tests.support.samples import (
     A4,
     A5,
@@ -48,9 +48,8 @@ def rendered_shard(tmp_path_factory):
 
     @cache
     def render(design, kind, size, payload_size, label="SHARD PAYLOAD"):
-        case = baselines.VisualBaselineCase(design, kind, size.name)
         path = directory / f"{design}-{kind}-{size.name}-{payload_size}-{label}.pdf"
-        inputs = baselines.build_sample_inputs(case, path)
+        inputs = sample_document(path, design, kind, size)
         frame = replace(inputs.frames[0], data=b"s" * payload_size)
         inputs = replace(
             inputs, frames=(frame,), fallback_sections=(FallbackSection(label, frame),)

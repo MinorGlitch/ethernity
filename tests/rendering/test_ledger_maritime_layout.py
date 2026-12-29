@@ -5,12 +5,12 @@ from itertools import pairwise
 
 import pytest
 from pypdf import PdfReader
-from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
 from ethernity.page_sizes import resolve_paper_size
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.documents import sample_document
 from tests.support.samples import PAPER_NAMES, SHARD_KINDS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -205,7 +205,7 @@ def test_header_values_of_small_pages_stand_clear_of_their_box(printed_sample, d
 
 @pytest.mark.parametrize("design", DESIGNS)
 def test_dense_serif_sheet_heading_has_its_own_height(tmp_path, design):
-    inputs = build_sample_inputs(VisualBaselineCase(design, "shard", "A5"), tmp_path / "dense.pdf")
+    inputs = sample_document(tmp_path / "dense.pdf", design, "shard", "A5")
     frame = replace(inputs.frames[0], data=b"s" * 2048)
     inputs = replace(
         inputs,

@@ -43,6 +43,7 @@ from ethernity.render.types import (
     RenderRect,
     RenderResult,
 )
+from tests.support.documents import sample_document
 from tests.support.samples import (
     A4,
     A5,
@@ -153,7 +154,9 @@ class TestRenderVisualBaselines(unittest.TestCase):
                         root / case.design / case.paper_size.lower() / "recovery-passphrase.pdf"
                     )
                     output_path.parent.mkdir(parents=True, exist_ok=True)
-                    inputs = baselines.build_sample_inputs(case, output_path)
+                    inputs = sample_document(
+                        output_path, case.design, case.doc_type, case.paper_size
+                    )
                     recovery_meta = build_recovery_meta(
                         passphrase=passphrase,
                         quorum_threshold=None,
@@ -197,7 +200,9 @@ class TestRenderVisualBaselines(unittest.TestCase):
                 with self.subTest(case_id=case.case_id):
                     output_path = root / case.design / case.doc_type / "unlabeled.pdf"
                     output_path.parent.mkdir(parents=True, exist_ok=True)
-                    inputs = baselines.build_sample_inputs(case, output_path)
+                    inputs = sample_document(
+                        output_path, case.design, case.doc_type, case.paper_size
+                    )
                     frame = inputs.frames[0]
                     inputs = replace(
                         inputs,
@@ -227,7 +232,7 @@ class TestRenderVisualBaselines(unittest.TestCase):
             for case in cases:
                 output_path = root / case.design / case.doc_type / "shard.pdf"
                 output_path.parent.mkdir(parents=True, exist_ok=True)
-                inputs = baselines.build_sample_inputs(case, output_path)
+                inputs = sample_document(output_path, case.design, case.doc_type, case.paper_size)
                 section = (inputs.fallback_sections or ())[0]
 
                 with self.subTest(case_id=case.case_id, invalid_shape="duplicate-section"):
@@ -950,7 +955,7 @@ def test_recovery_fallback_reflows_to_measured_page_capacity(tmp_path: Path, des
     longest_line: dict[str, int] = {}
     for paper in (A4, LETTER, A5):
         case = baselines.VisualBaselineCase(design, DOC_TYPE_RECOVERY, paper.name)
-        inputs = baselines.build_sample_inputs(case, tmp_path / f"{paper.name}.pdf")
+        inputs = sample_document(tmp_path / f"{paper.name}.pdf", design, DOC_TYPE_RECOVERY, paper)
 
         result = render_frames_to_pdf(inputs)
 

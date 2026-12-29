@@ -29,6 +29,7 @@ from ethernity.render.errors import RenderValidationError
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.documents import sample_document
 from tests.support.samples import DESIGNS, SHARD_KINDS, TYPED_KINDS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -45,8 +46,7 @@ def test_shared_sample_copies_do_not_share_pdf_mutations(rendered_sample) -> Non
 
 
 def _inputs(tmp_path: Path, design: str, role: str) -> RenderInputs:
-    case = baselines.VisualBaselineCase(design, role, "A4")
-    return baselines.build_sample_inputs(case, tmp_path / f"{design}-{role}.pdf")
+    return sample_document(tmp_path / f"{design}-{role}.pdf", design, role)
 
 
 def _validate(inputs: RenderInputs, result: object) -> None:

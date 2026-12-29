@@ -5,7 +5,6 @@ from itertools import pairwise
 
 import pytest
 from pypdf import PdfReader
-from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.page_sizes import resolve_paper_size
@@ -13,6 +12,7 @@ from ethernity.render.backend_dispatch import plan_document_summary, render_fram
 from ethernity.render.design_style import load_page_template
 from ethernity.render.types import DocumentOrigin, FallbackSection
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.documents import sample_document
 from tests.support.samples import PAPER_NAMES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -40,9 +40,7 @@ def assert_instructions_above_divider(page):
 def test_archive_partial_pages_keep_full_grid_positions(
     tmp_path, paper, capacity, columns, min_qr_mm, kind
 ):
-    inputs = build_sample_inputs(
-        VisualBaselineCase("archive", kind, paper), tmp_path / "document.pdf"
-    )
+    inputs = sample_document(tmp_path / "document.pdf", "archive", kind, paper)
     count = capacity * 2 + columns + 1
     frames = tuple(replace(inputs.frames[0], index=i, total=count) for i in range(count))
     inputs = replace(inputs, frames=frames, qr_payloads=tuple(f"code-{i}" for i in range(count)))
@@ -151,7 +149,7 @@ def test_archive_kit_keeps_instructions_on_the_final_page(printed_sample, paper)
     "kind,payload_size", (("shard", 256), ("shard", 1024), ("signing_key_shard", 1024))
 )
 def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, kind, payload_size):
-    inputs = build_sample_inputs(VisualBaselineCase("archive", kind, paper), tmp_path / "doc.pdf")
+    inputs = sample_document(tmp_path / "doc.pdf", "archive", kind, paper)
     frame = replace(inputs.frames[0], data=b"s" * payload_size)
     inputs = replace(
         inputs, frames=(frame,), fallback_sections=(FallbackSection("SHARD PAYLOAD", frame),)
@@ -204,7 +202,7 @@ def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, ki
 
 @pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper):
-    inputs = build_sample_inputs(VisualBaselineCase("archive", "main", paper), tmp_path / "doc.pdf")
+    inputs = sample_document(tmp_path / "doc.pdf", "archive", "main", paper)
     inputs = replace(
         inputs,
         origin=DocumentOrigin(

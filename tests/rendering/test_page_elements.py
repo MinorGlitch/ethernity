@@ -11,7 +11,6 @@ from statistics import median
 
 import psutil
 import pytest
-from scripts import render_visual_baselines as baselines
 
 from ethernity.render.backend_dispatch import (
     plan_document_summary,
@@ -28,7 +27,7 @@ from ethernity.render.direct_pdf.document import build_surface
 from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
-from tests.support.documents import INK, QR, with_codes, write_design
+from tests.support.documents import INK, QR, sample_document, with_codes, write_design
 from tests.support.samples import (
     A4,
     A5,
@@ -72,11 +71,6 @@ def by_key(page):
 
 def place(rect):
     return pytest.approx((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm), abs=0.01)
-
-
-def sample(tmp_path, design, kind, size):
-    case = baselines.VisualBaselineCase(design, kind, size.name)
-    return baselines.build_sample_inputs(case, tmp_path / "document.pdf")
 
 
 def parts_of_pages(layout):
@@ -137,7 +131,7 @@ def test_elements_of_a_page_are_what_is_printed_and_where(
     codes = None
     if kind in ("main", "kit"):
         codes = plan_qr_pages(design, size, kind).first.capacity + 1
-        inputs = with_codes(sample(tmp_path, design, kind, size), codes)
+        inputs = with_codes(sample_document(tmp_path / "document.pdf", design, kind, size), codes)
         printed = printed_pages(tmp_path, inputs)
     else:
         unchanged = printed_sample(design, kind, size)
@@ -385,7 +379,7 @@ SAID_BY_THE_ROWS_OF_AN_INDEX = ("copy_header_guidance", "copy_footer_guidance", 
 # The words do not depend on the design. Forge has every kind of document.
 @pytest.mark.parametrize("kind", KINDS)
 def test_words_known_before_a_document_exists_are_the_ones_it_prints(tmp_path, kind):
-    inputs = sample(tmp_path, "forge", kind, A4)
+    inputs = sample_document(tmp_path / "document.pdf", "forge", kind)
     printed = document_values(document_inputs.build_document_render_context(inputs, doc_type=kind))
 
     known = plan_document_words(
@@ -478,7 +472,7 @@ def test_pages_laid_out_one_after_another_leave_no_more_files_open():
 @counts_open_files
 @pytest.mark.parametrize("design", DESIGNS)
 def test_documents_printed_and_counted_leave_no_more_files_open(tmp_path, design):
-    inputs = sample(tmp_path, design, "main", A4)
+    inputs = sample_document(tmp_path / "document.pdf", design, "main")
     render_frames_to_pdf(inputs)
     plan_document_summary(inputs)
     before = open_files()

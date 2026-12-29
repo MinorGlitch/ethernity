@@ -10,7 +10,6 @@ from itertools import groupby, pairwise
 from pathlib import Path
 
 import pytest
-from scripts import render_visual_baselines as baselines
 
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.render.design_style import load_page_template
@@ -19,7 +18,16 @@ from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.doc_types import DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
-from tests.support.documents import GAP_MM, MONO, ROW_MM, lay_out, lines_of, plain, width_for
+from tests.support.documents import (
+    GAP_MM,
+    MONO,
+    ROW_MM,
+    lay_out,
+    lines_of,
+    plain,
+    sample_document,
+    width_for,
+)
 from tests.support.samples import (
     A4,
     A5,
@@ -58,8 +66,7 @@ TYPED_LAYOUTS = tuple(
 @cache
 def _sample(design, kind, size):
     """Return the surface and the pages of a sample document, as lists of plans."""
-    case = baselines.VisualBaselineCase(design, kind, size.name)
-    inputs = baselines.build_sample_inputs(case, Path("not-written.pdf"))
+    inputs = sample_document(Path("not-written.pdf"), design, kind, size)
     surface = build_document_surface(inputs)
     plan = engine.plan_document(surface, inputs)
     return surface, [list(page.plans) for page in plan.page_plans]
@@ -68,8 +75,7 @@ def _sample(design, kind, size):
 @cache
 def _long(design, size):
     """Return the same for a recovery document whose line numbers get longer page by page."""
-    case = baselines.VisualBaselineCase(design, "recovery", size.name)
-    inputs = baselines.build_sample_inputs(case, Path("not-written.pdf"))
+    inputs = sample_document(Path("not-written.pdf"), design, "recovery", size)
     frame = replace(inputs.frames[1], data=b"q" * 30_000)
     sections = (inputs.fallback_sections[0], FallbackSection("MAIN FRAME", frame))
     inputs = replace(inputs, frames=(inputs.frames[0], frame), fallback_sections=sections)

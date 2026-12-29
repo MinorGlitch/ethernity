@@ -8,13 +8,13 @@ from itertools import pairwise
 
 import pytest
 from pypdf import PdfReader
-from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.documents import sample_document
 from tests.support.samples import DESIGNS, PAPER_NAMES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -43,8 +43,7 @@ def printed(tmp_path, printed_sample):
             # The samples are the documents of a backup.
             sample = printed_sample(design, doc_type, paper)
             return sample.inputs, sample.result
-        case = VisualBaselineCase(design, doc_type, paper)
-        inputs = build_sample_inputs(case, tmp_path / "sheet.pdf")
+        inputs = sample_document(tmp_path / "sheet.pdf", design, doc_type, paper)
         inputs = replace(inputs, origin=ORIGINS[origin], **changes)
         return inputs, render_frames_to_pdf(inputs)
 
