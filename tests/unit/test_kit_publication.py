@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from pypdf import PdfReader
@@ -15,6 +16,7 @@ from ethernity.core.execution_control import (
 from ethernity.qr.codec import QrConfig
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.errors import RenderValidationError
+from ethernity.workflows.kit import service
 from ethernity.workflows.kit.service import render_kit_qr_document
 from ethernity.workflows.shared import events
 
@@ -22,6 +24,16 @@ _CONFIG = AppConfig(
     design_name="sentinel", paper_size="A4", qr_config=QrConfig(), qr_chunk_size=1024
 )
 _UNREADABLE = replace(_CONFIG, qr_config=QrConfig(dark="#fefefe", light="white"))
+_KIT_WITH_A_PROGRAM = b'<script>const p="' + b"A" * 4000 + b'";</script>'
+
+
+@pytest.fixture(autouse=True)
+def built_kit(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
+    """Reads the built kit. It holds no program, so a test that makes the codes gives another."""
+
+    load = mock.Mock(return_value=b"test bundle")
+    monkeypatch.setattr(service, "_load_kit_bundle", load)
+    return load
 
 
 def _create_kit(
@@ -32,7 +44,6 @@ def _create_kit(
         config=config or _CONFIG,
         variant="lean",
         chunk_size=1200,
-        bundle_loader=lambda **_kwargs: b"test bundle",
         payload_builder=lambda *_args: [b"shell", b"chunk-one", b"chunk-two"],
         render_pdf=renderer,
         html_path=html_path,
@@ -79,7 +90,10 @@ def test_a_validated_kit_replaces_the_older_pdf_and_web_page(
 
 
 @pytest.mark.parametrize("level", ("Q", "H"))
-def test_high_correction_is_lowered_only_for_the_startup_codes(tmp_path: Path, level: str) -> None:
+def test_high_correction_is_lowered_only_for_the_startup_codes(
+    tmp_path: Path, built_kit: mock.Mock, level: str
+) -> None:
+    built_kit.return_value = _KIT_WITH_A_PROGRAM
     printed_with: list[str] = []
 
     def render(inputs):
@@ -92,7 +106,6 @@ def test_high_correction_is_lowered_only_for_the_startup_codes(tmp_path: Path, l
         config=replace(_CONFIG, qr_config=QrConfig(error=level)),
         variant="lean",
         chunk_size=1200,
-        bundle_loader=lambda **_kwargs: b'<script>const p="' + b"A" * 4000 + b'";</script>',
         render_pdf=render,
     )
     assert result.chunk_count == len(printed_with) > 6
@@ -100,7 +113,10 @@ def test_high_correction_is_lowered_only_for_the_startup_codes(tmp_path: Path, l
     assert set(printed_with[2:-2]) == {level}
 
 
-def test_a_kit_prints_spares_and_both_startup_codes_twice(tmp_path: Path) -> None:
+def test_a_kit_prints_spares_and_both_startup_codes_twice(
+    tmp_path: Path, built_kit: mock.Mock
+) -> None:
+    built_kit.return_value = _KIT_WITH_A_PROGRAM
     seen = []
 
     def render(inputs):
@@ -112,7 +128,6 @@ def test_a_kit_prints_spares_and_both_startup_codes_twice(tmp_path: Path) -> Non
         config=_CONFIG,
         variant="lean",
         chunk_size=1200,
-        bundle_loader=lambda **_kwargs: b'<script>const p="' + b"A" * 4000 + b'";</script>',
         render_pdf=render,
     )
     (inputs,) = seen
@@ -151,7 +166,6 @@ def test_the_automatic_size_depends_on_the_correction(
             config=replace(_CONFIG, qr_config=QrConfig(error=level)),
             variant="lean",
             chunk_size=None,
-            bundle_loader=lambda **_kwargs: b"test bundle",
             payload_builder=remember,
         )
     assert stopped.value.args == (size, "L" if level == "M" else level)

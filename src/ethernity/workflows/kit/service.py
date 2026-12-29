@@ -115,7 +115,6 @@ def render_kit_qr_document(
     chunk_size: int | None,
     html_path: Path | None = None,
     render_pdf: Callable[[RenderInputs], RenderResult] | None = None,
-    bundle_loader: Callable[..., bytes] | None = None,
     payload_builder: Callable[..., list[bytes]] | None = None,
 ) -> KitResult:
     """Render a recovery kit from already-resolved workflow inputs.
@@ -126,9 +125,8 @@ def render_kit_qr_document(
 
     emit_phase(phase="prepare", label="Preparing recovery kit")
     normalized_variant = _normalize_kit_variant(variant)
-    load_bundle = bundle_loader or _load_kit_bundle
     build_payloads = payload_builder or build_kit_qr_payloads
-    bundle_bytes = load_bundle(variant=normalized_variant)
+    bundle_bytes = _load_kit_bundle(variant=normalized_variant)
     qr_config = config.qr_config
     data_config = printed.data_qr_config(qr_config)
 
