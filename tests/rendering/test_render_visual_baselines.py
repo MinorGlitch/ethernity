@@ -310,7 +310,7 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertEqual(renders["forge/main"], ["direct"])
         self.assertEqual(renders["sentinel/recovery"], ["direct"])
         self.assertEqual(renders["sentinel/main"], ["direct"])
-        self.assertEqual(report.schema_version, 9)
+        self.assertEqual(report.schema_version, 10)
         self.assertIn("not pixel-perfect", report.visual_review_note)
         self.assertIn("existing render style", report.visual_review_note)
         self.assertEqual(saved_report["visual_review_note"], report.visual_review_note)
@@ -967,7 +967,7 @@ def test_recovery_fallback_reflows_to_measured_page_capacity(tmp_path: Path, des
     pages: dict[str, int] = {}
     longest_line: dict[str, int] = {}
     for paper in (A4, LETTER, A5):
-        case = baselines.VisualBaselineCase(design, DOC_TYPE_RECOVERY, paper.name, paper)
+        case = baselines.VisualBaselineCase(design, DOC_TYPE_RECOVERY, paper.name)
         inputs = baselines.build_sample_inputs(case, tmp_path / f"{paper.name}.pdf")
 
         result = render_frames_to_pdf(inputs)
@@ -1048,7 +1048,7 @@ def test_shard_fallback_text_adapts_to_its_measured_container_width(
     payload_name: str,
     payload_size: int,
 ) -> None:
-    case = baselines.VisualBaselineCase(design, doc_type, paper.name, paper)
+    case = baselines.VisualBaselineCase(design, doc_type, paper.name)
     inputs = baselines.build_sample_inputs(case, tmp_path / f"{payload_name}.pdf")
     frame = replace(inputs.frames[0], data=b"s" * payload_size)
     inputs = replace(

@@ -66,7 +66,7 @@ def place(rect):
 
 
 def sample(tmp_path, design, kind, size):
-    case = baselines.VisualBaselineCase(design, kind, size.name, size)
+    case = baselines.VisualBaselineCase(design, kind, size.name)
     return baselines.build_sample_inputs(case, tmp_path / "document.pdf")
 
 

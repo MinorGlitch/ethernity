@@ -312,7 +312,7 @@ def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
 def test_pages_are_counted_before_rendering_as_they_are_printed(tmp_path, design, kind, size):
     pages = plan_qr_pages(design, size, kind)
     codes = pages.first.capacity + 1
-    case = baselines.VisualBaselineCase(design, kind, size.name, size)
+    case = baselines.VisualBaselineCase(design, kind, size.name)
     report = tmp_path / "layout.json"
     inputs = with_codes(baselines.build_sample_inputs(case, tmp_path / "document.pdf"), codes)
 

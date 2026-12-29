@@ -39,7 +39,7 @@ NEAR_MM = 1e-6
 @cache
 def _sample(design, kind, size):
     """Return the surface and the pages of a sample document, as lists of plans."""
-    case = baselines.VisualBaselineCase(design, kind, size.name, size)
+    case = baselines.VisualBaselineCase(design, kind, size.name)
     inputs = baselines.build_sample_inputs(case, Path("not-written.pdf"))
     surface = build_document_surface(inputs)
     plan = engine.plan_document(surface, inputs)
@@ -49,7 +49,7 @@ def _sample(design, kind, size):
 @cache
 def _long(design, size):
     """Return the same for a recovery document whose line numbers get longer page by page."""
-    case = baselines.VisualBaselineCase(design, "recovery", size.name, size)
+    case = baselines.VisualBaselineCase(design, "recovery", size.name)
     inputs = baselines.build_sample_inputs(case, Path("not-written.pdf"))
     frame = replace(inputs.frames[1], data=b"q" * 30_000)
     sections = (inputs.fallback_sections[0], FallbackSection("MAIN FRAME", frame))

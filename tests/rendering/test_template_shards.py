@@ -47,7 +47,7 @@ def rendered_shard(tmp_path_factory):
 
     @cache
     def render(design, kind, size, payload_size=900):
-        case = baselines.VisualBaselineCase(design, kind, size.name, size)
+        case = baselines.VisualBaselineCase(design, kind, size.name)
         path = directory / f"{design}-{kind}-{size.name}-{payload_size}.pdf"
         inputs = baselines.build_sample_inputs(case, path)
         frame = replace(inputs.frames[0], data=b"s" * payload_size)
@@ -61,7 +61,7 @@ def rendered_shard(tmp_path_factory):
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
 def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design, kind, size):
-    case = baselines.VisualBaselineCase(design, kind, size.name, size)
+    case = baselines.VisualBaselineCase(design, kind, size.name)
     inputs, result = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
     frame = inputs.frames[0]
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label=case.case_id)
@@ -118,7 +118,7 @@ def test_code_of_a_maximum_shard_is_read_from_its_whole_page(rendered_shard, des
 @pytest.mark.parametrize("kind", SHARD_KINDS)
 @pytest.mark.parametrize("size", (A4, LETTER), ids=paper_id)
 def test_shard_fallback_panel_is_full_width_and_bottom_anchored(rendered_shard, design, kind, size):
-    case = baselines.VisualBaselineCase(design, kind, size.name, size)
+    case = baselines.VisualBaselineCase(design, kind, size.name)
 
     def fallback_container(result):
         assert result.layout_report is not None

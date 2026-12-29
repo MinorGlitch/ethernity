@@ -154,7 +154,7 @@ def printed_sample(tmp_path_factory, _qr_images) -> PrintedSamples:
     @cache
     def render(design: str, kind: str, paper: PaperSize) -> PrintedSample:
         name = f"{design}-{kind}-{paper.name}"
-        case = VisualBaselineCase(design, kind, paper.name, paper)
+        case = VisualBaselineCase(design, kind, paper.name)
         inputs = build_sample_inputs(case, root / f"{name}.pdf")
         layout_path = root / f"{name}.json"
         # A fixture of a module asks for samples before ``reuse_qr_images`` is active.

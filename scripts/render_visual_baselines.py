@@ -25,8 +25,8 @@ from pypdf import PdfReader
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
 from ethernity.page_sizes import (
     DEFAULT_PAPER_SIZE_NAME,
-    PaperSize,
     normalize_paper_size_name,
+    paper_size_names,
     resolve_paper_size,
 )
 from ethernity.qr.scan import scan_qr_payloads
@@ -35,7 +35,6 @@ from ethernity.render.checks import validate_fallback_summary
 from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.artwork import expanded_elements
-from ethernity.render.direct_pdf.page_geometry import registered_paper_sizes
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT,
     DOC_TYPE_KIT_INDEX,
@@ -112,14 +111,6 @@ class VisualBaselineCase:
     design: str
     doc_type: str
     paper_size: str = DEFAULT_PAPER_SIZE_NAME
-    page_spec: PaperSize | None = None
-
-    def __post_init__(self) -> None:
-        if (
-            self.page_spec is not None
-            and normalize_paper_size_name(self.paper_size) != self.page_spec.name
-        ):
-            raise ValueError("page_spec name must match paper_size")
 
     @property
     def case_id(self) -> str:
@@ -213,7 +204,6 @@ class BaselineCaseReport:
     direct_supported: bool
     renders: tuple[RenderedBaseline, ...]
     diagnostics: tuple[ImageDeltaDiagnostic, ...]
-    page_spec: PaperSize | None = None
 
 
 @dataclass(frozen=True)
@@ -236,9 +226,7 @@ def discover_design_cases(
     """Discover supported design/document pairs from built-in design manifests."""
 
     selected_paper_sizes = tuple(
-        paper_sizes
-        if paper_sizes is not None
-        else sorted(name.upper() for name in registered_paper_sizes())
+        paper_sizes if paper_sizes is not None else sorted(paper_size_names())
     )
     cases: list[VisualBaselineCase] = []
     for design, manifest in list_design_definitions().items():
@@ -336,7 +324,6 @@ def render_visual_baselines(
                 design=case.design,
                 doc_type=case.doc_type,
                 paper_size=case.paper_size,
-                page_spec=case.page_spec,
                 direct_supported=supports_direct_baseline(case),
                 renders=(rendered,),
                 diagnostics=(),
@@ -344,7 +331,7 @@ def render_visual_baselines(
         )
 
     report = BaselineReport(
-        schema_version=9,
+        schema_version=10,
         visual_review_note=VISUAL_REVIEW_NOTE,
         output_dir=str(output_dir),
         cases=tuple(case_reports),
@@ -753,7 +740,7 @@ def _fallback_holders(
     case: VisualBaselineCase,
 ) -> tuple[tuple[FallbackLines, tuple[LayoutElement, ...]], ...]:
     """Return the lines of each page class and the panels the design draws behind them."""
-    page = case.page_spec or resolve_paper_size(case.paper_size)
+    page = resolve_paper_size(case.paper_size)
     template = load_page_template(case.design, page)
     document = template.document(case.doc_type)
     if document.recovery:
@@ -785,7 +772,7 @@ def _fallback_holders(
 
 @cache
 def _fallback_panel_keys(case: VisualBaselineCase) -> tuple[str, ...]:
-    page = case.page_spec or resolve_paper_size(case.paper_size)
+    page = resolve_paper_size(case.paper_size)
     template = load_page_template(case.design, page)
     return tuple(
         element.key
@@ -936,7 +923,7 @@ def _scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
 def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderInputs:
     """Build stable synthetic render inputs for a visual baseline case."""
 
-    context = _base_context(case.page_spec.name if case.page_spec is not None else case.paper_size)
+    context = _base_context(case.paper_size)
     if case.doc_type == DOC_TYPE_MAIN:
         frames = tuple(
             _frame(
@@ -956,7 +943,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             origin=DocumentOrigin(kind="root_backup"),
             render_qr=True,
             render_fallback=False,
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     if case.doc_type == DOC_TYPE_RECOVERY:
@@ -987,7 +974,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
                 FallbackSection(label="AUTH FRAME", frame=auth_frame),
                 FallbackSection(label="MAIN FRAME", frame=main_frame),
             ),
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     if case.doc_type in {DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD}:
@@ -1008,7 +995,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             render_qr=True,
             render_fallback=True,
             fallback_sections=(FallbackSection(label="SHARD PAYLOAD", frame=frame),),
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     if case.doc_type == DOC_TYPE_KIT:
@@ -1028,7 +1015,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             qr_payloads=payloads,
             render_qr=True,
             render_fallback=False,
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     if case.doc_type == DOC_TYPE_KIT_INDEX:
@@ -1042,7 +1029,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             qr_payloads=(),
             render_qr=False,
             render_fallback=False,
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     raise ValueError(f"unsupported visual baseline doc_type: {case.doc_type}")
@@ -1246,7 +1233,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--paper-size",
         action="append",
-        choices=tuple(sorted(name.upper() for name in registered_paper_sizes())),
+        choices=tuple(sorted(paper_size_names())),
         default=[],
     )
     parser.add_argument("--rasterize", choices=("auto", "always", "never"), default="auto")
