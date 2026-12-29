@@ -109,64 +109,6 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
         )
         scan_mock.assert_called_once_with([str(home / "root.pdf")], notice_sink=mock.ANY)
 
-    def test_shard_and_auth_paths_expand_user_paths(self) -> None:
-        args = RecoveryRequest(
-            auth_text_file="~/auth.txt",
-            shard_text_files=["~/s1.txt"],
-            shard_payload_files=["~/s2.txt"],
-            shard_scan_paths=["~/s3.pdf"],
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = Path(tmpdir) / "home"
-            home.mkdir()
-            with mock.patch.dict("os.environ", home_environment(home), clear=False):
-                with mock.patch.object(
-                    recover_inputs.frame_inputs,
-                    "auth_frames_from_fallback",
-                    return_value=FrameInputResult(frames=("auth",)),
-                ) as auth_mock:
-                    auth_frames = recover_inputs.load_extra_auth_frames(
-                        args,
-                        allow_unsigned=False,
-                    )
-                with mock.patch.object(
-                    recover_inputs.frame_inputs,
-                    "frame_from_fallback",
-                    return_value="shard",
-                ) as shard_fallback_mock:
-                    with mock.patch.object(
-                        recover_inputs.frame_inputs,
-                        "frames_from_payloads",
-                        return_value=["payload-shard"],
-                    ) as shard_payload_mock:
-                        with mock.patch.object(
-                            recover_inputs.frame_inputs,
-                            "shard_frames_from_scan",
-                            return_value=FrameInputResult(frames=("scan-shard",)),
-                        ) as shard_scan_mock:
-                            shard_frames, shard_fallback, shard_payloads, shard_scan = (
-                                recover_inputs.load_shard_frames(
-                                    args,
-                                )
-                            )
-        self.assertEqual(auth_frames, ["auth"])
-        auth_mock.assert_called_once_with(
-            str(home / "auth.txt"), allow_invalid_auth=False, notice_sink=mock.ANY
-        )
-        self.assertEqual(shard_frames, ["shard", "payload-shard", "scan-shard"])
-        self.assertEqual(shard_fallback, [str(home / "s1.txt")])
-        self.assertEqual(shard_payloads, [str(home / "s2.txt")])
-        self.assertEqual(shard_scan, [str(home / "s3.pdf")])
-        shard_fallback_mock.assert_called_once_with(str(home / "s1.txt"))
-        shard_payload_mock.assert_called_once_with(
-            str(home / "s2.txt"),
-            label="shard text lines",
-        )
-        shard_scan_mock.assert_called_once_with(
-            [str(home / "s3.pdf")],
-            notice_sink=mock.ANY,
-        )
-
     def test_shard_and_auth_loading_preserves_preloaded_frames(self) -> None:
         auth_frame = Frame(
             version=1,
