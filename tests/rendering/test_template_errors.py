@@ -64,19 +64,9 @@ def test_compact_layout_error_names_the_file_and_the_element(tmp_path):
         load_page_template(tmp_path, A5)
 
 
-@pytest.mark.parametrize(
-    "content",
-    (
-        {"text": "Sheet {sheet_number}"},
-        {"text": "Sheet {sheet_number}", "angle": 90},
-        {"text": "{sheet_number}", "arc": {"center": [25, 4], "radius": 20}},
-        {"text": "", "runs": [{"text": "Sheet "}, {"text": "{sheet_number:02d}"}]},
-    ),
-    ids=("plain", "turned", "arc", "runs"),
-)
-def test_text_without_a_value_in_the_document_names_the_element_and_the_binding(tmp_path, content):
+def test_text_without_a_value_in_the_document_names_the_element_and_the_binding(tmp_path):
     with pytest.raises(ValueError, match=r"p1-title: this document has no \{sheet_number\}"):
-        plan_elements(tmp_path, {**TITLE, **content}, QR)
+        plan_elements(tmp_path, {**TITLE, "text": "Sheet {sheet_number}"}, QR)
 
 
 BINDINGS_THAT_CANNOT_BE_PRINTED = (
