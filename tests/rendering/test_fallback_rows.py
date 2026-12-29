@@ -13,30 +13,27 @@ import pytest
 from scripts import render_visual_baselines as baselines
 
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
-from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import engine, fallback_layout
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
 from tests.support.documents import GAP_MM, MONO, ROW_MM, lay_out, lines_of, plain, width_for
-from tests.support.samples import A4, LARGE_PAPER, LETTER, PRINTED_PAPERS
+from tests.support.samples import (
+    A4,
+    LARGE_PAPER,
+    LETTER,
+    PRINTED_PAPERS,
+    TYPED_KINDS,
+    every_document,
+    paper_id,
+)
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-PAPERS = PRINTED_PAPERS
-KINDS = ("recovery", "shard", "signing_key_shard")
+EVERY_TYPED_DOCUMENT = every_document(kinds=TYPED_KINDS, papers=PRINTED_PAPERS)
 # The most that a design keeps free at the end of a line.
 MOST_SAFETY_MM = 0.6
 NEAR_MM = 1e-6
-
-
-def _cases(kinds=KINDS, designs=None, papers=PAPERS):
-    for design in list_design_definitions().values():
-        for kind in kinds:
-            if kind in design.page_support and (designs is None or design.name in designs):
-                for size in papers:
-                    paper = f"{size.width_mm:g}x{size.height_mm:g}"
-                    yield pytest.param(design.name, kind, size, id=f"{paper}-{kind}-{design.name}")
 
 
 @cache
@@ -82,7 +79,7 @@ def _widest(surface, text, style):
     )
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases()))
+@pytest.mark.parametrize("design,kind,size", EVERY_TYPED_DOCUMENT)
 def test_numbers_of_a_page_have_one_column_before_the_words(design, kind, size):
     surface, pages = _sample(design, kind, size)
 
@@ -114,14 +111,16 @@ def test_numbers_of_a_page_have_one_column_before_the_words(design, kind, size):
         assert len(sizes) <= 1
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases()))
+@pytest.mark.parametrize("design,kind,size", EVERY_TYPED_DOCUMENT)
 def test_line_has_as_many_groups_as_its_words_have_room_for(design, kind, size):
     surface, pages = _sample(design, kind, size)
 
     assert _pages_with_full_lines(surface, pages)
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(("recovery",), papers=PAPERS[::4])))
+@pytest.mark.parametrize(
+    "design,kind,size", every_document(kinds=("recovery",), papers=(A4, LARGE_PAPER))
+)
 def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, kind, size):
     surface, pages = _long(design, size)
 
@@ -137,7 +136,7 @@ def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, 
 FORGE_GROUPS = {A4: {2: 10, 3: 9}, LETTER: {2: 10, 3: 10}, LARGE_PAPER: {2: 12, 3: 11}}
 
 
-@pytest.mark.parametrize("size", FORGE_GROUPS, ids=lambda size: f"{size.width_mm:g}")
+@pytest.mark.parametrize("size", FORGE_GROUPS, ids=paper_id)
 def test_forge_columns_hold_their_groups_beside_short_and_long_numbers(size):
     """The gap between the columns is as wide as leaves a tenth group its room on A4."""
     _, pages = _sample("forge", "recovery", size)
@@ -181,7 +180,7 @@ def _pages_with_full_lines(surface, pages):
     return checked
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases()))
+@pytest.mark.parametrize("design,kind,size", EVERY_TYPED_DOCUMENT)
 def test_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(design, kind, size):
     _, pages = _sample(design, kind, size)
 
@@ -201,10 +200,12 @@ def test_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(design, kin
 
 
 # The papers on which Sentinel prints a rule under each row of its first page.
-RULED = (PAPERS[0], PAPERS[2], PAPERS[4])
+RULED = (A4, LETTER, LARGE_PAPER)
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(("recovery",), ("sentinel",), RULED)))
+@pytest.mark.parametrize(
+    "design,kind,size", every_document(designs=("sentinel",), kinds=("recovery",), papers=RULED)
+)
 def test_line_stands_in_the_middle_between_the_rules_of_its_row(design, kind, size):
     surface, pages = _sample(design, kind, size)
 
@@ -278,8 +279,7 @@ def test_line_stands_in_the_middle_of_its_padded_row_whatever_its_letters(
 
 @pytest.mark.parametrize("scaled", (True, False), ids=("scale_height", "one-height"))
 def test_rows_are_lower_on_lower_paper_only_if_the_design_says_so(tmp_path, monkeypatch, scaled):
-    letter = PAPERS[2]
-    lower = letter.height_mm / PAPERS[0].height_mm
+    lower = LETTER.height_mm / A4.height_mm
     plan = plain(BOX, lines={"padding": [1, 0, 1, 0], "scale_height": scaled})
     data = json.loads(plan.model_dump_json())
     for page in ("first", "continuation"):
@@ -291,11 +291,11 @@ def test_rows_are_lower_on_lower_paper_only_if_the_design_says_so(tmp_path, monk
         first, second, *_ = lines_of(made.page())
         ink = made.surface.text_ink_metrics(ZBASE32_ALPHABET, first.words.fit.style)
         fall = second.words.lines[0].baseline_y_mm - first.words.lines[0].baseline_y_mm
-        top = BOX[1] * size.height_mm / PAPERS[0].height_mm + _place(first)[1] * fall
+        top = BOX[1] * size.height_mm / A4.height_mm + _place(first)[1] * fall
         middle = first.words.lines[0].baseline_y_mm - (ink.ascent_mm - ink.descent_mm) / 2
         return fall, middle - top, first.words.fit.style.size_pt
 
-    on_a4, on_letter = pitch_and_line(PAPERS[0]), pitch_and_line(letter)
+    on_a4, on_letter = pitch_and_line(A4), pitch_and_line(LETTER)
 
     assert on_letter[0] == pytest.approx(on_a4[0] * (lower if scaled else 1))
     assert on_letter[1] == pytest.approx(on_letter[0] / 2)

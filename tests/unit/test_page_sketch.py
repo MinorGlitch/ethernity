@@ -37,6 +37,7 @@ from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.page_sketch import Mark, PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.task_types import TaskKey
 from tests.support.documents import inputs_for
+from tests.support.samples import PAPER_NAMES, SHARD_KINDS, every_document
 
 PICTURES = Path(__file__).parents[2] / "src" / "ethernity" / "app" / "desk" / "pictures.py"
 
@@ -51,12 +52,7 @@ DOCUMENTS: dict[str, PrintedDocument] = {
     "kit": PrintedDocument("kit"),
 }
 DESIGNS = list_design_definitions()
-EVERY_DOCUMENT = [
-    pytest.param(design.name, paper, name, id=f"{design.name}-{paper}-{name}")
-    for design in DESIGNS.values()
-    for paper in PAPER_SIZES
-    for name in sorted(design.documents)
-]
+EVERY_DOCUMENT = every_document(papers=PAPER_NAMES)
 # What the engine names the parts of a line of the text to type, and its words.
 PART_OF_A_LINE = re.compile(r"p\d+-fallback-")
 WORDS_OF_A_LINE = re.compile(r"p\d+-fallback-[\d-]+-words$")
@@ -87,7 +83,7 @@ def _has_field(design: str, paper: str) -> bool:
 
 
 WITH_FIELD = [
-    (design, paper) for design in DESIGNS for paper in PAPER_SIZES if _has_field(design, paper)
+    (design, paper) for design in DESIGNS for paper in PAPER_NAMES if _has_field(design, paper)
 ]
 
 
@@ -286,7 +282,7 @@ def _with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
     return replace(inputs, frames=frames, qr_payloads=tuple(f"code {i}" for i in range(count)))
 
 
-@pytest.mark.parametrize("design,paper,name", EVERY_DOCUMENT)
+@pytest.mark.parametrize("design,name,paper", EVERY_DOCUMENT)
 def test_a_page_has_the_paper_the_words_the_inks_and_the_lines_that_are_printed(
     tmp_path: Path, design: str, paper: str, name: str
 ) -> None:
@@ -318,7 +314,7 @@ def test_a_page_has_the_paper_the_words_the_inks_and_the_lines_that_are_printed(
 
 @pytest.mark.parametrize("number", [1, 2])
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_SIZES)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("name", ["main", "kit"])
 def test_a_page_of_codes_is_painted_as_it_is_printed(
     design: str, paper: str, name: str, number: int
@@ -352,7 +348,7 @@ def test_the_field_behind_the_codes_is_left_out(design: str, paper: str, name: s
 
 @pytest.mark.parametrize("number", [1, 2])
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_SIZES)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("name", ["main", "kit"])
 def test_every_printed_text_is_a_mark_but_for_the_title_and_the_words_on_the_band(
     design: str, paper: str, name: str, number: int
@@ -382,7 +378,7 @@ def test_every_printed_text_is_a_mark_but_for_the_title_and_the_words_on_the_ban
     [
         _case(design, paper, name)
         for design in DESIGNS
-        for paper in PAPER_SIZES
+        for paper in PAPER_NAMES
         for name in (*DOCUMENTS, "update", "rebuilt")
     ],
 )
@@ -411,7 +407,7 @@ def test_every_mark_can_be_drawn_on_the_first_a_middle_and_the_last_page(
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_SIZES)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("number", [1, 2])
 def test_a_recovery_document_has_words_in_every_column_of_its_text(
     design: str, paper: str, number: int
@@ -440,7 +436,7 @@ def test_a_recovery_document_has_words_in_every_column_of_its_text(
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_SIZES)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_the_text_of_a_guide_starts_about_where_it_is_printed(design: str, paper: str) -> None:
     """It stands below the details, and a guide has more or fewer of them."""
 
@@ -466,15 +462,7 @@ def test_a_design_with_two_columns_of_text_is_checked_above() -> None:
     assert {len(_lines_to_type(guide)) for guide in guides} == {1, 2}
 
 
-@pytest.mark.parametrize(
-    "design,paper,name",
-    [
-        _case(design, paper, name)
-        for design in DESIGNS
-        for paper in PAPER_SIZES
-        for name in ("shard", "signing_key_shard")
-    ],
-)
+@pytest.mark.parametrize("design,name,paper", every_document(kinds=SHARD_KINDS, papers=PAPER_NAMES))
 def test_a_sheet_has_its_text_to_type_and_what_is_drawn_around_it(
     tmp_path: Path, design: str, paper: str, name: str
 ) -> None:
@@ -515,7 +503,7 @@ def test_a_sheet_has_its_text_to_type_and_what_is_drawn_around_it(
 @pytest.mark.parametrize(
     "design", [name for name, design in DESIGNS.items() if design.supports_doc_type("kit_index")]
 )
-@pytest.mark.parametrize("paper", PAPER_SIZES)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_an_inventory_has_the_words_of_its_rows(design: str, paper: str) -> None:
     size = PAPER_SIZES[paper]
     # A usual backup has six documents to list.
@@ -528,7 +516,7 @@ def test_an_inventory_has_the_words_of_its_rows(design: str, paper: str) -> None
     assert all(any(abs(y - mark) < 0.002 for mark in drawn) for y in printed)
 
 
-@pytest.mark.parametrize("design,paper,name", EVERY_DOCUMENT)
+@pytest.mark.parametrize("design,name,paper", EVERY_DOCUMENT)
 def test_the_codes_stand_where_they_are_printed(
     tmp_path: Path, design: str, paper: str, name: str
 ) -> None:
@@ -539,7 +527,7 @@ def test_the_codes_stand_where_they_are_printed(
 
     printed = _code_places(_printed(inputs), paper)
 
-    if name not in ("shard", "signing_key_shard"):
+    if name not in SHARD_KINDS:
         assert _places(sketch) == pytest.approx(printed, abs=1e-6)
         return
     # Some designs print the code of a sheet higher above more lines of text.
@@ -550,7 +538,7 @@ def test_the_codes_stand_where_they_are_printed(
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_SIZES)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("name", ["main", "kit"])
 def test_later_pages_have_their_own_places_for_codes(
     tmp_path: Path, design: str, paper: str, name: str
@@ -695,7 +683,7 @@ def test_only_a_sheet_has_a_place_among_the_sheets() -> None:
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_SIZES)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_the_last_page_of_a_kit_is_instructions(design: str, paper: str) -> None:
     kit = PrintedDocument("kit", "kit")
     before, last = (page_sketch(design, paper, kit, number, 6) for number in (5, 6))
@@ -741,7 +729,7 @@ def test_an_unknown_design_gives_a_plain_page_with_the_name_of_the_document() ->
     assert (sketch.page_number, sketch.page_count) == (2, 9)
 
 
-@pytest.mark.parametrize("paper", PAPER_SIZES)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_a_document_that_a_design_never_prints_is_plain(paper: str) -> None:
     without = [name for name, design in DESIGNS.items() if "kit_index" not in design.documents]
 
@@ -749,7 +737,7 @@ def test_a_document_that_a_design_never_prints_is_plain(paper: str) -> None:
     for design in without:
         assert _is_plain(
             page_sketch(design, paper, PrintedDocument("inventory")), "RECOVERY KIT INDEX"
-        )
+        ), design
 
 
 @pytest.fixture

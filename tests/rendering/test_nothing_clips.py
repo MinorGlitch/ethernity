@@ -22,21 +22,27 @@ from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_publ
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import plan_qr_pages, render_frames_to_pdf
 from ethernity.render.checks import validate_fallback_text_in_pdf
-from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from tests.support.documents import with_codes
-from tests.support.samples import A5, LARGE_PAPER, NARROW_PAPER, PRINTED_PAPERS
+from tests.support.samples import (
+    A4,
+    A5,
+    LARGE_PAPER,
+    LETTER,
+    NARROW_PAPER,
+    PRINTED_PAPERS,
+    SHARD_KINDS,
+    TYPED_KINDS,
+    every_document,
+)
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-SIZES = PRINTED_PAPERS[:4]
-SHARDS = ("shard", "signing_key_shard")
-# The documents that print fallback text.
-TYPED = ("recovery", *SHARDS)
+SIZES = (A4, A5, LETTER, NARROW_PAPER)
 # The documents that print values of a backup. A kit is the same for every backup.
-LONG = ("main", *TYPED, "kit_index")
+LONG = ("main", *TYPED_KINDS, "kit_index")
 # How many QR codes a backup or a kit is printed with; a page is the first page of the document.
 CODES = ("one", "a-page", "a-page-and-one", "120")
 # Patterns that a design draws behind its text on purpose: no fault while they are painted first.
@@ -72,15 +78,6 @@ ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
 COMPACT = (A5, NARROW_PAPER)
 # Forge's table has room for a name on two lines on the largest paper: these rows are printed.
 TWO_LINE_NAMES = {("forge", LARGE_PAPER): ("no-break",)}
-
-
-def _cases(kinds, sizes=SIZES):
-    for design in list_design_definitions().values():
-        for kind in kinds:
-            if kind in design.page_support:
-                for size in sizes:
-                    paper = size.name if size in SIZES else f"{size.width_mm:g}x{size.height_mm:g}"
-                    yield pytest.param(design.name, kind, size, id=f"{paper}-{kind}-{design.name}")
 
 
 @cache
@@ -126,7 +123,7 @@ def _long_values(tmp_path, design, kind, size):
             recovery_meta=meta,
             origin=DocumentOrigin("extension", extension_index=127, root_doc_id="ab" * 8),
         )
-    if kind in SHARDS:
+    if kind in SHARD_KINDS:
         frame = replace(made.frames[0], data=b"s" * MAX_SHARD_CBOR_BYTES)
         return replace(
             made,
@@ -240,7 +237,7 @@ def _whole(tmp_path, inputs):
 
 def _is_whole(inputs, result, layout):
     assert _faults(layout) == []
-    if inputs.doc_type in TYPED:
+    if inputs.doc_type in TYPED_KINDS:
         validate_fallback_text_in_pdf(
             document_label=inputs.doc_type,
             reader=PdfReader(inputs.output_path),
@@ -257,7 +254,7 @@ def _faults(layout):
     ]
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(LONG)))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=LONG, papers=SIZES))
 def test_long_values_are_printed_whole(tmp_path, design, kind, size):
     inputs = _long_values(tmp_path, design, kind, size)
     _whole(tmp_path, inputs)
@@ -270,13 +267,19 @@ def test_long_values_are_printed_whole(tmp_path, design, kind, size):
         assert "you need no earlier update" in text
 
 
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(TYPED, (LARGE_PAPER,))))
+@pytest.mark.parametrize(
+    "design,kind,size", every_document(kinds=TYPED_KINDS, papers=(LARGE_PAPER,))
+)
 def test_long_fallback_text_is_printed_whole_on_large_paper(tmp_path, design, kind, size):
     _whole(tmp_path, _long_values(tmp_path, design, kind, size))
 
 
 @pytest.mark.parametrize(
-    "design,kind,size", (*_cases((*TYPED, "main", "kit")), *_cases(TYPED, (LARGE_PAPER,)))
+    "design,kind,size",
+    (
+        *every_document(kinds=(*TYPED_KINDS, "main", "kit"), papers=SIZES),
+        *every_document(kinds=TYPED_KINDS, papers=(LARGE_PAPER,)),
+    ),
 )
 def test_sample_is_printed_whole(printed_sample, design, kind, size):
     sample = printed_sample(design, kind, size)
@@ -284,7 +287,7 @@ def test_sample_is_printed_whole(printed_sample, design, kind, size):
 
 
 @pytest.mark.parametrize("codes", CODES)
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(("main", "kit"))))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=("main", "kit"), papers=SIZES))
 def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
     page = plan_qr_pages(design, size, kind).first.capacity
     count = {"one": 1, "a-page": page, "a-page-and-one": page + 1, "120": 120}[codes]
@@ -303,7 +306,9 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
 
 
 @pytest.mark.parametrize("rows", tuple(FREE_TEXT))
-@pytest.mark.parametrize("design,kind,size", tuple(_cases(("kit_index",), (*SIZES, LARGE_PAPER))))
+@pytest.mark.parametrize(
+    "design,kind,size", every_document(kinds=("kit_index",), papers=PRINTED_PAPERS)
+)
 def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, size, rows):
     made = _sample(tmp_path, design, kind, size)
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})

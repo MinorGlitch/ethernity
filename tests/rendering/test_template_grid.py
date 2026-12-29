@@ -14,11 +14,10 @@ from ethernity.render.backend_dispatch import (
     plan_qr_pages,
     render_frames_to_pdf,
 )
-from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from tests.support.documents import QR, inputs_for, load_elements, with_codes, write_design
-from tests.support.samples import A4, A5, NARROW_PAPER, PRINTED_PAPERS
+from tests.support.samples import A4, A5, DESIGNS, NARROW_PAPER, PRINTED_PAPERS, every_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -136,6 +135,7 @@ def test_card_is_never_printed_smaller_than_the_smallest_of_its_grid(tmp_path):
 @pytest.mark.parametrize(
     ("size", "paper"),
     ((A5, r"paper A5 \(148 x 210 mm\)"), (NARROW_PAPER, r"paper CUSTOM \(190 x 285 mm\)")),
+    ids=("A5", "NARROW"),
 )
 def test_page_with_no_room_for_one_card_is_refused_by_design_document_and_paper(
     tmp_path, size, paper
@@ -273,14 +273,6 @@ def test_stack_with_a_grid_and_children_is_refused_when_the_design_loads(tmp_pat
         load_elements(tmp_path, body(both))
 
 
-BUILT_IN = tuple(
-    pytest.param(
-        design.name, kind, size, id=f"{size.width_mm:g}x{size.height_mm:g}-{kind}-{design.name}"
-    )
-    for design in list_design_definitions().values()
-    for kind in ("main", "kit")
-    for size in PRINTED_PAPERS
-)
 # The QR codes on the first page and on each later page, on A4, A5, Letter, 190 x 285 and
 # 250 x 353 mm. They follow from the room a page leaves its grid, so they are written here.
 CODES_ON_A_PAGE = {
@@ -305,10 +297,12 @@ def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
         held.append(f"{pages.first.capacity}/{pages.later.capacity}")
 
     assert tuple(held) == CODES_ON_A_PAGE[design, kind]
-    assert {name for name, _ in CODES_ON_A_PAGE} == set(list_design_definitions())
+    assert {name for name, _ in CODES_ON_A_PAGE} == set(DESIGNS)
 
 
-@pytest.mark.parametrize("design,kind,size", BUILT_IN)
+@pytest.mark.parametrize(
+    "design,kind,size", every_document(kinds=("main", "kit"), papers=PRINTED_PAPERS)
+)
 def test_pages_are_counted_before_rendering_as_they_are_printed(tmp_path, design, kind, size):
     pages = plan_qr_pages(design, size, kind)
     codes = pages.first.capacity + 1
