@@ -27,12 +27,8 @@ from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from tests.support.documents import with_codes
 from tests.support.samples import (
-    A4,
     A5,
-    LARGE_PAPER,
-    LETTER,
-    NARROW_PAPER,
-    PRINTED_PAPERS,
+    PAPERS,
     SHARD_KINDS,
     TYPED_KINDS,
     every_document,
@@ -40,7 +36,6 @@ from tests.support.samples import (
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-SIZES = (A4, A5, LETTER, NARROW_PAPER)
 # The documents that print values of a backup. A kit is the same for every backup.
 LONG = ("main", *TYPED_KINDS, "kit_index")
 # How many QR codes a backup or a kit is printed with; a page is the first page of the document.
@@ -72,12 +67,9 @@ FREE_TEXT = {
     ),
     "no-break": ({"component_id": "K" * 60, "detail": "x" * 400, "status": "S" * 40},),
 }
-# Rows with a name or a status too long for its one line in the table of the larger papers:
-# they are refused there. The papers with the compact layout print every row.
+# Rows with a name or a status too long for its one line in the table of A4 and Letter:
+# they are refused there. The compact layout, which only A5 has, prints every row.
 ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
-COMPACT = (A5, NARROW_PAPER)
-# Forge's table has room for a name on two lines on the largest paper: these rows are printed.
-TWO_LINE_NAMES = {("forge", LARGE_PAPER): ("no-break",)}
 
 
 @cache
@@ -254,7 +246,7 @@ def _faults(layout):
     ]
 
 
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=LONG, papers=SIZES))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=LONG, papers=PAPERS))
 def test_long_values_are_printed_whole(tmp_path, design, kind, size):
     inputs = _long_values(tmp_path, design, kind, size)
     _whole(tmp_path, inputs)
@@ -268,18 +260,8 @@ def test_long_values_are_printed_whole(tmp_path, design, kind, size):
 
 
 @pytest.mark.parametrize(
-    "design,kind,size", every_document(kinds=TYPED_KINDS, papers=(LARGE_PAPER,))
-)
-def test_long_fallback_text_is_printed_whole_on_large_paper(tmp_path, design, kind, size):
-    _whole(tmp_path, _long_values(tmp_path, design, kind, size))
-
-
-@pytest.mark.parametrize(
     "design,kind,size",
-    (
-        *every_document(kinds=(*TYPED_KINDS, "main", "kit"), papers=SIZES),
-        *every_document(kinds=TYPED_KINDS, papers=(LARGE_PAPER,)),
-    ),
+    every_document(kinds=(*TYPED_KINDS, "main", "kit"), papers=PAPERS),
 )
 def test_sample_is_printed_whole(printed_sample, design, kind, size):
     sample = printed_sample(design, kind, size)
@@ -287,7 +269,7 @@ def test_sample_is_printed_whole(printed_sample, design, kind, size):
 
 
 @pytest.mark.parametrize("codes", CODES)
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=("main", "kit"), papers=SIZES))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=("main", "kit"), papers=PAPERS))
 def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
     page = plan_qr_pages(design, size, kind).first.capacity
     count = {"one": 1, "a-page": page, "a-page-and-one": page + 1, "120": 120}[codes]
@@ -306,14 +288,11 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
 
 
 @pytest.mark.parametrize("rows", tuple(FREE_TEXT))
-@pytest.mark.parametrize(
-    "design,kind,size", every_document(kinds=("kit_index",), papers=PRINTED_PAPERS)
-)
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=PAPERS))
 def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, size, rows):
     made = _sample(tmp_path, design, kind, size)
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
-    fits = size in COMPACT or rows in TWO_LINE_NAMES.get((design, size), ())
-    if rows in ONE_LINE_NAMES and not fits:
+    if rows in ONE_LINE_NAMES and size != A5:
         with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-(component|status)-0"):
             _layout(tmp_path, inputs)
         return

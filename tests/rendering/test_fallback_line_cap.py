@@ -9,10 +9,10 @@ from ethernity.core.bounds import MAX_FALLBACK_LINES, MAX_MAIN_FRAME_DATA_BYTES
 from ethernity.encoding.framing import encode_frame
 from ethernity.render.backend_dispatch import plan_document_summary
 from tests.support.documents import characters_in, characters_of, long_recovery
-from tests.support.samples import RECOVERY_DESIGNS, RECOVERY_PAPERS
+from tests.support.samples import PAPER_NAMES, RECOVERY_DESIGNS
 
 
-@pytest.mark.parametrize("paper", RECOVERY_PAPERS)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("design", sorted(RECOVERY_DESIGNS))
 def test_largest_main_frame_is_printed_in_no_more_lines_than_the_cap(
     design: str, paper: str

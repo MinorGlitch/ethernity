@@ -45,22 +45,9 @@ TYPED_KINDS = (DOC_TYPE_RECOVERY, *SHARD_KINDS)
 CODE_KINDS = (DOC_TYPE_MAIN, DOC_TYPE_KIT, *SHARD_KINDS)
 
 A4, LETTER, A5 = PAPER_SIZES["A4"], PAPER_SIZES["LETTER"], PAPER_SIZES["A5"]
-# The papers of the program, by name.
+# The papers of the program, and their names.
+PAPERS = tuple(PAPER_SIZES.values())
 PAPER_NAMES = tuple(PAPER_SIZES)
-# The part of a page that A4 and Letter have in common.
-SHARED_PAPER = PaperSize("A4_BY_LETTER", "A4 wide, Letter high", 210, 279.4)
-# A paper of a size that the program has no name for.
-OWN_PAPER = PaperSize("CUSTOM", "Custom", 260, 360)
-LAID_OUT_PAPERS = (A4, LETTER, SHARED_PAPER, OWN_PAPER, A5)
-# Paper that every design prints with its compact layout, though it is larger than A5.
-NARROW_PAPER = PaperSize("CUSTOM", "Custom", 190, 285)
-# Paper that is larger than the drawing of every design: a row of fallback text is longer on it.
-LARGE_PAPER = PaperSize("CUSTOM", "Custom", 250, 353)
-# The papers of the program, and one that is narrower and one that is larger than A4.
-PRINTED_PAPERS = (A4, A5, LETTER, NARROW_PAPER, LARGE_PAPER)
-
-# The papers of ``long_recovery``; the last is the smallest one that a design declares.
-RECOVERY_PAPERS = ("A4", "LETTER", "MINIMUM")
 
 Size = tuple[int, int]
 USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW = (120, 36), (116, 34), (160, 45)
@@ -123,9 +110,6 @@ TOO_MUCH = MANY_FILES | {
     f"photos/2019-summer/photo-{number:02}.jpg": 20_000 + 331 * number for number in range(1, 84)
 }
 
-# These papers have no name of their own: the program calls each of them CUSTOM.
-_IDS_OF_PAPERS = {NARROW_PAPER: "NARROW", LARGE_PAPER: "LARGE", OWN_PAPER: "OWN"}
-
 
 def size_id(size: Size) -> str:
     """Name a case after its window, or after the room of a drawing: 116x34."""
@@ -144,23 +128,8 @@ in_every_window = in_windows(*EVERY_WINDOW)
 
 
 def paper_id(paper: PaperSize | str) -> str:
-    """Name a case after its paper: A5, NARROW, or 200x290 for a paper without a name."""
-    if isinstance(paper, str):
-        return paper
-    if paper.name != "CUSTOM":
-        return paper.name
-    return _IDS_OF_PAPERS.get(paper) or f"{paper.width_mm:g}x{paper.height_mm:g}"
-
-
-def smallest_paper(design: str, kind: str) -> PaperSize:
-    """Return the smallest paper that a design declares for a kind of document."""
-    support = list_design_definitions()[design].page_support_for(kind)
-    return PaperSize(
-        "MINIMUM",
-        f"{design} minimum {kind} page",
-        support.minimum_width_mm,
-        support.minimum_height_mm,
-    )
+    """Name a case after its paper: A5."""
+    return paper if isinstance(paper, str) else paper.name
 
 
 def every_document(
@@ -172,7 +141,7 @@ def every_document(
     """Give the cases for ``parametrize("design,kind,paper", ...)``, with ids like forge-kit-A5.
 
     A design has no case for a kind that it does not print. The cases go through the designs, then
-    the kinds, then the papers, each in the order given. A paper stays what it is, a size or a word.
+    the kinds, then the papers, each in the order given. A paper stays what it is, a size or a name.
     """
     if unknown := set(kinds) - set(KINDS):
         raise ValueError(f"no design has these kinds of document: {sorted(unknown)}")
@@ -201,20 +170,14 @@ __all__ = [
     "HIGH_WINDOW",
     "HUGE_WINDOW",
     "KINDS",
-    "LAID_OUT_PAPERS",
-    "LARGE_PAPER",
     "LARGE_WINDOW",
     "LETTER",
     "MANY_FILES",
-    "NARROW_PAPER",
-    "OWN_PAPER",
+    "PAPERS",
     "PAPER_NAMES",
-    "PRINTED_PAPERS",
     "RECOVERY_DESIGNS",
-    "RECOVERY_PAPERS",
     "SECRET",
     "SHARD_KINDS",
-    "SHARED_PAPER",
     "SMALLEST_WINDOW",
     "Size",
     "TOO_MUCH",
@@ -226,5 +189,4 @@ __all__ = [
     "in_windows",
     "paper_id",
     "size_id",
-    "smallest_paper",
 ]

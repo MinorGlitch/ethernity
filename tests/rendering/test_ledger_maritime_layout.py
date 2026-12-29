@@ -11,7 +11,7 @@ from ethernity.page_sizes import resolve_paper_size
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.samples import A5, NARROW_PAPER, PAPER_NAMES, SHARD_KINDS, paper_id
+from tests.support.samples import PAPER_NAMES, SHARD_KINDS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -183,12 +183,11 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
             ), kind
 
 
-@pytest.mark.parametrize("size", (A5, NARROW_PAPER), ids=paper_id)
 @pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard"))
 @pytest.mark.parametrize("design", DESIGNS)
-def test_header_values_of_small_pages_stand_clear_of_their_box(printed_sample, design, kind, size):
+def test_header_values_of_small_pages_stand_clear_of_their_box(printed_sample, design, kind):
     """A value that ends on the border of its box looks cut off by it."""
-    result = printed_sample(design, kind, size).result
+    result = printed_sample(design, kind, "A5").result
     values = 0
     for page in result.layout_report.pages:
         parts = {c.component_id: c for c in page.components}

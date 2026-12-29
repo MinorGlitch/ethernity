@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from ethernity.page_sizes import PaperSize
 from ethernity.render.design_style import load_design_style, load_page_template
 from tests.support.documents import QR, plan_elements
+from tests.support.samples import A5
 
 TITLE = {"key": "title", "kind": "text", "box": [10, 10, 50, 8], "text": "x", "style": "body"}
 
@@ -61,7 +61,7 @@ def test_compact_layout_error_names_the_file_and_the_element(tmp_path):
     (tmp_path / "small.json").write_text(json.dumps({"documents": {"main": {"first": page}}}))
 
     with pytest.raises(ValueError, match=r"small\.json.*min_size \(element 'small-title'\)"):
-        load_page_template(tmp_path, PaperSize("A5", "A5", 148, 210))
+        load_page_template(tmp_path, A5)
 
 
 @pytest.mark.parametrize(

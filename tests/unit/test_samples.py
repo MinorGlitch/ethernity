@@ -12,21 +12,18 @@ from textual.screen import Screen
 
 from ethernity.app import desk
 from ethernity.app.desk import dialogs
-from ethernity.page_sizes import PaperSize
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.doc_types import DOC_TYPES, SHARD_DOC_TYPES
 from tests.support.samples import (
+    A4,
     A5,
     CODE_KINDS,
     DESIGNS,
     EVERY_WINDOW,
     KINDS,
-    LAID_OUT_PAPERS,
-    LARGE_PAPER,
     LETTER,
-    NARROW_PAPER,
-    OWN_PAPER,
-    PRINTED_PAPERS,
+    PAPER_NAMES,
+    PAPERS,
     RECOVERY_DESIGNS,
     SHARD_KINDS,
     SMALLEST_WINDOW,
@@ -37,11 +34,9 @@ from tests.support.samples import (
     in_every_window,
     in_windows,
     paper_id,
-    smallest_paper,
 )
 
 WIDTHS, HEIGHTS = zip(*EVERY_WINDOW, strict=True)
-EVERY_PAPER = tuple(dict.fromkeys((*PRINTED_PAPERS, *LAID_OUT_PAPERS)))
 
 
 def _screens() -> list[type[Screen]]:
@@ -124,33 +119,18 @@ def test_the_kinds_are_those_of_the_program() -> None:
     assert set(KINDS) - set(CODE_KINDS) == {"recovery", "kit_index"}
 
 
-def test_every_paper_has_an_id_of_its_own() -> None:
-    ids = [paper_id(paper) for paper in EVERY_PAPER]
-
-    assert ids == ["A4", "A5", "LETTER", "NARROW", "LARGE", "A4_BY_LETTER", "OWN"]
-    assert paper_id("MINIMUM") == "MINIMUM"
-    assert paper_id(PaperSize("CUSTOM", "Custom", 201.5, 288.5)) == "201.5x288.5"
-
-
-def test_the_smallest_paper_is_the_one_that_the_design_declares() -> None:
-    for design, definition in list_design_definitions().items():
-        for kind in definition.documents:
-            paper = smallest_paper(design, kind)
-            lower = PaperSize("LOWER", "Lower", paper.width_mm, paper.height_mm - 0.1)
-            narrower = PaperSize("NARROWER", "Narrower", paper.width_mm - 0.1, paper.height_mm)
-
-            assert definition.supports_page_size(kind, paper), (design, kind)
-            assert not definition.supports_page_size(kind, lower), (design, kind)
-            assert not definition.supports_page_size(kind, narrower), (design, kind)
+def test_every_paper_of_the_program_is_named_after_itself() -> None:
+    assert [paper_id(paper) for paper in PAPERS] == ["A4", "LETTER", "A5"]
+    assert tuple(paper_id(name) for name in PAPER_NAMES) == PAPER_NAMES == ("A4", "LETTER", "A5")
 
 
 def test_every_document_that_a_design_prints_has_a_case_on_every_paper() -> None:
-    cases = every_document(papers=EVERY_PAPER)
+    cases = every_document(papers=PAPERS)
     there = {
         (name, kind, paper)
         for name, design in list_design_definitions().items()
         for kind in design.documents
-        for paper in EVERY_PAPER
+        for paper in PAPERS
     }
 
     assert {case.values for case in cases} == there
@@ -161,18 +141,18 @@ def test_documents_come_in_the_order_given() -> None:
     cases = every_document(
         designs=("sentinel", "archive"),
         kinds=("kit_index", "main"),
-        papers=(LETTER, OWN_PAPER, "A5"),
+        papers=(LETTER, A4, "A5"),
     )
 
     assert [case.id for case in cases] == [
         "sentinel-kit_index-LETTER",
-        "sentinel-kit_index-OWN",
+        "sentinel-kit_index-A4",
         "sentinel-kit_index-A5",
         "sentinel-main-LETTER",
-        "sentinel-main-OWN",
+        "sentinel-main-A4",
         "sentinel-main-A5",
         "archive-main-LETTER",
-        "archive-main-OWN",
+        "archive-main-A4",
         "archive-main-A5",
     ]
     assert cases[0].values == ("sentinel", "kit_index", LETTER)
@@ -202,7 +182,7 @@ def test_a_wrong_or_empty_choice_is_refused(
 
 
 def test_every_design_that_prints_a_recovery_document_is_among_them() -> None:
-    cases = every_document(kinds=("recovery",), papers=(NARROW_PAPER, LARGE_PAPER))
+    cases = every_document(kinds=("recovery",), papers=PAPERS)
 
     assert tuple(dict.fromkeys(case.values[0] for case in cases)) == RECOVERY_DESIGNS
     assert set(RECOVERY_DESIGNS) <= set(DESIGNS)

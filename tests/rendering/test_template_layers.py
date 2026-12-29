@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.direct_pdf import flow
+from ethernity.render.design_style import load_page_template
+from ethernity.render.direct_pdf import engine, flow
 from ethernity.render.direct_pdf.components import LinePlan
 from tests.support.documents import QR, edges, inputs_for, plan_elements
-from tests.support.samples import A4, LETTER
+from tests.support.samples import A4, A5, LETTER
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -232,11 +232,12 @@ def test_rows_fill_columns_in_order_or_in_balance():
 
 
 @pytest.mark.parametrize("design", ("archive", "ledger", "maritime"))
-def test_sheet_lines_are_as_long_as_their_text_has_room_for(tmp_path, design):
+def test_sheet_lines_are_as_long_as_their_text_has_room_for(tmp_path, monkeypatch, design):
     # The room of a line follows the page like the text that prints it, also on a page
-    # that is narrower than the drawing and not as short.
-    size = PaperSize("NARROW", "Narrow", 190, 285)
-    inputs = inputs_for(tmp_path, design, "shard", size=size, payload_size=900)
+    # that is much larger than the drawing.
+    drawn_for_a5 = load_page_template(design, A5)
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: drawn_for_a5)
+    inputs = inputs_for(tmp_path, design, "shard", size=A4, payload_size=900)
 
     result = render_frames_to_pdf(inputs)
 

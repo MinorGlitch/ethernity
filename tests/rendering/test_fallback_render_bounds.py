@@ -10,7 +10,7 @@ from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from tests.support.documents import characters_in, characters_of, long_recovery
-from tests.support.samples import RECOVERY_DESIGNS, RECOVERY_PAPERS
+from tests.support.samples import PAPER_NAMES, RECOVERY_DESIGNS
 
 LARGEST_MAIN_FRAME = Frame(
     version=VERSION,
@@ -22,7 +22,7 @@ LARGEST_MAIN_FRAME = Frame(
 )
 
 
-@pytest.mark.parametrize("paper", RECOVERY_PAPERS)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("design", RECOVERY_DESIGNS)
 def test_every_recovery_design_prints_its_sections_in_lines_long_enough(design, paper):
     shortest = math.ceil(characters_of(len(encode_frame(LARGEST_MAIN_FRAME))) / MAX_FALLBACK_LINES)

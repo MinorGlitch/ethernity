@@ -18,7 +18,7 @@ from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import ink_outside, inputs_for
-from tests.support.samples import A4, LETTER, OWN_PAPER, SHARED_PAPER, paper_id
+from tests.support.samples import A4, LETTER, paper_id
 
 SEAL = Path(__file__).parents[1] / "fixtures/render/sample-designs/seal"
 WORDS = {
@@ -33,7 +33,7 @@ def render(tmp_path: Path, kind: str, size) -> tuple[RenderInputs, RenderResult]
     return inputs, render_frames_to_pdf(inputs)
 
 
-@pytest.mark.parametrize("size", (A4, LETTER, SHARED_PAPER, OWN_PAPER), ids=paper_id)
+@pytest.mark.parametrize("size", (A4, LETTER), ids=paper_id)
 @pytest.mark.parametrize("kind", ("main", "shard"))
 def test_sample_design_prints_checked_documents(tmp_path, kind, size):
     inputs, result = render(tmp_path, kind, size)

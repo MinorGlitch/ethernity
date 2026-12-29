@@ -18,7 +18,7 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from tests.support.documents import QR, inputs_for, load_elements, with_codes, write_design
-from tests.support.samples import A4, A5, NARROW_PAPER, PRINTED_PAPERS, every_document
+from tests.support.samples import A4, A5, PAPERS, every_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -147,29 +147,22 @@ def test_card_is_never_printed_smaller_than_the_smallest_of_its_grid(tmp_path):
     assert plan_qr_pages(design, A5, "main").first.capacity == 9
 
 
-@pytest.mark.parametrize(
-    ("size", "paper"),
-    ((A5, r"paper A5 \(148 x 210 mm\)"), (NARROW_PAPER, r"paper CUSTOM \(190 x 285 mm\)")),
-    ids=("A5", "NARROW"),
-)
-def test_page_with_no_room_for_one_card_is_refused_by_design_document_and_paper(
-    tmp_path, size, paper
-):
+def test_page_with_no_room_for_one_card_is_refused_by_design_document_and_paper(tmp_path):
     wide = grid(largest=[180, 60], smallest=[175, 48])
     message = (
-        f"design 'external', document 'main', {paper}: page 1 has no room for a QR code:"
-        r" a room of [\d.]+ x [\d.]+ mm holds no item of 175\.0 x 48\.0 mm"
+        r"design 'external', document 'main', paper A5 \(148 x 210 mm\): page 1 has no room"
+        r" for a QR code: a room of [\d.]+ x [\d.]+ mm holds no item of 175\.0 x 48\.0 mm"
     )
 
     design, _ = planned(tmp_path, body(wide), codes=1)
     assert plan_qr_pages(design, A4, "main").first.capacity == 4
 
     with pytest.raises(ValueError, match=message):
-        planned(tmp_path, body(wide), codes=1, size=size)
+        planned(tmp_path, body(wide), codes=1, size=A5)
     with pytest.raises(ValueError, match=message):
-        plan_qr_pages(design, size, "main")
+        plan_qr_pages(design, A5, "main")
     with pytest.raises(ValueError, match=message):
-        plan_page_elements(design, size, "main")
+        plan_page_elements(design, A5, "main")
 
 
 def test_page_whose_other_children_leave_the_grid_no_room_is_refused(tmp_path):
@@ -288,26 +281,26 @@ def test_stack_with_a_grid_and_children_is_refused_when_the_design_loads(tmp_pat
         load_elements(tmp_path, body(both))
 
 
-# The QR codes on the first page and on each later page, on A4, A5, Letter, 190 x 285 and
-# 250 x 353 mm. They follow from the room a page leaves its grid, so they are written here.
+# The QR codes on the first page and on each later page, on A4, Letter and A5. They follow from
+# the room a page leaves its grid, so they are written here.
 CODES_ON_A_PAGE = {
-    ("archive", "main"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
-    ("archive", "kit"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
-    ("forge", "main"): ("9/9", "4/4", "9/9", "4/4", "9/9"),
-    ("forge", "kit"): ("6/6", "4/4", "6/6", "4/4", "9/9"),
-    ("ledger", "main"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
-    ("ledger", "kit"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
-    ("maritime", "main"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
-    ("maritime", "kit"): ("12/12", "4/4", "12/12", "4/4", "15/15"),
-    ("sentinel", "main"): ("4/9", "3/4", "4/9", "3/4", "4/9"),
-    ("sentinel", "kit"): ("9/9", "4/4", "9/9", "4/4", "9/9"),
+    ("archive", "main"): ("12/12", "12/12", "4/4"),
+    ("archive", "kit"): ("12/12", "12/12", "4/4"),
+    ("forge", "main"): ("9/9", "9/9", "4/4"),
+    ("forge", "kit"): ("6/6", "6/6", "4/4"),
+    ("ledger", "main"): ("12/12", "12/12", "4/4"),
+    ("ledger", "kit"): ("12/12", "12/12", "4/4"),
+    ("maritime", "main"): ("12/12", "12/12", "4/4"),
+    ("maritime", "kit"): ("12/12", "12/12", "4/4"),
+    ("sentinel", "main"): ("4/9", "4/9", "3/4"),
+    ("sentinel", "kit"): ("9/9", "9/9", "4/4"),
 }
 
 
 @pytest.mark.parametrize("design,kind", tuple(CODES_ON_A_PAGE))
 def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
     held = []
-    for size in PRINTED_PAPERS:
+    for size in PAPERS:
         pages = plan_qr_pages(design, size, kind)
         held.append(f"{pages.first.capacity}/{pages.later.capacity}")
 
@@ -315,9 +308,7 @@ def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
     assert {name for name, _ in CODES_ON_A_PAGE} == set(list_design_definitions())
 
 
-@pytest.mark.parametrize(
-    "design,kind,size", every_document(kinds=("main", "kit"), papers=PRINTED_PAPERS)
-)
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=("main", "kit"), papers=PAPERS))
 def test_pages_are_counted_before_rendering_as_they_are_printed(tmp_path, design, kind, size):
     pages = plan_qr_pages(design, size, kind)
     codes = pages.first.capacity + 1

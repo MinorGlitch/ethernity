@@ -44,7 +44,7 @@ from ethernity.render.types import (
     RenderResult,
     ShardPosition,
 )
-from tests.support.samples import A4, CODE_KINDS, SHARD_KINDS, TYPED_KINDS, smallest_paper
+from tests.support.samples import A4, CODE_KINDS, SHARD_KINDS, TYPED_KINDS
 
 
 def inputs_for(
@@ -153,8 +153,7 @@ def printed_sample(tmp_path_factory, _qr_images) -> PrintedSamples:
 
     @cache
     def render(design: str, kind: str, paper: PaperSize) -> PrintedSample:
-        # Several papers have the name CUSTOM.
-        name = f"{design}-{kind}-{paper.name}-{paper.width_mm:g}x{paper.height_mm:g}"
+        name = f"{design}-{kind}-{paper.name}"
         case = VisualBaselineCase(design, kind, paper.name, paper)
         inputs = build_sample_inputs(case, root / f"{name}.pdf")
         layout_path = root / f"{name}.json"
@@ -402,10 +401,7 @@ def characters_in(line: str) -> int:
 
 def long_recovery(design: str, paper: str, *, main_bytes: int = 12_000) -> RenderInputs:
     """Return a recovery document with a main frame of this size. It is laid out, not written."""
-    if paper == "MINIMUM":
-        page_size = smallest_paper(design, DOC_TYPE_RECOVERY)
-    else:
-        page_size = resolve_paper_size(paper)
+    page_size = resolve_paper_size(paper)
     doc_id = b"\x33" * DOC_ID_LEN
     auth = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, b"a" * 500)
     main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, b"m" * main_bytes)

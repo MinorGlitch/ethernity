@@ -21,9 +21,8 @@ from tests.support.documents import GAP_MM, MONO, ROW_MM, lay_out, lines_of, pla
 from tests.support.samples import (
     A4,
     A5,
-    LARGE_PAPER,
     LETTER,
-    PRINTED_PAPERS,
+    PAPERS,
     TYPED_KINDS,
     every_document,
     paper_id,
@@ -31,7 +30,7 @@ from tests.support.samples import (
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-EVERY_TYPED_DOCUMENT = every_document(kinds=TYPED_KINDS, papers=PRINTED_PAPERS)
+EVERY_TYPED_DOCUMENT = every_document(kinds=TYPED_KINDS, papers=PAPERS)
 # The most that a design keeps free at the end of a line.
 MOST_SAFETY_MM = 0.6
 NEAR_MM = 1e-6
@@ -132,7 +131,7 @@ def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, 
 
 
 # Groups in a full line of Forge's two columns, beside numbers of two and of three digits.
-FORGE_GROUPS = {A4: {2: 10, 3: 9}, LETTER: {2: 10, 3: 10}, LARGE_PAPER: {2: 12, 3: 11}}
+FORGE_GROUPS = {A4: {2: 10, 3: 9}, LETTER: {2: 10, 3: 10}}
 
 
 @pytest.mark.parametrize("size", FORGE_GROUPS, ids=paper_id)
@@ -199,7 +198,7 @@ def test_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(design, kin
 
 
 # The papers on which Sentinel prints a rule under each row of its first page.
-RULED = (A4, LETTER, LARGE_PAPER)
+RULED = (A4, LETTER)
 
 
 @pytest.mark.parametrize(

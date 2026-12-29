@@ -21,7 +21,7 @@ from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import inputs_for
-from tests.support.samples import A4, A5, DESIGNS, LAID_OUT_PAPERS, LETTER, every_document, paper_id
+from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPERS, every_document, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -31,7 +31,7 @@ UPDATES_TO_KEEP = {
 }
 
 
-@pytest.mark.parametrize("design,kind,size", every_document(papers=LAID_OUT_PAPERS))
+@pytest.mark.parametrize("design,kind,size", every_document(papers=PAPERS))
 def test_every_template_document_and_geometry_preserves_content(tmp_path, design, kind, size):
     inputs = inputs_for(tmp_path, design, kind, size=size)
     result = render_frames_to_pdf(inputs)

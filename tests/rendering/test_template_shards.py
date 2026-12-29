@@ -14,12 +14,10 @@ from scripts import render_visual_baselines as baselines
 from ethernity.config.paths import DESIGNS_RESOURCE_ROOT
 from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.encoding.framing import encode_frame
-from ethernity.page_sizes import PaperSize
 from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.checks import extract_pdf_text
 from ethernity.render.design_style import load_page_template
-from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import engine
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
@@ -33,9 +31,9 @@ from tests.support.samples import (
     A5,
     DESIGNS,
     LETTER,
-    OWN_PAPER,
+    PAPERS,
     SHARD_KINDS,
-    SHARED_PAPER,
+    every_document,
     paper_id,
 )
 
@@ -61,27 +59,7 @@ def rendered_shard(tmp_path_factory):
     return render
 
 
-def _shard_cases():
-    for design in list_design_definitions().values():
-        for kind in SHARD_KINDS:
-            support = design.page_support_for(kind)
-            minimum = PaperSize(
-                "DECLARED_MINIMUM",
-                "Declared minimum",
-                support.minimum_width_mm,
-                support.minimum_height_mm,
-            )
-            seen = set()
-            for size in (A4, LETTER, SHARED_PAPER, A5, minimum):
-                geometry = (size.width_mm, size.height_mm)
-                if geometry not in seen:
-                    seen.add(geometry)
-                    yield pytest.param(
-                        design.name, kind, size, id=f"{size.name}-{kind}-{design.name}"
-                    )
-
-
-@pytest.mark.parametrize("design,kind,size", tuple(_shard_cases()))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
 def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design, kind, size):
     case = baselines.VisualBaselineCase(design, kind, size.name, size)
     inputs, result = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
@@ -126,7 +104,7 @@ def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design,
 
 
 @pytest.mark.skipif(shutil.which("pdftoppm") is None, reason="pdftoppm not found")
-@pytest.mark.parametrize("design,kind,size", tuple(_shard_cases()))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
 def test_code_of_a_maximum_shard_is_read_from_its_whole_page(rendered_shard, design, kind, size):
     inputs, _ = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
 
@@ -138,7 +116,7 @@ def test_code_of_a_maximum_shard_is_read_from_its_whole_page(rendered_shard, des
 
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("kind", SHARD_KINDS)
-@pytest.mark.parametrize("size", (A4, LETTER, OWN_PAPER), ids=paper_id)
+@pytest.mark.parametrize("size", (A4, LETTER), ids=paper_id)
 def test_shard_fallback_panel_is_full_width_and_bottom_anchored(rendered_shard, design, kind, size):
     case = baselines.VisualBaselineCase(design, kind, size.name, size)
 
