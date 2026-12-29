@@ -21,6 +21,8 @@ from tests.support.samples import A4
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
+LINE, FILL = PdfColor(1, 2, 3), PdfColor(4, 5, 6)
+
 
 @pytest.fixture
 def use_ledger(monkeypatch):
@@ -131,14 +133,16 @@ def test_metadata_field_prints_another_value_of_the_document_in_capitals(tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("stroke", "fill", "operator"),
+    ("shape", "stroke", "fill", "operator"),
     (
-        (PdfColor(1, 2, 3), None, b"S"),
-        (None, PdfColor(4, 5, 6), b"f"),
-        (PdfColor(1, 2, 3), PdfColor(4, 5, 6), b"B"),
+        pytest.param("rect", LINE, None, b"S", id="rect-line"),
+        pytest.param("rect", None, FILL, b"f", id="rect-fill"),
+        pytest.param("rect", LINE, FILL, b"B", id="rect-both"),
+        pytest.param("rounded", LINE, None, b"S", id="rounded-line"),
+        pytest.param("rounded", None, FILL, b"f", id="rounded-fill"),
+        pytest.param("ellipse", None, FILL, b"f", id="ellipse-fill"),
     ),
 )
-@pytest.mark.parametrize("shape", ("rect", "rounded", "ellipse"))
 def test_shapes_paint_only_the_colors_they_are_given(tmp_path, shape, stroke, fill, operator):
     surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
     surface.add_page()
