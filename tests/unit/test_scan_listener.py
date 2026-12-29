@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from ethernity.core.execution_control import OperationCancelled
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import DOC_ID_LEN, Frame, encode_frame
 from ethernity.qr import scan as qr_scan
 from ethernity.qr.scan import NoQrPayloadsError, QrDecoder, QrScanError
 from ethernity.workflows.recovery.frame_inputs import (
@@ -19,13 +19,14 @@ from ethernity.workflows.recovery.frame_inputs import (
     scan_listener,
 )
 from ethernity.workflows.shared.events import event_session
+from tests.support.backups import frame
 
 PNG = b"\x89PNG\r\n\x1a\n"
 PATIENCE = 30
 
 
 def code(index: int, total: int = 3) -> Frame:
-    return Frame(VERSION, FrameType.MAIN_DOCUMENT, b"\x11" * DOC_ID_LEN, index, total, b"part")
+    return frame(b"part", doc_id=b"\x11" * DOC_ID_LEN, index=index, total=total)
 
 
 class Photos:

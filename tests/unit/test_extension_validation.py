@@ -7,7 +7,7 @@ from tooling.document_inspector_app import analysis
 
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import AuthPayload, derive_public_key, encode_auth_payload, sign_auth
-from ethernity.encoding.framing import VERSION, Frame, FrameType
+from ethernity.encoding.framing import FrameType
 from ethernity.extensions import validation
 from ethernity.extensions.build import _build_extension_document
 from ethernity.extensions.chain import ExtensionReplayError
@@ -22,6 +22,7 @@ from ethernity.workflows.recovery.models import RecoveryUnlockStatus
 from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource, recovery_source_fields
 from ethernity.workflows.shared.operation_types import InputFile
+from tests.support import backups
 
 SIGNING_SEED = b"s" * 32
 
@@ -110,15 +111,10 @@ def _plan(
     for document in [root, *extensions]:
         assert document.auth_payload is not None
         auth = document.auth_payload
-        frame = Frame(
-            version=VERSION,
+        frame = backups.frame(
+            encode_auth_payload(auth.doc_hash, sign_pub=auth.sign_pub, signature=auth.signature),
             frame_type=FrameType.AUTH,
             doc_id=document.doc_id,
-            index=0,
-            total=1,
-            data=encode_auth_payload(
-                auth.doc_hash, sign_pub=auth.sign_pub, signature=auth.signature
-            ),
         )
         imported.append(
             ImportedRecoveryDocument(

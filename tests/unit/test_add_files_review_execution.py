@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.encoding.framing import Frame, FrameType
+from ethernity.encoding.framing import FrameType
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.models import TaskExecutionResult, TaskResultDetail
@@ -26,6 +26,7 @@ from ethernity.workflows.add_files.service import (
 from ethernity.workflows.recovery.keys import RecoveryTrust
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
+from tests.support.backups import frame
 from tests.support.commands import run_command
 
 
@@ -81,16 +82,7 @@ def _fake_executed(assessed: AssessedAddFilesRun, output_root: Path) -> SimpleNa
         recovery_document_path=output_root / "recovery.pdf",
         parent_head_index=2,
         final_dir=output_root,
-        recovery_frames=(
-            Frame(
-                version=1,
-                frame_type=FrameType.AUTH,
-                doc_id=b"D" * 8,
-                index=0,
-                total=1,
-                data=b"update-auth",
-            ),
-        ),
+        recovery_frames=(frame(b"update-auth", frame_type=FrameType.AUTH, doc_id=b"D" * 8),),
     )
     return SimpleNamespace(
         prepared=assessed.prepared,

@@ -26,7 +26,7 @@ import pytest
 from ethernity.config.types import DEFAULT_EXTENSION_CHUNKING_PROFILE
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import AuthPayload
-from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import Frame, FrameType, encode_frame
 from ethernity.extensions.chain import (
     _VALIDATED_CHAIN_STATE_SEAL,
     ReconstructedFile,
@@ -62,6 +62,7 @@ from ethernity.workflows.recovery.keys import RecoveryTrust
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.input_scope import InputScopeDiff, SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
+from tests.support.backups import frame
 
 
 def _validated_chain_state(
@@ -329,7 +330,7 @@ def test_layout_debug_must_be_outside_selected_output(tmp_path: Path) -> None:
 def test_main_carrier_rejects_missing_auth() -> None:
     ciphertext = b"enc:extension"
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, ciphertext)
+    main = frame(ciphertext)
     with mock.patch(
         "ethernity.workflows.add_files.document_validation.recovery_frames_from_scan",
         return_value=FrameInputResult(frames=(main,)),
@@ -349,8 +350,8 @@ def test_main_carrier_rejects_missing_auth() -> None:
 def test_recovery_document_validates_the_fallback_summary() -> None:
     ciphertext = b"enc:extension"
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    auth = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, b"auth")
-    main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, ciphertext)
+    auth = frame(b"auth", frame_type=FrameType.AUTH, doc_id=doc_id)
+    main = frame(ciphertext)
     reader = object()
     with (
         mock.patch(
@@ -383,7 +384,7 @@ def test_recovery_document_validates_the_fallback_summary() -> None:
 def test_recovery_document_requires_a_fallback_summary() -> None:
     ciphertext = b"enc:extension"
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, ciphertext)
+    main = frame(ciphertext)
     with mock.patch(
         "ethernity.workflows.add_files.document_validation._validate_recovery_document_pdf",
         return_value=object(),

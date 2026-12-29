@@ -18,11 +18,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.workflows.recovery import inputs as recover_inputs, planning as recover_plan
 from ethernity.workflows.recovery.frame_inputs import FrameInputResult, NoQrFramesError
 from ethernity.workflows.shared.requests import RecoveryRequest
+from tests.support import backups
 from tests.support.commands import home_environment
 
 
@@ -228,11 +228,11 @@ class TestRecoverPlanPathNormalization(unittest.TestCase):
                 self.assertIs(raised.exception.__cause__, error)
 
     def test_plan_from_args_expands_output_path(self) -> None:
-        ciphertext = b"test ciphertext"
-        doc_id, _ = doc_id_and_hash_from_ciphertext(ciphertext)
-        frame = Frame(1, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, ciphertext)
         args = RecoveryRequest(
-            output_path="~/recovered", frames=[frame], passphrase="secret", allow_unsigned=True
+            output_path="~/recovered",
+            frames=[backups.frame(b"test ciphertext")],
+            passphrase="secret",
+            allow_unsigned=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             home = Path(tmpdir) / "home"

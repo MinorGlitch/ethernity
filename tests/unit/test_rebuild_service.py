@@ -22,16 +22,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext, doc_id_from_doc_hash
+from ethernity.crypto.document_identity import doc_id_from_doc_hash
 from ethernity.crypto.sharding import (
     KEY_TYPE_PASSPHRASE,
-    ShardPayload,
-    encode_shard_payload,
     split_passphrase,
     split_signing_seed,
 )
 from ethernity.crypto.signing import derive_public_key
-from ethernity.encoding.framing import VERSION, Frame, FrameType
+from ethernity.encoding.framing import Frame
 from ethernity.formats.manifest import BackupManifest, ManifestFile
 from ethernity.workflows.rebuild.service import (
     _infer_recovery_sheet_settings,
@@ -48,6 +46,7 @@ from ethernity.workflows.shared.requests import (
     RebuildRequest,
     RecoveryRequest,
 )
+from tests.support.backups import frame, shard_frame
 
 _ROOT_ID = b"\x22" * 8
 _ROOT_HASH = b"\x44" * 32
@@ -55,17 +54,6 @@ _UPDATE_HASH = b"\x55" * 16 + b"\x66" * 16
 _SIGNING_SEED = b"\x33" * 32
 _SIGN_PUB = derive_public_key(_SIGNING_SEED)
 _PASSPHRASE = "secret passphrase"
-
-
-def _shard_frame(shard: ShardPayload, doc_id: bytes) -> Frame:
-    return Frame(
-        version=VERSION,
-        frame_type=FrameType.KEY_DOCUMENT,
-        doc_id=doc_id,
-        index=0,
-        total=1,
-        data=encode_shard_payload(shard),
-    )
 
 
 def _passphrase_shard_frames(
@@ -85,7 +73,7 @@ def _passphrase_shard_frames(
         sign_priv=_SIGNING_SEED,
         sign_pub=_SIGN_PUB,
     )
-    return tuple(_shard_frame(shard, doc_id) for shard in shards)
+    return tuple(shard_frame(shard, doc_id=doc_id) for shard in shards)
 
 
 def _recovery_plan(**kwargs) -> SimpleNamespace:
@@ -98,9 +86,7 @@ def _recovery_plan(**kwargs) -> SimpleNamespace:
 
 
 def _loaded_source(paths, shard_frames) -> LoadedRecoverySource:
-    ciphertext = b"source"
-    doc_id, _ = doc_id_and_hash_from_ciphertext(ciphertext)
-    main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, ciphertext)
+    main = frame(b"source")
     session = RecoverySession()
     request = RecoveryRequest(scan_paths=paths)
     with mock.patch(
@@ -429,7 +415,8 @@ class TestRebuildService(unittest.TestCase):
             sign_pub=_SIGN_PUB,
         )
         loaded = _loaded_source(
-            ["not-a-signing-key-name.pdf"], [_shard_frame(shard, _ROOT_ID) for shard in shards[:2]]
+            ["not-a-signing-key-name.pdf"],
+            [shard_frame(shard, doc_id=_ROOT_ID) for shard in shards[:2]],
         )
         policy = _infer_recovery_sheet_settings(
             source_key_frames=loaded.sheet_frames,

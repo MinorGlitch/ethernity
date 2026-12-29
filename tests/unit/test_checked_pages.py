@@ -14,7 +14,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 
 from ethernity.config import AppConfig
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
+from ethernity.encoding.framing import DOC_ID_LEN
 from ethernity.qr.codec import QrConfig, qr_bytes
 from ethernity.render import pdf_appearance, validation
 from ethernity.render.backend_dispatch import render_frames_to_pdf
@@ -24,6 +24,7 @@ from ethernity.render.pdf_appearance import validate_pdf_appearance
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin, LayoutReport, RenderInputs, RenderResult
 from ethernity.security import DisposableWorkerError
+from tests.support.backups import frame
 
 PageReport = Callable[[int, int], None]
 # What the ``rendered_sample`` fixture gives: the inputs and the result of a design and a kind.
@@ -244,10 +245,6 @@ def test_an_error_of_the_listener_is_not_taken_for_a_fault_of_the_pdf(
         _check(inputs, result, refuse)
 
 
-def _frame() -> Frame:
-    return Frame(VERSION, FrameType.MAIN_DOCUMENT, b"\x42" * DOC_ID_LEN, 0, 1, b"checked")
-
-
 def test_a_document_hears_of_its_checked_pages_with_its_type() -> None:
     config = SimpleNamespace(paper_size="A4", design_name="archive", qr_config=QrConfig())
     drawn: list[tuple[str, int, int]] = []
@@ -259,7 +256,9 @@ def test_a_document_hears_of_its_checked_pages_with_its_type() -> None:
     )
 
     inputs = service.qr_inputs(
-        (_frame(),), "ignored.pdf", origin=DocumentOrigin(kind="root_backup")
+        (frame(b"checked", doc_id=b"\x42" * DOC_ID_LEN),),
+        "ignored.pdf",
+        origin=DocumentOrigin(kind="root_backup"),
     )
     assert inputs.on_checked_page is not None
     inputs.on_checked_page("main", 1, 2)

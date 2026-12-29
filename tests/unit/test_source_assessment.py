@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from ethernity.crypto.age_policy import RecoveryResourceLimitError
-from ethernity.encoding.framing import Frame, FrameType, encode_frame
+from ethernity.encoding.framing import encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.tasks import source_assessment
 from ethernity.tasks.add_files import AddFilesTaskState
@@ -22,15 +22,9 @@ from ethernity.workflows.recovery.models import RecoveryUnlockStatus
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource
 from ethernity.workflows.shared.inspection import BlockingIssue
 from ethernity.workflows.shared.requests import RecoveryRequest
+from tests.support.backups import frame
 
-FRAME = Frame(
-    version=1,
-    frame_type=FrameType.MAIN_DOCUMENT,
-    doc_id=b"\x12" * 8,
-    index=0,
-    total=1,
-    data=b"payload",
-)
+FRAME = frame(doc_id=b"\x12" * 8)
 
 
 def _inspection(*issues: BlockingIssue) -> SimpleNamespace:

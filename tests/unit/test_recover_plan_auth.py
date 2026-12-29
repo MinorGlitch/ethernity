@@ -24,10 +24,13 @@ from unittest import mock
 import pytest
 
 from ethernity.crypto.age_policy import RecoveryResourceLimitError
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.sharding import encode_shard_payload, split_passphrase
-from ethernity.crypto.signing import derive_public_key, encode_auth_payload, sign_auth
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
+from ethernity.crypto.document_identity import (
+    doc_hash_from_ciphertext,
+    doc_id_and_hash_from_ciphertext,
+)
+from ethernity.crypto.sharding import split_passphrase
+from ethernity.crypto.signing import derive_public_key
+from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
 from ethernity.extensions import recovery as chain_module
 from ethernity.extensions.build import _build_extension_document
 from ethernity.extensions.recovery import recover_chain_entries
@@ -58,6 +61,7 @@ from ethernity.workflows.shared.requests import (
     RecoveryRequest,
     ReplacementRecoveryRequest,
 )
+from tests.support import backups
 from tests.support.backups import small_backup, write_codes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -68,33 +72,8 @@ V1_1_SHARDED_EMBEDDED_FIXTURE_ROOT = (
 TEST_SIGNING_SEED = b"\x33" * 32
 
 
-def _main_frame(ciphertext: bytes) -> Frame:
-    doc_id, _doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    return Frame(
-        version=1,
-        frame_type=FrameType.MAIN_DOCUMENT,
-        doc_id=doc_id,
-        index=0,
-        total=1,
-        data=ciphertext,
-    )
-
-
-def _auth_frame(ciphertext: bytes, *, signing_seed: bytes = TEST_SIGNING_SEED) -> Frame:
-    doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    sign_pub = derive_public_key(signing_seed)
-    return Frame(
-        version=1,
-        frame_type=FrameType.AUTH,
-        doc_id=doc_id,
-        index=0,
-        total=1,
-        data=encode_auth_payload(
-            doc_hash,
-            sign_pub=sign_pub,
-            signature=sign_auth(doc_hash, sign_pub=sign_pub, sign_priv=signing_seed),
-        ),
-    )
+def _auth_frame(ciphertext: bytes) -> Frame:
+    return backups.auth_frame(doc_hash_from_ciphertext(ciphertext), signing_seed=TEST_SIGNING_SEED)
 
 
 def _root_document(data: bytes = b"root") -> bytes:
@@ -147,17 +126,7 @@ def _passphrase_shard_frames(
         sign_priv=TEST_SIGNING_SEED,
         sign_pub=sign_pub,
     )
-    return [
-        Frame(
-            version=VERSION,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=encode_shard_payload(shard),
-        )
-        for shard in shards[:2]
-    ]
+    return [backups.shard_frame(shard, doc_id=doc_id) for shard in shards[:2]]
 
 
 class TestInspectAuthPayload(unittest.TestCase):
@@ -167,7 +136,7 @@ class TestInspectAuthPayload(unittest.TestCase):
         document = _root_document()
         plan = plan_from_request(
             RecoveryRequest(
-                frames=[_main_frame(document), _auth_frame(document)],
+                frames=[backups.frame(document), _auth_frame(document)],
                 passphrase=exact,
             )
         )
@@ -251,9 +220,9 @@ class TestInspectAuthPayload(unittest.TestCase):
         extension_ciphertext = _extension_document(root_doc_hash)
         extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
         frames = [
-            _main_frame(root_ciphertext),
+            backups.frame(root_ciphertext),
             _auth_frame(root_ciphertext),
-            _main_frame(extension_ciphertext),
+            backups.frame(extension_ciphertext),
             _auth_frame(extension_ciphertext),
         ]
         shard_frames = _passphrase_shard_frames(
@@ -291,9 +260,9 @@ class TestInspectAuthPayload(unittest.TestCase):
         extension_ciphertext = _extension_document(root_doc_hash)
         extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
         frames = [
-            _main_frame(root_ciphertext),
+            backups.frame(root_ciphertext),
             _auth_frame(root_ciphertext),
-            _main_frame(extension_ciphertext),
+            backups.frame(extension_ciphertext),
             _auth_frame(extension_ciphertext),
         ]
         shard_frames = _passphrase_shard_frames(
@@ -354,22 +323,9 @@ class TestInspectAuthPayload(unittest.TestCase):
                 )
 
     def test_build_recovery_plan_requires_auth_even_with_shards_in_strict_mode(self) -> None:
-        doc_id, _doc_hash = doc_id_and_hash_from_ciphertext(b"ciphertext")
-        main_frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=b"ciphertext",
-        )
-        shard_frame = Frame(
-            version=1,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=b"\x11" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"shard",
+        main_frame = backups.frame(b"ciphertext")
+        shard_frame = backups.frame(
+            b"shard", frame_type=FrameType.KEY_DOCUMENT, doc_id=b"\x11" * DOC_ID_LEN
         )
 
         with self.assertRaisesRegex(ValueError, "missing auth"):
@@ -381,9 +337,10 @@ class TestInspectAuthPayload(unittest.TestCase):
             )
 
     def test_inspection_requires_auth_even_with_shards(self) -> None:
-        doc_id, _ = doc_id_and_hash_from_ciphertext(b"ciphertext")
-        main = Frame(1, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, b"ciphertext")
-        shard = Frame(1, FrameType.KEY_DOCUMENT, doc_id, 0, 1, b"invalid shard")
+        main = backups.frame(b"ciphertext")
+        shard = backups.frame(
+            b"invalid shard", frame_type=FrameType.KEY_DOCUMENT, doc_id=main.doc_id
+        )
         result = inspect_from_request(RecoveryRequest(frames=[main], shard_frames=[shard]))
         self.assertIn("AUTH_PAYLOAD_MISSING", [issue.code for issue in result.blocking_issues])
         self.assertFalse(result.unlock.satisfied)
@@ -404,7 +361,7 @@ def imported_chain(monkeypatch: pytest.MonkeyPatch) -> ImportedChainInputs:
     _, root_hash = doc_id_and_hash_from_ciphertext(root)
     extension = _extension_document(root_hash)
     chain = ImportedChainInputs(
-        frames=[_main_frame(extension), _main_frame(root)],
+        frames=[backups.frame(extension), backups.frame(root)],
         auth_frames=[_auth_frame(extension), _auth_frame(root)],
         shard_frames=[],
         decrypt=mock.Mock(side_effect=lambda data, *, passphrase, debug=False: data),
@@ -495,7 +452,7 @@ def test_selection_failures_are_inspection_blockers_and_execution_errors(
     elif failure == "ambiguous":
         passphrase = "secret"
         second_root = _root_document(b"other backup")
-        imported_chain.frames[0] = _main_frame(second_root)
+        imported_chain.frames[0] = backups.frame(second_root)
         imported_chain.auth_frames[0] = _auth_frame(second_root)
     request = RecoveryRequest(passphrase=passphrase)
     inspection = inspect_from_request(request)

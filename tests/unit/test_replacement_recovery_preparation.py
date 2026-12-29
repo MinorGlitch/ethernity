@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
-from ethernity.encoding.framing import VERSION, Frame, FrameType
+from ethernity.encoding.framing import Frame, FrameType
 from ethernity.extensions.errors import ExtensionRecoveryError
 from ethernity.extensions.recovery import ValidatedRecoveryHead
 from ethernity.workflows.recovery.planning import (
@@ -33,6 +33,7 @@ from ethernity.workflows.replacement_recovery.service import (
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
 from ethernity.workflows.shared.requests import RecoveryRequest, ReplacementRecoveryRequest
+from tests.support.backups import frame
 
 ROOT_SIGNING_SEED = b"\x33" * 32
 ROOT_SIGN_PUB = derive_public_key(ROOT_SIGNING_SEED)
@@ -156,7 +157,9 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
         generate.assert_not_called()
 
     def test_execution_preserves_the_passphrase_recovered_from_shards(self) -> None:
-        shard_frame = Frame(VERSION, FrameType.KEY_DOCUMENT, b"\x66" * 8, 1, 1, b"shard")
+        shard_frame = frame(
+            b"shard", frame_type=FrameType.KEY_DOCUMENT, doc_id=b"\x66" * 8, index=1
+        )
         plan = replace(
             _plan(),
             unlock=RecoveryUnlockStatus(

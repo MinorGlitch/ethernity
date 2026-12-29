@@ -23,9 +23,7 @@ from ethernity.crypto import decrypt_bytes
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import (
     decode_auth_payload,
-    derive_public_key,
     encode_auth_payload,
-    sign_auth,
 )
 from ethernity.encoding.chunking import chunk_payload, reassemble_payload
 from ethernity.encoding.framing import Frame, FrameType
@@ -42,7 +40,7 @@ from ethernity.workflows.add_files.prepare import prepare_add_files_run_from_sta
 from ethernity.workflows.add_files.request import AddFilesRequest
 from ethernity.workflows.recovery.frame_inputs import frames_from_payloads
 from ethernity.workflows.shared import issue_codes
-from tests.support.backups import encrypt_quickly
+from tests.support.backups import auth_frame, encrypt_quickly
 
 # These tests open the same few frozen backups again and again.
 pytestmark = pytest.mark.usefixtures("remember_decryption")
@@ -81,15 +79,9 @@ def _request(**kwargs) -> AddFilesRequest:
 def _signed_frames(plaintext: bytes, signing_seed: bytes) -> tuple[Frame, ...]:
     ciphertext = encrypt_quickly(plaintext, PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    sign_pub = derive_public_key(signing_seed)
-    auth_data = encode_auth_payload(
-        doc_hash,
-        sign_pub=sign_pub,
-        signature=sign_auth(doc_hash, sign_pub=sign_pub, sign_priv=signing_seed),
-    )
     return (
         *chunk_payload(ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT),
-        Frame(1, FrameType.AUTH, doc_id, 0, 1, auth_data),
+        auth_frame(doc_hash, signing_seed=signing_seed),
     )
 
 

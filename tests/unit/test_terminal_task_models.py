@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from ethernity.config import get_config_snapshot
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import DOC_ID_LEN, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.backup import BackupDestination, BackupTaskState
@@ -21,18 +21,11 @@ from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.saved_defaults import follow_saved_settings
 from ethernity.tasks.settings import SETTING_DESCRIPTORS, SettingsTaskState
 from ethernity.workflows.execution import prepare_backup
+from tests.support.backups import frame
 
 
-def _fallback_text_frame(frame_type: FrameType = FrameType.MAIN_DOCUMENT) -> str:
-    frame = Frame(
-        version=1,
-        frame_type=frame_type,
-        doc_id=b"\x11" * DOC_ID_LEN,
-        index=0,
-        total=1,
-        data=b"payload",
-    )
-    return encode_zbase32(encode_frame(frame))
+def _fallback_text_frame() -> str:
+    return encode_zbase32(encode_frame(frame(doc_id=b"\x11" * DOC_ID_LEN)))
 
 
 def test_settings_task_rejects_an_unknown_field() -> None:

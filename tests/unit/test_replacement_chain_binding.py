@@ -8,11 +8,12 @@ import pytest
 
 from ethernity.crypto import sharding
 from ethernity.crypto.signing import derive_public_key
-from ethernity.encoding.framing import VERSION, Frame, FrameType
+from ethernity.encoding.framing import Frame
 from ethernity.workflows.recovery import keys
 from ethernity.workflows.replacement_recovery import service
 from ethernity.workflows.shared import shard_rendering
 from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
+from tests.support.backups import shard_frame
 
 SIGNING_SEED = b"s" * 32
 SIGN_PUB = derive_public_key(SIGNING_SEED)
@@ -69,7 +70,7 @@ def replacement_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Replac
     rendered_frames: list[Frame] = []
 
     def capture_shard(shard: sharding.ShardPayload, *, doc_id, output_dir, **kwargs):
-        rendered_frames.append(_frame_for_shard(shard, doc_id=doc_id))
+        rendered_frames.append(shard_frame(shard, doc_id=doc_id))
         output = Path(output_dir) / f"{shard.key_type}-{shard.share_index}.pdf"
         output.write_bytes(b"rendered-shard")
         return str(output)
@@ -77,17 +78,6 @@ def replacement_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Replac
     monkeypatch.setattr(service, "_recover_replacement_chain", lambda *args, **kwargs: chain)
     monkeypatch.setattr(shard_rendering, "render_shard_document", capture_shard)
     return ReplacementChain(plan, chain, tmp_path / "replacement", rendered_frames)
-
-
-def _frame_for_shard(shard: sharding.ShardPayload, *, doc_id: bytes) -> Frame:
-    return Frame(
-        version=VERSION,
-        frame_type=FrameType.KEY_DOCUMENT,
-        doc_id=doc_id,
-        index=0,
-        total=1,
-        data=sharding.encode_shard_payload(shard),
-    )
 
 
 def _passphrase_frames(chain: ReplacementChain, *, doc_hash: bytes | None = None) -> list[Frame]:
@@ -99,7 +89,7 @@ def _passphrase_frames(chain: ReplacementChain, *, doc_hash: bytes | None = None
         sign_priv=SIGNING_SEED,
         sign_pub=SIGN_PUB,
     )
-    return [_frame_for_shard(shard, doc_id=chain.plan.doc_id) for shard in payloads[:2]]
+    return [shard_frame(shard, doc_id=chain.plan.doc_id) for shard in payloads[:2]]
 
 
 @pytest.mark.parametrize("sealed", [False, True])
@@ -122,8 +112,7 @@ def test_new_sets_always_unlock_original_root(
             sign_pub=SIGN_PUB,
         )
         signing_key_frames = [
-            _frame_for_shard(shard, doc_id=chain.plan.doc_id)
-            for shard in existing_signing_payloads[:2]
+            shard_frame(shard, doc_id=chain.plan.doc_id) for shard in existing_signing_payloads[:2]
         ]
 
     result = chain.execute(signing_key_frames=signing_key_frames)
@@ -208,7 +197,7 @@ def test_sealed_replacement_rejects_signing_key_shards_with_wrong_root_hash(
         sign_priv=SIGNING_SEED,
         sign_pub=SIGN_PUB,
     )
-    frames = [_frame_for_shard(shard, doc_id=chain.plan.doc_id) for shard in payloads[:2]]
+    frames = [shard_frame(shard, doc_id=chain.plan.doc_id) for shard in payloads[:2]]
 
     with pytest.raises(ValueError, match="shard doc_hash does not match"):
         chain.execute(signing_key_frames=frames)

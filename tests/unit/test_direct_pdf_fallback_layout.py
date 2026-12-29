@@ -5,7 +5,7 @@ from dataclasses import replace
 from unittest import mock
 
 import ethernity.render.direct_pdf.fallback_layout as fallback_layout_module
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.render.direct_pdf.fallback_layout import (
     FallbackCursor,
@@ -20,17 +20,11 @@ from ethernity.render.direct_pdf.fallback_layout import (
     printed_sections,
 )
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
+from tests.support import backups
 
 
 def _frame(data: bytes, frame_type: FrameType = FrameType.MAIN_DOCUMENT) -> Frame:
-    return Frame(
-        version=VERSION,
-        frame_type=frame_type,
-        doc_id=b"\x42" * DOC_ID_LEN,
-        index=0,
-        total=1,
-        data=data,
-    )
+    return backups.frame(data, frame_type=frame_type, doc_id=b"\x42" * DOC_ID_LEN)
 
 
 def _one_page(text: FallbackCursor, lengths: tuple[int, ...]) -> FallbackPage:

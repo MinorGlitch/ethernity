@@ -12,9 +12,9 @@ from ethernity.config.types import DEFAULT_EXTENSION_CHUNKING_PROFILE
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES, MAX_MANIFEST_FILES
 from ethernity.crypto import encrypt_bytes_with_passphrase
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.signing import AuthPayload, derive_public_key, encode_auth_payload, sign_auth
+from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
 from ethernity.encoding.chunking import chunk_payload
-from ethernity.encoding.framing import VERSION, Frame, FrameType
+from ethernity.encoding.framing import FrameType
 from ethernity.extensions.build import build_extension
 from ethernity.extensions.chain import AuthenticatedExtensionChainLink, replay_authenticated_chain
 from ethernity.formats import document_codec, payload_codec
@@ -27,7 +27,7 @@ from ethernity.workflows.backup.execution import _prepare_backup_document
 from ethernity.workflows.shared import issue_codes, standalone
 from ethernity.workflows.shared.input_scope import SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
-from tests.support.backups import encrypt_quickly
+from tests.support.backups import auth_frame, encrypt_quickly
 
 SMALL_LIMIT = 10 * 1024
 SIGNING_SEED = b"s" * 32
@@ -228,17 +228,9 @@ def test_assessment_rejects_overgrown_merged_state_without_publishing(tmp_path: 
     )
     ciphertext = encrypt_quickly(root_document, PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    auth = _auth(doc_hash)
     frames = (
         *chunk_payload(ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT),
-        Frame(
-            VERSION,
-            FrameType.AUTH,
-            doc_id,
-            0,
-            1,
-            encode_auth_payload(doc_hash, sign_pub=auth.sign_pub, signature=auth.signature),
-        ),
+        auth_frame(doc_hash, signing_seed=SIGNING_SEED),
     )
     addition = tmp_path / "second.bin"
     added_bytes = entropy.randbytes(7 * 1024)

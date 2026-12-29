@@ -30,7 +30,6 @@ from ethernity.core.execution_control import (
 )
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import derive_public_key
-from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.extensions.build import VerifiedExtensionCandidate
 from ethernity.extensions.chain import ValidatedChainState
 from ethernity.workflows.add_files import execution
@@ -52,6 +51,7 @@ from ethernity.workflows.add_files.request import AddFilesRequest
 from ethernity.workflows.recovery.keys import RecoveryTrust
 from ethernity.workflows.shared import events, issue_codes
 from ethernity.workflows.shared.input_scope import InputScopeDiff, SelectedInputScope
+from tests.support.backups import frame
 
 
 @pytest.fixture(autouse=True)
@@ -128,14 +128,7 @@ def render_stub(monkeypatch: pytest.MonkeyPatch) -> list[ExtensionPublication]:
             )
         return ExtensionRenderResult(
             recovery_document_fallback_frames=(
-                Frame(
-                    VERSION,
-                    FrameType.MAIN_DOCUMENT,
-                    plan.encrypted.doc_id,
-                    0,
-                    1,
-                    plan.encrypted.ciphertext,
-                ),
+                frame(plan.encrypted.ciphertext, doc_id=plan.encrypted.doc_id),
             )
         )
 

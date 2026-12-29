@@ -23,10 +23,9 @@ from ethernity.crypto.signing import (
     decode_auth_payload,
     derive_public_key,
     encode_auth_payload,
-    sign_auth,
 )
 from ethernity.encoding.chunking import chunk_payload
-from ethernity.encoding.framing import VERSION, Frame, FrameType
+from ethernity.encoding.framing import Frame, FrameType
 from ethernity.formats.document_codec import build_single_file_manifest, encode_backup_document
 from ethernity.tasks import recovery_check
 from ethernity.tasks.recovery_check import (
@@ -44,6 +43,7 @@ from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.service import execute_recover_plan
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.shared.requests import RecoveryRequest
+from tests.support.backups import auth_frame, shard_frame
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 _PASSPHRASE = "generated-document-check-passphrase"
@@ -64,18 +64,7 @@ def signed_frames() -> tuple[tuple[Frame, ...], tuple[Frame, ...], Frame]:
         frame_type=FrameType.MAIN_DOCUMENT,
         chunk_size=len(ciphertext),
     )
-    auth = Frame(
-        version=VERSION,
-        frame_type=FrameType.AUTH,
-        doc_id=doc_id,
-        index=0,
-        total=1,
-        data=encode_auth_payload(
-            doc_hash,
-            sign_pub=public_key,
-            signature=sign_auth(doc_hash, sign_pub=public_key, sign_priv=seed),
-        ),
-    )
+    auth = auth_frame(doc_hash, signing_seed=seed)
     shares = split_passphrase(
         _PASSPHRASE,
         threshold=2,
@@ -84,17 +73,7 @@ def signed_frames() -> tuple[tuple[Frame, ...], tuple[Frame, ...], Frame]:
         sign_priv=seed,
         sign_pub=public_key,
     )
-    sheets = tuple(
-        Frame(
-            version=VERSION,
-            frame_type=FrameType.KEY_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=encode_shard_payload(share),
-        )
-        for share in shares
-    )
+    sheets = tuple(shard_frame(share) for share in shares)
     signing_share = split_signing_seed(
         seed,
         threshold=2,
@@ -103,8 +82,7 @@ def signed_frames() -> tuple[tuple[Frame, ...], tuple[Frame, ...], Frame]:
         sign_priv=seed,
         sign_pub=public_key,
     )[0]
-    signing_sheet = replace(sheets[0], data=encode_shard_payload(signing_share))
-    return (*main, auth), sheets, signing_sheet
+    return (*main, auth), sheets, shard_frame(signing_share)
 
 
 @pytest.fixture

@@ -5,41 +5,24 @@ from unittest.mock import Mock
 
 import pytest
 
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.encoding.framing import VERSION, Frame, FrameType
+from ethernity.encoding.framing import Frame, FrameType
 from ethernity.extensions.errors import OrphanAuthFramesError
 from ethernity.extensions.recovery import imported_documents_from_recovery_frames
 from ethernity.workflows.recovery import root_selection
 from ethernity.workflows.recovery.keys import AuthValidationError
 from ethernity.workflows.recovery.planning import inspect_from_request, plan_from_request
 from ethernity.workflows.shared.requests import RecoveryRequest
+from tests.support.backups import frame
 
 
 @pytest.fixture
 def main_frames() -> list[Frame]:
-    return [
-        Frame(
-            version=VERSION,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id_and_hash_from_ciphertext(data)[0],
-            index=0,
-            total=1,
-            data=data,
-        )
-        for data in (b"first ciphertext", b"second ciphertext")
-    ]
+    return [frame(data) for data in (b"first ciphertext", b"second ciphertext")]
 
 
 @pytest.fixture
 def orphan_auth() -> Frame:
-    return Frame(
-        version=VERSION,
-        frame_type=FrameType.AUTH,
-        doc_id=b"orphan!!",
-        index=0,
-        total=1,
-        data=b"unmatched authentication",
-    )
+    return frame(b"unmatched authentication", frame_type=FrameType.AUTH, doc_id=b"orphan!!")
 
 
 @pytest.fixture

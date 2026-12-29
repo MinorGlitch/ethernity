@@ -14,16 +14,15 @@ from tooling.document_inspector_app.analysis import _parse_text_to_frames
 from tooling.document_inspector_app.constants import MODE_AUTO
 
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.signing import derive_public_key, encode_auth_payload, sign_auth
 from ethernity.encoding.chunking import chunk_payload
-from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import QR_PAYLOAD_CODEC_BASE64, encode_qr_payload
 from ethernity.extensions.build import _build_extension_document
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
 from ethernity.formats.manifest import BackupFile
 from ethernity.workflows.recovery import frame_inputs
 from ethernity.workflows.shared.operation_types import InputFile
-from tests.support.backups import CHUNKING, encrypt_quickly
+from tests.support.backups import CHUNKING, auth_frame, encrypt_quickly
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _V1_0_FIXTURES_ROOT = _REPO_ROOT / "tests" / "fixtures" / "v1_0" / "golden" / "base64"
@@ -55,20 +54,7 @@ class _Document:
     doc_hash: bytes
 
     def signed(self, signing_seed: bytes) -> tuple[Frame, ...]:
-        sign_pub = derive_public_key(signing_seed)
-        auth_frame = Frame(
-            version=VERSION,
-            frame_type=FrameType.AUTH,
-            doc_id=self.frames[0].doc_id,
-            index=0,
-            total=1,
-            data=encode_auth_payload(
-                self.doc_hash,
-                sign_pub=sign_pub,
-                signature=sign_auth(self.doc_hash, sign_pub=sign_pub, sign_priv=signing_seed),
-            ),
-        )
-        return (*self.frames, auth_frame)
+        return (*self.frames, auth_frame(self.doc_hash, signing_seed=signing_seed))
 
 
 def _encrypted(plaintext: bytes) -> _Document:

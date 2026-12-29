@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
+from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
 from ethernity.tasks.read_files import (
     Began,
     DocumentCodes,
@@ -21,7 +21,7 @@ from ethernity.tasks.read_files import (
     codes_in,
 )
 from ethernity.tasks.recovery_inputs import CheckedSheet
-from tests.support.backups import SmallBackup, small_backup
+from tests.support.backups import SmallBackup, frame, small_backup
 
 ONE, TWO = b"\x01" * DOC_ID_LEN, b"\x02" * DOC_ID_LEN
 PAGE, OTHER, SHARD = Path("page-1.jpg"), Path("page-2.jpg"), Path("shard.jpg")
@@ -34,13 +34,11 @@ def backup() -> SmallBackup:
 
 
 def codes_of(document: bytes, *places: int, total: int = 9) -> list[Frame]:
-    return [
-        Frame(VERSION, FrameType.MAIN_DOCUMENT, document, place, total, b"part") for place in places
-    ]
+    return [frame(b"part", doc_id=document, index=place, total=total) for place in places]
 
 
 def signature_of(document: bytes) -> Frame:
-    return Frame(VERSION, FrameType.AUTH, document, 0, 1, b"signature")
+    return frame(b"signature", frame_type=FrameType.AUTH, doc_id=document)
 
 
 def after(*steps: ReadStep) -> ReadFiles:

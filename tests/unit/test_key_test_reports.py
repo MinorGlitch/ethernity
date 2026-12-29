@@ -18,13 +18,14 @@ from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
 from ethernity.crypto import sharding, signing
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.sharding import ShardPayload
-from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import Frame, encode_frame
 from ethernity.qr.codec import QrConfig
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin
 from ethernity.workflows.backup import execution
 from ethernity.workflows.shared import events
 from ethernity.workflows.shared.operation_types import BackupResult, InputFile
+from tests.support.backups import shard_frame
 
 PASSPHRASE = "test passphrase"
 DOCUMENT = b"the files of the backup"
@@ -98,11 +99,8 @@ def lock_without_the_slow_part(monkeypatch: pytest.MonkeyPatch) -> None:
 def write_sheets(folder: Path, shards: Sequence[ShardPayload], doc_id: bytes) -> list[str]:
     paths = []
     for shard in shards:
-        frame = Frame(
-            VERSION, FrameType.KEY_DOCUMENT, doc_id, 0, 1, sharding.encode_shard_payload(shard)
-        )
         path = folder / f"{shard.key_type}-{shard.share_index}.pdf"
-        path.write_bytes(encode_frame(frame))
+        path.write_bytes(encode_frame(shard_frame(shard, doc_id=doc_id)))
         paths.append(str(path))
     return paths
 

@@ -26,14 +26,12 @@ import segno
 
 from ethernity.config.install import DEFAULT_CONFIG_PATH
 from ethernity.crypto import encrypt_bytes_with_passphrase, generate_passphrase
-from ethernity.crypto.sharding import encode_shard_payload, split_passphrase
+from ethernity.crypto.sharding import split_passphrase
 from ethernity.crypto.signing import (
     derive_public_key,
-    encode_auth_payload,
-    sign_auth,
 )
 from ethernity.encoding.chunking import chunk_payload
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import encode_qr_payload
 from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.formats.document_codec import (
@@ -51,7 +49,7 @@ from ethernity.workflows.recovery.service import (
     prepare_recover_plan,
 )
 from ethernity.workflows.shared.requests import RecoveryRequest
-from tests.support.backups import encrypt_quickly
+from tests.support.backups import auth_frame, encrypt_quickly, shard_frame
 from tests.support.commands import suppress_output
 
 TEST_SIGNING_SEED = b"\x11" * 32
@@ -92,12 +90,7 @@ class _EncryptedBackup:
         return page
 
     def signature(self) -> Frame:
-        sign_pub = derive_public_key(TEST_SIGNING_SEED)
-        signature = sign_auth(self.doc_hash, sign_pub=sign_pub, sign_priv=TEST_SIGNING_SEED)
-        return self._single(
-            FrameType.AUTH,
-            encode_auth_payload(self.doc_hash, sign_pub=sign_pub, signature=signature),
-        )
+        return auth_frame(self.doc_hash, signing_seed=TEST_SIGNING_SEED)
 
     def shards(self) -> list[Frame]:
         """The frames of three shards, of which 2 open the backup."""
@@ -110,12 +103,7 @@ class _EncryptedBackup:
             sign_priv=TEST_SIGNING_SEED,
             sign_pub=derive_public_key(TEST_SIGNING_SEED),
         )
-        return [
-            self._single(FrameType.KEY_DOCUMENT, encode_shard_payload(share)) for share in shares
-        ]
-
-    def _single(self, frame_type: FrameType, data: bytes) -> Frame:
-        return Frame(VERSION, frame_type, self.doc_id, index=0, total=1, data=data)
+        return [shard_frame(share) for share in shares]
 
 
 def _encrypt_with_new_passphrase(document: bytes) -> _EncryptedBackup:

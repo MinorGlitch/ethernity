@@ -17,11 +17,10 @@ from ethernity.crypto.age_policy import (
     preflight_age_scrypt,
     recovery_kdf_budget,
 )
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.security.resource_worker import DisposableWorkerError
 from ethernity.workflows.execution import execute_recovery
 from ethernity.workflows.shared.requests import RecoveryRequest
+from tests.support.backups import frame
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -300,8 +299,7 @@ def test_restore_preserves_resource_failure_and_writes_nothing(
     frames = []
     for index in range(document_count):
         ciphertext = _synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N + 1) + bytes([index])
-        doc_id, _doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-        frames.append(Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, ciphertext))
+        frames.append(frame(ciphertext))
     destination = tmp_path / "restored"
     with pytest.raises(RecoveryResourceLimitError, match="hard limit"):
         execute_recovery(

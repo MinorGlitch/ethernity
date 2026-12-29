@@ -16,11 +16,15 @@
 import dataclasses
 import unittest
 from collections.abc import Callable
+from functools import partial
 from unittest import mock
 
 from ethernity.crypto import AgeError, age_runtime
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.signing import AuthPayload, derive_public_key, encode_auth_payload, sign_auth
+from ethernity.crypto.document_identity import (
+    doc_hash_from_ciphertext,
+    doc_id_and_hash_from_ciphertext,
+)
+from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
 from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.extensions.build import _build_extension_document
 from ethernity.extensions.chain import ExtensionReplayError
@@ -46,6 +50,10 @@ from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource, RecoverySourceFields
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.operation_types import InputFile
+from tests.support import backups
+
+SIGNING_SEED = b"\x33" * 32
+_auth_frame = partial(backups.auth_frame, signing_seed=SIGNING_SEED)
 
 
 def _root_ciphertext(data: bytes = b"root") -> tuple[bytes, bytes, bytes]:
@@ -89,31 +97,6 @@ def _extension_ciphertext(
         existing_file_sizes={},
     )
     return encode_extension_document(built.document)
-
-
-def _extension_auth_frame(
-    extension_doc_id: bytes,
-    extension_doc_hash: bytes,
-    *,
-    signing_seed: bytes = b"\x33" * 32,
-) -> Frame:
-    sign_pub = derive_public_key(signing_seed)
-    return Frame(
-        version=VERSION,
-        frame_type=FrameType.AUTH,
-        doc_id=extension_doc_id,
-        index=0,
-        total=1,
-        data=encode_auth_payload(
-            extension_doc_hash,
-            sign_pub=sign_pub,
-            signature=sign_auth(
-                extension_doc_hash,
-                sign_pub=sign_pub,
-                sign_priv=signing_seed,
-            ),
-        ),
-    )
 
 
 def _imported_document(
@@ -191,7 +174,7 @@ def _candidate_locked_chain_plan(
     root_doc_id, root_doc_hash = doc_id_and_hash_from_ciphertext(root_ciphertext)
     extension_plaintext = _extension_ciphertext(root_doc_hash)
     extension_ciphertext = b"candidate-locked-extension-ciphertext"
-    extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+    extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
     base = _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash)
     plan = dataclasses.replace(
         base,
@@ -203,7 +186,7 @@ def _candidate_locked_chain_plan(
                 _imported_document(root_ciphertext, source_label="root.pdf"),
                 _imported_document(
                     extension_ciphertext,
-                    auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                    auth_frames=(_auth_frame(extension_doc_hash),),
                     source_label="extension.pdf",
                 ),
             ),
@@ -246,7 +229,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_replays_content_import_without_directory_layout(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
             loaded_source=LoadedRecoverySource(
@@ -256,7 +239,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext, source_label="scan0001.pdf"),
                     _imported_document(
                         extension_ciphertext,
-                        auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                        auth_frames=(_auth_frame(extension_doc_hash),),
                         source_label="renamed-extension.pdf",
                     ),
                 ),
@@ -375,12 +358,12 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_reuses_root_selection_decrypt_session(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         documents = (
             _imported_document(root_ciphertext, source_label="scan0001.pdf"),
             _imported_document(
                 extension_ciphertext,
-                auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                auth_frames=(_auth_frame(extension_doc_hash),),
                 source_label="scan0002.pdf",
             ),
         )
@@ -410,7 +393,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_reverifies_root_auth_signature_at_replay_boundary(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         base_plan = _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash)
         assert base_plan.auth_payload is not None
         forged_auth = dataclasses.replace(base_plan.auth_payload, signature=b"\x99" * 64)
@@ -424,7 +407,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext, source_label="scan0001.pdf"),
                     _imported_document(
                         extension_ciphertext,
-                        auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                        auth_frames=(_auth_frame(extension_doc_hash),),
                         source_label="renamed-extension.pdf",
                     ),
                 ),
@@ -447,7 +430,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_unexpected_default_head_doc_hash(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(
                 root_ciphertext,
@@ -462,7 +445,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext, source_label="scan0001.pdf"),
                     _imported_document(
                         extension_ciphertext,
-                        auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                        auth_frames=(_auth_frame(extension_doc_hash),),
                         source_label="renamed-extension.pdf",
                     ),
                 ),
@@ -491,15 +474,13 @@ class TestRecoverChain(unittest.TestCase):
     def test_imported_document_rejects_doc_id_not_derived_from_ciphertext(self) -> None:
         _root_ciphertext_bytes, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        _extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(
-            extension_ciphertext
-        )
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         with self.assertRaisesRegex(ValueError, "doc_id does not match ciphertext"):
             ImportedRecoveryDocument(
                 doc_id=root_doc_id,
                 doc_hash=extension_doc_hash,
                 ciphertext=extension_ciphertext,
-                auth_frames=(_extension_auth_frame(root_doc_id, extension_doc_hash),),
+                auth_frames=(_auth_frame(extension_doc_hash, doc_id=root_doc_id),),
                 source_label="colliding-extension.pdf",
             )
 
@@ -543,7 +524,7 @@ class TestRecoverChain(unittest.TestCase):
 
     def test_imported_documents_reject_orphan_auth_frame(self) -> None:
         _root_ciphertext_bytes, _root_doc_id, root_doc_hash = _root_ciphertext()
-        auth_frame = _extension_auth_frame(b"\xaa" * 8, root_doc_hash)
+        auth_frame = _auth_frame(root_doc_hash, doc_id=b"\xaa" * 8)
 
         with self.assertRaises(OrphanAuthFramesError) as raised:
             imported_documents_from_recovery_frames([auth_frame])
@@ -553,9 +534,9 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_duplicate_authenticated_extension_index(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         first_ciphertext = _extension_ciphertext(root_doc_hash, index=1, data=b"one")
-        first_doc_id, first_doc_hash = doc_id_and_hash_from_ciphertext(first_ciphertext)
+        first_doc_hash = doc_hash_from_ciphertext(first_ciphertext)
         second_ciphertext = _extension_ciphertext(root_doc_hash, index=1, data=b"two")
-        second_doc_id, second_doc_hash = doc_id_and_hash_from_ciphertext(second_ciphertext)
+        second_doc_hash = doc_hash_from_ciphertext(second_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
             loaded_source=LoadedRecoverySource(
@@ -565,12 +546,12 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext, source_label="scan0001.pdf"),
                     _imported_document(
                         first_ciphertext,
-                        auth_frames=(_extension_auth_frame(first_doc_id, first_doc_hash),),
+                        auth_frames=(_auth_frame(first_doc_hash),),
                         source_label="extension-one.pdf",
                     ),
                     _imported_document(
                         second_ciphertext,
-                        auth_frames=(_extension_auth_frame(second_doc_id, second_doc_hash),),
+                        auth_frames=(_auth_frame(second_doc_hash),),
                         source_label="extension-two.pdf",
                     ),
                 ),
@@ -596,7 +577,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_wraps_replay_topology_failure_as_untrusted_head(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
             loaded_source=LoadedRecoverySource(
@@ -606,7 +587,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext, source_label="scan0001.pdf"),
                     _imported_document(
                         extension_ciphertext,
-                        auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                        auth_frames=(_auth_frame(extension_doc_hash),),
                         source_label="renamed-extension.pdf",
                     ),
                 ),
@@ -655,21 +636,21 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_reports_first_replay_failure_not_latest_head(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         first_ciphertext = _extension_ciphertext(root_doc_hash, index=1, data=b"one")
-        first_doc_id, first_doc_hash = doc_id_and_hash_from_ciphertext(first_ciphertext)
+        first_doc_hash = doc_hash_from_ciphertext(first_ciphertext)
         second_ciphertext = _extension_ciphertext(
             root_doc_hash,
             index=2,
             parent_doc_hash=b"\x88" * 32,
             data=b"two",
         )
-        second_doc_id, second_doc_hash = doc_id_and_hash_from_ciphertext(second_ciphertext)
+        second_doc_hash = doc_hash_from_ciphertext(second_ciphertext)
         third_ciphertext = _extension_ciphertext(
             root_doc_hash,
             index=3,
             parent_doc_hash=second_doc_hash,
             data=b"three",
         )
-        third_doc_id, third_doc_hash = doc_id_and_hash_from_ciphertext(third_ciphertext)
+        third_doc_hash = doc_hash_from_ciphertext(third_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
             loaded_source=LoadedRecoverySource(
@@ -679,15 +660,15 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext),
                     _imported_document(
                         first_ciphertext,
-                        auth_frames=(_extension_auth_frame(first_doc_id, first_doc_hash),),
+                        auth_frames=(_auth_frame(first_doc_hash),),
                     ),
                     _imported_document(
                         second_ciphertext,
-                        auth_frames=(_extension_auth_frame(second_doc_id, second_doc_hash),),
+                        auth_frames=(_auth_frame(second_doc_hash),),
                     ),
                     _imported_document(
                         third_ciphertext,
-                        auth_frames=(_extension_auth_frame(third_doc_id, third_doc_hash),),
+                        auth_frames=(_auth_frame(third_doc_hash),),
                     ),
                 ),
                 None,
@@ -725,7 +706,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_selects_root_only_despite_broken_later_extension(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=0),
             loaded_source=LoadedRecoverySource(
@@ -736,8 +717,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(
                         extension_ciphertext,
                         auth_frames=(
-                            _extension_auth_frame(
-                                extension_doc_id,
+                            _auth_frame(
                                 extension_doc_hash,
                                 signing_seed=b"\x77" * 32,
                             ),
@@ -788,7 +768,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_allows_internal_unsigned_root_only_selection(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=0),
             allow_unsigned=True,
@@ -800,8 +780,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(
                         extension_ciphertext,
                         auth_frames=(
-                            _extension_auth_frame(
-                                extension_doc_id,
+                            _auth_frame(
                                 extension_doc_hash,
                                 signing_seed=b"\x77" * 32,
                             ),
@@ -828,7 +807,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_internal_unsigned_extension_replay(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
             allow_unsigned=True,
@@ -839,7 +818,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext),
                     _imported_document(
                         extension_ciphertext,
-                        auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                        auth_frames=(_auth_frame(extension_doc_hash),),
                     ),
                 ),
                 None,
@@ -866,7 +845,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_requires_verified_root_auth_for_extension_replay(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         base_plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
             loaded_source=LoadedRecoverySource(
@@ -876,7 +855,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext),
                     _imported_document(
                         extension_ciphertext,
-                        auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                        auth_frames=(_auth_frame(extension_doc_hash),),
                     ),
                 ),
                 None,
@@ -909,14 +888,14 @@ class TestRecoverChain(unittest.TestCase):
     ) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         first_ciphertext = _extension_ciphertext(root_doc_hash, index=1, data=b"root!")
-        first_doc_id, first_doc_hash = doc_id_and_hash_from_ciphertext(first_ciphertext)
+        first_doc_hash = doc_hash_from_ciphertext(first_ciphertext)
         second_ciphertext = _extension_ciphertext(
             root_doc_hash,
             index=2,
             parent_doc_hash=first_doc_hash,
             data=b"root!!",
         )
-        second_doc_id, second_doc_hash = doc_id_and_hash_from_ciphertext(second_ciphertext)
+        second_doc_hash = doc_hash_from_ciphertext(second_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=1),
             loaded_source=LoadedRecoverySource(
@@ -926,13 +905,12 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext),
                     _imported_document(
                         first_ciphertext,
-                        auth_frames=(_extension_auth_frame(first_doc_id, first_doc_hash),),
+                        auth_frames=(_auth_frame(first_doc_hash),),
                     ),
                     _imported_document(
                         second_ciphertext,
                         auth_frames=(
-                            _extension_auth_frame(
-                                second_doc_id,
+                            _auth_frame(
                                 second_doc_hash,
                                 signing_seed=b"\x77" * 32,
                             ),
@@ -960,7 +938,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_missing_selected_extension_index(self) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash, index=1)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=2),
             loaded_source=LoadedRecoverySource(
@@ -970,7 +948,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext),
                     _imported_document(
                         extension_ciphertext,
-                        auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                        auth_frames=(_auth_frame(extension_doc_hash),),
                     ),
                 ),
                 None,
@@ -1003,7 +981,7 @@ class TestRecoverChain(unittest.TestCase):
     ) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         requested_doc_hash = "aa" * 32
         plan = dataclasses.replace(
             _recovery_plan(
@@ -1019,7 +997,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext),
                     _imported_document(
                         extension_ciphertext,
-                        auth_frames=(_extension_auth_frame(extension_doc_id, extension_doc_hash),),
+                        auth_frames=(_auth_frame(extension_doc_hash),),
                     ),
                 ),
                 None,
@@ -1054,7 +1032,7 @@ class TestRecoverChain(unittest.TestCase):
     ) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         selected_ciphertext = b"not an extension document"
-        selected_doc_id, selected_doc_hash = doc_id_and_hash_from_ciphertext(selected_ciphertext)
+        selected_doc_hash = doc_hash_from_ciphertext(selected_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(
                 root_ciphertext,
@@ -1069,7 +1047,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext),
                     _imported_document(
                         selected_ciphertext,
-                        auth_frames=(_extension_auth_frame(selected_doc_id, selected_doc_hash),),
+                        auth_frames=(_auth_frame(selected_doc_hash),),
                     ),
                 ),
                 None,
@@ -1129,7 +1107,7 @@ class TestRecoverChain(unittest.TestCase):
     ) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
             loaded_source=LoadedRecoverySource(
@@ -1140,8 +1118,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(
                         extension_ciphertext,
                         auth_frames=(
-                            _extension_auth_frame(
-                                extension_doc_id,
+                            _auth_frame(
                                 extension_doc_hash,
                                 signing_seed=b"\x77" * 32,
                             ),
@@ -1234,7 +1211,7 @@ class TestRecoverChain(unittest.TestCase):
     ) -> None:
         root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(
                 root_ciphertext,
@@ -1250,8 +1227,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(
                         extension_ciphertext,
                         auth_frames=(
-                            _extension_auth_frame(
-                                extension_doc_id,
+                            _auth_frame(
                                 extension_doc_hash,
                                 signing_seed=b"\x77" * 32,
                             ),
@@ -1292,12 +1268,11 @@ class TestRecoverChain(unittest.TestCase):
     ) -> None:
         _root_ciphertext_bytes, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
-        extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(extension_ciphertext)
+        extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         document = _imported_document(
             extension_ciphertext,
             auth_frames=(
-                _extension_auth_frame(
-                    extension_doc_id,
+                _auth_frame(
                     extension_doc_hash,
                     signing_seed=b"\x77" * 32,
                 ),
@@ -1334,7 +1309,7 @@ class TestRecoverChain(unittest.TestCase):
                     _imported_document(root_ciphertext),
                     _imported_document(
                         unrelated_ciphertext,
-                        auth_frames=(_extension_auth_frame(unrelated_doc_id, unrelated_doc_hash),),
+                        auth_frames=(_auth_frame(unrelated_doc_hash),),
                     ),
                 ),
                 None,
