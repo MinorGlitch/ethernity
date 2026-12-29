@@ -382,12 +382,10 @@ def test_guide_has_a_rule_across_the_page_below_its_title(design, size):
 SAID_BY_THE_ROWS_OF_AN_INDEX = ("copy_header_guidance", "copy_footer_guidance", "copy_warning_body")
 
 
+# The words do not depend on the design. Forge has every kind of document.
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("design", DESIGNS)
-def test_words_known_before_a_document_exists_are_the_ones_it_prints(tmp_path, design, kind):
-    if not list_design_definitions()[design].supports_doc_type(kind):
-        pytest.skip("the design has no such document")
-    inputs = sample(tmp_path, design, kind, A4)
+def test_words_known_before_a_document_exists_are_the_ones_it_prints(tmp_path, kind):
+    inputs = sample(tmp_path, "forge", kind, A4)
     printed = document_values(document_inputs.build_document_render_context(inputs, doc_type=kind))
 
     known = plan_document_words(
