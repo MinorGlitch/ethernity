@@ -159,9 +159,14 @@ def test_some_of_the_colours_are_not_enough(
 ) -> None:
     monkeypatch.setattr(terminal_colours, "COLOURS_WAIT", 0.1)
 
-    for told in (b"", OTHERS[24:], OTHERS[:-1], b"\x1b]10;rgb:x/y/z\x07"):
+    for name, told in (
+        ("nothing", b""),
+        ("the first cut", OTHERS[24:]),
+        ("the last not ended", OTHERS[:-1]),
+        ("no numbers", b"\x1b]10;rgb:x/y/z\x07"),
+    ):
         answers = (HERE, AT), (FIRST, GROUND + AT), (SECOND, told + AT)
-        with subtests.test(told=told), _terminal(*answers) as (terminal, _):
+        with subtests.test(name), _terminal(*answers) as (terminal, _):
             before = _state(terminal)
             assert ask_colours(terminal, terminal) is None
             assert _state(terminal) == before
