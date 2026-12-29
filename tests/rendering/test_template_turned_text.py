@@ -152,11 +152,11 @@ def test_turned_text_adapts_to_the_paper(tmp_path):
 
     for size, scale in ((A4, (1, 1)), (LETTER, (across, down))):
         (line,) = plans[size]["tilted"].placed_text
-        assert line.angle_deg == 30
-        assert line.style.size_pt == 10
+        assert line.angle_deg == 30, size.name
+        assert line.style.size_pt == 10, size.name
         # The middle of the line stays straight above the pivot, seen along the text.
         middle = turned(start(line), -30, (110 * scale[0], 66 * scale[1]))
-        assert middle[0] + line.width_mm / 2 == pytest.approx(110 * scale[0])
+        assert middle[0] + line.width_mm / 2 == pytest.approx(110 * scale[0]), size.name
 
 
 def test_turned_text_fails_wraps_and_shrinks_in_its_own_box(tmp_path):

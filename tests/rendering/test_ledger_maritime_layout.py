@@ -11,15 +11,14 @@ from ethernity.page_sizes import resolve_paper_size
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.samples import A5, NARROW_PAPER
+from tests.support.samples import A5, NARROW_PAPER, PAPER_NAMES, SHARD_KINDS, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 DESIGNS = ("ledger", "maritime")
-PAPERS = ("A4", "LETTER", "A5")
 
 
-@pytest.fixture(scope="module", params=[(d, p) for d in DESIGNS for p in PAPERS])
+@pytest.fixture(scope="module", params=[(d, p) for d in DESIGNS for p in PAPER_NAMES], ids="-".join)
 def documents(request, printed_sample):
     design, paper = request.param
     rendered = {}
@@ -44,18 +43,20 @@ def test_qr_pages_keep_large_sequential_slots_and_first_page_instructions(docume
         result, texts = rendered[kind]
         qr_pages = [page for page in result.layout_report.pages if images(page)]
         first = images(qr_pages[0])
-        assert len(first) == columns * rows
-        assert len({round(r.x_mm, 3) for r in first}) == columns
-        assert len({round(r.y_mm, 3) for r in first}) == rows
+        assert len(first) == columns * rows, kind
+        assert len({round(r.x_mm, 3) for r in first}) == columns, kind
+        assert len({round(r.y_mm, 3) for r in first}) == rows, kind
         minimum = 59 if paper == "A5" else 48
-        assert min(r.width_mm for r in first) >= minimum
+        assert min(r.width_mm for r in first) >= minimum, kind
         for page in qr_pages[1:]:
             actual = images(page)
-            assert len(actual) <= len(first)
+            assert len(actual) <= len(first), kind
             # Continuation headers are shorter; retain every column and row offset.
             for slot, original in zip(actual, first, strict=False):
-                assert slot.x_mm == pytest.approx(original.x_mm)
-                assert slot.y_mm - actual[0].y_mm == pytest.approx(original.y_mm - first[0].y_mm)
+                assert slot.x_mm == pytest.approx(original.x_mm), kind
+                assert slot.y_mm - actual[0].y_mm == pytest.approx(original.y_mm - first[0].y_mm), (
+                    kind
+                )
         if kind == "main":
             assert "Scan every QR code" in texts[0]
             assert "type every line of the recovery document" in texts[0]
@@ -66,18 +67,18 @@ def test_shards_share_layout_identity_cards_and_centered_qrs(documents):
     design, paper, rendered = documents
     template = load_page_template(design, resolve_paper_size(paper))
     assert template.document("shard") is template.document("signing_key_shard")
-    for kind in ("shard", "signing_key_shard"):
+    for kind in SHARD_KINDS:
         result, texts = rendered[kind]
-        assert len(texts) == 1
-        assert texts[0].count("PAGE 1 / 1") == 1
-        assert "1 / 3" in texts[0]
-        assert "Shard 1 of 3" not in texts[0]
-        assert "Signing key shard 1 of 3" not in texts[0]
-        assert "MANUAL FALLBACK" not in texts[0]
-        assert "RAW TEXT FALLBACK" not in texts[0]
+        assert len(texts) == 1, kind
+        assert texts[0].count("PAGE 1 / 1") == 1, kind
+        assert "1 / 3" in texts[0], kind
+        assert "Shard 1 of 3" not in texts[0], kind
+        assert "Signing key shard 1 of 3" not in texts[0], kind
+        assert "MANUAL FALLBACK" not in texts[0], kind
+        assert "RAW TEXT FALLBACK" not in texts[0], kind
         page = result.layout_report.pages[0]
         fallback = next(c.rect for c in page.components if c.component_id.endswith("-sheet-panel"))
-        assert "SHARD PAYLOAD" in texts[0]
+        assert "SHARD PAYLOAD" in texts[0], kind
         if paper != "A5":
             instruction_card = next(
                 c.rect
@@ -87,7 +88,7 @@ def test_shards_share_layout_identity_cards_and_centered_qrs(documents):
             qr = next(c.rect for c in page.components if c.component_id.endswith("-qr-0-frame"))
             assert qr.y_mm - instruction_card.bottom_mm == pytest.approx(
                 fallback.y_mm - qr.bottom_mm
-            )
+            ), kind
 
 
 def test_recovery_cards_are_separated_and_numbering_continues(documents):
@@ -165,9 +166,11 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
         for page in result.layout_report.pages
         if images(page)
     )
-    for result, _ in rendered.values():
+    for kind, (result, _) in rendered.items():
         for page in result.layout_report.pages:
-            assert len([c for c in page.components if c.component_id.endswith("-footer-page")]) == 1
+            assert (
+                len([c for c in page.components if c.component_id.endswith("-footer-page")]) == 1
+            ), kind
             assert (
                 len(
                     [
@@ -177,10 +180,10 @@ def test_kit_has_no_backup_metadata_and_every_document_uses_the_footer(documents
                     ]
                 )
                 == 1
-            )
+            ), kind
 
 
-@pytest.mark.parametrize("size", (A5, NARROW_PAPER), ids=lambda size: f"{size.width_mm:g}")
+@pytest.mark.parametrize("size", (A5, NARROW_PAPER), ids=paper_id)
 @pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard"))
 @pytest.mark.parametrize("design", DESIGNS)
 def test_header_values_of_small_pages_stand_clear_of_their_box(printed_sample, design, kind, size):

@@ -8,12 +8,13 @@ from ethernity.page_sizes import resolve_paper_size
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
 from ethernity.render.design_style import load_page_template
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.samples import PAPER_NAMES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
 @pytest.mark.parametrize("design", ("archive", "ledger", "maritime"))
-@pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_kit_guide_cards_preserve_instructions_and_contain_their_text(
     printed_sample, design, paper
 ):
@@ -47,7 +48,7 @@ def assert_guide_copy(text, design, paper):
 
 
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
-@pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_kit_guide_other_designs_fit_the_same_reconstruction_steps(printed_sample, design, paper):
     sample = printed_sample(design, "kit", paper)
     validate_rendered_pdf_document(
@@ -105,7 +106,7 @@ def test_kit_guide_content_components_are_shared_across_designs_and_sizes():
     templates = [
         load_page_template(design, resolve_paper_size(paper))
         for design in ("archive", "ledger", "maritime")
-        for paper in ("A4", "LETTER", "A5")
+        for paper in PAPER_NAMES
     ]
     components = [template.components["kit-guide-compact"] for template in templates]
     assert all(component == components[0] for component in components)

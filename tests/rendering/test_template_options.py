@@ -17,7 +17,7 @@ from ethernity.render.direct_pdf.types import PdfColor, PdfRect
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import inputs_for
-from tests.support.samples import LAID_OUT_PAPERS
+from tests.support.samples import A4
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -27,7 +27,7 @@ def use_ledger(monkeypatch):
     """Render Ledger with one document layout changed the way an external template may."""
 
     def apply(kind, change):
-        data = load_page_template("ledger", LAID_OUT_PAPERS[0]).model_dump()
+        data = load_page_template("ledger", A4).model_dump()
         data["documents"][kind] = document = data["documents"][
             data["documents"][kind].get("use", kind)
         ]

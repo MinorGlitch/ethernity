@@ -13,6 +13,7 @@ from ethernity.render.backend_dispatch import plan_document_summary, render_fram
 from ethernity.render.design_style import load_page_template
 from ethernity.render.types import DocumentOrigin, FallbackSection
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.samples import PAPER_NAMES, SHARD_KINDS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -104,7 +105,7 @@ def test_archive_a5_metadata_and_shared_footer(printed_sample, kind):
         assert (page.extract_text() or "").count("2026-07-06 12:00 UTC") == (kind != "kit")
 
 
-@pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_archive_kit_keeps_instructions_on_the_final_page(printed_sample, paper):
     sample = printed_sample("archive", "kit", paper)
     inputs, result = sample.inputs, sample.result
@@ -146,7 +147,7 @@ def test_archive_kit_keeps_instructions_on_the_final_page(printed_sample, paper)
 
 
 @pytest.mark.parametrize("paper,min_qr_mm", (("A4", 60), ("LETTER", 56), ("A5", 50)))
-@pytest.mark.parametrize("kind", ("shard", "signing_key_shard"))
+@pytest.mark.parametrize("kind", SHARD_KINDS)
 @pytest.mark.parametrize("payload_size", (256, 1024))
 def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, kind, payload_size):
     inputs = build_sample_inputs(VisualBaselineCase("archive", kind, paper), tmp_path / "doc.pdf")
@@ -200,7 +201,7 @@ def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, ki
         )
 
 
-@pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("mode", (UpdateMode.CUMULATIVE, UpdateMode.INCREMENTAL))
 def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mode):
     inputs = build_sample_inputs(VisualBaselineCase("archive", "main", paper), tmp_path / "doc.pdf")
@@ -227,7 +228,7 @@ def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper, mo
     assert "you also need the passphrase. The original backup says how to get it." in text
 
 
-@pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_archive_recovery_reclaims_space_and_preserves_numbered_content(printed_sample, paper):
     sample = printed_sample("archive", "recovery", paper)
     inputs, result = sample.inputs, sample.result
@@ -304,13 +305,13 @@ def test_archive_recovery_reclaims_space_and_preserves_numbered_content(printed_
             )
 
 
-@pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_archive_shard_types_share_the_document_layout(paper):
     template = load_page_template("archive", resolve_paper_size(paper))
     assert template.document("signing_key_shard") is template.document("shard")
 
 
-@pytest.mark.parametrize("paper", ("A4", "LETTER", "A5"))
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 def test_archive_instruction_cards_keep_consistent_text_insets(printed_sample, paper):
     kinds = (
         ("main", "recovery")
@@ -337,7 +338,7 @@ def test_archive_instruction_cards_keep_consistent_text_insets(printed_sample, p
                 body.font_size_pt,
             )
         )
-        assert body.rect.bottom_mm <= card.rect.bottom_mm
-        assert body.rect.right_mm <= card.rect.right_mm
+        assert body.rect.bottom_mm <= card.rect.bottom_mm, kind
+        assert body.rect.right_mm <= card.rect.right_mm, kind
     for actual in insets[1:]:
         assert actual == pytest.approx(insets[0])

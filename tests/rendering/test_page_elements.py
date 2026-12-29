@@ -30,13 +30,11 @@ from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
 from tests.support.documents import INK, QR, with_codes, write_design
-from tests.support.samples import A4, A5, LETTER
+from tests.support.samples import A4, A5, DESIGNS, KINDS, LETTER, SHARD_KINDS, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-DESIGNS = tuple(list_design_definitions())
 TITLE = {"key": "title", "kind": "text", "box": [20, 20, 170, 8], "style": "body"}
-SHEETS = ("shard", "signing_key_shard")
 # The pages whose elements stand where they are printed, whatever their rows are.
 PAGES_WITH_ROOM_OF_THEIR_OWN = tuple(
     (design, kind)
@@ -116,7 +114,7 @@ def holds(outer, inner):
     )
 
 
-@pytest.mark.parametrize("size", (A4, A5), ids=("A4", "A5"))
+@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 @pytest.mark.parametrize(("design", "kind"), PAGES_WITH_ROOM_OF_THEIR_OWN)
 def test_elements_of_a_page_are_what_is_printed_and_where(
     tmp_path, printed_sample, design, kind, size
@@ -148,8 +146,8 @@ def test_elements_of_a_page_are_what_is_printed_and_where(
         assert roles[1] == "later"
 
 
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
-@pytest.mark.parametrize("kind", SHEETS)
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
+@pytest.mark.parametrize("kind", SHARD_KINDS)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_sheet_has_its_printed_elements_and_the_room_its_rows_take(
     printed_sample, design, kind, size
@@ -190,8 +188,8 @@ def assert_columns_hold_their_lines(columns, parts):
         assert median(steps) == pytest.approx(column.line_mm, abs=0.01)
 
 
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
-@pytest.mark.parametrize("kind", SHEETS)
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
+@pytest.mark.parametrize("kind", SHARD_KINDS)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_sheet_with_the_count_of_its_lines_is_what_is_printed(printed_sample, design, kind, size):
     printed = printed_sample(design, kind, size)
@@ -212,7 +210,7 @@ def test_sheet_that_cannot_hold_its_lines_is_refused():
         plan_page_elements("forge", A4, "shard", rows=900)
 
 
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_guide_has_the_columns_of_its_text_below_its_recovery_details(printed_sample, design, size):
     guide = printed_sample(design, "recovery", size)
@@ -240,7 +238,7 @@ def test_guide_has_the_columns_of_its_text_below_its_recovery_details(printed_sa
         }
 
 
-@pytest.mark.parametrize("size", (A4, A5), ids=("A4", "A5"))
+@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_guide_with_the_count_of_its_lines_has_columns_that_hold_them(design, size):
     full = plan_page_elements(design, size, "recovery")
@@ -256,7 +254,7 @@ def test_guide_with_the_count_of_its_lines_has_columns_that_hold_them(design, si
     assert many.columns == full.columns
 
 
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
 def test_inventory_has_its_rows(printed_sample, design, size):
     index = printed_sample(design, "kit_index", size)
@@ -274,7 +272,7 @@ def test_inventory_has_its_rows(printed_sample, design, size):
     assert page.columns == () and len(full.rows) >= len(page.rows)
 
 
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=("A4", "A5", "Letter"))
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
 @pytest.mark.parametrize("kind", ("main", "kit"))
 @pytest.mark.parametrize("design", DESIGNS)
 def test_page_shows_the_codes_that_its_document_is_cut_into(design, kind, size):
@@ -317,8 +315,8 @@ def test_pages_after_the_codes_of_a_kit_show_none(design):
     assert any(element.code is not None for element in before.elements)
 
 
-@pytest.mark.parametrize("size", (A4, A5), ids=("A4", "A5"))
-@pytest.mark.parametrize("kind", SHEETS)
+@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
+@pytest.mark.parametrize("kind", SHARD_KINDS)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_sheet_has_its_one_code_and_its_title(design, kind, size):
     words = {"copy_title": "Recovery sheet", "copy_title_upper": "RECOVERY SHEET"}
@@ -337,7 +335,7 @@ def test_sheet_has_its_one_code_and_its_title(design, kind, size):
     assert titles and all(title.text in words.values() and title.ink for title in titles)
 
 
-@pytest.mark.parametrize("size", (A4, LETTER), ids=("A4", "Letter"))
+@pytest.mark.parametrize("size", (A4, LETTER), ids=paper_id)
 @pytest.mark.parametrize("design", ("archive", "ledger", "maritime"))
 def test_guide_has_a_rule_across_the_page_below_its_title(design, size):
     page = plan_page_elements(design, size, "recovery")
@@ -356,13 +354,12 @@ def test_guide_has_a_rule_across_the_page_below_its_title(design, size):
     assert rules and all(rule.fill for rule in rules)
 
 
-EVERY_KIND = ("main", "kit", "recovery", "kit_index", *SHEETS)
 # An index says what to keep it apart from by the documents in its rows. Before it exists these
 # words are the ones of an index that lists shards.
 SAID_BY_THE_ROWS_OF_AN_INDEX = ("copy_header_guidance", "copy_footer_guidance", "copy_warning_body")
 
 
-@pytest.mark.parametrize("kind", EVERY_KIND)
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_words_known_before_a_document_exists_are_the_ones_it_prints(tmp_path, design, kind):
     if not list_design_definitions()[design].supports_doc_type(kind):

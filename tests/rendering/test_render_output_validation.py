@@ -29,8 +29,8 @@ from ethernity.render.errors import RenderValidationError
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.samples import DESIGNS, SHARD_KINDS, TYPED_KINDS
 
-_DESIGNS = ("archive", "forge", "ledger", "maritime", "sentinel")
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
@@ -69,7 +69,7 @@ def _rewrite_page_paint(inputs: RenderInputs, *, prefix: bytes = b"", cover: boo
     writer.write(inputs.output_path)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 def test_covered_qrs_with_original_layouts_and_resources_are_rejected(
     rendered_sample, design: str
 ) -> None:
@@ -79,7 +79,7 @@ def test_covered_qrs_with_original_layouts_and_resources_are_rejected(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("dark", ((0, 0, 0, 3), "#fefefe"))
 def test_faint_composed_qrs_are_rejected(tmp_path: Path, design: str, dark: object) -> None:
     inputs = _inputs(tmp_path, design, "main")
@@ -93,8 +93,8 @@ def test_faint_composed_qrs_are_rejected(tmp_path: Path, design: str, dark: obje
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize("role", ("recovery", "shard", "signing_key_shard"))
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize("role", TYPED_KINDS)
 def test_copied_fallback_text_keeps_one_ordered_line_per_row(
     rendered_sample, design: str, role: str
 ) -> None:
@@ -112,7 +112,7 @@ def test_copied_fallback_text_keeps_one_ordered_line_per_row(
     assert [line for line in normalized if line in set(expected)] == expected
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("invisible", (True, False), ids=("invisible-mode", "covered-page"))
 def test_invisible_recovery_text_is_rejected(rendered_sample, design: str, invisible: bool) -> None:
     inputs, result = rendered_sample(design, "recovery")
@@ -121,7 +121,7 @@ def test_invisible_recovery_text_is_rejected(rendered_sample, design: str, invis
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("secret", ("Recovery Document", "Keep it separate"))
 def test_prose_and_headings_cannot_supply_the_printed_passphrase(
     tmp_path: Path, design: str, secret: str
@@ -169,7 +169,7 @@ def test_prose_and_headings_cannot_supply_the_printed_passphrase(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize(
     "secret",
     ('1/2 "hello"', "Main frame", "AUTH FRAME", "a" * 600),
@@ -187,7 +187,7 @@ def test_secret_data_is_not_inferred_as_document_structure(
     _validate(inputs, render_frames_to_pdf(inputs))
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("role", ("main", "kit"))
 def test_qr_reading_order_is_required_exclusively_for_kits(
     tmp_path: Path, design: str, role: str
@@ -209,7 +209,7 @@ def test_qr_reading_order_is_required_exclusively_for_kits(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(
     tmp_path: Path, design: str
 ) -> None:
@@ -241,7 +241,7 @@ def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("role", ("main", "recovery", "shard", "signing_key_shard", "kit"))
 def test_actual_output_matches_inputs(rendered_sample, design: str, role: str) -> None:
     inputs, result = rendered_sample(design, role)
@@ -326,7 +326,7 @@ def test_unicode_qr_payload_uses_the_utf8_identity_recorded_in_the_layout(tmp_pa
     _validate(inputs, render_frames_to_pdf(inputs))
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 def test_white_on_white_qr_is_rejected_before_output(tmp_path: Path, design: str) -> None:
     inputs = replace(
         _inputs(tmp_path, design, "main"), qr_config=QrConfig(dark="white", light="#ffffff")
@@ -336,7 +336,7 @@ def test_white_on_white_qr_is_rejected_before_output(tmp_path: Path, design: str
     assert not Path(inputs.output_path).exists()
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 def test_omitted_passphrase_with_original_layout_is_rejected(tmp_path: Path, design: str) -> None:
     inputs = _inputs(tmp_path, design, "recovery")
     inputs = replace(
@@ -362,7 +362,7 @@ def test_omitted_passphrase_with_original_layout_is_rejected(tmp_path: Path, des
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 def test_substituted_passphrase_is_rejected_even_when_line_count_matches(
     tmp_path: Path, design: str
 ) -> None:
@@ -388,7 +388,7 @@ def test_substituted_passphrase_is_rejected_even_when_line_count_matches(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize(
     "value,error", (("2 of 3", "recovery quorum"), ("7373", "signing public key"))
 )
@@ -417,7 +417,7 @@ def test_missing_recovery_metadata_value_is_rejected(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize(
     "secret",
     (
@@ -452,8 +452,8 @@ def test_document_and_layout_page_counts_are_required_without_fallback(rendered_
         )
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize("role", ("shard", "signing_key_shard"))
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize("role", SHARD_KINDS)
 def test_threshold_one_security_copy_matches_actual_recovery(
     tmp_path: Path, design: str, role: str
 ) -> None:
@@ -529,7 +529,7 @@ def test_matrix_rejects_correct_count_of_wrong_payloads_in_actual_pdf(tmp_path: 
         assert rendered.composited_qr_scan_succeeded is False
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("codec,size", (("raw", 2048), ("base64", 1660)))
 def test_near_capacity_main_payloads_decode_from_whole_pages(
     tmp_path: Path, design: str, codec: str, size: int

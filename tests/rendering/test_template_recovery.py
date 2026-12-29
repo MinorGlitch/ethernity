@@ -23,15 +23,13 @@ from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import MONO, ROW_MM, inputs_for, lay_out, lines_of, plain, width_for
-from tests.support.samples import A4, A5, DESIGNS, LAID_OUT_PAPERS, LARGE_PAPER
+from tests.support.samples import A4, A5, DESIGNS, LARGE_PAPER, LETTER, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize(
-    "size", (LAID_OUT_PAPERS[1], LAID_OUT_PAPERS[-1]), ids=lambda size: size.name
-)
+@pytest.mark.parametrize("size", (LETTER, A5), ids=paper_id)
 @pytest.mark.parametrize(
     "phrase",
     (
@@ -50,9 +48,7 @@ def test_passphrase_wrapping_and_continuations_are_lossless(tmp_path, design, ph
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize(
-    "size", (LAID_OUT_PAPERS[0], LAID_OUT_PAPERS[-1]), ids=lambda size: size.name
-)
+@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 def test_large_fallback_has_no_missing_or_repeated_data(tmp_path, design, size):
     inputs = inputs_for(tmp_path, design, "recovery", payload_size=16000, size=size)
     result = render_frames_to_pdf(inputs)
@@ -74,7 +70,7 @@ def _page_values(inputs, number):
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (A4, A5, LARGE_PAPER), ids=lambda size: size.name)
+@pytest.mark.parametrize("size", (A4, A5, LARGE_PAPER), ids=paper_id)
 def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, design, size):
     inputs = inputs_for(tmp_path, design, "recovery", size=size)
     template = load_page_template(design, size)
@@ -101,7 +97,7 @@ def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, d
 
 def _forge(change, change_template=None):
     """Return Forge on A4 with its recovery document changed."""
-    data = load_page_template("forge", LAID_OUT_PAPERS[0]).model_dump()
+    data = load_page_template("forge", A4).model_dump()
     if change_template is not None:
         change_template(data)
     change(data["documents"]["recovery"])

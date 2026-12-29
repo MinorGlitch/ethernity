@@ -45,10 +45,17 @@ from ethernity.render.types import (
     RenderRect,
     RenderResult,
 )
+from tests.support.samples import (
+    DESIGNS,
+    PAPER_NAMES,
+    RECOVERY_DESIGNS,
+    SHARD_KINDS,
+    TYPED_KINDS,
+    smallest_paper,
+)
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-DESIGNS = tuple(list_design_definitions())
 # Papers that a design may be asked to print on one day.
 FUTURE_PAPERS = (
     PaperSize("LEGAL", "Legal", 215.9, 355.6),
@@ -138,12 +145,11 @@ class TestRenderVisualBaselines(unittest.TestCase):
         part_pattern = re.compile(r'\b\d+/\d+\s+"(?:\\.|[^"\\\r\n])*"')
         cases = tuple(
             baselines.VisualBaselineCase(
-                design=design.name,
+                design=design,
                 doc_type=DOC_TYPE_RECOVERY,
                 paper_size=paper_size,
             )
-            for design in list_design_definitions().values()
-            if DOC_TYPE_RECOVERY in design.documents
+            for design in RECOVERY_DESIGNS
             for paper_size in ("A4", "LETTER")
         )
 
@@ -188,9 +194,9 @@ class TestRenderVisualBaselines(unittest.TestCase):
 
     def test_every_shard_renderer_designates_an_unlabeled_fallback_payload_region(self) -> None:
         cases = tuple(
-            baselines.VisualBaselineCase(design=design.name, doc_type=doc_type)
-            for design in list_design_definitions().values()
-            for doc_type in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD)
+            baselines.VisualBaselineCase(design=design, doc_type=doc_type)
+            for design in DESIGNS
+            for doc_type in SHARD_KINDS
         )
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -219,9 +225,9 @@ class TestRenderVisualBaselines(unittest.TestCase):
 
     def test_every_shard_renderer_rejects_ambiguous_fallback_sources(self) -> None:
         cases = tuple(
-            baselines.VisualBaselineCase(design=design.name, doc_type=doc_type)
-            for design in list_design_definitions().values()
-            for doc_type in (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD)
+            baselines.VisualBaselineCase(design=design, doc_type=doc_type)
+            for design in DESIGNS
+            for doc_type in SHARD_KINDS
         )
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -353,9 +359,9 @@ class TestRenderVisualBaselines(unittest.TestCase):
 
     def test_every_design_and_document_numbers_its_fallback_lines(self) -> None:
         """The check of the number size is skipped where this answers False: hold every answer."""
-        for design in ("archive", "forge", "ledger", "maritime", "sentinel"):
-            for doc_type in (DOC_TYPE_RECOVERY, DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD):
-                for paper in ("A4", "A5", "LETTER"):
+        for design in DESIGNS:
+            for doc_type in TYPED_KINDS:
+                for paper in PAPER_NAMES:
                     case = baselines.VisualBaselineCase(design, doc_type, paper)
                     with self.subTest(case=case.case_id):
                         self.assertEqual(
@@ -872,9 +878,9 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertEqual(diagnostic.regions[-1].bbox_px, (0, 1, 2, 2))
 
 
-def _minimum_paper(design: str, doc_type: str, display_name: str = "Minimum") -> PaperSize:
+def _minimum_paper(design: str, doc_type: str) -> PaperSize:
     support = list_design_definitions()[design].page_support_for(doc_type)
-    return PaperSize("MINIMUM", display_name, support.minimum_width_mm, support.minimum_height_mm)
+    return PaperSize("MINIMUM", "Minimum", support.minimum_width_mm, support.minimum_height_mm)
 
 
 def _matrix_cases(design: str, paper: str) -> tuple[baselines.VisualBaselineCase, ...]:
@@ -970,21 +976,14 @@ RECOVERY_PAGE_CEILINGS = {
 }
 
 
-@pytest.mark.parametrize(
-    "design",
-    [
-        name
-        for name, design in list_design_definitions().items()
-        if DOC_TYPE_RECOVERY in design.documents
-    ],
-)
+@pytest.mark.parametrize("design", RECOVERY_DESIGNS)
 def test_recovery_fallback_reflows_to_measured_page_capacity(tmp_path: Path, design: str) -> None:
     papers = (
         PaperSize("A4", "A4", 210.0, 297.0),
         PaperSize("LETTER", "Letter", 215.9, 279.4),
         PaperSize("FUTURE_PORTRAIT", "Future portrait", 260.0, 360.0),
         PaperSize("FUTURE_TALL", "Future tall", 260.0, 450.0),
-        _minimum_paper(design, DOC_TYPE_RECOVERY, f"{design} minimum recovery page"),
+        smallest_paper(design, DOC_TYPE_RECOVERY),
     )
     pages: dict[str, int] = {}
     longest_line: dict[str, int] = {}
@@ -1073,7 +1072,7 @@ def _assert_fallback_page_occupancy(
     ),
     ids=lambda paper: paper.name,
 )
-@pytest.mark.parametrize("doc_type", (DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD))
+@pytest.mark.parametrize("doc_type", SHARD_KINDS)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_shard_fallback_text_adapts_to_its_measured_container_width(
     tmp_path: Path,

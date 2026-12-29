@@ -13,11 +13,10 @@ from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inp
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.types import DocumentOrigin, ShardPosition
+from tests.support.samples import DESIGNS, PAPER_NAMES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-DESIGNS = ("archive", "forge", "ledger", "maritime", "sentinel")
-PAPERS = ("A4", "LETTER", "A5")
 ORIGINS = {
     "backup": DocumentOrigin("root_backup"),
     "rebuilt": DocumentOrigin("rebuilt_backup"),
@@ -62,7 +61,7 @@ def _code_and_lines(page):
 
 
 @pytest.mark.parametrize("origin", MAIN_ORIGINS)
-@pytest.mark.parametrize("paper", PAPERS)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
 def test_steps_of_a_main_document_have_one_text_size(first_page, design, paper, origin):
     page, _ = first_page(design, "main", paper, origin)
@@ -117,7 +116,7 @@ def test_warning_on_a_small_forge_sheet_stands_clear_of_the_typed_lines(first_pa
     assert warning.rect.y_mm + height <= code.rect.bottom_mm - 1
 
 
-@pytest.mark.parametrize("paper", PAPERS)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize(
     ("doc_type", "tested"),

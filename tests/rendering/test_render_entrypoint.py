@@ -27,6 +27,7 @@ from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL, MAIN_FALLBACK_
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.samples import DESIGNS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -45,7 +46,7 @@ def _frame() -> Frame:
 @pytest.mark.parametrize("paper_size", ("A4", "Letter", "A5"))
 @pytest.mark.parametrize("doc_type", ("main", "recovery"))
 @pytest.mark.parametrize("mode", UpdateMode)
-@pytest.mark.parametrize("design", ("sentinel", "forge", "archive", "ledger", "maritime"))
+@pytest.mark.parametrize("design", DESIGNS)
 def test_all_designs_print_update_dependencies(
     tmp_path: Path, design: str, mode: UpdateMode, doc_type: str, paper_size: str
 ) -> None:
