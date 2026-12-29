@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import unittest
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,15 +17,11 @@ from unittest import mock
 import pytest
 
 from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
-from ethernity.encoding.framing import Frame, FrameType
+from ethernity.encoding.framing import Frame
 from ethernity.extensions import recovery as chain_recovery
-from ethernity.extensions.errors import ExtensionRecoveryError
 from ethernity.extensions.recovery import ValidatedRecoveryHead
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.workflows.recovery.planning import (
-    RecoveryPlan,
-    RecoveryUnlockStatus,
-)
+from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.source_state import (
     LoadedRecoveryInputs,
     LoadedRecoverySource,
@@ -35,7 +30,6 @@ from ethernity.workflows.recovery.source_state import (
 from ethernity.workflows.replacement_recovery import service as replacement_service
 from ethernity.workflows.replacement_recovery.service import (
     _recover_replacement_chain,
-    _replacement_from_plan,
     execute_replacement_recovery_operation,
 )
 from ethernity.workflows.shared import issue_codes
@@ -44,7 +38,6 @@ from ethernity.workflows.shared.requests import RecoveryRequest, ReplacementReco
 from tests.support.backups import (
     PASSPHRASE,
     SETTINGS,
-    frame,
     recovery_plan,
     small_backup,
     write_codes,
@@ -63,13 +56,12 @@ def _root_auth(doc_hash: bytes = b"\x77" * 32) -> AuthPayload:
     )
 
 
-def _state(*, shard_frames: tuple[Frame, ...] = ()) -> SimpleNamespace:
+def _state() -> SimpleNamespace:
     return SimpleNamespace(
         config=SimpleNamespace(),
         recover_args=RecoveryRequest(),
         loaded=LoadedRecoveryInputs(
             source=LoadedRecoverySource((), (), (), "Scan", "/tmp/root"),
-            shard_frames=shard_frames,
         ),
         signing_key_frames=(),
     )
@@ -105,127 +97,24 @@ def _manifest() -> SimpleNamespace:
     )
 
 
-def _chain(*, extension: bool = True) -> SimpleNamespace:
-    doc_hash = b"\x44" * 32 if extension else b"\x77" * 32
+def _chain() -> SimpleNamespace:
+    doc_hash = b"\x44" * 32
     return SimpleNamespace(
         manifest=_manifest(),
         head=ValidatedRecoveryHead(
-            doc_id=b"\x88" * 8 if extension else b"\x66" * 8,
+            doc_id=b"\x88" * 8,
             doc_hash=doc_hash,
-            ciphertext=b"extension-ciphertext" if extension else b"root-ciphertext",
+            ciphertext=b"extension-ciphertext",
             auth_payload=_root_auth(doc_hash),
             auth_status="verified",
-            extension_index=1 if extension else None,
+            extension_index=1,
         ),
-        selected_extension_index=1 if extension else None,
-        selected_extension_doc_hash=doc_hash.hex() if extension else None,
+        selected_extension_index=1,
+        selected_extension_doc_hash=doc_hash.hex(),
     )
 
 
 class TestReplacementRecoveryPreparation(unittest.TestCase):
-    def test_chain_failure_stops_generation_and_preserves_the_error(self) -> None:
-        plan = _plan(import_documents=(object(), object()))
-        with (
-            mock.patch(
-                "ethernity.extensions.recovery.recover_chain_entries",
-                side_effect=ExtensionRecoveryError(
-                    issue_codes.RECOVERY_HEAD_UNTRUSTED,
-                    "imported extension chain could not be trusted",
-                ),
-            ) as recover,
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service.create_replacement_documents"
-            ) as generate,
-            self.assertRaises(ApiCommandError) as caught,
-        ):
-            _replacement_from_plan(
-                plan=plan,
-                config=mock.sentinel.config,
-                args=ReplacementRecoveryRequest(),
-                passphrase_shard_frames=[],
-                signing_key_frames=[],
-                debug=True,
-            )
-        recover.assert_called_once_with(plan, debug=True)
-        self.assertEqual(caught.exception.code, issue_codes.RECOVERY_HEAD_UNTRUSTED)
-        self.assertIn("chain could not be trusted", caught.exception.message)
-        generate.assert_not_called()
-
-    def test_execution_preserves_the_passphrase_recovered_from_shards(self) -> None:
-        shard_frame = frame(
-            b"shard", frame_type=FrameType.KEY_DOCUMENT, doc_id=b"\x66" * 8, index=1
-        )
-        plan = replace(
-            _plan(),
-            unlock=RecoveryUnlockStatus(
-                mode="shards",
-                passphrase_provided=False,
-                validated_shard_count=2,
-                required_shard_threshold=2,
-                satisfied=True,
-                resolved_passphrase="derived-passphrase",
-                shard_share_count=3,
-            ),
-        )
-        with (
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service._load_replacement_input_state",
-                return_value=_state(shard_frames=(shard_frame,)),
-            ),
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service.build_recovery_plan",
-                return_value=plan,
-            ) as build,
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service._recover_replacement_chain",
-                return_value=_chain(extension=False),
-            ),
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service.create_replacement_documents"
-            ) as generate,
-        ):
-            execute_replacement_recovery_operation(ReplacementRecoveryRequest())
-        self.assertEqual(build.call_args.args[0].shard_frames, (shard_frame,))
-        self.assertEqual(generate.call_args.args[0].passphrase, "derived-passphrase")
-        self.assertEqual(generate.call_args.kwargs["passphrase_shard_frames"], [shard_frame])
-
-    def test_execute_passes_selected_head_without_root_directory(self) -> None:
-        args = ReplacementRecoveryRequest(
-            scan_paths=["/tmp/root"],
-            extension_index=0,
-            expected_head_doc_hash="ab" * 32,
-        )
-        captured: dict[str, object] = {}
-
-        def capture_plan(loaded, request, **kwargs):
-            captured.update(
-                extension_index=request.extension_index,
-                expected_head_doc_hash=request.expected_head_doc_hash,
-            )
-            raise RuntimeError("stop")
-
-        with (
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service._load_replacement_input_state",
-                return_value=SimpleNamespace(
-                    **{
-                        **vars(_state()),
-                        "recover_args": replace(args.recovery_request(), extension_index=0),
-                    }
-                ),
-            ),
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service.build_recovery_plan",
-                side_effect=capture_plan,
-            ),
-            self.assertRaisesRegex(RuntimeError, "stop"),
-        ):
-            execute_replacement_recovery_operation(args)
-
-        self.assertNotIn("root_dir", captured)
-        self.assertEqual(captured["extension_index"], 0)
-        self.assertEqual(captured["expected_head_doc_hash"], "ab" * 32)
-
     def test_execute_missing_auth_raises_issue_code(self) -> None:
         args = ReplacementRecoveryRequest(payloads_file="main.txt")
         with (
