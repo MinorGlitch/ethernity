@@ -1,9 +1,10 @@
 """Documents for the tests of the printed pages: their inputs, their layout and the finished PDF.
 
-``inputs_for`` gives the inputs of any document. ``write_design`` makes a small design outside the
-package, for template settings that no built-in design uses. ``plain`` and ``lay_out`` make a
-recovery document that is only fallback lines, and ``long_recovery`` makes that of a built-in
-design with a main frame of any size.
+``inputs_for`` gives the inputs of any document, a small one, and ``sample_document`` those of the
+larger samples of the baseline script. ``changed_design`` changes a built-in design for one test,
+and ``write_design`` makes a small design outside the package, for template settings that no
+built-in design uses. ``plain`` and ``lay_out`` make a recovery document that is only fallback
+lines, and ``long_recovery`` makes that of a built-in design with a main frame of any size.
 
 pytest loads this module as a plugin, for its fixtures. They reuse what never changes, and every
 PDF is still checked. A test asks for a fixture by its name and does not import it.
@@ -12,6 +13,7 @@ PDF is still checked. A test asks for a fixture by its name and does not import 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import cache, lru_cache
 from pathlib import Path
@@ -27,11 +29,10 @@ from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inp
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
 from ethernity.page_sizes import PaperSize, resolve_paper_size
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.design_style import load_design_style
+from ethernity.render.design_style import load_design_style, load_page_template
 from ethernity.render.direct_pdf import document_inputs, engine
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan, build_document_surface
-from ethernity.render.direct_pdf.engine import plan_document
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.doc_types import DOC_TYPE_RECOVERY
@@ -44,7 +45,7 @@ from ethernity.render.types import (
     RenderResult,
     ShardPosition,
 )
-from tests.support.samples import A4, CODE_KINDS, SHARD_KINDS, TYPED_KINDS
+from tests.support.samples import A4, CODE_KINDS, SHARD_KINDS, TYPED_KINDS, paper_id
 
 
 def inputs_for(
@@ -88,6 +89,13 @@ def inputs_for(
         if kind in TYPED_KINDS
         else (),
     )
+
+
+def sample_document(
+    output: Path, design: str, kind: str, paper: str | PaperSize = A4
+) -> RenderInputs:
+    """Return the inputs of the sample that the baseline script prints, for a PDF at ``output``."""
+    return build_sample_inputs(VisualBaselineCase(design, kind, paper_id(paper)), output)
 
 
 def with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
@@ -154,8 +162,7 @@ def printed_sample(tmp_path_factory, _qr_images) -> PrintedSamples:
     @cache
     def render(design: str, kind: str, paper: PaperSize) -> PrintedSample:
         name = f"{design}-{kind}-{paper.name}"
-        case = VisualBaselineCase(design, kind, paper.name)
-        inputs = build_sample_inputs(case, root / f"{name}.pdf")
+        inputs = sample_document(root / f"{name}.pdf", design, kind, paper)
         layout_path = root / f"{name}.json"
         # A fixture of a module asks for samples before ``reuse_qr_images`` is active.
         with pytest.MonkeyPatch.context() as patch:
@@ -191,6 +198,27 @@ def rendered_sample(tmp_path: Path, printed_sample: PrintedSamples) -> SampleCop
         return replace(shared.inputs, output_path=path), copied_result
 
     return copy
+
+
+def changed_design(
+    monkeypatch: pytest.MonkeyPatch,
+    design: str,
+    kind: str,
+    change: Callable[[dict], None],
+    *,
+    paper: PaperSize = A4,
+) -> None:
+    """Print every document of a test with this design, changed as an external template may be.
+
+    ``change`` gets the layout of this kind of document as data. That is the layout of another kind
+    where the design uses it for both, and both are then changed.
+    """
+    data = load_page_template(design, paper).model_dump()
+    documents = data["documents"]
+    documents[kind] = layout = documents[documents[kind].get("use", kind)]
+    change(layout)
+    template = Template.model_validate_json(json.dumps(data))
+    monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
 
 
 INK = "#14285a"
@@ -236,7 +264,7 @@ def plan_elements(
 
     directory = write_design(root, list(elements), components)
     inputs = inputs_for(directory, str(directory), "main", size=size)
-    (page,) = plan_document(build_document_surface(inputs), inputs).page_plans
+    (page,) = lay_out_document(inputs).plan.page_plans
     return {plan.component_id.removeprefix("p1-"): plan for plan in page.plans}
 
 
@@ -353,7 +381,7 @@ def lines_of(plans: list[PaintPlan]) -> list[Line]:
 
 @dataclass(frozen=True)
 class LaidOut:
-    """A recovery document laid out, with the surface that measured it."""
+    """A document laid out, with the surface that measured it."""
 
     inputs: RenderInputs
     surface: PdfSurface
@@ -366,6 +394,12 @@ class LaidOut:
         """Return the one plan of a page whose name ends like this."""
         (found,) = (plan for plan in self.page(number) if plan.component_id.endswith(name))
         return found
+
+
+def lay_out_document(inputs: RenderInputs) -> LaidOut:
+    """Lay out a document as it is printed, without painting it."""
+    surface = build_document_surface(inputs)
+    return LaidOut(inputs, surface, engine.plan_document(surface, inputs))
 
 
 def lay_out(
@@ -384,9 +418,7 @@ def lay_out(
     sections = tuple(
         FallbackSection(f"FRAME {i}" if titled else None, frame) for i, frame in enumerate(frames)
     )
-    inputs = replace(inputs, frames=frames, fallback_sections=sections)
-    surface = build_document_surface(inputs)
-    return LaidOut(inputs, surface, engine.plan_document(surface, inputs))
+    return lay_out_document(replace(inputs, frames=frames, fallback_sections=sections))
 
 
 def characters_of(byte_count: int) -> int:
@@ -444,18 +476,21 @@ __all__ = [
     "ROW_MM",
     "STYLES",
     "SampleCopies",
+    "changed_design",
     "characters_in",
     "characters_of",
     "edges",
     "ink_outside",
     "inputs_for",
     "lay_out",
+    "lay_out_document",
     "lines_of",
     "load_elements",
     "long_recovery",
     "plain",
     "plan_elements",
     "render_elements",
+    "sample_document",
     "width_for",
     "with_codes",
     "write_design",
