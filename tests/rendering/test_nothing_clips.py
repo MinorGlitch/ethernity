@@ -20,11 +20,16 @@ from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
 from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_public_key
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.render.backend_dispatch import plan_qr_pages, render_frames_to_pdf
+from ethernity.render.backend_dispatch import (
+    plan_document_summary,
+    plan_qr_pages,
+    render_frames_to_pdf,
+)
 from ethernity.render.checks import validate_fallback_text_in_pdf
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
+from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import with_codes
 from tests.support.samples import (
     A5,
@@ -224,10 +229,7 @@ def _over_shape(name, is_image, rect, order, shape):
 
 def _whole(tmp_path, inputs):
     """Print a document: nothing is cut off, and its fallback text reads back as it was given."""
-    _is_whole(inputs, *_printed(tmp_path, inputs))
-
-
-def _is_whole(inputs, result, layout):
+    result, layout = _printed(tmp_path, inputs)
     assert _faults(layout) == []
     if inputs.doc_type in TYPED_KINDS:
         validate_fallback_text_in_pdf(
@@ -236,6 +238,28 @@ def _is_whole(inputs, result, layout):
             fallback_sections=inputs.fallback_sections,
             fallback_summary=result.fallback_summary,
         )
+
+
+def _is_what_was_planned(inputs, result):
+    """The finished PDF shows its inputs, and planning alone tells what is in it."""
+    validate_rendered_pdf_document(
+        inputs=inputs,
+        result=result,
+        document_label=f"{inputs.design_name} {inputs.doc_type} {inputs.page_size.name}",
+    )
+    assert plan_document_summary(inputs) == result.document_summary
+
+
+def _brings_its_fonts(path):
+    """Every page has fonts, and the file of each one is in the PDF."""
+    for page in PdfReader(path).pages:
+        fonts = page["/Resources"]["/Font"]
+        assert fonts
+        for reference in fonts.values():
+            font = reference.get_object()
+            assert font["/Subtype"] == "/Type0", font["/BaseFont"]
+            descriptor = font["/DescendantFonts"][0].get_object()["/FontDescriptor"]
+            assert descriptor["/FontFile2"].get_data(), font["/BaseFont"]
 
 
 def _faults(layout):
@@ -259,13 +283,14 @@ def test_long_values_are_printed_whole(tmp_path, design, kind, size):
         assert "you need no earlier update" in text
 
 
-@pytest.mark.parametrize(
-    "design,kind,size",
-    every_document(kinds=(*TYPED_KINDS, "main", "kit"), papers=PAPERS),
-)
+@pytest.mark.parametrize("design,kind,size", every_document(papers=PAPERS))
 def test_sample_is_printed_whole(printed_sample, design, kind, size):
+    """Make every check that holds for any document on one print of each."""
     sample = printed_sample(design, kind, size)
-    _is_whole(sample.inputs, sample.result, sample.layout())
+
+    assert _faults(sample.layout()) == []
+    _is_what_was_planned(sample.inputs, sample.result)
+    _brings_its_fonts(sample.path)
 
 
 @pytest.mark.parametrize("codes", CODES)
@@ -274,7 +299,8 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
     page = plan_qr_pages(design, size, kind).first.capacity
     count = {"one": 1, "a-page": page, "a-page-and-one": page + 1, "120": 120}[codes]
 
-    layout = _layout(tmp_path, with_codes(_sample(tmp_path, design, kind, size), count))
+    inputs = with_codes(_sample(tmp_path, design, kind, size), count)
+    result, layout = _printed(tmp_path, inputs)
 
     codes_of = [
         [part["rect"] for part in sheet["components"] if part["component_type"] == "image"]
@@ -285,6 +311,8 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
         assert all(_inside(rect, sheet["rect"], 0) for rect in printed)
         assert not any(_overlap(first, second) for first, second in combinations(printed, 2))
     assert _faults(layout) == []
+    if codes == "one":
+        _is_what_was_planned(inputs, result)
 
 
 @pytest.mark.parametrize("rows", tuple(FREE_TEXT))
