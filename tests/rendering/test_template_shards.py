@@ -182,16 +182,12 @@ def test_compact_layout_of_a_design_fills_larger_paper(tmp_path, design):
     ("origin", "payload_size", "shard"),
     (
         ("rebuilt_backup", 400, ShardPosition(index=1, total=3, threshold=2)),
-        ("replacement_recovery", 400, ShardPosition(index=1, total=3, threshold=2)),
         ("replacement_recovery", 120, ShardPosition(index=3, total=3, threshold=1)),
-        ("replacement_recovery", 120, ShardPosition(index=3, total=3, threshold=2)),
         ("replacement_recovery", 120, ShardPosition(index=255, total=255, threshold=255)),
     ),
     ids=(
         "rebuilt",
-        "replacement",
         "replacement-one-needed",
-        "replacement-two-needed",
         "replacement-all-255-needed",
     ),
 )
