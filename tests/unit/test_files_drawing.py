@@ -404,14 +404,14 @@ def test_a_name_with_wide_letters_or_signs_of_a_terminal_stays_in_its_place() ->
         cells = still(saved(files), size)
         lines = [row for row in cells if any(cell.letter == "✓" for cell in row)][1:]
         marks = [[x for x, cell in enumerate(line) if cell.letter == "✓"] for line in lines]
-        assert sum(map(len, marks)) == 3
+        assert sum(map(len, marks)) == 3, size
         for line, ticks in zip(lines, marks, strict=True):
-            assert all(line[x + 1].letter == " " != line[x + 2].letter for x in ticks)
+            assert all(line[x + 1].letter == " " != line[x + 2].letter for x in ticks), size
             # Each paper is in one of the columns of the first row.
-            assert set(ticks) <= set(marks[0])
-        assert len({after - before for before, after in pairwise(marks[0])}) == 1
-        assert shown_text("\x1b") in text_of(lines[0][marks[0][1] :])
-        assert "\u202e" not in words_of(cells)
+            assert set(ticks) <= set(marks[0]), size
+        assert len({after - before for before, after in pairwise(marks[0])}) == 1, size
+        assert shown_text("\x1b") in text_of(lines[0][marks[0][1] :]), size
+        assert "\u202e" not in words_of(cells), size
 
 
 @pytest.mark.parametrize("files", SETS.values(), ids=SETS)

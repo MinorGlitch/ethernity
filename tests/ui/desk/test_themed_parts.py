@@ -85,7 +85,7 @@ async def test_paper_that_waits_can_be_seen(name: str) -> None:
             picture.facts = facts
             cells = draw(picture, size)
             halves = [half for line in cells for cell in line for half in (cell.upper, cell.lower)]
-            assert _faint(halves, ground) == {}
+            assert _faint(halves, ground) == {}, size
 
 
 @pytest.mark.parametrize("name", EVERY_LOOK)

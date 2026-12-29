@@ -330,9 +330,9 @@ async def test_every_sheet_that_can_be_in_a_scan_is_drawn_whatever_the_update_ma
         for kind, name in (("sheet", "SHARD 5"), ("signing_sheet", "KEY SHARD 5")):
             # More sheets than this update knows of.
             drawn = screen.job.draw(DocumentPages(kind=kind, pages=1, number=5, total=6))
-            assert (drawn.kind, drawn.name) == (kind, name)
-            assert drawn.page.codes
+            assert (drawn.kind, drawn.name) == (kind, name), kind
+            assert drawn.page.codes, kind
             # The only one, and one of which nobody knows how many there are.
             for number, total in ((1, 1), (1, None)):
                 alone = DocumentPages(kind=kind, pages=1, number=number, total=total)
-                assert screen.job.draw(alone).page.codes
+                assert screen.job.draw(alone).page.codes, kind
