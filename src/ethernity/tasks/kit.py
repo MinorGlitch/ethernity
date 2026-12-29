@@ -54,7 +54,6 @@ from ethernity.tasks.models import (
 from ethernity.tasks.output_checks import (
     check_save_folder,
     existing_output_warning,
-    selected_output_status,
 )
 from ethernity.tasks.page_layout import (
     KIT_RENDER_DOC_TYPES,
@@ -352,10 +351,7 @@ class PrintKitTaskState(BaseModel):
     def _output_status(self) -> TaskSectionStatus:
         if self._output_issue() is not None:
             return "blocked"
-        status = selected_output_status(self.output_path)
-        if status == "missing":
-            return "ready"
-        return status
+        return "warning" if self.output_path.exists() else "ready"
 
     def _output_issue(self) -> TaskIssue | None:
         if not self.output_path.name:

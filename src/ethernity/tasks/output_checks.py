@@ -7,7 +7,7 @@ from typing import Literal, Protocol
 
 from ethernity.tasks.file_scan import absolute_path
 from ethernity.tasks.file_summary import display_path
-from ethernity.tasks.models import TaskIssue, TaskIssueSeverity, TaskSectionStatus
+from ethernity.tasks.models import TaskIssue, TaskIssueSeverity
 from ethernity.workflows.shared.outputs import backup_output_path
 
 ExistingOutputTarget = Literal["pdf_file", "html_file"]
@@ -84,14 +84,6 @@ def _save_folder_issue(
     return TaskIssue(
         code=f"SAVE_FOLDER_{reason}", message=message, severity=severity, section="output"
     )
-
-
-def selected_output_status(path: Path | None) -> TaskSectionStatus:
-    if path is None:
-        return "missing"
-    if path.exists():
-        return "warning"
-    return "ready"
 
 
 def existing_output_warning(
