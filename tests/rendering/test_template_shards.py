@@ -6,6 +6,7 @@ import json
 import shutil
 from dataclasses import replace
 from functools import cache
+from itertools import groupby
 
 import pytest
 from pypdf import PdfReader
@@ -46,13 +47,13 @@ def rendered_shard(tmp_path_factory):
     directory = tmp_path_factory.mktemp("shard-matrix")
 
     @cache
-    def render(design, kind, size, payload_size=900):
+    def render(design, kind, size, payload_size, label="SHARD PAYLOAD"):
         case = baselines.VisualBaselineCase(design, kind, size.name)
-        path = directory / f"{design}-{kind}-{size.name}-{payload_size}.pdf"
+        path = directory / f"{design}-{kind}-{size.name}-{payload_size}-{label}.pdf"
         inputs = baselines.build_sample_inputs(case, path)
         frame = replace(inputs.frames[0], data=b"s" * payload_size)
         inputs = replace(
-            inputs, frames=(frame,), fallback_sections=(FallbackSection("SHARD PAYLOAD", frame),)
+            inputs, frames=(frame,), fallback_sections=(FallbackSection(label, frame),)
         )
         return inputs, render_frames_to_pdf(inputs)
 
@@ -113,44 +114,66 @@ def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design,
     assert _codes_on_whole_pages(inputs.output_path) == (encode_frame(frame),)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("kind", SHARD_KINDS)
-@pytest.mark.parametrize("size", (A4, LETTER), ids=paper_id)
-def test_shard_fallback_panel_is_full_width_and_bottom_anchored(rendered_shard, design, kind, size):
+def _fallback_panel(case, page):
+    """Return the place of the panel behind the lines: as wide as the page has it, and low."""
+    interior = [
+        c.rect.width_mm
+        for c in page.components
+        if c.component_type in {"panel", "rule"} and c.rect.width_mm < page.rect.width_mm - 2.0
+    ]
+    assert interior
+    (panel,) = (
+        c.rect
+        for c in page.components
+        if c.component_type == "panel"
+        and baselines.is_fallback_component(case, c.component_id, "panel")
+    )
+    assert panel.width_mm >= max(interior) - 1.0
+    assert panel.x_mm - page.rect.x_mm == pytest.approx(
+        page.rect.right_mm - panel.right_mm, abs=1.0
+    )
+    assert panel.bottom_mm >= page.rect.y_mm + page.rect.height_mm * 0.8
+    return panel
+
+
+def _columns_of_full_lines(case, page):
+    """Return the words of the lines, column by column. Each line but the last fills its room."""
+    lines = [
+        c
+        for c in page.components
+        if baselines.is_fallback_component(case, c.component_id, "payload")
+        and c.used_rect is not None
+    ]
+    lines.sort(key=lambda line: (round(line.rect.x_mm, 2), line.rect.y_mm))
+    columns = [list(found) for _, found in groupby(lines, lambda line: round(line.rect.x_mm, 2))]
+    assert columns
+    for column in columns:
+        for line in column[:-1] or column:
+            assert line.used_rect.width_mm >= line.rect.width_mm * 0.78
+    return columns
+
+
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=(A4, LETTER)))
+def test_fallback_panel_of_a_shard_is_wide_and_low_and_its_lines_fill_it(
+    rendered_shard, design, kind, size
+):
+    """Print a small shard, whose text has no label, and the largest one."""
     case = baselines.VisualBaselineCase(design, kind, size.name)
+    _, small = rendered_shard(design, kind, size, 400, label=None)
+    _, largest = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
+    (small_page,), (largest_page,) = small.layout_report.pages, largest.layout_report.pages
 
-    def fallback_container(result):
-        assert result.layout_report is not None
-        assert len(result.layout_report.pages) == 1
-        page = result.layout_report.pages[0]
-        interior = [
-            c.rect.width_mm
-            for c in page.components
-            if c.component_type in {"panel", "rule"} and c.rect.width_mm < page.rect.width_mm - 2.0
-        ]
-        assert interior
-        panels = [
-            c.rect
-            for c in page.components
-            if c.component_type == "panel"
-            and baselines.is_fallback_component(case, c.component_id, "panel")
-        ]
-        assert len(panels) == 1
-        panel = panels[0]
-        assert panel.width_mm >= max(interior) - 1.0
-        assert panel.x_mm - page.rect.x_mm == pytest.approx(
-            page.rect.right_mm - panel.right_mm, abs=1.0
-        )
-        assert panel.bottom_mm >= page.rect.y_mm + page.rect.height_mm * 0.8
-        return panel
+    small_panel, largest_panel = (
+        _fallback_panel(case, page) for page in (small_page, largest_page)
+    )
+    assert small_panel.x_mm == pytest.approx(largest_panel.x_mm, abs=0.1)
+    assert small_panel.width_mm == pytest.approx(largest_panel.width_mm, abs=0.1)
+    assert small_panel.bottom_mm == pytest.approx(largest_panel.bottom_mm, abs=0.1)
+    assert small_panel.height_mm <= largest_panel.height_mm
 
-    _, normal = rendered_shard(design, kind, size)
-    _, maximum = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
-    normal_panel, maximum_panel = fallback_container(normal), fallback_container(maximum)
-    assert normal_panel.x_mm == pytest.approx(maximum_panel.x_mm, abs=0.1)
-    assert normal_panel.width_mm == pytest.approx(maximum_panel.width_mm, abs=0.1)
-    assert normal_panel.bottom_mm == pytest.approx(maximum_panel.bottom_mm, abs=0.1)
-    assert normal_panel.height_mm <= maximum_panel.height_mm
+    (column,) = _columns_of_full_lines(case, small_page)
+    assert column[0].rect.width_mm >= small_panel.width_mm * 0.75
+    assert len(_columns_of_full_lines(case, largest_page)) <= 2
 
 
 @pytest.mark.parametrize("design", DESIGNS)
