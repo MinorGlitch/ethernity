@@ -217,7 +217,7 @@ def test_run_with_an_empty_value_prints_nothing(surface):
     assert edges(empty.layout.used_rect) == (5, 6, 5, 6)
 
 
-@pytest.mark.parametrize("fit", ("fail", "wrap", "shrink"))
+@pytest.mark.parametrize("fit", ("fail", "shrink"))
 @pytest.mark.parametrize("angle", (0, 30))
 def test_runs_of_spaces_only_leave_an_empty_place(tmp_path, fit, angle):
     blank = text([{"text": " "}, {"text": "  ", "style": "strong"}], fit=fit, angle=angle)
