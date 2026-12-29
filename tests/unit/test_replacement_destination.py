@@ -3,12 +3,11 @@
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 
-from ethernity.run.cli import cli
 from ethernity.tasks.models import TaskValidationError
 from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.workflows.replacement_recovery import service
+from tests.support.commands import run_command
 
 
 def _state(output: Path | None) -> ReplaceRecoveryDocsTaskState:
@@ -125,8 +124,7 @@ def test_command_reports_conflict_before_execution(tmp_path, monkeypatch, mode) 
         "execute",
         lambda _state: pytest.fail("Blocked command reached execution"),
     )
-    result = CliRunner().invoke(
-        cli,
+    result = run_command(
         [
             "replace-recovery-docs",
             "--scan",
@@ -135,12 +133,12 @@ def test_command_reports_conflict_before_execution(tmp_path, monkeypatch, mode) 
             "secret",
             "--allow-stale-head",
             "--output-dir",
-            str(output),
+            output,
             mode,
         ],
+        expect=1,
     )
 
-    assert result.exit_code == 1
     message = " ".join(result.output.split())
     assert "Error: Replace recovery documents is not ready." in message
     assert "choose a new folder" in message

@@ -7,7 +7,6 @@ from contextlib import chdir
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 from textual import constants
 from textual.message import Message
 from textual.notifications import Notify
@@ -15,7 +14,7 @@ from textual.notifications import Notify
 from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.run_screen import RunScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.run.cli import cli
+from tests.support.commands import run_command
 from tests.support.desk import desk, on_the_desk, open_desk, quick_clock, some_records
 
 pytestmark = pytest.mark.portability
@@ -59,10 +58,9 @@ def test_a_backup_made_on_the_desk_is_restored_from_its_pages_and_two_sheets(
 
     [backup] = records.glob("backup-*")
     first, _, third = sorted(backup.glob("shard-*.pdf"))
-    command = ["restore", "--scan", str(backup / "qr_document.pdf")]
-    command += ["--recovery-document", str(first), "--recovery-document", str(third)]
-    result = CliRunner().invoke(cli, [*command, "--output", str(restored), "--yes"])
-    assert result.exit_code == 0, result.output
+    command = ["restore", "--scan", backup / "qr_document.pdf"]
+    command += ["--recovery-document", first, "--recovery-document", third]
+    run_command([*command, "--output", restored, "--yes"])
     del before["keys.kdbx"]
     assert contents(restored) == before
 
@@ -152,8 +150,6 @@ def test_a_backup_with_your_own_passphrase_is_restored_and_nothing_tells_the_pas
 
     secret = tmp_path / "secret.txt"
     secret.write_text(PASSPHRASE, encoding="utf-8")
-    command = ["restore", "--scan", str(backup / "qr_document.pdf")]
-    command += ["--passphrase-file", str(secret), "--output", str(restored), "--yes"]
-    result = CliRunner().invoke(cli, command)
-    assert result.exit_code == 0, result.output
+    command = ["restore", "--scan", backup / "qr_document.pdf"]
+    run_command([*command, "--passphrase-file", secret, "--output", restored, "--yes"])
     assert [path.read_bytes() for path in restored.rglob("*") if path.is_file()] == [before]

@@ -6,12 +6,11 @@ from contextlib import chdir
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 from pypdf import PdfReader
 
 from ethernity.app.desk.app import DeskApp
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.run.cli import cli
+from tests.support.commands import run_command
 from tests.support.desk import on_the_desk, open_desk, quick_clock
 
 # Not one of the portability tests: their run has no built recovery kit to print.
@@ -66,9 +65,8 @@ def test_a_kit_made_on_the_desk_has_the_pages_of_the_one_from_the_command(
     (folder / NAME).write_bytes(b"old")
 
     other = tmp_path / "command.pdf"
-    command = ["print-kit", "--output", str(other), "--variant", "scanner", "--paper", "LETTER"]
-    result = CliRunner().invoke(cli, [*command, "--yes"])
-    assert result.exit_code == 0, result.output
+    command = ["print-kit", "--output", other, "--variant", "scanner", "--paper", "LETTER"]
+    run_command([*command, "--yes"])
     pages = len(PdfReader(other).pages)
 
     make_kit(folder, pages)

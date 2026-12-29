@@ -5,10 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 from pypdf import PdfReader
 
-from ethernity.run.cli import cli
+from tests.support.commands import run_command
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
 
@@ -22,11 +21,6 @@ def contents(folder: Path) -> dict[str, bytes]:
     return {path.relative_to(folder).as_posix(): path.read_bytes() for path in files}
 
 
-def run(*command: str | Path) -> None:
-    result = CliRunner().invoke(cli, [*map(str, command), "--yes"])
-    assert result.exit_code == 0, result.output
-
-
 def back_up_twice(tmp_path: Path, old: Path) -> dict[str, bytes]:
     """Make a backup with sheets and one update of it, both in ``old``, with ``ethernity run``."""
 
@@ -35,13 +29,24 @@ def back_up_twice(tmp_path: Path, old: Path) -> dict[str, bytes]:
     (records / "legal" / "will.pdf").write_bytes(bytes(range(256)) * 4)
     (records / "notes.txt").write_bytes(b"The key is under the third pot.\n")
     where = ("--input-dir", records, "--base-dir", records)
-    run("backup", *where, "--output-dir", old, "--qr-chunk-size", SIZE)
+    run_command(["backup", *where, "--output-dir", old, "--qr-chunk-size", SIZE, "--yes"])
     [original] = old.glob("backup-*")
     (records / "notes.txt").write_bytes(b"The key is under the fourth pot.\n")
     (records / "legal" / "deed.pdf").write_bytes(b"deed" * 100)
     pages = [part for sheet in _sheets(original)[:2] for part in ("--recovery-document", sheet)]
     pages += ["--scan", original / "qr_document.pdf", "--allow-stale-head"]
-    run("add-files", *pages, *where, "--output-dir", old / "update-01", "--qr-chunk-size", SIZE)
+    run_command(
+        [
+            "add-files",
+            *pages,
+            *where,
+            "--output-dir",
+            old / "update-01",
+            "--qr-chunk-size",
+            SIZE,
+            "--yes",
+        ]
+    )
     return contents(records)
 
 
@@ -94,5 +99,5 @@ def test_a_backup_with_an_update_is_rebuilt_on_the_desk_and_restores_the_same_fi
     assert contents(work / "old") == old
     unlock = [part for sheet in sheets[:2] for part in ("--recovery-document", sheet)]
     back = tmp_path / "back"
-    run("restore", "--scan", made / "qr_document.pdf", *unlock, "--output", back)
+    run_command(["restore", "--scan", made / "qr_document.pdf", *unlock, "--output", back, "--yes"])
     assert contents(back) == newest

@@ -5,11 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 from pypdf import PdfReader
 
 from ethernity.app.desk.run_screen import RunScreen
-from ethernity.run.cli import cli
+from tests.support.commands import run_command
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
 
@@ -19,11 +18,6 @@ pytestmark = pytest.mark.portability
 def contents(folder: Path) -> dict[str, bytes]:
     files = (path for path in folder.rglob("*") if path.is_file())
     return {path.relative_to(folder).as_posix(): path.read_bytes() for path in files}
-
-
-def run(*arguments: str | Path) -> None:
-    result = CliRunner().invoke(cli, [*map(str, arguments), "--yes"])
-    assert result.exit_code == 0, result.output
 
 
 def pages(folder: Path) -> int:
@@ -70,7 +64,9 @@ def test_files_added_on_the_desk_are_restored_from_the_paper(
     records.mkdir()
     (records / "notes.txt").write_bytes(b"The key is under the third pot.\n")
     desk = tmp_path / "desk"
-    run("backup", "--input-dir", records, "--base-dir", records, "--output-dir", desk)
+    run_command(
+        ["backup", "--input-dir", records, "--base-dir", records, "--output-dir", desk, "--yes"]
+    )
     [backup] = desk.glob("backup-*")
     before = contents(backup)
     (desk / "insurance.txt").write_bytes(b"Policy 7781\n" * 20)
@@ -88,7 +84,7 @@ def test_files_added_on_the_desk_are_restored_from_the_paper(
     codes = (path for folder in (backup, update) for path in folder.glob("qr_document*.pdf"))
     scans = [word for path in codes for word in ("--scan", path)]
     restored = tmp_path / "restored"
-    run("restore", *scans, *sheets, "--output", restored)
+    run_command(["restore", *scans, *sheets, "--output", restored, "--yes"])
     assert contents(restored) == {
         "notes.txt": (records / "notes.txt").read_bytes(),
         "insurance.txt": (desk / "insurance.txt").read_bytes(),

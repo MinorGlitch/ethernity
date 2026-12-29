@@ -6,17 +6,16 @@ import webbrowser
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 
 import ethernity.main as root_entrypoint
 from ethernity import desktop
 from ethernity.app.desk.app import DeskApp
 from ethernity.core.app_paths import user_config_file_path
 from ethernity.main import main
-from ethernity.run.cli import cli
 from ethernity.tasks.first_setup import NO_SETUP_ENV
 from ethernity.tasks.models import TaskExecutionResult
 from ethernity.tasks.update_check import NO_UPDATE_CHECK_ENV
+from tests.support.commands import run_command
 
 
 def test_root_help_points_to_new_terminal_app_and_runner(capsys) -> None:
@@ -165,10 +164,7 @@ def test_run_backup_preview_uses_task_model(tmp_path: Path, monkeypatch) -> None
     folder = tmp_path / "work"
     folder.mkdir()
     monkeypatch.chdir(folder)
-    runner = CliRunner()
-
-    result = runner.invoke(
-        cli,
+    result = run_command(
         [
             "backup",
             "--input",
@@ -176,10 +172,9 @@ def test_run_backup_preview_uses_task_model(tmp_path: Path, monkeypatch) -> None
             "--output-dir",
             "backup-out",
             "--preview",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert "Files" in result.output
     assert "Documents to create" in result.output
     assert "3 shards" in result.output
@@ -187,7 +182,6 @@ def test_run_backup_preview_uses_task_model(tmp_path: Path, monkeypatch) -> None
 
 
 def test_run_shard_count_options_reject_values_above_shamir_limit() -> None:
-    runner = CliRunner()
     cases = (
         ["backup", "--recovery-count", "256"],
         ["add-files", "--recovery-count", "256"],
@@ -195,9 +189,8 @@ def test_run_shard_count_options_reject_values_above_shamir_limit() -> None:
     )
 
     for args in cases:
-        result = runner.invoke(cli, args)
+        result = run_command(args, expect=2)
 
-        assert result.exit_code == 2
         assert "255" in result.output
 
 
@@ -213,10 +206,7 @@ def test_run_backup_yes_executes_task_model(monkeypatch) -> None:
         )
 
     monkeypatch.setattr("ethernity.tasks.backup.BackupTaskState.execute", fake_execute)
-    runner = CliRunner()
-
-    result = runner.invoke(
-        cli,
+    result = run_command(
         [
             "backup",
             "--input",
@@ -228,10 +218,9 @@ def test_run_backup_yes_executes_task_model(monkeypatch) -> None:
             "--passphrase-words",
             "18",
             "--yes",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert len(calls) == 1
     assert calls[0].input_paths
     assert calls[0].qr_chunk_size == 384
@@ -250,10 +239,7 @@ def test_run_backup_zero_recovery_count_disables_passphrase_shards(monkeypatch) 
         return TaskExecutionResult(status="succeeded", message="Backup documents created.")
 
     monkeypatch.setattr("ethernity.tasks.backup.BackupTaskState.execute", fake_execute)
-    runner = CliRunner()
-
-    result = runner.invoke(
-        cli,
+    run_command(
         [
             "backup",
             "--input",
@@ -261,10 +247,9 @@ def test_run_backup_zero_recovery_count_disables_passphrase_shards(monkeypatch) 
             "--recovery-count",
             "0",
             "--yes",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert len(calls) == 1
     assert calls[0].recovery_method == "single_phrase"
     assert calls[0].shard_count == 0
@@ -280,10 +265,7 @@ def test_run_restore_yes_executes_task_model(monkeypatch) -> None:
         return TaskExecutionResult(status="succeeded", message="Recovered files written.")
 
     monkeypatch.setattr("ethernity.tasks.restore.RestoreTaskState.execute", fake_execute)
-    runner = CliRunner()
-
-    result = runner.invoke(
-        cli,
+    result = run_command(
         [
             "restore",
             "--scan",
@@ -295,10 +277,9 @@ def test_run_restore_yes_executes_task_model(monkeypatch) -> None:
             "--output",
             "recovered",
             "--yes",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert len(calls) == 1
     assert calls[0].source_paths
     assert calls[0].auth_text_file == Path("auth.txt")
@@ -319,10 +300,7 @@ def test_run_add_files_yes_executes_task_model(monkeypatch) -> None:
         "ethernity.tasks.add_files.AddFilesTaskState.prepare_review",
         lambda _self, *, force=False: None,
     )
-    runner = CliRunner()
-
-    result = runner.invoke(
-        cli,
+    result = run_command(
         [
             "add-files",
             "--scan",
@@ -344,10 +322,9 @@ def test_run_add_files_yes_executes_task_model(monkeypatch) -> None:
             "--recovery-count",
             "5",
             "--yes",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert len(calls) == 1
     assert calls[0].source_paths == [Path("backup-out")]
     assert calls[0].output_dir == Path("update-out")
@@ -374,8 +351,7 @@ def test_run_add_files_preserves_mixed_document_sources(monkeypatch) -> None:
         lambda _self, *, force=False: None,
     )
 
-    result = CliRunner().invoke(
-        cli,
+    run_command(
         [
             "add-files",
             "--scan",
@@ -395,10 +371,9 @@ def test_run_add_files_preserves_mixed_document_sources(monkeypatch) -> None:
             "--expected-head",
             "ab" * 32,
             "--yes",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert len(calls) == 1
     request = calls[0].to_add_files_request()
     assert request.scan_paths == ("renamed-root.pdf", "scanned-update.png")
@@ -414,10 +389,7 @@ def test_run_rebuild_yes_executes_task_model(monkeypatch) -> None:
         return TaskExecutionResult(status="succeeded", message="Rebuilt backup documents created.")
 
     monkeypatch.setattr("ethernity.tasks.rebuild.RebuildTaskState.execute", fake_execute)
-    runner = CliRunner()
-
-    result = runner.invoke(
-        cli,
+    result = run_command(
         [
             "rebuild",
             "--backup-folder",
@@ -436,10 +408,9 @@ def test_run_rebuild_yes_executes_task_model(monkeypatch) -> None:
             "--output-dir",
             "rebuilt",
             "--yes",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert len(calls) == 1
     assert str(calls[0].output_dir) == "rebuilt"
     assert calls[0].auth_payloads_file == Path("auth-payloads.json")
@@ -466,10 +437,7 @@ def test_run_replace_recovery_docs_yes_executes_task_model(monkeypatch) -> None:
         "ethernity.tasks.replace_recovery_docs.ReplaceRecoveryDocsTaskState.execute",
         fake_execute,
     )
-    runner = CliRunner()
-
-    result = runner.invoke(
-        cli,
+    result = run_command(
         [
             "replace-recovery-docs",
             "--scan",
@@ -480,10 +448,9 @@ def test_run_replace_recovery_docs_yes_executes_task_model(monkeypatch) -> None:
             "replacement-docs",
             "--allow-stale-head",
             "--yes",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert len(calls) == 1
     assert str(calls[0].output_dir) == "replacement-docs"
     assert calls[0].allow_stale_head
@@ -498,10 +465,7 @@ def test_run_print_kit_yes_executes_task_model(monkeypatch) -> None:
         return TaskExecutionResult(status="succeeded", message="Recovery kit created.")
 
     monkeypatch.setattr("ethernity.tasks.kit.PrintKitTaskState.execute", fake_execute)
-    runner = CliRunner()
-
-    result = runner.invoke(
-        cli,
+    result = run_command(
         [
             "print-kit",
             "--output",
@@ -509,10 +473,9 @@ def test_run_print_kit_yes_executes_task_model(monkeypatch) -> None:
             "--qr-chunk-size",
             "512",
             "--yes",
-        ],
+        ]
     )
 
-    assert result.exit_code == 0
     assert len(calls) == 1
     assert str(calls[0].output_path) == "kit.pdf"
     assert calls[0].chunk_size == 512
@@ -528,9 +491,8 @@ def test_run_print_kit_yes_executes_task_model(monkeypatch) -> None:
     ],
 )
 def test_a_command_refuses_an_option_that_was_removed(command: str, option: str) -> None:
-    result = CliRunner().invoke(cli, [command, option])
+    result = run_command([command, option], expect=2)
 
-    assert result.exit_code == 2
     assert f"No such option '{option}'" in result.output
 
 
@@ -539,7 +501,6 @@ def test_run_backup_requires_confirmation(monkeypatch) -> None:
         pytest.fail("Backup must not execute without --yes.")
 
     monkeypatch.setattr("ethernity.tasks.backup.BackupTaskState.execute", unexpected_execute)
-    result = CliRunner().invoke(cli, ["backup", "--input", "secret.txt"])
+    result = run_command(["backup", "--input", "secret.txt"], expect=1)
 
-    assert result.exit_code == 1
     assert "Use --preview to inspect the task or --yes to execute." in result.output

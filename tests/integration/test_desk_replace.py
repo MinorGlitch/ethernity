@@ -5,9 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 
-from ethernity.run.cli import cli
+from tests.support.commands import run_command
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
 
@@ -17,11 +16,6 @@ pytestmark = pytest.mark.portability
 def contents(folder: Path) -> dict[str, bytes]:
     files = (path for path in folder.rglob("*") if path.is_file())
     return {path.relative_to(folder).as_posix(): path.read_bytes() for path in files}
-
-
-def run(*arguments: str | Path) -> None:
-    result = CliRunner().invoke(cli, [*map(str, arguments), "--yes"])
-    assert result.exit_code == 0, result.output
 
 
 async def wait_long_to_see(desk: OpenedBackup, *words: str) -> None:
@@ -57,7 +51,18 @@ def test_new_sheets_made_on_the_desk_open_the_backup_without_any_old_one(
     (records / "legal").mkdir(parents=True)
     (records / "legal" / "will.pdf").write_bytes(bytes(range(256)) * 4)
     (records / "notes.txt").write_bytes(b"The key is under the third pot.\n")
-    run("backup", "--input-dir", records, "--base-dir", records, "--output-dir", tmp_path / "paper")
+    run_command(
+        [
+            "backup",
+            "--input-dir",
+            records,
+            "--base-dir",
+            records,
+            "--output-dir",
+            tmp_path / "paper",
+            "--yes",
+        ]
+    )
     [backup] = (tmp_path / "paper").glob("backup-*")
     before = contents(backup)
     first, _, third = sorted(path.name for path in backup.glob("shard-*.pdf"))
@@ -68,7 +73,9 @@ def test_new_sheets_made_on_the_desk_open_the_backup_without_any_old_one(
     assert len(new) == 5
     sheets = [word for sheet in new[2:] for word in ("--recovery-document", sheet)]
     restored = tmp_path / "restored"
-    run("restore", "--scan", backup / "qr_document.pdf", *sheets, "--output", restored)
+    run_command(
+        ["restore", "--scan", backup / "qr_document.pdf", *sheets, "--output", restored, "--yes"]
+    )
     assert contents(restored) == contents(records)
     # Nothing of the old backup was touched.
     after = contents(backup)

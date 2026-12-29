@@ -7,12 +7,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from click.testing import CliRunner
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.run.cli import cli
 from ethernity.tasks.add_files import AddFilesTaskState
 from ethernity.tasks.models import TaskExecutionResult, TaskResultDetail
 from ethernity.tasks.reviewed import ReviewedTask
@@ -28,6 +26,7 @@ from ethernity.workflows.add_files.service import (
 from ethernity.workflows.recovery.keys import RecoveryTrust
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
+from tests.support.commands import run_command
 
 
 def _valid_config(tmp_path: Path) -> Path:
@@ -627,8 +626,7 @@ def test_run_preview_assesses_add_files_once(monkeypatch) -> None:
         run_calls.append(force)
 
     monkeypatch.setattr(AddFilesTaskState, "prepare_review", record_run_review)
-    result = CliRunner().invoke(
-        cli,
+    run_command(
         [
             "add-files",
             "--scan",
@@ -641,31 +639,29 @@ def test_run_preview_assesses_add_files_once(monkeypatch) -> None:
             "--passphrase",
             "secret",
             "--preview",
-        ],
+        ]
     )
-    assert result.exit_code == 0
     assert run_calls == [True]
 
 
 def test_run_add_files_blocks_execution_when_assessment_fails(tmp_path: Path) -> None:
-    result = CliRunner().invoke(
-        cli,
+    result = run_command(
         [
             "add-files",
             "--scan",
-            str(tmp_path / "missing-backup"),
+            tmp_path / "missing-backup",
             "--output-dir",
             "update",
             "--allow-stale-head",
             "--input",
-            str(tmp_path / "missing-input"),
+            tmp_path / "missing-input",
             "--passphrase",
             "secret",
             "--yes",
         ],
+        expect=1,
     )
 
-    assert result.exit_code == 1
     assert "Add Files is not ready" in result.output
     assert not (tmp_path / "update").exists()
 
@@ -705,9 +701,8 @@ def test_add_files_result_metadata_reaches_text_output(monkeypatch) -> None:
         "--yes",
     ]
 
-    text_result = CliRunner().invoke(cli, command_args)
+    text_result = run_command(command_args)
 
-    assert text_result.exit_code == 0
     assert "New full fingerprint" in text_result.output
     assert "Keep the original backup and every earlier update." in text_result.output
     assert "New chunks" in text_result.output
