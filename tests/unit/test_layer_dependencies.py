@@ -69,20 +69,25 @@ def test_the_desk_does_not_import_what_starts_it() -> None:
     assert not violations, "the desk imports what starts it:\n" + "\n".join(violations)
 
 
-@pytest.mark.parametrize(
-    "source,refused",
-    [
-        ("from ethernity.app.browser import run_browser", True),
-        ("from ethernity.app import desktop_tray", True),
-        ("from ..browser import LocalServer", True),
-        ("import ethernity.app.browser", True),
-        ("from ethernity.app.desktop_tray import run_desktop", True),
-        ("from ethernity.app.desktop_session import publish_activity", False),
-        ("from ethernity.app import output_paths", False),
-        ("from .look import DESK_THEME", False),
-        ("from ethernity.tasks.models import TaskIssue", False),
-    ],
-)
-def test_the_desk_rule_tells_the_launchers_apart(source, refused) -> None:
-    [(_, module)] = _imports_of(source, "ethernity.app.desk", "example.py")
-    assert _starts_the_desk(module) is refused
+def test_the_desk_rule_tells_the_launchers_apart() -> None:
+    refused = {
+        "from ethernity.app.browser import run_browser",
+        "from ethernity.app import desktop_tray",
+        "from ..browser import LocalServer",
+        "import ethernity.app.browser",
+        "from ethernity.app.desktop_tray import run_desktop",
+    }
+    allowed = {
+        "from ethernity.app.desktop_session import publish_activity",
+        "from ethernity.app import output_paths",
+        "from .look import DESK_THEME",
+        "from ethernity.tasks.models import TaskIssue",
+    }
+    imported = {
+        source: [module for _, module in _imports_of(source, "ethernity.app.desk", "example.py")]
+        for source in refused | allowed
+    }
+    # A line whose import is not found would not be refused either.
+    not_read = {source: modules for source, modules in imported.items() if len(modules) != 1}
+    assert not not_read
+    assert {source for source, (module,) in imported.items() if _starts_the_desk(module)} == refused
