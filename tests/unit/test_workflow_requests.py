@@ -34,7 +34,6 @@ from ethernity.workflows.shared import requests
             "execute_replacement_recovery_operation",
         ),
         (requests.BackupRequest(), "prepare_backup", "prepare_backup_run"),
-        (requests.RecoveryRequest(), "inspect_recovery", "inspect_from_request"),
     ),
 )
 def test_execution_accepts_the_same_request_as_its_service(

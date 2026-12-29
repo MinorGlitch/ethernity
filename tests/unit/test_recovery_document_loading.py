@@ -8,9 +8,11 @@ import pytest
 from ethernity.encoding.framing import Frame
 from ethernity.tasks.recovery_inputs import has_unlock_inputs
 from ethernity.tasks.restore import RestoreTaskState
-from ethernity.workflows.execution import inspect_recovery
 from ethernity.workflows.recovery.frame_inputs import frames_from_payloads
-from ethernity.workflows.recovery.planning import plan_from_request
+from ethernity.workflows.recovery.planning import (
+    inspect_from_request as inspect_recovery,
+    plan_from_request,
+)
 from ethernity.workflows.shared.requests import RecoveryRequest
 
 _FIXTURE = (

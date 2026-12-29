@@ -7,7 +7,7 @@ import pytest
 from ethernity.core.failures import FailureInfo, FailureStage
 from ethernity.crypto.age_runtime import AgeError, PassphraseAuthenticationError
 from ethernity.tasks.models import TaskIssue, TaskValidation, TaskValidationError
-from ethernity.workflows.execution import WorkflowExecutionError
+from ethernity.workflows.add_files.errors import AddFilesWorkflowError
 from ethernity.workflows.shared.events import CommandError
 from ethernity.workflows.shared.failures import failure_from_exception
 
@@ -23,7 +23,7 @@ from ethernity.workflows.shared.failures import failure_from_exception
     ],
 )
 def test_failure_keeps_its_stage_whatever_the_message_says(stage: FailureStage) -> None:
-    error = WorkflowExecutionError(
+    error = CommandError(
         code="SPECIFIC_FAILURE", message="decrypt signature destination password", stage=stage
     )
     assert failure_from_exception(error) == FailureInfo("SPECIFIC_FAILURE", stage)
@@ -42,7 +42,7 @@ def test_phase_is_a_machine_identifier_not_a_display_label() -> None:
 
 def test_specific_failure_survives_generic_wrapper_and_phase() -> None:
     cause = PassphraseAuthenticationError(AgeError(backend="test", detail="renamed explanation"))
-    wrapper = WorkflowExecutionError(code="RUNTIME_ERROR", message="worker stopped")
+    wrapper = AddFilesWorkflowError(code="RUNTIME_ERROR", message="worker stopped")
     wrapper.__cause__ = cause
     failure = failure_from_exception(wrapper, phase="write")
     assert failure == FailureInfo("PASSPHRASE_AUTH_FAILED", FailureStage.UNLOCK)
@@ -50,9 +50,7 @@ def test_specific_failure_survives_generic_wrapper_and_phase() -> None:
 
 def test_explicit_command_stage_survives_adapter() -> None:
     error = CommandError("INVALID_INPUT", "renamed explanation", stage=FailureStage.SELECTION)
-    wrapper = WorkflowExecutionError(
-        code=error.code, message="adapter", details=dict(error.details)
-    )
+    wrapper = AddFilesWorkflowError(code=error.code, message="adapter", details=dict(error.details))
     wrapper.__cause__ = error
     assert failure_from_exception(wrapper) == FailureInfo("INVALID_INPUT", FailureStage.SELECTION)
 

@@ -8,7 +8,6 @@ from ethernity.run.output import print_task_execution_result, print_task_review
 from ethernity.security.resource_worker import DisposableWorkerError
 from ethernity.tasks.models import TaskState
 from ethernity.workflows.add_files.errors import AddFilesWorkflowError
-from ethernity.workflows.execution import WorkflowExecutionError
 
 
 def run_task(
@@ -36,7 +35,6 @@ def run_task(
     except (
         ValueError,
         OSError,
-        WorkflowExecutionError,
         AddFilesWorkflowError,
         AgeError,
         QrScanError,

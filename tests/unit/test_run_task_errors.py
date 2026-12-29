@@ -10,7 +10,6 @@ from ethernity.qr.scan import QrScanError
 from ethernity.security.resource_worker import DisposableWorkerError
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.workflows.add_files.errors import AddFilesWorkflowError
-from ethernity.workflows.execution import WorkflowExecutionError
 from tests.support.commands import run_command
 
 
@@ -44,11 +43,6 @@ def _case_id(value) -> str:
         ),
         ("execute", "--yes", PermissionError("Cannot read the selected file.")),
         ("execute", "--yes", OSError("Cannot write the destination.")),
-        (
-            "execute",
-            "--yes",
-            WorkflowExecutionError(code="SOURCE_INVALID", message="Invalid source."),
-        ),
         (
             "execute",
             "--yes",

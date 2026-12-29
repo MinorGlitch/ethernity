@@ -14,9 +14,11 @@ from ethernity.crypto.sharding import recover_passphrase
 from ethernity.tasks.run_ending import error_words
 from ethernity.tasks.run_progress import KeyTest, TellKeyTest
 from ethernity.tasks.shown_text import shown_text
-from ethernity.workflows.execution import WorkflowExecutionError, inspect_recovery
 from ethernity.workflows.recovery.models import RecoveryInspection
-from ethernity.workflows.recovery.planning import plan_from_inspection
+from ethernity.workflows.recovery.planning import (
+    inspect_from_request as inspect_recovery,
+    plan_from_inspection,
+)
 from ethernity.workflows.recovery.service import execute_recover_plan
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.shared import issue_codes
@@ -35,7 +37,7 @@ __all__ = [
 ]
 
 # What reading and opening a backup raises on purpose. Only the words of these can be shown.
-_EXPECTED = (OSError, LookupError, RuntimeError, TypeError, ValueError, WorkflowExecutionError)
+_EXPECTED = (OSError, LookupError, RuntimeError, TypeError, ValueError)
 # The core has no type for this one, and says it alone or for each part of a backup with updates.
 _WRONG_PASSPHRASE = "decryption failed"
 _WRONG_SHEETS = "A shard among the PDFs can't be used with this backup."

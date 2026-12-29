@@ -18,11 +18,8 @@ from ethernity.tasks.file_summary import display_path
 from ethernity.tasks.models import TaskIssue, TaskSection, TaskSectionStatus, TaskValidation
 from ethernity.tasks.presentation.recovery import pasted_text_summary
 from ethernity.tasks.recovery_inputs import ParsedRecoveryText, has_recovery_source
-from ethernity.workflows.execution import (
-    WorkflowExecutionError,
-    inspect_recovery,
-)
 from ethernity.workflows.recovery.models import RecoveryInspection
+from ethernity.workflows.recovery.planning import inspect_from_request as inspect_recovery
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.inspection import BlockingIssue
@@ -430,8 +427,6 @@ def assess_source_request(request: SourceAssessmentRequest) -> SourceAssessment:
         with recovery_kdf_budget():
             inspection = inspect_recovery(_recovery_request(request), session=request.session)
             return _assessment_from_recovery(request, inspection)
-    except WorkflowExecutionError as exc:
-        return _failed_assessment(request, code=exc.code, message=exc.message)
     except PermissionError as exc:
         name = display_path(exc.filename) if exc.filename else "these files"
         return _failed_assessment(

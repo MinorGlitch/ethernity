@@ -7,19 +7,15 @@ from pathlib import Path
 from typing import Literal
 
 from ethernity.config import AppConfig
-from ethernity.core.failures import FailureStage
 from ethernity.core.models import DocumentPlan
 from ethernity.workflows.backup.service import (
     execute_prepared_backup,
     prepare_backup_run,
 )
 from ethernity.workflows.rebuild.service import execute_rebuild_operation
-from ethernity.workflows.recovery.models import RecoveryInspection
-from ethernity.workflows.recovery.planning import inspect_from_request
 from ethernity.workflows.recovery.service import execute_recover_plan, prepare_recover_plan
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.replacement_recovery.service import execute_replacement_recovery_operation
-from ethernity.workflows.shared.events import CommandError
 from ethernity.workflows.shared.file_inputs import InputFile
 from ethernity.workflows.shared.operation_types import BackupResult
 from ethernity.workflows.shared.requests import (
@@ -67,24 +63,6 @@ class ReplacementRecoveryResult:
     signing_key_shard_paths: tuple[Path, ...]
 
 
-class WorkflowExecutionError(Exception):
-    """Stable adapter-neutral failure raised by an execution implementation."""
-
-    def __init__(
-        self,
-        *,
-        code: str,
-        message: str,
-        stage: FailureStage | None = None,
-        details: dict[str, object] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.stage = stage
-        self.details = details or {}
-
-
 def prepare_backup(request: BackupRequest) -> BackupPreparation:
     prepared = prepare_backup_run(request)
     return BackupPreparation(
@@ -99,17 +77,6 @@ def prepare_backup(request: BackupRequest) -> BackupPreparation:
 def execute_backup(request: BackupRequest) -> BackupExecutionResult:
     result = execute_prepared_backup(prepare_backup_run(request))
     return _backup_result(result)
-
-
-def inspect_recovery(
-    request: RecoveryRequest, *, session: RecoverySession | None = None
-) -> RecoveryInspection:
-    try:
-        return inspect_from_request(request, session=session)
-    except CommandError as exc:
-        raise WorkflowExecutionError(
-            code=exc.code, message=exc.message, stage=exc.stage, details=dict(exc.details)
-        ) from exc
 
 
 def execute_recovery(
@@ -162,11 +129,9 @@ __all__ = [
     "BackupPreparation",
     "RecoveryExecutionResult",
     "ReplacementRecoveryResult",
-    "WorkflowExecutionError",
     "execute_backup",
     "execute_rebuild",
     "execute_recovery",
     "execute_replacement_recovery",
-    "inspect_recovery",
     "prepare_backup",
 ]
