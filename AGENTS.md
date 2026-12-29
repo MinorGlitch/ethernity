@@ -57,6 +57,8 @@ high-risk areas.
 ## Structure
 
 Two frontends stand on one layer of jobs, and the jobs stand on the core. Imports go down only.
+This is the structure the code is being moved to, one job at a time. `jobs/<job>/` exists only for
+a job that has been moved; "Legacy packages" below says where the others live until then.
 
 ```
 app/desk/ (the Textual app)        run/ (ethernity run)
@@ -68,15 +70,21 @@ formats/ crypto/ encoding/ qr/ extensions/ security/ render/ config/ core/
 
 - The core (`src/ethernity/formats/`, `crypto/`, `encoding/`, `qr/`, `extensions/`, `security/`,
   `render/`, `config/`, `core/`): format, recovery, crypto, extension, QR, rendering and settings
-  files. It imports nothing above it and knows no screen text and no display layout.
+  files, with `publication.py`, `page_sizes.py` and `version.py`. It imports nothing above it. Do
+  not add text or layout of a frontend to it; the layout of printed documents belongs to
+  `render/`.
 - `src/ethernity/jobs/<job>/`: what the program does: make a backup, restore, add files, replace
   shards, rebuild, print the kit. A job has one description of what is asked, with its checks; one
-  function that does it, which begins with those checks; and one result type. It raises errors and
-  reports progress through one callback, which also carries cancelling. `jobs/shared/` holds only
-  what two jobs use. Jobs do not import `app`, `run`, click, rich or textual.
-- `src/ethernity/app/desk/`: the Textual app: screens, widgets, pictures, styles, the state kept
-  between key presses, and every word, row, choice and ending that the desk shows. It calls a
-  job's checks and its function directly. The rest of `src/ethernity/app/` starts the desk.
+  function that does it, which begins with those checks; and one result type, which holds facts and
+  no words for a screen. It raises errors and reports progress through one callback. Cancelling
+  goes through `core/execution_control.py`; do not build a second way. `jobs/shared/` holds only
+  what two jobs use or both frontends need, such as saved defaults. Jobs do not import `app`,
+  `run`, click, rich or textual.
+- `src/ethernity/app/desk/`: the Textual app: screens, widgets, pictures, styles, and every word,
+  row, choice and ending that the desk shows. Between key presses it keeps the job's own
+  description, not a second one. It calls a job's checks and its function directly. What only the
+  desk has, such as first setup, lives here. The rest of `src/ethernity/app/` starts the desk or
+  supports it.
 - `src/ethernity/run/`: the Click commands: flags, reading a passphrase, and the review and
   result that only the command prints. It calls the same checks and the same function.
 - The desk and the command do not import each other. What both must do alike is a check or the
@@ -95,38 +103,48 @@ another, or a "just this once" import.
 ### Legacy packages
 
 `src/ethernity/tasks/` and `src/ethernity/workflows/` are from earlier frontends and are being
-taken apart into the three parts above. Until they are gone:
+taken apart into the structure above. A job that has no `jobs/<job>/` yet lives there, and the
+desk and the command reach it through them. Until they are gone:
 
-- Add no module to them. `tests/unit/legacy_modules.txt` lists what is left, and the list only
-  gets shorter.
-- A change to behavior that lives there is made where it lives. Do not grow the patterns that
-  "Keeping it small" names while you are there.
-- Code moves out of them only as part of the migration the owner approved, one job at a time, and
-  not as a side effect of another task.
+- Change such a job where it lives today. If a new input has to go into both of its existing
+  types, put it into both; do not build a third way around them.
+- Do not create `jobs/<job>/`, and do not move code out of the legacy packages, unless moving
+  that job is the task you were given. Jobs move one at a time, on the owner's word.
+- Add no module to them and do not let them grow. The layer test holds the list of their modules
+  and a ceiling for their lines; both only go down. Adding a name to the list or raising a
+  ceiling is not a fix. If a repair there truly needs more lines, raise the ceiling in the same
+  commit and say why in its message.
+- Deleting legacy code that nothing uses is welcome at any time.
+- A moved job imports from the legacy packages only the modules the layer test lists for it.
 
 ## Keeping it small
 
-These rules exist because the layers above the core once grew to twice the size of the core. Each
-names a cause that was found in this repository.
+These rules exist because the code above the core grew to twice the size of the core. Each names
+a cause that was found in this repository. They are for code you add or change above the core.
+They are not a licence to clean up on your own, and in the core, in publication and in recovery a
+check is never removed because it looks unreachable or untested: add the test, or ask.
 
-- Code lives with its only user. It moves to a shared place when a second user in `src` exists,
-  not before. Tests are not users.
+- Code lives with its only user. It moves to a shared place when a second user exists, not
+  before. Users are code in `src`, `tooling` and `scripts`. Tests are not users.
 - One description of a job. Do not add a type that repeats the fields of another to cross from
   one part to the next, and no function that copies one into the other.
-- One result type for a job, with only the fields that code in `src` reads.
-- A check is written once, in the job. A frontend asks the job; it does not repeat the rule.
-- No protocol, base class, registry, hook, event, option or parameter without two cases in `src`
-  that really differ. A parameter that only tests set is not an option; tests use fixtures.
+- One result type for a job, with only the fields that some user reads.
+- A check is written once, in the job, and runs once on the way down. A frontend asks the job;
+  it does not repeat the rule.
+- No protocol, base class, registry, hook or option that has one case. Two cases that really
+  differ earn one. A protocol that lets the core stay free of an import from above is a case of
+  its own, and Textual messages are how the desk talks. A parameter that every caller leaves
+  alone, or that only tests set, is not an option; tests use fixtures.
 - A function that only forwards to another is not needed. Call the other.
-- State is copied or frozen once, at the point where it can really change underneath, not at
-  every hand-over.
+- State is copied or frozen once, at the point where it can really change underneath, such as a
+  hand-over to a worker thread, not at every call.
 - Do not build a value that nothing reads or that is thrown away.
 - A guard, a fallback or a branch needs an input that can reach it, and a test that names that
   input. A finding of a review is fixed at its cause, not with one more layer of defence.
 - When a consumer goes (a command, a screen, a flag, an output format), everything that only it
   used goes in the same change: types, fields, events, options and their tests.
-- Before adding a module, a package or an abstraction, name its two users. If there is one,
-  write the code where that one is.
+- Before adding a shared module, a package or an abstraction, name its two users. If there is
+  one, write the code where that one is.
 
 ## Stable coding conventions
 
@@ -151,8 +169,10 @@ names a cause that was found in this repository.
 - Treat `build/`, `dist/`, `kit/dist/`, `kit/node_modules/`, cache directories, and egg-info
   directories as transient unless the user explicitly asks about them.
 - Golden fixtures, visual baselines and the recorded output of `ethernity run` have compatibility
-  value. Regenerate them through the relevant scripts/tests, only when the visible change is the
-  purpose of the work, and explain why. Never refresh one to make an unrelated change pass.
+  value. Released format fixtures and the original designs are never regenerated. The recorded
+  output of `ethernity run` is edited by hand, as its test says. The rest is regenerated through
+  the relevant scripts/tests, only when the visible change is the purpose of the work, with the
+  reason given. Never refresh one to make an unrelated change pass.
 
 ## Change guidance
 
