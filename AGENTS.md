@@ -6,15 +6,16 @@ This file contains stable operating rules for coding agents in this repository. 
 durable, and source-linked. Do not turn it into a copied inventory of the codebase; copied
 inventories go stale faster than code.
 
-Ethernity is a Python CLI/Textual app with a browser-based recovery kit. Treat cryptography,
-format compatibility, recovery behavior, rendering output, and packaging as high-risk areas.
+Ethernity is a Python Textual app with a small scriptable command and a browser-based recovery kit.
+Treat cryptography, format compatibility, recovery behavior, rendering output, and packaging as
+high-risk areas.
 
 ## First moves
 
 - Start from the current working tree, including uncommitted and untracked files.
 - Check `git status --short` before editing. Assume existing changes belong to the user.
 - Use `rg`/`rg --files` for search. Read the nearby code before changing behavior.
-- Prefer the narrowest change that satisfies the task and fits existing module boundaries.
+- Prefer the narrowest change that satisfies the task and fits the structure below.
 - Do not preserve a rule here just because it is written here. Verify against the source of truth
   below when a rule, command, or path looks stale.
 
@@ -22,8 +23,12 @@ format compatibility, recovery behavior, rendering output, and packaging as high
 
 - Python package metadata, dependency groups, Ruff, Pyrefly, pytest, and coverage settings:
   `pyproject.toml`.
+- Which part may import which, and the list of legacy modules:
+  `tests/unit/test_layer_dependencies.py` and `tests/unit/legacy_modules.txt`.
 - Scriptable task commands: `src/ethernity/run/command_registry.py` and
   `src/ethernity/run/cli.py`.
+- What `ethernity run` prints: `tests/unit/run_output_is_unchanged.txt` and
+  `tests/integration/run_output_real.txt`. What the desk shows: `tests/visual/snapshots/`.
 - CI gates and release checks: `.github/workflows/ci.yml`,
   `.github/workflows/pyinstaller.yml`, `.github/workflows/homebrew-rehearsal.yml`, and
   `.github/workflows/homebrew-tap.yml`.
@@ -49,31 +54,79 @@ format compatibility, recovery behavior, rendering output, and packaging as high
   explicit user approval.
 - Keep generated or incidental metadata churn out of your patch.
 
-## Architecture boundaries
+## Structure
 
-- `src/ethernity/app/`: Textual UI, screens, widgets, bindings, and UI state wiring only.
-  Do not hide domain rules here.
-- `src/ethernity/run/`: Click-based scriptable commands and command output handling.
-  Keep command flags thin; delegate validation and execution to task/domain layers.
-- `src/ethernity/tasks/`: task state, validation, preview, execution adapters, and presentation
-  models shared by the app and command runner.
-- `src/ethernity/workflows/`: adapter-neutral application use cases with typed requests, issues,
-  assessments, and execution results. Do not accept CLI argument models or return UI/JSON models.
-- `src/ethernity/workflows/shared/`: shared workflow input, output, inspection, and reporting
-  types. The removed `src/ethernity/cli/` tree must not be recreated.
+Two frontends stand on one layer of jobs, and the jobs stand on the core. Imports go down only.
+
+```
+app/desk/ (the Textual app)        run/ (ethernity run)
+               \                    /
+                jobs/<job>/   jobs/shared/
+                        |
+formats/ crypto/ encoding/ qr/ extensions/ security/ render/ config/ core/
+```
+
+- The core (`src/ethernity/formats/`, `crypto/`, `encoding/`, `qr/`, `extensions/`, `security/`,
+  `render/`, `config/`, `core/`): format, recovery, crypto, extension, QR, rendering and settings
+  files. It imports nothing above it and knows no screen text and no display layout.
+- `src/ethernity/jobs/<job>/`: what the program does: make a backup, restore, add files, replace
+  shards, rebuild, print the kit. A job has one description of what is asked, with its checks; one
+  function that does it, which begins with those checks; and one result type. It raises errors and
+  reports progress through one callback, which also carries cancelling. `jobs/shared/` holds only
+  what two jobs use. Jobs do not import `app`, `run`, click, rich or textual.
+- `src/ethernity/app/desk/`: the Textual app: screens, widgets, pictures, styles, the state kept
+  between key presses, and every word, row, choice and ending that the desk shows. It calls a
+  job's checks and its function directly. The rest of `src/ethernity/app/` starts the desk.
+- `src/ethernity/run/`: the Click commands: flags, reading a passphrase, and the review and
+  result that only the command prints. It calls the same checks and the same function.
+- The desk and the command do not import each other. What both must do alike is a check or the
+  function of the job. What only one of them shows lives with that one.
 - `src/ethernity/render/`: render interfaces, layout policy, design/style parsing, and backend
   dispatch. Rendering behavior should be driven by typed inputs, geometry, and style capabilities,
-  not by ad-hoc style-name checks.
-- `src/ethernity/render/direct_pdf/`: direct PDF implementation details. Keep backend-specific
-  drawing behind the local surface/component abstractions.
-- `src/ethernity/formats/`, `src/ethernity/encoding/`, `src/ethernity/crypto/`,
-  `src/ethernity/extensions/`, and `src/ethernity/qr/`: format, recovery, crypto, extension,
-  and QR processing. Do not couple these modules to UI text or display layout.
+  not by ad-hoc style-name checks. `render/direct_pdf/` holds the direct PDF implementation; keep
+  backend-specific drawing behind the local surface/component abstractions.
 - `kit/`: browser recovery kit source and tests. Generated bundles are not source.
+- The removed `src/ethernity/cli/` tree must not be recreated.
 
-If a change needs behavior from another layer, add a clear typed boundary or
-reuse an existing service. Do not reach across layers with string parsing, duplicated rules, or
-"just this once" imports.
+If a frontend needs something a job can do, call the job. If the job cannot do it yet, extend the
+job. Do not reach across with string parsing, a copied rule, a new type that adapts one part to
+another, or a "just this once" import.
+
+### Legacy packages
+
+`src/ethernity/tasks/` and `src/ethernity/workflows/` are from earlier frontends and are being
+taken apart into the three parts above. Until they are gone:
+
+- Add no module to them. `tests/unit/legacy_modules.txt` lists what is left, and the list only
+  gets shorter.
+- A change to behavior that lives there is made where it lives. Do not grow the patterns that
+  "Keeping it small" names while you are there.
+- Code moves out of them only as part of the migration the owner approved, one job at a time, and
+  not as a side effect of another task.
+
+## Keeping it small
+
+These rules exist because the layers above the core once grew to twice the size of the core. Each
+names a cause that was found in this repository.
+
+- Code lives with its only user. It moves to a shared place when a second user in `src` exists,
+  not before. Tests are not users.
+- One description of a job. Do not add a type that repeats the fields of another to cross from
+  one part to the next, and no function that copies one into the other.
+- One result type for a job, with only the fields that code in `src` reads.
+- A check is written once, in the job. A frontend asks the job; it does not repeat the rule.
+- No protocol, base class, registry, hook, event, option or parameter without two cases in `src`
+  that really differ. A parameter that only tests set is not an option; tests use fixtures.
+- A function that only forwards to another is not needed. Call the other.
+- State is copied or frozen once, at the point where it can really change underneath, not at
+  every hand-over.
+- Do not build a value that nothing reads or that is thrown away.
+- A guard, a fallback or a branch needs an input that can reach it, and a test that names that
+  input. A finding of a review is fixed at its cause, not with one more layer of defence.
+- When a consumer goes (a command, a screen, a flag, an output format), everything that only it
+  used goes in the same change: types, fields, events, options and their tests.
+- Before adding a module, a package or an abstraction, name its two users. If there is one,
+  write the code where that one is.
 
 ## Stable coding conventions
 
@@ -97,8 +150,9 @@ reuse an existing service. Do not reach across layers with string parsing, dupli
   work requires them.
 - Treat `build/`, `dist/`, `kit/dist/`, `kit/node_modules/`, cache directories, and egg-info
   directories as transient unless the user explicitly asks about them.
-- Golden fixtures and visual baselines have compatibility value. Regenerate them
-  through the relevant scripts/tests and explain why when behavior intentionally changes.
+- Golden fixtures, visual baselines and the recorded output of `ethernity run` have compatibility
+  value. Regenerate them through the relevant scripts/tests, only when the visible change is the
+  purpose of the work, and explain why. Never refresh one to make an unrelated change pass.
 
 ## Change guidance
 
@@ -113,6 +167,8 @@ reuse an existing service. Do not reach across layers with string parsing, dupli
   branch; if so, update that entry instead.
 - Update implementation and tests in the same change. Include negative/error-path tests for parser,
   shard, recovery, or compatibility behavior.
+- A rule that these documents call mandatory is checked in the job or in the core, so that it
+  holds without either frontend.
 
 ### Rendering and layout
 
@@ -130,16 +186,18 @@ reuse an existing service. Do not reach across layers with string parsing, dupli
 - Layout code should fail fast on impossible pagination or zero-capacity fallback pages rather than
   loop or silently degrade.
 
-### CLI, Textual app, and tasks
+### The desk and the command
 
 - `ethernity` is the human Textual app. Do not reintroduce prompt-loop UI libraries such as
   Questionary or prompt-toolkit.
 - Scriptable usage lives under `ethernity run ...`; use the command registry as the current command
   list.
-- Keep Textual widgets focused on editing and presenting task state. Task validation, preview, and
-  execution belong in task/domain layers.
-- Do not duplicate user-facing behavior in both app and command code. Share task models and
-  services where possible.
+- Use what Textual gives (widgets, bindings, screens, messages, workers, CSS) before writing a
+  mechanism of your own for the same thing.
+- What a job accepts and refuses is decided in the job. The words for it are chosen by the
+  frontend that shows them.
+- Do not write the same behavior once for the desk and once for the command. If both need it, it
+  belongs to the job.
 
 ### Browser kit
 
@@ -195,3 +253,6 @@ Before adding a rule, ask:
 - Is it expected to remain true across branches?
 - Is this the best source of truth, or should the rule live next to code/config/docs instead?
 - Will it help agents avoid real mistakes without encouraging broad rewrites?
+
+Remove the "Legacy packages" part, and `tests/unit/legacy_modules.txt` with its test, when
+`tasks/` and `workflows/` are gone.

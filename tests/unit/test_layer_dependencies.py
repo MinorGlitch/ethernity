@@ -1,4 +1,8 @@
-"""Task and workflow logic must remain usable without either user interface."""
+"""Imports go down only: the desk and the command, then the jobs, then the core.
+
+The two older packages, tasks and workflows, are being taken apart. Until they are gone they
+may not get a new module, and they stay free of both frontends.
+"""
 
 import ast
 from collections.abc import Iterator
@@ -8,7 +12,22 @@ from pathlib import Path
 import pytest
 
 PACKAGE_ROOT = Path(__file__).parents[2] / "src" / "ethernity"
-ADAPTER_MODULES = ("ethernity.app", "ethernity.run", "ethernity.cli", "click", "rich", "textual")
+LEGACY_MODULES = Path(__file__).with_name("legacy_modules.txt")
+FRONTENDS = ("ethernity.app", "ethernity.run", "ethernity.cli", "click", "rich", "textual")
+ABOVE_THE_CORE = (*FRONTENDS, "ethernity.jobs", "ethernity.tasks", "ethernity.workflows")
+CORE = ("formats", "crypto", "encoding", "qr", "extensions", "security", "render", "config", "core")
+
+# Where a part stands below src/ethernity, and what it must not import.
+MUST_NOT_IMPORT = {
+    **{part: ABOVE_THE_CORE for part in CORE},
+    "jobs": FRONTENDS,
+    "tasks": FRONTENDS,
+    "workflows": (*FRONTENDS, "ethernity.tasks"),
+    "run": ("ethernity.app", "textual"),
+    "app": ("ethernity.run", "click"),
+}
+# A part that is not there yet has nothing to read. Every other part must show imports.
+NOT_THERE_YET = ("jobs",)
 
 
 # What the desk may use of the package around it. The rest of ethernity.app starts the desk.
@@ -49,17 +68,31 @@ def _starts_the_desk(module: str) -> bool:
     return _is_within(module, ("ethernity.app",)) and not _is_within(module, DESK_MAY_IMPORT)
 
 
-@pytest.mark.parametrize(
-    "layer,forbidden",
-    [("tasks", ADAPTER_MODULES), ("workflows", (*ADAPTER_MODULES, "ethernity.tasks"))],
-)
-def test_domain_layers_do_not_import_ui_or_command_adapters(layer, forbidden) -> None:
+@pytest.mark.parametrize("part", sorted(MUST_NOT_IMPORT))
+def test_no_part_imports_what_stands_above_or_beside_it(part) -> None:
+    imports = list(_imports(PACKAGE_ROOT / part))
+    assert imports or part in NOT_THERE_YET, f"no imports were read below {part}"
     violations = [
         f"{place}: {module}"
-        for place, module in _imports(PACKAGE_ROOT / layer)
-        if _is_within(module, forbidden)
+        for place, module in imports
+        if _is_within(module, MUST_NOT_IMPORT[part])
     ]
-    assert not violations, "adapter imports in shared logic:\n" + "\n".join(violations)
+    assert not violations, f"{part} imports what it must not:\n" + "\n".join(violations)
+
+
+def test_the_older_packages_get_no_new_module() -> None:
+    listed = set(LEGACY_MODULES.read_text(encoding="utf-8").split())
+    present = {
+        path.relative_to(PACKAGE_ROOT).as_posix()
+        for package in ("tasks", "workflows")
+        for path in (PACKAGE_ROOT / package).rglob("*.py")
+    }
+    added = sorted(present - listed)
+    assert not added, "new code belongs to jobs, the desk or the command, not here:\n" + "\n".join(
+        added
+    )
+    gone = sorted(listed - present)
+    assert not gone, "take these out of legacy_modules.txt, they are gone:\n" + "\n".join(gone)
 
 
 def test_the_desk_does_not_import_what_starts_it() -> None:
