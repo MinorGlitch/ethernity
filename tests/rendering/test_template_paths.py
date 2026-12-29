@@ -17,9 +17,11 @@ from tests.support.documents import (
     INK,
     QR,
     edges,
+    inputs_for,
     load_elements,
     plan_elements,
     render_elements,
+    write_design,
 )
 from tests.support.samples import A4, A5, LETTER
 
@@ -222,3 +224,46 @@ def test_layout_debug_output_lists_the_bounds_of_a_path(tmp_path):
     component = json.loads(debug.read_text())["pages"][0]["components"][0]
     assert component["component_type"] == "path"
     assert component["rect"]["right_mm"] == pytest.approx(40)
+
+
+def test_layout_debug_output_lists_the_bounds_of_every_component_and_the_ink_of_tilted_text(
+    tmp_path,
+):
+    words = {"kind": "text", "style": "body"}
+    quorum = [
+        {"text": "2", "style": "numeral"},
+        {"text": " of "},
+        {"text": "3", "style": "numeral"},
+    ]
+    seal = {"key": "seal", "kind": "text", "box": [110, 20, 80, 80], "style": "label"}
+    seal |= {"text": "KEEP THIS SHEET", "align": "center"}
+    seal |= {"arc": {"center": [40, 40], "radius": 30}}
+    elements = [
+        words | {"key": "runs", "box": [20, 30, 80, 40], "runs": quorum},
+        seal,
+        words | {"key": "spine", "box": [80, 120, 60, 12], "text": "Turned Quay", "angle": 30},
+        words | {"key": "upright", "box": [20, 110, 40, 8], "text": "note"},
+        path([TRIANGLE], box=(20, 80, 20, 10)),
+        QR,
+    ]
+    directory = write_design(tmp_path, elements)
+    debug = tmp_path / "layout.json"
+    inputs = inputs_for(directory, str(directory), "main")
+    result = render_frames_to_pdf(replace(inputs, layout_debug_json_path=debug))
+    printed = {c.component_id: c for c in result.layout_report.pages[0].components}
+    (page,) = json.loads(debug.read_text())["pages"]
+    keys = [c["component_id"].removeprefix("p1-") for c in page["components"]]
+    assert keys == ["runs", "seal", "spine", "upright", "leaf", "code"]
+    listed = dict(zip(keys, page["components"], strict=True))
+
+    runs = listed["runs"]
+    assert runs["used_rect"]["right_mm"] == pytest.approx(printed["p1-runs"].used_rect.right_mm)
+    assert runs["rect"]["right_mm"] == pytest.approx(100)
+    assert (runs["line_count"], runs["font_size_pt"]) == (1, 10)
+
+    assert listed["leaf"]["component_type"] == "path"
+    assert listed["leaf"]["rect"]["right_mm"] == pytest.approx(40)
+
+    assert listed["seal"]["line_count"] == 1
+    ink = {key: len(c["ink_regions"]) for key, c in listed.items() if "ink_regions" in c}
+    assert ink == {"seal": len("KEEPTHISSHEET"), "spine": len("TurnedQuay")}
