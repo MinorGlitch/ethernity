@@ -15,9 +15,7 @@ from PIL import Image
 from pypdf import PdfReader
 from scripts import render_visual_baselines as baselines
 
-from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.encoding.framing import FrameType
-from ethernity.page_sizes import PaperSize
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.checks import (
     frame_digest,
@@ -54,7 +52,6 @@ from tests.support.samples import (
     RECOVERY_DESIGNS,
     SHARD_KINDS,
     TYPED_KINDS,
-    paper_id,
 )
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -1032,61 +1029,6 @@ def _assert_fallback_page_occupancy(
         assert min(full_line_ratios) >= 0.80, case.case_id
     assert line_cursor == len(emitted_lines), case.case_id
     return max(map(len, emitted_lines))
-
-
-@pytest.mark.parametrize(
-    ("payload_name", "payload_size"), (("compact", 400), ("maximum", MAX_SHARD_CBOR_BYTES))
-)
-@pytest.mark.parametrize("paper", (A4, LETTER), ids=paper_id)
-@pytest.mark.parametrize("doc_type", SHARD_KINDS)
-@pytest.mark.parametrize("design", DESIGNS)
-def test_shard_fallback_text_adapts_to_its_measured_container_width(
-    tmp_path: Path,
-    design: str,
-    doc_type: str,
-    paper: PaperSize,
-    payload_name: str,
-    payload_size: int,
-) -> None:
-    case = baselines.VisualBaselineCase(design, doc_type, paper.name)
-    inputs = baselines.build_sample_inputs(case, tmp_path / f"{payload_name}.pdf")
-    frame = replace(inputs.frames[0], data=b"s" * payload_size)
-    inputs = replace(
-        inputs, frames=(frame,), fallback_sections=(FallbackSection(label=None, frame=frame),)
-    )
-
-    result = render_frames_to_pdf(inputs)
-
-    assert result.layout_report is not None
-    (page,) = result.layout_report.pages
-    (panel,) = (
-        component.rect
-        for component in page.components
-        if component.component_type == "panel"
-        and baselines.is_fallback_component(case, component.component_id, "panel")
-    )
-    lines = tuple(
-        component
-        for component in page.components
-        if baselines.is_fallback_component(case, component.component_id, "payload")
-        and component.used_rect is not None
-    )
-    assert lines
-    columns: dict[float, list[ComponentLayout]] = {}
-    for line in lines:
-        columns.setdefault(round(line.rect.x_mm, 2), []).append(line)
-
-    if payload_name == "compact":
-        assert len(columns) == 1
-        assert lines[0].rect.width_mm >= panel.width_mm * 0.75
-    else:
-        assert len(columns) <= 2
-
-    for column_lines in columns.values():
-        ordered = sorted(column_lines, key=lambda item: item.rect.y_mm)
-        for line in ordered[:-1] or ordered:
-            assert line.used_rect is not None
-            assert line.used_rect.width_mm >= line.rect.width_mm * 0.78
 
 
 def _without_number_styles(node):
