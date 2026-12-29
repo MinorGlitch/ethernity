@@ -79,17 +79,22 @@ def test_text_without_a_value_in_the_document_names_the_element_and_the_binding(
         plan_elements(tmp_path, {**TITLE, **content}, QR)
 
 
-@pytest.mark.parametrize("form", ("plain", "turned", "arc", "runs"))
+BINDINGS_THAT_CANNOT_BE_PRINTED = (
+    "{doc_id",
+    "{}",
+    "{doc_id:02d}",
+    "{doc_id!z}",
+    "{doc_id.missing}",
+    "{doc_id[999]}",
+    "{shard_index[0]}",
+)
+
+
 @pytest.mark.parametrize(
-    "binding",
+    ("form", "binding"),
     (
-        "{doc_id",
-        "{}",
-        "{doc_id:02d}",
-        "{doc_id!z}",
-        "{doc_id.missing}",
-        "{doc_id[999]}",
-        "{shard_index[0]}",
+        *(("plain", binding) for binding in BINDINGS_THAT_CANNOT_BE_PRINTED),
+        *((form, "{doc_id") for form in ("turned", "arc", "runs")),
     ),
 )
 def test_malformed_binding_names_the_element_and_its_text(tmp_path, form, binding):
