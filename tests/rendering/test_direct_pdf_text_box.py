@@ -145,6 +145,23 @@ class TestDirectPdfTextBox(unittest.TestCase):
         self.assertEqual(len(plan.lines), 3)
         self.assertLessEqual(plan.fit.height_mm, 9)
 
+    def test_shrink_breaks_a_long_text_where_its_box_has_the_height(self) -> None:
+        box = TextBox(
+            component_id="shrink-breaks",
+            text="K" * 60,
+            style=TextStyle(family="Helvetica", size_pt=9),
+            policy=TextFitPolicy.SHRINK,
+            min_size_pt=6,
+        )
+
+        plan = box.plan(self.surface, PdfRect(0, 0, 80, 12))
+
+        self.assertEqual(len(plan.lines), 2)
+        self.assertEqual("".join(line.text for line in plan.lines), "K" * 60)
+        self.assertEqual(plan.fit.style.size_pt, 9)
+        with self.assertRaisesRegex(TextFitError, "text cannot shrink enough to fit"):
+            box.plan(self.surface, PdfRect(0, 0, 80, 5))
+
     def test_descender_ink_is_contained_and_recorded_in_layout(self) -> None:
         font_path = (
             _DIRECT_PDF_ROOT.parents[1]

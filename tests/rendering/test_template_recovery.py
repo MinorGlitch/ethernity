@@ -23,7 +23,7 @@ from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import MONO, ROW_MM, inputs_for, lay_out, lines_of, plain, width_for
-from tests.support.samples import A4, A5, DESIGNS, LARGE_PAPER, LETTER, paper_id
+from tests.support.samples import A4, A5, DESIGNS, LETTER, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -70,7 +70,7 @@ def _page_values(inputs, number):
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (A4, A5, LARGE_PAPER), ids=paper_id)
+@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
 def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, design, size):
     inputs = inputs_for(tmp_path, design, "recovery", size=size)
     template = load_page_template(design, size)

@@ -18,12 +18,13 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ethernity.page_sizes import PaperSize
+from ethernity.page_sizes import PAPER_SIZES
 from ethernity.render.designs import (
+    PageGeometrySupport,
     load_design_definition,
     supported_paper_size_names,
 )
-from tests.support.samples import DESIGNS
+from tests.support.samples import A4, A5, DESIGNS, LETTER
 
 
 def _write_definition(directory: Path, payload: dict[str, object]) -> None:
@@ -61,23 +62,20 @@ class TestRenderDesigns(unittest.TestCase):
             support = definition.page_support_for("MAIN")
             self.assertEqual(support.minimum_width_mm, 190.0)
             self.assertEqual(support.minimum_height_mm, 260.0)
-            self.assertTrue(
-                definition.supports_page_size(
-                    "main",
-                    PaperSize("CUSTOM", "Custom", 190.0, 260.0),
-                )
-            )
-            self.assertFalse(
-                definition.supports_page_size(
-                    "main",
-                    PaperSize("A5", "A5", 148.0, 210.0),
-                )
-            )
+            self.assertTrue(definition.supports_page_size("main", A4))
+            self.assertFalse(definition.supports_page_size("main", A5))
             with self.assertRaisesRegex(ValueError, "outside the supported dimensions"):
-                definition.require_page_size(
-                    "main",
-                    PaperSize("A5", "A5", 148.0, 210.0),
-                )
+                definition.require_page_size("main", A5)
+
+    def test_smallest_page_is_held_to_the_edge_on_each_side(self) -> None:
+        # Letter is lower than A4, and A4 is narrower than Letter.
+        for smallest in (A4, LETTER):
+            with self.subTest(smallest=smallest.name):
+                support = PageGeometrySupport(smallest.width_mm, smallest.height_mm)
+
+                papers = [name for name, paper in PAPER_SIZES.items() if support.supports(paper)]
+
+                self.assertEqual(papers, [smallest.name])
 
     def test_load_design_definition_rejects_unknown_keys(self) -> None:
         with TemporaryDirectory() as temp_dir:

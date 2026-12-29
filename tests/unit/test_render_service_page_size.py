@@ -9,7 +9,8 @@ from ethernity.config import AppConfig
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
 from ethernity.qr.codec import QrConfig
 from ethernity.render.service import RenderService
-from ethernity.render.types import DocumentOrigin
+from ethernity.render.types import DocumentOrigin, RenderInputs
+from tests.support.samples import A5
 
 
 def _service(*, paper_size: str = "Letter") -> RenderService:
@@ -55,6 +56,19 @@ class TestRenderServicePageSize(unittest.TestCase):
         context = _service().base_context({"paper_size": " letter "})
 
         self.assertEqual(context["paper_size"], "LETTER")
+
+    def test_page_size_cannot_be_another_paper_than_the_context_names(self) -> None:
+        with self.assertRaisesRegex(ValueError, "conflicts with context paper_size: 'A5' != 'A4'"):
+            RenderInputs(
+                frames=(),
+                output_path="ignored.pdf",
+                context={"paper_size": "A4"},
+                doc_type="main",
+                origin=DocumentOrigin(kind="root_backup"),
+                page_size=A5,
+                render_qr=False,
+                render_fallback=False,
+            )
 
 
 if __name__ == "__main__":

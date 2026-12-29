@@ -421,13 +421,17 @@ def test_surface_that_measures_is_made_once_for_a_paper(monkeypatch):
         made.append((width, height))
         return build_surface(width, height)
 
-    odd_paper = PaperSize("CUSTOM", "Custom", 201.5, 288.5)
+    # Other tests have measured this paper: here it has no surface yet.
+    kept = {}
+    monkeypatch.setattr("ethernity.render.backend_dispatch._MEASURING", kept)
     monkeypatch.setattr("ethernity.render.backend_dispatch.document.build_surface", build)
 
-    pages = [plan_page_elements(DESIGNS[0], odd_paper, "main") for _ in range(3)]
-    plan_qr_pages(DESIGNS[0], odd_paper, "main")
+    pages = [plan_page_elements(DESIGNS[0], A5, "main") for _ in range(3)]
+    plan_qr_pages(DESIGNS[0], A5, "main")
+    for surface in kept.values():
+        surface.close()
 
-    assert made == [(201.5, 288.5)]
+    assert made == [(148, 210)]
     assert pages[0] == pages[1] == pages[2]
 
 

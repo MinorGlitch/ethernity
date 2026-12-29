@@ -4,7 +4,12 @@ from tempfile import TemporaryDirectory
 
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
 from ethernity.page_sizes import PaperSize
-from ethernity.render.backend_dispatch import render_frames_to_pdf
+from ethernity.render.backend_dispatch import (
+    plan_document_summary,
+    plan_page_elements,
+    plan_qr_pages,
+    render_frames_to_pdf,
+)
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT,
@@ -15,6 +20,11 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
 from ethernity.render.types import DocumentOrigin, RenderInputs
+from tests.support.documents import inputs_for
+from tests.support.samples import A4, A5, LETTER
+
+# A design whose smallest page is 200 x 270 mm.
+SEAL = str(Path(__file__).parents[1] / "fixtures/render/sample-designs/seal")
 
 
 def _frame(frame_type: FrameType, *, data: bytes) -> Frame:
@@ -83,6 +93,27 @@ class TestRenderBackendDispatch(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "outside the supported dimensions"):
             render_frames_to_pdf(inputs)
+
+    def test_every_way_to_a_page_asks_the_design_for_its_smallest_paper(self) -> None:
+        with TemporaryDirectory() as tmp:
+            ways = {
+                "print": lambda paper: render_frames_to_pdf(
+                    inputs_for(Path(tmp), SEAL, "main", size=paper)
+                ),
+                "count": lambda paper: plan_document_summary(
+                    inputs_for(Path(tmp), SEAL, "main", size=paper)
+                ),
+                "codes": lambda paper: plan_qr_pages(SEAL, paper, "main"),
+                "elements": lambda paper: plan_page_elements(SEAL, paper, "main"),
+            }
+            refusal = "page size is outside the supported dimensions: design='seal'.*page=A5"
+
+            for name, ask in ways.items():
+                with self.subTest(way=name):
+                    with self.assertRaisesRegex(ValueError, refusal):
+                        ask(A5)
+                    ask(A4)
+                    ask(LETTER)
 
 
 if __name__ == "__main__":

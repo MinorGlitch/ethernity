@@ -123,6 +123,20 @@ def test_grid_takes_the_room_that_the_children_before_it_leave(tmp_path):
     assert long.page_count(25) == 3
 
 
+def test_grid_on_paper_larger_than_the_drawing_has_more_and_larger_cards(tmp_path):
+    room = body(grid(smallest=[50, 60]), box=(10, 30, 128, 170))
+    design = write_design(tmp_path, [room], COMPONENTS)
+    style = json.loads((design / "style.json").read_text())
+    style["template"]["reference_size"] = [A5.width_mm, A5.height_mm]
+    (design / "style.json").write_text(json.dumps(style))
+
+    as_drawn, larger = (plan_qr_pages(design, size, "main").first for size in (A5, A4))
+
+    assert (as_drawn.capacity, larger.capacity) == (4, 9)
+    assert box(as_drawn.cards(4)[0]) == pytest.approx((10, 30, 50, 60))
+    assert box(larger.cards(9)[0])[2:] == pytest.approx((56.757, 76.367), abs=0.01)
+
+
 def test_card_is_never_printed_smaller_than_the_smallest_of_its_grid(tmp_path):
     design, (page, _) = planned(tmp_path, body(grid()), codes=10, size=A5)
 

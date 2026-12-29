@@ -4,7 +4,7 @@ from importlib.resources import files
 
 import pytest
 
-from ethernity.page_sizes import PaperSize, resolve_paper_size
+from ethernity.page_sizes import PAPER_SIZES, resolve_paper_size
 from ethernity.render.backend_dispatch import plan_qr_pages
 from ethernity.render.design_style import load_design_style, load_page_template
 from ethernity.render.template import Template
@@ -230,7 +230,7 @@ def test_compact_layout_uses_geometry_and_reuses_design_styles():
         for paper in ("A4", "LETTER"):
             assert load_page_template(name, resolve_paper_size(paper)) is style.template, name
         compact = load_page_template(name, resolve_paper_size("A5"))
-        assert compact is load_page_template(name, PaperSize("CUSTOM", "Custom", 148, 210)), name
+        assert compact is load_page_template(name, resolve_paper_size("A5")), name
         assert compact.reference_size == (148, 210), name
         small, large = (
             plan_qr_pages(name, resolve_paper_size(paper), "main").first.capacity
@@ -268,6 +268,24 @@ def test_external_compact_layout_is_data_only_and_uses_local_source(tmp_path):
     assert compact.reference_size == (148, 210)
     assert compact.styles["body"].size_pt == 8
     assert compact.styles["body"].color == "#123456"
+
+
+@pytest.mark.parametrize(
+    "width,height,compact",
+    ((212, 270, {"A4", "A5"}), (200, 290, {"LETTER", "A5"})),
+    ids=("A4-by-its-width", "LETTER-by-its-height"),
+)
+def test_paper_under_one_of_the_two_limits_has_the_compact_layout(tmp_path, width, height, compact):
+    source = _template() | {"reference_size": [148, 210]}
+    limits = {"below_width_mm": width, "below_height_mm": height}
+    _compact_style(tmp_path, overrides=limits, source=source)
+
+    sizes = {
+        name: load_page_template(tmp_path, paper).reference_size
+        for name, paper in PAPER_SIZES.items()
+    }
+
+    assert {name for name, size in sizes.items() if size == (148, 210)} == compact
 
 
 def test_compact_layout_can_reuse_base_components_and_override_them(tmp_path):

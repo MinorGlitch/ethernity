@@ -11,6 +11,7 @@ import pytest
 from pypdf import PdfReader
 from scripts import render_visual_baselines as baselines
 
+from ethernity.config.paths import DESIGNS_RESOURCE_ROOT
 from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.encoding.framing import encode_frame
 from ethernity.page_sizes import PaperSize
@@ -22,10 +23,11 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import engine
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
+from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from ethernity.render.template import Template
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import inputs_for
+from tests.support.documents import inputs_for, lines_of
 from tests.support.samples import (
     A4,
     A5,
@@ -172,6 +174,29 @@ def test_shard_fallback_panel_is_full_width_and_bottom_anchored(rendered_shard, 
     assert normal_panel.width_mm == pytest.approx(maximum_panel.width_mm, abs=0.1)
     assert normal_panel.bottom_mm == pytest.approx(maximum_panel.bottom_mm, abs=0.1)
     assert normal_panel.height_mm <= maximum_panel.height_mm
+
+
+@pytest.mark.parametrize("design", DESIGNS)
+def test_compact_layout_of_a_design_fills_larger_paper(tmp_path, design):
+    """A design outside the package can choose its compact layout for every paper."""
+    shutil.copytree(DESIGNS_RESOURCE_ROOT / "_shared", tmp_path / "_shared")
+    outside = shutil.copytree(DESIGNS_RESOURCE_ROOT / design, tmp_path / design)
+    style = json.loads((outside / "style.json").read_text())
+    style["compact_layout"] |= {"below_width_mm": 230, "below_height_mm": 300}
+    (outside / "style.json").write_text(json.dumps(style))
+
+    def longest_line(size):
+        inputs = inputs_for(tmp_path, str(outside), "shard", size=size, payload_size=900)
+        plan = plan_document(build_document_surface(inputs), inputs)
+        assert load_page_template(outside, size).reference_size == (148, 210)
+        (page,) = plan.page_plans
+        assert not build_direct_layout_report(plan.page_plans).overflow
+        return max(len(line.words.lines[0].text) for line in lines_of(page.plans))
+
+    on_a5, on_a4, on_letter = (longest_line(size) for size in (A5, A4, LETTER))
+
+    # A line has groups of four letters: six groups more on A4, and seven on Letter.
+    assert (on_a4 - on_a5, on_letter - on_a5) == (30, 35)
 
 
 @pytest.mark.parametrize("design", DESIGNS)

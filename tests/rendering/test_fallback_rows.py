@@ -20,6 +20,7 @@ from ethernity.render.types import FallbackSection
 from tests.support.documents import GAP_MM, MONO, ROW_MM, lay_out, lines_of, plain, width_for
 from tests.support.samples import (
     A4,
+    A5,
     LARGE_PAPER,
     LETTER,
     PRINTED_PAPERS,
@@ -118,9 +119,7 @@ def test_line_has_as_many_groups_as_its_words_have_room_for(design, kind, size):
     assert _pages_with_full_lines(surface, pages)
 
 
-@pytest.mark.parametrize(
-    "design,kind,size", every_document(kinds=("recovery",), papers=(A4, LARGE_PAPER))
-)
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=("recovery",), papers=(A4, A5)))
 def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, kind, size):
     surface, pages = _long(design, size)
 
@@ -277,14 +276,19 @@ def test_line_stands_in_the_middle_of_its_padded_row_whatever_its_letters(
         )
 
 
+def _scaled_with_the_page(template, **settings):
+    """Return a document of ``plain`` whose stacks take the scale of the page."""
+    data = json.loads(template.model_dump_json()) | settings
+    for page in ("first", "continuation"):
+        data["documents"]["recovery"][page]["elements"][0]["stack"]["scale"] = "page"
+    return Template.model_validate_json(json.dumps(data))
+
+
 @pytest.mark.parametrize("scaled", (True, False), ids=("scale_height", "one-height"))
 def test_rows_are_lower_on_lower_paper_only_if_the_design_says_so(tmp_path, monkeypatch, scaled):
     lower = LETTER.height_mm / A4.height_mm
     plan = plain(BOX, lines={"padding": [1, 0, 1, 0], "scale_height": scaled})
-    data = json.loads(plan.model_dump_json())
-    for page in ("first", "continuation"):
-        data["documents"]["recovery"][page]["elements"][0]["stack"]["scale"] = "page"
-    template = Template.model_validate_json(json.dumps(data))
+    template = _scaled_with_the_page(plan)
 
     def pitch_and_line(size):
         made = lay_out(tmp_path, monkeypatch, template, b"x" * 200, size=size)
@@ -300,6 +304,23 @@ def test_rows_are_lower_on_lower_paper_only_if_the_design_says_so(tmp_path, monk
     assert on_letter[0] == pytest.approx(on_a4[0] * (lower if scaled else 1))
     assert on_letter[1] == pytest.approx(on_letter[0] / 2)
     assert on_letter[2] == on_a4[2] == 7
+
+
+def test_rows_are_wider_and_no_higher_on_paper_larger_than_the_drawing(tmp_path, monkeypatch):
+    rows = plain((10, 40, 120, 60), lines={"padding": [1, 0, 1, 0], "scale_height": True})
+    template = _scaled_with_the_page(rows, reference_size=[A5.width_mm, A5.height_mm])
+
+    def pitch_and_width(size):
+        made = lay_out(tmp_path, monkeypatch, template, b"x" * 200, size=size)
+        first, second, *_ = lines_of(made.page())
+        fall = second.words.lines[0].baseline_y_mm - first.words.lines[0].baseline_y_mm
+        return fall, first.words.rect.width_mm
+
+    pitch, width = pitch_and_width(A5)
+    for larger in (A4, LETTER):
+        fall, wider = pitch_and_width(larger)
+        assert fall == pytest.approx(pitch)
+        assert wider > width * 1.4
 
 
 def test_number_column_is_as_wide_as_the_longest_number_of_its_page(tmp_path, monkeypatch):
