@@ -217,10 +217,12 @@ def test_a_backup_that_lacks_an_update_gets_no_new_shards(
 
 @pytest.mark.usefixtures("remember_decryption")
 def test_new_shards_hold_the_passphrase_that_the_old_ones_gave(
-    tmp_path: Path, generate: mock.Mock
+    tmp_path: Path, generate: mock.Mock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     backup = small_backup()
     old = backup.sheets()[:2]
+    plan = mock.Mock(wraps=replacement_service.build_recovery_plan)
+    monkeypatch.setattr(replacement_service, "build_recovery_plan", plan)
 
     result = _replace_shards(
         tmp_path,
@@ -229,6 +231,8 @@ def test_new_shards_hold_the_passphrase_that_the_old_ones_gave(
     )
 
     assert result is generate.return_value
+    plan.assert_called_once()
+    assert plan.call_args.args[0].shard_frames == old
     generate.assert_called_once()
     assert generate.call_args.args[0].passphrase == PASSPHRASE
     assert generate.call_args.kwargs["passphrase_shard_frames"] == list(old)
