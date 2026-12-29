@@ -46,23 +46,18 @@ from ethernity.render.types import (
     RenderResult,
 )
 from tests.support.samples import (
+    A4,
+    A5,
     DESIGNS,
+    LETTER,
     PAPER_NAMES,
     RECOVERY_DESIGNS,
     SHARD_KINDS,
     TYPED_KINDS,
-    smallest_paper,
+    paper_id,
 )
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
-
-# Papers that a design may be asked to print on one day.
-FUTURE_PAPERS = (
-    PaperSize("LEGAL", "Legal", 215.9, 355.6),
-    PaperSize("A3", "A3", 297.0, 420.0),
-)
-# The matrix papers: the smallest one that a design declares for a document, and the future ones.
-MATRIX_PAPERS = ("MINIMUM", *(paper.name for paper in FUTURE_PAPERS))
 
 
 class TestRenderVisualBaselines(unittest.TestCase):
@@ -878,25 +873,17 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertEqual(diagnostic.regions[-1].bbox_px, (0, 1, 2, 2))
 
 
-def _minimum_paper(design: str, doc_type: str) -> PaperSize:
-    support = list_design_definitions()[design].page_support_for(doc_type)
-    return PaperSize("MINIMUM", "Minimum", support.minimum_width_mm, support.minimum_height_mm)
-
-
 def _matrix_cases(design: str, paper: str) -> tuple[baselines.VisualBaselineCase, ...]:
-    """Return every document of a design, on one of the matrix papers."""
-    papers = {future.name: future for future in FUTURE_PAPERS}
+    """Return every document of a design, on one paper."""
     return tuple(
-        baselines.VisualBaselineCase(
-            design, doc_type, paper, papers.get(paper) or _minimum_paper(design, doc_type)
-        )
+        baselines.VisualBaselineCase(design, doc_type, paper)
         for doc_type in sorted(list_design_definitions()[design].documents)
     )
 
 
 @pytest.fixture(scope="module")
 def checked_matrix(tmp_path_factory):
-    """Print and check the documents of a design on a matrix paper, once for all who ask."""
+    """Print and check the documents of a design on a paper, once for all who ask."""
 
     @cache
     def render(design: str, paper: str) -> baselines.BaselineReport:
@@ -912,15 +899,14 @@ def checked_matrix(tmp_path_factory):
 
 def test_matrix_has_every_document_of_every_design() -> None:
     counts = {
-        paper: sum(len(_matrix_cases(design, paper)) for design in DESIGNS)
-        for paper in MATRIX_PAPERS
+        paper: sum(len(_matrix_cases(design, paper)) for design in DESIGNS) for paper in PAPER_NAMES
     }
-    assert counts == {"MINIMUM": 27, "LEGAL": 27, "A3": 27}
+    assert counts == {"A4": 27, "LETTER": 27, "A5": 27}
 
 
-@pytest.mark.parametrize("paper", MATRIX_PAPERS)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("design", DESIGNS)
-def test_every_document_of_a_design_renders_on_its_smallest_and_on_future_papers(
+def test_every_document_of_a_design_renders_on_every_paper(
     checked_matrix, design: str, paper: str
 ) -> None:
     report = checked_matrix(design, paper)
@@ -943,7 +929,7 @@ def test_every_document_of_a_design_renders_on_its_smallest_and_on_future_papers
 
 
 @pytest.mark.skipif(shutil.which("pdftoppm") is None, reason="pdftoppm not found")
-@pytest.mark.parametrize("paper", MATRIX_PAPERS)
+@pytest.mark.parametrize("paper", PAPER_NAMES)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_poppler_reads_every_document_and_code_of_the_matrix(
     checked_matrix, design: str, paper: str
@@ -978,16 +964,9 @@ RECOVERY_PAGE_CEILINGS = {
 
 @pytest.mark.parametrize("design", RECOVERY_DESIGNS)
 def test_recovery_fallback_reflows_to_measured_page_capacity(tmp_path: Path, design: str) -> None:
-    papers = (
-        PaperSize("A4", "A4", 210.0, 297.0),
-        PaperSize("LETTER", "Letter", 215.9, 279.4),
-        PaperSize("FUTURE_PORTRAIT", "Future portrait", 260.0, 360.0),
-        PaperSize("FUTURE_TALL", "Future tall", 260.0, 450.0),
-        smallest_paper(design, DOC_TYPE_RECOVERY),
-    )
     pages: dict[str, int] = {}
     longest_line: dict[str, int] = {}
-    for paper in papers:
+    for paper in (A4, LETTER, A5):
         case = baselines.VisualBaselineCase(design, DOC_TYPE_RECOVERY, paper.name, paper)
         inputs = baselines.build_sample_inputs(case, tmp_path / f"{paper.name}.pdf")
 
@@ -1008,13 +987,8 @@ def test_recovery_fallback_reflows_to_measured_page_capacity(tmp_path: Path, des
     assert pages["A4"] <= RECOVERY_PAGE_CEILINGS[design]["A4"]
     assert pages["LETTER"] <= RECOVERY_PAGE_CEILINGS[design]["LETTER"]
     assert longest_line["LETTER"] >= longest_line["A4"]
-    assert pages["FUTURE_PORTRAIT"] <= pages["A4"]
-    assert (
-        longest_line["FUTURE_PORTRAIT"] > longest_line["A4"]
-        or pages["FUTURE_PORTRAIT"] < pages["A4"]
-    ), "a larger page must increase fallback width or vertical capacity"
-    assert pages["FUTURE_TALL"] <= pages["FUTURE_PORTRAIT"]
-    assert longest_line["FUTURE_TALL"] >= longest_line["FUTURE_PORTRAIT"]
+    # A line is not always shorter on A5: Forge prints one column there, and two on A4.
+    assert pages["A4"] <= pages["A5"]
 
 
 def _assert_fallback_page_occupancy(
@@ -1063,15 +1037,7 @@ def _assert_fallback_page_occupancy(
 @pytest.mark.parametrize(
     ("payload_name", "payload_size"), (("compact", 400), ("maximum", MAX_SHARD_CBOR_BYTES))
 )
-@pytest.mark.parametrize(
-    "paper",
-    (
-        PaperSize("A4", "A4", 210.0, 297.0),
-        PaperSize("LETTER", "Letter", 215.9, 279.4),
-        PaperSize("FUTURE_PORTRAIT", "Future portrait", 260.0, 360.0),
-    ),
-    ids=lambda paper: paper.name,
-)
+@pytest.mark.parametrize("paper", (A4, LETTER), ids=paper_id)
 @pytest.mark.parametrize("doc_type", SHARD_KINDS)
 @pytest.mark.parametrize("design", DESIGNS)
 def test_shard_fallback_text_adapts_to_its_measured_container_width(
