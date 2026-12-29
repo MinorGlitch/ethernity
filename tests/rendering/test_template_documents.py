@@ -74,9 +74,14 @@ def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
         inputs=inputs, result=result, document_label=f"{design}/{kind}/{mode}/{size.name}"
     )
     if mode is not None:
-        text = PdfReader(inputs.output_path).pages[0].extract_text().lower()
-        assert "update 02" in text
-        assert UPDATES_TO_KEEP[mode] in " ".join(text.split())
+        pages = [
+            " ".join(page.extract_text().lower().split())
+            for page in PdfReader(inputs.output_path).pages
+        ]
+        assert UPDATES_TO_KEEP[mode] in pages[0]
+        for number, text in enumerate(pages, 1):
+            for printed in ("update 02", f"original backup id: {'11' * 8}", "update id", "88" * 8):
+                assert printed in text, f"page {number}"
 
 
 @pytest.mark.parametrize("design", DESIGNS)
