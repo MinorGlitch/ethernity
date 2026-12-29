@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from ethernity.config import AppConfig
-from ethernity.core.models import DocumentPlan
 from ethernity.workflows.backup.service import (
     execute_prepared_backup,
     prepare_backup_run,
@@ -16,7 +14,6 @@ from ethernity.workflows.rebuild.service import execute_rebuild_operation
 from ethernity.workflows.recovery.service import execute_recover_plan, prepare_recover_plan
 from ethernity.workflows.recovery.session import RecoverySession
 from ethernity.workflows.replacement_recovery.service import execute_replacement_recovery_operation
-from ethernity.workflows.shared.file_inputs import InputFile
 from ethernity.workflows.shared.operation_types import BackupResult
 from ethernity.workflows.shared.requests import (
     BackupRequest,
@@ -24,17 +21,6 @@ from ethernity.workflows.shared.requests import (
     RecoveryRequest,
     ReplacementRecoveryRequest,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class BackupPreparation:
-    """Adapter-neutral backup inputs used by the diagnostics view."""
-
-    config: AppConfig
-    plan: DocumentPlan
-    input_files: tuple[InputFile, ...]
-    input_origin: Literal["file", "directory", "mixed"]
-    input_roots: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,17 +47,6 @@ class RecoveryExecutionResult:
 class ReplacementRecoveryResult:
     shard_paths: tuple[Path, ...]
     signing_key_shard_paths: tuple[Path, ...]
-
-
-def prepare_backup(request: BackupRequest) -> BackupPreparation:
-    prepared = prepare_backup_run(request)
-    return BackupPreparation(
-        config=prepared.config,
-        plan=prepared.plan,
-        input_files=prepared.input_files,
-        input_origin=prepared.input_origin,
-        input_roots=prepared.input_roots,
-    )
 
 
 def execute_backup(request: BackupRequest) -> BackupExecutionResult:
@@ -126,12 +101,10 @@ def _backup_result(result: BackupResult) -> BackupExecutionResult:
 
 __all__ = [
     "BackupExecutionResult",
-    "BackupPreparation",
     "RecoveryExecutionResult",
     "ReplacementRecoveryResult",
     "execute_backup",
     "execute_rebuild",
     "execute_recovery",
     "execute_replacement_recovery",
-    "prepare_backup",
 ]

@@ -91,10 +91,8 @@ from ethernity.tasks.quorum import (
 )
 from ethernity.tasks.settings import SettingsTaskState
 from ethernity.tasks.shown_text import shown_text
-from ethernity.workflows.execution import (
-    execute_backup,
-    prepare_backup,
-)
+from ethernity.workflows.backup.service import prepare_backup_run
+from ethernity.workflows.execution import execute_backup
 from ethernity.workflows.shared.requests import BackupRequest
 
 ChoiceGroup = Literal["key", "options"]
@@ -751,7 +749,7 @@ class BackupTaskState(BaseModel):
             return TaskDiagnostics()
 
         try:
-            prepared = prepare_backup(self.to_backup_request())
+            prepared = prepare_backup_run(self.to_backup_request())
         except (OSError, RuntimeError, ValueError) as exc:
             # The files, the settings or the choices are not right. Anything else is a mistake here.
             return TaskDiagnostics(

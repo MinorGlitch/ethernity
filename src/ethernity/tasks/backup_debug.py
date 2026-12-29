@@ -32,7 +32,7 @@ from ethernity.formats.manifest_debug import (
 )
 from ethernity.render.recovery_lines import format_grouped_lines, format_hex_lines
 from ethernity.tasks.models import TaskDiagnosticBlock, TaskDiagnostics
-from ethernity.workflows.execution import BackupPreparation
+from ethernity.workflows.backup.service import PreparedBackupRun
 from ethernity.workflows.shared.file_inputs import InputFile
 
 # Only these may be shown where nobody asked for secrets. The others have the contents of the files
@@ -72,7 +72,7 @@ def blocks_without_secrets(diagnostics: TaskDiagnostics) -> tuple[TaskDiagnostic
 
 
 def build_backup_internals_diagnostics(
-    prepared: BackupPreparation,
+    prepared: PreparedBackupRun,
     *,
     passphrase: str | None,
 ) -> TaskDiagnostics:
@@ -127,7 +127,7 @@ def build_backup_internals_diagnostics(
 
 
 def _prepare_debug_document(
-    prepared: BackupPreparation,
+    prepared: PreparedBackupRun,
     sign_priv: bytes,
 ) -> tuple[bytes, bytes, BackupManifest, bytes]:
     parts = [

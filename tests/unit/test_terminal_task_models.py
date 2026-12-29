@@ -20,7 +20,7 @@ from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from ethernity.tasks.restore import RestoreTaskState
 from ethernity.tasks.saved_defaults import follow_saved_settings
 from ethernity.tasks.settings import SETTING_DESCRIPTORS, SettingsTaskState
-from ethernity.workflows.execution import prepare_backup
+from ethernity.workflows.backup.service import prepare_backup_run
 from tests.support.backups import frame
 
 
@@ -1081,7 +1081,7 @@ def legal(tmp_path) -> Path:
 
 
 def _stored(state: BackupTaskState) -> tuple[list[str], tuple[str, ...]]:
-    prepared = prepare_backup(state.to_backup_request())
+    prepared = prepare_backup_run(state.to_backup_request())
     return [item.relative_path for item in prepared.input_files], prepared.input_roots
 
 

@@ -33,7 +33,6 @@ from ethernity.workflows.shared import requests
             "execute_replacement_recovery",
             "execute_replacement_recovery_operation",
         ),
-        (requests.BackupRequest(), "prepare_backup", "prepare_backup_run"),
     ),
 )
 def test_execution_accepts_the_same_request_as_its_service(
@@ -50,11 +49,6 @@ def test_execution_accepts_the_same_request_as_its_service(
         written_paths=(),
         trust_basis="internally_consistent",
         signing_key_verified=False,
-        config=None,
-        plan=None,
-        input_files=(),
-        input_origin="file",
-        input_roots=(),
     )
     received = []
 

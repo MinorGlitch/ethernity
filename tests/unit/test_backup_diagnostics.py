@@ -23,7 +23,7 @@ def test_what_is_wrong_outside_the_program_is_told(
     def fail(_request: object) -> None:
         raise error("no such thing")
 
-    monkeypatch.setattr(backup, "prepare_backup", fail)
+    monkeypatch.setattr(backup, "prepare_backup_run", fail)
     (block,) = state.diagnostics().blocks
     assert block.content == f"{error.__name__}: no such thing"
 
@@ -34,6 +34,6 @@ def test_a_mistake_in_the_program_is_not_hidden(
     def fail(_request: object) -> None:
         raise TypeError("a mistake")
 
-    monkeypatch.setattr(backup, "prepare_backup", fail)
+    monkeypatch.setattr(backup, "prepare_backup_run", fail)
     with pytest.raises(TypeError, match="a mistake"):
         state.diagnostics()
