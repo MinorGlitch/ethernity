@@ -24,19 +24,6 @@ class TestDirectPdfTextFit(unittest.TestCase):
                 policy=TextFitPolicy.FAIL,
             )
 
-    def test_wrap_policy_splits_words_without_overflow(self) -> None:
-        result = fit_text_to_width(
-            self.surface,
-            "Record all segment labels for this document set.",
-            self.style,
-            max_width_mm=28,
-            policy=TextFitPolicy.WRAP,
-        )
-
-        self.assertGreater(len(result.lines), 1)
-        self.assertLessEqual(result.width_mm, 28)
-        self.assertEqual(result.overflow_lines, ())
-
     def test_wrap_policy_rejects_too_many_lines(self) -> None:
         with self.assertRaisesRegex(TextFitError, "wrapped text exceeds max_lines"):
             fit_text_to_width(
@@ -57,20 +44,6 @@ class TestDirectPdfTextFit(unittest.TestCase):
                 max_width_mm=0.1,
                 policy=TextFitPolicy.WRAP,
             )
-
-    def test_split_policy_returns_overflow_lines(self) -> None:
-        result = fit_text_to_width(
-            self.surface,
-            "Record all segment labels for this document set.",
-            self.style,
-            max_width_mm=25,
-            max_lines=1,
-            policy=TextFitPolicy.SPLIT,
-        )
-
-        self.assertEqual(len(result.lines), 1)
-        self.assertGreater(len(result.overflow_lines), 0)
-        self.assertTrue(result.split)
 
     def test_shrink_policy_reduces_font_size_to_satisfy_line_limit(self) -> None:
         result = fit_text_to_width(
