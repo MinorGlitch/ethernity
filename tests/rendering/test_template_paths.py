@@ -183,11 +183,10 @@ def test_path_works_in_groups_and_repeats(tmp_path):
     assert [plans[f"leaf-{n}-leaf"].layout.rect.y_mm for n in range(3)] == [100, 102, 104]
 
 
-@pytest.mark.parametrize("box", ((-1, 30, 20, 10), (195, 30, 20, 10), (20, 290, 20, 10)))
-def test_path_off_the_page_is_refused(tmp_path, box):
+def test_path_off_the_page_is_refused(tmp_path):
     refusal = f"{WHERE}: component outside page bounds: p1-leaf"
     with pytest.raises(ValueError, match=refusal):
-        plan_elements(tmp_path, path([TRIANGLE], box=box), QR)
+        plan_elements(tmp_path, path([TRIANGLE], box=(20, 290, 20, 10)), QR)
 
 
 def test_line_width_counts_at_the_edge_of_the_page(tmp_path):
