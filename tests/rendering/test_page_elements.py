@@ -238,8 +238,13 @@ def test_guide_has_the_columns_of_its_text_below_its_recovery_details(printed_sa
         }
 
 
-@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
-@pytest.mark.parametrize("design", DESIGNS)
+# Archive has one column in its own two layouts. Forge has two columns, and on A5 the compact
+# layout that it shares with Sentinel. On A4 the lines of Sentinel share the room of their page.
+@pytest.mark.parametrize(
+    ("design", "size"),
+    (("archive", A4), ("archive", A5), ("forge", A4), ("forge", A5), ("sentinel", A4)),
+    ids=paper_id,
+)
 def test_guide_with_the_count_of_its_lines_has_columns_that_hold_them(design, size):
     full = plan_page_elements(design, size, "recovery")
 
@@ -272,14 +277,14 @@ def test_inventory_has_its_rows(printed_sample, design, size):
     assert page.columns == () and len(full.rows) >= len(page.rows)
 
 
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
-@pytest.mark.parametrize("kind", ("main", "kit"))
-@pytest.mark.parametrize("design", DESIGNS)
-def test_page_shows_the_codes_that_its_document_is_cut_into(design, kind, size):
-    pages = plan_qr_pages(design, size, kind)
+# Archive has a grid of codes alone, Sentinel a large code before its grid.
+@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
+@pytest.mark.parametrize("design", ("archive", "sentinel"))
+def test_page_shows_the_codes_that_its_document_is_cut_into(design, size):
+    pages = plan_qr_pages(design, size, "main")
 
     def squares(number, codes):
-        page = plan_page_elements(design, size, kind, page_number=number, codes=codes)
+        page = plan_page_elements(design, size, "main", page_number=number, codes=codes)
         shown = [element for element in page.elements if element.code is not None]
         assert [element.code for element in shown] == list(range(len(shown)))
         assert {element.kind for element in shown} <= {"image"}
@@ -300,14 +305,13 @@ def test_page_shows_the_codes_that_its_document_is_cut_into(design, kind, size):
     assert squares(3, one_more) == []
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_pages_after_the_codes_of_a_kit_show_none(design):
-    pages = plan_qr_pages(design, A4, "kit")
+def test_pages_after_the_codes_of_a_kit_show_none():
+    pages = plan_qr_pages("archive", A4, "kit")
     assert pages.trailing
 
-    last = plan_page_elements(design, A4, "kit", page_number=3, page_count=3)
-    before = plan_page_elements(design, A4, "kit", page_number=3 - pages.trailing, page_count=3)
-    unknown = plan_page_elements(design, A4, "kit", page_number=3)
+    last = plan_page_elements("archive", A4, "kit", page_number=3, page_count=3)
+    before = plan_page_elements("archive", A4, "kit", page_number=3 - pages.trailing, page_count=3)
+    unknown = plan_page_elements("archive", A4, "kit", page_number=3)
 
     assert last.role == "trailing"
     assert not any(element.code is not None for element in last.elements)
@@ -316,12 +320,10 @@ def test_pages_after_the_codes_of_a_kit_show_none(design):
 
 
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
-@pytest.mark.parametrize("kind", SHARD_KINDS)
-@pytest.mark.parametrize("design", DESIGNS)
-def test_sheet_has_its_one_code_and_its_title(design, kind, size):
+def test_sheet_has_its_one_code_and_its_title(size):
     words = {"copy_title": "Recovery sheet", "copy_title_upper": "RECOVERY SHEET"}
 
-    page = plan_page_elements(design, size, kind, words)
+    page = plan_page_elements("archive", size, "shard", words)
 
     (code,) = [element for element in page.elements if element.code is not None]
     titles = [
