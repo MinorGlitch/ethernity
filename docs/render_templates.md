@@ -12,7 +12,9 @@ pages. Changes to those designs need a separate, deliberate decision.
 
 Copy a directory under `src/ethernity/resources/designs/`, change the name in both JSON files,
 and edit the template. The renderer discovers built-in directories automatically. It also
-accepts an external directory as `RenderInputs.design_name`.
+accepts an external directory as `RenderInputs.design_name`. A page is one of the registered
+papers, A4, Letter or A5: `RenderInputs.page_size`, `plan_qr_pages`, and `plan_page_elements`
+refuse any other paper.
 
 A design written for 1.2.0b1 does not load as it is: an unknown setting is refused by its
 name ("Extra inputs are not permitted"), and nothing reads the older form. Settings that
@@ -270,9 +272,10 @@ on the outside of the circle; `side: "inside"` puts them within it. With the sam
 side, two texts in opposite directions fill the same band.
 
 All letters must stay inside the box. `fit` is `fail` or `shrink`: a line cannot wrap, contain a
-line break, or have `runs`. On another paper size and in a stack that gives it another size,
-an arc behaves like a `proportional` path. The rules for turned text about `after` and
-overlaps also apply here. A QR code or other text can stand inside a ring of text.
+line break, or have `runs`. On a paper other than the one that the template is drawn for, and
+in a stack that gives it another size, an arc behaves like a `proportional` path. The rules for
+turned text about `after` and overlaps also apply here. A QR code or other text can stand inside
+a ring of text.
 
 ## Stacks
 
@@ -573,7 +576,7 @@ fills it. A component of panels alone has no height of its own, so the child tak
 ## Compact paper layouts
 
 A5 is available throughout the app and commands through the paper-size registry. All five
-built-in designs use `resources/designs/_shared/compact.json` for smaller pages. Its reference
+built-in designs use `resources/designs/_shared/compact.json` for it. Its reference
 size is `[148, 210]`. Each design supplies fonts, colors, and decoration through a
 `compact_layout` entry in `style.json`. A4 and Letter retain their existing composition.
 
@@ -591,8 +594,8 @@ For example, an external design can select a local compact template with:
 }
 ```
 
-The engine selects this layout if either physical dimension is below its threshold, including
-custom paper sizes. `design.json` still defines the minimum supported dimensions. `source`
+The engine selects this layout if either physical dimension is below its threshold: with the
+built-in designs that is A5. `design.json` still defines the minimum supported dimensions. `source`
 names a JSON file in the design directory, falling back to the packaged `_shared` directory.
 Each style entry inherits a font and color from the base template and clears character spacing;
 `size_pt` is optional. Components inherit from the base design, then the compact source, then
