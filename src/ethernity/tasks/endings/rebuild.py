@@ -143,15 +143,8 @@ class RebuildStories:
     def done(
         self, kind: SuccessKind, result: TaskExecutionResult, progress: RunProgress
     ) -> RunStory:
-        if kind == "partly_done":
-            # The core saves all or nothing, so nobody can say more than this.
-            story = self.made.done("save_unknown", result, progress)
-            only_a_part = StoryText("The run says that it only did a part.")
-            return _back_to_the_backup(
-                replace(story, title="Your new backup may not be complete", reason=only_a_part)
-            )
         story = self.made.done(kind, result, progress)
-        if kind in ("save_unknown", "saved_not_found"):
+        if kind in ("partly_done", "save_unknown", "saved_not_found"):
             return _back_to_the_backup(story)
         pdfs = format_count(len(progress.finished), "PDF")
         pages = format_count(sum(document.pages or 0 for document in progress.finished), "page")

@@ -90,14 +90,17 @@ def _unplugged(_result: TaskExecutionResult) -> TaskExecutionResult:
     raise OSError(errno.ENXIO, "Device not configured")
 
 
-@pytest.mark.parametrize("afterwards", [_lost, _unplugged])
+@pytest.mark.parametrize(
+    ("afterwards", "first"),
+    [(_lost, "Look for them first"), (_unplugged, "Look in the folder first")],
+)
 @on_the_desk
 async def test_what_may_be_there_is_looked_at_and_not_made_twice(
-    tmp_path: Path, afterwards
+    tmp_path: Path, afterwards, first: str
 ) -> None:
     async with open_rebuild(tmp_path) as desk:
         desk.run.afterwards = afterwards
         await desk.say_newest()
         await desk.start()
-        await desk.end("Look in the folder first")
+        await desk.end(first)
         assert not desk.sees("Try again")
