@@ -15,6 +15,7 @@ from ethernity.app.desk.dialogs import Confirm, PassphraseDialog
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import Desk, desk
+from tests.support.samples import in_windows
 
 SECRET = "correct horse battery staple"
 QUESTION = "Quit and lose this?"
@@ -225,7 +226,7 @@ def _answers_in_view(opened: Desk) -> bool:
     return re.search(r"Stay +Quit", opened.text) is not None
 
 
-@pytest.mark.parametrize("size", [(20, 6), (20, 10), (40, 10), (60, 8), (80, 24), (116, 12)])
+@in_windows((20, 6), (20, 10), (40, 10), (60, 8), (80, 24), (116, 12))
 def test_in_a_tiny_window_the_question_the_losses_and_quit_are_in_view(
     size: tuple[int, int],
 ) -> None:
@@ -249,7 +250,7 @@ def _everything_held() -> TaskModels:
     return tasks
 
 
-@pytest.mark.parametrize("size", [(20, 4), (20, 6), (40, 10), (80, 24), (90, 26)])
+@in_windows((20, 4), (20, 6), (40, 10), (80, 24), (90, 26))
 def test_what_does_not_fit_can_be_scrolled_between_the_question_and_the_answers(
     size: tuple[int, int],
 ) -> None:

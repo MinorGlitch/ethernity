@@ -37,6 +37,7 @@ from tests.support.desk import Desk, on_the_desk, some_records
 from tests.support.new_place_tasks import BARE, PAGES, WITH_SHEETS, RebuildDesk, open_rebuild
 from tests.support.opened_backup import sheet
 from tests.support.runs import HeldBackup, HeldClock, held_backup
+from tests.support.samples import EVERY_WINDOW, in_every_window
 from tests.support.waiting import wait_for_the_test
 from tests.ui.desk.press_screen import (
     LINE,
@@ -57,7 +58,6 @@ from tests.ui.desk.press_screen import (
     words,
 )
 
-SIZES = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]
 # The usual run here: a backup of 3 pages, a guide of 2, an inventory and 3 sheets, so 9 pages.
 DARK, ALL_WHITE = ["dark"] * 9, ["white"] * 9
 PASSED = ("✓ Shard 1", "✓ Shard 2", "✓ Key")
@@ -855,7 +855,7 @@ async def test_a_rebuild_whose_new_sheet_can_not_be_read_shows_where_it_failed(
 # Every window
 
 
-@pytest.mark.parametrize("size", SIZES, ids=lambda size: f"{size[0]}x{size[1]}")
+@in_every_window
 @on_the_desk
 async def test_nothing_is_cut_off_in_any_window(tmp_path: Path, size: tuple[int, int]) -> None:
     many = [(f"file-{number:02}.pdf", 900 + number) for number in range(40)]
@@ -893,7 +893,7 @@ async def test_a_window_that_changes_its_size_keeps_the_pages(tmp_path: Path) ->
         await run.go("page 1 of 1")
         looks = ("white", *["grey"] * 2, *DARK[3:])
         await run.wait_for_pages(*looks)
-        for width, height in reversed(SIZES):
+        for width, height in reversed(EVERY_WINDOW):
             await run.desk.resize(width, height)
             await run.wait_for_pages(*looks)
 

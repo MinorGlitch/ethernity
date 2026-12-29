@@ -18,6 +18,7 @@ from ethernity.app.path_selection import picker_root, resolve_picker_path
 from ethernity.tasks.file_scan import FolderListing, list_folder
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import OpenDialog, open_dialog, some_records
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, in_windows
 from tests.support.waiting import wait_for_the_test
 
 
@@ -557,7 +558,7 @@ def test_no_name_or_path_sends_a_code_to_the_terminal(tmp_path: Path) -> None:
     with_picker(lambda: Picker("Open", start=records, takes="files"), check)
 
 
-@pytest.mark.parametrize("size", [(116, 34), (160, 45)])
+@in_windows(SMALLEST_WINDOW, LARGE_WINDOW)
 def test_a_long_folder_and_a_long_path_leave_every_line_in_view(
     tmp_path: Path, size: tuple[int, int]
 ) -> None:

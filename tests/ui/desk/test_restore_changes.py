@@ -18,7 +18,14 @@ from ethernity.tasks.backup_snapshot import OpenBackupSnapshot, OpenTask
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import RestoreDesk, open_restore
 from tests.support.opened_backup import HeldLook, with_versions
-from tests.support.samples import MANY_FILES
+from tests.support.samples import (
+    HIGH_WINDOW,
+    LARGE_WINDOW,
+    MANY_FILES,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
+    in_windows,
+)
 
 FEW = {"legal/deed.txt": 100, "legal/will.txt": 200, "notes.txt": 300}
 FEW_LATER = FEW | {"legal/old/will.txt": 50, "legal/will.txt": 210, "notes.txt": 310}
@@ -166,7 +173,7 @@ async def test_few_files_need_no_list_of_the_changes(tmp_path: Path) -> None:
 async def test_an_update_after_a_missing_one_says_what_it_is_compared_with(
     tmp_path: Path,
 ) -> None:
-    async with open_restore(tmp_path, with_a_gap(FEW, FEW_LATER), size=(116, 34)) as desk:
+    async with open_restore(tmp_path, with_a_gap(FEW, FEW_LATER), size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r")
         assert said_under(desk, "update 01") == ["not loaded"]
         assert said_under(desk, "update 02") == [
@@ -181,7 +188,7 @@ async def test_what_an_update_lacks_is_not_said_to_be_since_an_earlier_one(
     tmp_path: Path,
 ) -> None:
     snapshot = with_a_gap(FEW | {"photos/a.jpg": 7}, FEW_LATER)
-    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+    async with open_restore(tmp_path, snapshot, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r", "photos/a.jpg.")
         # Only the changes are counted since the original; the lacking file is of any earlier one.
         assert said_under(desk, "update 02") == [
@@ -199,7 +206,7 @@ async def test_the_other_tasks_show_the_versions_without_their_changes(tmp_path:
         await desk.go_to("2", "add_files")
         await desk.wait_until_gone("2 changed")
         assert desk.sees("update 01")
-    async with open_restore(tmp_path, many(), size=(160, 45)) as desk:
+    async with open_restore(tmp_path, many(), size=LARGE_WINDOW) as desk:
         await desk.wait_to_see("2 not in this one", LACKS_PHOTOS)
         await desk.go_to("2", "add_files")
         await desk.wait_until_gone("not in this one")
@@ -211,7 +218,7 @@ async def test_the_other_tasks_show_the_versions_without_their_changes(tmp_path:
 
 @on_the_desk
 async def test_an_update_says_how_many_files_of_the_one_before_it_has_not(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, many(), size=(116, 34)) as desk:
+    async with open_restore(tmp_path, many(), size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r", LACKS_BEGINS)
         assert said_under(desk, "update 02") == ["6 new", "2 not in this one", "newest you loaded"]
         assert said_under(desk, "update 01") == ["2 new, 1 changed"]
@@ -225,14 +232,14 @@ async def test_an_update_says_how_many_files_of_the_one_before_it_has_not(tmp_pa
 @on_the_desk
 async def test_an_update_that_only_lacks_files_says_only_that(tmp_path: Path) -> None:
     fewer = {path: size for path, size in FEW.items() if path != "notes.txt"}
-    async with open_restore(tmp_path, with_a_gap(FEW, fewer), size=(116, 34)) as desk:
+    async with open_restore(tmp_path, with_a_gap(FEW, fewer), size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r")
         assert said_under(desk, "update 02") == ["1 not in this one", "newest you loaded"]
         assert desk.sees("1 file of an earlier version is not in this one: notes.txt.")
         assert OFFERED not in key_row(desk)
     # Nor is there an empty line under one that is not the newest.
     later = with_versions(FEW, FEW, fewer, fewer | {"more.txt": 9})
-    async with open_restore(tmp_path, later, size=(116, 34)) as desk:
+    async with open_restore(tmp_path, later, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r")
         assert said_under(desk, "update 02") == ["1 not in this one"]
         assert rows_between(desk, "update 02", "update 03") == 1
@@ -242,7 +249,7 @@ async def test_an_update_that_only_lacks_files_says_only_that(tmp_path: Path) ->
 async def test_an_update_made_on_one_that_lacks_a_file_says_it_too(tmp_path: Path) -> None:
     first, second = FEW | {"photos/a.jpg": 7}, FEW | {"keys.txt": 8}
     snapshot = with_versions(FEW, first, second, second | {"more.txt": 9})
-    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+    async with open_restore(tmp_path, snapshot, size=SMALLEST_WINDOW) as desk:
         # The newest version is the chosen one, and it has all files of the one before it.
         await desk.wait_to_see("Restore files  r", "more.txt")
         assert said_under(desk, "update 03") == ["1 new", "1 not in this one", "newest you loaded"]
@@ -257,7 +264,9 @@ async def test_many_lacking_files_are_counted_and_the_words_fit_the_smallest_win
     kept = {path: size for path, size in MANY_FILES.items() if path.startswith("accounts/")}
     lost = len(MANY_FILES) - len(kept)
     assert lost > 100 and len(str(lost)) == len(str(lost - 2))
-    async with open_restore(tmp_path, with_versions(MANY_FILES, kept), size=(116, 34)) as desk:
+    async with open_restore(
+        tmp_path, with_versions(MANY_FILES, kept), size=SMALLEST_WINDOW
+    ) as desk:
         await desk.wait_to_see("Restore files  r", f"{lost} not in this one")
         assert said_under(desk, "update 01") == [f"{lost} not in this one", "newest you loaded"]
         assert desk.sees(f"{lost} files of earlier versions are not in this one:")
@@ -271,7 +280,7 @@ async def test_the_lacking_files_stand_with_what_is_said_about_unsigned_pages(
 ) -> None:
     # Made up, for the most words the place can meet: without signatures only the original is read.
     snapshot = replace(many(), signatures="missing", unsigned=True)
-    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+    async with open_restore(tmp_path, snapshot, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r", LACKS_BEGINS, "Nobody can tell")
         lines = desk.desk.text.splitlines()
         (lacks,) = (number for number, line in enumerate(lines) if LACKS_BEGINS in line)
@@ -284,7 +293,7 @@ async def test_long_paths_leave_the_list_of_files_its_room(tmp_path: Path) -> No
     long = {f"{folder * 50}scan.pdf": 5 for folder in ("deep/", "down/")}
     # Made up as well: both sentences at once leave the files the least room.
     snapshot = replace(with_versions(FEW | long, FEW), signatures="missing", unsigned=True)
-    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+    async with open_restore(tmp_path, snapshot, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r", LACKS_BEGINS, "Nobody can tell")
         assert desk.sees("deep/deep/.../deep/scan.pdf,", "down/down/.../down/scan.pdf.")
         said = [line for line in desk.desk.text.splitlines() if "deep/" in line or "down/" in line]
@@ -527,7 +536,7 @@ async def test_c_is_not_offered_while_the_files_are_not_on_screen(tmp_path: Path
 # Long names
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36)])
+@in_windows(SMALLEST_WINDOW, USUAL_WINDOW)
 @pytest.mark.parametrize("key", ["c", "slash"])
 @pytest.mark.parametrize(
     ("folder", "name"),
@@ -618,7 +627,7 @@ async def test_a_folder_opens_after_another_one_was_lost(tmp_path: Path) -> None
 async def test_the_lit_file_stays_in_view_from_version_to_version(tmp_path: Path) -> None:
     third = DEEP | {f"aaa/note-{number}.txt": 3 for number in range(9)}
     snapshot = with_versions(MANY_FILES, DEEP, third)
-    async with open_restore(tmp_path, snapshot, size=(116, 34)) as desk:
+    async with open_restore(tmp_path, snapshot, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r")
         await desk.press("down", "right")
         await desk.wait_to_see("certificate-01.pdf")
@@ -634,7 +643,7 @@ async def test_the_lit_file_stays_in_view_from_version_to_version(tmp_path: Path
 # The keys
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36), (116, 60)])
+@in_windows(SMALLEST_WINDOW, USUAL_WINDOW, HIGH_WINDOW)
 @on_the_desk
 async def test_all_keys_have_room_beside_the_one_for_the_changes(
     tmp_path: Path, size: tuple[int, int]
@@ -673,7 +682,7 @@ async def test_the_key_for_the_folder_is_told_where_it_fits(tmp_path: Path) -> N
         assert key_row(desk).rstrip().endswith("m more options   esc home   ? help")
         await desk.desk.resize(needed, 36)
         await desk.wait_to_see(FOLDER, LISTED)
-        await desk.desk.resize(116, 34)
+        await desk.desk.resize(*SMALLEST_WINDOW)
         await desk.wait_until_gone(FOLDER)
         # The key for the changes is not there in the search, so there is room.
         await desk.press("slash")
@@ -685,11 +694,11 @@ async def test_the_key_for_the_folder_is_told_where_it_fits(tmp_path: Path) -> N
 
 @on_the_desk
 async def test_a_window_that_changed_behind_a_dialog_has_the_right_keys(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, many(), size=(160, 45)) as desk:
+    async with open_restore(tmp_path, many(), size=LARGE_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r", OFFERED, FOLDER)
         await desk.press("m")
         await desk.wait_to_see("More options")
-        await desk.desk.resize(116, 34)
+        await desk.desk.resize(*SMALLEST_WINDOW)
         await desk.press("escape")
         await desk.back()
         await desk.wait_to_see(OFFERED)
@@ -701,10 +710,10 @@ async def test_a_window_that_changed_behind_a_dialog_has_the_right_keys(tmp_path
 async def test_large_counts_have_room_in_the_smallest_window(tmp_path: Path) -> None:
     edited = {path: size + 1 for path, size in MANY_FILES.items()}
     added = {f"more/page-{number:03}.txt": 10 for number in range(250)}
-    async with open_restore(tmp_path, with_versions({}, edited), size=(116, 34)) as desk:
+    async with open_restore(tmp_path, with_versions({}, edited), size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("299 new", "Restore files  r")
     everything = with_versions(MANY_FILES, edited | added)
-    async with open_restore(tmp_path, everything, size=(116, 34)) as desk:
+    async with open_restore(tmp_path, everything, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("250 new, 299 changed", "Restore files  r")
 
 

@@ -12,7 +12,7 @@ from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, desk, on_the_desk
 from tests.support.new_place_tasks import open_restore
 from tests.support.opened_backup import with_versions
-from tests.support.samples import MANY_FILES
+from tests.support.samples import LARGE_WINDOW, MANY_FILES, SMALLEST_WINDOW, in_every_window
 
 TROUBLES = (
     "A page won't scan",
@@ -24,8 +24,6 @@ TROUBLES = (
 ALWAYS = {"ctrl+p": "commands", "ctrl+c": "quit"}
 # Two versions, so that an opened backup has the key for the changes too.
 VERSIONS = with_versions(MANY_FILES, MANY_FILES | {"will-2026.pdf": 5_000})
-# The windows a layout is checked in, from the smallest to a very large one.
-WINDOWS = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]
 
 
 def in_the_line(opened: Desk) -> dict[str, str]:
@@ -57,7 +55,7 @@ async def open_help(opened: Desk, way_out: str = "back") -> None:
 
 @on_the_desk
 async def test_over_home_it_has_the_keys_of_home() -> None:
-    async with desk(size=(160, 45)) as opened:
+    async with desk(size=LARGE_WINDOW) as opened:
         await opened.until(lambda: opened.sees("? help", "q quit"), "the keys of Home")
         line = in_the_line(opened)
         await open_help(opened, "home")
@@ -74,7 +72,7 @@ async def test_over_a_task_it_has_the_keys_of_that_task_as_its_line_names_them(
     file.write_bytes(b"x")
     tasks = TaskModels.fresh(SettingsTaskState())
     tasks.backup.input_paths = [file]
-    async with desk(size=(160, 45), tasks=tasks) as opened:
+    async with desk(size=LARGE_WINDOW, tasks=tasks) as opened:
         await opened.open_new_backup()
         # Once the files are counted, the keys change no more.
         await opened.until(lambda: opened.sees("1 file,", "w change folder", "? help"), "the keys")
@@ -87,7 +85,7 @@ async def test_over_a_task_it_has_the_keys_of_that_task_as_its_line_names_them(
 
 @on_the_desk
 async def test_a_key_that_has_no_room_in_the_line_is_in_the_help(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, VERSIONS, size=(116, 34)) as restore:
+    async with open_restore(tmp_path, VERSIONS, size=SMALLEST_WINDOW) as restore:
         opened = restore.desk
         await restore.wait_to_see("Restore files  r", "c changes", "? help")
         line = in_the_line(opened)
@@ -108,7 +106,7 @@ async def test_it_has_no_words_of_textuals_own() -> None:
         assert not opened.sees("palette")
 
 
-@pytest.mark.parametrize("size", WINDOWS, ids=lambda size: f"{size[0]}x{size[1]}")
+@in_every_window
 @on_the_desk
 async def test_all_of_it_is_on_one_page_in_every_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]

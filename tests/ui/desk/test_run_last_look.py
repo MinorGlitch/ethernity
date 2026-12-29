@@ -15,6 +15,7 @@ from ethernity.app.desk.run_screen import RunJob, RunScreen, Scroller
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import PASSPHRASE, HeldBackup, backup_job, held_backup, open_run
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW
 
 
 @on_the_desk
@@ -97,7 +98,7 @@ async def test_every_warning_can_be_read_in_the_smallest_window(tmp_path: Path) 
     folder = Path("/home/ada", *(f"a-very-long-name-for-folder-{number}" for number in range(6)))
     look = {"folder": folder}
     async with open_run(
-        state, size=(116, 34), job=lambda state: backup_job(state, look=look)
+        state, size=SMALLEST_WINDOW, job=lambda state: backup_job(state, look=look)
     ) as last_look:
         await last_look.wait_to_see("Lose 4 of the 5 shards", "pgdn read on")
         assert not last_look.sees("codes harder to scan.")
@@ -109,7 +110,9 @@ async def test_every_warning_can_be_read_in_the_smallest_window(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    ("size", "free"), [((116, 34), (2, 2)), ((120, 36), (2, 2)), ((160, 45), (3, 4))], ids=str
+    ("size", "free"),
+    [(SMALLEST_WINDOW, (2, 2)), (USUAL_WINDOW, (2, 2)), (LARGE_WINDOW, (3, 4))],
+    ids=["116x34", "120x36", "160x45"],
 )
 @on_the_desk
 async def test_the_papers_keep_away_from_both_edges(
@@ -132,7 +135,7 @@ async def test_the_papers_keep_away_from_both_edges(
 
 @on_the_desk
 async def test_the_look_that_fits_offers_no_key_to_read_on(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path)), size=(160, 45)) as last_look:
+    async with open_run(held_backup(some_records(tmp_path)), size=LARGE_WINDOW) as last_look:
         await last_look.wait_for_look()
         await last_look.desk.settle()
         assert not last_look.sees("read on")

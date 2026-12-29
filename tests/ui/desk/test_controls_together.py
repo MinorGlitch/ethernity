@@ -31,6 +31,7 @@ from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.cells import stand
 from tests.support.desk import desk
+from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW, in_windows
 
 
 def _file(name: str, size: int, folder: str = "", *, marked: bool = True) -> FileRow:
@@ -334,7 +335,7 @@ class Sampler(DeskScreen[None]):
 TITLE_CODE = "tax\x1b]0;hi\x1b\\es"
 
 
-@pytest.mark.parametrize("size", [(120, 36), (160, 45)])
+@in_windows(USUAL_WINDOW, LARGE_WINDOW)
 def test_tab_goes_through_the_panels_and_the_last_line_names_their_keys(
     size: tuple[int, int],
 ) -> None:

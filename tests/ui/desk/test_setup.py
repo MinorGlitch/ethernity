@@ -28,6 +28,7 @@ from ethernity.tasks.settings import SavedSettings, SettingsTaskState
 from ethernity.tasks.update_check import UpdateCheck
 from tests.support.cells import drawing
 from tests.support.desk import Desk, on_the_desk, open_desk, quick_clock
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, in_windows, size_id
 from tests.support.screens import DESIGN, PAGES, PAPER, SHEETS, NewComputer, made_up_pages, see
 from tests.support.waiting import wait_for_the_test
 
@@ -174,7 +175,7 @@ _HEIGHTS = (34, 43, 44, 53, 54, 90)
 _BETWEEN = ((120, 36), (150, 44), (200, 46), (214, 57))
 
 
-@pytest.mark.parametrize("size", [*product(_WIDTHS, _HEIGHTS), *_BETWEEN])
+@pytest.mark.parametrize("size", [*product(_WIDTHS, _HEIGHTS), *_BETWEEN], ids=size_id)
 @on_the_desk
 async def test_everything_of_the_setup_is_in_view_at_every_size_and_nothing_moves(
     computer: NewComputer, size: tuple[int, int]
@@ -203,6 +204,7 @@ async def test_everything_of_the_setup_is_in_view_at_every_size_and_nothing_move
         ((200, 53), "-broad -mid", (11, 3, 3)),
         ((200, 54), "-broad -tall", (22, 3, 5)),
     ],
+    ids=["116x43", "116x44", "199x54", "200x53", "200x54"],
 )
 @on_the_desk
 async def test_each_edition_of_the_setup_starts_at_its_size(
@@ -225,7 +227,7 @@ async def test_each_edition_of_the_setup_starts_at_its_size(
         )
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36), (160, 45), (200, 54)])
+@in_windows(SMALLEST_WINDOW, USUAL_WINDOW, LARGE_WINDOW, (200, 54))
 @on_the_desk
 async def test_the_logo_and_the_claim_stay_where_they_are_when_home_comes(
     computer: NewComputer, size: tuple[int, int]
@@ -255,7 +257,7 @@ def _lines_below_the_papers(screen: Screen[object]) -> int:
     return screen.query_one(Explanation).region.y - papers.region.y - (lowest // 2 + 1)
 
 
-@pytest.mark.parametrize("size", [(116, 90), (140, 90)])
+@in_windows((116, 90), (140, 90))
 @on_the_desk
 async def test_in_a_high_window_the_words_stay_near_the_papers(
     computer: NewComputer, size: tuple[int, int]
@@ -684,7 +686,7 @@ async def test_a_small_window_covers_it_and_the_same_question_comes_back(
         await opened.resize(100, 30)
         assert not opened.sees(DESIGN)
         await opened.press("enter", "s", "down")
-        await opened.resize(116, 34)
+        await opened.resize(*SMALLEST_WINDOW)
         await see(opened, DESIGN, "Use Archive")
         await opened.press("down")
         await see(opened, "Use Forge")
@@ -694,7 +696,7 @@ async def test_a_small_window_covers_it_and_the_same_question_comes_back(
 async def test_it_can_start_in_a_window_that_is_too_small(computer: NewComputer) -> None:
     async with computer.start((100, 30)) as opened:
         await see(opened, "Make the window larger")
-        await opened.resize(120, 36)
+        await opened.resize(*USUAL_WINDOW)
         await see(opened, PAPER)
         await opened.press("s")
         await on_home(opened)

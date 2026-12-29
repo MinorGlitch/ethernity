@@ -15,6 +15,7 @@ from ethernity.tasks.replace_recovery_docs import (
 )
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import open_snapshot, sheet
+from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW
 from tests.support.update_tasks import HeldShardCount, made_up_shard_count, open_replace
 
 
@@ -134,13 +135,13 @@ async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> No
 
 @on_the_desk
 async def test_changed_options_are_counted_and_leave_room_for_the_folder(tmp_path: Path) -> None:
-    async with open_replace(tmp_path, size=(116, 34)) as desk:
+    async with open_replace(tmp_path, size=SMALLEST_WINDOW) as desk:
         await desk.press("down", "down", "down", "right")
         await desk.wait_to_see("own shards", "6 PDFs, 6 pages")
         await desk.options()
         # One key changes both numbers for the sheets of the signing key.
         await desk.press("down", "down", "right", "escape")
         await desk.back()
-        for size in ((116, 34), (120, 36)):
+        for size in (SMALLEST_WINDOW, USUAL_WINDOW):
             await desk.desk.resize(*size)
             await desk.wait_to_see("2 options changed", "new folder here", "Review pages  r")

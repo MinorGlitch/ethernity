@@ -16,6 +16,7 @@ from ethernity.tasks.models import TaskExecutionResult
 from ethernity.workflows.shared import issue_codes
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
+from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW, in_windows
 
 _SMALLER_CODES = {
     "code": issue_codes.BACKUP_QR_CHUNK_SIZE_REDUCED,
@@ -212,7 +213,7 @@ _FAR_AWAY = Path(
 )
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36)], ids=str)
+@in_windows(SMALLEST_WINDOW, USUAL_WINDOW)
 @on_the_desk
 async def test_all_that_comes_next_is_in_view_also_with_a_long_folder(
     tmp_path: Path, size: tuple[int, int]
@@ -238,7 +239,7 @@ async def test_a_scroll_bar_stands_beside_the_keys_of_the_steps(tmp_path: Path) 
     steps = tuple(StoryStep(f"Thing {number}", "To do", act="open_pdfs") for number in range(9))
     state = held_backup(some_records(tmp_path))
     async with open_run(
-        state, size=(116, 34), job=lambda state: backup_job(state, ends={"steps": steps})
+        state, size=SMALLEST_WINDOW, job=lambda state: backup_job(state, ends={"steps": steps})
     ) as run:
         await run.finish("Your backup is ready", "Thing 0")
         assert not run.sees("Thing 8")
@@ -259,7 +260,7 @@ async def test_the_keys_say_how_the_rest_of_a_full_result_is_reached(tmp_path: P
     ends = {"hint": "Older versions stay on the first pages.", "folder": _FAR_AWAY}
     state = held_backup(some_records(tmp_path))
     async with open_run(
-        state, size=(116, 34), job=lambda state: backup_job(state, ends=ends)
+        state, size=SMALLEST_WINDOW, job=lambda state: backup_job(state, ends=ends)
     ) as run:
         await run.finish("Your backup is ready", "Older versions stay on the first pages.")
         await run.wait_to_see("pgdn read on")

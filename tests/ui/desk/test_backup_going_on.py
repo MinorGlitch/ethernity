@@ -15,6 +15,7 @@ from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.models import TaskIssue
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk, some_records
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, in_windows
 from tests.support.screens import HeldBackupCount, HeldFolderCheck, open_new_backup
 from tests.support.waiting import wait_for_the_test
 
@@ -164,7 +165,7 @@ async def test_saving_where_one_looks_says_here(tmp_path: Path) -> None:
         await backup.wait_to_see("backup-‹id›/", "new folder here")
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36), (160, 45)])
+@in_windows(SMALLEST_WINDOW, USUAL_WINDOW, LARGE_WINDOW)
 @on_the_desk
 async def test_a_changed_option_is_named_beside_the_button_with_its_whole_value(
     tmp_path: Path, size: tuple[int, int]
@@ -191,7 +192,7 @@ async def test_two_changed_options_are_counted_beside_the_button(tmp_path: Path)
         await backup.wait_to_see("2 options changed")
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36), (160, 45)])
+@in_windows(SMALLEST_WINDOW, USUAL_WINDOW, LARGE_WINDOW)
 @on_the_desk
 async def test_a_long_option_leaves_room_for_the_save_folder_and_the_button(
     tmp_path: Path, size: tuple[int, int]

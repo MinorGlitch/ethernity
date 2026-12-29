@@ -11,6 +11,7 @@ from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import HeldChecks, open_snapshot
+from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW, in_windows
 from tests.support.update_tasks import (
     NEW_SHARDS_FOLDER,
     open_replace,
@@ -54,7 +55,7 @@ async def test_a_folder_that_exists_is_never_used_and_another_name_is(tmp_path: 
     assert len(list((tmp_path / "second set").iterdir())) == 3
 
 
-@pytest.mark.parametrize("size", [(116, 34), (120, 36)])
+@in_windows(SMALLEST_WINDOW, USUAL_WINDOW)
 @pytest.mark.parametrize(
     ("closed", "reason"),
     [

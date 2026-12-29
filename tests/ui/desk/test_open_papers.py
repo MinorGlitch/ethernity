@@ -45,12 +45,19 @@ from tests.support.opened_backup import (
     steps_of,
     things_in,
 )
+from tests.support.samples import (
+    EVERY_WINDOW,
+    HIGH_WINDOW,
+    HUGE_WINDOW,
+    LARGE_WINDOW,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
+    in_every_window,
+)
 from tests.support.waiting import wait_for_the_test
 
-SIZES = [(116, 34), (120, 36), (160, 45), (116, 60), (205, 54), (300, 90)]
 # In these windows the papers are so narrow that the shorter words for a wrong shard are taken.
-NARROW = SIZES[:2] + SIZES[3:4]
-WIDE = (160, 45)
+NARROW = (SMALLEST_WINDOW, USUAL_WINDOW, HIGH_WINDOW)
 NEEDED = ("Every page", "Shards", "Passphrase")
 UNREADABLE = OpenProblem(
     "SOURCE_UNREADABLE",
@@ -71,7 +78,7 @@ def _source(folder: Path) -> BackupSource:
 
 @asynccontextmanager
 async def _being_read(
-    folder: Path, read: MadeUp, *, size: tuple[int, int] = (120, 36)
+    folder: Path, read: MadeUp, *, size: tuple[int, int] = USUAL_WINDOW
 ) -> AsyncIterator[OpenedBackup]:
     """A backup whose reading is held back, so that the test tells the steps itself."""
     read.end.clear()
@@ -85,7 +92,7 @@ async def _being_read(
 
 @asynccontextmanager
 async def _with_missing_pages(
-    folder: Path, found: Sequence[FileCodes], *, size: tuple[int, int] = (120, 36)
+    folder: Path, found: Sequence[FileCodes], *, size: tuple[int, int] = USUAL_WINDOW
 ) -> AsyncIterator[OpenedBackup]:
     """A backup of which only these files were there."""
     read = MadeUp(_failed())
@@ -109,7 +116,7 @@ async def _add_shard(opened: OpenedBackup, folder: Path) -> None:
 
 @asynccontextmanager
 async def _nothing_open(
-    folder: Path, read: Reader, *, size: tuple[int, int] = (120, 36)
+    folder: Path, read: Reader, *, size: tuple[int, int] = USUAL_WINDOW
 ) -> AsyncIterator[OpenedBackup]:
     (folder / "will").mkdir()
     async with open_backup(folder, read=read, size=size) as opened:
@@ -118,7 +125,7 @@ async def _nothing_open(
         yield opened
 
 
-@pytest.mark.parametrize("size", SIZES)
+@in_every_window
 @on_the_desk
 async def test_it_shows_what_a_backup_needs_above_the_two_ways_to_open_one(
     tmp_path: Path, size: tuple[int, int]
@@ -138,7 +145,7 @@ async def test_it_shows_what_a_backup_needs_above_the_two_ways_to_open_one(
         assert "sheet" not in opened.desk.text.lower()
 
 
-@pytest.mark.parametrize("size", SIZES)
+@in_every_window
 @on_the_desk
 async def test_the_faint_papers_have_the_room_of_a_locked_backup(
     tmp_path: Path, size: tuple[int, int]
@@ -168,7 +175,7 @@ async def test_the_faint_papers_have_the_room_of_a_locked_backup(
 async def test_the_papers_that_are_read_have_their_labels_in_the_smallest_window(
     tmp_path: Path,
 ) -> None:
-    async with _being_read(tmp_path, MadeUp(locked_snapshot()), size=SIZES[0]) as opened:
+    async with _being_read(tmp_path, MadeUp(locked_snapshot()), size=SMALLEST_WINDOW) as opened:
         steps = list(steps_of(photos()))
         opened.tell(*steps[: 1 + 2 * 4 + 1])
         await opened.wait_to_see("36 of 70 codes", "✓ 9 codes", "■ photo-5", "photo-6", "photo-8")
@@ -297,7 +304,7 @@ async def test_it_is_not_shown_when_a_backup_was_open_already(tmp_path: Path) ->
 @on_the_desk
 async def test_the_papers_fill_in_as_the_files_are_read(tmp_path: Path) -> None:
     first, second, *others = photos()
-    async with _being_read(tmp_path, MadeUp(locked_snapshot()), size=WIDE) as opened:
+    async with _being_read(tmp_path, MadeUp(locked_snapshot()), size=LARGE_WINDOW) as opened:
         opened.tell(Expected(tuple(page.file for page in (first, second, *others))))
         await opened.wait_to_see("photo-1", "photo-8")
         assert not opened.sees("codes")
@@ -340,7 +347,7 @@ async def test_the_papers_of_one_backup_are_gone_when_another_is_opened(tmp_path
 # Missing pages
 
 
-@pytest.mark.parametrize("size", SIZES)
+@in_every_window
 @on_the_desk
 async def test_a_missing_page_has_its_place_and_is_asked_for(
     tmp_path: Path, size: tuple[int, int]
@@ -429,7 +436,7 @@ async def test_of_a_single_pdf_only_the_codes_are_counted(tmp_path: Path) -> Non
 # Shards
 
 
-@pytest.mark.parametrize("size", SIZES)
+@in_every_window
 @on_the_desk
 async def test_without_a_shard_there_is_one_place_for_any(
     tmp_path: Path, size: tuple[int, int]
@@ -443,7 +450,7 @@ async def test_without_a_shard_there_is_one_place_for_any(
         assert opened.panel == "papers"
 
 
-@pytest.mark.parametrize("size", SIZES)
+@in_every_window
 @on_the_desk
 async def test_every_shard_that_is_needed_has_a_place(
     tmp_path: Path, size: tuple[int, int]
@@ -464,7 +471,7 @@ async def test_many_places_are_drawn_as_one(tmp_path: Path) -> None:
         assert not opened.sees("any shard")
 
 
-@pytest.mark.parametrize("size", SIZES)
+@in_every_window
 @on_the_desk
 async def test_a_wrong_shard_keeps_its_place_open(tmp_path: Path, size: tuple[int, int]) -> None:
     fault = "Another backup" if size in NARROW else "From another backup"
@@ -533,7 +540,9 @@ async def test_a_shard_of_another_backup_never_looks_accepted(tmp_path: Path) ->
     file.write_bytes(b"a scan")
     checked = locked_snapshot(sheet(1), sheet(2, file=file, fault="another_backup"))
     read = MadeUp(locked_snapshot(sheet(1)), checked)
-    async with open_backup(tmp_path, read=read, source=_source(tmp_path), size=WIDE) as opened:
+    async with open_backup(
+        tmp_path, read=read, source=_source(tmp_path), size=LARGE_WINDOW
+    ) as opened:
         await opened.wait_to_see("1 of 2 shards", "shard 2 or 3")
         opened.tell(*steps_of(photos()))
         read.end.clear()
@@ -691,8 +700,8 @@ async def test_missing_pages_are_told_in_words_when_no_file_was_told(tmp_path: P
 
 @on_the_desk
 async def test_the_papers_follow_the_size_of_the_window(tmp_path: Path) -> None:
-    async with _with_missing_pages(tmp_path, photos(without=[4]), size=(300, 90)) as opened:
+    async with _with_missing_pages(tmp_path, photos(without=[4]), size=HUGE_WINDOW) as opened:
         await opened.wait_to_see("page 4", "9 codes")
-        for size in [*reversed(SIZES), *SIZES]:
+        for size in [*reversed(EVERY_WINDOW), *EVERY_WINDOW]:
             await opened.desk.resize(*size)
             await opened.wait_to_see("61 of 70 codes", "page 4", "Page 4 is missing", "Add page 4")

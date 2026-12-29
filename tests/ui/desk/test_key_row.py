@@ -10,6 +10,7 @@ from textual.binding import Binding
 from ethernity.app.desk.dialogs import DeskScreen
 from ethernity.app.desk.key_row import KeyRow
 from tests.support.desk import Desk, desk, on_the_desk
+from tests.support.samples import SMALLEST_WINDOW
 
 _MOVE = Binding.Group("move", compact=True)
 UP = Binding("up", "note('up')", "up", group=_MOVE)
@@ -36,7 +37,6 @@ ALL = [
     "? help",
 ]
 # The smallest window of the desk.
-SMALLEST = (116, 34)
 
 
 def without(*gone: str) -> list[str]:
@@ -81,7 +81,7 @@ async def test_all_keys_are_told_where_they_fit_to_the_last_column() -> None:
         await opened.show(screen_with(KEYS))
         await wait_for(opened, ALL)
         needed = room_for(opened)
-        assert SMALLEST[0] < needed < 200
+        assert SMALLEST_WINDOW[0] < needed < 200
         # One column too few, and one key goes. With that column back, so is the key.
         await opened.resize(needed - 1, 36)
         await wait_for(opened, without("w change folder"))
@@ -124,7 +124,7 @@ async def test_the_keys_of_every_task_go_last() -> None:
     more = Binding(
         "m", "note('more')", "more of the options that this task has to offer, all of them"
     )
-    async with desk(size=SMALLEST) as opened:
+    async with desk(size=SMALLEST_WINDOW) as opened:
         await opened.show(screen_with((find, more, OUT, HELP)))
         await wait_for(opened, [f"m {more.description}", "esc home", "? help"])
 
@@ -132,7 +132,7 @@ async def test_the_keys_of_every_task_go_last() -> None:
 @on_the_desk
 async def test_the_way_out_and_the_help_stay_when_nothing_else_fits() -> None:
     more = Binding("m", "note('more')", "more of the options that this task has to offer " * 3)
-    async with desk(size=SMALLEST) as opened:
+    async with desk(size=SMALLEST_WINDOW) as opened:
         await opened.show(screen_with((more, OUT, HELP)))
         await wait_for(opened, ["esc home", "? help"])
 
@@ -141,7 +141,7 @@ async def test_the_way_out_and_the_help_stay_when_nothing_else_fits() -> None:
 async def test_a_screen_without_the_help_keeps_all_its_keys() -> None:
     """Nothing would tell a key that gave way there, so the line ends where the window does."""
     keys = [key for key in KEYS if key is not HELP]
-    async with desk(size=SMALLEST) as opened:
+    async with desk(size=SMALLEST_WINDOW) as opened:
         await opened.show(screen_with(keys))
         await opened.until(lambda: "w change folder" in line(opened), "the line of keys")
         assert told(opened)[:4] == ALL[:4]

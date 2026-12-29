@@ -17,7 +17,7 @@ from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import RestoreDesk, open_restore
 from tests.support.opened_backup import FILES, open_snapshot, with_files
-from tests.support.samples import MANY_FILES
+from tests.support.samples import LARGE_WINDOW, MANY_FILES, SMALLEST_WINDOW, in_windows
 
 UNSIGNED = open_snapshot(signatures="missing", unsigned=True)
 
@@ -125,7 +125,7 @@ async def test_the_files_do_not_move_when_the_notes_come(tmp_path: Path) -> None
         assert desk.host.screen.query_one(FilesPicture).region == before
 
 
-@pytest.mark.parametrize("size", [(116, 34), (160, 45)])
+@in_windows(SMALLEST_WINDOW, LARGE_WINDOW)
 @pytest.mark.parametrize("found", ["a later update", "a page of another backup", "nothing to know"])
 @on_the_desk
 async def test_the_files_do_not_move_when_the_run_knows_more(
