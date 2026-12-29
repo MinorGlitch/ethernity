@@ -143,6 +143,7 @@ def test_elements_of_a_page_are_what_is_printed_and_where(
     assert roles[0] == "first" and set(roles[1:]) <= {"later", "trailing"}
     if codes is not None:
         assert roles[1] == "later"
+    assert (roles[-1] == "trailing") == (kind == "kit")
 
 
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
