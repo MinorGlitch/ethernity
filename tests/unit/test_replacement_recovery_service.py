@@ -9,11 +9,24 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
 
+import pytest
+
+from ethernity.crypto.sharding import LEGACY_SHARD_VERSION, ShardPayload
+from ethernity.encoding.framing import Frame
+from ethernity.workflows.recovery.keys import passphrase_from_shard_frames
 from ethernity.workflows.replacement_recovery import service as replacement_service
-from ethernity.workflows.shared import issue_codes
+from ethernity.workflows.shared import issue_codes, shard_rendering
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
 from ethernity.workflows.shared.operation_types import ReplacementRecoveryOperationResult
 from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
+from tests.support.backups import (
+    PASSPHRASE,
+    SETTINGS,
+    SmallBackup,
+    shard_frame,
+    small_backup,
+    write_codes,
+)
 
 
 @contextmanager
@@ -231,6 +244,107 @@ class TestReplacementRecoveryService(unittest.TestCase):
             )
 
         self.assertEqual(caught.exception.code, issue_codes.SIGNING_KEY_SHARDS_REQUIRED)
+
+
+@pytest.fixture
+def new_shards(monkeypatch: pytest.MonkeyPatch) -> list[ShardPayload]:
+    """The shards that a replacement prints. Drawing their pages would take most of the time."""
+
+    shards: list[ShardPayload] = []
+
+    def keep(shard: ShardPayload, *, output_dir: str, **_options: object) -> str:
+        shards.append(shard)
+        path = Path(output_dir) / f"{shard.key_type}-{shard.share_index}.pdf"
+        path.write_bytes(b"a shard")
+        return str(path)
+
+    monkeypatch.setattr(shard_rendering, "render_shard_document", keep)
+    return shards
+
+
+def _replace_shards(
+    folder: Path,
+    *,
+    shards: Sequence[Frame],
+    signing_key_shards: Sequence[Frame] = (),
+    **options: Any,
+) -> ReplacementRecoveryOperationResult:
+    """Make new passphrase shards for the small backup in ``folder / "new" / "shards"``."""
+
+    signing_key_files = (
+        [write_codes(folder / "signing-key-shards.txt", signing_key_shards)]
+        if signing_key_shards
+        else []
+    )
+    return replacement_service.execute_replacement_recovery_operation(
+        ReplacementRecoveryRequest(
+            config_path=SETTINGS,
+            payloads_file=write_codes(folder / "backup.txt", small_backup().signed),
+            passphrase=PASSPHRASE,
+            shard_payload_files=[write_codes(folder / "old-shards.txt", shards)],
+            signing_key_shard_payload_files=signing_key_files,
+            create_signing_key_shards=False,
+            output_dir=folder / "new" / "shards",
+            **options,
+        )
+    )
+
+
+def _opened_with(backup: SmallBackup, frames: Sequence[Frame]) -> str:
+    return passphrase_from_shard_frames(
+        list(frames),
+        expected_doc_id=backup.original.signature.doc_id,
+        expected_doc_hash=backup.original.doc_hash,
+        expected_sign_pub=backup.original.signer,
+        allow_unsigned=False,
+    )
+
+
+@pytest.mark.usefixtures("remember_decryption")
+def test_too_few_shards_can_not_be_replaced(tmp_path: Path, new_shards: list[ShardPayload]) -> None:
+    with pytest.raises(ValueError, match=r"need at least 2 validated shard\(s\), got 1"):
+        _replace_shards(
+            tmp_path, shards=small_backup().sheets(needed=2)[:1], passphrase_replacement_count=1
+        )
+
+    assert not new_shards
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.usefixtures("remember_decryption")
+def test_a_replacement_for_legacy_shards_fits_them_and_has_a_note(
+    tmp_path: Path, new_shards: list[ShardPayload]
+) -> None:
+    backup = small_backup()
+    old = backup.sheets(legacy=True)[:2]
+
+    result = _replace_shards(tmp_path, shards=old, passphrase_replacement_count=1)
+
+    assert len(result.notes) == 1
+    assert "Legacy v1 passphrase shards detected" in result.notes[0]
+    assert [(shard.version, shard.share_index) for shard in new_shards] == [
+        (LEGACY_SHARD_VERSION, 3)
+    ]
+    assert _opened_with(backup, [old[0], shard_frame(new_shards[0])]) == PASSPHRASE
+
+
+@pytest.mark.usefixtures("remember_decryption")
+def test_a_new_set_does_not_look_at_the_old_shards(
+    tmp_path: Path, new_shards: list[ShardPayload]
+) -> None:
+    stranger = small_backup(seed=b"o" * 32)
+
+    result = _replace_shards(
+        tmp_path,
+        shards=stranger.sheets()[:1],
+        signing_key_shards=stranger.signing_sheets()[:1],
+        shard_threshold=2,
+        shard_count=2,
+    )
+
+    assert result.notes == ()
+    assert [shard.share_index for shard in new_shards] == [1, 2]
+    assert _opened_with(small_backup(), [shard_frame(shard) for shard in new_shards]) == PASSPHRASE
 
 
 if __name__ == "__main__":
