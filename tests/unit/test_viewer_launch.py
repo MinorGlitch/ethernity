@@ -26,9 +26,8 @@ class _Launcher:
 @pytest.mark.parametrize(
     "platform,statuses,fails",
     [
-        ("darwin", [0], False),
+        # Viewers that all exit with 0 are in test_desktop_open.py.
         ("darwin", [1], True),
-        ("linux", [0, 0], False),
         ("linux", [0, 3], True),
         ("linux", [None, None], False),
         # A viewer that stays open does not hide the document that failed.
