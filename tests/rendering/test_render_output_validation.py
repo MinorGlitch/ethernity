@@ -172,12 +172,17 @@ def test_prose_and_headings_cannot_supply_the_printed_passphrase(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize(
-    "secret",
-    ('1/2 "hello"', "Main frame", "AUTH FRAME", "a" * 600),
-    ids=("part-looking-literal", "main-heading", "auth-heading", "oversized-token"),
+# A passphrase is told from the rest by its mark in the PDF, which is the same in every design.
+# The long one has to break in the width that its design gives it.
+CONFUSING_SECRETS = (
+    pytest.param("archive", '1/2 "hello"', id="archive-part-looking-literal"),
+    pytest.param("archive", "Main frame", id="archive-main-heading"),
+    pytest.param("archive", "AUTH FRAME", id="archive-auth-heading"),
+    *(pytest.param(design, "a" * 600, id=f"{design}-oversized-token") for design in DESIGNS),
 )
+
+
+@pytest.mark.parametrize("design,secret", CONFUSING_SECRETS)
 def test_secret_data_is_not_inferred_as_document_structure(
     tmp_path: Path, design: str, secret: str
 ) -> None:
