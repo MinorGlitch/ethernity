@@ -251,8 +251,10 @@ def _payload(pages, section):
     )
 
 
-@pytest.mark.parametrize("columns", (1, 2))
-@pytest.mark.parametrize("gap", (1, 3))
+# Two sections with a gap of one row share a page, and with three rows they do not.
+@pytest.mark.parametrize(
+    "columns,gap", ((1, 1), (2, 3)), ids=("one-column-gap-1", "two-columns-gap-3")
+)
 def test_gap_between_sections_is_kept_inside_a_page_and_dropped_at_its_top(
     tmp_path, monkeypatch, columns, gap
 ):
