@@ -24,7 +24,7 @@ from ethernity.crypto.document_identity import (
     doc_hash_from_ciphertext,
     doc_id_and_hash_from_ciphertext,
 )
-from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
+from ethernity.crypto.signing import derive_public_key
 from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.extensions.build import _build_extension_document
 from ethernity.extensions.chain import ExtensionReplayError
@@ -45,15 +45,15 @@ from ethernity.formats.document_codec import (
 from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC
 from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.recovery.models import RecoveryUnlockStatus
 from ethernity.workflows.recovery.planning import RecoveryPlan
-from ethernity.workflows.recovery.source_state import LoadedRecoverySource, RecoverySourceFields
+from ethernity.workflows.recovery.source_state import LoadedRecoverySource
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.operation_types import InputFile
 from tests.support import backups
 
 SIGNING_SEED = b"\x33" * 32
 _auth_frame = partial(backups.auth_frame, signing_seed=SIGNING_SEED)
+_recovery_plan = partial(backups.recovery_plan, passphrase="secret", signing_seed=SIGNING_SEED)
 
 
 def _root_ciphertext(data: bytes = b"root") -> tuple[bytes, bytes, bytes]:
@@ -115,67 +115,17 @@ def _imported_document(
     )
 
 
-def _recovery_plan(
-    root_ciphertext: bytes,
-    root_doc_id: bytes,
-    root_doc_hash: bytes,
-    *,
-    extension_index: int | None = None,
-    extension_doc_hash: str | None = None,
-    expected_head_doc_hash: str | None = None,
-) -> RecoveryPlan:
-    root_signing_seed = b"\x33" * 32
-    root_sign_pub = derive_public_key(root_signing_seed)
-    return RecoveryPlan(
-        loaded_source=LoadedRecoverySource((), (), (), None, None),
-        ciphertext=root_ciphertext,
-        doc_id=root_doc_id,
-        doc_hash=root_doc_hash,
-        unlock=RecoveryUnlockStatus(
-            mode="passphrase",
-            passphrase_provided=True,
-            validated_shard_count=0,
-            required_shard_threshold=None,
-            satisfied=True,
-            resolved_passphrase="secret",
-        ),
-        blocking_issues=(),
-        auth_payload=AuthPayload(
-            version=1,
-            doc_hash=root_doc_hash,
-            sign_pub=root_sign_pub,
-            signature=sign_auth(root_doc_hash, sign_pub=root_sign_pub, sign_priv=root_signing_seed),
-        ),
-        auth_status="verified",
-        allow_unsigned=False,
-        output_path=None,
-        extension_index=extension_index,
-        extension_doc_hash=extension_doc_hash,
-        expected_head_doc_hash=expected_head_doc_hash,
-        source=RecoverySourceFields(
-            input_label="Backup PDF or images",
-            input_detail="loose scans",
-            main_frames=(),
-            auth_frames=(),
-            shard_frames=(),
-            shard_fallback_files=(),
-            shard_payloads_file=(),
-            shard_scan=(),
-        ),
-    )
-
-
 def _candidate_locked_chain_plan(
     *,
     passphrase: str,
 ) -> tuple[RecoveryPlan, bytes, bytes, bytes]:
     root_plaintext = _root_ciphertext()[0]
     root_ciphertext = b"candidate-locked-root-ciphertext"
-    root_doc_id, root_doc_hash = doc_id_and_hash_from_ciphertext(root_ciphertext)
+    _root_doc_id, root_doc_hash = doc_id_and_hash_from_ciphertext(root_ciphertext)
     extension_plaintext = _extension_ciphertext(root_doc_hash)
     extension_ciphertext = b"candidate-locked-extension-ciphertext"
     extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
-    base = _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash)
+    base = _recovery_plan(root_ciphertext)
     plan = dataclasses.replace(
         base,
         unlock=dataclasses.replace(base.unlock, resolved_passphrase=passphrase),
@@ -227,11 +177,11 @@ class TestRecoverChain(unittest.TestCase):
             imported_documents_from_recovery_frames(frames)
 
     def test_recover_chain_entries_replays_content_import_without_directory_layout(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -356,7 +306,7 @@ class TestRecoverChain(unittest.TestCase):
         )
 
     def test_recover_chain_entries_reuses_root_selection_decrypt_session(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         documents = (
@@ -378,7 +328,7 @@ class TestRecoverChain(unittest.TestCase):
                 debug=False,
             )
             plan = dataclasses.replace(
-                _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+                _recovery_plan(root_ciphertext),
                 loaded_source=LoadedRecoverySource((), (), documents, None, None),
                 decoded_import_session=decoded_import_session,
             )
@@ -391,10 +341,10 @@ class TestRecoverChain(unittest.TestCase):
         )
 
     def test_recover_chain_entries_reverifies_root_auth_signature_at_replay_boundary(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
-        base_plan = _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash)
+        base_plan = _recovery_plan(root_ciphertext)
         assert base_plan.auth_payload is not None
         forged_auth = dataclasses.replace(base_plan.auth_payload, signature=b"\x99" * 64)
         plan = dataclasses.replace(
@@ -428,14 +378,12 @@ class TestRecoverChain(unittest.TestCase):
         self.assertEqual(caught.exception.code, issue_codes.AUTH_SIGNATURE_INVALID)
 
     def test_recover_chain_entries_rejects_unexpected_default_head_doc_hash(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(
                 root_ciphertext,
-                root_doc_id,
-                root_doc_hash,
                 expected_head_doc_hash="aa" * 32,
             ),
             loaded_source=LoadedRecoverySource(
@@ -532,13 +480,13 @@ class TestRecoverChain(unittest.TestCase):
         self.assertEqual(raised.exception.source_label, "content import")
 
     def test_recover_chain_entries_rejects_duplicate_authenticated_extension_index(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         first_ciphertext = _extension_ciphertext(root_doc_hash, index=1, data=b"one")
         first_doc_hash = doc_hash_from_ciphertext(first_ciphertext)
         second_ciphertext = _extension_ciphertext(root_doc_hash, index=1, data=b"two")
         second_doc_hash = doc_hash_from_ciphertext(second_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -575,11 +523,11 @@ class TestRecoverChain(unittest.TestCase):
         self.assertEqual(caught.exception.details["extension_index"], 1)
 
     def test_recover_chain_entries_wraps_replay_topology_failure_as_untrusted_head(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -634,7 +582,7 @@ class TestRecoverChain(unittest.TestCase):
         self.assertFalse(caught.exception.details["explicit_selection"])
 
     def test_recover_chain_entries_reports_first_replay_failure_not_latest_head(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         first_ciphertext = _extension_ciphertext(root_doc_hash, index=1, data=b"one")
         first_doc_hash = doc_hash_from_ciphertext(first_ciphertext)
         second_ciphertext = _extension_ciphertext(
@@ -652,7 +600,7 @@ class TestRecoverChain(unittest.TestCase):
         )
         third_doc_hash = doc_hash_from_ciphertext(third_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -704,11 +652,11 @@ class TestRecoverChain(unittest.TestCase):
         )
 
     def test_recover_chain_entries_selects_root_only_despite_broken_later_extension(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=0),
+            _recovery_plan(root_ciphertext, extension_index=0),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -745,12 +693,10 @@ class TestRecoverChain(unittest.TestCase):
         )
 
     def test_recover_chain_entries_rejects_root_index_with_extension_doc_hash(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, _root_doc_hash = _root_ciphertext()
         plan = dataclasses.replace(
             _recovery_plan(
                 root_ciphertext,
-                root_doc_id,
-                root_doc_hash,
                 extension_index=0,
                 extension_doc_hash="11" * 32,
             ),
@@ -766,11 +712,11 @@ class TestRecoverChain(unittest.TestCase):
             recover_chain_entries(plan)
 
     def test_recover_chain_entries_allows_internal_unsigned_root_only_selection(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=0),
+            _recovery_plan(root_ciphertext, extension_index=0),
             allow_unsigned=True,
             loaded_source=LoadedRecoverySource(
                 (),
@@ -805,11 +751,11 @@ class TestRecoverChain(unittest.TestCase):
         )
 
     def test_recover_chain_entries_rejects_internal_unsigned_extension_replay(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             allow_unsigned=True,
             loaded_source=LoadedRecoverySource(
                 (),
@@ -843,11 +789,11 @@ class TestRecoverChain(unittest.TestCase):
         self.assertEqual(caught.exception.details["unsigned_recovery"], True)
 
     def test_recover_chain_entries_requires_verified_root_auth_for_extension_replay(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         base_plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -886,7 +832,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_selects_earlier_index_despite_broken_later_extension(
         self,
     ) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         first_ciphertext = _extension_ciphertext(root_doc_hash, index=1, data=b"root!")
         first_doc_hash = doc_hash_from_ciphertext(first_ciphertext)
         second_ciphertext = _extension_ciphertext(
@@ -897,7 +843,7 @@ class TestRecoverChain(unittest.TestCase):
         )
         second_doc_hash = doc_hash_from_ciphertext(second_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=1),
+            _recovery_plan(root_ciphertext, extension_index=1),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -936,11 +882,11 @@ class TestRecoverChain(unittest.TestCase):
         )
 
     def test_recover_chain_entries_rejects_missing_selected_extension_index(self) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash, index=1)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=2),
+            _recovery_plan(root_ciphertext, extension_index=2),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -979,15 +925,13 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_missing_selected_extension_doc_hash_as_untrusted(
         self,
     ) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         requested_doc_hash = "aa" * 32
         plan = dataclasses.replace(
             _recovery_plan(
                 root_ciphertext,
-                root_doc_id,
-                root_doc_hash,
                 extension_doc_hash=requested_doc_hash,
             ),
             loaded_source=LoadedRecoverySource(
@@ -1030,14 +974,12 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_bad_selected_extension_doc_hash_as_untrusted(
         self,
     ) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, _root_doc_hash = _root_ciphertext()
         selected_ciphertext = b"not an extension document"
         selected_doc_hash = doc_hash_from_ciphertext(selected_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(
                 root_ciphertext,
-                root_doc_id,
-                root_doc_hash,
                 extension_doc_hash=selected_doc_hash.hex(),
             ),
             loaded_source=LoadedRecoverySource(
@@ -1074,9 +1016,9 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_missing_selected_extension_for_root_only(
         self,
     ) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash, extension_index=1),
+            _recovery_plan(root_ciphertext, extension_index=1),
             loaded_source=LoadedRecoverySource(
                 (), (), (_imported_document(root_ciphertext),), None, None
             ),
@@ -1105,11 +1047,11 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_content_import_with_bad_extension_auth(
         self,
     ) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -1154,7 +1096,7 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_malformed_extension_auth_before_decrypt(
         self,
     ) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_id, _extension_doc_hash = doc_id_and_hash_from_ciphertext(
             extension_ciphertext
@@ -1168,7 +1110,7 @@ class TestRecoverChain(unittest.TestCase):
             data=b"\xff",
         )
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),
@@ -1209,14 +1151,12 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_selected_bad_auth_before_decrypt(
         self,
     ) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, root_doc_hash = _root_ciphertext()
         extension_ciphertext = _extension_ciphertext(root_doc_hash)
         extension_doc_hash = doc_hash_from_ciphertext(extension_ciphertext)
         plan = dataclasses.replace(
             _recovery_plan(
                 root_ciphertext,
-                root_doc_id,
-                root_doc_hash,
                 extension_doc_hash=extension_doc_hash.hex(),
             ),
             loaded_source=LoadedRecoverySource(
@@ -1298,10 +1238,10 @@ class TestRecoverChain(unittest.TestCase):
     def test_recover_chain_entries_rejects_root_signed_backup_as_extension(
         self,
     ) -> None:
-        root_ciphertext, root_doc_id, root_doc_hash = _root_ciphertext()
+        root_ciphertext, _root_doc_id, _root_doc_hash = _root_ciphertext()
         unrelated_ciphertext, unrelated_doc_id, unrelated_doc_hash = _root_ciphertext(b"other")
         plan = dataclasses.replace(
-            _recovery_plan(root_ciphertext, root_doc_id, root_doc_hash),
+            _recovery_plan(root_ciphertext),
             loaded_source=LoadedRecoverySource(
                 (),
                 (),

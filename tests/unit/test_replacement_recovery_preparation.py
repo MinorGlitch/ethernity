@@ -23,7 +23,7 @@ from ethernity.workflows.recovery.planning import (
 from ethernity.workflows.recovery.source_state import (
     LoadedRecoveryInputs,
     LoadedRecoverySource,
-    RecoverySourceFields,
+    recovery_source_fields,
 )
 from ethernity.workflows.replacement_recovery.service import (
     _recover_replacement_chain,
@@ -33,7 +33,7 @@ from ethernity.workflows.replacement_recovery.service import (
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
 from ethernity.workflows.shared.requests import RecoveryRequest, ReplacementRecoveryRequest
-from tests.support.backups import frame
+from tests.support.backups import frame, recovery_plan
 
 ROOT_SIGNING_SEED = b"\x33" * 32
 ROOT_SIGN_PUB = derive_public_key(ROOT_SIGNING_SEED)
@@ -65,35 +65,15 @@ def _plan(
     import_documents: tuple[object, ...] = (),
     expected_head_doc_hash: str | None = None,
 ) -> RecoveryPlan:
-    return RecoveryPlan(
-        ciphertext=b"root-ciphertext",
+    return recovery_plan(
+        b"root-ciphertext",
+        passphrase="passphrase",
         doc_id=b"\x66" * 8,
         doc_hash=b"\x77" * 32,
-        unlock=RecoveryUnlockStatus(
-            mode="passphrase",
-            passphrase_provided=True,
-            validated_shard_count=0,
-            required_shard_threshold=None,
-            satisfied=True,
-            resolved_passphrase="passphrase",
-        ),
-        blocking_issues=(),
         auth_payload=_root_auth(),
-        auth_status="verified",
-        allow_unsigned=False,
-        output_path=None,
         expected_head_doc_hash=expected_head_doc_hash,
         loaded_source=LoadedRecoverySource((), (), import_documents, None, None),
-        source=RecoverySourceFields(
-            input_label="Scan",
-            input_detail="/tmp/root",
-            main_frames=(),
-            auth_frames=(),
-            shard_frames=(),
-            shard_fallback_files=(),
-            shard_payloads_file=(),
-            shard_scan=(),
-        ),
+        source=recovery_source_fields("Scan", "/tmp/root", (), ()),
     )
 
 

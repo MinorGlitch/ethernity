@@ -18,7 +18,6 @@ from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC
 from ethernity.formats.extension_document import ExtensionChunkingProfile, ExtensionDocument
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.formats.manifest import BackupFile, BackupManifest
-from ethernity.workflows.recovery.models import RecoveryUnlockStatus
 from ethernity.workflows.recovery.planning import RecoveryPlan
 from ethernity.workflows.recovery.source_state import LoadedRecoverySource, recovery_source_fields
 from ethernity.workflows.shared.operation_types import InputFile
@@ -121,25 +120,12 @@ def _plan(
                 document.doc_id, document.doc_hash, document.ciphertext, (frame,), "test"
             )
         )
-    return RecoveryPlan(
-        source=recovery_source_fields("test", None, (), ()),
-        ciphertext=root.ciphertext,
-        doc_id=root.doc_id,
-        doc_hash=root.doc_hash,
+    return backups.recovery_plan(
+        root.ciphertext,
+        passphrase="test",
         auth_payload=root.auth_payload,
-        auth_status="verified",
-        allow_unsigned=False,
-        unlock=RecoveryUnlockStatus(
-            mode="passphrase",
-            passphrase_provided=True,
-            validated_shard_count=0,
-            required_shard_threshold=None,
-            satisfied=True,
-            resolved_passphrase="test",
-        ),
-        blocking_issues=(),
-        output_path=None,
         loaded_source=LoadedRecoverySource((), (), tuple(imported), None, None),
+        source=recovery_source_fields("test", None, (), ()),
     )
 
 

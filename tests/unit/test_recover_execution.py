@@ -15,17 +15,14 @@
 
 import unittest
 
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
+from ethernity.crypto.document_identity import doc_hash_from_ciphertext
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
 from ethernity.formats.manifest import BackupFile
 from ethernity.workflows.recovery.execution import decrypt_manifest_extract_selection
-from ethernity.workflows.recovery.models import RecoveryUnlockStatus
-from ethernity.workflows.recovery.planning import RecoveryPlan
-from ethernity.workflows.recovery.source_state import LoadedRecoverySource, RecoverySourceFields
+from ethernity.workflows.recovery.source_state import recovery_source_fields
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
-from tests.support.backups import encrypt_quickly
+from tests.support.backups import encrypt_quickly, recovery_plan
 
 
 class TestRecoverExecution(unittest.TestCase):
@@ -39,42 +36,11 @@ class TestRecoverExecution(unittest.TestCase):
         )
         plaintext = encode_backup_document(payload, manifest)
         ciphertext = encrypt_quickly(plaintext, "secret")
-        doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-        wrong_seed = b"\x77" * 32
-        wrong_sign_pub = derive_public_key(wrong_seed)
-        plan = RecoveryPlan(
-            loaded_source=LoadedRecoverySource((), (), (), None, None),
-            ciphertext=ciphertext,
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            unlock=RecoveryUnlockStatus(
-                mode="passphrase",
-                passphrase_provided=True,
-                validated_shard_count=0,
-                required_shard_threshold=None,
-                satisfied=True,
-                resolved_passphrase="secret",
-            ),
-            blocking_issues=(),
-            auth_payload=AuthPayload(
-                version=1,
-                doc_hash=doc_hash,
-                sign_pub=wrong_sign_pub,
-                signature=sign_auth(doc_hash, sign_pub=wrong_sign_pub, sign_priv=wrong_seed),
-            ),
-            auth_status="verified",
-            allow_unsigned=False,
-            output_path=None,
-            source=RecoverySourceFields(
-                input_label="QR payloads",
-                input_detail="payloads.txt",
-                main_frames=(),
-                auth_frames=(),
-                shard_frames=(),
-                shard_fallback_files=(),
-                shard_payloads_file=(),
-                shard_scan=(),
-            ),
+        plan = recovery_plan(
+            ciphertext,
+            passphrase="secret",
+            signing_seed=b"\x77" * 32,
+            source=recovery_source_fields("QR payloads", "payloads.txt", (), ()),
         )
 
         with self.assertRaisesRegex(
@@ -94,42 +60,13 @@ class TestRecoverExecution(unittest.TestCase):
         )
         plaintext = encode_backup_document(payload, manifest)
         ciphertext = encrypt_quickly(plaintext, "secret")
-        doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-        sign_pub = derive_public_key(signing_seed)
-        plan = RecoveryPlan(
-            loaded_source=LoadedRecoverySource((), (), (), None, None),
-            ciphertext=ciphertext,
-            doc_id=doc_id,
-            doc_hash=doc_hash,
-            unlock=RecoveryUnlockStatus(
-                mode="passphrase",
-                passphrase_provided=True,
-                validated_shard_count=0,
-                required_shard_threshold=None,
-                satisfied=True,
-                resolved_passphrase="secret",
-            ),
-            blocking_issues=(),
-            auth_payload=AuthPayload(
-                version=1,
-                doc_hash=doc_hash,
-                sign_pub=sign_pub,
-                signature=sign_auth(doc_hash, sign_pub=sign_pub, sign_priv=signing_seed),
-            ),
-            auth_status="verified",
-            allow_unsigned=False,
-            output_path=None,
+        doc_hash = doc_hash_from_ciphertext(ciphertext)
+        plan = recovery_plan(
+            ciphertext,
+            passphrase="secret",
+            signing_seed=signing_seed,
             expected_head_doc_hash="aa" * 32,
-            source=RecoverySourceFields(
-                input_label="QR payloads",
-                input_detail="payloads.txt",
-                main_frames=(),
-                auth_frames=(),
-                shard_frames=(),
-                shard_fallback_files=(),
-                shard_payloads_file=(),
-                shard_scan=(),
-            ),
+            source=recovery_source_fields("QR payloads", "payloads.txt", (), ()),
         )
 
         with self.assertRaises(ApiCommandError) as caught:
