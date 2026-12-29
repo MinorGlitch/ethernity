@@ -82,6 +82,8 @@ class TestDirectPdfTextBox(unittest.TestCase):
         self.assertGreater(len(plan.lines), 1)
         self.assertFalse(plan.layout.overflow)
         self.assertEqual(plan.layout.overflow_line_count, 0)
+        self.assertEqual(plan.fit.overflow_lines, ())
+        self.assertLessEqual(plan.fit.width_mm, 32)
         self.assertLessEqual(plan.layout.used_rect.width_mm, 32)
         self.assertLessEqual(plan.layout.used_rect.height_mm, 25)
         for line in plan.lines:
@@ -99,6 +101,7 @@ class TestDirectPdfTextBox(unittest.TestCase):
         plan = box.plan(self.surface, PdfRect(0, 0, 18, self.surface.line_height(self.style)))
 
         self.assertEqual(len(plan.lines), 1)
+        self.assertTrue(plan.fit.split)
         self.assertTrue(plan.layout.overflow)
         self.assertGreater(plan.layout.overflow_line_count, 0)
         self.assertEqual(len(plan.fit.overflow_lines), plan.layout.overflow_line_count)
