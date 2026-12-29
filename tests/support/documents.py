@@ -28,7 +28,6 @@ from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
 from ethernity.page_sizes import PaperSize, resolve_paper_size
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_design_style
-from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import document_inputs, engine
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan, build_document_surface
@@ -45,7 +44,7 @@ from ethernity.render.types import (
     RenderResult,
     ShardPosition,
 )
-from tests.support.samples import LAID_OUT_PAPERS
+from tests.support.samples import A4, CODE_KINDS, SHARD_KINDS, TYPED_KINDS, smallest_paper
 
 
 def inputs_for(
@@ -53,11 +52,11 @@ def inputs_for(
     design: str,
     kind: str,
     *,
-    size: PaperSize = LAID_OUT_PAPERS[0],
+    size: PaperSize = A4,
     payload_size: int = 400,
     phrase: str | None = "alpha bravo charlie",
 ) -> RenderInputs:
-    shard = kind in ("shard", "signing_key_shard")
+    shard = kind in SHARD_KINDS
     frame = Frame(
         VERSION,
         FrameType.KEY_DOCUMENT if shard else FrameType.MAIN_DOCUMENT,
@@ -78,15 +77,15 @@ def inputs_for(
             "doc_id": "88" * 8,
         },
         shard=ShardPosition(index=1, total=3, threshold=2) if shard else None,
-        render_qr=kind in ("main", "kit", "shard", "signing_key_shard"),
-        render_fallback=kind == "recovery" or shard,
+        render_qr=kind in CODE_KINDS,
+        render_fallback=kind in TYPED_KINDS,
         recovery_meta=build_recovery_meta(
             passphrase=phrase, quorum_threshold=2, quorum_shares=3, signing_pub=b"\x31" * 32
         )
         if kind == "recovery"
         else None,
         fallback_sections=(FallbackSection("SHARD PAYLOAD" if shard else "MAIN FRAME", frame),)
-        if kind == "recovery" or shard
+        if kind in TYPED_KINDS
         else (),
     )
 
@@ -195,7 +194,6 @@ def rendered_sample(tmp_path: Path, printed_sample: PrintedSamples) -> SampleCop
     return copy
 
 
-A4, LETTER = LAID_OUT_PAPERS[:2]
 INK = "#14285a"
 STYLES = {
     "body": {"family": "Helvetica", "size_pt": 10, "color": INK},
@@ -377,7 +375,7 @@ def lay_out(
     template,
     *payloads,
     design="archive",
-    size=LAID_OUT_PAPERS[0],
+    size=A4,
     titled=True,
 ) -> LaidOut:
     """Lay out a recovery document that has one section for each payload, titled or not."""
@@ -402,21 +400,12 @@ def characters_in(line: str) -> int:
     return sum(character not in {" ", "-"} for character in line)
 
 
-def _recovery_paper(design: str, name: str) -> PaperSize:
-    if name != "MINIMUM":
-        return resolve_paper_size(name)
-    support = list_design_definitions()[design].page_support_for(DOC_TYPE_RECOVERY)
-    return PaperSize(
-        "MINIMUM",
-        f"{design} minimum recovery page",
-        support.minimum_width_mm,
-        support.minimum_height_mm,
-    )
-
-
 def long_recovery(design: str, paper: str, *, main_bytes: int = 12_000) -> RenderInputs:
     """Return a recovery document with a main frame of this size. It is laid out, not written."""
-    page_size = _recovery_paper(design, paper)
+    if paper == "MINIMUM":
+        page_size = smallest_paper(design, DOC_TYPE_RECOVERY)
+    else:
+        page_size = resolve_paper_size(paper)
     doc_id = b"\x33" * DOC_ID_LEN
     auth = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, b"a" * 500)
     main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, b"m" * main_bytes)
@@ -448,10 +437,8 @@ def long_recovery(design: str, paper: str, *, main_bytes: int = 12_000) -> Rende
 
 
 __all__ = [
-    "A4",
     "GAP_MM",
     "INK",
-    "LETTER",
     "LaidOut",
     "Line",
     "MONO",

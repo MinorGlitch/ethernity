@@ -15,8 +15,6 @@ from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
-    A4,
-    LETTER,
     QR,
     edges,
     ink_outside,
@@ -24,6 +22,7 @@ from tests.support.documents import (
     plan_elements,
     render_elements,
 )
+from tests.support.samples import A4, LETTER
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
