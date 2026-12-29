@@ -29,7 +29,17 @@ from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
 from tests.support.documents import INK, QR, with_codes, write_design
-from tests.support.samples import A4, A5, DESIGNS, KINDS, LETTER, SHARD_KINDS, paper_id
+from tests.support.samples import (
+    A4,
+    A5,
+    DESIGNS,
+    KINDS,
+    LETTER,
+    PAPERS,
+    SHARD_KINDS,
+    every_document,
+    paper_id,
+)
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -113,6 +123,12 @@ def holds(outer, inner):
     )
 
 
+def repeats_the_shard(design, kind, size):
+    """Tell whether a signing key shard is printed with the very layout of a passphrase shard."""
+    template = load_page_template(design, size)
+    return kind != "shard" and template.document(kind) is template.document("shard")
+
+
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 @pytest.mark.parametrize(("design", "kind"), PAGES_WITH_ROOM_OF_THEIR_OWN)
 def test_elements_of_a_page_are_what_is_printed_and_where(
@@ -146,9 +162,14 @@ def test_elements_of_a_page_are_what_is_printed_and_where(
     assert (roles[-1] == "trailing") == (kind == "kit")
 
 
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
-@pytest.mark.parametrize("kind", SHARD_KINDS)
-@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize(
+    ("design", "kind", "size"),
+    [
+        case
+        for case in every_document(papers=PAPERS, kinds=SHARD_KINDS)
+        if not repeats_the_shard(*case.values)
+    ],
+)
 def test_sheet_has_its_printed_elements_and_the_room_its_rows_take(
     printed_sample, design, kind, size
 ):
