@@ -12,6 +12,7 @@ from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inp
 
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import render_frames_to_pdf
+from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.samples import DESIGNS, PAPER_NAMES
@@ -82,10 +83,28 @@ def test_steps_of_a_main_document_have_one_text_size(printed, design, paper, ori
         assert len(set(sizes)) == 1
 
 
-@pytest.mark.parametrize("origin", MAIN_ORIGINS)
+# What an update prints of its secrets when files are added: the signing key only.
+KEY_ONLY = {
+    "recovery_meta": build_recovery_meta(
+        passphrase=None, quorum_threshold=None, quorum_shares=None, signing_pub=b"\x31" * 32
+    )
+}
+
+
+@pytest.mark.parametrize(
+    ("origin", "changes"),
+    (
+        *(pytest.param(origin, {}, id=origin) for origin in MAIN_ORIGINS),
+        # Its checklist says where the passphrase is, which is the longest line that it can have.
+        pytest.param("incremental", KEY_ONLY, id="incremental-without-its-passphrase"),
+    ),
+)
 @pytest.mark.parametrize("paper", ("A4", "LETTER"))
-def test_checklists_of_a_sentinel_recovery_document_are_evenly_spaced(printed, paper, origin):
-    page, _ = _first_page(*printed("sentinel", "recovery", paper, origin))
+def test_checklists_of_a_sentinel_recovery_document_are_evenly_spaced(
+    printed, paper, origin, changes
+):
+    page, text = _first_page(*printed("sentinel", "recovery", paper, origin, **changes))
+    assert ("every earlier update, and the passphrase" in text) == (changes is KEY_ONLY)
     parts = {part.component_id.split("-0-0-")[-1]: part for part in page.components}
     sizes = set()
     for checklist in ("workspace", "completion"):
