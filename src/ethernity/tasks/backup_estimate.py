@@ -69,7 +69,7 @@ def estimate_backup(request: BackupRequest, kept: KeptSize | None = None) -> Bac
     ciphertext_size = pack() if kept is None else kept.of(name, pack)
     if ciphertext_size > MAX_CIPHERTEXT_BYTES:
         raise BackupTooLarge(ciphertext_size, MAX_CIPHERTEXT_BYTES)
-    return _lay_out(ciphertext_size, config)
+    return lay_out_codes(ciphertext_size, config, DocumentOrigin(kind="root_backup"))
 
 
 def _name_of_packed(request: BackupRequest, config: AppConfig, plan: DocumentPlan) -> Hashable:
@@ -110,7 +110,9 @@ def _packed_bytes(request: BackupRequest, config: AppConfig, plan: DocumentPlan)
     return standalone_ciphertext_bytes(len(document))
 
 
-def _lay_out(ciphertext_size: int, config: AppConfig) -> BackupEstimate:
+def lay_out_codes(
+    ciphertext_size: int, config: AppConfig, origin: DocumentOrigin
+) -> BackupEstimate:
     """Measure the pages of as many codes as an encrypted backup of this size has."""
 
     doc_id = bytes(framing.DOC_ID_LEN)
@@ -148,7 +150,7 @@ def _lay_out(ciphertext_size: int, config: AppConfig) -> BackupEstimate:
         "unused-backup-estimate.pdf",
         # The pages depend on how many codes there are, not on what is in them.
         qr_payloads=("code",) * len(frames),
-        origin=DocumentOrigin(kind="root_backup"),
+        origin=origin,
     )
     cancellation_point()
     summary = plan_document_summary(inputs)
@@ -160,4 +162,4 @@ def _lay_out(ciphertext_size: int, config: AppConfig) -> BackupEstimate:
     )
 
 
-__all__ = ["BackupEstimate", "BackupTooLarge", "estimate_backup"]
+__all__ = ["BackupEstimate", "BackupTooLarge", "estimate_backup", "lay_out_codes"]

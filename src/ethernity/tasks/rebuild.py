@@ -24,20 +24,14 @@ from typing import Literal
 
 from pydantic import ConfigDict, PrivateAttr, model_validator
 
-from ethernity.config import AppConfig, apply_render_style, load_app_config
+from ethernity.config import apply_render_style, load_app_config
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
 from ethernity.core.execution_control import cancellation_point
-from ethernity.crypto import signing
-from ethernity.encoding import framing
-from ethernity.encoding.chunking import chunk_payload
 from ethernity.formats.manifest import BackupFile, BackupManifest
 from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME
-from ethernity.qr.capacity import choose_frame_chunk_size
-from ethernity.render.backend_dispatch import plan_document_summary
 from ethernity.render.recovery_kit_index import supports_recovery_kit_index_style
-from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin
-from ethernity.tasks.backup_estimate import BackupEstimate
+from ethernity.tasks.backup_estimate import lay_out_codes
 from ethernity.tasks.backup_facts import SheetQuorum
 from ethernity.tasks.backup_snapshot import lacking_words
 from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps, names_in_turn
@@ -469,7 +463,7 @@ def count_rebuild(
         size = pack() if kept is None else kept.of(lambda: contents.fingerprint, pack)
         if size > MAX_CIPHERTEXT_BYTES:
             return RebuildCount(problem=TOO_LARGE)
-        estimate = _estimate(size, config)
+        estimate = lay_out_codes(size, config, DocumentOrigin(kind="rebuilt_backup"))
         plan = plan_backup_pages(
             PagePlanRequest(
                 estimate=estimate,
@@ -504,37 +498,6 @@ def _packed_bytes(contents: RebuiltContents) -> int:
     )
     cancellation_point()
     return standalone_ciphertext_bytes(len(document))
-
-
-def _estimate(size: int, config: AppConfig) -> BackupEstimate:
-    """Lay out as many codes as an encrypted backup of this size has."""
-
-    main, no_id = framing.FrameType.MAIN_DOCUMENT, bytes(framing.DOC_ID_LEN)
-    frames = chunk_payload(
-        bytes(size),
-        chunk_size=choose_frame_chunk_size(
-            size,
-            frame_type=main,
-            doc_id=no_id,
-            preferred_chunk_size=config.qr_chunk_size,
-            payload_codec=config.cli_defaults.backup.qr_payload_codec,
-            qr_config=config.qr_config,
-        ),
-        frame_type=main,
-        doc_id=no_id,
-    )
-    signature = signing.encode_auth_payload(bytes(32), sign_pub=bytes(32), signature=bytes(64))
-    frames.append(framing.Frame(framing.VERSION, framing.FrameType.AUTH, no_id, 0, 1, signature))
-    cancellation_point()
-    pages = plan_document_summary(
-        RenderService(config).qr_inputs(
-            frames,
-            "unused-rebuild-estimate.pdf",
-            qr_payloads=("code",) * len(frames),
-            origin=DocumentOrigin(kind="rebuilt_backup"),
-        )
-    ).page_count
-    return BackupEstimate(pages, len(frames), size)
 
 
 TOO_LARGE = TaskIssue(code="REBUILD_TOO_LARGE", message="Too much for one backup", section="source")
