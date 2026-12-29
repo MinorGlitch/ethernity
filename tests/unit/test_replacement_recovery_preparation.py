@@ -8,14 +8,21 @@
 from __future__ import annotations
 
 import unittest
+from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
+
+import pytest
 
 from ethernity.crypto.signing import AuthPayload, derive_public_key, sign_auth
 from ethernity.encoding.framing import Frame, FrameType
+from ethernity.extensions import recovery as chain_recovery
 from ethernity.extensions.errors import ExtensionRecoveryError
 from ethernity.extensions.recovery import ValidatedRecoveryHead
+from ethernity.formats.extension_mode import UpdateMode
 from ethernity.workflows.recovery.planning import (
     RecoveryPlan,
     RecoveryUnlockStatus,
@@ -25,6 +32,7 @@ from ethernity.workflows.recovery.source_state import (
     LoadedRecoverySource,
     recovery_source_fields,
 )
+from ethernity.workflows.replacement_recovery import service as replacement_service
 from ethernity.workflows.replacement_recovery.service import (
     _recover_replacement_chain,
     _replacement_from_plan,
@@ -33,7 +41,14 @@ from ethernity.workflows.replacement_recovery.service import (
 from ethernity.workflows.shared import issue_codes
 from ethernity.workflows.shared.events import CommandError as ApiCommandError
 from ethernity.workflows.shared.requests import RecoveryRequest, ReplacementRecoveryRequest
-from tests.support.backups import frame, recovery_plan
+from tests.support.backups import (
+    PASSPHRASE,
+    SETTINGS,
+    frame,
+    recovery_plan,
+    small_backup,
+    write_codes,
+)
 
 ROOT_SIGNING_SEED = b"\x33" * 32
 ROOT_SIGN_PUB = derive_public_key(ROOT_SIGNING_SEED)
@@ -257,6 +272,117 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
 
         self.assertEqual(caught.exception.code, issue_codes.RECOVERY_HEAD_UNTRUSTED)
         self.assertEqual(caught.exception.details["validated_head_index"], 1)
+
+
+@pytest.fixture
+def generate(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
+    """Takes what the new shards would be made from, and makes none."""
+
+    made = mock.Mock()
+    monkeypatch.setattr(replacement_service, "create_replacement_documents", made)
+    return made
+
+
+def _replace_shards(folder: Path, codes: Sequence[Frame], *, debug: bool = False, **options: Any):
+    """Replace the shards of the backup that has these codes."""
+
+    return execute_replacement_recovery_operation(
+        ReplacementRecoveryRequest(
+            config_path=SETTINGS,
+            payloads_file=write_codes(folder / "backup.txt", codes),
+            output_dir=folder / "shards",
+            shard_threshold=2,
+            shard_count=2,
+            **options,
+        ),
+        debug=debug,
+    )
+
+
+@pytest.mark.usefixtures("remember_decryption")
+def test_a_backup_that_lacks_an_update_gets_no_new_shards(
+    tmp_path: Path, generate: mock.Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
+    last = backup.updates[1]
+    recover = mock.Mock(wraps=chain_recovery.recover_chain_entries)
+    monkeypatch.setattr(chain_recovery, "recover_chain_entries", recover)
+
+    with pytest.raises(ApiCommandError) as caught:
+        _replace_shards(
+            tmp_path,
+            (*backup.original.signed, *last.signed),
+            passphrase=PASSPHRASE,
+            allow_stale_head=True,
+            debug=True,
+        )
+
+    assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
+    assert "recovery head could not be trusted" in caught.value.message
+    assert caught.value.details["stage"] == "replay"
+    assert caught.value.details["failure_head_doc_hash"] == last.fingerprint
+    recover.assert_called_once_with(mock.ANY, debug=True)
+    assert recover.call_args.args[0].doc_hash == backup.original.doc_hash
+    generate.assert_not_called()
+
+
+@pytest.mark.usefixtures("remember_decryption")
+def test_new_shards_hold_the_passphrase_that_the_old_ones_gave(
+    tmp_path: Path, generate: mock.Mock
+) -> None:
+    backup = small_backup()
+    old = backup.sheets()[:2]
+
+    result = _replace_shards(
+        tmp_path,
+        backup.signed,
+        shard_payload_files=[write_codes(tmp_path / "old-shards.txt", old)],
+    )
+
+    assert result is generate.return_value
+    generate.assert_called_once()
+    assert generate.call_args.args[0].passphrase == PASSPHRASE
+    assert generate.call_args.kwargs["passphrase_shard_frames"] == list(old)
+
+
+@pytest.mark.usefixtures("remember_decryption")
+def test_the_original_can_be_chosen_and_named_as_the_latest(
+    tmp_path: Path, generate: mock.Mock
+) -> None:
+    backup = small_backup(updates=1)
+
+    _replace_shards(
+        tmp_path,
+        backup.signed,
+        passphrase=PASSPHRASE,
+        extension_index=0,
+        expected_head_doc_hash=backup.original.fingerprint,
+    )
+
+    generate.assert_called_once()
+    material = generate.call_args.args[0]
+    assert material.trust.doc_hash == backup.original.doc_hash
+    assert material.selected_extension_index is None
+    assert material.selected_extension_doc_hash is None
+
+
+@pytest.mark.usefixtures("remember_decryption")
+def test_another_backup_named_as_the_latest_is_refused(tmp_path: Path, generate: mock.Mock) -> None:
+    backup = small_backup(updates=1)
+
+    with pytest.raises(ApiCommandError) as caught:
+        _replace_shards(
+            tmp_path,
+            backup.signed,
+            passphrase=PASSPHRASE,
+            extension_index=0,
+            expected_head_doc_hash="ab" * 32,
+        )
+
+    assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
+    assert caught.value.details["expected_head_doc_hash"] == "ab" * 32
+    assert caught.value.details["validated_head_doc_hash"] == backup.original.fingerprint
+    generate.assert_not_called()
 
 
 if __name__ == "__main__":
