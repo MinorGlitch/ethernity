@@ -36,7 +36,6 @@ ALL = [
     "esc home",
     "? help",
 ]
-# The smallest window of the desk.
 
 
 def without(*gone: str) -> list[str]:
