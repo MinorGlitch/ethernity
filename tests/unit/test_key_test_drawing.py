@@ -35,6 +35,7 @@ from tests.support.cells import (
     words_of,
 )
 from tests.support.runs import HeldClock
+from tests.support.samples import size_id
 
 LINES = frozenset("━┃┓┛┗┏┫┣┳┻╋")
 
@@ -165,7 +166,7 @@ def test_nothing_is_drawn_without_a_backup() -> None:
 # With sheets
 
 
-@pytest.mark.parametrize("size", EVERY_ROOM)
+@pytest.mark.parametrize("size", EVERY_ROOM, ids=size_id)
 def test_each_step_turns_green_only_when_it_has_passed(size: tuple[int, int]) -> None:
     async def look(picture: KeyTestPicture, clock: HeldClock, _: OpenStand) -> None:
         signs, stubs, backup = [], [], []
@@ -281,7 +282,7 @@ def test_before_a_test_no_line_has_a_light_and_nothing_moves(sheets: int) -> Non
 # A test that failed
 
 
-@pytest.mark.parametrize("size", EVERY_ROOM)
+@pytest.mark.parametrize("size", EVERY_ROOM, ids=size_id)
 @pytest.mark.parametrize(
     ("facts", "signs"),
     [
@@ -338,7 +339,7 @@ def test_a_failure_at_a_sheet_that_is_not_shown_has_a_red_line_too() -> None:
     assert seen.line_to_the_key == {seen.red}
 
 
-@pytest.mark.parametrize("size", EVERY_ROOM)
+@pytest.mark.parametrize("size", EVERY_ROOM, ids=size_id)
 @pytest.mark.parametrize(("sheets", "read"), [(3, 0), (3, 1), (5, 3), (16, 4), (16, 11)])
 def test_only_the_red_line_goes_on_to_the_key_when_a_sheet_failed(
     sheets: int, read: int, size: tuple[int, int]

@@ -24,6 +24,7 @@ from ethernity.tasks import palettes
 from ethernity.tasks.papers import TO_OPEN, Paper, PapersFacts, Tone
 from tests.support.cells import Band, CodeSlot, Drawing, OpenStand, SamplePage, drawing, stand
 from tests.support.opened_backup import things_in
+from tests.support.samples import size_id
 
 # The room for the papers in the smallest window, in the usual one, and in larger ones.
 SMALLEST, USUAL, WIDE, TALL, LARGE, HUGE = (
@@ -233,7 +234,7 @@ def _gathered(
 # In a row
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_the_papers_lie_side_by_side_with_their_words_below(size: tuple[int, int]) -> None:
     seen = _drawn(PapersFacts(_pages(3)), size)
     labels = [
@@ -263,7 +264,7 @@ def test_each_paper_says_by_its_mark_how_it_is() -> None:
     assert (seen.ink_of("■"), seen.ink_of("photo-4")) == ("light", "quiet")
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_a_wrong_shard_says_why_also_while_the_pages_are_read(size: tuple[int, int]) -> None:
     papers = (_shard(2, fault=FROM_ANOTHER), *_pages(5))
     seen = _drawn(PapersFacts(papers), size)
@@ -283,7 +284,7 @@ def test_a_paper_that_waits_is_empty_and_one_that_is_read_is_white() -> None:
     assert was_read.colours["paper"] in was_read.picture.colours()
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_a_missing_page_is_a_dashed_place_between_its_neighbours(size: tuple[int, int]) -> None:
     seen = _drawn(PapersFacts(_pages(5, without=4)), size)
     assert seen.text.count("╭╌") == seen.text.count("╌╯") == 1
@@ -294,7 +295,11 @@ def test_a_missing_page_is_a_dashed_place_between_its_neighbours(size: tuple[int
     assert seen.ink_of("page 4") == seen.ink_of("╭") == "asks"
 
 
-@pytest.mark.parametrize("size, labelled", [(SMALLEST, False), (USUAL, True), (HUGE, True)])
+@pytest.mark.parametrize(
+    "size, labelled",
+    [(SMALLEST, False), (USUAL, True), (HUGE, True)],
+    ids=["65x14", "69x16", "249x70"],
+)
 def test_words_are_left_out_when_there_is_no_room_for_them(
     size: tuple[int, int], labelled: bool
 ) -> None:
@@ -304,13 +309,13 @@ def test_words_are_left_out_when_there_is_no_room_for_them(
     assert seen.sees("page 4")
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 @pytest.mark.parametrize("count", [1, 2, 8, 30, 80])
 def test_every_file_has_its_own_paper(count: int, size: tuple[int, int]) -> None:
     assert len(_drawn(PapersFacts(_pages(count)), size).papers) == count
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 @pytest.mark.parametrize("count", [81, 86, 99, 300])
 def test_what_there_is_no_room_for_is_counted(count: int, size: tuple[int, int]) -> None:
     seen = _drawn(PapersFacts(_pages(count)), size)
@@ -318,7 +323,7 @@ def test_what_there_is_no_room_for_is_counted(count: int, size: tuple[int, int])
     assert len(seen.papers) + _left_out(seen) == count
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_a_paper_to_look_at_is_in_view_however_many_there_are(size: tuple[int, int]) -> None:
     papers = list(_pages(3000, without=2500))
     papers[2600] = _page(2601, "7 of 9", tone="asks")
@@ -345,7 +350,7 @@ def test_the_count_has_the_colour_of_what_it_counts(paper: Paper, ink: str) -> N
     assert seen.ink_of(f"{_left_out(seen)} more") == ink
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 @pytest.mark.parametrize("count", [8, 80])
 def test_a_partly_read_page_is_marked_on_the_paper(count: int, size: tuple[int, int]) -> None:
     papers = list(_pages(count))
@@ -368,7 +373,7 @@ def test_without_labels_a_partly_read_page_has_its_codes_on_it() -> None:
     assert seen.sees("! 7 of 9") and not seen.sees("9 codes")
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_a_file_name_takes_its_own_cells_and_no_codes_get_out(size: tuple[int, int]) -> None:
     waiting = [
         Paper(Path(f"{number}.png"), "page", "waiting", "quiet", words=(name,))
@@ -417,6 +422,7 @@ def test_a_name_is_shown_as_far_as_it_fits() -> None:
         (1, WIDE, "✓ Backup", 0),
         (0, WIDE, "✓ Backup", 0),
     ],
+    ids=["8-109x25", "8-65x14", "3-109x25", "100-109x25", "1-109x25", "0-109x25"],
 )
 def test_the_pages_lie_together_as_one_pile(
     pages: int, size: tuple[int, int], words: str, behind: int
@@ -429,7 +435,7 @@ def test_the_pages_lie_together_as_one_pile(
     assert len(seen.papers) == 3
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_every_free_place_is_dashed_and_the_note_stands_below(size: tuple[int, int]) -> None:
     note = "Any 2 of shards 2, 3, 4 and 5"
     seen = _drawn(_gathered(_shard(1), places=("any shard",) * 2, note=note), size)
@@ -441,7 +447,11 @@ def test_every_free_place_is_dashed_and_the_note_stands_below(size: tuple[int, i
     assert abs((column + len(note) / 2) - (first + last) / 2) <= 1
 
 
-@pytest.mark.parametrize("size, lines", [(WIDE, ["shard 2 or 3"]), (SMALLEST, ["shard", "2 or 3"])])
+@pytest.mark.parametrize(
+    "size, lines",
+    [(WIDE, ["shard 2 or 3"]), (SMALLEST, ["shard", "2 or 3"])],
+    ids=["109x25", "65x14"],
+)
 def test_the_words_of_a_place_take_one_line_or_two(size: tuple[int, int], lines: list[str]) -> None:
     seen = _drawn(_gathered(_shard(1), _shard(4), places=("shard 2 or 3",)), size)
     inside = [found.strip(" ") for found in re.findall("╎([^╎]*)╎", seen.text)]
@@ -454,7 +464,9 @@ def test_with_too_little_room_a_place_keeps_its_last_word() -> None:
     assert not seen.sees("page")
 
 
-@pytest.mark.parametrize("size, drawn", [(SMALLEST, 1), (WIDE, 1), (HUGE, 9)])
+@pytest.mark.parametrize(
+    "size, drawn", [(SMALLEST, 1), (WIDE, 1), (HUGE, 9)], ids=["65x14", "109x25", "249x70"]
+)
 def test_many_free_places_are_drawn_as_one(size: tuple[int, int], drawn: int) -> None:
     seen = _drawn(_gathered(_shard(1), places=("any shard",) * 9), size)
     assert seen.text.count("╭╌") == drawn
@@ -478,6 +490,7 @@ def test_many_good_shards_share_a_place_and_a_wrong_one_never_does() -> None:
         (WIDE, "From another backup"),
         (HUGE, "From another backup"),
     ],
+    ids=["65x14", "69x16", "109x25", "249x70"],
 )
 def test_a_wrong_shard_is_red_and_says_why(size: tuple[int, int], words: str) -> None:
     wrong = _shard(2, fault=FROM_ANOTHER)
@@ -504,7 +517,7 @@ def test_why_a_shard_is_wrong_never_runs_into_the_next_paper() -> None:
         assert len(told) == 2 and set(told) <= set(FROM_ANOTHER), size
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 @pytest.mark.parametrize(
     "good, wrong, waiting", [(1, 4, 0), (3, 3, 0), (0, 0, 8), (2, 0, 6), (0, 9, 0), (2, 4, 5)]
 )
@@ -533,7 +546,7 @@ def test_wrong_shards_that_share_a_place_say_what_is_wrong_with_all() -> None:
         assert seen.picture.letters[line + 1][column:].startswith(why)
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_the_shard_that_is_read_is_in_view(size: tuple[int, int]) -> None:
     for reading in (1, 5, 8):
         shards = [
@@ -542,8 +555,8 @@ def test_the_shard_that_is_read_is_in_view(size: tuple[int, int]) -> None:
         assert _drawn(_gathered(*shards), size).sees(f"■ scan-{reading}")
 
 
-@pytest.mark.parametrize("size", ROOMS)
-@pytest.mark.parametrize("name", [("holiday",), ()])
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
+@pytest.mark.parametrize("name", [("holiday",), ()], ids=["with a name", "without a name"])
 @pytest.mark.parametrize("pages", [0, 8])
 def test_a_file_with_no_shard_in_it_lies_beside_the_pile(
     pages: int, name: tuple[str, ...], size: tuple[int, int]
@@ -603,7 +616,7 @@ def _has_the_whole_key(seen: Seen, place: Region) -> bool:
     return drawn == [[half == ink for half in row] for row in canvas.halves]
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_the_faint_pile_has_four_edges_behind_it_and_the_shard_one(size: tuple[int, int]) -> None:
     before = _drawn(TO_OPEN, size, sketches=EXAMPLES)
 
@@ -611,7 +624,7 @@ def test_the_faint_pile_has_four_edges_behind_it_and_the_shard_one(size: tuple[i
     assert max(line.count("▌") for line in letters.split("\n")) == 4 + 1
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_each_part_has_its_name_below_its_middle(size: tuple[int, int]) -> None:
     seen = _drawn(TO_OPEN, size, sketches=EXAMPLES)
     pages, shards, key = things_in(seen.picture)
@@ -654,11 +667,11 @@ def test_with_less_room_the_key_goes_first_and_then_the_papers() -> None:
     sizes = [(50, 12), (40, 10), (30, 6), (12, 5), (9, 3), (1, 1)]
     seen = _in_these_rooms(TO_OPEN, sizes, EXAMPLES)
     for size, now in zip(sizes, seen, strict=True):
-        assert [cell_len(line) for line in now.picture.letters] == [size[0]] * size[1]
+        assert [cell_len(line) for line in now.picture.letters] == [size[0]] * size[1], size
         # A sign or a name never stands there without its picture.
         named = [words for words in ("Every page", "Shards", "Passphrase") if now.sees(words)]
         assert len(named) == len(things_in(now.picture)) in (0, 2, 3), size
-        assert now.sees("or") == (len(named) == 3)
+        assert now.sees("or") == (len(named) == 3), size
     assert not seen[-1].text.strip()
 
 
@@ -681,7 +694,7 @@ def _codes_on(page: PrintedPage, size: Size) -> tuple[Region, ...]:
     return paper.code_places
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_the_codes_on_a_faint_paper_fill_their_squares(size: tuple[int, int]) -> None:
     sketches = sketch_papers("sentinel", "A4")
     page, shard = sketches.first_page, sketches.shard
@@ -722,7 +735,7 @@ class LitSlab(Container):
 
 
 @pytest.mark.parametrize("name", [None, *palettes.READY_MADE])
-@pytest.mark.parametrize("size", [SMALLEST, WIDE])
+@pytest.mark.parametrize("size", [SMALLEST, WIDE], ids=size_id)
 def test_what_a_backup_needs_is_faint_and_can_be_seen_in_every_theme(
     size: tuple[int, int], name: str | None
 ) -> None:
@@ -804,8 +817,8 @@ def test_the_papers_look_as_the_design_prints_them() -> None:
         (USUAL, ("MAIN", "SHARD 3", "KEY SHARD 1")),
     ):
         seen = _drawn(_gathered(_shard(3), key, pages=2), size, sketches=sketches)
-        assert {"#f2a20d", "#3366cc", "#ffffff"} <= seen.picture.colours()
-        assert seen.sees(*words)
+        assert {"#f2a20d", "#3366cc", "#ffffff"} <= seen.picture.colours(), size
+        assert seen.sees(*words), size
 
 
 @pytest.mark.parametrize("paper_size, ratio", [("A4", 297 / 210), ("LETTER", 11 / 8.5)])
@@ -824,7 +837,7 @@ def test_without_sketches_the_paper_is_a4() -> None:
 # Every size
 
 
-@pytest.mark.parametrize("size", [*ROOMS, (30, 6), (12, 5), (9, 3), (1, 1)])
+@pytest.mark.parametrize("size", [*ROOMS, (30, 6), (12, 5), (9, 3), (1, 1)], ids=size_id)
 def test_the_paperfills_its_room_exactly_whatever_it_shows(size: tuple[int, int]) -> None:
     wrong = _shard(2, fault=FROM_ANOTHER)
     many = [_shard(number) for number in range(3, 40)]

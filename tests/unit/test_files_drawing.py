@@ -28,6 +28,7 @@ from tests.support.cells import (
     words_of,
 )
 from tests.support.runs import HeldClock
+from tests.support.samples import size_id
 
 HUGE = (245, 83)
 ROOMS = [*EVERY_ROOM, HUGE]
@@ -112,7 +113,7 @@ def ticks(cells: Cells) -> int:
     return words_of(cells).count("✓")
 
 
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_few_files_have_their_names_below_their_folder(size: tuple[int, int]) -> None:
     words = words_of(still(saved(FEW), size))
     assert "✓ Files  2" in words and "✓ legal/  3" in words
@@ -158,23 +159,23 @@ def test_a_name_of_joined_emoji_does_not_run_into_the_next_one() -> None:
         words = words_of(still(saved(files), size))
         # Every name has its end or its sign, and at least a free cell before the next tick.
         ticks = [line for line in words.splitlines() if "\U0001f468" in line]
-        assert sum(line.count("✓") for line in ticks) == 8
-        assert all(re.search(r"\S✓", line) is None for line in ticks)
+        assert sum(line.count("✓") for line in ticks) == 8, size
+        assert all(re.search(r"\S✓", line) is None for line in ticks), size
         # At the least it lacks its kind, which is on the paper.
-        assert sum(line.count(" us") + line.count("…") for line in ticks) == 8
+        assert sum(line.count(" us") + line.count("…") for line in ticks) == 8, size
 
 
 def test_a_name_that_is_cut_keeps_what_tells_it_from_the_next_one() -> None:
     files = tuple((f"scan-of-the-house-2024-{at:03}.jpg", 5000) for at in range(1, 13))
     for size in ROOMS:
         names = re.findall(r"✓ (scan?-?\S+)", words_of(still(saved(files), size)))
-        assert len(names) == len(set(names)) == 12
-        assert len({len(name) for name in names if "…" in name}) <= 1
+        assert len(names) == len(set(names)) == 12, size
+        assert len({len(name) for name in names if "…" in name}) <= 1, size
         for at, name in enumerate(names, 1):
-            assert name.endswith(f"{at:03}") or name == f"scan-of-the-house-2024-{at:03}.jpg"
+            assert name.endswith(f"{at:03}") or name == f"scan-of-the-house-2024-{at:03}.jpg", size
 
 
-@pytest.mark.parametrize("size", [*ROOMS, (61, 23), (85, 33), (105, 38)])
+@pytest.mark.parametrize("size", [*ROOMS, (61, 23), (85, 33), (105, 38)], ids=size_id)
 def test_names_are_whole_or_begin_as_they_do_and_never_run_together(size: tuple[int, int]) -> None:
     words = words_of(still(saved(OWN), size))
     names = {path.rpartition("/")[2] for path, _ in OWN}
@@ -250,7 +251,7 @@ def test_no_name_is_cut_while_there_is_free_room_beside_it(width: int) -> None:
         assert abs(left - right) <= 1
 
 
-@pytest.mark.parametrize("size", EVERY_ROOM)
+@pytest.mark.parametrize("size", EVERY_ROOM, ids=size_id)
 def test_papers_and_their_names_are_in_the_middle_together(size: tuple[int, int]) -> None:
     """The last name of a row goes on after its paper. So the paper is not in the middle alone."""
 
@@ -265,14 +266,16 @@ def test_papers_and_their_names_are_in_the_middle_together(size: tuple[int, int]
         assert "…" not in row or left == 0
 
 
-@pytest.mark.parametrize("size", [(58, 20), (61, 27), (73, 25), (85, 33), (109, 20), (150, 27)])
+@pytest.mark.parametrize(
+    "size", [(58, 20), (61, 27), (73, 25), (85, 33), (109, 20), (150, 27)], ids=size_id
+)
 def test_papers_of_folders_below_each_other_stand_in_line(size: tuple[int, int]) -> None:
     rows = [text for text in map(text_of, still(saved(OWN), size)) if text.count("✓") == 4]
     above, below = ([x for x, letter in enumerate(row) if letter == "✓"] for row in rows)
     assert above == below
 
 
-@pytest.mark.parametrize("size", [(85, 33), (109, 20), (121, 23), (150, 38)])
+@pytest.mark.parametrize("size", [(85, 33), (109, 20), (121, 23), (150, 38)], ids=size_id)
 def test_two_free_cells_follow_a_name_where_the_row_has_them(size: tuple[int, int]) -> None:
     """With one free cell the next tick looks like a part of the name."""
 
@@ -330,7 +333,7 @@ def test_papers_move_apart_when_more_names_are_whole_then() -> None:
     assert first.rindex("✓") - first.index("✓") > second.rindex("✓") - second.index("✓")
 
 
-@pytest.mark.parametrize("size", [*ROOMS, (61, 23)])
+@pytest.mark.parametrize("size", [*ROOMS, (61, 23)], ids=size_id)
 @pytest.mark.parametrize("count", [1, 2])
 def test_a_few_papers_are_as_large_as_the_room_lets_them(size: tuple[int, int], count: int) -> None:
     cells = still(saved(FEW[:count]), size)
@@ -389,7 +392,7 @@ def test_files_of_one_name_in_two_folders_keep_their_folders_apart() -> None:
     files = tuple((f"photos/{year}/cover.jpg", 9) for year in range(2015, 2025))
     for size in EVERY_ROOM:
         words = words_of(still(saved(files), size))
-        assert "cover" not in words or "2015/" in words
+        assert "cover" not in words or "2015/" in words, size
 
 
 def test_a_name_with_wide_letters_or_signs_of_a_terminal_stays_in_its_place() -> None:
@@ -412,7 +415,7 @@ def test_a_name_with_wide_letters_or_signs_of_a_terminal_stays_in_its_place() ->
 
 
 @pytest.mark.parametrize("files", SETS.values(), ids=SETS)
-@pytest.mark.parametrize("size", ROOMS)
+@pytest.mark.parametrize("size", ROOMS, ids=size_id)
 def test_everything_fits_and_one_picture_counts_all(size: tuple[int, int], files: Files) -> None:
     cells = still(saved(files), size)
     words = words_of(cells)
@@ -457,7 +460,7 @@ def test_too_many_folders_are_counted_and_a_dot_says_how_many_files_it_is() -> N
     )
 
 
-@pytest.mark.parametrize("size", TINY)
+@pytest.mark.parametrize("size", TINY, ids=size_id)
 @pytest.mark.parametrize("files", SETS.values(), ids=SETS)
 def test_it_draws_in_the_smallest_room(size: tuple[int, int], files: Files) -> None:
     still(saved(files), size)

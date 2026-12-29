@@ -16,6 +16,7 @@ from ethernity.app.desk.pictures import Document, PageWall, PaperState, Pile
 from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.page_plan import DocumentPages, PagePlan
 from tests.support.cells import Band, Drawing, SamplePage, drawing, stand
+from tests.support.samples import size_id
 
 ORANGE, PAPER, INK = "#f2a20d", "#fbf6ef", "#0b1a26"
 # The room beside the last look in the usual and in a large window.
@@ -95,7 +96,7 @@ def _labels(picture: Drawing) -> list[str]:
     return [" ".join(part.split()) for part in text.split("■")[1:]]
 
 
-@pytest.mark.parametrize("room", [USUAL, LARGE])
+@pytest.mark.parametrize("room", [USUAL, LARGE], ids=size_id)
 def test_about_73_pages_fit_without_scrolling(room: tuple[int, int]) -> None:
     picture = _drawn(_piles(_plan()), room)
     # One line stays free above and below.

@@ -30,6 +30,7 @@ from tests.support.cells import (
     mixed,
     stand,
 )
+from tests.support.samples import size_id
 
 ORANGE = "#f2a20d"
 BAND = Band(ORANGE)
@@ -173,8 +174,8 @@ def test_every_line_is_as_wide_as_the_picture_and_no_paper_is_cut_off(
     sizes = [*SIZES, (20, 9), (3, 2), (1, 1)]
     pictures = _drawn_at(sizes, Fan(arrangement, BACKUP.papers))
     for size, (picture,) in zip(sizes, pictures, strict=True):
-        assert len(picture.letters) == size[1]
-        assert {len(line) for line in picture.letters} == {size[0]}
+        assert len(picture.letters) == size[1], size
+        assert {len(line) for line in picture.letters} == {size[0]}, size
         if size in SIZES:
             edge = picture.halves[0] + picture.halves[-1]
             edge += [row[0] for row in picture.halves] + [row[-1] for row in picture.halves]
@@ -193,7 +194,7 @@ def test_a_paper_has_the_proportions_of_the_real_one(width_mm: float, height_mm:
     assert height / width == pytest.approx(height_mm / width_mm, abs=0.05)
 
 
-@pytest.mark.parametrize("room", ROOMS)
+@pytest.mark.parametrize("room", ROOMS, ids=size_id)
 @pytest.mark.parametrize("arrangement", get_args(Arrangement))
 def test_no_paper_lies_on_another_one_but_the_two_that_look_out(
     arrangement: Arrangement, room: tuple[int, int]
@@ -212,7 +213,7 @@ def test_no_paper_lies_on_another_one_but_the_two_that_look_out(
             assert not _around(papers[one]).overlaps(_around(papers[other]))
 
 
-@pytest.mark.parametrize("room", ROOMS)
+@pytest.mark.parametrize("room", ROOMS, ids=size_id)
 @pytest.mark.parametrize("arrangement", get_args(Arrangement))
 def test_papers_of_one_row_have_their_tops_on_one_line(
     arrangement: Arrangement, room: tuple[int, int]
@@ -221,7 +222,7 @@ def test_papers_of_one_row_have_their_tops_on_one_line(
     assert len({_around(papers[number]).y for number in _TOPS[arrangement]}) == 1
 
 
-@pytest.mark.parametrize("room", ROOMS)
+@pytest.mark.parametrize("room", ROOMS, ids=size_id)
 @pytest.mark.parametrize("arrangement", get_args(Arrangement))
 def test_the_small_papers_end_on_the_bottom_line_of_the_large_one(
     arrangement: Arrangement, room: tuple[int, int]
@@ -230,7 +231,7 @@ def test_the_small_papers_end_on_the_bottom_line_of_the_large_one(
     assert len({_around(papers[number]).bottom for number in _FEET[arrangement]}) == 1
 
 
-@pytest.mark.parametrize("room", ROOMS)
+@pytest.mark.parametrize("room", ROOMS, ids=size_id)
 def test_the_second_sheet_looks_out_behind_the_first(room: tuple[int, int]) -> None:
     _, _, first, second = map(_around, _lying("backup", room))
     # Above it and to the right of it, and less than half of it can be seen.
@@ -411,13 +412,13 @@ def test_a_code_can_never_be_scanned() -> None:
     pictures = _drawn_at(sizes, *map(_one, (MAIN.page, SHEET.page, SENTINEL)))
     for size, of_pages in zip(sizes, pictures, strict=True):
         for picture in of_pages:
-            assert dark & picture.colours()
+            assert dark & picture.colours(), size
             rows = ["".join("#" if c in dark else " " for c in r) for r in picture.halves]
             for y in range(len(rows) - 6):
                 for x in range(size[0] - 6):
                     square = [row[x : x + 7] for row in rows[y : y + 7]]
                     hollow = [square[0], *(f"{r[0]}     {r[-1]}" for r in square[1:-1]), square[-1]]
-                    assert hollow != ring
+                    assert hollow != ring, size
 
 
 def test_every_code_of_the_page_is_drawn() -> None:

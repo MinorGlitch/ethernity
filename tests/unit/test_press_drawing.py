@@ -36,6 +36,7 @@ from tests.support.cells import (
     words_of,
 )
 from tests.support.runs import HeldClock
+from tests.support.samples import size_id
 
 RATIO = PAGE.height_mm / PAGE.width_mm
 # Also the room in windows of 160x45 and 300x90.
@@ -103,7 +104,7 @@ def _assert_nothing_touches(layout: GridLayout, pages: tuple[int, ...]) -> None:
     assert not any(one.overlaps(other) for one, other in combinations(areas, 2))
 
 
-@pytest.mark.parametrize("room", ROOMS)
+@pytest.mark.parametrize("room", ROOMS, ids=size_id)
 @pytest.mark.parametrize("pages", PLANS.values(), ids=PLANS)
 def test_every_page_has_its_place_in_every_window(
     pages: tuple[int, ...], room: tuple[int, int]
@@ -135,13 +136,17 @@ def test_only_pdfs_of_one_kind_come_together() -> None:
     assert layout.size.width <= SMALL_ROOM[0] and layout.size.height <= SMALL_ROOM[1]
 
 
-@pytest.mark.parametrize("room", ROOMS)
+@pytest.mark.parametrize("room", ROOMS, ids=size_id)
 def test_sheets_have_their_own_names_as_long_as_all_fit(room: tuple[int, int]) -> None:
     assert set(_layout((9, 32, 2, *(1,) * 16), room).pdfs) == {1}
 
 
-@pytest.mark.parametrize("room", ROOMS)
-@pytest.mark.parametrize("pages", [(1,), (9, 32, 2, 1, 1, 1), (1,) * 16, (40,)])
+@pytest.mark.parametrize("room", ROOMS, ids=size_id)
+@pytest.mark.parametrize(
+    "pages",
+    [(1,), (9, 32, 2, 1, 1, 1), (1,) * 16, (40,)],
+    ids=["one page", "usual", "16 shards", "40 pages"],
+)
 def test_pages_share_a_place_only_when_there_are_very_many(
     pages: tuple[int, ...], room: tuple[int, int]
 ) -> None:
@@ -209,7 +214,7 @@ def _with_grid(
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("room", EVERY_ROOM)
+@pytest.mark.parametrize("room", EVERY_ROOM, ids=size_id)
 def test_a_page_is_dark_then_grey_when_drawn_and_white_when_checked(room: tuple[int, int]) -> None:
     async def look(grid: PageGrid, clock: HeldClock, _: OpenStand) -> None:
         dark = hex_of(grid.wall_look().empty)
@@ -333,7 +338,7 @@ def _many_sheets(count: int, checked: int, *, stopping: bool = False) -> tuple[P
     return tuple(sheet(number) for number in range(1, count + 1))
 
 
-@pytest.mark.parametrize("room", [SMALL_ROOM, USUAL_ROOM])
+@pytest.mark.parametrize("room", [SMALL_ROOM, USUAL_ROOM], ids=size_id)
 @pytest.mark.parametrize("checked", [0, 1, 99, 200])
 def test_each_of_very_many_sheets_has_a_place_of_its_own(
     checked: int, room: tuple[int, int]
