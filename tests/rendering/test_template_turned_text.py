@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from dataclasses import replace
@@ -11,7 +10,6 @@ from functools import partial
 import pytest
 from pypdf import PdfReader
 
-from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.direct_pdf.assets import packaged_direct_pdf_assets
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
@@ -254,13 +252,3 @@ def test_rendered_turned_text_is_real_text_and_is_checked(tmp_path):
         report = replace(result.layout_report, pages=pages)
         with pytest.raises(RenderValidationError):
             check(result=replace(result, layout_report=report))
-
-
-def test_layout_debug_output_lists_the_ink_of_turned_text_only(tmp_path):
-    note = {"key": "note", "kind": "text", "box": [20, 20, 40, 8], "text": "note", "style": "body"}
-    inputs, _ = render_elements(tmp_path, label(), note, QR)
-    debug = tmp_path / "layout.json"
-    render_frames_to_pdf(replace(inputs, layout_debug_json_path=debug))
-    spine, upright, code = json.loads(debug.read_text())["pages"][0]["components"]
-    assert len(spine["ink_regions"]) == len("TurnedQuay")
-    assert "ink_regions" not in upright.keys() | code.keys()

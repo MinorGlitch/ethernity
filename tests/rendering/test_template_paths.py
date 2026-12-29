@@ -217,15 +217,6 @@ def test_rendered_path_passes_validation_and_hidden_text_does_not(tmp_path):
         validate_rendered_pdf_document(inputs=inputs, result=result, document_label="external")
 
 
-def test_layout_debug_output_lists_the_bounds_of_a_path(tmp_path):
-    inputs, _ = render_elements(tmp_path, path([TRIANGLE]), QR)
-    debug = tmp_path / "layout.json"
-    render_frames_to_pdf(replace(inputs, layout_debug_json_path=debug))
-    component = json.loads(debug.read_text())["pages"][0]["components"][0]
-    assert component["component_type"] == "path"
-    assert component["rect"]["right_mm"] == pytest.approx(40)
-
-
 def test_layout_debug_output_lists_the_bounds_of_every_component_and_the_ink_of_tilted_text(
     tmp_path,
 ):

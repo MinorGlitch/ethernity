@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import replace
 from functools import partial
@@ -10,7 +9,6 @@ from functools import partial
 import pytest
 from pypdf import PdfReader
 
-from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.validation import validate_rendered_pdf_document
@@ -261,12 +259,3 @@ def test_rendered_arc_is_real_text_and_is_checked(tmp_path):
         report = replace(result.layout_report, pages=pages)
         with pytest.raises(RenderValidationError):
             check(result=replace(result, layout_report=report))
-
-
-def test_layout_debug_output_lists_the_glyphs_of_an_arc(tmp_path):
-    inputs, _ = render_elements(tmp_path, seal(), QR)
-    debug = tmp_path / "layout.json"
-    render_frames_to_pdf(replace(inputs, layout_debug_json_path=debug))
-    component = json.loads(debug.read_text())["pages"][0]["components"][0]
-    assert len(component["ink_regions"]) == len("KEEPTHISSHEET")
-    assert component["line_count"] == 1

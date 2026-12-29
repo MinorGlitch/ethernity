@@ -9,7 +9,6 @@ from functools import partial
 import pytest
 from pypdf import PdfReader
 
-from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.direct_pdf.artwork import Artwork
 from ethernity.render.direct_pdf.artwork_inventory import inventory_document
 from ethernity.render.direct_pdf.assets import packaged_direct_pdf_assets
@@ -288,17 +287,6 @@ def test_narrow_space_between_runs_does_not_stop_the_shrinking(surface):
 def test_runs_off_the_page_are_refused(tmp_path):
     with pytest.raises(ValueError, match="component outside page bounds: p1-note"):
         plan_elements(tmp_path, text(QUORUM, box=(180, 30, 40, 20)), QR)
-
-
-def test_layout_debug_output_lists_the_bounds_of_runs(tmp_path):
-    inputs, result = render_elements(tmp_path, text(QUORUM), QR)
-    debug = tmp_path / "layout.json"
-    render_frames_to_pdf(replace(inputs, layout_debug_json_path=debug))
-    component = json.loads(debug.read_text())["pages"][0]["components"][0]
-    used = result.layout_report.pages[0].components[0].used_rect
-    assert component["used_rect"]["right_mm"] == pytest.approx(used.right_mm)
-    assert component["rect"]["right_mm"] == pytest.approx(100)
-    assert (component["line_count"], component["font_size_pt"]) == (1, 10)
 
 
 def test_run_printed_differently_than_planned_is_refused(tmp_path, subtests):
