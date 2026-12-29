@@ -52,7 +52,10 @@ def assert_guide_copy(text, design, paper):
 def test_kit_guide_other_designs_fit_the_same_reconstruction_steps(printed_sample, design, paper):
     sample = printed_sample(design, "kit", paper)
     validate_rendered_pdf_document(
-        inputs=sample.inputs, result=sample.result, document_label="kit guide"
+        inputs=sample.inputs,
+        result=sample.result,
+        document_label="kit guide",
+        expected_text=("HOW TO REBUILD THE RECOVERY KIT", "TROUBLESHOOTING"),
     )
     guide = sample.result.layout_report.pages[-1]
     text = " ".join(line.text for component in guide.components for line in component.text_lines)
