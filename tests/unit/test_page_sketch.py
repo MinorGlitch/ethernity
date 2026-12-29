@@ -53,6 +53,8 @@ DOCUMENTS: dict[str, PrintedDocument] = {
 }
 DESIGNS = list_design_definitions()
 EVERY_DOCUMENT = every_document(papers=PAPER_NAMES)
+# The documents whose pages are filled with codes, however many pages that takes.
+FULL_OF_CODES = ("main", "kit")
 # What the engine names the parts of a line of the text to type, and its words.
 PART_OF_A_LINE = re.compile(r"p\d+-fallback-")
 WORDS_OF_A_LINE = re.compile(r"p\d+-fallback-[\d-]+-words$")
@@ -80,11 +82,6 @@ def _has_field(design: str, paper: str) -> bool:
     template = load_page_template(DESIGNS[design].directory, PAPER_SIZES[paper])
     grids = _grids(template.document("main").first.elements)
     return any(grid.background is not None for grid in grids)
-
-
-WITH_FIELD = [
-    (design, paper) for design in DESIGNS for paper in PAPER_NAMES if _has_field(design, paper)
-]
 
 
 def _inputs(tmp_path: Path, design: str, paper: str, name: str) -> RenderInputs:
@@ -134,6 +131,21 @@ def _printed_when_full(design: str, paper: str, name: str, page_number: int) -> 
     pages = (page_sketch(design, paper, DOCUMENTS[name], n) for n in range(1, page_number + 1))
     inputs = _inputs(NOT_WRITTEN, design, paper, name)
     return _printed(_with_codes(inputs, sum(len(page.codes) for page in pages)), page_number)
+
+
+@cache
+def _sample_page(design: str, paper: str, name: str) -> tuple[PageSketch, tuple[object, ...]]:
+    """Page 1 of the sample of a document, as it is drawn and as it is printed."""
+    printed = _printed(_inputs(NOT_WRITTEN, design, paper, name))
+    return page_sketch(design, paper, DOCUMENTS[name]), printed
+
+
+def _full_page(
+    design: str, paper: str, name: str, page_number: int
+) -> tuple[PageSketch, tuple[object, ...]]:
+    """A page that has codes in all places, as it is drawn and as it is printed."""
+    sketch = page_sketch(design, paper, DOCUMENTS[name], page_number)
+    return sketch, _printed_when_full(design, paper, name, page_number)
 
 
 def _text_boxes(page: tuple[object, ...]) -> list[tuple[str, TextBoxPlan]]:
@@ -283,17 +295,45 @@ def _with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
 
 
 @pytest.mark.parametrize("design,name,paper", EVERY_DOCUMENT)
-def test_a_page_has_the_paper_the_words_the_inks_and_the_lines_that_are_printed(
-    tmp_path: Path, design: str, paper: str, name: str
+def test_a_drawn_page_has_what_is_printed_on_it(
+    subtests: pytest.Subtests, design: str, paper: str, name: str
+) -> None:
+    inputs = _inputs(NOT_WRITTEN, design, paper, name)
+
+    # Each check asks for its pages itself, so a page that can't be made hides no other check.
+    with subtests.test("title, inks and lines of the sample"):
+        _check_title_inks_and_lines(*_sample_page(design, paper, name), inputs, paper)
+    if name in SHARD_KINDS:
+        with subtests.test("code of the sample"):
+            _check_code_of_a_shard(*_sample_page(design, paper, name), paper)
+    elif name not in FULL_OF_CODES:
+        with subtests.test("codes of the sample"):
+            _check_codes(*_sample_page(design, paper, name), paper)
+    else:
+        # The sample has one code. These pages have codes in all their places.
+        for number in (1, 2):
+            with subtests.test(f"codes of full page {number}"):
+                assert page_sketch(design, paper, DOCUMENTS[name], number).codes
+                _check_codes(*_full_page(design, paper, name, number), paper)
+            with subtests.test(f"title and second ink of full page {number}"):
+                sketch, full = _full_page(design, paper, name, number)
+                assert sketch.title in _texts(full)
+                assert sketch.subtitle_ink == _printed_second_ink(inputs, full)
+            with subtests.test(f"paint of full page {number}"):
+                _check_paint(*_full_page(design, paper, name, number), paper)
+            with subtests.test(f"texts of full page {number}"):
+                _check_texts(*_full_page(design, paper, name, number), paper)
+        with subtests.test("field behind the codes of full page 1"):
+            _check_field(design, paper, name)
+
+
+def _check_title_inks_and_lines(
+    sketch: PageSketch, page: tuple[object, ...], inputs: RenderInputs, paper: str
 ) -> None:
     size = PAPER_SIZES[paper]
-    inputs = _inputs(tmp_path, design, paper, name)
-    page = _printed(inputs)
     panels = [plan for plan in page if isinstance(plan, PanelPlan) and plan.fill is not None]
     papers = [_hex(plan.fill) for plan in panels if plan.rect.height_mm > 0.99 * size.height_mm]
     bands = [_hex(plan.fill) for plan in _printed_bands(page, paper)]
-
-    sketch = page_sketch(design, paper, DOCUMENTS[name])
 
     assert (sketch.width_mm, sketch.height_mm) == (size.width_mm, size.height_mm)
     assert [sketch.paper] == (papers or ["#ffffff"])
@@ -312,20 +352,13 @@ def test_a_page_has_the_paper_the_words_the_inks_and_the_lines_that_are_printed(
     assert [sketch.band.fill if sketch.band else None] == (bands or [None])
 
 
-@pytest.mark.parametrize("number", [1, 2])
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-@pytest.mark.parametrize("name", ["main", "kit"])
-def test_a_page_of_codes_is_painted_as_it_is_printed(
-    design: str, paper: str, name: str, number: int
-) -> None:
-    page = _printed_when_full(design, paper, name, number)
+def _check_paint(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
     field = _painted_field(page)
     printed = _printed_paint(tuple(plan for plan in page if plan not in field), paper)
     around_field = _printed_paint(field, paper)
     drawn = [
         box
-        for box in _paint(page_sketch(design, paper, DOCUMENTS[name], number))
+        for box in _paint(sketch)
         if not any(_is_same_paint(box, other) for other in around_field)
     ]
 
@@ -335,26 +368,20 @@ def test_a_page_of_codes_is_painted_as_it_is_printed(
         assert any(_is_same_paint(mark, box) for mark in drawn), box
 
 
-@pytest.mark.parametrize("design,paper", WITH_FIELD)
-@pytest.mark.parametrize("name", ["main", "kit"])
-def test_the_field_behind_the_codes_is_left_out(design: str, paper: str, name: str) -> None:
+def _check_field(design: str, paper: str, name: str) -> None:
     """The codes are drawn larger than printed, so a field ruled for them would not fit them."""
     field = _printed_paint(_painted_field(_printed_when_full(design, paper, name, 1)), paper)
     drawn = _paint(page_sketch(design, paper, DOCUMENTS[name]))
 
-    assert field
-    assert not [box for box in field if any(_is_same_paint(mark, box) for mark in drawn)]
+    if _has_field(design, paper):
+        assert field
+        assert not [box for box in field if any(_is_same_paint(mark, box) for mark in drawn)]
+    else:
+        assert not field
 
 
-@pytest.mark.parametrize("number", [1, 2])
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-@pytest.mark.parametrize("name", ["main", "kit"])
-def test_every_printed_text_is_a_mark_but_for_the_title_and_the_words_on_the_band(
-    design: str, paper: str, name: str, number: int
-) -> None:
-    page = _printed_when_full(design, paper, name, number)
-    sketch = page_sketch(design, paper, DOCUMENTS[name], number)
+def _check_texts(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
+    """Every printed text is a mark, but for the title and the words on the band."""
     title = _printed_title(page, sketch.title)
     below_band = max((plan.rect.bottom_mm for plan in _printed_bands(page, paper)), default=0)
     others = [plan for _, plan in _text_boxes(page) if plan is not title]
@@ -371,6 +398,18 @@ def test_every_printed_text_is_a_mark_but_for_the_title_and_the_words_on_the_ban
     assert [colour for colour, _ in words] == [colour for colour, _ in printed]
     # A line below one that needs more room than its box moves down a little when it is printed.
     assert [y for _, y in words] == pytest.approx([y for _, y in printed], abs=0.005)
+
+
+def _check_codes(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
+    assert _places(sketch) == pytest.approx(_code_places(page, paper), abs=1e-6)
+
+
+def _check_code_of_a_shard(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
+    """Some designs print the code of a shard higher above more lines of text."""
+    ((x, y, width, height),) = _places(sketch)
+    ((printed_x, printed_y, printed_width, printed_height),) = _code_places(page, paper)
+    assert (x, width, height) == pytest.approx((printed_x, printed_width, printed_height))
+    assert -1e-6 <= y - printed_y < 0.02
 
 
 @pytest.mark.parametrize(
@@ -514,43 +553,6 @@ def test_an_inventory_has_the_words_of_its_rows(design: str, paper: str) -> None
 
     assert len(printed) >= 6
     assert all(any(abs(y - mark) < 0.002 for mark in drawn) for y in printed)
-
-
-@pytest.mark.parametrize("design,name,paper", EVERY_DOCUMENT)
-def test_the_codes_stand_where_they_are_printed(
-    tmp_path: Path, design: str, paper: str, name: str
-) -> None:
-    inputs = _inputs(tmp_path, design, paper, name)
-    sketch = page_sketch(design, paper, DOCUMENTS[name])
-    if len(sketch.codes) > 1:
-        inputs = _with_codes(inputs, len(sketch.codes))
-
-    printed = _code_places(_printed(inputs), paper)
-
-    if name not in SHARD_KINDS:
-        assert _places(sketch) == pytest.approx(printed, abs=1e-6)
-        return
-    # Some designs print the code of a sheet higher above more lines of text.
-    ((x, y, width, height),) = _places(sketch)
-    ((printed_x, printed_y, printed_width, printed_height),) = printed
-    assert (x, width, height) == pytest.approx((printed_x, printed_width, printed_height))
-    assert -1e-6 <= y - printed_y < 0.02
-
-
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-@pytest.mark.parametrize("name", ["main", "kit"])
-def test_later_pages_have_their_own_places_for_codes(
-    tmp_path: Path, design: str, paper: str, name: str
-) -> None:
-    second = page_sketch(design, paper, DOCUMENTS[name], 2)
-    page = _printed_when_full(design, paper, name, 2)
-
-    assert second.codes
-    assert _places(second) == pytest.approx(_code_places(page, paper), abs=1e-6)
-    assert second.title in _texts(page)
-    inputs = _inputs(tmp_path, design, paper, name)
-    assert second.subtitle_ink == _printed_second_ink(inputs, page)
 
 
 @pytest.mark.parametrize("design", DESIGNS)
