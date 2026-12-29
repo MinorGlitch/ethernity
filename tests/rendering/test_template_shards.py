@@ -59,6 +59,15 @@ def rendered_shard(tmp_path_factory):
     return render
 
 
+def _codes_on_whole_pages(path):
+    """Read the codes from pictures of the finished pages, or skip the rest without Poppler."""
+    if shutil.which("pdftoppm") is None:
+        pytest.skip("pdftoppm not found")
+    codes, skipped = baselines.scan_composited_pdf_qr_payloads(path)
+    assert skipped is None
+    return codes
+
+
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
 def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design, kind, size):
     case = baselines.VisualBaselineCase(design, kind, size.name)
@@ -101,17 +110,7 @@ def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design,
     ]
     assert qr_sizes and min(qr_sizes) >= baselines.MINIMUM_QR_IMAGE_SIZE_MM
     assert scan_qr_payloads((inputs.output_path,)) == [encode_frame(frame)]
-
-
-@pytest.mark.skipif(shutil.which("pdftoppm") is None, reason="pdftoppm not found")
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
-def test_code_of_a_maximum_shard_is_read_from_its_whole_page(rendered_shard, design, kind, size):
-    inputs, _ = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
-
-    composited, skipped = baselines.scan_composited_pdf_qr_payloads(inputs.output_path)
-
-    assert skipped is None
-    assert composited == (encode_frame(inputs.frames[0]),)
+    assert _codes_on_whole_pages(inputs.output_path) == (encode_frame(frame),)
 
 
 @pytest.mark.parametrize("design", DESIGNS)
