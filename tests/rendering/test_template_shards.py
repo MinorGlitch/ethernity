@@ -24,7 +24,7 @@ from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPositio
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
     changed_design,
-    inputs_for,
+    document,
     lay_out_document,
     lines_of,
     sample_document,
@@ -187,7 +187,7 @@ def test_compact_layout_of_a_design_fills_larger_paper(tmp_path, design):
     (outside / "style.json").write_text(json.dumps(style))
 
     def longest_line(size):
-        inputs = inputs_for(tmp_path, str(outside), "shard", size=size, payload_size=900)
+        inputs = document(tmp_path, str(outside), "shard", paper=size, payload_size=900)
         plan = lay_out_document(inputs).plan
         assert load_page_template(outside, size).reference_size == (148, 210)
         (page,) = plan.page_plans
@@ -219,7 +219,7 @@ def test_compact_layout_of_a_design_fills_larger_paper(tmp_path, design):
 def test_reissued_shard_captions_fit_and_preserve_origin(
     tmp_path, design, kind, origin, payload_size, shard, size
 ):
-    inputs = inputs_for(tmp_path, design, kind, size=size, payload_size=payload_size)
+    inputs = document(tmp_path, design, kind, paper=size, payload_size=payload_size)
     inputs = replace(inputs, origin=DocumentOrigin(kind=origin), shard=shard)
     result = render_frames_to_pdf(inputs)
     assert result.document_summary.page_count == 1
@@ -241,7 +241,7 @@ def test_reissued_shard_captions_fit_and_preserve_origin(
 def test_signing_sheet_instructions_and_specs_use_actual_quorum(
     tmp_path, index, total, threshold, needed, size
 ):
-    inputs = inputs_for(tmp_path, "forge", "signing_key_shard", size=size)
+    inputs = document(tmp_path, "forge", "signing_key_shard", paper=size)
     inputs = replace(inputs, shard=ShardPosition(index=index, total=total, threshold=threshold))
     render_frames_to_pdf(inputs)
     text = " ".join(extract_pdf_text(PdfReader(inputs.output_path)).lower().split())
@@ -303,7 +303,7 @@ def test_sheet_without_room_for_its_fallback_text_is_refused(tmp_path, monkeypat
         elements = document["first"]["elements"]
         change(next(element for element in elements if element["key"] == "sheet"))
 
-    inputs = inputs_for(tmp_path, "archive", "shard")
+    inputs = document(tmp_path, "archive", "shard")
     changed_design(monkeypatch, "archive", "shard", change_shard)
     with pytest.raises(ValueError, match=error):
         lay_out_document(inputs)

@@ -8,7 +8,7 @@ from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
 from ethernity.render.direct_pdf import engine, flow
 from ethernity.render.direct_pdf.components import LinePlan
-from tests.support.documents import QR, edges, inputs_for, plan_elements
+from tests.support.documents import QR, document, edges, plan_elements
 from tests.support.samples import A4, A5, LETTER
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -237,7 +237,7 @@ def test_sheet_lines_are_as_long_as_their_text_has_room_for(tmp_path, monkeypatc
     # that is much larger than the drawing.
     drawn_for_a5 = load_page_template(design, A5)
     monkeypatch.setattr(engine, "load_page_template", lambda *_: drawn_for_a5)
-    inputs = inputs_for(tmp_path, design, "shard", size=A4, payload_size=900)
+    inputs = document(tmp_path, design, "shard", paper=A4, payload_size=900)
 
     result = render_frames_to_pdf(inputs)
 

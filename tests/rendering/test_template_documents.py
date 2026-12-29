@@ -18,7 +18,7 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import inputs_for, lay_out_document
+from tests.support.documents import document, lay_out_document
 from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPERS, every_document, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -31,7 +31,7 @@ UPDATES_TO_KEEP = {
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=PAPERS))
 def test_inventory_without_rows_is_printed(tmp_path, design, kind, size):
-    inputs = inputs_for(tmp_path, design, kind, size=size)
+    inputs = document(tmp_path, design, kind, paper=size)
     result = render_frames_to_pdf(inputs)
     validate_rendered_pdf_document(
         inputs=inputs, result=result, document_label=f"{design}/{kind}/{size.name}"
@@ -53,7 +53,7 @@ def test_inventory_without_rows_is_printed(tmp_path, design, kind, size):
 )
 def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, kind, mode):
     """Print an update of this mode, or a rebuilt backup."""
-    inputs = inputs_for(tmp_path, design, kind, size=size, phrase=None)
+    inputs = document(tmp_path, design, kind, paper=size, phrase=None)
     frame = inputs.frames[0]
     if kind == "main":
         inputs = replace(
@@ -87,7 +87,7 @@ def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
 @pytest.mark.parametrize("quorum", (None, 255))
 def test_recovery_document_without_a_printed_passphrase_fits(tmp_path, design, size, quorum):
     inputs = replace(
-        inputs_for(tmp_path, design, "recovery", size=size),
+        document(tmp_path, design, "recovery", paper=size),
         recovery_meta=build_recovery_meta(
             passphrase=None, quorum_threshold=quorum, quorum_shares=quorum, signing_pub=None
         ),
@@ -109,14 +109,14 @@ def test_add_template_without_registering_code(tmp_path):
         text_style["color"] = "#642486"
     (directory / "style.json").write_text(json.dumps(style))
     for kind in definition["documents"]:
-        inputs = inputs_for(tmp_path, str(directory), kind)
+        inputs = document(tmp_path, str(directory), kind)
         result = render_frames_to_pdf(inputs)
         validate_rendered_pdf_document(inputs=inputs, result=result, document_label="new template")
 
 
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 def test_inventory_wraps_long_rows_and_paginates_without_loss(tmp_path, size):
-    inputs = inputs_for(tmp_path, "forge", "kit_index", size=size)
+    inputs = document(tmp_path, "forge", "kit_index", paper=size)
     rows = [{"component_id": f"ROW-{i:04d}", "detail": "Long description " * 12} for i in range(30)]
     inputs = replace(inputs, context={**inputs.context, "inventory_rows": rows})
     result = render_frames_to_pdf(inputs)
@@ -187,7 +187,7 @@ def test_one_wrong_setting_in_a_template_fails_before_drawing(tmp_path, path, va
 
 
 def test_impossible_inventory_row_fails_instead_of_looping(tmp_path):
-    inputs = inputs_for(tmp_path, "forge", "kit_index")
+    inputs = document(tmp_path, "forge", "kit_index")
     inputs = replace(
         inputs,
         context={
@@ -212,7 +212,7 @@ def test_templates_contain_no_python_implementation():
 
 
 def test_output_with_explicit_timestamp_is_deterministic(tmp_path):
-    inputs = inputs_for(tmp_path, "forge", "shard")
+    inputs = document(tmp_path, "forge", "shard")
     render_frames_to_pdf(inputs)
     first = inputs.output_path.read_bytes()
     render_frames_to_pdf(inputs)

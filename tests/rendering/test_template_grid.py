@@ -10,7 +10,7 @@ from ethernity.render.backend_dispatch import plan_page_elements, plan_qr_pages
 from ethernity.render.designs import list_design_definitions
 from tests.support.documents import (
     QR,
-    inputs_for,
+    document,
     lay_out_document,
     load_elements,
     with_codes,
@@ -55,7 +55,7 @@ def note(text=NOTE, **settings):
 def planned(root, *elements, codes, size=A4):
     """Lay out a backup with this many codes; return the design and the plans of each page."""
     directory = write_design(root, list(elements), COMPONENTS)
-    inputs = with_codes(inputs_for(directory, str(directory), "main", size=size), codes)
+    inputs = with_codes(document(directory, str(directory), "main", paper=size), codes)
     pages = lay_out_document(inputs).plan.page_plans
     return directory, [{plan.component_id: plan for plan in page.plans} for page in pages]
 

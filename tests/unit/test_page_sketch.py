@@ -37,7 +37,7 @@ from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
 from ethernity.tasks.models import DocumentKind
 from ethernity.tasks.page_sketch import Mark, PageSketch, PrintedDocument, page_sketch
 from ethernity.tasks.task_types import TaskKey
-from tests.support.documents import inputs_for
+from tests.support.documents import document
 from tests.support.samples import PAPER_NAMES, SHARD_KINDS, every_document
 
 PICTURES = Path(__file__).parents[2] / "src" / "ethernity" / "app" / "desk" / "pictures.py"
@@ -83,7 +83,7 @@ def _has_field(design: str, paper: str) -> bool:
 
 def _inputs(tmp_path: Path, design: str, paper: str, name: str) -> RenderInputs:
     """What the engine gets for this document. The samples have the origin of a new backup."""
-    inputs = inputs_for(tmp_path, design, name, size=PAPER_SIZES[paper])
+    inputs = document(tmp_path, design, name, paper=PAPER_SIZES[paper])
     return replace(inputs, origin=DocumentOrigin(kind="recovery_kit")) if name == "kit" else inputs
 
 
@@ -96,8 +96,8 @@ def _printed_guide(
     sheets: int | None = 3,
 ) -> tuple[tuple[object, ...], ...]:
     """The pages of a guide of three or more, of a backup with sheets unless told otherwise."""
-    inputs = inputs_for(
-        NOT_WRITTEN, design, "recovery", size=PAPER_SIZES[paper], payload_size=12_000
+    inputs = document(
+        NOT_WRITTEN, design, "recovery", paper=PAPER_SIZES[paper], payload_size=12_000
     )
     details = build_recovery_meta(
         passphrase=passphrase,
@@ -418,10 +418,10 @@ def test_every_mark_can_be_drawn_on_the_first_a_middle_and_the_last_page(
     documents["update"] = PrintedDocument("backup", "add_files")
     documents["rebuilt"] = PrintedDocument("backup", "rebuild")
 
-    for name, document in documents.items():
+    for name, drawn in documents.items():
         for number in (1, 3, 6):
             with subtests.test(f"{name}, page {number} of 6"):
-                _check_marks(page_sketch(design, paper, document, number, 6))
+                _check_marks(page_sketch(design, paper, drawn, number, 6))
     with subtests.test("instructions at the end of a kit"):
         _check_last_page_of_a_kit(design, paper)
 
@@ -522,7 +522,7 @@ def test_a_shard_has_its_text_to_type_and_what_is_drawn_around_it(
 def _check_page_of_a_shard(tmp_path: Path, design: str, paper: str, name: str) -> None:
     size = PAPER_SIZES[paper]
     # A usual shard. A longer text can be printed in smaller letters.
-    inputs = inputs_for(tmp_path, design, name, size=size, payload_size=200)
+    inputs = document(tmp_path, design, name, paper=size, payload_size=200)
     printed = _printed(inputs)
     around = tuple(
         plan
@@ -640,10 +640,10 @@ def test_a_document_has_the_title_of_the_task_that_prints_it(subtests: pytest.Su
         ("kit", "kit", "RECOVERY KIT"),
     )
 
-    for document, task, title in titles:
-        with subtests.test(f"{document} of {task}"):
-            sheet = SHEET if document in ("sheet", "signing_sheet") else None
-            sketch = page_sketch("sentinel", "A4", PrintedDocument(document, task, sheet=sheet))
+    for kind, task, title in titles:
+        with subtests.test(f"{kind} of {task}"):
+            sheet = SHEET if kind in ("sheet", "signing_sheet") else None
+            sketch = page_sketch("sentinel", "A4", PrintedDocument(kind, task, sheet=sheet))
             assert sketch.title == title
 
 
@@ -705,9 +705,9 @@ def test_a_shard_and_nothing_else_has_a_place_among_the_shards(subtests: pytest.
         ("backup", SHEET),
     )
 
-    for document, place in refused:
-        with subtests.test(document), pytest.raises(ValueError, match="sheet"):
-            PrintedDocument(document, sheet=place)
+    for kind, place in refused:
+        with subtests.test(kind), pytest.raises(ValueError, match="sheet"):
+            PrintedDocument(kind, sheet=place)
 
 
 def test_a_page_count_that_nobody_knows_stays_unknown() -> None:

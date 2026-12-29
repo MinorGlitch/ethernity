@@ -16,8 +16,8 @@ from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
     INK,
     QR,
+    document,
     edges,
-    inputs_for,
     load_elements,
     plan_elements,
     render_elements,
@@ -238,7 +238,7 @@ def test_layout_debug_output_lists_the_bounds_of_every_component_and_the_ink_of_
     ]
     directory = write_design(tmp_path, elements)
     debug = tmp_path / "layout.json"
-    inputs = inputs_for(directory, str(directory), "main")
+    inputs = document(directory, str(directory), "main")
     result = render_frames_to_pdf(replace(inputs, layout_debug_json_path=debug))
     printed = {c.component_id: c for c in result.layout_report.pages[0].components}
     (page,) = json.loads(debug.read_text())["pages"]

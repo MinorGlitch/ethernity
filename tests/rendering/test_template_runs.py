@@ -24,8 +24,8 @@ from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
     QR,
     STYLES,
+    document,
     edges,
-    inputs_for,
     load_elements,
     plan_elements,
     render_elements,
@@ -326,7 +326,7 @@ def inventory_plans(tmp_path, rows, **roles):
     template = Template.model_validate_json(
         json.dumps({"styles": STYLES, "documents": {"kit_index": {"first": {"elements": [table]}}}})
     )
-    inputs = inputs_for(tmp_path, "ledger", "kit_index", size=A4)
+    inputs = document(tmp_path, "ledger", "kit_index", paper=A4)
     inputs = replace(inputs, context={**inputs.context, "inventory_rows": rows})
     painter = Artwork(
         FpdfSurface(page_width_mm=210, page_height_mm=297), template, PdfRect(0, 0, 210, 297)

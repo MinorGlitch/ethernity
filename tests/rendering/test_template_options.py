@@ -10,7 +10,7 @@ from ethernity.render.direct_pdf.components import ImageBoxPlan, LinePlan
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import changed_design, inputs_for, lay_out_document
+from tests.support.documents import changed_design, document, lay_out_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -34,7 +34,7 @@ def test_recovery_page_without_a_metadata_block_prints_its_fallback(tmp_path, mo
         body["stack"]["children"] = (room, *_body(document)[1:])
 
     changed_design(monkeypatch, "ledger", "recovery", leave_out_metadata)
-    inputs = inputs_for(tmp_path, "ledger", "recovery")
+    inputs = document(tmp_path, "ledger", "recovery")
 
     result = render_frames_to_pdf(inputs)
 
@@ -50,7 +50,7 @@ def test_repeated_metadata_leaves_out_a_passphrase_that_has_its_own_pages(tmp_pa
     changed_design(monkeypatch, "ledger", "recovery", repeat_first_page)
 
     def later_page_roles(phrase):
-        inputs = inputs_for(tmp_path, "ledger", "recovery", payload_size=8000, phrase=phrase)
+        inputs = document(tmp_path, "ledger", "recovery", payload_size=8000, phrase=phrase)
         result = render_frames_to_pdf(inputs)
         validate_rendered_pdf_document(inputs=inputs, result=result, document_label="repeated")
         return {
@@ -81,7 +81,7 @@ def test_line_in_a_centered_qr_group_keeps_its_place_beside_the_image(tmp_path, 
             )
 
         changed_design(monkeypatch, "ledger", "shard", add_line)
-        inputs = inputs_for(tmp_path, "ledger", "shard")
+        inputs = document(tmp_path, "ledger", "shard")
         plan = lay_out_document(inputs).plan
         line = next(p for p in plan.page_plans[0].plans if isinstance(p, LinePlan))
         image = next(p for p in plan.page_plans[0].plans if isinstance(p, ImageBoxPlan))
@@ -98,7 +98,7 @@ def test_metadata_field_prints_another_value_of_the_document_in_capitals(tmp_pat
         value["text"] = "{generator_upper}"
 
     changed_design(monkeypatch, "ledger", "recovery", change)
-    result = render_frames_to_pdf(inputs_for(tmp_path, "ledger", "recovery"))
+    result = render_frames_to_pdf(document(tmp_path, "ledger", "recovery"))
 
     texts = [
         line.text

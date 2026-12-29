@@ -21,7 +21,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
 from ethernity.render.types import DocumentOrigin, RenderInputs
-from tests.support.documents import inputs_for
+from tests.support.documents import document
 from tests.support.samples import A4, A5, LETTER
 
 # A design whose smallest page is 200 x 270 mm.
@@ -115,10 +115,10 @@ class TestRenderBackendDispatch(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             ways = {
                 "print": lambda paper: render_frames_to_pdf(
-                    inputs_for(Path(tmp), SEAL, "main", size=paper)
+                    document(Path(tmp), SEAL, "main", paper=paper)
                 ),
                 "count": lambda paper: plan_document_summary(
-                    inputs_for(Path(tmp), SEAL, "main", size=paper)
+                    document(Path(tmp), SEAL, "main", paper=paper)
                 ),
                 "codes": lambda paper: plan_qr_pages(SEAL, paper, "main"),
                 "elements": lambda paper: plan_page_elements(SEAL, paper, "main"),

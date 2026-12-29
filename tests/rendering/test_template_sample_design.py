@@ -15,7 +15,7 @@ from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import ink_outside, inputs_for, lay_out_document
+from tests.support.documents import document, ink_outside, lay_out_document
 from tests.support.samples import A4, LETTER, paper_id
 
 SEAL = Path(__file__).parents[1] / "fixtures/render/sample-designs/seal"
@@ -27,7 +27,7 @@ WORDS = {
 
 def render(tmp_path: Path, kind: str, size) -> tuple[RenderInputs, RenderResult]:
     payload_size = 400 if kind == "main" else 120
-    inputs = inputs_for(tmp_path, str(SEAL), kind, size=size, payload_size=payload_size)
+    inputs = document(tmp_path, str(SEAL), kind, paper=size, payload_size=payload_size)
     return inputs, render_frames_to_pdf(inputs)
 
 
@@ -92,7 +92,7 @@ def test_turned_text_in_a_fallback_row_keeps_its_size_and_box(tmp_path):
     lines = sheet["stack"]["children"][-1]
     lines["stack"]["lines"]["after"] = mark
     (design / "style.json").write_text(json.dumps(data))
-    inputs = inputs_for(tmp_path, str(design), "shard", payload_size=120)
+    inputs = document(tmp_path, str(design), "shard", payload_size=120)
 
     (page,) = lay_out_document(inputs).plan.page_plans
 

@@ -1,6 +1,6 @@
 """Documents for the tests of the printed pages: their inputs, their layout and the finished PDF.
 
-``inputs_for`` gives the inputs of any document, a small one, and ``sample_document`` those of the
+``document`` gives the inputs of any document, a small one, and ``sample_document`` those of the
 larger samples of the baseline script. ``changed_design`` changes a built-in design for one test,
 and ``write_design`` makes a small design outside the package, for template settings that no
 built-in design uses. ``plain`` and ``lay_out`` make a recovery document that is only fallback
@@ -48,12 +48,12 @@ from ethernity.render.types import (
 from tests.support.samples import A4, CODE_KINDS, SHARD_KINDS, TYPED_KINDS, paper_id
 
 
-def inputs_for(
+def document(
     tmp_path: Path,
     design: str,
     kind: str,
     *,
-    size: PaperSize = A4,
+    paper: PaperSize = A4,
     payload_size: int = 400,
     phrase: str | None = "alpha bravo charlie",
 ) -> RenderInputs:
@@ -71,7 +71,7 @@ def inputs_for(
         output_path=tmp_path / "document.pdf",
         design_name=design,
         doc_type=kind,
-        page_size=size,
+        page_size=paper,
         origin=DocumentOrigin(kind="root_backup"),
         context={
             "created_timestamp_utc": "2026-07-06 12:00 UTC",
@@ -263,7 +263,7 @@ def plan_elements(
     """Lay out one page and return its plans by element key."""
 
     directory = write_design(root, list(elements), components)
-    inputs = inputs_for(directory, str(directory), "main", size=size)
+    inputs = document(directory, str(directory), "main", paper=size)
     (page,) = lay_out_document(inputs).plan.page_plans
     return {plan.component_id.removeprefix("p1-"): plan for plan in page.plans}
 
@@ -272,7 +272,7 @@ def render_elements(
     root: Path, *elements: dict, size: PaperSize = A4, components: dict | None = None
 ) -> tuple[RenderInputs, RenderResult]:
     directory = write_design(root, list(elements), components)
-    inputs = inputs_for(directory, str(directory), "main", size=size)
+    inputs = document(directory, str(directory), "main", paper=size)
     return inputs, render_frames_to_pdf(inputs)
 
 
@@ -413,7 +413,7 @@ def lay_out(
 ) -> LaidOut:
     """Lay out a recovery document that has one section for each payload, titled or not."""
     monkeypatch.setattr(engine, "load_page_template", lambda *_: template)
-    inputs = inputs_for(tmp_path, design, "recovery", size=size)
+    inputs = document(tmp_path, design, "recovery", paper=size)
     frames = tuple(replace(inputs.frames[0], data=payload) for payload in payloads)
     sections = tuple(
         FallbackSection(f"FRAME {i}" if titled else None, frame) for i, frame in enumerate(frames)
@@ -479,9 +479,9 @@ __all__ = [
     "changed_design",
     "characters_in",
     "characters_of",
+    "document",
     "edges",
     "ink_outside",
-    "inputs_for",
     "lay_out",
     "lay_out_document",
     "lines_of",

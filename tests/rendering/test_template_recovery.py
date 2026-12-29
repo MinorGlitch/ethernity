@@ -26,7 +26,7 @@ from tests.support.documents import (
     MONO,
     ROW_MM,
     changed_design,
-    inputs_for,
+    document,
     lay_out,
     lay_out_document,
     lines_of,
@@ -49,7 +49,7 @@ pytestmark = pytest.mark.usefixtures("reuse_qr_images")
     ),
 )
 def test_passphrase_wrapping_and_continuations_are_lossless(tmp_path, design, phrase, size):
-    inputs = inputs_for(tmp_path, design, "recovery", phrase=phrase, size=size)
+    inputs = document(tmp_path, design, "recovery", phrase=phrase, paper=size)
     result = render_frames_to_pdf(inputs)
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="passphrase")
     if design in {"archive", "ledger", "maritime"}:
@@ -60,7 +60,7 @@ def test_passphrase_wrapping_and_continuations_are_lossless(tmp_path, design, ph
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 def test_long_section_goes_on_from_a_full_first_page_of_forge(tmp_path, size):
     """The first page of Forge holds one section only, and this one takes many pages."""
-    inputs = inputs_for(tmp_path, "forge", "recovery", payload_size=16000, size=size)
+    inputs = document(tmp_path, "forge", "recovery", payload_size=16000, paper=size)
     result = render_frames_to_pdf(inputs)
     assert result.document_summary.page_count > 1
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="large fallback")
@@ -82,7 +82,7 @@ def _page_values(inputs, number):
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
 def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, design, size):
-    inputs = inputs_for(tmp_path, design, "recovery", size=size)
+    inputs = document(tmp_path, design, "recovery", paper=size)
     template = load_page_template(design, size)
     surface = build_document_surface(inputs)
     painter = Artwork(surface, template, PdfRect(0, 0, size.width_mm, size.height_mm))
@@ -114,7 +114,7 @@ def _forge(change, change_template):
 
 
 def test_lines_of_a_row_stand_side_by_side_in_columns_of_one_width(tmp_path):
-    inputs = inputs_for(tmp_path, "forge", "recovery", payload_size=900)
+    inputs = document(tmp_path, "forge", "recovery", payload_size=900)
     lines = {line.key: line.words.rect for line in lines_of(lay_out_document(inputs).page())}
     left = lines["p1-fallback-0-1-0"]
     right = lines["p1-fallback-0-1-1"]
@@ -131,7 +131,7 @@ def test_recovery_page_without_a_stack_for_its_lines_is_refused(tmp_path, monkey
     changed_design(monkeypatch, "forge", "recovery", leave_out_rows)
 
     with pytest.raises(ValueError, match="p2: this page has no stack that takes rows"):
-        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+        render_frames_to_pdf(document(tmp_path, "forge", "recovery"))
 
 
 def test_recovery_page_with_rows_of_its_own_for_its_lines_is_refused(tmp_path, monkeypatch):
@@ -145,7 +145,7 @@ def test_recovery_page_with_rows_of_its_own_for_its_lines_is_refused(tmp_path, m
     with pytest.raises(
         ValueError, match="p2-fallback: a recovery page prints its text in a stack with lines"
     ):
-        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+        render_frames_to_pdf(document(tmp_path, "forge", "recovery"))
 
 
 def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypatch):
@@ -157,7 +157,7 @@ def test_passphrase_page_that_prints_no_passphrase_is_refused(tmp_path, monkeypa
     changed_design(monkeypatch, "forge", "recovery", leave_out_text)
 
     with pytest.raises(ValueError, match="no text outside a stack that prints {continuation_text}"):
-        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+        render_frames_to_pdf(document(tmp_path, "forge", "recovery"))
 
 
 def test_passphrase_page_with_its_passphrase_in_a_stack_is_refused(tmp_path, monkeypatch):
@@ -175,7 +175,7 @@ def test_passphrase_page_with_its_passphrase_in_a_stack_is_refused(tmp_path, mon
     changed_design(monkeypatch, "forge", "recovery", move_text_into_a_stack)
 
     with pytest.raises(ValueError, match="no text outside a stack that prints {continuation_text}"):
-        render_frames_to_pdf(inputs_for(tmp_path, "forge", "recovery"))
+        render_frames_to_pdf(document(tmp_path, "forge", "recovery"))
 
 
 def _set_line_height(document):
