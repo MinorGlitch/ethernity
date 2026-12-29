@@ -26,6 +26,7 @@ from tests.support.cells import (
     shades,
     stand,
 )
+from tests.support.samples import DESIGNS, size_id
 
 ORANGE, PAPER, INK = "#f2a20d", "#fbf6ef", "#0b1a26"
 # The room for the page in the smallest, the usual and a large window.
@@ -84,13 +85,13 @@ def test_the_page_has_the_proportions_of_its_paper(paper_size: str) -> None:
         assert abs(height - width * real.height_mm / real.width_mm) <= 1.01, size
 
 
-@pytest.mark.parametrize("size", [*SIZES, (12, 5), (3, 2), (1, 1)])
+@pytest.mark.parametrize("size", [*SIZES, (12, 5), (3, 2), (1, 1)], ids=size_id)
 def test_every_line_is_as_wide_as_the_picture(size: tuple[int, int]) -> None:
     picture = _drawn(BACKUP, size)
     assert [len(line) for line in picture.letters] == [size[0]] * size[1]
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", SIZES, ids=size_id)
 def test_the_page_says_its_number_and_how_many_there_are(size: tuple[int, int]) -> None:
     assert re.search(r"\b1 / 14\b", _words(_drawn(BACKUP, size)))
     assert re.search(r"\b1 / about 14\b", _words(_drawn(BACKUP, size, planned=True)))
@@ -254,7 +255,7 @@ def test_codes_on_a_small_page_do_not_run_into_one_block() -> None:
         assert _are_apart(codes), size
 
 
-@pytest.mark.parametrize("design", ["sentinel", "archive", "forge", "ledger", "maritime"])
+@pytest.mark.parametrize("design", DESIGNS)
 def test_every_code_is_a_light_tile_with_three_darker_corners(design: str) -> None:
     cases = list(product(("A4", "Letter"), WINDOWS))
     pages = {paper: page_sketch(design, paper, PrintedDocument("backup")) for paper, _ in cases}
@@ -273,6 +274,7 @@ def test_every_code_is_a_light_tile_with_three_darker_corners(design: str) -> No
 @pytest.mark.parametrize(
     ("design", "paper", "size", "count"),
     [("ledger", "A4", (23, 16), 12), ("forge", "A5", (16, 11), 4)],
+    ids=["ledger-A4-23x16", "forge-A5-16x11"],
 )
 def test_a_tiny_code_still_has_its_three_corners(
     design: str, paper: str, size: tuple[int, int], count: int

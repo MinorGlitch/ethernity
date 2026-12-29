@@ -21,10 +21,10 @@ from ethernity.app.desk.pictures import (
     SheetRow,
 )
 from ethernity.page_sizes import PAPER_SIZES
-from ethernity.render.designs import list_design_definitions
 from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY
 from ethernity.tasks.task_story import task_story
 from tests.support.cells import Band, CodeSlot, Drawing, SamplePage, draw_together, drawing, stand
+from tests.support.samples import DESIGNS, PAPER_NAMES, size_id
 
 BAND = Band("#f2a20d")
 CODES = tuple(CodeSlot(x, 0.6, 0.21, 0.15) for x in (0.1, 0.4, 0.7))
@@ -104,7 +104,7 @@ def _sheets(count: int, needed: int, paper: str = "A4") -> SheetRow:
     return SheetRow(Paper(main, "MAIN"), sheets, needed)
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", SIZES, ids=size_id)
 def test_the_printed_papers_are_those_of_home(size: tuple[int, int]) -> None:
     """So nothing on them moves when the setup ends."""
 
@@ -113,8 +113,8 @@ def test_the_printed_papers_are_those_of_home(size: tuple[int, int]) -> None:
     assert _drawn(SetupPapers(), BACKUP, size=size) == _drawn(home, size=size)
 
 
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("blank", [A4, A5])
+@pytest.mark.parametrize("size", SIZES, ids=size_id)
+@pytest.mark.parametrize("blank", [A4, A5], ids=["A4", "A5"])
 def test_blank_paper_says_its_name_and_size(blank: BlankPapers, size: tuple[int, int]) -> None:
     words = _words(_drawn(SetupPapers(), blank, size=size))
     assert all(words.count(each) == 1 for each in (blank.name, blank.width, blank.height))
@@ -139,7 +139,7 @@ def test_the_name_of_every_sheet_can_be_read() -> None:
 # What the setup offers, on each paper that it offers.
 _COUNTS = [quorum.total for quorum in SUGGESTED_RECOVERY]
 _OFFERED = pytest.mark.parametrize("count", _COUNTS)
-_ON_EACH_PAPER = pytest.mark.parametrize("paper", PAPER_SIZES)
+_ON_EACH_PAPER = pytest.mark.parametrize("paper", PAPER_NAMES)
 
 
 @_ON_EACH_PAPER
@@ -206,7 +206,7 @@ def test_the_sheets_are_whole_and_end_with_the_page_beside_them(paper: str) -> N
 
 def test_every_printed_paper_says_its_name_in_the_smallest_window() -> None:
     papers = task_story("backup", RECOMMENDED_RECOVERY).papers
-    cases = list(product(PAPER_SIZES, list_design_definitions()))
+    cases = list(product(PAPER_NAMES, DESIGNS))
     fans = [
         Fan("backup", tuple(Paper(p.first_page(design, paper), p.name) for p in papers))
         for paper, design in cases

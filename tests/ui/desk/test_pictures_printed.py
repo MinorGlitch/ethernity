@@ -31,8 +31,8 @@ from ethernity.render.types import ShardPosition
 from ethernity.tasks.models import DocumentKind, MarkKind
 from ethernity.tasks.page_sketch import CodeSlot, Mark, PageSketch, PrintedDocument, page_sketch
 from tests.support.cells import FEW_CODES, Drawing, draw_together, drawing, shades, stand
+from tests.support.samples import DESIGNS
 
-DESIGNS = ("sentinel", "archive", "forge", "ledger", "maritime")
 # From this many columns on a page is drawn as it is printed.
 WIDE = 22
 # A smaller paper beside a large one is, from this many columns on.

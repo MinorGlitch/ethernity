@@ -10,13 +10,13 @@ import pytest
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
-from ethernity.render.designs import list_design_definitions
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.page_test import PageTest, check_page
 from ethernity.tasks.recovery_check import GeneratedRecoveryCheckRequest
 from ethernity.tasks.saved_defaults import state_from_saved_defaults
 from ethernity.tasks.settings import SettingsTaskState
+from tests.support.samples import DESIGNS
 
 
 def _page(source: Path, number: int, scan: Path) -> Path:
@@ -30,7 +30,7 @@ def _said(answer: PageTest) -> tuple[bool, str, list[tuple[str, str]]]:
     return answer.passed, answer.title, [(line.text, line.detail) for line in answer.pages]
 
 
-@pytest.mark.parametrize("design", sorted(list_design_definitions()))
+@pytest.mark.parametrize("design", DESIGNS)
 def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, design: str
 ) -> None:

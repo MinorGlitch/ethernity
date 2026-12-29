@@ -16,14 +16,20 @@ from ethernity.app.desk.app import DeskApp, TaskModels
 from ethernity.app.desk.kit import Kit
 from ethernity.app.desk.pictures import Logo, PrintedPage
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.page_sizes import PAPER_SIZES
-from ethernity.render.designs import list_design_definitions
 from ethernity.render.types import ShardPosition
 from ethernity.tasks.backup import BackupTaskState
 from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from ethernity.tasks.saved_defaults import load_saved_settings
 from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, desk, open_desk
+from tests.support.samples import (
+    DESIGNS,
+    LARGE_WINDOW,
+    PAPER_NAMES,
+    SMALLEST_WINDOW,
+    USUAL_WINDOW,
+    in_windows,
+)
 from tests.support.screens import quick_kit_count
 
 SECRET = "correct horse battery staple"
@@ -231,8 +237,10 @@ def test_a_backup_without_sheets_shows_none(monkeypatch: pytest.MonkeyPatch) -> 
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("size", [(120, 36), (160, 45)])
-@pytest.mark.parametrize("saved", [(2, 3), (3, 5), (1, 1), (5, 5)])
+@in_windows(USUAL_WINDOW, LARGE_WINDOW)
+@pytest.mark.parametrize(
+    "saved", [(2, 3), (3, 5), (1, 1), (5, 5)], ids=["2 of 3", "3 of 5", "1 of 1", "5 of 5"]
+)
 def test_restore_does_not_say_which_sheets_or_how_many(
     saved: tuple[int, int], size: tuple[int, int]
 ) -> None:
@@ -250,8 +258,8 @@ def test_restore_does_not_say_which_sheets_or_how_many(
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("paper_size", PAPER_SIZES)
-@pytest.mark.parametrize("design", list_design_definitions())
+@pytest.mark.parametrize("paper_size", PAPER_NAMES)
+@pytest.mark.parametrize("design", DESIGNS)
 def test_the_papers_are_those_of_the_saved_design_and_paper_size(
     design: str, paper_size: str
 ) -> None:
@@ -346,7 +354,7 @@ def test_what_a_task_holds_is_never_cut() -> None:
     tasks.kit.paper_size = "LETTER"
 
     async def run() -> None:
-        async with desk(tasks=tasks, size=(116, 34)) as opened:
+        async with desk(tasks=tasks, size=SMALLEST_WINDOW) as opened:
             await _is_home(opened)
             assert opened.sees(
                 "1000 marked folders",
@@ -445,6 +453,7 @@ def test_everything_on_home_is_in_view_at_every_size(width: int) -> None:
         ((200, 53), "-broad -mid", (11, 5)),
         ((200, 54), "-broad -tall", (22, 5)),
     ],
+    ids=["116x43", "116x44", "199x54", "200x53", "200x54"],
 )
 def test_each_edition_of_home_starts_at_its_size(
     size: tuple[int, int], edition: str, heights: tuple[int, int]
