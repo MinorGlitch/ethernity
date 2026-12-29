@@ -14,10 +14,11 @@ from ethernity.render.backend_dispatch import (
     plan_qr_pages,
     render_frames_to_pdf,
 )
+from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.engine import plan_document
 from tests.support.documents import QR, inputs_for, load_elements, with_codes, write_design
-from tests.support.samples import A4, A5, DESIGNS, NARROW_PAPER, PRINTED_PAPERS, every_document
+from tests.support.samples import A4, A5, NARROW_PAPER, PRINTED_PAPERS, every_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -297,7 +298,7 @@ def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
         held.append(f"{pages.first.capacity}/{pages.later.capacity}")
 
     assert tuple(held) == CODES_ON_A_PAGE[design, kind]
-    assert {name for name, _ in CODES_ON_A_PAGE} == set(DESIGNS)
+    assert {name for name, _ in CODES_ON_A_PAGE} == set(list_design_definitions())
 
 
 @pytest.mark.parametrize(
