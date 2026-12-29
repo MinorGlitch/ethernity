@@ -37,7 +37,7 @@ from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.backup_facts import SheetQuorum
 from ethernity.tasks.backup_files import check_pages
 from ethernity.tasks.backup_inputs import has_selected_inputs
-from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
+from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps, names_in_turn
 from ethernity.tasks.common_sections import (
     advanced_section,
     confirmed_source_section,
@@ -1250,11 +1250,8 @@ def step_print_choice(
     """Take the next design or paper size (1), or the one before (-1), that goes with the other."""
 
     now = print_choices(state, settings)
-    chosen = 0 if design else 1
     names: Sequence[str] = settings.available_designs if design else paper_size_names()
-    place = names.index(now[chosen]) if now[chosen] in names else 0
-    for distance in range(1, len(names)):
-        name = names[(place + distance * (design or paper)) % len(names)]
+    for name in names_in_turn(names, now[0] if design else now[1], design or paper):
         pair = (name, now[1]) if design else (now[0], name)
         try:
             validate_backup_print_options(*pair, None)

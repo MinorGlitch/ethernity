@@ -37,7 +37,7 @@ from ethernity.page_sizes import (
 )
 from ethernity.render.backend_dispatch import plan_document_summary
 from ethernity.render.types import RenderInputs
-from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
+from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps, names_in_turn
 from ethernity.tasks.file_scan import absolute_path
 from ethernity.tasks.file_summary import format_count
 from ethernity.tasks.models import (
@@ -227,7 +227,7 @@ class PrintKitTaskState(BaseModel):
         self.design = next(
             (
                 name
-                for name in _turned(designs, self.design, step)
+                for name in names_in_turn(designs, self.design, step)
                 if _prints(name, self.paper_size)
             ),
             self.design,
@@ -239,7 +239,7 @@ class PrintKitTaskState(BaseModel):
         self.paper_size = next(
             (
                 name
-                for name in _turned(paper_size_names(), self.paper_size, 1)
+                for name in names_in_turn(paper_size_names(), self.paper_size, 1)
                 if _prints(self.design, name)
             ),
             self.paper_size,
@@ -561,13 +561,6 @@ def _created_kit(path: Path) -> tuple[CreatedDocument, ...]:
     except (OSError, ValueError, PdfReadError):
         pages = None
     return (CreatedDocument(path=path, kind="kit", pages=pages),)
-
-
-def _turned(names: Sequence[str], current: str, step: int) -> Sequence[str]:
-    """The names after this one, or before it, and round again up to this one."""
-
-    place = names.index(current) if current in names else 0
-    return [names[(place + step * distance) % len(names)] for distance in range(1, len(names))]
 
 
 def _prints(design: str, paper_size: str) -> bool:

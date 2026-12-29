@@ -29,7 +29,7 @@ from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_names
 from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.backup_facts import SheetQuorum
 from ethernity.tasks.backup_snapshot import files_with, scans_in
-from ethernity.tasks.choices import CANNOT_STEP, ChoiceKind, ChoiceRow, ChoiceSteps
+from ethernity.tasks.choices import CANNOT_STEP, ChoiceKind, ChoiceRow, ChoiceSteps, names_in_turn
 from ethernity.tasks.common_sections import (
     destination_preview,
     freshness_section,
@@ -231,10 +231,7 @@ class ReplaceRecoveryDocsTaskState(ContentRecoveryTaskState):
         self._take_next("paper_size", paper_size_names(), 1)
 
     def _take_next(self, field: str, names: Sequence[str], step: int) -> None:
-        current = getattr(self, field)
-        place = names.index(current) if current in names else 0
-        for distance in range(1, len(names)):
-            name = names[(place + step * distance) % len(names)]
+        for name in names_in_turn(names, getattr(self, field), step):
             if _prints(**{"design": self.design, "paper_size": self.paper_size, field: name}):
                 setattr(self, field, name)
                 return

@@ -40,7 +40,7 @@ from ethernity.render.types import DocumentOrigin
 from ethernity.tasks.backup_estimate import BackupEstimate
 from ethernity.tasks.backup_facts import SheetQuorum
 from ethernity.tasks.backup_snapshot import lacking_words
-from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
+from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps, names_in_turn
 from ethernity.tasks.common_sections import (
     advanced_section,
     backup_destination_section,
@@ -646,10 +646,7 @@ def step_print_choice(
 ) -> None:
     """Take the next design or paper size that goes with the other choices, round and round."""
 
-    now = getattr(state, field)
-    place = names.index(now) if now in names else 0
-    for distance in range(1, len(names)):
-        name = names[(place + distance * step) % len(names)]
+    for name in names_in_turn(names, getattr(state, field), step):
         choice = {"design": state.design, "paper_size": state.paper_size} | {field: name}
         try:
             validate_backup_print_options(qr_chunk_size=state.qr_chunk_size, **choice)

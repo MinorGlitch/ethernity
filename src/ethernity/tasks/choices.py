@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -76,4 +76,18 @@ def step_through(values: Iterable[int], current: int, step: int) -> int | None:
     return beyond[distance - 1] if 0 < distance <= len(beyond) else None
 
 
-__all__ = ["CANNOT_STEP", "ChoiceKind", "ChoiceRow", "ChoiceSteps", "step_through"]
+def names_in_turn(names: Sequence[str], current: str, step: int) -> Sequence[str]:
+    """The names after this one, or before it, and round again up to this one."""
+
+    place = names.index(current) if current in names else 0
+    return [names[(place + step * distance) % len(names)] for distance in range(1, len(names))]
+
+
+__all__ = [
+    "CANNOT_STEP",
+    "ChoiceKind",
+    "ChoiceRow",
+    "ChoiceSteps",
+    "names_in_turn",
+    "step_through",
+]
