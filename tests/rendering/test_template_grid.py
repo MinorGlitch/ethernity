@@ -302,6 +302,7 @@ def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
     for size in PAPERS:
         pages = plan_qr_pages(design, size, kind)
         held.append(f"{pages.first.capacity}/{pages.later.capacity}")
+        assert pages.split(pages.first.capacity) == (pages.first.capacity,)
 
     assert tuple(held) == CODES_ON_A_PAGE[design, kind]
     assert {name for name, _ in CODES_ON_A_PAGE} == set(list_design_definitions())

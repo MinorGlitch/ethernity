@@ -8,7 +8,7 @@ names and paths of this matrix are inventory rows that another caller could pass
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from functools import cache
 from itertools import combinations
 
@@ -293,11 +293,19 @@ def test_sample_is_printed_whole(printed_sample, design, kind, size):
     _brings_its_fonts(sample.path)
 
 
+def _corners(squares):
+    """Return where QR codes start and how wide they are, in one order."""
+    return sorted((square["x_mm"], square["y_mm"], square["width_mm"]) for square in squares)
+
+
 @pytest.mark.parametrize("codes", CODES)
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("main", "kit"), papers=PAPERS))
 def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
-    page = plan_qr_pages(design, size, kind).first.capacity
+    pages = plan_qr_pages(design, size, kind)
+    page = pages.first.capacity
     count = {"one": 1, "a-page": page, "a-page-and-one": page + 1, "120": 120}[codes]
+    if codes == "a-page-and-one":
+        assert pages.split(count) == (page, 1)
 
     inputs = with_codes(_sample(tmp_path, design, kind, size), count)
     result, layout = _printed(tmp_path, inputs)
@@ -306,10 +314,16 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
         [part["rect"] for part in sheet["components"] if part["component_type"] == "image"]
         for sheet in layout["pages"]
     ]
-    assert sum(len(printed) for printed in codes_of) == count
-    for sheet, printed in zip(layout["pages"], codes_of, strict=True):
+    held = [len(printed) for printed in codes_of]
+    assert sum(held) == count
+    assert pages.page_count(count) == len(held)
+    assert held == [*pages.split(count), *[0] * pages.trailing]
+    for number, (sheet, printed) in enumerate(zip(layout["pages"], codes_of, strict=True), 1):
         assert all(_inside(rect, sheet["rect"], 0) for rect in printed)
         assert not any(_overlap(first, second) for first, second in combinations(printed, 2))
+        assert _corners(printed) == [
+            pytest.approx(corner) for corner in _corners(map(asdict, pages.squares(number, count)))
+        ]
     assert _faults(layout) == []
     if codes == "one":
         _is_what_was_planned(inputs, result)
