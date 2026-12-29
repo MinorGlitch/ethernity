@@ -21,27 +21,45 @@ REPORTS = [
     for of in ("tax", "bank")
     for year in (2023, 2024, 2025)
 ]
+SERIES = {
+    "photos": PHOTOS,
+    "scans": SCANS,
+    "contracts": CONTRACTS,
+    "statements": STATEMENTS,
+    "taxes": TAXES,
+    "reports": REPORTS,
+}
 
 
 def cells(words: str) -> int:
     return sum(count for _, count in letters_of(words))
 
 
-@pytest.mark.parametrize("names", [PHOTOS, SCANS, CONTRACTS, STATEMENTS, TAXES, REPORTS])
-@pytest.mark.parametrize("room", range(9, 26))
-def test_the_names_of_a_series_are_told_apart(names: list[str], room: int) -> None:
-    short = short_names(names, [room] * len(names))
-    assert len(set(short)) == len(names)
-    assert all(cells(name) <= room for name in short)
+@pytest.mark.parametrize("series", SERIES)
+def test_the_names_of_a_series_are_told_apart(series: str) -> None:
+    names = SERIES[series]
+    wrong = []
+    for room in range(9, 26):
+        short = short_names(names, [room] * len(names))
+        if len(set(short)) != len(names):
+            wrong.append(f"some look the same in {room} cells: {short}")
+        if any(cells(name) > room for name in short):
+            wrong.append(f"some are too long for {room} cells: {short}")
+
+    assert not wrong, "\n".join(wrong)
 
 
-@pytest.mark.parametrize("names", [PHOTOS, CONTRACTS, STATEMENTS, TAXES])
-@pytest.mark.parametrize("more", [1, 6, 30])
-def test_more_room_for_the_last_one_does_not_change_how_it_is_cut(
-    names: list[str], more: int
-) -> None:
-    alike = short_names(names, [13] * len(names))
-    assert short_names(names, [*[13] * (len(names) - 1), 13 + more]) == alike
+def test_more_room_for_the_last_one_does_not_change_how_it_is_cut() -> None:
+    wrong = []
+    for series in ("photos", "contracts", "statements", "taxes"):
+        names = SERIES[series]
+        alike = short_names(names, [13] * len(names))
+        for more in (1, 6, 30):
+            short = short_names(names, [*[13] * (len(names) - 1), 13 + more])
+            if short != alike:
+                wrong.append(f"{series} with {more} more: {short}, not {alike}")
+
+    assert not wrong, "\n".join(wrong)
 
 
 def test_what_differs_in_the_middle_is_kept_with_what_is_before_it() -> None:
@@ -74,20 +92,33 @@ def test_a_part_of_a_series_is_cut_around_what_differs_in_it() -> None:
     assert "07" in short[2] and "08" in short[3]
 
 
-@pytest.mark.parametrize("room", range(12, 33))
-def test_a_series_that_differs_in_two_places_has_two_signs_at_most(room: int) -> None:
-    short = short_names(REPORTS, [room] * len(REPORTS))
-    assert len(set(short)) == len(REPORTS)
-    assert all(name.count("…") <= 2 for name in short)
-    assert len({name.count("…") for name in short}) == 1
+def test_a_series_that_differs_in_two_places_has_two_signs_at_most() -> None:
+    wrong = []
+    for room in range(12, 33):
+        short = short_names(REPORTS, [room] * len(REPORTS))
+        signs = [name.count("…") for name in short]
+        if len(set(short)) != len(REPORTS):
+            wrong.append(f"some look the same in {room} cells: {short}")
+        if max(signs) > 2:
+            wrong.append(f"more than two signs in {room} cells: {short}")
+        if len(set(signs)) != 1:
+            wrong.append(f"not all have as many signs in {room} cells: {short}")
+
+    assert not wrong, "\n".join(wrong)
 
 
-@pytest.mark.parametrize("names", [REPORTS, STATEMENTS, TAXES])
-@pytest.mark.parametrize("more", [1, 2, 3])
-def test_names_are_cut_alike_in_rooms_that_are_nearly_the_same(names: list[str], more: int) -> None:
+def test_names_are_cut_alike_in_rooms_that_are_nearly_the_same() -> None:
     room = 18
-    rooms = [room + at % 2 * more for at in range(len(names))]
-    assert short_names(names, rooms) == short_names(names, [room] * len(names))
+    wrong = []
+    for series in ("reports", "statements", "taxes"):
+        names = SERIES[series]
+        alike = short_names(names, [room] * len(names))
+        for more in (1, 2, 3):
+            short = short_names(names, [room + at % 2 * more for at in range(len(names))])
+            if short != alike:
+                wrong.append(f"{series} with {more} more: {short}, not {alike}")
+
+    assert not wrong, "\n".join(wrong)
 
 
 def test_numbers_in_unlike_places_do_not_change_how_a_series_is_cut() -> None:
@@ -132,10 +163,15 @@ def test_names_that_differ_only_in_their_kind_are_cut_alike() -> None:
     assert set(short_names(names, [14, 14, 20])) == {"seed-phrase-o…"}
 
 
-@pytest.mark.parametrize("room", range(-2, 9))
-def test_with_hardly_any_room_the_names_still_fit(room: int) -> None:
-    for names in (PHOTOS, CONTRACTS, TAXES, ["a.txt", "a.TXT"], [".profile", ".profile"]):
-        assert all(cells(name) <= max(0, room) for name in short_names(names, [room] * len(names)))
+def test_with_hardly_any_room_the_names_still_fit() -> None:
+    wrong = []
+    for room in range(-2, 9):
+        for names in (PHOTOS, CONTRACTS, TAXES, ["a.txt", "a.TXT"], [".profile", ".profile"]):
+            short = short_names(names, [room] * len(names))
+            if any(cells(name) > max(0, room) for name in short):
+                wrong.append(f"{names} in {room} cells: {short}")
+
+    assert not wrong, "\n".join(wrong)
 
 
 def test_no_names_need_no_room() -> None:
