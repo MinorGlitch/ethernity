@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from itertools import combinations
+from itertools import combinations, product
 from typing import Literal
 
 import pytest
@@ -44,13 +44,7 @@ def middle(code: PrintedCode) -> tuple[float, float]:
     return code.x + code.width / 2, code.y + code.height / 2
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("number", [1, 2])
-@pytest.mark.parametrize("paper, ratio", [("A4", A4), ("LETTER", LETTER)])
-def test_the_squares_of_a_full_page_stand_evenly_and_do_not_touch(
-    design: str, number: int, paper: str, ratio: float
-) -> None:
-    codes = codes_of(design, number, paper=paper)
+def check_squares_of_a_full_page(codes: Codes, ratio: float) -> None:
     has_room = [width for width in WIDTHS if laid_out(codes, codes, width, ratio)]
     # From the first width with room for them on, they always have room, but for codes of two sizes.
     assert has_room and has_room[0] <= 8
@@ -72,18 +66,22 @@ def test_the_squares_of_a_full_page_stand_evenly_and_do_not_touch(
 
 
 @pytest.mark.parametrize("design", DESIGNS)
+def test_the_squares_of_a_full_page_stand_evenly_and_do_not_touch(
+    design: str, subtests: pytest.Subtests
+) -> None:
+    for number, (paper, ratio) in product((1, 2), (("A4", A4), ("LETTER", LETTER))):
+        with subtests.test(number=number, paper=paper):
+            check_squares_of_a_full_page(codes_of(design, number, paper=paper), ratio)
+
+
+@pytest.mark.parametrize("design", DESIGNS)
 def test_a_centred_width_is_never_more_than_a_cell_away(design: str) -> None:
     codes = codes_of(design, 2)
     centred = [width for width in WIDTHS if (at := laid_out(codes, codes, width)) and at.is_centred]
     assert all(other - one <= 2 for one, other in zip(centred, centred[1:], strict=False))
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("kind", ["sheet", "signing_sheet"])
-def test_the_code_of_a_shard_is_where_it_is_printed(
-    design: str, kind: Literal["sheet", "signing_sheet"]
-) -> None:
-    codes = shard_of(design, kind)
+def check_code_of_a_shard(codes: Codes) -> None:
     (code,) = codes
     for width in WIDTHS:
         found = laid_out(codes, codes, width)
@@ -97,6 +95,14 @@ def test_the_code_of_a_shard_is_where_it_is_printed(
         else:
             assert abs(place.x + place.width / 2 - across * width) <= 1
         assert abs(place.y - code.y * half_lines(width, A4)) <= 2
+
+
+@pytest.mark.parametrize("design", DESIGNS)
+def test_the_code_of_a_shard_is_where_it_is_printed(design: str, subtests: pytest.Subtests) -> None:
+    kinds: tuple[Literal["sheet", "signing_sheet"], ...] = ("sheet", "signing_sheet")
+    for kind in kinds:
+        with subtests.test(kind=kind):
+            check_code_of_a_shard(shard_of(design, kind))
 
 
 def _last_pages(design: str) -> Iterator[tuple[Codes, Codes]]:
@@ -137,14 +143,17 @@ def test_four_rows_have_room_on_seven_cells_only_right_below_the_band() -> None:
     assert found is not None and min(place.y for place in found.places) == 2
 
 
-@pytest.mark.parametrize("design", ["archive", "ledger", "maritime"])
-def test_a_letter_page_has_room_for_four_rows_from_eight_cells_on(design: str) -> None:
+def test_a_letter_page_has_room_for_four_rows_from_eight_cells_on(
+    subtests: pytest.Subtests,
+) -> None:
     """It is lower than an A4 one. With seven cells the last row would end on its edge."""
 
-    codes = codes_of(design, 2, paper="LETTER")
-    assert laid_out(codes, codes, 7, LETTER) is None
-    assert laid_out(codes, codes, 8, LETTER) is not None
-    assert laid_out(codes, codes, 7, A4) is not None
+    for design in ("archive", "ledger", "maritime"):
+        with subtests.test(design=design):
+            codes = codes_of(design, 2, paper="LETTER")
+            assert laid_out(codes, codes, 7, LETTER) is None
+            assert laid_out(codes, codes, 8, LETTER) is not None
+            assert laid_out(codes, codes, 7, A4) is not None
 
 
 def test_without_codes_there_is_nothing_to_lay_out() -> None:
