@@ -9,7 +9,6 @@ from datetime import UTC, date, datetime
 from ethernity.qr.codec import QrConfig, qr_bytes
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
 from ethernity.render.design_style import DesignCapabilities, load_design_style
-from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.shard_frame_consistency import validate_shard_frame_consistency
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT_INDEX,
@@ -62,8 +61,6 @@ def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> Doc
     doc_id = resolve_doc_id(inputs, base_context)
     base_context["doc_id"] = doc_id
     base_context["origin"] = origin_payload(inputs.origin)
-    page = resolve_page_geometry(inputs)
-    base_context["paper_size"] = page.paper_size
     copy = build_copy_bundle(
         doc_type=doc_type,
         context=base_context,
@@ -101,7 +98,7 @@ def validate_qr_inputs(inputs: RenderInputs, *, expected_doc_type: str) -> None:
         raise ValueError("direct PDF QR renderer does not render fallback text")
     if not inputs.frames:
         raise ValueError("frames cannot be empty for direct PDF QR rendering")
-    _validate_paper_and_png(inputs)
+    _validate_png(inputs)
 
 
 def validate_recovery_inputs(inputs: RenderInputs) -> None:
@@ -115,7 +112,6 @@ def validate_recovery_inputs(inputs: RenderInputs) -> None:
         raise ValueError("recovery_meta is required for direct PDF recovery rendering")
     if not inputs.fallback_sections:
         raise ValueError("fallback_sections are required for direct PDF recovery rendering")
-    resolve_page_geometry(inputs)
 
 
 def validate_single_qr_fallback_inputs(inputs: RenderInputs, *, expected_doc_type: str) -> None:
@@ -129,7 +125,7 @@ def validate_single_qr_fallback_inputs(inputs: RenderInputs, *, expected_doc_typ
         inputs,
         renderer_label="direct PDF shard renderer",
     )
-    _validate_paper_and_png(inputs)
+    _validate_png(inputs)
 
 
 def validate_kit_index_inputs(inputs: RenderInputs) -> None:
@@ -141,13 +137,11 @@ def validate_kit_index_inputs(inputs: RenderInputs) -> None:
         raise ValueError("direct PDF kit-index renderer does not render QR or fallback text")
     if inputs.frames:
         raise ValueError("direct PDF kit-index renderer expects no frames")
-    resolve_page_geometry(inputs)
 
 
-def _validate_paper_and_png(inputs: RenderInputs) -> None:
-    """Validate shared renderer page and QR image constraints."""
+def _validate_png(inputs: RenderInputs) -> None:
+    """Refuse QR images that are not PNG."""
 
-    resolve_page_geometry(inputs)
     qr_config = inputs.qr_config or QrConfig()
     qr_kind = str(qr_config.kind or "png").strip().lower()
     if qr_kind != "png":

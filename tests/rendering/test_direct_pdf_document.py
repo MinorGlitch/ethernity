@@ -9,7 +9,6 @@ from ethernity.render.checks import build_rendered_document_summary
 from ethernity.render.direct_pdf import document
 from ethernity.render.direct_pdf.components import BoxPlacement, Panel
 from ethernity.render.direct_pdf.page import build_page_plan
-from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect
 from ethernity.render.types import DocumentOrigin, RenderInputs
@@ -39,7 +38,7 @@ class _BrokenPaintPlan:
 def _plan(
     surface: PdfSurface, inputs: RenderInputs, *, broken_painter: bool = False
 ) -> document.DirectPdfDocumentPlan:
-    page_rect = resolve_page_geometry(inputs).rect
+    page_rect = PdfRect(0, 0, inputs.paper.width_mm, inputs.paper.height_mm)
     panel = Panel(component_id="panel", fill=PdfColor(240, 240, 240)).plan(
         surface, PdfRect(10, 10, 20, 20)
     )

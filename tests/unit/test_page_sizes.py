@@ -7,7 +7,6 @@ from ethernity.page_sizes import (
     DEFAULT_PAPER_SIZE_NAME,
     PAPER_SIZES,
     PaperSize,
-    is_registered_paper_size,
     paper_size_display_name,
     paper_size_names,
     registered_paper,
@@ -22,7 +21,6 @@ class TestPageSizes(unittest.TestCase):
         self.assertEqual(DEFAULT_PAPER_SIZE_NAME, "A4")
         self.assertEqual(resolve_paper_size(" letter ").name, "LETTER")
         self.assertEqual(paper_size_display_name("letter"), "Letter")
-        self.assertTrue(is_registered_paper_size("a4"))
 
     def test_each_size_is_written_in_the_unit_it_is_sold_by(self) -> None:
         self.assertEqual(written_paper_size("A4"), ("210", "297", "mm"))

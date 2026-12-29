@@ -23,7 +23,6 @@ from ethernity.render.direct_pdf.page_elements import (
     TextSetting,
     page_elements,
 )
-from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.doc_types import DOC_TYPE_KIT, DOC_TYPE_MAIN
@@ -68,7 +67,7 @@ def _require_supported(inputs: RenderInputs) -> str:
     definition = load_design_definition(inputs.design_name)
     if not definition.supports_doc_type(inputs.doc_type):
         raise ValueError(f"design {definition.name!r} does not support {inputs.doc_type!r}")
-    definition.require_page_size(inputs.doc_type, resolve_page_geometry(inputs).paper)
+    definition.require_page_size(inputs.doc_type, inputs.paper)
     return definition.name
 
 

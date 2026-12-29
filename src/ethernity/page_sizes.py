@@ -130,12 +130,6 @@ def registered_paper(paper: PaperSize) -> PaperSize:
     return registered
 
 
-def is_registered_paper_size(value: str) -> bool:
-    """Return whether ``value`` names a registered paper size."""
-
-    return normalize_paper_size_name(value) in PAPER_SIZES
-
-
 __all__ = [
     "A4_HEIGHT_MM",
     "A4_WIDTH_MM",
@@ -147,7 +141,6 @@ __all__ = [
     "PAPER_SIZES",
     "PaperSize",
     "PaperSizeName",
-    "is_registered_paper_size",
     "normalize_paper_size_name",
     "paper_size_display_name",
     "paper_size_names",

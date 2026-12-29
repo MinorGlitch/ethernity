@@ -29,7 +29,6 @@ from ethernity.render.direct_pdf.page import (
     SeparationConstraint,
     build_page_plan,
 )
-from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitError
 from ethernity.render.direct_pdf.types import PdfRect
@@ -50,12 +49,12 @@ def plan_document(surface: PdfSurface, inputs: RenderInputs) -> DirectPdfDocumen
     kind = inputs.doc_type.strip().lower()
     _validate_inputs(kind, inputs)
     context = document_inputs.build_document_render_context(inputs, doc_type=kind)
-    geometry = resolve_page_geometry(inputs)
-    template = load_page_template(inputs.design_name, geometry.paper)
-    painter = Artwork(surface, template, geometry.rect)
+    paper = inputs.paper
+    template = load_page_template(inputs.design_name, paper)
+    painter = Artwork(surface, template, PdfRect(0.0, 0.0, paper.width_mm, paper.height_mm))
     fallback: FallbackSummary | None = None
     payloads: tuple[bytes | str, ...] = ()
-    where = page_name(load_design_definition(inputs.design_name).name, kind, geometry.paper)
+    where = page_name(load_design_definition(inputs.design_name).name, kind, paper)
     try:
         if kind in (DOC_TYPE_MAIN, DOC_TYPE_KIT):
             payloads = document_inputs.resolved_qr_payloads(inputs)

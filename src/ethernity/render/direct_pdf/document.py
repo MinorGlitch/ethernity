@@ -10,7 +10,6 @@ from ethernity.render.direct_pdf.assets import packaged_direct_pdf_assets
 from ethernity.render.direct_pdf.debug import write_direct_layout_debug_json
 from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from ethernity.render.direct_pdf.page import DirectPdfPagePlan
-from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.surface import FpdfSurface, PdfSurface
 from ethernity.render.types import (
     FallbackSummary,
@@ -37,8 +36,7 @@ def build_document_surface(
 ) -> FpdfSurface:
     """Prepare the configured page geometry and bundled fonts for document planning."""
 
-    page = resolve_page_geometry(inputs)
-    surface = build_surface(page.width_mm, page.height_mm)
+    surface = build_surface(inputs.paper.width_mm, inputs.paper.height_mm)
     if creation_date is not None:
         surface.set_creation_date(creation_date)
     return surface

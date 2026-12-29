@@ -154,6 +154,13 @@ class RenderInputs:
         normalized_context["paper_size"] = resolved_page_size.name
         object.__setattr__(self, "context", normalized_context)
 
+    @property
+    def paper(self) -> PaperSize:
+        """The registered paper that the document is printed on, given or named in the context."""
+
+        assert self.page_size is not None
+        return self.page_size
+
     def encoded_payloads(self) -> tuple[bytes | str, ...]:
         """Return the given QR payloads, or the encoded frames when none were given."""
 
