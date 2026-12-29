@@ -442,7 +442,7 @@ def test_lossless_passphrase_continuations_validate(
     inputs = replace(
         inputs,
         recovery_meta=build_recovery_meta(
-            passphrase=secret, quorum_threshold=None, quorum_shares=None, signing_pub=b"s" * 32
+            passphrase=secret, quorum_threshold=2, quorum_shares=3, signing_pub=b"s" * 32
         ),
     )
     _validate(inputs, render_frames_to_pdf(inputs))

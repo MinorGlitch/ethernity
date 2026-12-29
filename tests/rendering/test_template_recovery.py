@@ -33,9 +33,9 @@ pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 @pytest.mark.parametrize(
     "phrase",
     (
-        " ".join(f"word{index}" for index in range(24)),
-        '  leading spaces\tquotes " and unicode \u00e9\n' * 40,
-        "x" * 1500,
+        pytest.param(" ".join(f"word{index}" for index in range(24)), id="words"),
+        pytest.param('  leading spaces\tquotes " and \\ unicode \u00e9\n' * 40, id="json-parts"),
+        pytest.param("x" * 1500, id="one-long-word"),
     ),
 )
 def test_passphrase_wrapping_and_continuations_are_lossless(tmp_path, design, phrase, size):
