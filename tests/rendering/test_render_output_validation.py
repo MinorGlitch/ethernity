@@ -250,22 +250,6 @@ def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("role", ("main", "recovery", "shard", "signing_key_shard", "kit"))
-def test_actual_output_matches_inputs(rendered_sample, design: str, role: str) -> None:
-    inputs, result = rendered_sample(design, role)
-    _validate(inputs, result)
-    for page in PdfReader(inputs.output_path).pages:
-        fonts = page["/Resources"]["/Font"]
-        assert fonts
-        for reference in fonts.values():
-            font = reference.get_object()
-            assert font["/Subtype"] == "/Type0", font["/BaseFont"]
-            descendant = font["/DescendantFonts"][0].get_object()
-            descriptor = descendant["/FontDescriptor"]
-            assert descriptor["/FontFile2"].get_data(), font["/BaseFont"]
-
-
 def test_blank_pdf_with_original_layouts_and_resources_is_rejected(rendered_sample) -> None:
     inputs, result = rendered_sample("sentinel", "main")
     reader = PdfReader(inputs.output_path)

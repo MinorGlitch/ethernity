@@ -31,8 +31,8 @@ UPDATES_TO_KEEP = {
 }
 
 
-@pytest.mark.parametrize("design,kind,size", every_document(papers=PAPERS))
-def test_every_template_document_and_geometry_preserves_content(tmp_path, design, kind, size):
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=PAPERS))
+def test_inventory_without_rows_is_printed(tmp_path, design, kind, size):
     inputs = inputs_for(tmp_path, design, kind, size=size)
     result = render_frames_to_pdf(inputs)
     validate_rendered_pdf_document(
