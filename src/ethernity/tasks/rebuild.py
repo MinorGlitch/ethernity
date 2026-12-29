@@ -249,11 +249,9 @@ class RebuildTaskState(RecoveryTaskState):
 
         result = execute_rebuild(self.to_rebuild_request(), session=self.recovery_session)
         output_paths = generated_output_paths(result)
-        signing_note = "An embedded signing key is preserved."
-        if result.signing_key_preserved is True:
+        signing_note = "A new signing key was created."
+        if result.signing_key_preserved:
             signing_note = "The signing key is preserved."
-        elif result.signing_key_preserved is False:
-            signing_note = "A new signing key was created."
         return TaskExecutionResult(
             status="succeeded",
             message="Backup rebuilt.",

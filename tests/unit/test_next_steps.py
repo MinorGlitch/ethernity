@@ -38,11 +38,10 @@ def test_a_printed_kit_names_the_print_size(
     [
         (True, "The signing key is preserved."),
         (False, "A new signing key was created."),
-        (None, "An embedded signing key is preserved."),
     ],
 )
 def test_a_rebuilt_backup_says_which_sheets_and_keys_belong_to_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, preserved: bool | None, words: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, preserved: bool, words: str
 ) -> None:
     saved = SimpleNamespace(
         qr_path=tmp_path / "qr.pdf",
