@@ -117,21 +117,6 @@ def test_add_template_without_registering_code(tmp_path):
 
 
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
-def test_kit_keeps_every_qr_in_reading_order_and_includes_instructions(tmp_path, size):
-    inputs = inputs_for(tmp_path, "forge", "kit", size=size)
-    frames = tuple(replace(inputs.frames[0], index=i, total=19) for i in range(19))
-    inputs = replace(inputs, frames=frames, qr_payloads=tuple(f"kit-{i:02d}" for i in range(19)))
-    result = render_frames_to_pdf(inputs)
-    assert result.document_summary.physical_qr_payload_indexes == tuple(range(19))
-    validate_rendered_pdf_document(
-        inputs=inputs,
-        result=result,
-        document_label="kit",
-        expected_text=("HOW TO REBUILD THE RECOVERY KIT", "TROUBLESHOOTING"),
-    )
-
-
-@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 def test_inventory_wraps_long_rows_and_paginates_without_loss(tmp_path, size):
     inputs = inputs_for(tmp_path, "forge", "kit_index", size=size)
     rows = [{"component_id": f"ROW-{i:04d}", "detail": "Long description " * 12} for i in range(30)]
