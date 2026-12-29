@@ -24,6 +24,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache, partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 from Crypto.Cipher import ChaCha20_Poly1305
@@ -31,7 +32,11 @@ from Crypto.Cipher import ChaCha20_Poly1305
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.crypto import age_runtime
 from ethernity.crypto.age_policy import AgeScryptProfile
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
+from ethernity.crypto.document_identity import (
+    doc_hash_from_ciphertext,
+    doc_id_and_hash_from_ciphertext,
+    doc_id_from_doc_hash,
+)
 from ethernity.crypto.sharding import (
     ShardPayload,
     decode_shard_payload,
@@ -56,6 +61,9 @@ from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.formats.manifest import BackupFile, BackupManifest
 from ethernity.qr.codec import qr_bytes
+from ethernity.workflows.recovery.models import RecoveryUnlockStatus
+from ethernity.workflows.recovery.planning import RecoveryPlan
+from ethernity.workflows.recovery.source_state import LoadedRecoverySource, recovery_source_fields
 from ethernity.workflows.shared.input_scope import SelectedInputScope
 from ethernity.workflows.shared.operation_types import InputFile
 
@@ -141,6 +149,7 @@ CHUNKING = ExtensionChunkingProfile(
 )
 
 PASSPHRASE = "zulu marmalade 4471"
+SIGNING_SEED = b"s" * 32
 SETTINGS = DEFAULT_CONFIG_PATH
 FILES = {"legal/will.txt": b"To my sister", "legal/deed.txt": b"A house", "notes.txt": b"Notes"}
 UPDATES = ({"photos/a.jpg": b"one"}, {"photos/b.jpg": b"two two"}, {"keys.txt": b"three"})
@@ -179,10 +188,9 @@ class SmallDocument:
     def text(self) -> str:
         """The recovery text of the guide."""
 
-        whole = Frame(VERSION, FrameType.MAIN_DOCUMENT, self.doc_hash[:8], 0, 1, self.ciphertext)
-        parts = (("MAIN FRAME", whole), ("AUTH FRAME", self.signature))
+        parts = (("MAIN FRAME", frame(self.ciphertext)), ("AUTH FRAME", self.signature))
         return "\n".join(
-            f"=== {title} ===\n{encode_zbase32(encode_frame(frame))}" for title, frame in parts
+            f"=== {title} ===\n{encode_zbase32(encode_frame(code))}" for title, code in parts
         )
 
 
@@ -204,17 +212,15 @@ class SmallBackup:
         """Recovery sheets for the passphrase. Each call makes another set."""
 
         document = self.documents[of]
-        return _sheet_frames(
-            document,
-            split_passphrase(
-                PASSPHRASE,
-                threshold=needed,
-                shares=total,
-                doc_hash=document.doc_hash,
-                sign_priv=self.seed,
-                sign_pub=derive_public_key(self.seed),
-            ),
+        shards = split_passphrase(
+            PASSPHRASE,
+            threshold=needed,
+            shares=total,
+            doc_hash=document.doc_hash,
+            sign_priv=self.seed,
+            sign_pub=derive_public_key(self.seed),
         )
+        return tuple(shard_frame(shard) for shard in shards)
 
     def changed_sheet(self) -> Frame:
         """Sheet 1, with something else on it than what was signed."""
@@ -225,17 +231,15 @@ class SmallBackup:
         return replace(frame, data=encode_shard_payload(replace(sheet, share=share)))
 
     def signing_sheets(self, *, needed: int = 2, total: int = 2) -> tuple[Frame, ...]:
-        return _sheet_frames(
-            self.original,
-            split_signing_seed(
-                self.seed,
-                threshold=needed,
-                shares=total,
-                doc_hash=self.original.doc_hash,
-                sign_priv=self.seed,
-                sign_pub=derive_public_key(self.seed),
-            ),
+        shards = split_signing_seed(
+            self.seed,
+            threshold=needed,
+            shares=total,
+            doc_hash=self.original.doc_hash,
+            sign_priv=self.seed,
+            sign_pub=derive_public_key(self.seed),
         )
+        return tuple(shard_frame(shard) for shard in shards)
 
 
 @cache
@@ -244,7 +248,7 @@ def small_backup(
     updates: int = 0,
     mode: UpdateMode = UpdateMode.CUMULATIVE,
     sealed: bool = False,
-    seed: bytes = b"s" * 32,
+    seed: bytes = SIGNING_SEED,
     twice: bool = False,
     changing: bool = False,
 ) -> SmallBackup:
@@ -263,7 +267,7 @@ def small_backup(
 
 
 def backup_with_update(
-    added: Mapping[str, bytes], *, one_code: int, seed: bytes = b"s" * 32
+    added: Mapping[str, bytes], *, one_code: int, seed: bytes = SIGNING_SEED
 ) -> SmallBackup:
     """Make the usual original, and one update that adds these files in codes of this size.
 
@@ -303,7 +307,7 @@ def _update(
 
 
 @cache
-def updates_on_another(*, seed: bytes = b"s" * 32) -> tuple[SmallDocument, SmallDocument]:
+def updates_on_another(*, seed: bytes = SIGNING_SEED) -> tuple[SmallDocument, SmallDocument]:
     """Updates 02 and 03, cumulative, made on an update 01 that is not the one of ``small_backup``.
 
     Whoever made them did not know that 01, so they lack the file ``photos/a.jpg`` that it added.
@@ -347,6 +351,88 @@ def _made_on(
     return document, link
 
 
+def frame(
+    data: bytes = b"payload",
+    *,
+    frame_type: FrameType = FrameType.MAIN_DOCUMENT,
+    doc_id: bytes | None = None,
+    index: int = 0,
+    total: int = 1,
+) -> Frame:
+    """What one code holds: by default a whole document, with the identifier that ``data`` gives."""
+
+    if doc_id is None:
+        doc_id, _ = doc_id_and_hash_from_ciphertext(data)
+    return Frame(VERSION, frame_type, doc_id, index, total, data)
+
+
+def auth_frame(
+    doc_hash: bytes | None = None,
+    *,
+    signing_seed: bytes = SIGNING_SEED,
+    doc_id: bytes | None = None,
+) -> Frame:
+    """The signature of the document with this hash, by default of the one in ``frame()``.
+
+    ``doc_id`` puts it beside another document than the one it signs.
+    """
+    if doc_hash is None:
+        doc_hash = doc_hash_from_ciphertext(frame().data)
+    auth = _auth(doc_hash, signing_seed)
+    return frame(
+        encode_auth_payload(auth.doc_hash, sign_pub=auth.sign_pub, signature=auth.signature),
+        frame_type=FrameType.AUTH,
+        doc_id=doc_id or doc_id_from_doc_hash(doc_hash),
+    )
+
+
+def shard_frame(shard: ShardPayload, *, doc_id: bytes | None = None) -> Frame:
+    """What the code of a shard holds, by default for the document that the shard names."""
+
+    return frame(
+        encode_shard_payload(shard),
+        frame_type=FrameType.KEY_DOCUMENT,
+        doc_id=doc_id or doc_id_from_doc_hash(shard.doc_hash),
+    )
+
+
+def recovery_plan(
+    ciphertext: bytes | None = None,
+    *,
+    passphrase: str = PASSPHRASE,
+    signing_seed: bytes = SIGNING_SEED,
+    **changes: Any,
+) -> RecoveryPlan:
+    """A plan that is ready to open this original with its passphrase, by default a small backup.
+
+    The original is signed with ``signing_seed``. ``changes`` are other values for the fields of
+    the plan.
+    """
+    if ciphertext is None:
+        ciphertext = small_backup(seed=signing_seed).original.ciphertext
+    doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
+    plan = RecoveryPlan(
+        loaded_source=LoadedRecoverySource((), (), (), None, None),
+        source=recovery_source_fields("Backup PDF or images", "loose scans", (), ()),
+        ciphertext=ciphertext,
+        doc_id=doc_id,
+        doc_hash=doc_hash,
+        auth_payload=_auth(doc_hash, signing_seed),
+        auth_status="verified",
+        allow_unsigned=False,
+        unlock=RecoveryUnlockStatus(
+            mode="passphrase",
+            passphrase_provided=True,
+            validated_shard_count=0,
+            required_shard_threshold=None,
+            satisfied=True,
+            resolved_passphrase=passphrase,
+        ),
+        blocking_issues=(),
+    )
+    return replace(plan, **changes)
+
+
 def write_codes(path: Path, frames: Iterable[Frame]) -> Path:
     """Write what the codes hold as text, as an export does."""
 
@@ -376,31 +462,13 @@ def _document(plain: bytes, seed: bytes, one_code: int = _ONE_CODE) -> SmallDocu
     pages = chunk_payload(
         ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT, chunk_size=one_code
     )
-    signature = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, _auth_bytes(_auth(doc_hash, seed)))
+    signature = auth_frame(doc_hash, signing_seed=seed)
     return SmallDocument(tuple(pages), signature, ciphertext, doc_hash, derive_public_key(seed))
 
 
 def _auth(doc_hash: bytes, seed: bytes) -> AuthPayload:
     public = derive_public_key(seed)
     return AuthPayload(1, doc_hash, public, sign_auth(doc_hash, sign_pub=public, sign_priv=seed))
-
-
-def _auth_bytes(auth: AuthPayload) -> bytes:
-    return encode_auth_payload(auth.doc_hash, sign_pub=auth.sign_pub, signature=auth.signature)
-
-
-def _sheet_frames(document: SmallDocument, sheets: list[ShardPayload]) -> tuple[Frame, ...]:
-    return tuple(
-        Frame(
-            VERSION,
-            FrameType.KEY_DOCUMENT,
-            document.doc_hash[:8],
-            0,
-            1,
-            encode_shard_payload(sheet),
-        )
-        for sheet in sheets
-    )
 
 
 def _scope(files: Mapping[str, bytes]) -> SelectedInputScope:
@@ -422,11 +490,16 @@ __all__ = [
     "PASSPHRASE",
     "QUICK_LOG_N",
     "SETTINGS",
+    "SIGNING_SEED",
     "SmallBackup",
     "SmallDocument",
     "UPDATES",
+    "auth_frame",
     "backup_with_update",
     "encrypt_quickly",
+    "frame",
+    "recovery_plan",
+    "shard_frame",
     "small_backup",
     "updates_on_another",
     "write_codes",
