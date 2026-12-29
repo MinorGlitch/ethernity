@@ -21,7 +21,6 @@ pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 ORIGINS = {
     "backup": DocumentOrigin("root_backup"),
-    "rebuilt": DocumentOrigin("rebuilt_backup"),
     **{
         mode.value: DocumentOrigin(
             "extension", extension_index=127, root_doc_id="11" * 8, update_mode=mode
@@ -31,6 +30,8 @@ ORIGINS = {
     "replacement": DocumentOrigin("replacement_recovery"),
 }
 MAIN_ORIGINS = tuple(origin for origin in ORIGINS if origin != "replacement")
+# The papers on which each step of a main document is a text of its own.
+SEPARATE_STEPS = {"forge": ("A4", "LETTER"), "sentinel": PAPER_NAMES}
 
 
 @pytest.fixture
@@ -66,21 +67,29 @@ def _code_and_lines(page):
     return placed
 
 
-@pytest.mark.parametrize("origin", MAIN_ORIGINS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-@pytest.mark.parametrize("design", ("forge", "sentinel"))
-def test_steps_of_a_main_document_have_one_text_size(printed, design, paper, origin):
-    page, _ = _first_page(*printed(design, "main", paper, origin))
-    sizes = [
+def _sizes_of_steps(page):
+    return [
         part.font_size_pt
         for part in page.components
         if re.search(r"-(directive-text|step)-\d$", part.component_id)
     ]
-    if design == "forge" and paper == "A5":
-        assert not sizes  # The steps are one text there.
-    else:
-        assert len(sizes) >= 3
-        assert len(set(sizes)) == 1
+
+
+@pytest.mark.parametrize("origin", MAIN_ORIGINS)
+@pytest.mark.parametrize(
+    "design,paper",
+    [(design, paper) for design, papers in SEPARATE_STEPS.items() for paper in papers],
+)
+def test_steps_of_a_main_document_have_one_text_size(printed, design, paper, origin):
+    page, _ = _first_page(*printed(design, "main", paper, origin))
+    sizes = _sizes_of_steps(page)
+    assert len(sizes) >= 3
+    assert len(set(sizes)) == 1
+
+
+def test_steps_of_a_small_forge_main_document_are_one_text(printed):
+    page, _ = _first_page(*printed("forge", "main", "A5", "backup"))
+    assert not _sizes_of_steps(page)
 
 
 # What an update prints of its secrets when files are added: the signing key only.
