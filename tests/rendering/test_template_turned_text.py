@@ -105,7 +105,10 @@ def test_paint_after_turned_text_is_the_same_as_without_it(tmp_path):
 
 @pytest.mark.parametrize(
     ("angle", "pivot"),
-    (*((angle, (0, 0)) for angle in ANGLES), pytest.param(-37, (30, 6), id="-37-another-pivot")),
+    (
+        *(pytest.param(angle, (0, 0), id=f"{angle}-about-the-corner") for angle in ANGLES),
+        pytest.param(-37, (30, 6), id="-37-about-another-pivot"),
+    ),
 )
 def test_lines_turn_with_their_box(tmp_path, angle, pivot):
     settings = {"fit": "wrap", "align": "right", "box": (80, 60, 15, 24)}
