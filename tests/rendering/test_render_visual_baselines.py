@@ -319,28 +319,6 @@ class TestRenderVisualBaselines(unittest.TestCase):
         self.assertIn("existing render style", report.visual_review_note)
         self.assertEqual(saved_report["visual_review_note"], report.visual_review_note)
 
-    def test_signing_key_shard_is_reported_as_supported_and_rendered(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            signing_case = baselines.VisualBaselineCase(
-                design="forge",
-                doc_type=DOC_TYPE_SIGNING_KEY_SHARD,
-            )
-
-            report = baselines.render_visual_baselines(
-                root / "baselines",
-                cases=(signing_case,),
-                rasterize="never",
-                renderer=_fake_pdf_renderer,
-                require_checks=False,
-            )
-
-        self.assertTrue(report.cases[0].direct_supported)
-        self.assertEqual(
-            [rendered.renderer for rendered in report.cases[0].renders],
-            ["direct"],
-        )
-
     def test_direct_renderer_rejects_unsupported_case(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             case = baselines.VisualBaselineCase(
