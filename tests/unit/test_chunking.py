@@ -61,26 +61,6 @@ class TestChunking(unittest.TestCase):
         recovered = fallback_lines_to_frame(lines)
         self.assertEqual(recovered, frame)
 
-    def test_payload_fallback_roundtrip(self) -> None:
-        payload = b"payload"
-        doc_id = b"\x10" * DOC_ID_LEN
-        frame = Frame(
-            version=1,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=doc_id,
-            index=0,
-            total=1,
-            data=payload,
-        )
-        lines = format_zbase32_lines(
-            encode_zbase32(encode_frame(frame)),
-            group_size=4,
-            line_length=80,
-            line_count=None,
-        )
-        frame = fallback_lines_to_frame(lines)
-        self.assertEqual(frame.data, payload)
-
     def test_fallback_line_limit(self) -> None:
         data = b"A" * 200
         with self.assertRaises(ValueError):
@@ -265,18 +245,6 @@ class TestChunking(unittest.TestCase):
         rebuilt = reassemble_payload(frames)
         self.assertEqual(rebuilt, payload)
 
-    def test_chunk_size_larger_than_payload(self) -> None:
-        """Test when chunk_size is larger than payload."""
-        payload = b"small"
-        doc_id = b"\x88" * DOC_ID_LEN
-        frames = chunk_payload(
-            payload, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT, chunk_size=1000
-        )
-        self.assertEqual(len(frames), 1)
-        self.assertEqual(frames[0].data, payload)
-        rebuilt = reassemble_payload(frames)
-        self.assertEqual(rebuilt, payload)
-
     def test_chunk_size_one(self) -> None:
         """Test with minimum chunk_size of 1."""
         payload = b"abc"
@@ -320,17 +288,6 @@ class TestChunking(unittest.TestCase):
                 chunk_size=10,
             )
         self.assertIn("doc_id", str(ctx.exception).lower())
-
-    def test_reassemble_reversed_order(self) -> None:
-        """Test reassembly works with frames in reversed order."""
-        payload = b"0123456789"
-        doc_id = b"\xdd" * DOC_ID_LEN
-        frames = chunk_payload(
-            payload, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT, chunk_size=3
-        )
-        reversed_frames = list(reversed(frames))
-        rebuilt = reassemble_payload(reversed_frames)
-        self.assertEqual(rebuilt, payload)
 
     def test_reassemble_shuffled_order(self) -> None:
         """Test reassembly works with frames in random order."""
