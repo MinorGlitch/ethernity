@@ -21,7 +21,7 @@ from tests.support.documents import (
     plan_elements,
     render_elements,
 )
-from tests.support.samples import A4, LETTER
+from tests.support.samples import A4, A5, LETTER
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -156,6 +156,17 @@ def test_path_adapts_to_the_paper_and_can_keep_its_proportions(tmp_path):
     assert edges(plans["band"].layout.rect) == pytest.approx((0, 0, LETTER.width_mm, 10 * down))
     left, top, right, bottom = edges(plans["leaf"].layout.rect)
     assert (right - left, bottom - top) == pytest.approx((20 * down, 10 * down))
+    assert ((left + right) / 2, (top + bottom) / 2) == pytest.approx((30 * across, 35 * down))
+
+
+def test_path_that_keeps_its_proportions_is_no_wider_than_its_box_on_a5(tmp_path):
+    # Letter is lower than the A4 drawing and wider. A5 is smaller both ways, across by more.
+    across, down = A5.width_mm / A4.width_mm, A5.height_mm / A4.height_mm
+    leaf = path([TRIANGLE], proportional=True)
+    plans = plan_elements(tmp_path, leaf, QR, size=A5)
+
+    left, top, right, bottom = edges(plans["leaf"].layout.rect)
+    assert (right - left, bottom - top) == pytest.approx((20 * across, 10 * across))
     assert ((left + right) / 2, (top + bottom) / 2) == pytest.approx((30 * across, 35 * down))
 
 
