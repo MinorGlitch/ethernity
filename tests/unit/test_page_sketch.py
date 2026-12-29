@@ -554,11 +554,16 @@ def _check_page_of_a_shard(tmp_path: Path, design: str, paper: str, name: str) -
     assert inks <= {mark.colour for mark in _words(page)} | {page.ink}
 
 
-@pytest.mark.parametrize(
-    "design", [name for name, design in DESIGNS.items() if design.supports_doc_type("kit_index")]
-)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_an_inventory_has_the_words_of_its_rows(design: str, paper: str) -> None:
+def test_an_inventory_has_the_words_of_its_rows(subtests: pytest.Subtests) -> None:
+    designs = [name for name, design in DESIGNS.items() if design.supports_doc_type("kit_index")]
+
+    assert designs
+    for design, paper in product(designs, PAPER_NAMES):
+        with subtests.test(f"{design} on {paper}"):
+            _check_rows_of_an_inventory(design, paper)
+
+
+def _check_rows_of_an_inventory(design: str, paper: str) -> None:
     size = PAPER_SIZES[paper]
     # A usual backup has six documents to list.
     rows = plan_page_elements(design, size, "kit_index", rows=6).rows
