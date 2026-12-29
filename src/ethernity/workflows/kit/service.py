@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from ethernity.config import AppConfig, apply_render_style, load_app_config
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
@@ -117,8 +117,6 @@ def render_kit_qr_document(
     render_pdf: Callable[[RenderInputs], RenderResult] | None = None,
     bundle_loader: Callable[..., bytes] | None = None,
     payload_builder: Callable[..., list[bytes]] | None = None,
-    capacity_resolver: Callable[[bytes, QrConfig], int] | None = None,
-    render_service_factory: Callable[[AppConfig], RenderService] | None = None,
 ) -> KitResult:
     """Render a recovery kit from already-resolved workflow inputs.
 
@@ -130,14 +128,13 @@ def render_kit_qr_document(
     normalized_variant = _normalize_kit_variant(variant)
     load_bundle = bundle_loader or _load_kit_bundle
     build_payloads = payload_builder or build_kit_qr_payloads
-    resolve_capacity = capacity_resolver or _max_qr_payload_bytes
     bundle_bytes = load_bundle(variant=normalized_variant)
     qr_config = config.qr_config
     data_config = printed.data_qr_config(qr_config)
 
     resolved_chunk_size = chunk_size
     if resolved_chunk_size is None:
-        max_size = resolve_capacity(b"A" * _MAX_QR_PROBE_BYTES, data_config)
+        max_size = _max_qr_payload_bytes(b"A" * _MAX_QR_PROBE_BYTES, data_config)
         light = data_config.error.upper() == "L"
         full = DEFAULT_KIT_CHUNK_SIZE if light else HIGHER_CORRECTION_CHUNK_SIZE
         resolved_chunk_size = min(full, max_size)
@@ -168,8 +165,7 @@ def render_kit_qr_document(
         for index in range(len(qr_payloads))
     ]
 
-    create_render_service = render_service_factory or RenderService
-    render_service = create_render_service(config)
+    render_service = RenderService(config)
     emit_phase(phase="output", label="Preparing recovery kit destination")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".ethernity-kit-", dir=output_path.parent) as staging:
@@ -240,21 +236,15 @@ def _default_kit_bundle_name(variant: str) -> str:
     return DEFAULT_KIT_BUNDLE_NAME
 
 
-def _load_kit_bundle(
-    *,
-    variant: str = "lean",
-    resource_files: Callable[[str], Any] | None = None,
-    dev_dist_root: Path | None = None,
-) -> bytes:
+def _load_kit_bundle(*, variant: str = "lean") -> bytes:
     """Load the built-in recovery kit bundle from package or development build output."""
 
     bundle_name = _default_kit_bundle_name(variant)
-    read_resources = resource_files or files
     try:
-        return read_resources("ethernity.resources").joinpath("kit", bundle_name).read_bytes()
+        return files("ethernity.resources").joinpath("kit", bundle_name).read_bytes()
     except (FileNotFoundError, ModuleNotFoundError):
         pass
-    candidate = (dev_dist_root or _DEV_KIT_DIST_ROOT) / bundle_name
+    candidate = _DEV_KIT_DIST_ROOT / bundle_name
     if candidate.exists():
         return candidate.read_bytes()
     raise FileNotFoundError(
@@ -394,23 +384,17 @@ def build_kit_qr_payloads(
     return printed.build_payloads(compressed, loader_metadata.compression, chunk_size, config)
 
 
-def _max_qr_payload_bytes(
-    data: bytes,
-    config: QrConfig,
-    *,
-    payload_fits: Callable[[bytes, QrConfig], bool] | None = None,
-) -> int:
-    fits_payload = payload_fits or fits_qr_payload
+def _max_qr_payload_bytes(data: bytes, config: QrConfig) -> int:
     max_probe = max(1, min(len(data), _MAX_QR_PROBE_BYTES))
-    if not fits_payload(data[:1], config):
+    if not fits_qr_payload(data[:1], config):
         raise ValueError("QR settings cannot encode any payload bytes")
-    if fits_payload(data[:max_probe], config):
+    if fits_qr_payload(data[:max_probe], config):
         return max_probe
     lower = 1
     upper = max_probe
     while lower + 1 < upper:
         mid = (lower + upper) // 2
-        if fits_payload(data[:mid], config):
+        if fits_qr_payload(data[:mid], config):
             lower = mid
         else:
             upper = mid
