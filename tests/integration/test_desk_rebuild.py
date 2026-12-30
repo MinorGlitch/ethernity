@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader
 
+from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import run_command
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
@@ -78,6 +79,8 @@ async def rebuild(folder: Path) -> None:
         assert ending is not None and ending.kind == "done"
         [made] = folder.glob("backup-*")
         pdfs = list(made.glob("*.pdf"))
+        assert isinstance(ending.result, BackupResult)
+        assert set(ending.result.output_paths) == set(pdfs)
         pages = sum(len(PdfReader(pdf).pages) for pdf in pdfs)
         assert desk.sees(f"{len(pdfs)} PDFs, {pages} pages, all checked")
 

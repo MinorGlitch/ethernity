@@ -8,6 +8,7 @@ import pytest
 from pypdf import PdfReader
 
 from ethernity.app.desk.screens.run import RunScreen
+from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from tests.support.commands import run_command
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
@@ -48,7 +49,11 @@ async def add_files(folder: Path, backup: Path) -> None:
         await wait_long_to_see(desk, "Update 01 is ready", "enter go")
         screen = desk.host.screen
         assert isinstance(screen, RunScreen)
+        result = desk.desk.result
+        assert isinstance(result, AddFilesExecutionResult)
+        assert not result.partial
         [made] = folder.glob("backup-*-update-01")
+        assert set(result.output_paths) == set(made.glob("*.pdf"))
         assert sum(document.pages or 0 for document in screen.job.plan.documents) == pages(made)
         await desk.press("escape")
         await desk.wait_to_see("or open a backup you have")

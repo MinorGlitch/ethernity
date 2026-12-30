@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.jobs.replace.service import ReplacementResult
 from tests.support.commands import run_command
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
@@ -41,6 +42,12 @@ async def make_new_sheets(backup: Path, old: tuple[str, str]) -> None:
         assert not list(backup.glob("replacement*"))
         await desk.press("enter")
         await wait_long_to_see(desk, "Your new shards are ready", "enter go")
+        result = desk.desk.result
+        assert isinstance(result, ReplacementResult)
+        assert len(result.output_paths) == 5
+        assert all(
+            document.kind == "sheet" and document.pages == 1 for document in result.documents
+        )
 
 
 def test_new_sheets_made_on_the_desk_open_the_backup_without_any_old_one(

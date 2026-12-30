@@ -16,6 +16,7 @@ from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.app.desk.opening.papers import Asked, PapersFacts
 from ethernity.app.desk.screens.run import RunScreen
+from ethernity.jobs.shared.recovery.service import RestoreResult
 from ethernity.run.cli import cli
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
@@ -57,6 +58,10 @@ async def restore(desk: OpenedBackup) -> None:
     await desk.press("enter")
     await wait_long_to_see(desk, "Your files are back", "enter go")
     assert not desk.sees("not verified")
+    result = desk.desk.result
+    assert isinstance(result, RestoreResult)
+    assert result.trust_basis == "internally_consistent"
+    assert len(result.output_paths) == 2
 
 
 @on_the_desk
