@@ -19,15 +19,15 @@ from ethernity.crypto.signing import derive_public_key
 from ethernity.encoding.chunking import reassemble_payload
 from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import encode_qr_payload
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.rebuild.service import rebuild
+from ethernity.jobs.shared import backup as execution, events
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.file_inputs import InputFile
+from ethernity.jobs.shared.recovery.frame_inputs import frames_from_scan
 from ethernity.qr.codec import QrConfig
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import DocumentOrigin
-from ethernity.workflows.backup import execution
-from ethernity.workflows.rebuild.service import execute_rebuild_operation
-from ethernity.workflows.recovery.frame_inputs import frames_from_scan
-from ethernity.workflows.shared import events
-from ethernity.workflows.shared.operation_types import BackupResult, InputFile
-from ethernity.workflows.shared.requests import RebuildRequest
 
 _CONFIG = AppConfig(
     design_name="sentinel", paper_size="A4", qr_config=QrConfig(), qr_chunk_size=1024
@@ -37,7 +37,6 @@ _CONFIG = AppConfig(
 def _create_backup(path: Path, *, sealed: bool = False, sharded: bool = False) -> BackupResult:
     return execution.run_backup(
         input_files=[InputFile(None, "hello.txt", b"paper-first backup", 0)],
-        base_dir=None,
         output_dir=str(path),
         plan=DocumentPlan(
             sealed=sealed,
@@ -75,10 +74,10 @@ def sharded_backup(
 
 
 def _backup_identity(result):
-    output = Path(result.qr_path).parent
-    expected = {Path(result.qr_path), Path(result.recovery_path)}
+    output = result.qr_path.parent
+    expected = {result.qr_path, result.recovery_path}
     if result.kit_index_path is not None:
-        expected.add(Path(result.kit_index_path))
+        expected.add(result.kit_index_path)
     assert set(output.iterdir()) == expected
     frames = frames_from_scan([str(output)])
     ciphertext = reassemble_payload(
@@ -92,21 +91,22 @@ def _backup_identity(result):
     return root_hash, auth.sign_pub
 
 
-@pytest.mark.parametrize("stage", ["render", "verify", "save"])
-def test_cancelled_backup_never_publishes_and_removes_staging(tmp_path: Path, stage: str) -> None:
+@pytest.mark.parametrize("stage", (events.Phase.RENDER, events.Phase.VERIFY, events.Phase.SAVE))
+def test_cancelled_backup_never_publishes_and_removes_staging(
+    tmp_path: Path, stage: events.Phase
+) -> None:
     control = ExecutionControl()
     rejected = []
 
-    class CancelAtStage:
-        def emit(self, event_type, **payload):
-            if event_type == "phase" and payload.get("id") == stage:
-                rejected.append(not control.request_cancel())
+    def cancel_at_stage(event: events.Event) -> None:
+        if event is stage:
+            rejected.append(not control.request_cancel())
 
     destination = tmp_path / "backup-parent"
-    with execution_session(control), events.event_session(CancelAtStage()):
-        if stage == "save":
+    with execution_session(control), events.event_session(cancel_at_stage):
+        if stage is events.Phase.SAVE:
             result = _create_backup(destination)
-            assert Path(result.qr_path).is_file()
+            assert result.qr_path.is_file()
             assert rejected == [True]
         else:
             with pytest.raises(OperationCancelled):
@@ -124,18 +124,20 @@ def test_create_and_rebuild_publish_only_backup_documents(
         original = _create_backup(folder, sealed=True)
     else:
         folder, original = plain_backup
-    assert Path(original.qr_path).parent == folder / f"backup-{original.doc_id.hex()}"
+    assert original.qr_path.parent == folder / f"backup-{original.doc_id.hex()}"
     first = _backup_identity(original)
-    rebuilt = execute_rebuild_operation(
+    rebuilt = rebuild(
         RebuildRequest(
-            scan_paths=[original.qr_path],
-            output_dir=str(tmp_path / "rebuilt"),
+            source_paths=[original.qr_path],
+            output_dir=tmp_path / "rebuilt",
             passphrase="test passphrase",
             expected_head_doc_hash=first[0].hex(),
         )
     )
-    assert Path(rebuilt.qr_path).parent == tmp_path / "rebuilt" / f"backup-{rebuilt.doc_id.hex()}"
+    assert rebuilt.qr_path.parent == tmp_path / "rebuilt" / f"backup-{rebuilt.doc_id.hex()}"
     second = _backup_identity(rebuilt)
+    assert original.documents
+    assert rebuilt.documents == ()
     assert first[0] != second[0]
     assert rebuilt.signing_key_preserved is (not sealed)
     if not sealed:
@@ -168,7 +170,7 @@ def test_kit_index_says_whether_the_recovery_document_prints_the_passphrase(
     assert ("Encrypted files as text, and the passphrase" in index) is not sharded
 
 
-def _page_text(path: str) -> str:
+def _page_text(path: Path) -> str:
     with pdfium.PdfDocument(path) as document:
         return document[0].get_textpage().get_text_range()
 

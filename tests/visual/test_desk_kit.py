@@ -10,7 +10,8 @@ from unittest import mock
 
 import pytest
 
-from ethernity.tasks.kit import ApprovedKit, KitFileLook, KitPlace, PrintKitTaskState
+from ethernity.jobs.kit import service
+from ethernity.jobs.kit.service import KitFileLook, KitPlace, KitRequest
 from tests.support.pictures import Picture, check_picture, photograph
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.screens import USUAL_NAME, OpenKit, kit_refused_at_the_end, open_kit
@@ -20,10 +21,10 @@ from tests.support.screens import USUAL_NAME, OpenKit, kit_refused_at_the_end, o
 async def _kit(size: Size, found: KitFileLook) -> AsyncIterator[OpenKit]:
     """Recovery kit in a folder that is on no disk, where a file is there or not."""
 
-    def save_in_the_archive(kit: PrintKitTaskState) -> None:
+    def save_in_the_archive(kit: KitRequest) -> None:
         kit.output_path = ARCHIVE / USUAL_NAME
 
-    def look(kit: PrintKitTaskState) -> KitPlace:
+    def look(kit: KitRequest) -> KitPlace:
         return KitPlace(path=kit.destination, found=found)
 
     with TemporaryDirectory() as folder:
@@ -58,7 +59,7 @@ def _last_look(found: KitFileLook) -> Callable[[Size], Awaitable[str]]:
 
 
 async def _refused(size: Size) -> str:
-    with mock.patch.object(ApprovedKit, "execute", kit_refused_at_the_end):
+    with mock.patch.object(service, "create_kit", kit_refused_at_the_end):
         async with _kit(size, "taken") as kit:
             await kit.last_look()
             await kit.press("up", "enter")

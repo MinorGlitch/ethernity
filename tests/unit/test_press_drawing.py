@@ -14,8 +14,8 @@ import pytest
 from hypothesis import given, settings as run_settings, strategies as st
 from textual.geometry import Region
 
-from ethernity.app.desk.pictures import PaperState
-from ethernity.app.desk.press import GridLayout, PageGrid, PdfPlaces, grid_layout
+from ethernity.app.desk.pictures.press import GridLayout, PageGrid, PdfPlaces, grid_layout
+from ethernity.app.desk.pictures.wall import PaperState
 from tests.support.cells import (
     EVERY_ROOM,
     LARGE_ROOM,

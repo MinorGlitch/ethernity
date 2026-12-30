@@ -7,47 +7,49 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
+from pypdf import PdfWriter
 
-from ethernity.core.failures import FailureInfo
-from ethernity.tasks.backup_facts import SheetQuorum
-from ethernity.tasks.endings import RunStory, StoryText
-from ethernity.tasks.endings.replace import ReplaceStories
-from ethernity.tasks.models import CreatedDocument, TaskExecutionResult
-from ethernity.tasks.replace_recovery_docs import (
-    NewSheets,
-    ReplaceRecoveryDocsTaskState,
-    SheetSet,
-)
-from ethernity.tasks.run_ending import FailureReason, RunFailure, SavedState, SuccessKind
-from ethernity.tasks.run_progress import RunProgress, StageProgress
+from ethernity.app.desk.execution.endings import RunStory, StoryText
+from ethernity.app.desk.execution.outcome import FailureReason, RunFailure, SavedState, SuccessKind
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.panels.replace_ending import ReplaceStories
+from ethernity.app.desk.panels.replace_facts import NewSheets, SheetSet
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import ReplacementResult
+from ethernity.jobs.shared.backup_facts import SheetQuorum
 
 FOLDER = Path("/home/ada/paper/replacement-recovery-docs")
 PAGE = Path("/home/ada/paper/backup/page-1.png")
-STATE = ReplaceRecoveryDocsTaskState(source_paths=[PAGE], output_dir=FOLDER)
+STATE = ReplacementRecoveryRequest(source_paths=[PAGE], output_dir=FOLDER)
 NEW = ReplaceStories.of(STATE, NewSheets(SheetSet.new(2, 3)), pages=3, backup_id="8d44f12960c1b7aa")
 AGAIN = replace(NEW, sheets=NewSheets(SheetSet(SheetQuorum(2, 3), (3,), again=True)), pages=1)
 SAVING = RunProgress(
-    stages=(
-        StageProgress("Read backup", "done"),
-        StageProgress("Prepare shards", "done"),
-        StageProgress("Create and check shards", "done"),
-        StageProgress("Save", "running"),
-    ),
+    stages=("Read backup", "Prepare shards", "Create and check shards", "Save"),
+    stage_index=3,
     pdfs=3,
-)
-RESULT = TaskExecutionResult(
-    status="succeeded",
-    message="made",
-    documents=tuple(
-        CreatedDocument(path=FOLDER / f"shard-{number}.pdf", kind="sheet", pages=1)
-        for number in (1, 2, 3)
-    ),
 )
 GOOD: tuple[SuccessKind, ...] = ("done", "done_with_notes", "done_uncounted")
 
 
+@pytest.fixture
+def result(tmp_path: Path) -> ReplacementResult:
+    paths = tuple(tmp_path / f"shard-{number}.pdf" for number in (1, 2, 3))
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    for path in paths:
+        writer.write(path)
+    return ReplacementResult(
+        doc_id=bytes.fromhex(NEW.backup_id),
+        doc_hash=bytes.fromhex("1f2c" * 16),
+        output_dir=tmp_path,
+        shard_paths=paths,
+        signing_key_shard_paths=(),
+        signing_key_source="embedded signing seed",
+    )
+
+
 def failed(reason: FailureReason, *, saved: SavedState = "nothing", **more: str | Path) -> RunStory:
-    failure = RunFailure(reason=reason, saved=saved, stage="Save", info=FailureInfo(code="X"))
+    failure = RunFailure(reason=reason, saved=saved, stage="Save", code="X")
     return NEW.failed(replace(failure, **more), SAVING)
 
 
@@ -92,7 +94,8 @@ def test_the_question_names_what_is_printed(sheets: NewSheets, title: str) -> No
 def test_the_run_says_until_when_it_can_be_stopped() -> None:
     assert "saves nothing" in NEW.running(replace(SAVING, can_stop=True)).hint
     assert "can't be stopped" in NEW.running(replace(SAVING, can_stop=False)).hint
-    assert NEW.running(SAVING.as_stopping()).title == "Stopping"
+    stopping = NEW.running(SAVING.as_stopping())
+    assert (stopping.title, stopping.folder) == ("Stopping", FOLDER)
 
 
 def test_a_stopped_run_saved_nothing_and_can_start_again() -> None:
@@ -102,8 +105,10 @@ def test_a_stopped_run_saved_nothing_and_can_start_again() -> None:
 
 
 @pytest.mark.parametrize("kind", GOOD)
-def test_new_sheets_are_printed_tested_and_kept_apart(kind: SuccessKind) -> None:
-    story = NEW.done(kind, RESULT, SAVING)
+def test_new_sheets_are_printed_tested_and_kept_apart(
+    kind: SuccessKind, result: ReplacementResult
+) -> None:
+    story = NEW.done(kind, result, SAVING)
     assert story.title == "Your new shards are ready"
     assert story.sentence == "3 PDFs, 3 pages, all checked"
     assert (story.first_button, acts(story)) == ("open_pdfs", ["open_pdfs"])
@@ -114,18 +119,31 @@ def test_new_sheets_are_printed_tested_and_kept_apart(kind: SuccessKind) -> None
     assert "They don't mix with the old ones" in words
 
 
-def test_a_sheet_that_was_printed_again_goes_back_to_the_others() -> None:
-    story = AGAIN.done("done", RESULT, SAVING)
+def test_a_sheet_that_was_printed_again_goes_back_to_the_others(result: ReplacementResult) -> None:
+    printed = replace(result, shard_paths=result.shard_paths[2:])
+    story = AGAIN.done("done", printed, SAVING)
+    assert story.sentence == "1 PDF, 1 page, all checked"
     assert story.title == "Your shard is ready"
     assert "It belongs to the shards you have left" in [step.detail for step in story.steps]
 
 
 @pytest.mark.parametrize("kind", sorted(set(get_args(SuccessKind)) - set(GOOD)))
-def test_sheets_that_are_not_all_seen_keep_the_task_and_say_why(kind: SuccessKind) -> None:
-    result = RESULT.model_copy(update={"documents": RESULT.documents[:1]})
+def test_sheets_that_are_not_all_seen_keep_the_task_and_say_why(
+    kind: SuccessKind, result: ReplacementResult
+) -> None:
+    for path in result.output_paths[1:]:
+        path.unlink()
     story = NEW.done(kind, result, SAVING)
     assert story.reason is not None
-    assert "go_back" in acts(story)
+    if kind == "partly_done":
+        assert story.reason.text == "Only 1 of 3 PDFs can be found."
+    if kind == "saved_not_found":
+        assert acts(story) == ["go_back"]
+        assert story.folder_to_open is None
+    else:
+        assert acts(story) == ["open_folder", "go_back"]
+        assert story.folder_to_open == FOLDER
+    assert story.buttons[-1].label == "Back to the backup"
     assert story.first_button == acts(story)[0]
 
 
@@ -139,7 +157,7 @@ def test_sheets_that_are_not_all_seen_keep_the_task_and_say_why(kind: SuccessKin
 )
 def test_every_failure_has_a_reason_and_a_way_on(reason: FailureReason, saved: SavedState) -> None:
     story = failed(reason, saved=saved)
-    assert story.reason is not None or saved == "there"
+    assert (story.reason is None) == (saved == "there")
     assert story.first_button == acts(story)[0]
     assert len(acts(story)) == 2
     if saved != "nothing":

@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -34,34 +33,34 @@ from ethernity.extensions.chain import (
 )
 from ethernity.extensions.staging import extension_output_directory_name
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.render.errors import RenderValidationError
-from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL
-from ethernity.render.types import FallbackSummary
-from ethernity.workflows.add_files.document_validation import (
+from ethernity.jobs.add_files.document_validation import (
     validate_main_document,
     validate_recovery_document,
 )
-from ethernity.workflows.add_files.errors import AddFilesIssue, AddFilesWorkflowError
-from ethernity.workflows.add_files.execution import assess_prepared_add_files
-from ethernity.workflows.add_files.output_settings import ensure_add_files_layout_debug_dir_allowed
-from ethernity.workflows.add_files.planning import (
+from ethernity.jobs.add_files.errors import AddFilesIssue, AddFilesWorkflowError
+from ethernity.jobs.add_files.execution import assess_prepared_add_files
+from ethernity.jobs.add_files.output_settings import ensure_add_files_layout_debug_dir_allowed
+from ethernity.jobs.add_files.planning import (
     AppendParent,
     AppendSigningKey,
     ResolvedAddFilesPlan,
     ResolvedAddFilesState,
 )
-from ethernity.workflows.add_files.prepare import (
+from ethernity.jobs.add_files.prepare import (
     assemble_prepared_extension_document,
     encrypt_prepared_extension_document,
     prepare_add_files_run,
     prepare_add_files_run_from_state,
 )
-from ethernity.workflows.add_files.request import AddFilesRequest
-from ethernity.workflows.recovery.frame_inputs import FrameInputResult
-from ethernity.workflows.recovery.keys import RecoveryTrust
-from ethernity.workflows.shared import issue_codes
-from ethernity.workflows.shared.input_scope import InputScopeDiff, SelectedInputScope
-from ethernity.workflows.shared.operation_types import InputFile
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.scope import InputScopeDiff, SelectedInputScope
+from ethernity.jobs.shared import issue_codes
+from ethernity.jobs.shared.file_inputs import InputFile
+from ethernity.jobs.shared.recovery.frame_inputs import FrameInputResult
+from ethernity.jobs.shared.recovery.keys import RecoveryTrust
+from ethernity.render.errors import RenderValidationError
+from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL
+from ethernity.render.types import FallbackSummary
 from tests.support.backups import frame
 
 
@@ -86,11 +85,11 @@ def _validated_chain_state(
 
 def _resolved_state(
     *,
-    diff: InputScopeDiff | None,
+    diff: InputScopeDiff | None = None,
     issues: tuple[AddFilesIssue, ...] = (),
 ) -> ResolvedAddFilesState:
     scope = SelectedInputScope(
-        base_dir_arg="/tmp",
+        base_dir_arg=Path("/tmp"),
         input_files=(
             InputFile(
                 source_path=None,
@@ -99,25 +98,24 @@ def _resolved_state(
                 mtime=1,
             ),
         ),
-        input_origin="file",
-        input_roots=(),
         exact_paths=("source.txt",),
         directory_prefixes=(),
     )
-    plan = None
-    if diff is not None:
-        plan = ResolvedAddFilesPlan(
-            diff=diff,
-            parent=AppendParent(
-                root_doc_hash=b"\x22" * 32,
-                head_index=1,
-                head_doc_hash=b"\x11" * 32,
-            ),
-            signing_key=AppendSigningKey(
-                signing_seed=b"\x44" * 32,
-                trust=RecoveryTrust(b"R" * 8, b"\x22" * 32, b"K" * 32),
-            ),
-        )
+    plan = ResolvedAddFilesPlan(
+        diff=diff
+        or InputScopeDiff(
+            new_paths=scope.exact_paths, changed_paths=(), unchanged_paths=(), missing_paths=()
+        ),
+        parent=AppendParent(
+            root_doc_hash=b"\x22" * 32,
+            head_index=1,
+            head_doc_hash=b"\x11" * 32,
+        ),
+        signing_key=AppendSigningKey(
+            signing_seed=b"\x44" * 32,
+            trust=RecoveryTrust(b"R" * 8, b"\x22" * 32, b"K" * 32),
+        ),
+    )
     return ResolvedAddFilesState(
         blocking_issues=issues,
         plan=plan,
@@ -130,21 +128,10 @@ def _resolved_state(
     )
 
 
-def _changed_diff(**overrides: tuple[str, ...]) -> InputScopeDiff:
-    values = {
-        "new_paths": ("source.txt",),
-        "changed_paths": (),
-        "unchanged_paths": (),
-        "missing_paths": (),
-    }
-    values.update(overrides)
-    return InputScopeDiff(**values)
-
-
 def _request() -> AddFilesRequest:
     return AddFilesRequest(
-        output_dir="/tmp/root",
-        input_paths=["/tmp/source.txt"],
+        output_dir=Path("/tmp/root"),
+        input_paths=[Path("/tmp/source.txt")],
     )
 
 
@@ -165,7 +152,7 @@ def _fallback_summary(*frames: Frame) -> FallbackSummary:
 
 def test_prepare_requires_an_explicit_input_scope() -> None:
     with pytest.raises(AddFilesWorkflowError) as caught:
-        prepare_add_files_run(AddFilesRequest(output_dir="/tmp/root"))
+        prepare_add_files_run(AddFilesRequest(output_dir=Path("/tmp/root")))
     assert caught.value.code == issue_codes.ADD_FILES_INPUT_REQUIRED
 
 
@@ -174,7 +161,7 @@ def test_prepare_returns_the_first_typed_planning_issue() -> None:
     with pytest.raises(AddFilesWorkflowError) as caught:
         prepare_add_files_run_from_state(
             _request(),
-            _resolved_state(diff=_changed_diff(), issues=(issue,)),
+            _resolved_state(issues=(issue,)),
         )
     assert caught.value.code == "CHAIN_INVALID"
     assert str(caught.value) == "broken ancestry"
@@ -184,7 +171,7 @@ def test_prepare_rejects_a_noop_diff() -> None:
     with pytest.raises(AddFilesWorkflowError) as noop:
         prepare_add_files_run_from_state(
             _request(),
-            _resolved_state(diff=_changed_diff(new_paths=())),
+            _resolved_state(diff=InputScopeDiff((), (), (), ())),
         )
     assert noop.value.code == issue_codes.ADD_FILES_NO_CHANGES
 
@@ -193,10 +180,11 @@ def test_prepare_returns_the_exact_typed_chain_and_diff() -> None:
     prepared = prepare_add_files_run_from_state(
         _request(),
         _resolved_state(
-            diff=_changed_diff(
+            diff=InputScopeDiff(
                 new_paths=("new.txt",),
                 changed_paths=("changed.txt",),
                 unchanged_paths=("same.txt",),
+                missing_paths=(),
             )
         ),
     )
@@ -210,40 +198,45 @@ def test_prepare_names_automatic_destination_from_verified_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    request = replace(_request(), output_dir=None, scan_paths=("misleading-backup-name.pdf",))
-    prepared = prepare_add_files_run_from_state(request, _resolved_state(diff=_changed_diff()))
+    request = _request()
+    request.output_dir = None
+    request.source_paths = [Path("misleading-backup-name.pdf")]
+    prepared = prepare_add_files_run_from_state(request, _resolved_state())
 
-    assert prepared.request.output_dir == str(tmp_path / "backup-2222222222222222-update-02")
+    assert prepared.request.output_dir == tmp_path / "backup-2222222222222222-update-02"
     assert request.output_dir is None
     assert not list(tmp_path.iterdir())
 
 
-def test_prepare_preserves_custom_destination() -> None:
-    request = replace(_request(), output_dir="chosen/place/custom-name")
-    prepared = prepare_add_files_run_from_state(request, _resolved_state(diff=_changed_diff()))
+def test_prepare_keeps_the_reviewed_destination_after_request_changes() -> None:
+    request = _request()
+    chosen = Path("chosen/place/custom-name")
+    request.output_dir = chosen
+    prepared = prepare_add_files_run_from_state(request, _resolved_state())
 
-    assert prepared.request.output_dir == request.output_dir
+    request.output_dir = Path("later")
+    assert prepared.request.output_dir == chosen
 
 
 def test_existing_automatic_destination_blocks_before_encryption(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    prepared = prepare_add_files_run_from_state(
-        replace(_request(), output_dir=None), _resolved_state(diff=_changed_diff())
-    )
+    request = _request()
+    request.output_dir = None
+    prepared = prepare_add_files_run_from_state(request, _resolved_state())
     assert prepared.request.output_dir is not None
-    destination = Path(prepared.request.output_dir)
+    destination = prepared.request.output_dir
     destination.mkdir()
     marker = destination / "keep.txt"
     marker.write_text("existing output")
     monkeypatch.setattr(
-        "ethernity.workflows.add_files.execution.add_files_output_settings.resolve_add_files_output_settings",
+        "ethernity.jobs.add_files.execution.add_files_output_settings.resolve_add_files_output_settings",
         lambda *_args, **_kwargs: None,
     )
     encrypted = mock.Mock()
     monkeypatch.setattr(
-        "ethernity.workflows.add_files.execution.encrypt_prepared_extension_document", encrypted
+        "ethernity.jobs.add_files.execution.encrypt_prepared_extension_document", encrypted
     )
 
     with pytest.raises(AddFilesWorkflowError) as caught:
@@ -268,15 +261,15 @@ def test_update_directory_name_rejects_short_root_fingerprint() -> None:
 def test_assemble_uses_the_validated_chain_and_selected_scope() -> None:
     prepared = prepare_add_files_run_from_state(
         _request(),
-        _resolved_state(diff=_changed_diff()),
+        _resolved_state(),
     )
     candidate = object()
     with (
         mock.patch(
-            "ethernity.workflows.add_files.prepare.require_chain_resource_limits"
+            "ethernity.jobs.add_files.prepare.require_chain_resource_limits"
         ) as require_limits,
         mock.patch(
-            "ethernity.workflows.add_files.prepare.build_extension",
+            "ethernity.jobs.add_files.prepare.build_extension",
             return_value=candidate,
         ) as build_extension,
     ):
@@ -292,23 +285,23 @@ def test_assemble_uses_the_validated_chain_and_selected_scope() -> None:
 def test_encrypt_returns_identity_for_the_assessed_payload() -> None:
     prepared = prepare_add_files_run_from_state(
         _request(),
-        _resolved_state(diff=_changed_diff()),
+        _resolved_state(),
     )
     document = SimpleNamespace(encode=lambda: b"plain", inline_chunk_raw_bytes=7)
     built = SimpleNamespace(document=document)
     with (
         mock.patch(
-            "ethernity.workflows.add_files.prepare.assemble_prepared_extension_document",
+            "ethernity.jobs.add_files.prepare.assemble_prepared_extension_document",
             return_value=built,
         ),
         mock.patch(
-            "ethernity.workflows.add_files.prepare.encrypt_bytes_with_passphrase",
+            "ethernity.jobs.add_files.prepare.encrypt_bytes_with_passphrase",
             return_value=(b"ciphertext", "secret"),
         ),
     ):
         encrypted = encrypt_prepared_extension_document(prepared)
     expected_id, expected_hash = doc_id_and_hash_from_ciphertext(b"ciphertext")
-    assert encrypted.plaintext == b"plain"
+    assert encrypted.plaintext_size == len(b"plain")
     assert encrypted.ciphertext == b"ciphertext"
     assert encrypted.doc_id == expected_id
     assert encrypted.doc_hash == expected_hash
@@ -319,11 +312,11 @@ def test_layout_debug_must_be_outside_selected_output(tmp_path: Path) -> None:
     with pytest.raises(AddFilesWorkflowError):
         ensure_add_files_layout_debug_dir_allowed(
             output_dir / "debug",
-            output_dir=str(output_dir),
+            output_dir=output_dir,
         )
-    ensure_add_files_layout_debug_dir_allowed(tmp_path / "debug", output_dir=str(output_dir))
+    ensure_add_files_layout_debug_dir_allowed(tmp_path / "debug", output_dir=output_dir)
     ensure_add_files_layout_debug_dir_allowed(
-        tmp_path / "source" / "extensions" / "debug", output_dir=str(output_dir)
+        tmp_path / "source" / "extensions" / "debug", output_dir=output_dir
     )
 
 
@@ -332,7 +325,7 @@ def test_main_carrier_rejects_missing_auth() -> None:
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     main = frame(ciphertext)
     with mock.patch(
-        "ethernity.workflows.add_files.document_validation.recovery_frames_from_scan",
+        "ethernity.jobs.add_files.document_validation.recovery_frames_from_scan",
         return_value=FrameInputResult(frames=(main,)),
     ):
         with pytest.raises(AddFilesWorkflowError) as caught:
@@ -355,14 +348,14 @@ def test_recovery_document_validates_the_fallback_summary() -> None:
     reader = object()
     with (
         mock.patch(
-            "ethernity.workflows.add_files.document_validation._validate_recovery_document_pdf",
+            "ethernity.jobs.add_files.document_validation._validate_recovery_document_pdf",
             return_value=reader,
         ),
         mock.patch(
-            "ethernity.workflows.add_files.document_validation.validate_fallback_text_in_pdf"
+            "ethernity.jobs.add_files.document_validation.validate_fallback_text_in_pdf"
         ) as validate_text,
         mock.patch(
-            "ethernity.workflows.add_files.document_validation.resolve_required_auth_payload",
+            "ethernity.jobs.add_files.document_validation.resolve_required_auth_payload",
             return_value=(
                 AuthPayload(1, doc_hash, b"\x44" * 32, b"\x55" * 64),
                 "verified",
@@ -386,7 +379,7 @@ def test_recovery_document_requires_a_fallback_summary() -> None:
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     main = frame(ciphertext)
     with mock.patch(
-        "ethernity.workflows.add_files.document_validation._validate_recovery_document_pdf",
+        "ethernity.jobs.add_files.document_validation._validate_recovery_document_pdf",
         return_value=object(),
     ):
         with pytest.raises(AddFilesWorkflowError) as caught:
@@ -406,7 +399,7 @@ def test_recovery_document_requires_a_fallback_summary() -> None:
 def test_recovery_document_wraps_pdf_validation_errors() -> None:
     with (
         mock.patch(
-            "ethernity.workflows.add_files.document_validation.validate_pdf_has_pages",
+            "ethernity.jobs.add_files.document_validation.validate_pdf_has_pages",
             side_effect=RenderValidationError("invalid PDF"),
         ),
         pytest.raises(AddFilesWorkflowError) as caught,

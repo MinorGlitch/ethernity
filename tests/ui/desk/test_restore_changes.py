@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 from textual.color import Color
 
+from ethernity.app.desk import palettes
 from ethernity.app.desk.look import contrast, theme_of
-from ethernity.app.desk.restore_panel import InsideFiles
-from ethernity.app.desk.versions_panel import VersionList
-from ethernity.tasks import palettes
-from ethernity.tasks.backup_files import PagesToAdd
-from ethernity.tasks.backup_snapshot import OpenBackupSnapshot, OpenTask
+from ethernity.app.desk.opening.backup_files import PagesToAdd
+from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot, OpenTask
+from ethernity.app.desk.panels.restore import InsideFiles
+from ethernity.app.desk.panels.versions import VersionList
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import RestoreDesk, open_restore
 from tests.support.opened_backup import HeldLook, with_versions
@@ -125,6 +125,8 @@ def colours_beside(desk: RestoreDesk, file: str, word: str) -> tuple[Color, Colo
 async def choose(desk: RestoreDesk, version: str) -> None:
     """Choose a version in the list, which then has the keys."""
 
+    # The action bar can finish updating before the version list is on screen.
+    await desk.wait_to_see(version)
     await desk.click(version)
     await desk.desk.until(lambda: desk.chosen_version == version, f"{version} to be chosen")
 

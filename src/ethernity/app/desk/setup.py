@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from functools import partial
 from typing import Literal, TypeAlias
@@ -15,28 +15,33 @@ from textual.containers import Horizontal, Vertical
 from textual.reactive import Initialize, reactive
 from textual.widgets import Button, ContentSwitcher, Label, ListItem, ListView
 
-from ethernity.app.desk.controls import LoudButton
-from ethernity.app.desk.dialogs import DeskScreen
+from ethernity.app.desk.first_setup import SETUP_STEPS, SetupAnswers, SetupStep
 from ethernity.app.desk.home import Claim, Explanation
-from ethernity.app.desk.key_row import KeyRow
-from ethernity.app.desk.picker import KeyButton
-from ethernity.app.desk.pictures import (
+from ethernity.app.desk.pictures.fan import (
     BlankPapers,
     Fan,
-    Logo,
     Paper,
     SetupPapers,
     SetupPicture,
     SheetRow,
 )
+from ethernity.app.desk.pictures.logo import Logo
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.page_plan import EXAMPLE_KB, count_example_backup
+from ethernity.app.desk.task_story import (
+    MAIN_PAPER,
+    TaskPaper,
+    sheet_papers,
+    task_story,
+    what_opens_it,
+)
+from ethernity.app.desk.widgets.controls import LoudButton
+from ethernity.app.desk.widgets.dialogs import DeskScreen
+from ethernity.app.desk.widgets.key_row import KeyRow
+from ethernity.app.desk.widgets.picker import KeyButton
+from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY, SheetQuorum
+from ethernity.jobs.shared.issues import TaskIssue
 from ethernity.page_sizes import paper_size_display_name, resolve_paper_size, written_paper_size
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SheetQuorum
-from ethernity.tasks.first_setup import SETUP_STEPS, SetupAnswers, SetupStep, deal_sheets
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.page_plan import EXAMPLE_KB
-from ethernity.tasks.settings import SettingsTaskState
-from ethernity.tasks.task_story import TaskPaper, task_story
 
 # The settings to save, or why they can't be. With "restore" nothing was answered yet.
 SetupEnd: TypeAlias = SettingsTaskState | TaskIssue | Literal["restore"]
@@ -97,11 +102,10 @@ def _first_answers(setup: Setup) -> SetupAnswers:
 class Setup(DeskScreen[SetupEnd]):
     """Three questions, asked once. It saves nothing: it closes with what there is to save.
 
-    It starts with the ``usual`` answers. ``count_pages`` tells how many pages the example has as a
-    backup, or None. It runs in a thread.
+    It starts with the usual answers and counts the pages of the example in a thread.
     """
 
-    CSS_PATH = "setup.tcss"
+    CSS_PATH = "styles/setup.tcss"
     AUTO_FOCUS = "#paper Choices"
     BINDINGS = [
         Binding("enter", "next", "use it", key_display="enter"),
@@ -122,12 +126,9 @@ class Setup(DeskScreen[SetupEnd]):
     lines: reactive[tuple[str, str]] = reactive(("", ""))
     button_words: reactive[str] = reactive("")
 
-    def __init__(
-        self, usual: SetupAnswers, count_pages: Callable[[BackupTaskState], int | None]
-    ) -> None:
+    def __init__(self, usual: SetupAnswers) -> None:
         super().__init__()
         self.usual = usual
-        self._count_pages = count_pages
 
     def compose(self) -> ComposeResult:
         usual = self.usual
@@ -267,8 +268,7 @@ class Setup(DeskScreen[SetupEnd]):
                 )
             case "sheets":
                 self.button_words = "Finish"
-                _, what_opens_it = task_story("backup", answers.sheets).lines
-                self.lines = (what_opens_it, "Keep them in different places.")
+                self.lines = (what_opens_it(answers.sheets), "Keep them in different places.")
         self.lay_out(self.step, answers)
 
     @work(exclusive=True, group="picture", description="Read how the papers look")
@@ -281,7 +281,7 @@ class Setup(DeskScreen[SetupEnd]):
 
         answers, self.pages = self.answers, {}
         for design in answers.designs:
-            count = await asyncio.to_thread(self._count_pages, answers.example_backup(design))
+            count = await asyncio.to_thread(count_example_backup, answers.example_backup(design))
             if count is not None:
                 self.pages = {**self.pages, design: count}
 
@@ -316,8 +316,10 @@ def _picture(step: SetupStep, answers: SetupAnswers) -> SetupPicture:
             papers = task_story("backup", RECOMMENDED_RECOVERY).papers
             return Fan("backup", tuple(map(printed, papers)))
         case "sheets":
-            dealt = deal_sheets(answers.sheets)
-            return SheetRow(printed(dealt.backup), tuple(map(printed, dealt.sheets)), dealt.needed)
+            sheets = sheet_papers(answers.sheets, "backup", most=answers.sheets.total)
+            return SheetRow(
+                printed(MAIN_PAPER), tuple(map(printed, sheets)), answers.sheets.required
+            )
 
 
 __all__ = ["Setup", "SetupEnd"]

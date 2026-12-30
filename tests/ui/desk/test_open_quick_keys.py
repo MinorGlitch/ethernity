@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.backup_snapshot import BackupSource
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import MadeUp, OpenedBackup, open_backup, open_snapshot
 

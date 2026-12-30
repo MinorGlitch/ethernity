@@ -18,10 +18,10 @@ from ethernity.encoding.framing import (
     decode_frame,
     encode_frame,
 )
-from ethernity.workflows.recovery.keys import passphrase_from_shard_frames
-from ethernity.workflows.recovery.planning import inspect_from_request
-from ethernity.workflows.recovery.service import execute_recover_plan
-from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.jobs.shared.recovery.keys import passphrase_from_shard_frames
+from ethernity.jobs.shared.recovery.planning import inspect_from_request
+from ethernity.jobs.shared.recovery.service import execute_recover_plan
+from ethernity.jobs.shared.requests import RecoveryRequest
 from tests.support.backups import (
     FILES,
     PASSPHRASE,
@@ -128,6 +128,8 @@ def test_a_recovery_plan_restores_a_small_backup(tmp_path: Path) -> None:
         for path in folder.rglob("*")
         if path.is_file()
     } == FILES
+    assert set(result.output_paths) == {folder / name for name in FILES}
+    assert dict(result.files) == {name: len(data) for name, data in FILES.items()}
     assert result.signing_key_verified
 
 

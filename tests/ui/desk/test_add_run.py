@@ -11,12 +11,13 @@ from typing import Any
 
 import pytest
 
-from ethernity.app.desk.press import KeyTestPicture
-from ethernity.app.desk.run_screen import RunScreen
-from ethernity.tasks.add_files import AddFilesTaskState, UpdateFolderCheck
-from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.page_plan import DocumentPages
+from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
+from ethernity.app.desk.panels.add_facts import UpdateFolderCheck
+from ethernity.app.desk.pictures.press import KeyTestPicture
+from ethernity.app.desk.printing.page_plan import DocumentPages
+from ethernity.app.desk.screens.run import RunScreen
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import HeldChecks, sheet
 from tests.support.update_tasks import (
@@ -113,7 +114,7 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
     look, made = HeldChecks(UpdateFolderCheck()), []
     (tmp_path / "elsewhere").mkdir()
 
-    def run(state: AddFilesTaskState) -> TaskExecutionResult:
+    def run(state: AddFilesRequest) -> AddFilesExecutionResult:
         made.append(state.output_dir)
         return update_saved_at_once(state)
 
@@ -140,7 +141,7 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
 async def test_a_file_that_is_left_out_after_r_is_not_in_the_update(tmp_path: Path) -> None:
     records, look, made = files_to_add(tmp_path), HeldChecks(UpdateFolderCheck()), []
 
-    def run(state: AddFilesTaskState) -> TaskExecutionResult:
+    def run(state: AddFilesRequest) -> AddFilesExecutionResult:
         made.append(state.new_files)
         return update_saved_at_once(state)
 

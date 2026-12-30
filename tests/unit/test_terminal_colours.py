@@ -290,7 +290,7 @@ def test_only_a_real_terminal_is_asked(
 def test_windows_loads_this_and_is_never_asked() -> None:
     code = (
         "import sys; sys.modules['termios'] = sys.modules['tty'] = None\n"
-        "import ethernity.tasks.palettes, textual.app\n"
+        "import ethernity.app.desk.palettes, textual.app\n"
         "sys.platform = 'win32'\n"
         "from ethernity.app import terminal_colours\n"
         "assert terminal_colours.ask_terminal() is None\n"

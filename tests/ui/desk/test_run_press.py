@@ -17,21 +17,24 @@ from unittest import mock
 
 import pytest
 
-from ethernity.app.desk.press import KeyTestPicture, PageGrid, Press
-from ethernity.app.desk.run_screen import Answer
-from ethernity.render.errors import RenderValidationError
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
-from ethernity.tasks.kit import ApprovedKit, PrintKitTaskState
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.page_plan import DocumentPages
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
-from ethernity.workflows.shared.events import (
-    emit_phase,
-    emit_progress,
+from ethernity.app.desk.execution.outcome import RunResult
+from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
+from ethernity.app.desk.pictures.press import KeyTestPicture, PageGrid, Press
+from ethernity.app.desk.printing.page_plan import DocumentPages
+from ethernity.app.desk.screens.run import Answer
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import AddFilesExecutionResult
+from ethernity.jobs.kit import service
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import ReplacementResult
+from ethernity.jobs.shared.events import (
+    DocumentDone,
+    Phase,
+    report,
     report_checked_page,
     report_render_page,
 )
+from ethernity.render.errors import RenderValidationError
 from tests.support import screens, update_tasks
 from tests.support.desk import Desk, on_the_desk, some_records
 from tests.support.new_place_tasks import BARE, PAGES, WITH_SHEETS, RebuildDesk, open_rebuild
@@ -623,11 +626,11 @@ async def test_the_bars_are_made_anew_when_more_than_a_page_changes(tmp_path: Pa
 class HeldPrinting:
     """Reports of a run, which then waits for the test before it goes on to ``saves``."""
 
-    def __init__(self, tells: Callable[[], None], saves: Callable[[Any], TaskExecutionResult]):
+    def __init__(self, tells: Callable[[], None], saves: Callable[[Any], RunResult]):
         self.tells, self.saves = tells, saves
         self.go_on = Event()
 
-    def __call__(self, state: Any) -> TaskExecutionResult:
+    def __call__(self, state: Any) -> RunResult:
         self.tells()
         wait_for_the_test(self.go_on, "the run")
         return self.saves(state)
@@ -656,8 +659,8 @@ def _made(kind: str, count: int, *, checked: int) -> None:
 @on_the_desk
 async def test_an_update_shows_its_pages_and_no_test(tmp_path: Path) -> None:
     def tells() -> None:
-        emit_phase(phase="prepare", label="Raw label")
-        emit_phase(phase="render", label="Raw label")
+        report(Phase.PREPARE)
+        report(Phase.RENDER)
         _made("main", 5, checked=3)
 
     run = HeldPrinting(tells, update_tasks.update_saved_at_once)
@@ -680,25 +683,19 @@ async def test_an_update_shows_its_pages_and_no_test(tmp_path: Path) -> None:
 async def test_an_update_with_new_sheets_keeps_every_place(tmp_path: Path) -> None:
     def tells() -> None:
         # The core counts no documents while it makes the update, but it counts the sheets.
-        emit_phase(phase="prepare", label="Raw label")
-        emit_phase(phase="render", label="Raw label")
+        report(Phase.PREPARE)
+        report(Phase.RENDER)
         _made("main", 5, checked=5)
         _made("recovery", 2, checked=2)
-        emit_phase(phase="validate", label="Raw label")
-        emit_phase(phase="publish", label="Raw label")
-        for phase in ("output", "generate", "render"):
-            emit_phase(phase=phase, label="Raw label")
+        report(Phase.VALIDATE)
+        report(Phase.PUBLISH)
+        for phase in (Phase.OUTPUT, Phase.GENERATE, Phase.RENDER):
+            report(phase)
         _made("shard", 1, checked=1)
-        emit_progress(
-            phase="render",
-            current=1,
-            total=3,
-            unit="documents",
-            details={"kind": "shard_document"},
-        )
+        report(DocumentDone("sheet", 1, 3, 1, 3))
         _made("shard", 1, checked=0)
 
-    def saves(state: AddFilesTaskState) -> TaskExecutionResult:
+    def saves(state: AddFilesRequest) -> AddFilesExecutionResult:
         return update_tasks.saved_without_sheets(state, drawn=3)
 
     run = HeldPrinting(tells, saves)
@@ -723,19 +720,13 @@ async def test_an_update_with_new_sheets_keeps_every_place(tmp_path: Path) -> No
 @on_the_desk
 async def test_new_sheets_show_their_pages(tmp_path: Path) -> None:
     def tells() -> None:
-        for phase in ("plan", "generate", "output", "render"):
-            emit_phase(phase=phase, label="Raw label")
+        for phase in (Phase.PLAN, Phase.GENERATE, Phase.OUTPUT, Phase.RENDER):
+            report(phase)
         _made("shard", 1, checked=1)
-        emit_progress(
-            phase="render",
-            current=1,
-            total=3,
-            unit="documents",
-            details={"kind": "shard_document"},
-        )
+        report(DocumentDone("sheet", 1, 3, 1, 3))
         _made("shard", 1, checked=0)
 
-    def saves(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
+    def saves(state: ReplacementRecoveryRequest) -> ReplacementResult:
         return update_tasks.shards_saved_at_once(state)
 
     run = HeldPrinting(tells, saves)
@@ -754,17 +745,14 @@ async def test_new_sheets_show_their_pages(tmp_path: Path) -> None:
 async def test_a_kit_shows_its_pages_while_it_is_checked(tmp_path: Path) -> None:
     def tells() -> None:
         # Only the kit is checked in a stage of its own.
-        for phase in ("prepare", "output", "render"):
-            emit_phase(phase=phase, label="Raw label")
+        for phase in (Phase.PREPARE, Phase.OUTPUT, Phase.RENDER):
+            report(phase)
         report_render_page("kit", 5, 5)
-        emit_phase(phase="verify", label="Raw label")
+        report(Phase.VERIFY)
         report_checked_page("kit", 2, 5)
 
-    def saves(state: PrintKitTaskState) -> TaskExecutionResult:
-        return screens.kit_saved_at_once(state)
-
-    run = HeldPrinting(tells, saves)
-    with mock.patch.object(ApprovedKit, "execute", lambda state: run(state)):
+    run = HeldPrinting(tells, screens.kit_saved_at_once)
+    with mock.patch.object(service, "create_kit", run):
         async with screens.open_kit(tmp_path) as kit:
             try:
                 await kit.wait_to_see("1 PDF, 5 pages", "Review pages")

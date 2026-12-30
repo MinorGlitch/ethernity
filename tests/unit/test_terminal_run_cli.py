@@ -10,12 +10,21 @@ import pytest
 import ethernity.main as root_entrypoint
 from ethernity import desktop
 from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.first_setup import NO_SETUP_ENV
+from ethernity.app.desk.update_check import NO_UPDATE_CHECK_ENV
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.app_paths import user_config_file_path
+from ethernity.jobs.backup import service as backup_service
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.kit import service as kit_service
+from ethernity.jobs.rebuild import service as rebuild_service
+from ethernity.jobs.replace import service as replace_service
+from ethernity.jobs.restore import service as restore_service
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.documents import CreatedDocument
 from ethernity.main import main
-from ethernity.tasks.first_setup import NO_SETUP_ENV
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.update_check import NO_UPDATE_CHECK_ENV
-from tests.support.commands import run_command
+from ethernity.run.commands.backup import _details
+from tests.support.commands import asked_of_the_task, run_command
 
 
 def test_root_help_points_to_new_terminal_app_and_runner(capsys) -> None:
@@ -52,7 +61,7 @@ def test_the_app_looks_for_updates_and_offers_the_first_setup_unless_switched_of
         root_entrypoint,
         "DeskApp",
         lambda *, updates, setup, terminal: started.append(
-            {"updates": updates is not None, "setup": setup is not None}
+            {"updates": updates is not None, "setup": setup}
         ),
     )
     monkeypatch.setattr(root_entrypoint.bootstrap, "run_app", lambda _app: None)
@@ -160,7 +169,9 @@ def test_root_rejects_old_top_level_commands(capsys) -> None:
     assert "unknown command 'backup'" in captured.err
 
 
-def test_run_backup_preview_uses_task_model(tmp_path: Path, monkeypatch) -> None:
+def test_run_backup_preview_lists_the_documents_without_writing(
+    tmp_path: Path, monkeypatch
+) -> None:
     folder = tmp_path / "work"
     folder.mkdir()
     monkeypatch.chdir(folder)
@@ -216,18 +227,26 @@ def test_add_files_refuses_options_that_contradict_in_one_line(
     assert result.output == f"Error: {refusal}\n"
 
 
-def test_run_backup_yes_executes_task_model(monkeypatch) -> None:
+@pytest.fixture
+def backup_requests(monkeypatch):
     calls = []
 
-    def fake_execute(self):
-        calls.append(self)
-        return TaskExecutionResult(
-            status="succeeded",
-            message="Backup documents created.",
-            output_paths=(Path("backup-out/main.pdf"),),
+    def create_backup(request: BackupRequest) -> BackupResult:
+        calls.append(request)
+        return BackupResult(
+            doc_id=b"D" * 8,
+            qr_path=Path("backup-out/main.pdf"),
+            recovery_path=Path("backup-out/guide.pdf"),
+            shard_paths=(),
+            signing_key_shard_paths=(),
+            doc_hash=b"X" * 32,
         )
 
-    monkeypatch.setattr("ethernity.tasks.backup.BackupTaskState.execute", fake_execute)
+    monkeypatch.setattr(backup_service, "create_backup", create_backup)
+    return calls
+
+
+def test_run_backup_yes_executes_the_job(backup_requests) -> None:
     result = run_command(
         [
             "backup",
@@ -243,24 +262,31 @@ def test_run_backup_yes_executes_task_model(monkeypatch) -> None:
         ]
     )
 
-    assert len(calls) == 1
-    assert calls[0].input_paths
-    assert calls[0].qr_chunk_size == 384
-    assert calls[0].passphrase_words == 18
-    assert calls[0].to_backup_request().qr_chunk_size == 384
-    assert calls[0].to_backup_request().passphrase_words == 18
+    (request,) = backup_requests
+    assert request.input_paths == [Path("secrets.txt")]
+    assert request.qr_chunk_size == 384
+    assert request.passphrase_words == 18
     assert "Backup documents created." in result.output
     assert str(Path("backup-out/main.pdf")) in result.output
 
 
-def test_run_backup_zero_recovery_count_disables_passphrase_shards(monkeypatch) -> None:
-    calls = []
+@pytest.mark.parametrize("guide_pages", [3, None])
+def test_backup_reports_page_totals_only_when_all_pdfs_were_counted(guide_pages) -> None:
+    docs = (
+        CreatedDocument(Path("backup-out/main.pdf"), "backup", 2),
+        CreatedDocument(Path("backup-out/guide.pdf"), "guide", guide_pages),
+    )
+    fingerprint = b"X" * 32
+    expected = [("Full fingerprint", fingerprint.hex())]
+    if guide_pages is not None:
+        expected.extend(
+            [("Backup pages", "2"), ("Total printed pages", "5"), ("PDF documents", "2")]
+        )
+    assert _details(docs, fingerprint) == expected
+    assert _details(docs, None) == expected[1:]
 
-    def fake_execute(self):
-        calls.append(self)
-        return TaskExecutionResult(status="succeeded", message="Backup documents created.")
 
-    monkeypatch.setattr("ethernity.tasks.backup.BackupTaskState.execute", fake_execute)
+def test_run_backup_zero_recovery_count_disables_passphrase_shards(backup_requests) -> None:
     run_command(
         [
             "backup",
@@ -272,21 +298,24 @@ def test_run_backup_zero_recovery_count_disables_passphrase_shards(monkeypatch) 
         ]
     )
 
-    assert len(calls) == 1
-    assert calls[0].recovery_method == "single_phrase"
-    assert calls[0].shard_count == 0
-    assert calls[0].to_backup_request().shard_threshold is None
-    assert calls[0].to_backup_request().shard_count is None
+    (request,) = backup_requests
+    assert request.recovery_method == "single_phrase"
+    assert request.shard_count == 0
+    assert request.facts().recovery is None
 
 
-def test_run_restore_yes_executes_task_model(monkeypatch) -> None:
+def test_run_restore_yes_executes_the_job(monkeypatch) -> None:
     calls = []
 
-    def fake_execute(self):
-        calls.append(self)
-        return TaskExecutionResult(status="succeeded", message="Recovered files written.")
+    def restore(request: restore_service.RestoreRequest) -> restore_service.RestoreResult:
+        calls.append(request)
+        return restore_service.RestoreResult(
+            output_paths=(Path("recovered/data.txt"),),
+            trust_basis="matched_expected_head",
+            signing_key_verified=True,
+        )
 
-    monkeypatch.setattr("ethernity.tasks.restore.RestoreTaskState.execute", fake_execute)
+    monkeypatch.setattr(restore_service, "restore", restore)
     result = run_command(
         [
             "restore",
@@ -305,24 +334,36 @@ def test_run_restore_yes_executes_task_model(monkeypatch) -> None:
     assert len(calls) == 1
     assert calls[0].source_paths
     assert calls[0].auth_text_file == Path("auth.txt")
-    assert calls[0].to_recovery_request().auth_text_file == Path("auth.txt")
     assert calls[0].passphrase == "secret"
-    assert "Recovered files written." in result.output
+    assert "Files restored." in result.output
+    assert "Verified against the trusted full fingerprint" in result.output
+    assert str(Path("recovered/data.txt")) in result.output
 
 
-def test_run_add_files_yes_executes_task_model(monkeypatch) -> None:
-    calls = []
-
-    def fake_execute(self):
-        calls.append(self)
-        return TaskExecutionResult(status="succeeded", message="Added files as backup update 01.")
-
-    monkeypatch.setattr("ethernity.tasks.add_files.AddFilesTaskState.execute", fake_execute)
-    monkeypatch.setattr(
-        "ethernity.tasks.add_files.AddFilesTaskState.prepare_review",
-        lambda _self, *, force=False: None,
+def test_restore_preview_shows_unsigned_policy_and_signature_text() -> None:
+    preview = run_command(
+        [
+            "restore",
+            "--scan",
+            "pages",
+            "--auth-text",
+            "auth.txt",
+            "--allow-unsigned",
+            "--passphrase",
+            "secret",
+            "--output",
+            "restored",
+            "--preview",
+        ]
     )
-    result = run_command(
+    assert "Signature text: auth.txt" in preview.output
+    assert "Unsigned legacy backups allowed" in preview.output
+
+
+def test_run_add_files_keeps_print_and_recovery_choices(monkeypatch) -> None:
+    _, request = asked_of_the_task(
+        monkeypatch,
+        "add_files",
         [
             "add-files",
             "--scan",
@@ -344,36 +385,23 @@ def test_run_add_files_yes_executes_task_model(monkeypatch) -> None:
             "--recovery-count",
             "5",
             "--yes",
-        ]
+        ],
     )
 
-    assert len(calls) == 1
-    assert calls[0].source_paths == [Path("backup-out")]
-    assert calls[0].output_dir == Path("update-out")
-    assert calls[0].allow_stale_head
-    assert calls[0].auth_text_file == Path("signature.txt")
-    assert calls[0].qr_chunk_size == 384
-    assert calls[0].to_add_files_request().qr_chunk_size == 384
-    assert calls[0].create_recovery_sheets
-    assert calls[0].recovery_threshold == 3
-    assert calls[0].recovery_sheet_count == 5
-    assert "Added files as backup update 01." in result.output
+    assert request.source_paths == [Path("backup-out")]
+    assert request.output_dir == Path("update-out")
+    assert request.allow_stale_head
+    assert request.auth_text_file == Path("signature.txt")
+    assert request.qr_chunk_size == 384
+    assert request.create_recovery_sheets
+    assert request.recovery_threshold == 3
+    assert request.recovery_sheet_count == 5
 
 
 def test_run_add_files_preserves_mixed_document_sources(monkeypatch) -> None:
-    calls = []
-
-    def fake_execute(self):
-        calls.append(self)
-        return TaskExecutionResult(status="succeeded", message="Update written.")
-
-    monkeypatch.setattr("ethernity.tasks.add_files.AddFilesTaskState.execute", fake_execute)
-    monkeypatch.setattr(
-        "ethernity.tasks.add_files.AddFilesTaskState.prepare_review",
-        lambda _self, *, force=False: None,
-    )
-
-    run_command(
+    _, request = asked_of_the_task(
+        monkeypatch,
+        "add_files",
         [
             "add-files",
             "--scan",
@@ -393,24 +421,39 @@ def test_run_add_files_preserves_mixed_document_sources(monkeypatch) -> None:
             "--expected-head",
             "ab" * 32,
             "--yes",
-        ]
+        ],
     )
 
-    assert len(calls) == 1
-    request = calls[0].to_add_files_request()
-    assert request.scan_paths == ("renamed-root.pdf", "scanned-update.png")
-    assert request.recovery_text_file == "transcribed.txt"
-    assert request.payloads_file == "payloads.txt"
+    assert request.source_paths == [Path("renamed-root.pdf"), Path("scanned-update.png")]
+    assert request.recovery_text_file == Path("transcribed.txt")
+    assert request.payloads_file == Path("payloads.txt")
 
 
-def test_run_rebuild_yes_executes_task_model(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("preserved", "words"),
+    [
+        (True, "The signing key is preserved."),
+        (False, "A new signing key was created."),
+    ],
+)
+def test_run_rebuild_uses_the_print_settings_and_reports_the_signing_key(
+    monkeypatch, preserved: bool, words: str
+) -> None:
     calls = []
 
-    def fake_execute(self):
-        calls.append(self)
-        return TaskExecutionResult(status="succeeded", message="Rebuilt backup documents created.")
+    def rebuild(request) -> BackupResult:
+        calls.append(request)
+        return BackupResult(
+            doc_id=b"D" * 8,
+            qr_path=Path("rebuilt/qr.pdf"),
+            recovery_path=Path("rebuilt/recovery.pdf"),
+            shard_paths=(),
+            signing_key_shard_paths=(),
+            signing_key_preserved=preserved,
+            doc_hash=b"D" * 32,
+        )
 
-    monkeypatch.setattr("ethernity.tasks.rebuild.RebuildTaskState.execute", fake_execute)
+    monkeypatch.setattr(rebuild_service, "rebuild", rebuild)
     result = run_command(
         [
             "rebuild",
@@ -433,32 +476,37 @@ def test_run_rebuild_yes_executes_task_model(monkeypatch) -> None:
         ]
     )
 
-    assert len(calls) == 1
-    assert str(calls[0].output_dir) == "rebuilt"
-    assert calls[0].auth_payloads_file == Path("auth-payloads.json")
-    assert calls[0].to_rebuild_request().auth_payloads_file == Path("auth-payloads.json")
-    assert calls[0].qr_chunk_size == 384
-    assert calls[0].to_rebuild_request().qr_chunk_size == 384
-    assert calls[0].paper_size == "LETTER"
-    assert calls[0].design == "forge"
-    assert calls[0].to_rebuild_request().paper_size == "LETTER"
-    assert calls[0].to_rebuild_request().design == "forge"
-    assert "Rebuilt backup documents created." in result.output
+    (request,) = calls
+    assert request.output_dir == Path("rebuilt")
+    assert request.auth_payloads_file == Path("auth-payloads.json")
+    assert request.qr_chunk_size == 384
+    assert request.paper_size == "LETTER"
+    assert request.design == "forge"
+    assert "Backup rebuilt." in result.output
+    assert " ".join(result.output.split()).endswith(
+        "Print every new PDF at 100% (actual size). "
+        "Test recovery from scans of the new backup and shards before retiring the old documents. "
+        "Keep the shards with the matching backup version. "
+        f"The rebuilt backup uses the same passphrase. {words} "
+        "Use Create backup when you need a new passphrase or signing key."
+    )
 
 
-def test_run_replace_recovery_docs_yes_executes_task_model(monkeypatch) -> None:
+def test_run_replace_recovery_docs_says_how_to_retire_the_old_set(monkeypatch) -> None:
     calls = []
 
-    def fake_execute(self):
-        calls.append(self)
-        return TaskExecutionResult(
-            status="succeeded", message="Replacement recovery documents created."
+    def replace(request):
+        calls.append(request)
+        return replace_service.ReplacementResult(
+            doc_id=b"D" * 8,
+            doc_hash=b"D" * 32,
+            output_dir=request.output_dir,
+            shard_paths=(request.output_dir / "sheet.pdf",),
+            signing_key_shard_paths=(),
+            signing_key_source="embedded signing seed",
         )
 
-    monkeypatch.setattr(
-        "ethernity.tasks.replace_recovery_docs.ReplaceRecoveryDocsTaskState.execute",
-        fake_execute,
-    )
+    monkeypatch.setattr(replace_service, "replace_recovery_docs", replace)
     result = run_command(
         [
             "replace-recovery-docs",
@@ -476,19 +524,31 @@ def test_run_replace_recovery_docs_yes_executes_task_model(monkeypatch) -> None:
     assert len(calls) == 1
     assert str(calls[0].output_dir) == "replacement-docs"
     assert calls[0].allow_stale_head
-    assert "Replacement recovery documents created." in result.output
+    assert "Replacement shards created." in result.output
+    assert str(Path("replacement-docs/sheet.pdf")) in result.output
+    words = " ".join(result.output.split())
+    assert words.endswith(
+        "Print every replacement shard at 100% (actual size). "
+        "Test recovery with scans of the required number of matching replacement shards. "
+        "Store the new shards before retiring the old set."
+    )
 
 
-def test_run_print_kit_yes_executes_task_model(monkeypatch) -> None:
+def test_run_print_kit_yes_passes_the_request_and_prints_the_result(monkeypatch) -> None:
     calls = []
 
-    def fake_execute(self):
-        calls.append(self)
-        return TaskExecutionResult(status="succeeded", message="Recovery kit created.")
+    def create_kit(request: kit_service.KitRequest) -> kit_service.KitResult:
+        calls.append(request)
+        return kit_service.KitResult(
+            output_path=request.output_path, chunk_count=2, bytes_total=9, pages=1
+        )
 
-    monkeypatch.setattr("ethernity.tasks.kit.PrintKitTaskState.execute", fake_execute)
+    monkeypatch.setattr(kit_service, "create_kit", create_kit)
     result = run_command(
         [
+            "--quiet",
+            "--config",
+            DEFAULT_CONFIG_PATH,
             "print-kit",
             "--output",
             "kit.pdf",
@@ -499,9 +559,18 @@ def test_run_print_kit_yes_executes_task_model(monkeypatch) -> None:
     )
 
     assert len(calls) == 1
+    assert calls[0].config_path == DEFAULT_CONFIG_PATH
     assert str(calls[0].output_path) == "kit.pdf"
     assert calls[0].chunk_size == 512
-    assert "Recovery kit created." in result.output
+    assert calls[0].may_replace
+    words = " ".join(result.output.split())
+    assert "Custom sizing can change page count" in words
+    assert "Save PDF as" not in words
+    assert "Offline recovery kit created with 2 QR codes from 9 bytes." in words
+    assert words.endswith(
+        "Print the PDF at 100% (actual size). "
+        "Keep the latest backup fingerprint separately to check for missing updates."
+    )
 
 
 @pytest.mark.parametrize(
@@ -522,7 +591,7 @@ def test_run_backup_requires_confirmation(monkeypatch) -> None:
     def unexpected_execute(_self):
         pytest.fail("Backup must not execute without --yes.")
 
-    monkeypatch.setattr("ethernity.tasks.backup.BackupTaskState.execute", unexpected_execute)
+    monkeypatch.setattr(backup_service, "create_backup", unexpected_execute)
     result = run_command(["backup", "--input", "secret.txt"], expect=1)
 
     assert "Use --preview to inspect the task or --yes to execute." in result.output

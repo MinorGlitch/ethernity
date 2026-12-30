@@ -13,9 +13,9 @@ from tooling.release.browser_smoke import expect_screen
 
 from ethernity.app import browser
 from ethernity.app.desk import app as desk_app
-from ethernity.app.desk.app import TaskModels
+from ethernity.app.desk.defaults import load_saved_settings
+from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import desk
 from tests.support.waiting import PATIENCE
 

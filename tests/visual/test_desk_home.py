@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.app import TaskModels
+from ethernity.app.desk.defaults import load_saved_settings
+from ethernity.app.desk.file_rows import FolderListing, list_folder
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.backup_snapshot import BackupSource
-from ethernity.tasks.file_scan import FolderListing, list_folder
-from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import desk
 from tests.support.opened_backup import MadeUp, open_backup, open_snapshot
 from tests.support.pictures import Picture, check_picture, home_with, photograph
@@ -68,7 +68,7 @@ _ORIGINAL = "backup-8d44f129"
 
 def _with_original_locked(folder: Path) -> FolderListing:
     if folder.name == _ORIGINAL:
-        return FolderListing(problem="can't be opened")
+        return FolderListing(problem="unreadable")
     return list_folder(folder)
 
 

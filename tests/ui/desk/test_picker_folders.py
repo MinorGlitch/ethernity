@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk import picker
-from ethernity.app.desk.picker import Picker
+from ethernity.app.desk.file_rows import PROBLEM_WORDS, FolderListing, list_folder
+from ethernity.app.desk.widgets import picker
+from ethernity.app.desk.widgets.picker import Picker
 from ethernity.app.path_selection import picker_root, resolve_picker_path
-from ethernity.tasks.file_scan import FolderListing, list_folder
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import OpenDialog, open_dialog, some_records
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, in_windows
@@ -265,7 +265,7 @@ def test_a_folder_that_can_not_be_opened_says_so(tmp_path: Path) -> None:
 def test_a_start_in_a_folder_that_can_not_be_read_leaves_ways_on(tmp_path: Path) -> None:
     def read_folder(folder: Path) -> FolderListing:
         if folder == tmp_path:
-            return FolderListing(problem="can't be opened")
+            return FolderListing(problem="unreadable")
         return list_folder(folder)
 
     async def check(opened: OpenDialog) -> None:
@@ -297,7 +297,10 @@ def test_an_empty_folder_says_that_it_is_empty(tmp_path: Path) -> None:
     )
 
 
-def test_a_link_leads_to_the_folder_it_names(tmp_path: Path) -> None:
+def test_a_link_leads_to_the_folder_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(PROBLEM_WORDS, "link", "shortcut")
     records = some_records(tmp_path)
     (tmp_path / "start").mkdir()
     (tmp_path / "start" / "short-cut").symlink_to(records)

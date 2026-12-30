@@ -11,18 +11,19 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.encoding.framing import Frame, encode_frame
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import replace_recovery_docs
+from ethernity.jobs.shared.events import Event, Phase, Scanned, event_session
+from ethernity.jobs.shared.notices import WorkflowNotice
+from ethernity.jobs.shared.recovery.frame_inputs import NoQrFramesError, frames_from_scan
+from ethernity.jobs.shared.recovery.session import RecoverySession
+from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.qr import scan as qr_scan
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
-from ethernity.workflows.recovery.frame_inputs import NoQrFramesError, frames_from_scan
-from ethernity.workflows.recovery.session import RecoverySession
-from ethernity.workflows.shared.events import event_session
-from ethernity.workflows.shared.requests import RecoveryRequest
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 from tests.support.counting import CountedScans, count_scans, write_pdf, write_picture
 
@@ -41,61 +42,40 @@ NO_SHARDS = (
     "or shard recovery text. Try scanning shard images or provide shard recovery text."
 )
 
-Event = tuple[str, dict[str, Any]]
-
 
 @dataclass
 class Events:
     """Every event of a command, in order. ``when`` is done as soon as that phase begins."""
 
     seen: list[Event] = field(default_factory=list)
-    when: dict[str, Callable[[], object]] = field(default_factory=dict)
+    when: dict[Phase, Callable[[], object]] = field(default_factory=dict)
 
-    def emit(self, event_type: str, **payload: Any) -> None:
-        self.seen.append((event_type, payload))
-        if event_type == "phase":
-            self.when.pop(payload["id"], lambda: None)()
+    def __call__(self, event: Event) -> None:
+        self.seen.append(event)
+        if isinstance(event, Phase) and (action := self.when.pop(event, None)):
+            action()
 
     @property
-    def warnings(self) -> list[dict[str, Any]]:
-        return [payload for name, payload in self.seen if name == "warning"]
-
-
-def phase(name: str, label: str) -> Event:
-    return "phase", {"id": name, "label": label}
+    def warnings(self) -> list[WorkflowNotice]:
+        return [event for event in self.seen if isinstance(event, WorkflowNotice)]
 
 
 def scan_of(files: int) -> list[Event]:
     """The events of one scan of so many files, from its phase to the last count."""
 
-    counts: list[Event] = [
-        (
-            "progress",
-            {
-                "phase": "scan",
-                "current": done,
-                "total": None,
-                "unit": "documents",
-                "label": None,
-                "details": {},
-            },
-        )
-        for done in range(files + 1)
-    ]
-    return [phase("scan", "Scanning backup documents"), *counts]
+    return [Phase.SCAN, *(Scanned(done) for done in range(files + 1))]
 
 
-SOURCE = phase("source", "Reading backup documents")
-AUTHENTICATION = phase("authentication", "Reading authentication inputs")
-UNLOCK = phase("unlock", "Reading shards")
+def pages_then_shards(pages: int, shards: int) -> list[Event]:
+    return [Phase.SOURCE, *scan_of(pages), Phase.AUTHENTICATION, Phase.UNLOCK, *scan_of(shards)]
 
 
-def ignored(count: int) -> dict[str, Any]:
-    return {
-        "code": "WARNING",
-        "message": f"ignored {count} non-shard QR payload(s) while reading shard input",
-        "details": {"ignored_frames": count},
-    }
+def ignored(count: int) -> WorkflowNotice:
+    return WorkflowNotice(
+        code="WARNING",
+        message=f"ignored {count} non-shard QR payload(s) while reading shard input",
+        details={"ignored_frames": count},
+    )
 
 
 @pytest.fixture
@@ -163,7 +143,7 @@ def test_pages_and_shards_are_reported_one_by_one_and_once(
     with event_session(events):
         loaded = RecoverySession().load(request)
 
-    assert events.seen == [SOURCE, *scan_of(4), AUTHENTICATION, UNLOCK, *scan_of(3)]
+    assert events.seen == pages_then_shards(pages=4, shards=3)
     assert loaded.source.frames == small.signed
     assert loaded.shard_frames == shards
     assert loaded.source.input_label == "Backup PDF or images"
@@ -176,7 +156,7 @@ def test_the_phase_of_the_shards_comes_without_any_too(pages: Path, events: Even
     with event_session(events):
         loaded = RecoverySession().load(RecoveryRequest(scan_paths=[pages]))
 
-    assert events.seen == [SOURCE, *scan_of(4), AUTHENTICATION, UNLOCK]
+    assert events.seen == [Phase.SOURCE, *scan_of(4), Phase.AUTHENTICATION, Phase.UNLOCK]
     assert loaded.shard_frames == ()
 
 
@@ -187,7 +167,7 @@ def test_loading_only_the_source_does_not_begin_with_the_shards(
     with event_session(events):
         source = RecoverySession().load_source(RecoveryRequest(scan_paths=[pages]))
 
-    assert events.seen == [SOURCE, *scan_of(4), AUTHENTICATION]
+    assert events.seen == [Phase.SOURCE, *scan_of(4), Phase.AUTHENTICATION]
     assert source.frames == small.signed
 
 
@@ -209,7 +189,7 @@ def test_other_codes_among_the_shards_make_one_notice_with_their_sum(
     # The third file has no shard at all. Among others that have one, it is no error.
     assert loaded.shard_frames == shards[:2]
     assert events.warnings == [ignored(4)]
-    assert events.seen[-1] == ("warning", ignored(4))
+    assert events.seen[-1] == ignored(4)
 
 
 def test_a_shard_among_the_pages_that_is_given_too_is_read_and_reported_twice(
@@ -225,7 +205,7 @@ def test_a_shard_among_the_pages_that_is_given_too_is_read_and_reported_twice(
     with event_session(events):
         loaded = RecoverySession().load(request)
 
-    assert events.seen == [SOURCE, *scan_of(5), AUTHENTICATION, UNLOCK, *scan_of(1)]
+    assert events.seen == pages_then_shards(pages=5, shards=1)
     assert loaded.source.frames == (*small.signed, shards[0])
     assert loaded.shard_frames == shards[:1]
     assert scans.counts["shard-1.png"] == 2
@@ -240,7 +220,7 @@ def test_a_session_on_its_own_scans_every_shard_again_for_another_one(
     with event_session(events):
         session.load(RecoveryRequest(scan_paths=[pages], shard_scan_paths=shard_files[:2]))
 
-    assert events.seen == [UNLOCK, *scan_of(2)]
+    assert events.seen == [Phase.UNLOCK, *scan_of(2)]
     assert (scans.counts["page-1.png"], scans.counts["shard-1.png"]) == (1, 2)
 
 
@@ -249,7 +229,7 @@ def test_signing_key_shards_begin_a_second_reading_of_shards(
     tmp_path: Path, events: Events
 ) -> None:
     sealed = small_backup(sealed=True)
-    task = ReplaceRecoveryDocsTaskState(
+    task = ReplacementRecoveryRequest(
         config_path=DEFAULT_CONFIG_PATH,
         source_paths=[write_scans(tmp_path / "sealed", page=sealed.signed)],
         passphrase=PASSPHRASE,
@@ -261,12 +241,17 @@ def test_signing_key_shards_begin_a_second_reading_of_shards(
     )
 
     with event_session(events):
-        task.execute()
+        replace_recovery_docs(task)
 
-    phases = [event for event in events.seen if event[0] == "phase"]
-    scan = phase("scan", "Scanning backup documents")
-    assert phases[1:6] == [SOURCE, scan, AUTHENTICATION, UNLOCK, UNLOCK]
-    assert phases.count(UNLOCK) == 2
+    phases = [event for event in events.seen if isinstance(event, Phase)]
+    assert phases[1:6] == [
+        Phase.SOURCE,
+        Phase.SCAN,
+        Phase.AUTHENTICATION,
+        Phase.UNLOCK,
+        Phase.UNLOCK,
+    ]
+    assert phases.count(Phase.UNLOCK) == 2
 
 
 # The order of what was read
@@ -315,7 +300,7 @@ def test_a_folder_without_codes(tmp_path: Path, events: Events) -> None:
         RecoverySession().load(RecoveryRequest(scan_paths=[tmp_path / "album"]))
 
     assert str(error.value) == f"scan failed: no QR codes found in scan inputs. {CHECK_THE_PATH}"
-    assert events.seen == [SOURCE, *scan_of(2)]
+    assert events.seen == [Phase.SOURCE, *scan_of(2)]
 
 
 @pytest.mark.usefixtures("scans")
@@ -330,7 +315,7 @@ def test_a_page_file_without_codes_stops_the_scan_there(
     assert str(error.value) == (
         f"scan failed: explicit scan input contains no QR codes: {blank}. {CHECK_THE_PATH}"
     )
-    assert events.seen == [SOURCE, *scan_of(1)]
+    assert events.seen == [Phase.SOURCE, *scan_of(1)]
 
 
 @pytest.mark.usefixtures("scans")
@@ -345,7 +330,7 @@ def test_a_shard_file_without_codes_stops_the_scan_there(
     assert said == (
         f"scan failed: explicit scan input contains no QR codes: {blank}. {CHECK_THE_PATH}"
     )
-    assert events.seen == [SOURCE, *scan_of(4), AUTHENTICATION, UNLOCK, *scan_of(1)]
+    assert events.seen == pages_then_shards(pages=4, shards=1)
 
 
 @pytest.mark.usefixtures("scans")
@@ -355,7 +340,7 @@ def test_a_page_file_with_a_code_of_something_else(
     with event_session(events):
         assert message(RecoveryRequest(scan_paths=[pages, foreign])) == NO_PAYLOAD
 
-    assert events.seen == [SOURCE, *scan_of(5)]
+    assert events.seen == [Phase.SOURCE, *scan_of(5)]
 
 
 @pytest.mark.usefixtures("scans")
@@ -367,7 +352,7 @@ def test_a_shard_file_with_a_code_of_something_else(
     with event_session(events):
         assert message(request) == NO_SHARD_PAYLOAD
 
-    assert events.seen == [SOURCE, *scan_of(4), AUTHENTICATION, UNLOCK, *scan_of(2)]
+    assert events.seen == pages_then_shards(pages=4, shards=2)
 
 
 @pytest.mark.usefixtures("scans")
@@ -429,7 +414,7 @@ def test_a_link_is_refused_as_a_page_and_as_a_shard(pages: Path, tmp_path: Path)
 def test_shards_that_change_while_they_are_read(
     pages: Path, shard_files: list[Path], events: Events
 ) -> None:
-    events.when["unlock"] = lambda: shard_files[1].replace(shard_files[0])
+    events.when[Phase.UNLOCK] = lambda: shard_files[1].replace(shard_files[0])
     request = RecoveryRequest(scan_paths=[pages], shard_scan_paths=shard_files[:1])
 
     with event_session(events):
@@ -440,7 +425,7 @@ def test_shards_that_change_while_they_are_read(
 
 @pytest.mark.usefixtures("scans")
 def test_pages_that_change_while_they_are_read(pages: Path, blank: Path, events: Events) -> None:
-    events.when["authentication"] = lambda: blank.replace(pages / "page-1.png")
+    events.when[Phase.AUTHENTICATION] = lambda: blank.replace(pages / "page-1.png")
 
     with event_session(events):
         said = message(RecoveryRequest(scan_paths=[pages]))
@@ -462,7 +447,7 @@ def test_a_missing_file_comes_before_a_wrong_code_in_an_earlier_one(
         said = message(request)
 
     assert said == f"scan failed: scan path not found: {gone}. {CHECK_THE_PATH}"
-    assert events.seen == [SOURCE, *scan_of(4), AUTHENTICATION, UNLOCK, *scan_of(0)]
+    assert events.seen == pages_then_shards(pages=4, shards=0)
 
 
 @pytest.mark.usefixtures("scans")

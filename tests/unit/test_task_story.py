@@ -6,15 +6,15 @@ from typing import get_args
 
 import pytest
 
+from ethernity.app.desk.defaults import load_saved_settings
+from ethernity.app.desk.held_work import HeldWork, held_work
+from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
+from ethernity.app.desk.task_story import TaskStory, short_held_words, task_story
+from ethernity.app.desk.task_types import TaskKey
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.backup_facts import SheetQuorum
-from ethernity.tasks.held_work import HeldWork, held_work
-from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from ethernity.tasks.saved_defaults import load_saved_settings
-from ethernity.tasks.task_story import TaskStory, short_held_words, task_story
-from ethernity.tasks.task_types import TaskKey
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared.backup_facts import SheetQuorum
 from tests.support.samples import DESIGNS
 
 USUAL = SheetQuorum(required=2, total=3)
@@ -142,9 +142,9 @@ def test_the_settings_are_no_task_with_papers() -> None:
 
 def test_the_short_words_are_the_first_thing_that_a_task_holds(tmp_path) -> None:
     settings = load_saved_settings(DEFAULT_CONFIG_PATH)
-    backup = BackupTaskState(input_paths=[tmp_path / f"{n}" for n in range(1234)])
+    backup = BackupRequest(input_paths=[tmp_path / f"{n}" for n in range(1234)])
     backup.passphrase = "example words only"
-    update = AddFilesTaskState(source_paths=[tmp_path])
+    update = AddFilesRequest(source_paths=[tmp_path])
     update.passphrase = "example words only"
     held = held_work({"backup": backup, "add_files": update}, settings)
     assert [work.words for work in held] == [

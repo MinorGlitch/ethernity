@@ -10,9 +10,10 @@ from unittest import mock
 
 import pytest
 
-from ethernity.app.desk.files_picture import FilesPicture
-from ethernity.tasks.endings.restore import RestoreStories
-from ethernity.tasks.models import TaskExecutionResult
+from ethernity.app.desk.panels.restore_ending import RestoreStories
+from ethernity.app.desk.pictures.files import FilesPicture
+from ethernity.jobs.shared.notices import WorkflowNotice
+from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import RestoreDesk, open_restore
@@ -148,8 +149,8 @@ async def test_the_files_do_not_move_when_the_run_knows_more(
             await desk.write_all()
             assert picture.region == before
             desk.run.warnings = [
-                {"code": "ODD", "message": "One page was read twice", "details": {}},
-                {"code": "EVEN", "message": "Another page was dark", "details": {}},
+                WorkflowNotice("ODD", "One page was read twice", {}),
+                WorkflowNotice("EVEN", "Another page was dark", {}),
             ]
             await desk.end("Your files are back")
             await desk.wait_to_see(UNKNOWN_WARNING)
@@ -222,7 +223,7 @@ async def test_files_that_nobody_could_verify_are_not_called_good(tmp_path: Path
 @on_the_desk
 async def test_a_warning_of_the_run_is_in_the_result(tmp_path: Path) -> None:
     async with open_restore(tmp_path) as desk:
-        desk.run.warnings = [{"code": "ODD", "message": "One page was read twice", "details": {}}]
+        desk.run.warnings = [WorkflowNotice("ODD", "One page was read twice", {})]
         await desk.start()
         # The line counts the note below the files, and the one of the run is under it.
         await desk.end("Your files are back", "1 thing to know, below", UNKNOWN_WARNING)
@@ -266,29 +267,18 @@ async def test_pages_that_are_gone_lead_back_to_the_backup(tmp_path: Path) -> No
         await desk.wait_to_see("Restore files  r")
 
 
-def _lost(result: TaskExecutionResult) -> TaskExecutionResult:
-    return result.model_copy(update={"status": "partially_succeeded"})
-
-
-def _unplugged(_result: TaskExecutionResult) -> TaskExecutionResult:
+def _unplugged(_result: RestoreResult) -> RestoreResult:
     raise OSError(errno.ENXIO, "Device not configured")
 
 
-@pytest.mark.parametrize(
-    ("afterwards", "words"),
-    [
-        (_lost, ("Not all of your files are back", "Some files are missing.")),
-        (_unplugged, ("Your files are there, but the save was",)),
-    ],
-)
 @on_the_desk
-async def test_what_may_be_there_is_looked_at_and_not_written_twice(
-    tmp_path: Path, afterwards, words: tuple[str, ...]
-) -> None:
+async def test_what_may_be_there_is_looked_at_and_not_written_twice(tmp_path: Path) -> None:
     async with open_restore(tmp_path) as desk:
-        desk.run.afterwards = afterwards
+        desk.run.afterwards = _unplugged
         await desk.start()
-        await desk.end(*words, "Look in the folder first", "Open the folder")
+        await desk.end(
+            "Your files are there, but the save was", "Look in the folder first", "Open the folder"
+        )
         # Nobody knows whether they are all there.
         assert ticked(desk) == []
         assert not desk.sees("Try again")

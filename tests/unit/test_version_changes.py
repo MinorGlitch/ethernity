@@ -9,9 +9,8 @@ from pathlib import Path
 import pytest
 from rich.cells import cell_len
 
-from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.backup_reader import changes_between, lacking_between
-from ethernity.tasks.backup_snapshot import (
+from ethernity.app.desk.opening.backup_reader import changes_between, lacking_between
+from ethernity.app.desk.opening.backup_snapshot import (
     BackupSource,
     Change,
     ChangeWords,
@@ -19,9 +18,15 @@ from ethernity.tasks.backup_snapshot import (
     OpenBackupSnapshot,
     count_changes,
 )
-from ethernity.tasks.open_backup import OpenBackup, read_backup
-from ethernity.tasks.rebuild import left_out_note
-from ethernity.tasks.restore import changed_files, changes_inside, files_inside, lacking_note
+from ethernity.app.desk.opening.open_backup import OpenBackup, read_backup
+from ethernity.app.desk.panels.rebuild_facts import left_out_note
+from ethernity.app.desk.panels.restore_facts import (
+    changed_files,
+    changes_inside,
+    files_inside,
+    lacking_note,
+)
+from ethernity.formats.extension_mode import UpdateMode
 from tests.support.backups import (
     LATER,
     PASSPHRASE,

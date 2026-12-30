@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from ethernity.tasks.fingerprint import compare_fingerprint, in_groups
+from ethernity.app.desk.fingerprint_words import compare_fingerprint, in_groups
 
 
 @dataclass(frozen=True)

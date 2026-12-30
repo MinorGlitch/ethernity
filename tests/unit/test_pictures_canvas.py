@@ -10,7 +10,7 @@ from rich.cells import cell_len
 from textual.color import Color
 from textual.geometry import Region
 
-from ethernity.app.desk.pictures import Canvas, letters_of
+from ethernity.app.desk.pictures.canvas import Canvas, letters_of
 from tests.support.cells import Cells, cells_of, hex_of, text_of, words_of
 
 GROUND, PAPER, INK = Color.parse("#101010"), Color.parse("#f0f0f0"), Color.parse("#204060")

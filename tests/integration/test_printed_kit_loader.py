@@ -7,8 +7,8 @@ import zlib
 from itertools import combinations
 from pathlib import Path
 
+from ethernity.jobs.kit import printed, service as kit
 from ethernity.qr.codec import QrConfig
-from ethernity.workflows.kit import printed, service as kit
 
 _ROOT = Path(__file__).resolve().parents[2]
 

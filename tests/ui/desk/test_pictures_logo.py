@@ -10,8 +10,8 @@ import pytest
 from textual.color import Color
 from textual.containers import Horizontal
 
-from ethernity.app.desk.logo import DEEP, LIGHT, LOGO, LOGO_CELLS, PLAIN, Cell, logo_moment
-from ethernity.app.desk.pictures import Logo
+from ethernity.app.desk.pictures.dots import DEEP, LIGHT, LOGO, LOGO_CELLS, PLAIN, Cell, logo_moment
+from ethernity.app.desk.pictures.logo import Logo
 from tests.support.cells import Drawing, OpenStand, drawing, stand
 
 # The free rows of dots above the logo and below it.

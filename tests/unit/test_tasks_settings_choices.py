@@ -4,19 +4,21 @@ from __future__ import annotations
 
 from itertools import product
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from ethernity.app.desk.app import TaskModels
-from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.settings import (
-    SETTING_DESCRIPTORS,
+from ethernity.app.desk import preferences
+from ethernity.app.desk.preferences import (
+    SETTINGS,
     SettingsTaskState,
     read_settings_file,
     save_settings,
 )
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.shared.issues import TaskIssue
 
 
 @pytest.fixture
@@ -43,7 +45,7 @@ def _can_go(row: ChoiceRow) -> bool:
 
 def _changed(outcome: SettingsTaskState | TaskIssue) -> SettingsTaskState:
     assert isinstance(outcome, SettingsTaskState), outcome
-    assert outcome.validate_task().ready
+    assert not outcome.errors()
     return outcome
 
 
@@ -64,7 +66,16 @@ def test_every_saved_setting_has_exactly_one_row() -> None:
     keys = [row.key for row in settings.choice_rows() if isinstance(row, ChoiceRow)]
 
     assert len(keys) == len(set(keys))
-    assert {descriptor.key for descriptor in SETTING_DESCRIPTORS} <= set(keys)
+    assert set(SETTINGS) == set(keys)
+
+
+def test_a_broken_section_uses_its_first_setting_even_when_displayed_later() -> None:
+    settings = _built_in()
+    settings.values["defaults"] = "invalid"
+    issue = settings.errors()[0]
+
+    assert issue.section == "backup_base_dir"
+    assert issue.message == "Input base folder must be an object."
 
 
 def test_the_rows_say_the_values_in_words() -> None:
@@ -241,10 +252,35 @@ def test_values_that_contradict_each_other_can_be_put_back() -> None:
     assert right.paper_size == "A4"
 
 
-def test_a_risky_number_is_no_mistake(config_file: Path) -> None:
+def test_reset_follows_new_errors_and_stops_once_the_settings_are_valid() -> None:
+    # Resetting contradictory shard counts leaves the signing key without recovery shards.
+    wrong = _built_in(
+        backup_shard_count=3,
+        backup_shard_threshold=4,
+        backup_signing_key_mode="sharded",
+        backup_signing_key_shard_count=3,
+        backup_signing_key_shard_threshold=2,
+        ui_quiet=True,
+    )
+    assert [issue.section for issue in wrong.errors()] == ["backup_shard_count"]
+
+    with patch.object(
+        preferences, "assess_config_values", wraps=preferences.assess_config_values
+    ) as assess:
+        result = wrong.with_wrong_values_back()
+
+    assert assess.call_count == 3
+    right = _changed(result)
+    assert _sheets(right) == (None, None, None, None)
+    assert right.setting_value("backup_signing_key_mode") is None
+    assert right.setting_value("ui_quiet") is True
+    assert _sheets(wrong) == (4, 3, 2, 3)
+
+
+def test_a_custom_density_keeps_the_scan_hint_and_allows_other_changes() -> None:
     settings = _changed(_built_in().with_number("qr_chunk_size", "9000"))
 
-    assert not settings.errors()
+    assert _rows(settings)["qr_chunk_size"].hint == "Harder to scan. Test a printed page"
     assert isinstance(settings.stepped("page_size", 1), SettingsTaskState)
 
 

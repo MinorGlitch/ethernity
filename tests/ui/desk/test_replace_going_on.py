@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import ReplacementResult
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import HeldChecks, open_snapshot
@@ -126,7 +126,7 @@ async def test_a_number_that_was_changed_just_before_is_in_the_last_look(tmp_pat
 async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Path) -> None:
     look, made = HeldChecks(), []
 
-    def run(state: ReplaceRecoveryDocsTaskState) -> TaskExecutionResult:
+    def run(state: ReplacementRecoveryRequest) -> ReplacementResult:
         made.append(state.paper_size)
         return shards_saved_at_once(state)
 

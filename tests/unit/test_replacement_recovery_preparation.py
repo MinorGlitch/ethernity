@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,20 +22,22 @@ from ethernity.encoding.framing import Frame
 from ethernity.extensions import recovery as chain_recovery
 from ethernity.extensions.recovery import ValidatedRecoveryHead
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.workflows.recovery.planning import RecoveryPlan
-from ethernity.workflows.recovery.source_state import (
+from ethernity.jobs.replace import service as replacement_service
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import (
+    _recover_replacement_chain,
+    replace_recovery_docs,
+)
+from ethernity.jobs.shared import issue_codes
+from ethernity.jobs.shared.events import CommandError as ApiCommandError
+from ethernity.jobs.shared.recovery.planning import RecoveryPlan
+from ethernity.jobs.shared.recovery.session import RecoverySession
+from ethernity.jobs.shared.recovery.source_state import (
     LoadedRecoveryInputs,
     LoadedRecoverySource,
     recovery_source_fields,
 )
-from ethernity.workflows.replacement_recovery import service as replacement_service
-from ethernity.workflows.replacement_recovery.service import (
-    _recover_replacement_chain,
-    execute_replacement_recovery_operation,
-)
-from ethernity.workflows.shared import issue_codes
-from ethernity.workflows.shared.events import CommandError as ApiCommandError
-from ethernity.workflows.shared.requests import RecoveryRequest, ReplacementRecoveryRequest
+from ethernity.jobs.shared.requests import RecoveryRequest
 from tests.support.backups import (
     PASSPHRASE,
     SETTINGS,
@@ -116,22 +119,25 @@ def _chain() -> SimpleNamespace:
 
 class TestReplacementRecoveryPreparation(unittest.TestCase):
     def test_execute_missing_auth_raises_issue_code(self) -> None:
-        args = ReplacementRecoveryRequest(payloads_file="main.txt")
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        args = ReplacementRecoveryRequest(
+            payloads_file=folder / "main.txt",
+            passphrase=PASSPHRASE,
+            output_dir=folder / "new-shards",
+        )
         with (
             mock.patch(
-                "ethernity.workflows.replacement_recovery.service._load_replacement_input_state",
+                "ethernity.jobs.replace.service._load_replacement_input_state",
                 return_value=_state(),
             ),
             mock.patch(
-                "ethernity.workflows.replacement_recovery.service._build_replacement_recovery_plan",
+                "ethernity.jobs.replace.service._build_replacement_recovery_plan",
                 return_value=SimpleNamespace(auth_payload=None),
             ),
-            mock.patch(
-                "ethernity.workflows.replacement_recovery.service.create_replacement_documents"
-            ) as generate,
+            mock.patch("ethernity.jobs.replace.service.create_replacement_documents") as generate,
             self.assertRaises(ApiCommandError) as caught,
         ):
-            execute_replacement_recovery_operation(args)
+            replace_recovery_docs(args)
 
         self.assertEqual(caught.exception.code, issue_codes.AUTH_REQUIRED)
         generate.assert_not_called()
@@ -143,10 +149,12 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
             "ethernity.extensions.recovery.recover_chain_entries",
             return_value=chain,
         ) as recover:
-            actual = _recover_replacement_chain(plan, debug=True, allow_stale_head=True)
+            actual = _recover_replacement_chain(
+                plan, session=RecoverySession(), allow_stale_head=True
+            )
 
         self.assertIs(actual, chain)
-        recover.assert_called_once_with(plan, debug=True)
+        recover.assert_called_once_with(plan, debug=False)
 
     def test_replacement_requires_stale_head_acknowledgement(self) -> None:
         plan = _plan(import_documents=(object(), object()))
@@ -157,7 +165,7 @@ class TestReplacementRecoveryPreparation(unittest.TestCase):
             ),
             self.assertRaises(ApiCommandError) as caught,
         ):
-            _recover_replacement_chain(plan, debug=False)
+            _recover_replacement_chain(plan, session=RecoverySession(), allow_stale_head=False)
 
         self.assertEqual(caught.exception.code, issue_codes.RECOVERY_HEAD_UNTRUSTED)
         self.assertEqual(caught.exception.details["validated_head_index"], 1)
@@ -172,19 +180,18 @@ def generate(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
     return made
 
 
-def _replace_shards(folder: Path, codes: Sequence[Frame], *, debug: bool = False, **options: Any):
+def _replace_shards(folder: Path, codes: Sequence[Frame], **options: Any):
     """Replace the shards of the backup that has these codes."""
 
-    return execute_replacement_recovery_operation(
+    return replace_recovery_docs(
         ReplacementRecoveryRequest(
             config_path=SETTINGS,
             payloads_file=write_codes(folder / "backup.txt", codes),
             output_dir=folder / "shards",
-            shard_threshold=2,
-            shard_count=2,
+            recovery_threshold=2,
+            recovery_document_count=2,
             **options,
-        ),
-        debug=debug,
+        )
     )
 
 
@@ -203,14 +210,13 @@ def test_a_backup_that_lacks_an_update_gets_no_new_shards(
             (*backup.original.signed, *last.signed),
             passphrase=PASSPHRASE,
             allow_stale_head=True,
-            debug=True,
         )
 
     assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
     assert "recovery head could not be trusted" in caught.value.message
     assert caught.value.details["stage"] == "replay"
     assert caught.value.details["failure_head_doc_hash"] == last.fingerprint
-    recover.assert_called_once_with(mock.ANY, debug=True)
+    recover.assert_called_once_with(mock.ANY, debug=False)
     assert recover.call_args.args[0].doc_hash == backup.original.doc_hash
     generate.assert_not_called()
 
@@ -227,7 +233,7 @@ def test_new_shards_hold_the_passphrase_that_the_old_ones_gave(
     result = _replace_shards(
         tmp_path,
         backup.signed,
-        shard_payload_files=[write_codes(tmp_path / "old-shards.txt", old)],
+        recovery_payload_files=[write_codes(tmp_path / "old-shards.txt", old)],
     )
 
     assert result is generate.return_value
@@ -242,7 +248,7 @@ def test_shards_of_another_backup_give_no_new_ones(tmp_path: Path, generate: moc
     others = write_codes(tmp_path / "others.txt", small_backup(seed=b"o" * 32).sheets())
 
     with pytest.raises(ValueError, match="shard payload doc_id does not match"):
-        _replace_shards(tmp_path, small_backup().signed, shard_payload_files=[others])
+        _replace_shards(tmp_path, small_backup().signed, recovery_payload_files=[others])
 
     generate.assert_not_called()
 

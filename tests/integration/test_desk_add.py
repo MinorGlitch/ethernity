@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader
 
-from ethernity.app.desk.run_screen import RunScreen
+from ethernity.app.desk.screens.run import RunScreen
 from tests.support.commands import run_command
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup

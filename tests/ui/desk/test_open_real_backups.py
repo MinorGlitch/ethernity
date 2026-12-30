@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.task_panel import TaskPanel
-from ethernity.tasks.backup_snapshot import BackupSource
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.panels.task import TaskPanel
 from tests.support.backups import PASSPHRASE, small_backup, write_codes, write_scans
 from tests.support.counting import CountedScans, count_scans
 from tests.support.desk import on_the_desk

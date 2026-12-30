@@ -8,21 +8,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import get_args
+from unittest.mock import Mock
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from ethernity.core.failures import FailureInfo
-from ethernity.render.errors import RenderValidationError
-from ethernity.security import DisposableWorkerError
-from ethernity.tasks.endings import RunStory, StoryAct, StoryButton, StoryStep
-from ethernity.tasks.models import (
-    CreatedDocument,
-    TaskExecutionResult,
-    TaskIssue,
-    TaskValidationError,
-)
-from ethernity.tasks.run_ending import (
+from ethernity.app.desk.execution.endings import RunStory, StoryAct, StoryButton, StoryStep
+from ethernity.app.desk.execution.outcome import (
     EndingKind,
     RunEnding,
     RunFailure,
@@ -37,24 +29,26 @@ from ethernity.tasks.run_ending import (
     error_words,
     key_test_failed,
 )
-from ethernity.tasks.run_progress import KeyTest, RunProgress, StageProgress
-from ethernity.tasks.shown_text import shown_text
+from ethernity.app.desk.execution.progress import KeyTest, RunProgress
+from ethernity.app.desk.shown_text import shown_text
+from ethernity.jobs.add_files.service import AddFilesExecutionResult
+from ethernity.jobs.shared.documents import CreatedDocument
+from ethernity.jobs.shared.events import CommandError
+from ethernity.jobs.shared.issues import TaskIssue, TaskValidationError
+from ethernity.render.errors import RenderValidationError
+from ethernity.security import DisposableWorkerError
 
 SECRET = "correct horse battery staple"
-READING = RunProgress(
-    stages=(StageProgress("Read files", "running"), StageProgress("Save", "waiting"))
-)
+READING = RunProgress(stages=("Read files", "Save"), stage_index=0)
 MAKING = RunProgress(
-    stages=(
-        StageProgress("Read files", "done"),
-        StageProgress("Create and check PDFs", "running"),
-        StageProgress("Save", "waiting"),
-    ),
+    stages=("Read files", "Create and check PDFs", "Save"),
+    stage_index=1,
     document="guide",
     pdfs=6,
 )
 SAVING = RunProgress(
-    stages=(StageProgress("Read files", "done"), StageProgress("Save", "running")),
+    stages=("Read files", "Save"),
+    stage_index=1,
     can_stop=False,
 )
 REDUCED = TaskIssue(code="BACKUP_QR_CHUNK_SIZE_REDUCED", message="Smaller.", severity="warning")
@@ -71,7 +65,7 @@ class Stories:
     error: str = ""
 
     def done(
-        self, kind: SuccessKind, result: TaskExecutionResult, progress: RunProgress
+        self, kind: SuccessKind, result: AddFilesExecutionResult, progress: RunProgress
     ) -> RunStory:
         return replace(self._story(kind, "try_again"), error=self.error)
 
@@ -92,7 +86,7 @@ class Stories:
                 *(StoryStep(act, act=act) for act in acts),
             ),
             buttons=tuple(StoryButton(act, act) for act in acts),
-            first_button=first,
+            focus=first,
         )
 
 
@@ -101,12 +95,19 @@ def stories() -> Stories:
     return Stories()
 
 
-def succeeded(*pages: int | None) -> TaskExecutionResult:
+def succeeded(
+    *pages: int | None, partial: bool = False, left: int | None = None
+) -> AddFilesExecutionResult:
     documents = tuple(
         CreatedDocument(Path(f"backup-1/{number}.pdf"), "sheet", count)
         for number, count in enumerate(pages)
     )
-    return TaskExecutionResult(status="succeeded", message="Created.", documents=documents)
+    return Mock(
+        spec=AddFilesExecutionResult,
+        documents=documents[:left],
+        output_paths=tuple(document.path for document in documents),
+        partial=partial,
+    )
 
 
 def acts(ending: RunEnding) -> list[StoryAct]:
@@ -160,7 +161,7 @@ def test_3_success_without_page_counts(stories: Stories) -> None:
 
 
 def test_4_only_a_part_was_made(stories: Stories) -> None:
-    result = succeeded(2).model_copy(update={"status": "partially_succeeded"})
+    result = succeeded(2, partial=True)
 
     ending = ending_from_result(result, progress=SAVING, saved="there", stories=stories)
 
@@ -170,7 +171,7 @@ def test_4_only_a_part_was_made(stories: Stories) -> None:
 def half_done(stories: Stories, words: str, secret: str = SECRET) -> RunEnding:
     """A run that saved its update, while ``words`` say why the new sheets were not made."""
 
-    result = succeeded(2).model_copy(update={"status": "partially_succeeded"})
+    result = succeeded(2, partial=True)
     stories.error = words
     return ending_from_result(
         result, progress=SAVING, saved="there", stories=stories, secrets=(secret, None)
@@ -184,12 +185,10 @@ def test_4_the_error_of_the_part_that_failed_can_be_shown(stories: Stories) -> N
     assert ending.story.error == ""
 
 
-def with_only(left: int) -> TaskExecutionResult:
+def with_only(left: int) -> AddFilesExecutionResult:
     """A success that made two PDFs and still found ``left`` of them."""
 
-    whole = succeeded(None, None)
-    paths = tuple(document.path for document in whole.documents)
-    return whole.model_copy(update={"output_paths": paths, "documents": whole.documents[:left]})
+    return succeeded(None, None, left=left)
 
 
 @pytest.mark.parametrize(
@@ -234,7 +233,7 @@ def test_a_success_that_left_nothing_is_no_success(
     stories: Stories, left: int, status: str, reports_pdfs: bool
 ) -> None:
     stories.reports_pdfs = reports_pdfs
-    result = with_only(left).model_copy(update={"status": status})
+    result = succeeded(None, None, left=left, partial=status == "partially_succeeded")
 
     ending = ending_from_result(result, progress=SAVING, saved="nothing", stories=stories)
 
@@ -260,17 +259,9 @@ def test_5_stopped(stories: Stories) -> None:
 
     assert (ending.kind, ending.saved, ending.result) == ("stopped", "nothing", None)
     assert acts(ending) == ["try_again", "start_again", "go_back"]
+    assert ending.story.first_button == "go_back"
+    assert not ending.story.risky
     assert steps(ending) == ["Read files", "try_again", "start_again", "go_back"]
-
-
-def test_5_a_result_that_says_it_was_stopped(stories: Stories) -> None:
-    result = TaskExecutionResult(status="cancelled", message="Stopped.")
-
-    ending = ending_from_result(
-        result, progress=MAKING.as_stopping(), saved="unknown", stories=stories
-    )
-
-    assert ending.kind == "stopped"
 
 
 def test_6_failed_before_saving_saved_nothing_whatever_is_there(stories: Stories) -> None:
@@ -309,6 +300,7 @@ def test_10_the_run_ended_without_an_answer(stories: Stories) -> None:
     ending = ending_from_result(result, progress=SAVING, saved="unknown", stories=stories)
 
     assert (ending.kind, ending.result, ending.saved) == ("no_usable_result", None, "unknown")
+    assert stories.failures[0].code == "RUNTIME_ERROR"
     assert ending.detail
     assert acts(ending) == ["go_back"]
 
@@ -319,15 +311,11 @@ def test_10_an_error_without_words_still_has_a_name(stories: Stories) -> None:
     assert (ending.kind, ending.detail) == ("no_usable_result", "RuntimeError")
 
 
-def test_a_result_that_says_it_failed_is_a_failure(stories: Stories) -> None:
-    result = TaskExecutionResult(
-        status="failed", message="It broke.", failure=FailureInfo(code="NOT_FOUND")
-    )
-
-    ending = ending_from_result(result, progress=SAVING, saved="there", stories=stories)
-
-    assert (ending.kind, ending.detail) == ("saved_not_confirmed", "It broke.")
-    assert stories.failures[0].info.code == "NOT_FOUND"
+def test_a_job_error_keeps_its_code_after_saving(stories: Stories) -> None:
+    ending = failed(stories, CommandError(code="NOT_FOUND", message="It broke."), SAVING, "there")
+    assert ending.kind == "saved_not_confirmed"
+    assert ending.detail and "It broke." in ending.detail
+    assert stories.failures[0].code == "NOT_FOUND"
 
 
 def test_a_run_that_finished_after_all_is_a_success_even_when_a_stop_was_asked(
@@ -588,12 +576,14 @@ def test_a_failure_says_where_it_happened(stories: Stories) -> None:
 
 def test_a_refused_choice_keeps_its_own_words(stories: Stories) -> None:
     issue = TaskIssue(code="BACKUP_FILES_REQUIRED", message="Choose files.", section="files")
+    error = TaskValidationError(issue)
 
-    failed(stories, TaskValidationError(issue), READING)
+    failed(stories, error, READING)
 
+    assert error.section == "files"
     (failure,) = stories.failures
     assert (failure.reason, failure.message) == ("not_ready", "Choose files.")
-    assert failure.info.code == "BACKUP_FILES_REQUIRED"
+    assert failure.code == "BACKUP_FILES_REQUIRED"
 
 
 # Whether the task is over
@@ -741,10 +731,13 @@ def refused(stories: Stories, words: str, secret: str) -> RunEnding:
     )
 
 
-def told(stories: Stories, words: str, secret: str) -> RunEnding:
-    result = TaskExecutionResult(status="failed", message=words)
-    return ending_from_result(
-        result, progress=MAKING, saved="nothing", stories=stories, secrets=(secret,)
+def reported(stories: Stories, words: str, secret: str) -> RunEnding:
+    return ending_from_error(
+        CommandError(code="NOT_FOUND", message=words),
+        progress=MAKING,
+        saved="nothing",
+        stories=stories,
+        secrets=(secret,),
     )
 
 
@@ -753,10 +746,10 @@ def told(stories: Stories, words: str, secret: str) -> RunEnding:
     [
         (raised, "failed_before_saving"),
         (refused, "failed_before_saving"),
-        (told, "failed_before_saving"),
+        (reported, "failed_before_saving"),
         (half_done, "partly_done"),
     ],
-    ids=["raised", "refused", "told", "half done"],
+    ids=["raised", "refused", "reported", "half done"],
 )
 def test_a_passphrase_that_is_known_is_never_in_the_ending(
     stories: Stories, ending_with: Callable[[Stories, str, str], RunEnding], kind: EndingKind
@@ -824,6 +817,18 @@ def test_errors_that_cause_each_other_come_to_an_end(stories: Stories) -> None:
     first.__cause__, second.__cause__ = second, first
 
     assert failed(stories, first, MAKING).detail == "ValueError: a\nValueError: b"
+    assert stories.failures[0].code == "RUNTIME_ERROR"
+
+
+def test_implicit_context_can_explain_an_error_without_supplying_its_code(stories: Stories) -> None:
+    error = RuntimeError("destination decrypt signature passphrase")
+    error.__context__ = CommandError("AUTH_SIGNATURE_INVALID", "previous attempt")
+
+    ending = failed(stories, caused(ValueError("failed"), error), MAKING)
+
+    assert ending.detail and "previous attempt" in ending.detail
+    (failure,) = stories.failures
+    assert (failure.code, failure.stage) == ("RUNTIME_ERROR", "Create and check PDFs")
 
 
 # Was it saved
@@ -950,11 +955,8 @@ def test_one_saved_place_is_enough_to_not_run_again(tmp_path: Path) -> None:
 
 
 TESTING = RunProgress(
-    stages=(
-        StageProgress("Create and check PDFs", "done"),
-        StageProgress("Test the key", "running"),
-        StageProgress("Save", "waiting"),
-    ),
+    stages=("Create and check PDFs", "Test the key", "Save"),
+    stage_index=1,
     testing=True,
 )
 

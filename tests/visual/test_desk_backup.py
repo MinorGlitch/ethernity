@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from ethernity.tasks.models import TaskIssue
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.pictures import Picture, check_picture, photograph, pictured_backup
 from tests.support.samples import (
     LARGE_WINDOW,

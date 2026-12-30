@@ -67,12 +67,12 @@ from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC
 from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.formats.manifest import BackupFile, BackupManifest
+from ethernity.jobs.add_files.scope import SelectedInputScope
+from ethernity.jobs.shared.file_inputs import InputFile
+from ethernity.jobs.shared.recovery.models import RecoveryUnlockStatus
+from ethernity.jobs.shared.recovery.planning import RecoveryPlan
+from ethernity.jobs.shared.recovery.source_state import LoadedRecoverySource, recovery_source_fields
 from ethernity.qr.codec import qr_bytes
-from ethernity.workflows.recovery.models import RecoveryUnlockStatus
-from ethernity.workflows.recovery.planning import RecoveryPlan
-from ethernity.workflows.recovery.source_state import LoadedRecoverySource, recovery_source_fields
-from ethernity.workflows.shared.input_scope import SelectedInputScope
-from ethernity.workflows.shared.operation_types import InputFile
 
 QUICK_LOG_N = 10
 _CHUNK = 64 * 1024
@@ -505,8 +505,6 @@ def _scope(files: Mapping[str, bytes]) -> SelectedInputScope:
     return SelectedInputScope(
         base_dir_arg=None,
         input_files=tuple(InputFile(None, path, data, 1) for path, data in files.items()),
-        input_origin="file",
-        input_roots=(),
         exact_paths=tuple(files),
         directory_prefixes=(),
     )

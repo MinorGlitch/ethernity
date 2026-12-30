@@ -9,30 +9,32 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.file_rows import (
+    FileRow,
+    can_be_marked,
+    format_size,
+    is_large_backup,
+    list_folder,
+    measured_row,
+    name_problem,
+    with_shares,
+)
+from ethernity.app.desk.screens import backup_files
 from ethernity.core.bounds import MAX_DECOMPRESSED_PAYLOAD_BYTES, MAX_MANIFEST_FILES
 from ethernity.core.execution_control import (
     ExecutionControl,
     OperationCancelled,
     execution_session,
 )
-from ethernity.tasks.file_scan import (
-    FileRow,
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared.file_scan import (
     InputMeasure,
     MarkLookup,
     add_mark,
-    biggest_files,
-    can_be_marked,
-    format_size,
-    is_large_backup,
-    list_folder,
     mark_state,
     measure_input,
     measure_inputs,
-    measured_row,
-    name_problem,
     remove_mark,
-    rows_by_top_folder,
-    with_shares,
 )
 
 
@@ -191,19 +193,25 @@ def test_a_folder_lists_folders_first_and_one_level_only(tmp_path: Path) -> None
     assert listing.rows[0].key == str(tmp_path / "legal")
 
 
+def _shown(folder: Path, state: BackupRequest) -> tuple[FileRow, ...]:
+    listed = {str(folder): list_folder(folder, state.marked).rows}
+    return backup_files.marked_rows(listed, state, None, {})[str(folder)]
+
+
 def test_a_listing_shows_what_is_marked(tmp_path: Path) -> None:
     deed = _write(tmp_path / "legal" / "deed.pdf")
     codes = _write(tmp_path / "codes.txt")
     _write(tmp_path / "notes.txt")
 
-    listing = list_folder(tmp_path, (deed, codes))
+    rows = _shown(tmp_path, BackupRequest(input_paths=[deed, codes]))
 
-    assert {row.name: row.marked for row in listing.rows} == {
+    assert {row.name: row.marked for row in rows} == {
         "legal": "part",
         "codes.txt": "yes",
         "notes.txt": "no",
     }
-    assert [row.marked for row in list_folder(tmp_path / "legal", (tmp_path,)).rows] == ["yes"]
+    nested = _shown(tmp_path / "legal", BackupRequest(input_dirs=[tmp_path]))
+    assert [row.marked for row in nested] == ["yes"]
 
 
 def _calls(work: Callable[[], object]) -> int:
@@ -231,7 +239,8 @@ def test_listing_a_folder_with_many_marks_takes_no_more_for_each_file(tmp_path: 
         files = [_write(folder / f"{name}.txt") for name in range(number)]
         marked = remove_mark((folder,), files[0])
         assert len(marked) == number - 1
-        calls.append(_calls(lambda folder=folder, marked=marked: list_folder(folder, marked)))
+        state = BackupRequest(input_paths=list(marked))
+        calls.append(_calls(lambda folder=folder, state=state: _shown(folder, state)))
 
     few, many = calls
     assert many < 5 * few
@@ -264,10 +273,10 @@ def test_one_lookup_tells_the_marks_of_many_paths(tmp_path: Path) -> None:
 def test_a_marked_file_that_is_gone_stays_in_the_list(tmp_path: Path) -> None:
     _write(tmp_path / "will.pdf")
 
-    listing = list_folder(tmp_path, (tmp_path / "trust.pdf",))
+    rows = _shown(tmp_path, BackupRequest(input_paths=[tmp_path / "trust.pdf"]))
 
-    assert [(row.name, row.marked, row.problem) for row in listing.rows] == [
-        ("trust.pdf", "yes", "gone"),
+    assert [(row.name, row.marked, row.problem) for row in rows] == [
+        ("trust.pdf", "yes", "missing"),
         ("will.pdf", "no", None),
     ]
 
@@ -278,22 +287,22 @@ def test_a_listing_says_which_rows_cannot_be_used(tmp_path: Path) -> None:
 
     problems = {row.name: row.problem for row in list_folder(tmp_path).rows}
 
-    assert problems == {"copy.pdf": "a link", "deed.pdf": None, "film.raw": "too big"}
+    assert problems == {"copy.pdf": "link", "deed.pdf": None, "film.raw": "too_large"}
 
 
 def test_a_folder_that_cannot_be_listed_says_why(tmp_path: Path) -> None:
-    assert list_folder(tmp_path / "nowhere").problem == "gone"
-    assert list_folder(_write(tmp_path / "deed.pdf")).problem == "not a folder"
+    assert list_folder(tmp_path / "nowhere").problem == "missing"
+    assert list_folder(_write(tmp_path / "deed.pdf")).problem == "not_folder"
 
 
 def test_a_path_that_no_disk_can_have_cannot_be_opened(tmp_path: Path) -> None:
     path = tmp_path / "bad\0name"
 
-    assert list_folder(path).problem == "can't be opened"
+    assert list_folder(path).problem == "unreadable"
     measure = measure_input(path)
     assert (measure.problem, measure.problem_paths) == ("unreadable", (path,))
     row = next(row for row in list_folder(tmp_path, [path]).rows)
-    assert (row.name, row.problem) == ("bad\0name", "can't be opened")
+    assert (row.name, row.problem) == ("bad\0name", "unreadable")
 
 
 def test_a_locked_folder_says_so_in_its_row_and_when_opened(tmp_path: Path) -> None:
@@ -306,7 +315,7 @@ def test_a_locked_folder_says_so_in_its_row_and_when_opened(tmp_path: Path) -> N
     finally:
         locked.chmod(0o700)
 
-    assert (row.problem, listing.problem) == ("can't be opened", "can't be opened")
+    assert (row.problem, listing.problem) == ("unreadable", "unreadable")
 
 
 def test_a_measured_folder_row_gets_its_size_and_count(tmp_path: Path) -> None:
@@ -324,18 +333,18 @@ def test_a_folder_that_was_too_big_to_measure_claims_no_size(tmp_path: Path) -> 
 
     measured = measured_row(row, measure_input(tmp_path / "photos"))
 
-    assert (measured.size, measured.count, measured.problem) == (None, None, "too big")
+    assert (measured.size, measured.count, measured.problem) == (None, None, "too_large")
 
 
 @pytest.mark.parametrize(
     ("row", "can"),
     [
         (FileRow(key="deed", name="deed", folder=False), True),
-        (FileRow(key="film", name="film", folder=False, problem="too big"), False),
+        (FileRow(key="film", name="film", folder=False, problem="too_large"), False),
         # Without this nobody could take its mark off again.
-        (FileRow(key="film", name="film", folder=False, problem="gone", marked="yes"), True),
+        (FileRow(key="film", name="film", folder=False, problem="missing", marked="yes"), True),
         # Something in it can still be good, and marking it is how to find out.
-        (FileRow(key="legal", name="legal", folder=True, problem="can't be opened"), True),
+        (FileRow(key="legal", name="legal", folder=True, problem="unreadable"), True),
     ],
 )
 def test_only_a_file_with_a_problem_can_not_be_marked(row: FileRow, can: bool) -> None:
@@ -383,7 +392,9 @@ def test_biggest_files_come_first_whatever_folder_they_are_in(tmp_path: Path) ->
     film = _write(tmp_path / "photos" / "2026" / "film.raw", 80)
     codes = _write(tmp_path / "codes.txt", 5)
 
-    rows = biggest_files((tmp_path / "legal", tmp_path / "photos", codes))
+    state = BackupRequest(input_dirs=[tmp_path / "legal", tmp_path / "photos"], input_paths=[codes])
+    found = backup_files.flat_files(state.marked, {}, tmp_path)
+    rows = backup_files.marked_rows({"": found}, state, None, {})[""]
 
     assert [(row.key, row.size, row.share, row.marked) for row in rows] == [
         (str(film), 80, 1.0, "yes"),
@@ -392,16 +403,21 @@ def test_biggest_files_come_first_whatever_folder_they_are_in(tmp_path: Path) ->
     ]
 
 
-def test_stored_files_are_grouped_by_their_top_folder() -> None:
-    rows = rows_by_top_folder(
-        [("legal/deed.pdf", 20), ("codes.txt", 5), ("legal/old/will.pdf", 4), ("empty.txt", 0)]
-    )
+def test_the_flat_list_limits_readable_files_before_merging_with_open_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _write(tmp_path / "a", 1)
+    listed = {str(tmp_path): list_folder(tmp_path).rows}
+    first.write_bytes(b"longer")
+    second = _write(tmp_path / "b", 6)
+    extra = _write(tmp_path / "extra", 10)
+    monkeypatch.setattr(backup_files, "MAX_MANIFEST_FILES", 3)
 
-    assert [(row.key, row.folder, row.size, row.count) for row in rows] == [
-        ("legal", True, 24, 2),
-        ("codes.txt", False, 5, None),
-        ("empty.txt", False, 0, None),
-    ]
+    marked = (tmp_path / "missing", first, first, second, extra)
+    rows = backup_files.flat_files(marked, listed, tmp_path)
+
+    # Both reads of a count, the missing file does not. Its fresh size ties with b.
+    assert [(row.name, row.size) for row in rows] == [("a", 6), ("b", 6)]
 
 
 def test_marking_a_folder_takes_over_the_marks_inside_it(tmp_path: Path) -> None:

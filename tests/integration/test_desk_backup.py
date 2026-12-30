@@ -12,8 +12,9 @@ from textual.message import Message
 from textual.notifications import Notify
 
 from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.run_screen import RunScreen
+from ethernity.app.desk.screens.run import RunScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import run_command
 from tests.support.desk import desk, on_the_desk, open_desk, quick_clock, some_records
 
@@ -41,8 +42,8 @@ async def make_backup(records: Path) -> None:
             await opened.until(
                 lambda: opened.sees("Your backup is ready", "enter go"), "the result", timeout=120
             )
-            assert opened.result is not None
-            assert opened.result.status == "succeeded"
+            assert isinstance(opened.result, BackupResult)
+            assert opened.result.doc_hash is not None
             # The result names the whole folder, not "./" as the run does.
             assert f".{os.sep}" not in opened.text.split()
 

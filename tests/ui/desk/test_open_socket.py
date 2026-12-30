@@ -10,22 +10,26 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import Input, Static
 
-from ethernity.app.desk.dialogs import PassphraseDialog, TaskScreen
-from ethernity.app.desk.run_screen import RunJob
-from ethernity.app.desk.task_panel import BarFacts, TaskPanel
-from ethernity.tasks.backup_snapshot import BackupSource
-from ethernity.tasks.endings import StoryAct, StoryButton
-from ethernity.tasks.models import TaskExecutionResult, TaskValidation
-from ethernity.tasks.readiness import Readiness
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.run_ending import RunEnding
+from ethernity.app.desk.execution.endings import StoryAct, StoryButton
+from ethernity.app.desk.execution.job import RunJob
+from ethernity.app.desk.execution.outcome import RunEnding
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.panels.task import TaskPanel
+from ethernity.app.desk.readiness import Readiness
+from ethernity.app.desk.widgets.dialogs import PassphraseDialog
+from ethernity.app.desk.widgets.parts import BarButton
+from ethernity.jobs.restore import service as restore_job
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.documents import CreatedDocument
 from tests.support.desk import on_the_desk, some_records
+from tests.support.new_place_tasks import made_up_restore
 from tests.support.opened_backup import (
     MadeUp,
     OpenedBackup,
@@ -39,30 +43,16 @@ PAPER = Path("/visual-fixtures/restored-files/notes.txt")
 PAGES = BackupSource("folder", (Path("/visual-fixtures/backup-8d44f129"),))
 
 
-class QuickRestore(RestoreTaskState):
-    """A restore that saves in no time, whatever is in the backup."""
-
-    def validate_task(self) -> TaskValidation:
-        return TaskValidation(sections=())
-
-    def prepare_review(self) -> None:
-        """There is nothing to look at."""
-
-    def execute(self) -> TaskExecutionResult:
-        return TaskExecutionResult(status="succeeded", message="restored", output_paths=(PAPER,))
-
-
 def _job(folder: Path) -> RunJob:
     """A job of Restore with the words of a backup. It ends with a way on."""
     job = backup_job(held_backup(some_records(folder)))
     assert isinstance(job.stories, OtherStories)
     buttons = (StoryButton("open_pdfs", "Open the PDFs"), StoryButton("only_sheets", "Only shards"))
     stories = replace(job.stories, ends={"buttons": buttons})
-    return replace(job, task="restore", state=QuickRestore(), stories=stories)
+    return replace(job, task="restore", state=restore_job.RestoreRequest(), stories=stories)
 
 
 class StandIn(TaskPanel):
-    HAS_OPTIONS = True
     DEFAULT_CSS = "StandIn { Input { width: 20; } Static { width: auto; margin: 0 1; } }"
     BINDINGS = [
         Binding("f6", "say('trusted')", "trust unsigned"),
@@ -88,28 +78,25 @@ class StandIn(TaskPanel):
             yield self.words
             yield Static("picture at the right")
 
-    @property
-    def just_typed(self) -> str:
-        return "a note" if self.note.value else ""
+    def show_inputs(self) -> None:
+        desk = self.desk
+        self.shown.append((desk.opened.phase, desk.source_panel._versions.chosen, desk.visit))
+        target = desk.tasks.restore.target
+        self.words.update(f"{desk.here}, {desk.opened.phase}, target {target}")
 
-    def show_task(self) -> None:
-        facts = self.facts
-        assert facts is not None
-        self.shown.append((facts.phase, facts.version, facts.visit))
-        target = self.task_state(RestoreTaskState).target
-        self.words.update(f"{facts.here}, {facts.phase}, target {target}")
-        self.bar = BarFacts(
-            readiness=Readiness("3 files, 17 KB", "ready", blocks=False),
-            button="Restore files",
-            letter="r",
+    def show_bar(self) -> None:
+        self.show_actions(
+            options=(),
+            ready=Readiness("3 files, 17 KB", "ready", blocks=False),
+            button=BarButton("Restore files", "r", self.go_on),
             folder_name="restored-files",
-            place=facts.folder,
+            place=self.desk.folder,
         )
 
     def go_on(self) -> None:
         self.done.append("go on")
-        if self.job is not None:
-            self.post_message(TaskScreen.RunAsked(self.job))
+        if self.job is not None and self._review.ask():
+            self._review.submit(self, self.job)
 
     def change_folder(self) -> None:
         self.done.append("change folder")
@@ -121,12 +108,11 @@ class StandIn(TaskPanel):
         self.came_back.append((ending, act))
 
     def action_say(self, what: str) -> None:
-        assert self.facts is not None
         if what == "trusted":
-            self.facts.opened.allow_unsigned_pages(True)
+            self.desk.opened.allow_unsigned_pages(True)
             self.post_message(self.BackupChanged())
         elif what == "sheets":
-            self.post_message(self.SheetsAsked(signing_key=True))
+            self.post_message(self.SheetsAsked())
         elif what == "task":
             self.post_message(self.TaskAsked("rebuild"))
         else:
@@ -139,8 +125,17 @@ class StandIn(TaskPanel):
 @asynccontextmanager
 async def stand_in(folder: Path, read: MadeUp) -> AsyncIterator[tuple[OpenedBackup, StandIn]]:
     panels = {"restore": StandIn}
-    async with open_backup(folder, read=read, source=PAGES, panels=panels) as opened:
-        yield opened, opened.screen.query_one(StandIn)
+    restored = mock.Mock(
+        spec=BackupResult,
+        qr_path=PAPER,
+        output_paths=(PAPER,),
+        documents=(CreatedDocument(PAPER, "backup", 1),),
+        recovery_check_paths=(),
+        doc_hash=None,
+    )
+    with made_up_restore(lambda _state: restored):
+        async with open_backup(folder, read=read, source=PAGES, panels=panels) as opened:
+            yield opened, opened.screen.query_one(StandIn)
 
 
 @on_the_desk
@@ -188,7 +183,7 @@ async def test_what_a_panel_asks_for_is_done(tmp_path: Path) -> None:
         await opened.desk.until(lambda: opened.host.opened_backup.allow_unsigned, "the change")
         await opened.wait_to_see("picture at the right")
         await opened.press("f7")
-        await opened.wait_to_see("Load signing-key shards", "enter choose")
+        await opened.wait_to_see("Load shards", "enter choose")
         await opened.press("escape")
         await opened.back()
         await opened.press("f9")
@@ -202,14 +197,18 @@ async def test_what_a_panel_asks_for_is_done(tmp_path: Path) -> None:
 
 
 @on_the_desk
-async def test_what_was_typed_in_a_panel_is_named_before_quitting(tmp_path: Path) -> None:
-    async with stand_in(tmp_path, MadeUp(open_snapshot())) as (opened, _panel):
-        await opened.wait_to_see("picture at the right")
-        await opened.type("x")
-        # Also when another task is in front.
-        await opened.press("shift+tab", "2")
-        await opened.press("ctrl+c")
-        await opened.wait_to_see("Quit and lose this?", "a note", "an opened backup")
+async def test_switching_tabs_before_delivery_discards_the_old_review(tmp_path: Path) -> None:
+    async with stand_in(tmp_path, MadeUp(open_snapshot())) as (opened, panel):
+        await opened.wait_to_see("3 files, 17 KB")
+        panel.job = _job(tmp_path)
+        panel.go_on()
+        opened.screen.tab = "add_files"
+        await opened.desk.settle()
+        assert opened.task == "add_files"
+
+        await opened.go_to("1", "restore")
+        panel.go_on()
+        await opened.wait_to_see("Create this backup?", "enter go")
 
 
 @on_the_desk

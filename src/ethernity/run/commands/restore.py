@@ -4,11 +4,22 @@ from pathlib import Path
 
 import click
 
-from ethernity.run.commands.recovery_inputs import recovery_source_fields
-from ethernity.run.execution import run_task
+from ethernity.jobs.restore import service
+from ethernity.jobs.shared.file_summary import display_path, format_count
+from ethernity.run import output
+from ethernity.run.commands.recovery_inputs import (
+    signature_source_summary,
+    source_summary,
+    unlock_input_summary,
+)
+from ethernity.run.execution import command_errors, request_with_defaults
 from ethernity.run.passphrase import passphrase_options, resolve_passphrase
-from ethernity.run.task_state import saved_task_state
-from ethernity.tasks.restore import RestoreTarget, RestoreTaskState
+
+_TRUST_WORDS = {
+    "matched_expected_head": "Matched the trusted full fingerprint",
+    "internally_consistent": "Signatures valid; newer updates may be missing",
+    "unauthenticated": "Restored without verifying authenticity",
+}
 
 
 @click.command()
@@ -21,6 +32,7 @@ from ethernity.tasks.restore import RestoreTarget, RestoreTaskState
 )
 @click.option(
     "--recovery-text",
+    "recovery_text_file",
     type=click.Path(dir_okay=False, path_type=Path),
     help="Recovery text file.",
 )
@@ -78,58 +90,124 @@ from ethernity.tasks.restore import RestoreTarget, RestoreTaskState
 @click.pass_context
 def restore(
     ctx: click.Context,
-    source_paths: tuple[Path, ...],
-    recovery_text: Path | None,
     passphrase: str | None,
     passphrase_file: Path | None,
-    recovery_documents: tuple[Path, ...],
-    payloads_file: Path | None,
-    auth_text_file: Path | None,
-    auth_payloads_file: Path | None,
-    recovery_payload_files: tuple[Path, ...],
     extension_index: int | None,
     extension_doc_hash: str | None,
-    expected_head_doc_hash: str | None,
-    allow_unsigned: bool,
-    output_path: Path | None,
     preview: bool,
     yes: bool,
+    **options: object,
 ) -> None:
     """Restore files."""
 
-    state = saved_task_state(
-        ctx,
-        RestoreTaskState,
-        **recovery_source_fields(
-            source_paths, recovery_text, payloads_file, auth_text_file, auth_payloads_file
+    with command_errors():
+        request = request_with_defaults(
+            ctx.obj,
+            service.RestoreRequest,
+            passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
+            target=_restore_target(extension_index, extension_doc_hash),
+            extension_index=extension_index,
+            extension_doc_hash=extension_doc_hash,
+            **options,
+        )
+        if not _confirm_restore(request, preview=preview, yes=yes):
+            return
+        result = service.restore(request)
+
+    details = [("Verification", _TRUST_WORDS[result.trust_basis])]
+    if result.signing_key_verified:
+        details.append(("Signing key", "Verified against the trusted full fingerprint"))
+    output.print_result(
+        "Files restored.",
+        result.output_paths,
+        (
+            "Check the restored files before deleting any scans or backups. "
+            "Compare with your originals if available.",
         ),
-        passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
-        recovery_documents=list(recovery_documents),
-        recovery_payload_files=list(recovery_payload_files),
-        target=_restore_target(extension_index, extension_doc_hash),
-        extension_index=extension_index,
-        extension_doc_hash=extension_doc_hash,
-        expected_head_doc_hash=expected_head_doc_hash,
-        output_path=output_path,
-        allow_unsigned=allow_unsigned,
-    )
-    run_task(
-        state,
-        not_ready_message="Restore is not ready.",
-        preview=preview,
-        yes=yes,
+        details=details,
     )
 
 
 def _restore_target(
     extension_index: int | None,
     extension_doc_hash: str | None,
-) -> RestoreTarget:
+) -> service.RestoreTarget:
     if extension_index == 0:
         return "original"
     if extension_index is not None or extension_doc_hash is not None:
         return "specific_update"
     return "latest"
+
+
+def _confirm_restore(request: service.RestoreRequest, *, preview: bool, yes: bool) -> bool:
+    issues = request.issues()
+    errors = {issue.code: issue.message for issue in issues if issue.severity == "error"}
+    source = _source_summary(request)
+    missing_source = errors.get("RESTORE_SOURCE_REQUIRED")
+    unlock = unlock_input_summary(request)
+    version = _version(request)
+    signature = (
+        "Unsigned legacy backups allowed"
+        if request.allow_unsigned
+        else "Trusted signatures required"
+    )
+    if request.output_path is None:
+        status, destination = "missing", "No restore folder selected."
+    elif "RESTORE_DESTINATION_INVALID" in errors:
+        status, destination = "blocked", errors["RESTORE_DESTINATION_INVALID"]
+    else:
+        status, destination = "ready", display_path(request.output_path)
+    return output.confirm(
+        preview=preview,
+        yes=yes,
+        job="Restore",
+        sections=(
+            ("Backup source", "missing" if missing_source else "ready", missing_source or source),
+            ("Unlock", "missing" if "RESTORE_UNLOCK_REQUIRED" in errors else "ready", unlock),
+            ("Version", "ready", version),
+            ("Destination", status, destination),
+        ),
+        issues=issues,
+        title="Files to restore",
+        items=(
+            ("Backup source", source),
+            (
+                "Latest fingerprint",
+                "Not provided" if request.expected_head_doc_hash is None else "Provided",
+            ),
+            ("Unlock", unlock),
+            ("Version", version),
+            ("Signature check", signature),
+            (
+                "Verification source",
+                signature_source_summary(request.auth_text_file, request.auth_payloads_file),
+            ),
+        ),
+        warnings=request.warnings(),
+    )
+
+
+def _source_summary(request: service.RestoreRequest) -> str:
+    selection = request.source_selection()
+    if selection is not None and selection.source_kind == "recovery_inputs":
+        return source_summary(selection)
+    if request.source_paths:
+        return format_count(len(request.source_paths), "scanned page")
+    if request.recovery_text_file is not None:
+        return f"Recovery text: {display_path(request.recovery_text_file)}"
+    if request.payloads_file is not None:
+        return f"Backup payload file: {display_path(request.payloads_file)}"
+    return "Load scanned pages, paste recovery text, or load a backup payload file."
+
+
+def _version(request: service.RestoreRequest) -> str:
+    if request.target == "original":
+        return "Initial backup only"
+    if request.target == "latest":
+        return "Newest loaded version"
+    if request.extension_index is not None:
+        return f"Update {request.extension_index}"
+    return "Version matching fingerprint"
 
 
 __all__ = ["restore"]

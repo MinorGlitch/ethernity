@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from ethernity.tasks.models import TaskIssue
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.opened_backup import locked_snapshot, sheet, with_files, with_versions
 from tests.support.pictures import PICTURED, Picture, check_picture, photograph, pictured_restore
 from tests.support.samples import (

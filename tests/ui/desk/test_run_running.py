@@ -9,14 +9,14 @@ import pytest
 from textual.containers import VerticalScroll
 from textual.worker import WorkerFailed
 
-from ethernity.app.desk.dialogs import Confirm
-from ethernity.app.desk.run_screen import PacedReports, run_to_ending
+from ethernity.app.desk.execution.job import run_to_ending
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.execution.review import ReviewedTask
+from ethernity.app.desk.widgets.dialogs import Confirm
 from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.core.execution_control import ExecutionControl
-from ethernity.tasks.reviewed import ReviewedTask
-from ethernity.tasks.run_progress import RunProgress
 from tests.support.desk import on_the_desk, some_records
-from tests.support.runs import PASSPHRASE, HeldClock, OpenRun, backup_job, held_backup, open_run
+from tests.support.runs import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
 from tests.support.samples import USUAL_WINDOW
 
 
@@ -68,9 +68,8 @@ async def test_a_run_ends_with_its_files_and_goes_back(tmp_path: Path) -> None:
         await run.desk.settle()
         assert run.footer == ["go", "open the folder", "home", "help"]
         await run.press("escape")
-        ending = await run.answer()
-        assert (ending.kind, ending.result) == ("done", run.host.result)
-        assert [message.act for message in run.host.left] == [None]
+        ending, act = await run.answer()
+        assert (ending.kind, ending.result, act) == ("done", run.host.result, None)
 
 
 @on_the_desk
@@ -111,7 +110,8 @@ async def test_stopping_before_saving_leaves_no_documents(tmp_path: Path) -> Non
         assert saved(tmp_path) == []
         assert not run.host.busy
         await run.press("escape")
-        assert (await run.answer()).kind == "stopped"
+        ending, act = await run.answer()
+        assert (ending.kind, act) == ("stopped", "go_back")
 
 
 @on_the_desk
@@ -126,58 +126,6 @@ async def test_a_report_on_its_way_does_not_undo_stopping(tmp_path: Path) -> Non
         run.report_again(report)
         await run.desk.settle()
         assert run.sees("Stopping", "Nothing will be saved.")
-
-
-def files_written(done: int, total: int = 300, **more: object) -> RunProgress:
-    return RunProgress(stages=(), files_done=done, files_total=total, **more)
-
-
-def test_file_counts_reach_the_screen_with_a_pause_between_them() -> None:
-    clock, passed = HeldClock(), list[RunProgress]()
-    reports = PacedReports(passed.append, clock)
-
-    for done in range(1, 100):
-        reports(files_written(done))
-    assert [report.files_done for report in passed] == [1]
-
-    clock.now += 0.1
-    reports(files_written(100))
-    reports(files_written(101))
-    assert [report.files_done for report in passed] == [1, 100]
-
-
-def test_the_last_file_reaches_the_screen_without_a_pause() -> None:
-    passed = list[RunProgress]()
-    reports = PacedReports(passed.append, HeldClock())
-
-    for done in range(1, 301):
-        reports(files_written(done))
-
-    assert [report.files_done for report in passed] == [1, 300]
-
-
-@pytest.mark.parametrize("change", [{"can_stop": False}, {"stopping": True}, {"checked": 1}])
-def test_a_report_that_says_more_than_a_file_count_is_never_left_out(
-    change: dict[str, object],
-) -> None:
-    passed = list[RunProgress]()
-    reports = PacedReports(passed.append, HeldClock())
-
-    reports(files_written(1))
-    reports(files_written(2))
-    reports(files_written(3, **change))
-    reports(files_written(3, **change))
-
-    assert passed == [files_written(1), files_written(3, **change), files_written(3, **change)]
-
-
-def test_each_run_paces_its_own_reports() -> None:
-    clock, passed = HeldClock(), list[RunProgress]()
-    PacedReports(passed.append, clock)(files_written(1))
-
-    PacedReports(passed.append, clock)(files_written(2))
-
-    assert [report.files_done for report in passed] == [1, 2]
 
 
 @on_the_desk
@@ -234,8 +182,8 @@ async def test_an_error_becomes_an_ending_without_the_passphrase(tmp_path: Path)
         assert not run.host.busy
         assert saved(tmp_path) == []
         await run.press("escape")
-        ending = await run.answer()
-        assert ending.kind == "failed_before_saving"
+        ending, act = await run.answer()
+        assert (ending.kind, act) == ("failed_before_saving", "go_back")
         assert PASSPHRASE not in ending.detail
         told = " ".join([*run.host.said, *run.host.descriptions, run.desk.text])
         assert "Make the files of the task" in told
@@ -253,7 +201,7 @@ def test_a_fault_of_the_desk_does_not_become_an_ending(tmp_path: Path) -> None:
             raise LookupError("a fault of the desk")
 
     reviewed = ReviewedTask.capture(job.state)
-    with pytest.raises(LookupError, match="a fault of the desk"):
+    with state.run.held_job(), pytest.raises(LookupError, match="a fault of the desk"):
         run_to_ending(job, reviewed, ExecutionControl(), show)
     assert saved(tmp_path) == []
 

@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.app import TaskModels
+from ethernity.app.desk.defaults import load_saved_settings
+from ethernity.app.desk.printing.page_plan import documents_to_make
+from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.render.errors import RenderValidationError
-from ethernity.tasks.page_plan import documents_to_make
-from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import Desk, desk, on_the_desk, some_records
-from tests.support.runs import HeldRun, held_backup
+from tests.support.runs import HeldRun
 from tests.support.samples import USUAL_WINDOW
 
 pytestmark = pytest.mark.portability
@@ -42,13 +42,18 @@ async def desk_with_a_backup(records: Path) -> AsyncIterator[tuple[Desk, HeldRun
     settings.set_setting_value("backup_shard_count", 5)
     settings.save_pending = False
     tasks = TaskModels.fresh(settings)
-    tasks.backup = state = held_backup(records)
-    state.run.prepare(documents_to_make(state).documents)
-    async with desk_in(records, tasks) as opened:
-        try:
-            yield opened, state.run
-        finally:
-            state.run.release()
+    output = records.parent / "paper"
+    output.mkdir()
+    tasks.backup.input_paths = [records / FILES]
+    tasks.backup.output_dir = output
+    run = HeldRun()
+    run.prepare(documents_to_make(tasks.backup).documents)
+    with run.held_job():
+        async with desk_in(records, tasks) as opened:
+            try:
+                yield opened, run
+            finally:
+                run.release()
 
 
 async def finish(opened: Desk, run: HeldRun) -> None:
@@ -273,7 +278,7 @@ async def test_a_press_that_arrives_while_the_desk_closes_starts_nothing(
         await opened.open_new_backup()
         await opened.review()
         # With nothing to lose there is no question, as for a recovery kit.
-        opened.app.tasks = opened.tasks.with_fresh("backup")
+        opened.tasks.reset("backup")
         await opened.ask_to_quit_while_the_button_acts(key)
         await opened.until(lambda: opened.closed, "the desk to close")
         assert run.states == []

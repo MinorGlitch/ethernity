@@ -18,15 +18,15 @@ import unittest
 from ethernity.crypto.document_identity import doc_hash_from_ciphertext
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.recovery.execution import decrypt_manifest_extract_selection
-from ethernity.workflows.recovery.source_state import recovery_source_fields
-from ethernity.workflows.shared import issue_codes
-from ethernity.workflows.shared.events import CommandError as ApiCommandError
+from ethernity.jobs.shared import issue_codes
+from ethernity.jobs.shared.events import CommandError as ApiCommandError
+from ethernity.jobs.shared.recovery.service import execute_recover_plan
+from ethernity.jobs.shared.recovery.source_state import recovery_source_fields
 from tests.support.backups import encrypt_quickly, recovery_plan
 
 
 class TestRecoverExecution(unittest.TestCase):
-    def test_decrypt_manifest_extract_selection_rejects_root_signing_key_mismatch(self) -> None:
+    def test_execute_recover_plan_rejects_root_signing_key_mismatch(self) -> None:
         manifest, payload = build_manifest_and_payload(
             (BackupFile(path="a.txt", data=b"root", mtime=1),),
             sealed=False,
@@ -47,9 +47,9 @@ class TestRecoverExecution(unittest.TestCase):
             ValueError,
             "embedded signing seed does not match the verified root AUTH signing key",
         ):
-            decrypt_manifest_extract_selection(plan, debug=False)
+            execute_recover_plan(plan)
 
-    def test_decrypt_manifest_extract_selection_rejects_unexpected_root_head(self) -> None:
+    def test_execute_recover_plan_rejects_unexpected_root_head(self) -> None:
         signing_seed = b"\x33" * 32
         manifest, payload = build_manifest_and_payload(
             (BackupFile(path="a.txt", data=b"root", mtime=1),),
@@ -70,7 +70,7 @@ class TestRecoverExecution(unittest.TestCase):
         )
 
         with self.assertRaises(ApiCommandError) as caught:
-            decrypt_manifest_extract_selection(plan, debug=False)
+            execute_recover_plan(plan)
 
         self.assertEqual(caught.exception.code, issue_codes.RECOVERY_HEAD_UNTRUSTED)
         self.assertEqual(caught.exception.details["validated_head_index"], 0)

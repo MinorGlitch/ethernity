@@ -5,31 +5,28 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 from random import Random
+from unittest.mock import patch
 
 import pytest
 from pypdf import PdfReader
 
-from ethernity.formats.manifest import BackupFile
-from ethernity.tasks.backup_snapshot import SourceForm
-from ethernity.tasks.held_work import held_work
-from ethernity.tasks.kept_size import KeptSize
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.open_backup import (
+from ethernity.app.desk.held_work import held_work
+from ethernity.app.desk.opening.backup_snapshot import SourceForm
+from ethernity.app.desk.opening.open_backup import (
     BackupSource,
     LoadedVersion,
     OpenBackup,
     OpenBackupSnapshot,
     read_backup,
 )
-from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from ethernity.tasks.rebuild import (
+from ethernity.app.desk.panels.rebuild_facts import (
     BACKUP_NOT_READ,
     DOES_NOT_FIT,
     PAGES_NOT_COUNTED,
     TOO_LARGE,
     NewSheets,
     RebuildCount,
-    RebuildTaskState,
+    RebuiltContents,
     check_rebuild_folder,
     count_rebuild,
     documents_to_rebuild,
@@ -37,16 +34,23 @@ from ethernity.tasks.rebuild import (
     read_contents,
     rebuild_choices,
     rebuild_count_key,
+    rebuild_preview,
     rebuild_readiness,
-    rebuild_rows,
     rebuild_to_run,
     rebuilt_names,
     sheets_to_make,
-    step_print_choice,
     step_rebuild_choice,
 )
-from ethernity.tasks.recovery_inputs import CheckedSheet
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.choices import step_print_choice
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.config._toml_support import load_toml
+from ethernity.formats.manifest import BackupFile, BackupManifest
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.rebuild.service import rebuild
+from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.kept_size import KeptSize
+from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
 from tests.support.backups import (
     PASSPHRASE,
     SETTINGS,
@@ -172,15 +176,18 @@ def test_a_real_rebuild_makes_what_was_counted(tmp_path: Path) -> None:
     # Sheets of an update that is not the newest: the core makes no new ones from them.
     pages = write_scans(tmp_path / "old", backup=backup.signed, sheet=backup.sheets(of=1))
     held, settings = opened(pages), saved_settings()
-    state = RebuildTaskState(design="archive")
-    held.fill("rebuild", state)
+    state = RebuildRequest(design="archive")
+    held.activate("rebuild", state)
     snapshot = held.snapshot
     assert snapshot is not None
 
     run = rebuild_to_run(state, tmp_path)
     key = rebuild_count_key(state, snapshot, settings)
-    count = count_rebuild(run, snapshot, read_contents(run))
-    result = run.execute()
+    contents = read_contents(run)
+    with patch("ethernity.config.load.load_toml", wraps=load_toml) as read:
+        count = count_rebuild(run, snapshot, contents)
+    read.assert_called_once()
+    result = rebuild(run)
 
     assert count.problem is None and count.plan is not None
     made = {path.name: PdfReader(path) for path in result.output_paths}
@@ -198,8 +205,8 @@ def test_a_real_rebuild_leaves_out_the_files_that_the_newest_version_lacks(tmp_p
     # Updates 02 and 03 were made without update 01, which added a photo.
     forked = [frame for document in updates_on_another() for frame in document.signed]
     pages = write_scans(tmp_path / "old", backup=small_backup(updates=1).signed, fork=forked)
-    held, state = opened(pages), RebuildTaskState()
-    held.fill("rebuild", state)
+    held, state = opened(pages), RebuildRequest()
+    held.activate("rebuild", state)
     snapshot = held.snapshot
     assert snapshot is not None and snapshot.newest is not None
 
@@ -215,8 +222,8 @@ def test_a_kept_size_belongs_to_the_version_that_was_read(tmp_path: Path) -> Non
     """The pages on the disk can be those of another version than the snapshot tells."""
 
     held = opened(write_scans(tmp_path / "old", backup=small_backup().signed))
-    state = RebuildTaskState()
-    held.fill("rebuild", state)
+    state = RebuildRequest()
+    held.activate("rebuild", state)
     snapshot = held.snapshot
     assert snapshot is not None
     contents, kept = read_contents(state), KeptSize()
@@ -232,11 +239,36 @@ def test_a_kept_size_belongs_to_the_version_that_was_read(tmp_path: Path) -> Non
 # What is made
 
 
+def test_rebuild_checks_sheet_fit_and_inventory_without_counting_sheets() -> None:
+    state = RebuildRequest(config_path=SETTINGS, design="sentinel")
+    snapshot = with_sheets(*sheets(), *sheets(kind="signing_key"))
+    contents = RebuiltContents(
+        NEWEST,
+        BackupManifest(created_at=0, signing_seed=bytes(32), files=()),
+        (BackupFile("note.txt", b"note", 1),),
+        PASSPHRASE,
+    )
+
+    count = count_rebuild(state, snapshot, contents)
+
+    assert count.problem is None and count.plan is not None
+    assert [doc.kind for doc in count.plan.documents] == ["backup", "guide", "inventory"]
+    assert count.plan.documents[-1].pages == 3
+    too_long = replace(contents, passphrase="z" * 4000)
+    assert count_rebuild(state, snapshot, too_long) == RebuildCount(problem=DOES_NOT_FIT)
+
+
 def test_new_sheets_are_named_without_a_number() -> None:
-    state = RebuildTaskState(design="archive")
+    state = RebuildRequest(design="archive")
     snapshot = with_sheets(*sheets(), *sheets(kind="signing_key"))
 
-    rows = rebuild_rows(documents_to_rebuild(state), sheets_to_make(snapshot), counting=False)
+    plan = documents_to_rebuild(state)
+    rows, documents = rebuild_preview(plan, sheets_to_make(snapshot), counting=False)
+    assert documents == (
+        *plan.documents,
+        DocumentPages(kind="sheet", pages=None, number=1),
+        DocumentPages(kind="signing_sheet", pages=None, number=1),
+    )
 
     assert [(row.name, row.pages) for row in rows] == [
         ("Backup", None),
@@ -247,7 +279,11 @@ def test_new_sheets_are_named_without_a_number() -> None:
 
 
 def test_the_paper_with_the_passphrase_is_named() -> None:
-    rows = rebuild_rows(THREE_PDFS, NewSheets(), counting=False)
+    counted = replace(THREE_PDFS.documents[0], codes=34)
+    plan = replace(THREE_PDFS, documents=(counted, *THREE_PDFS.documents[1:]))
+    rows, documents = rebuild_preview(plan, NewSheets(), counting=False)
+    assert documents == THREE_PDFS.documents
+    assert plan.documents[0].codes == 34
 
     assert [(row.name, row.chip) for row in rows] == [
         ("Backup", ""),
@@ -269,9 +305,9 @@ def ready(
     folder: TaskIssue | None = None,
     problem: TaskIssue | None = None,
 ):
-    state = RebuildTaskState()
+    state = RebuildRequest()
     if agreed:
-        state.agree_to_print_passphrase(snapshot)
+        state.agree_to_print_passphrase(snapshot.newest.fingerprint if snapshot.newest else None)
     count = RebuildCount(plan=plan, problem=problem)
     return rebuild_readiness(state, snapshot, count, asks_newest=asks_newest, folder_check=folder)
 
@@ -286,13 +322,12 @@ def test_it_asks_about_the_newest_version_and_about_the_passphrase() -> None:
 
 
 def test_the_answer_is_for_one_newest_version() -> None:
-    state = RebuildTaskState()
-    state.agree_to_print_passphrase(SNAPSHOT)
-    newer = replace(SNAPSHOT.versions[2], fingerprint="dd" * 32)
-    changed = replace(SNAPSHOT, versions=(*SNAPSHOT.versions[:2], newer))
+    state = RebuildRequest()
+    state.agree_to_print_passphrase(NEWEST)
 
-    assert state.may_print_passphrase(SNAPSHOT)
-    assert not state.may_print_passphrase(changed)
+    assert state.may_print_passphrase(NEWEST)
+    assert not state.may_print_passphrase("dd" * 32)
+    assert not state.may_print_passphrase(None)
 
 
 def test_it_says_how_many_pages_come_out() -> None:
@@ -345,7 +380,7 @@ def test_pages_without_a_count_say_what_helps(problem: TaskIssue, again: bool) -
 def test_it_can_not_save_into_the_old_backup(tmp_path: Path) -> None:
     old = tmp_path / "old"
     old.mkdir()
-    state = RebuildTaskState(backup_folder=old)
+    state = RebuildRequest(backup_folder=old)
 
     issue = check_rebuild_folder(state, old / "new")
 
@@ -354,7 +389,7 @@ def test_it_can_not_save_into_the_old_backup(tmp_path: Path) -> None:
 
 
 def test_the_usual_folder_is_no_work_to_lose(tmp_path: Path) -> None:
-    state = RebuildTaskState()
+    state = RebuildRequest()
 
     run = rebuild_to_run(state, tmp_path)
 
@@ -366,7 +401,7 @@ def test_the_usual_folder_is_no_work_to_lose(tmp_path: Path) -> None:
 
 
 def test_the_density_goes_up_and_down_and_back_to_the_saved_one() -> None:
-    state, backup, settings = RebuildTaskState(), OpenBackup(), saved_settings()
+    state, backup, settings = RebuildRequest(), OpenBackup(), saved_settings()
 
     def density():
         rows = rebuild_choices(state, backup, settings)
@@ -382,7 +417,7 @@ def test_the_density_goes_up_and_down_and_back_to_the_saved_one() -> None:
 
 
 def test_the_signatures_can_come_from_a_file_of_their_own(tmp_path: Path) -> None:
-    state, backup, settings = RebuildTaskState(), OpenBackup(), saved_settings()
+    state, backup, settings = RebuildRequest(), OpenBackup(), saved_settings()
     backup.load(BackupSource("folder", (tmp_path,)))
     assert rebuild_choices(state, backup, settings)[0].value == "the backup"
 
@@ -394,9 +429,10 @@ def test_the_signatures_can_come_from_a_file_of_their_own(tmp_path: Path) -> Non
 
 
 def test_the_design_and_the_paper_go_round() -> None:
-    state = RebuildTaskState(design="archive", paper_size="A4")
+    state = RebuildRequest(design="archive", paper_size="A4")
 
-    step_print_choice(state, "design", ("archive", "forge", "sentinel"), -1)
-    step_print_choice(state, "paper_size", ("A4", "Letter"), 1)
+    settings = SettingsTaskState(options={"render_styles": ("archive", "forge", "sentinel")})
+    step_print_choice(state, settings, "design", -1)
+    step_print_choice(state, settings, "paper_size", 1)
 
     assert (state.design, state.paper_size) == ("sentinel", "LETTER")

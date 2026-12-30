@@ -28,19 +28,20 @@ from textual.pilot import Pilot
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Input, Label
 
-from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.backup import Backup
-from ethernity.app.desk.controls import FileTree
-from ethernity.app.desk.dialogs import DeskDialog
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.execution.outcome import RunResult
 from ethernity.app.desk.help import Help
-from ethernity.app.desk.kit import Kit
-from ethernity.app.desk.open_desk import OpenDesk
-from ethernity.app.desk.picker import Picker
-from ethernity.app.desk.pictures import Fan, PageFan
+from ethernity.app.desk.pictures.fan import Fan, PageFan
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.screens.backup import Backup
+from ethernity.app.desk.screens.kit import Kit
+from ethernity.app.desk.screens.opened import OpenDesk
 from ethernity.app.desk.settings import Settings
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.widgets.controls import FileTree
+from ethernity.app.desk.widgets.dialogs import DeskDialog
+from ethernity.app.desk.widgets.picker import Picker
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.settings import SettingsTaskState
 from tests.support.waiting import HANDLED, PATIENCE, hear_every_message
 
 # The smallest window that shows the desk. Written out here, so that a change of it is noticed.
@@ -217,7 +218,7 @@ class Desk:
         return self.app.tasks
 
     @property
-    def result(self) -> TaskExecutionResult | None:
+    def result(self) -> RunResult | None:
         return self.app.result
 
     @property
@@ -434,7 +435,7 @@ class OpenDialog:
             screen = self.host.screen
             if not isinstance(screen, Picker):
                 return False
-            return bool(screen.rows) or screen.empty or screen.refusal is not None
+            return screen.refusal is not None or any(tree.listed for tree in screen.query(FileTree))
 
         await self.desk.until(
             lambda: self.sees(question) and listed(), f"the picker for {question!r}"

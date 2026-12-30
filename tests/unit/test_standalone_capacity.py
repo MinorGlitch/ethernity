@@ -19,15 +19,15 @@ from ethernity.extensions.build import build_extension
 from ethernity.extensions.chain import AuthenticatedExtensionChainLink, replay_authenticated_chain
 from ethernity.formats import document_codec, payload_codec
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.add_files.capacity import require_rebuildable_result
-from ethernity.workflows.add_files.errors import AddFilesWorkflowError
-from ethernity.workflows.add_files.request import AddFilesRequest
-from ethernity.workflows.add_files.service import assess_add_files
-from ethernity.workflows.backup.execution import _prepare_backup_document
-from ethernity.workflows.shared import issue_codes, standalone
-from ethernity.workflows.shared.input_scope import SelectedInputScope
-from ethernity.workflows.shared.operation_types import InputFile
-from tests.support.backups import auth_frame, encrypt_quickly
+from ethernity.jobs.add_files.capacity import require_rebuildable_result
+from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.scope import SelectedInputScope
+from ethernity.jobs.add_files.service import assess_add_files
+from ethernity.jobs.shared import issue_codes, standalone
+from ethernity.jobs.shared.backup import _prepare_backup_document
+from ethernity.jobs.shared.file_inputs import InputFile
+from tests.support.backups import auth_frame, encrypt_quickly, write_codes
 
 SMALL_LIMIT = 10 * 1024
 SIGNING_SEED = b"s" * 32
@@ -75,8 +75,6 @@ def _scope(path: str, data: bytes) -> SelectedInputScope:
     return SelectedInputScope(
         base_dir_arg=None,
         input_files=(InputFile(source_path=None, relative_path=path, data=data, mtime=1),),
-        input_origin="file",
-        input_roots=(),
         exact_paths=(path,),
         directory_prefixes=(),
     )
@@ -237,20 +235,20 @@ def test_assessment_rejects_overgrown_merged_state_without_publishing(tmp_path: 
     addition.write_bytes(added_bytes)
     assessment = assess_add_files(
         AddFilesRequest(
-            config_path=str(DEFAULT_CONFIG_PATH),
-            frames=frames,
+            config_path=DEFAULT_CONFIG_PATH,
+            payloads_file=write_codes(tmp_path / "source.txt", frames),
             passphrase=PASSPHRASE,
             expected_head_doc_hash=doc_hash.hex(),
-            input_paths=(str(addition),),
-            base_directory=str(tmp_path),
-            output_dir=str(tmp_path / "output-parent" / "update"),
+            input_paths=[addition],
+            base_dir=tmp_path,
+            output_dir=tmp_path / "output-parent" / "update",
         )
     )
     assert not assessment.ready
     assert assessment.issues[0].code == issue_codes.ADD_FILES_NOT_REBUILDABLE
     assert assessment.issues[0].details["stage"] == "rebuild_capacity"
     assert addition.read_bytes() == added_bytes
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["second.bin"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["second.bin", "source.txt"]
 
 
 def test_capacity_uses_compression_instead_of_rejecting_large_raw_files() -> None:

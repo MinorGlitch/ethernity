@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.opening.backup_reader import read_backup
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenTask
+from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.backup_reader import read_backup
-from ethernity.tasks.backup_snapshot import BackupSource, OpenTask
-from ethernity.tasks.open_backup import OpenBackup
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
 Pages = dict[str, tuple]

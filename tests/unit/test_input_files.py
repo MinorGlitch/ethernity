@@ -20,28 +20,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ethernity.workflows.shared import file_inputs
-from ethernity.workflows.shared.file_inputs import directory_root_label, load_input_files
-
-
-class _FakeProgress:
-    def __init__(self) -> None:
-        self._next_id = 0
-        self.events: list[tuple[str, object]] = []
-
-    def add_task(self, description: str, total=None) -> int:
-        self._next_id += 1
-        self.events.append(("add", (description, total)))
-        return self._next_id
-
-    def update(self, task_id: int, **kwargs) -> None:
-        self.events.append(("update", (task_id, kwargs)))
-
-    def refresh(self) -> None:
-        self.events.append(("refresh", None))
-
-    def advance(self, task_id: int) -> None:
-        self.events.append(("advance", task_id))
+from ethernity.jobs.shared import file_inputs
+from ethernity.jobs.shared.events import Event, FilesRead, event_session
+from ethernity.jobs.shared.file_inputs import directory_root_label, load_input_files
 
 
 def _changed(**names: object):
@@ -274,19 +255,19 @@ class TestInputFiles(unittest.TestCase):
         for idx in range(11):
             self._file(f"root/file-{idx}.txt")
 
-        progress = _FakeProgress()
-        entries, _, input_origin, input_roots = load_input_files(
-            [], [str(self.folder / "root")], None, allow_stdin=False, progress=progress
-        )
+        events: list[Event] = []
+        with event_session(events.append):
+            entries, _, input_origin, input_roots = load_input_files(
+                [], [str(self.folder / "root")], None, allow_stdin=False
+            )
 
         self.assertEqual(len(entries), 11)
         self.assertEqual(input_origin, "directory")
         self.assertEqual(input_roots, ["root"])
-        update_events = [event for event in progress.events if event[0] == "update"]
-        self.assertTrue(update_events)
-        descriptions = [payload[1].get("description", "") for _, payload in update_events]
-        self.assertTrue(any("Scanning input files..." in desc for desc in descriptions))
-        self.assertTrue(any("Reading input files..." in desc for desc in descriptions))
+        self.assertEqual(
+            events,
+            [FilesRead(i) for i in range(1, 12)] + [FilesRead(i, 11) for i in range(11)],
+        )
 
     def test_mixed_origin_file_and_directory(self) -> None:
         single = self._file("single.txt")

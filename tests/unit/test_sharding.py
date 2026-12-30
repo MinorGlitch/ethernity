@@ -38,7 +38,7 @@ from ethernity.crypto.sharding import (
 )
 from ethernity.crypto.signing import SHARD_SET_ID_LEN, generate_signing_keypair, sign_shard
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
-from ethernity.workflows.recovery.keys import passphrase_from_shard_frames
+from ethernity.jobs.shared.recovery.keys import passphrase_from_shard_frames
 
 TEST_SHARD_SET_ID = b"s" * SHARD_SET_ID_LEN
 

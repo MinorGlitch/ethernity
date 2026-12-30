@@ -7,33 +7,31 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.backup_snapshot import Signatures
-from ethernity.tasks.held_work import held_work
-from ethernity.tasks.open_backup import (
+from ethernity.app.desk.held_work import held_work
+from ethernity.app.desk.opening.backup_snapshot import Signatures
+from ethernity.app.desk.opening.open_backup import (
     BackupSource,
     LoadedVersion,
     OpenBackup,
     OpenBackupSnapshot,
     read_backup,
 )
-from ethernity.tasks.restore import (
-    RestoreTaskState,
+from ethernity.app.desk.panels.restore_facts import (
     check_restore_folder,
-    choose_version,
     chosen_version,
     files_inside,
     find_files,
-    follow_opened_backup,
     new_restore_folder,
     restore_choices,
     restore_folder_in,
     restore_readiness,
     restore_to_run,
     step_restore_choice,
-    was_verified,
 )
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.formats.extension_mode import UpdateMode
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.restore.service import RestoreRequest, restore
 from tests.support.backups import FILES, PASSPHRASE, UPDATES, small_backup, write_codes
 
 
@@ -52,11 +50,11 @@ def snapshot_of(backup: OpenBackup) -> OpenBackupSnapshot:
     return backup.snapshot
 
 
-@pytest.fixture(scope="module")
-def updated(tmp_path_factory: pytest.TempPathFactory) -> OpenBackup:
+@pytest.fixture
+def updated(tmp_path: Path) -> OpenBackup:
     """An original with two updates."""
 
-    path = tmp_path_factory.mktemp("updated") / "codes.txt"
+    path = tmp_path / "codes.txt"
     write_codes(path, small_backup(updates=2).signed)
     return opened(BackupSource("export", (path,)), passphrase=PASSPHRASE)
 
@@ -71,9 +69,9 @@ def unsigned(tmp_path_factory: pytest.TempPathFactory) -> OpenBackup:
     return opened(source, passphrase=PASSPHRASE, allow_unsigned=True)
 
 
-def restore_from(backup: OpenBackup, folder: Path | None = None) -> RestoreTaskState:
-    state = RestoreTaskState(output_path=folder)
-    follow_opened_backup(state, backup)
+def restore_from(backup: OpenBackup, folder: Path | None = None) -> RestoreRequest:
+    state = RestoreRequest(output_path=folder)
+    backup.activate("restore", state)
     return state
 
 
@@ -90,10 +88,10 @@ def test_the_newest_version_is_restored_unless_another_is_chosen(
 ) -> None:
     state = restore_from(updated, tmp_path / "out")
 
-    result = restore_to_run(state, snapshot_of(updated)).execute()
+    result = restore(restore_to_run(state, snapshot_of(updated)))
 
     assert written(tmp_path / "out") == {**FILES, **UPDATES[0], **UPDATES[1]}
-    assert was_verified(result)
+    assert result.trust_basis == "internally_consistent"
 
 
 @pytest.mark.parametrize(
@@ -102,11 +100,11 @@ def test_the_newest_version_is_restored_unless_another_is_chosen(
 def test_an_older_version_can_be_restored(
     updated: OpenBackup, tmp_path: Path, index: int, files: dict[str, bytes]
 ) -> None:
+    assert updated.choose_version(index) is None
     state, snapshot = restore_from(updated, tmp_path / "out"), snapshot_of(updated)
     state.expected_head_doc_hash = snapshot.versions[2].fingerprint
 
-    assert choose_version(state, snapshot, index) is None
-    restore_to_run(state, snapshot).execute()
+    restore(restore_to_run(state, snapshot))
 
     assert written(tmp_path / "out") == files
     assert chosen_version(state, snapshot) == snapshot.versions[index]
@@ -118,15 +116,14 @@ def test_unsigned_pages_restore_the_original_and_say_so(
 ) -> None:
     state, snapshot = restore_from(unsigned, tmp_path / "out"), snapshot_of(unsigned)
 
-    refused = choose_version(state, snapshot, 1)
+    refused = unsigned.choose_version(1)
     ready = restore_readiness(state, unsigned, None)
-    result = restore_to_run(state, snapshot).execute()
+    result = restore(restore_to_run(state, snapshot))
 
-    assert refused is not None
-    assert refused.message == "Update 01: needs signatures."
+    assert refused == "Update 01: needs signatures."
     assert ready.detail == ("Update 01 is left out. Nobody can tell if these pages were changed")
     assert written(tmp_path / "out") == FILES
-    assert not was_verified(result)
+    assert result.trust_basis == "unauthenticated"
 
 
 @pytest.mark.parametrize(
@@ -144,7 +141,7 @@ def test_a_wrong_signature_is_not_called_a_missing_one(
     found = replace(snapshot_of(updated), signatures=signatures, unsigned=True)
     backup.store(backup.reading(), found)
 
-    ready = restore_readiness(RestoreTaskState(output_path=tmp_path), backup, None)
+    ready = restore_readiness(RestoreRequest(output_path=tmp_path), backup, None)
 
     assert (ready.blocks, ready.detail) == (False, words)
 
@@ -157,7 +154,7 @@ def test_a_version_before_a_gap_can_be_restored(tmp_path: Path) -> None:
     state = restore_from(found, tmp_path / "out")
 
     ready = restore_readiness(state, found, None)
-    restore_to_run(state, snapshot_of(found)).execute()
+    restore(restore_to_run(state, snapshot_of(found)))
 
     assert (ready.blocks, ready.detail) == (False, "Update 02 is left out")
     assert written(tmp_path / "out") == FILES
@@ -181,7 +178,7 @@ def test_sheets_that_can_not_be_used_do_not_stop_the_right_ones(tmp_path: Path) 
     state = restore_from(found, tmp_path / "out")
     assert not restore_readiness(state, found, None).blocks
 
-    restore_to_run(state, snapshot_of(found)).execute()
+    restore(restore_to_run(state, snapshot_of(found)))
 
     assert written(tmp_path / "out") == FILES
 
@@ -192,21 +189,38 @@ def test_sheets_among_the_pages_are_enough_to_restore(tmp_path: Path) -> None:
     found = opened(BackupSource("export", (pages,)), passphrase=None)
     state = restore_from(found, tmp_path / "out")
 
-    restore_to_run(state, snapshot_of(found)).execute()
+    restore(restore_to_run(state, snapshot_of(found)))
 
     assert written(tmp_path / "out") == FILES
 
 
-def test_another_backup_starts_at_its_newest_version(updated: OpenBackup) -> None:
-    state, snapshot = restore_from(updated), snapshot_of(updated)
-    choose_version(state, snapshot, 1)
+def test_an_unloaded_version_leaves_the_current_choice_alone(updated: OpenBackup) -> None:
+    assert updated.choose_version(0) is None
+    assert updated.choose_version(99) == "It isn't loaded."
+    state = restore_from(updated)
+    assert state.target == "original"
 
-    follow_opened_backup(state, updated)
+    assert updated.choose_version(2) is None
+    updated.activate("restore", state)
+    assert (state.target, state.extension_index) == ("latest", None)
+
+
+def test_only_the_same_backup_keeps_the_chosen_version_across_tabs(updated: OpenBackup) -> None:
+    assert updated.choose_version(1) is None
+    state = restore_from(updated)
     assert state.extension_index == 1
 
-    other = OpenBackup()
-    other.load(BackupSource("files", (Path("other.pdf"),)))
-    follow_opened_backup(state, other)
+    other = AddFilesRequest()
+    updated.activate("add_files", other)
+    assert (state.target, state.extension_index) == ("latest", None)
+    updated.activate("restore", state)
+    assert state.extension_index == 1
+
+    updated.activate("add_files", other)
+    updated.close()
+    assert held_work({"restore": state, "add_files": other}, SettingsTaskState()) == ()
+    updated.load(BackupSource("files", (Path("other.pdf"),)))
+    updated.activate("restore", state)
     assert (state.target, state.extension_index) == ("latest", None)
 
 
@@ -237,6 +251,34 @@ def test_every_folder_of_a_version_can_be_listed() -> None:
         "letters/two.md": 1,
         "letters/old/one.md": 0.5,
     }
+
+
+def test_interleaved_folders_keep_the_order_and_totals_of_their_first_entries() -> None:
+    version = version_with(
+        ("initial", 0),
+        ("z/plain", 10),
+        ("a/inside", 12),
+        ("last", 3),
+        ("z/sub/b", 4),
+        ("z/sub/a", 0),
+    )
+    inside = files_inside(version)
+
+    assert tuple(inside.listed) == ("", "z", "z/sub", "a")
+    assert [(row.key, row.folder, row.size, row.count) for row in inside.rows] == [
+        ("z", True, 14, 3),
+        ("a", True, 12, 1),
+        ("initial", False, 0, None),
+        ("last", False, 3, None),
+    ]
+    assert [row.name for row in inside.listed["z"]] == ["sub", "plain"]
+    assert [(row.name, row.share) for row in inside.listed["z/sub"]] == [("b", 4 / 12), ("a", 0)]
+
+
+def test_an_empty_version_keeps_the_root_and_zero_bytes_have_no_bar() -> None:
+    assert files_inside(version_with()).listed == {"": ()}
+    empty = files_inside(version_with(("empty", 0), ("dir/empty", 0)))
+    assert all(row.share is None for rows in empty.listed.values() for row in rows)
 
 
 def test_of_many_files_the_folders_are_compared() -> None:
@@ -271,7 +313,7 @@ def test_an_empty_folder_is_used_and_in_any_other_a_new_one_is_made(tmp_path: Pa
 
 def test_a_new_folder_is_offered_and_does_not_count_as_a_choice(tmp_path: Path) -> None:
     (tmp_path / "restored-files").mkdir()
-    state, defaults = RestoreTaskState(), SettingsTaskState()
+    state, defaults = RestoreRequest(), SettingsTaskState()
 
     state.take_default_folder(new_restore_folder(tmp_path))
     assert state.output_path == tmp_path / "restored-files-2"
@@ -309,7 +351,7 @@ def test_the_folder_has_to_be_new_or_empty(tmp_path: Path, make, words: str | No
 
 
 def test_readiness_names_the_next_thing_to_do(updated: OpenBackup, tmp_path: Path) -> None:
-    state, backup = RestoreTaskState(), OpenBackup()
+    state, backup = RestoreRequest(), OpenBackup()
     assert restore_readiness(state, backup, None).words == "Open a backup first"
 
     backup.load(BackupSource("files", (Path("page.pdf"),)))
@@ -331,7 +373,7 @@ def test_a_folder_that_can_not_be_used_has_a_way_out(updated: OpenBackup, tmp_pa
     write_codes(tmp_path / "old.txt", ())
 
     stuck = restore_readiness(
-        RestoreTaskState(output_path=tmp_path), updated, check_restore_folder(tmp_path)
+        RestoreRequest(output_path=tmp_path), updated, check_restore_folder(tmp_path)
     )
 
     assert (stuck.words, stuck.detail) == ("Can't save here", "there are files in it already")
@@ -342,8 +384,8 @@ def test_a_folder_that_can_not_be_used_has_a_way_out(updated: OpenBackup, tmp_pa
 def test_a_version_that_can_not_be_used_any_more_has_to_be_chosen_again(
     updated: OpenBackup,
 ) -> None:
+    assert updated.choose_version(1) is None
     state, snapshot = restore_from(updated), snapshot_of(updated)
-    choose_version(state, snapshot, 1)
     without = replace(snapshot, versions=(snapshot.versions[0], snapshot.versions[2]))
 
     assert chosen_version(state, without) is None

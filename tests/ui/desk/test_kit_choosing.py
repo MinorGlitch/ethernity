@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ethernity.tasks.kit import KitCount, KitVariant, PrintKitTaskState
-from ethernity.tasks.models import TaskIssue
+from ethernity.jobs.kit.service import KitCount, KitRequest, KitVariant
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.desk import on_the_desk
 from tests.support.samples import LARGE_WINDOW
 from tests.support.screens import HeldKitCount, open_kit
@@ -136,7 +136,7 @@ async def test_a_wide_window_names_the_density_beside_the_button(tmp_path: Path)
 
 @on_the_desk
 async def test_a_kit_that_can_not_be_printed_says_why_and_goes_no_further(tmp_path: Path) -> None:
-    def refuse(state: PrintKitTaskState, variant: KitVariant) -> KitCount:
+    def refuse(state: KitRequest, variant: KitVariant) -> KitCount:
         issue = TaskIssue(code="KIT_CODES_TOO_LARGE", message="Change it in More options.")
         return KitCount(key=state.count_key(variant), problem=issue)
 

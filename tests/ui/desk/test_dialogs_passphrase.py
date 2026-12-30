@@ -10,7 +10,7 @@ import pytest
 from textual import events
 from textual.worker import Worker
 
-from ethernity.app.desk.dialogs import PassphraseDialog
+from ethernity.app.desk.widgets.dialogs import PassphraseDialog
 from tests.support.desk import OpenDialog, open_dialog
 
 SECRET = "plum orbit candle"

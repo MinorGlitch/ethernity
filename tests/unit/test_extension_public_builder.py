@@ -24,8 +24,8 @@ from ethernity.extensions.build import _build_extension_document
 from ethernity.extensions.chain import replay_authenticated_chain
 from ethernity.formats.document_codec import build_manifest_and_payload
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.shared.input_scope import SelectedInputScope
-from ethernity.workflows.shared.operation_types import InputFile
+from ethernity.jobs.add_files.scope import SelectedInputScope
+from ethernity.jobs.shared.file_inputs import InputFile
 from tests.support.backups import CHUNKING
 
 ROOT_DOC_HASH = b"\x10" * 32
@@ -54,8 +54,6 @@ def _scope(data: bytes, *, mtime: int) -> SelectedInputScope:
                 mtime=mtime,
             ),
         ),
-        input_origin="file",
-        input_roots=(),
         exact_paths=("state.txt",),
         directory_prefixes=(),
     )

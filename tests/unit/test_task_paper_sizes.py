@@ -3,18 +3,18 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.kit import PrintKitTaskState
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.kit.service import KitRequest
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 
 _TASK_STATE_TYPES: tuple[type[BaseModel], ...] = (
-    BackupTaskState,
-    AddFilesTaskState,
-    RebuildTaskState,
-    ReplaceRecoveryDocsTaskState,
-    PrintKitTaskState,
+    BackupRequest,
+    AddFilesRequest,
+    RebuildRequest,
+    ReplacementRecoveryRequest,
+    KitRequest,
 )
 
 
@@ -34,8 +34,8 @@ def test_task_paper_sizes_normalize_on_load_assignment_and_json_round_trip(
 
 def test_task_paper_sizes_reject_unregistered_names() -> None:
     with pytest.raises(ValidationError, match="unknown paper size"):
-        AddFilesTaskState.model_validate({"paper_size": "TABLOID"})
+        AddFilesRequest.model_validate({"paper_size": "TABLOID"})
 
 
 def test_add_files_preserves_unspecified_paper_size() -> None:
-    assert AddFilesTaskState(paper_size=None).paper_size is None
+    assert AddFilesRequest(paper_size=None).paper_size is None

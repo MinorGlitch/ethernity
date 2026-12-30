@@ -10,8 +10,8 @@ from itertools import pairwise
 
 import pytest
 
-from ethernity.app.desk.files_picture import FilesFacts, FilesPicture, FilesState
-from ethernity.tasks.shown_text import shown_text
+from ethernity.app.desk.pictures.files import FilesFacts, FilesPicture, FilesState
+from ethernity.app.desk.shown_text import shown_text
 from tests.support.cells import (
     EVERY_ROOM,
     LARGE_ROOM,

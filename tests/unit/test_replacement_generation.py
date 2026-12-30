@@ -18,16 +18,16 @@ from ethernity.crypto.document_identity import doc_hash_from_ciphertext
 from ethernity.crypto.signing import AuthPayload, derive_public_key
 from ethernity.extensions.recovery import ChainRecoveryResult, ValidatedRecoveryHead
 from ethernity.formats.manifest import BackupManifest
+from ethernity.jobs.replace import service
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import ReplacementResult
+from ethernity.jobs.shared import events, shard_rendering
+from ethernity.jobs.shared.recovery.keys import RecoveryTrust
+from ethernity.jobs.shared.recovery.planning import RecoveryPlan
+from ethernity.jobs.shared.recovery.source_state import recovery_source_fields
 from ethernity.qr.codec import QrConfig
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import RenderInputs, RenderResult
-from ethernity.workflows.recovery.keys import RecoveryTrust
-from ethernity.workflows.recovery.planning import RecoveryPlan
-from ethernity.workflows.recovery.source_state import recovery_source_fields
-from ethernity.workflows.replacement_recovery import service
-from ethernity.workflows.shared import events, shard_rendering
-from ethernity.workflows.shared.operation_types import ReplacementRecoveryOperationResult
-from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
 from tests.support.backups import recovery_plan
 
 
@@ -39,26 +39,21 @@ class ReplacementRun:
     request: ReplacementRecoveryRequest
     rendered: list[RenderInputs]
     validator: Mock
-    sink: Mock
+    heard: list[events.Event]
     parent: Path
 
-    def execute(self) -> ReplacementRecoveryOperationResult:
-        with events.event_session(self.sink):
+    def execute(self) -> ReplacementResult:
+        with events.event_session(self.heard.append):
             return service._replacement_from_plan(
                 plan=self.plan,
                 config=self.config,
                 args=self.request,
                 passphrase_shard_frames=[],
                 signing_key_frames=[],
-                debug=False,
             )
 
-    def progress(self) -> list[dict]:
-        return [
-            call.kwargs
-            for call in self.sink.emit.call_args_list
-            if call.args == ("progress",) and call.kwargs["phase"] == "render"
-        ]
+    def progress(self) -> list[events.DocumentDone]:
+        return [event for event in self.heard if isinstance(event, events.DocumentDone)]
 
 
 @pytest.fixture
@@ -104,14 +99,14 @@ def replacement_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Replacem
         request=ReplacementRecoveryRequest(
             output_dir=parent / "replacement",
             layout_debug_dir=tmp_path / "layout",
-            shard_threshold=2,
-            shard_count=3,
-            signing_key_shard_threshold=1,
-            signing_key_shard_count=2,
+            recovery_threshold=2,
+            recovery_document_count=3,
+            signing_key_recovery_threshold=1,
+            signing_key_recovery_count=2,
         ),
         rendered=[],
         validator=Mock(),
-        sink=Mock(spec=events.EventSink),
+        heard=[],
         parent=parent,
     )
 
@@ -136,31 +131,35 @@ def test_replacement_publishes_both_or_either_document_group(
     replacement_run: ReplacementRun, passphrase: bool, signing: bool
 ) -> None:
     run = replacement_run
-    run.request = replace(
-        run.request, create_passphrase_shards=passphrase, create_signing_key_shards=signing
-    )
+    run.request.create_passphrase_recovery = passphrase
+    if not signing:
+        run.request.set_signing_key_sheets(False)
     result = run.execute()
     paths = result.shard_paths + result.signing_key_shard_paths
     total = (3 if passphrase else 0) + (2 if signing else 0)
     assert len(paths) == total
-    assert all(Path(path).parent == run.parent / "replacement" for path in paths)
-    assert all(Path(path).read_bytes() == b"rendered document" for path in paths)
+    assert result.output_dir == run.parent / "replacement"
+    assert all(path.parent == result.output_dir for path in paths)
+    assert all(path.read_bytes() == b"rendered document" for path in paths)
     assert not list(run.parent.glob(".staging-*"))
     assert result.doc_id == run.plan.doc_id
     assert result.doc_hash == run.plan.doc_hash
     assert result.selected_extension_index == 2
     assert result.selected_extension_doc_hash == (b"e" * 32).hex()
     assert result.signing_key_source == "embedded signing seed"
-    assert run.validator.call_count == total
+    assert [call.kwargs["inputs"] for call in run.validator.call_args_list] == run.rendered
+    assert [Path(inputs.output_path).name for inputs in run.rendered] == [
+        path.name for path in paths
+    ]
     assert all(inputs.frames[0].doc_id == run.plan.doc_id for inputs in run.rendered)
     assert all(inputs.origin.kind == "replacement_recovery" for inputs in run.rendered)
     assert all(inputs.layout_debug_json_path is not None for inputs in run.rendered)
     progress = run.progress()
-    assert [event["current"] for event in progress] == list(range(1, total + 1))
-    assert all(event["total"] == total and event["unit"] == "documents" for event in progress)
-    assert [event["label"] for event in progress] == (
-        ([f"Rendered passphrase shard {i} of 3" for i in (1, 2, 3)] if passphrase else [])
-        + ([f"Rendered signing-key shard {i} of 2" for i in (1, 2)] if signing else [])
+    assert [event.current for event in progress] == list(range(1, total + 1))
+    assert all(event.total == total for event in progress)
+    assert [(event.kind, event.number, event.share_count) for event in progress] == (
+        ([("sheet", i, 3) for i in (1, 2, 3)] if passphrase else [])
+        + ([("signing_sheet", i, 2) for i in (1, 2)] if signing else [])
     )
 
 

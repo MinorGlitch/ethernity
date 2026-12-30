@@ -1,0 +1,266 @@
+"""What Restore says before, during and after its run."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from ethernity.app.desk.execution import endings
+from ethernity.app.desk.execution.endings import RunStory, StoryStep, StoryText
+from ethernity.app.desk.execution.outcome import RunFailure, SuccessKind
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.opening.open_backup import NewestAnswer, OpenBackupSnapshot
+from ethernity.app.desk.panels.restore_facts import chosen_version, files_words, unverified_words
+from ethernity.jobs.restore.service import RestoreRequest
+from ethernity.jobs.shared.file_summary import format_count
+from ethernity.jobs.shared.recovery.service import RestoreResult
+
+_FOLDER_REASONS = {
+    "disk_full": StoryText("There is no room for the files.", "Make room, or use another disk."),
+    "place_refused": StoryText("Nothing can be saved in this folder.", "It may be read-only."),
+    "place_gone": StoryText("The folder can't be reached.", "Is its drive still plugged in?"),
+}
+_STAGE_REASONS = {
+    "Read and verify pages": StoryText(
+        "The pages could not be read again.", "They may have changed since you loaded them."
+    ),
+    "Unlock backup": StoryText(
+        "The backup did not open.", "Check the passphrase or the shards, and what you loaded."
+    ),
+}
+_LATER_UPDATE = StoryText(
+    "A later update may exist on paper", "Only what you loaded could be restored."
+)
+_NOTHING_SAVED = StoryText("Nothing was saved", "The backup is still open.")
+_FOREIGN_PAGES = StoryText("Pages of another backup are left out")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RestoreStories:
+    """The words for restoring one version of an opened backup.
+
+    - ``version`` is None for the newest one that is loaded, when nothing after it is left out.
+    - ``left_out`` names loaded updates that can't be used. None when an older version was chosen.
+    - ``unsigned`` is why the signatures were not checked. None when they were.
+    - ``newest_answer`` is what the user said about newer updates.
+    - ``foreign_pages`` is whether pages of another backup were loaded too.
+    """
+
+    files: int
+    size: int
+    version: str | None
+    unsigned: StoryText | None
+    left_out: StoryText | None
+    newest_answer: NewestAnswer | None
+    marked: tuple[Path, ...]
+    folder: Path
+    foreign_pages: bool = False
+
+    reports_pdfs = False
+
+    @classmethod
+    def of(
+        cls,
+        state: RestoreRequest,
+        snapshot: OpenBackupSnapshot,
+        newest_answer: NewestAnswer | None = None,
+    ) -> RestoreStories:
+        """Take what was approved."""
+
+        version = chosen_version(state, snapshot)
+        if version is None or state.output_path is None:
+            raise ValueError("Choose a version and a folder first.")
+        left_out = snapshot.left_out if version.is_newest else None
+        name = version.name if version.index else "the original"
+        single = (state.recovery_text_file, state.payloads_file)
+        apart = (state.auth_text_file, state.auth_payloads_file)
+        return cls(
+            files=len(version.files),
+            size=version.size,
+            version=None if version.is_newest and left_out is None else name,
+            unsigned=_not_verified(snapshot) if snapshot.unsigned else None,
+            left_out=StoryText(left_out.words, left_out.detail) if left_out is not None else None,
+            newest_answer=newest_answer,
+            marked=(
+                *state.source_paths,
+                *state.recovery_documents,
+                *state.recovery_payload_files,
+                *(path for path in (*single, *apart) if path is not None),
+            ),
+            folder=state.output_path.expanduser().absolute(),
+            foreign_pages=snapshot.foreign_documents > 0,
+        )
+
+    def confirm(self) -> RunStory:
+        """The last look before the run."""
+
+        files = format_count(self.files, "file")
+        return RunStory(
+            title="Restore these files?",
+            sentence=self._what_comes_out(),
+            outcomes=(StoryText(files, "in a folder of their own"),),
+            notes=(
+                *self._cautions(verified=self.unsigned is None),
+                *((_FOREIGN_PAGES,) if self.foreign_pages else ()),
+            ),
+            buttons=endings.confirm_buttons(f"Restore {files}"),
+            folder=self.folder,
+        )
+
+    def running(self, progress: RunProgress) -> RunStory:
+        """The run itself, also while it is saving or stopping."""
+
+        outcomes = self._files_done(progress)
+        if progress.stopping:
+            return endings.stopping(progress, outcomes=outcomes, folder=self.folder)
+        return RunStory(
+            title="Restoring your files",
+            sentence="Saved once all of them are ready",
+            outcomes=outcomes,
+            steps=endings.stages(progress, "running"),
+            hint="esc stops and saves nothing" if progress.can_stop else "Saving. Please wait.",
+            folder=self.folder,
+        )
+
+    def stopped(self, progress: RunProgress) -> RunStory:
+        return endings.stopped(
+            progress,
+            _NOTHING_SAVED,
+            endings.BACK_TO_BACKUP,
+            sentence=_how_far(progress),
+        )
+
+    def failed(self, failure: RunFailure, progress: RunProgress) -> RunStory:
+        if failure.saved != "nothing":
+            return failure.after_save(
+                progress,
+                self._perhaps_there("Your files may be there", reason=self._reason(failure)),
+                there="Your files are there, but the save was not confirmed",
+            )
+        check_pages = failure.stage in _STAGE_REASONS or failure.reason == "document_unreadable"
+        return RunStory(
+            title="Your files were not restored",
+            sentence=endings.failed_at(failure.stage),
+            reason=self._reason(failure),
+            outcomes=(_NOTHING_SAVED,),
+            steps=endings.stages(progress, "failed"),
+            hint=endings.ERROR_HINT,
+            buttons=failure.retry_buttons(
+                endings.BACK_TO_BACKUP, change=endings.BACK_TO_BACKUP if check_pages else None
+            ),
+        )
+
+    def done(self, kind: SuccessKind, result: RestoreResult, progress: RunProgress) -> RunStory:
+        match kind:
+            case "done" | "done_with_notes" | "done_uncounted":
+                return self._ready(result, progress)
+            case "partly_done":
+                return self._perhaps_there(
+                    "Not all of your files are back",
+                    reason=StoryText(
+                        "Some files are missing.", "The folder may have changed during the save."
+                    ),
+                    notes=endings.reported_warnings(progress),
+                )
+            case "save_unknown":
+                return self._perhaps_there(
+                    "Your files may be there",
+                    reason=_FOLDER_REASONS["place_gone"],
+                    notes=endings.reported_warnings(progress),
+                )
+            case "saved_not_found":
+                return RunStory(
+                    title="Your files are not where they were saved",
+                    sentence=f"{format_count(self.files, 'file')} restored",
+                    reason=StoryText(
+                        "The new folder is gone or empty.", "Was it moved during the save?"
+                    ),
+                    outcomes=(StoryText("Look for it first", "Then restore to another folder."),),
+                    notes=endings.reported_warnings(progress),
+                    buttons=(endings.BACK_TO_BACKUP,),
+                )
+
+    def _ready(self, result: RestoreResult, progress: RunProgress) -> RunStory:
+        verified = result.trust_basis in ("matched_expected_head", "internally_consistent")
+        steps = (
+            StoryStep("Open a few of them", "See that they are the right ones"),
+            StoryStep("Keep the paper", "It is still your backup"),
+        )
+        return RunStory(
+            title="Your files are back" if verified else "Your files are back, not verified",
+            sentence=self._what_comes_out(),
+            notes=(*self._cautions(verified=verified), *endings.reported_warnings(progress)),
+            steps=steps,
+            careful=not verified,
+            folder=self.folder,
+            buttons=(endings.OPEN_FOLDER,),
+        )
+
+    def _perhaps_there(
+        self,
+        title: str,
+        *,
+        reason: StoryText,
+        notes: tuple[StoryText, ...] = (),
+    ) -> RunStory:
+        """Something of it is there or may be, so another run is not what helps."""
+
+        return RunStory(
+            title=title,
+            sentence=self._what_comes_out(),
+            reason=reason,
+            outcomes=(
+                StoryText("Look in the folder first", "Restoring again needs an empty folder."),
+            ),
+            notes=notes,
+            folder=self.folder,
+            buttons=(endings.OPEN_FOLDER, endings.BACK_TO_BACKUP),
+        )
+
+    def _what_comes_out(self) -> str:
+        files = files_words(self.files, self.size)
+        return files if self.version is None else f"{files}, from {self.version}"
+
+    def _cautions(self, *, verified: bool) -> tuple[StoryText, ...]:
+        left_out = (self.left_out,) if self.left_out is not None else ()
+        if not verified:
+            return (self.unsigned or _not_verified(None), *left_out)
+        if left_out:
+            return left_out
+        # An older version was chosen on purpose, and a match was made with what the user kept.
+        if self.version is not None or self.newest_answer == "fingerprint":
+            return ()
+        return (_LATER_UPDATE,)
+
+    def _files_done(self, progress: RunProgress) -> tuple[StoryText, ...]:
+        total = self.files if progress.files_total is None else progress.files_total
+        return (StoryText(str(progress.files_done), f"of {format_count(total, 'file')}"),)
+
+    def _reason(self, failure: RunFailure) -> StoryText:
+        if page := endings.page_problem(failure):
+            return page
+        if failure.reason in _FOLDER_REASONS:
+            return _FOLDER_REASONS[failure.reason]
+        if failure.message is not None:
+            return StoryText(failure.message)
+        return _STAGE_REASONS.get(
+            failure.stage or "",
+            StoryText("Something unexpected went wrong.", "The error itself may say more."),
+        )
+
+
+def _not_verified(snapshot: OpenBackupSnapshot | None) -> StoryText:
+    """Pages without a signature and pages with a wrong one are not the same thing."""
+
+    signatures = snapshot.signatures if snapshot is not None else "missing"
+    why = "They may have been changed." if signatures == "wrong" else "They were not signed."
+    return StoryText(unverified_words(signatures), f"{why} Check the files before you use them.")
+
+
+def _how_far(progress: RunProgress) -> str:
+    if progress.files_total is not None:
+        return f"with {progress.files_done} of {format_count(progress.files_total, 'file')} ready"
+    return "before it began" if progress.stage is None else "before any file was ready"
+
+
+__all__ = ["RestoreStories"]

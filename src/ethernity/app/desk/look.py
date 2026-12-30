@@ -14,7 +14,7 @@ from textual.constants import DIM_FACTOR
 from textual.filter import LineFilter
 from textual.theme import Theme
 
-from ethernity.tasks.palettes import Palette
+from ethernity.app.desk.palettes import Palette
 
 # Names that only our own stylesheets use. The app also offers them as defaults, so that the
 # stylesheets still load when Textual runs with one of its built-in themes.

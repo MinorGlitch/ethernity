@@ -6,23 +6,23 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.defaults import follow_saved_settings
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.screens.backup_choices import key_rows, option_rows, step_choice
+from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow, step_through
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.backup import BackupTaskState, passphrase_problem
-from ethernity.tasks.choices import ChoiceRow, step_through
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.saved_defaults import (
-    follow_saved_settings,
-    state_from_saved_defaults,
-)
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.jobs.backup.request import BackupRequest, passphrase_problem
+from ethernity.jobs.shared.defaults import state_from_saved_defaults
+from ethernity.jobs.shared.issues import TaskIssue
 
 
-def _row(state: BackupTaskState, key: str, settings: SettingsTaskState | None = None) -> ChoiceRow:
-    rows = (*state.choice_rows("key", settings), *state.choice_rows("options", settings))
+def _row(state: BackupRequest, key: str, settings: SettingsTaskState | None = None) -> ChoiceRow:
+    settings = settings or SettingsTaskState()
+    rows = (*key_rows(state, settings), *option_rows(state, settings))
     return next(row for row in rows if row.key == key)
 
 
-def _shown(state: BackupTaskState, key: str) -> tuple[str, bool, bool, bool]:
+def _shown(state: BackupRequest, key: str) -> tuple[str, bool, bool, bool]:
     row = _row(state, key)
     return row.value, row.can_go_down, row.can_go_up, row.changed
 
@@ -36,7 +36,7 @@ def test_stepping_goes_to_the_next_allowed_value(value: int, step: int, expected
 
 
 def test_a_new_backup_shows_the_recommended_key() -> None:
-    rows = BackupTaskState().choice_rows("key")
+    rows = key_rows(BackupRequest(), SettingsTaskState())
 
     assert [(row.key, row.label, row.value) for row in rows] == [
         ("sheets", "Shards", "3"),
@@ -48,7 +48,7 @@ def test_a_new_backup_shows_the_recommended_key() -> None:
 
 
 def test_a_new_backup_has_two_more_options() -> None:
-    folder, density = BackupTaskState().choice_rows("options")
+    folder, density = option_rows(BackupRequest(), SettingsTaskState())
 
     assert (folder.key, folder.label, folder.value, folder.kind) == (
         "base_dir",
@@ -65,16 +65,16 @@ def test_a_new_backup_has_two_more_options() -> None:
 
 
 def test_fewer_sheets_than_needed_lowers_the_number_needed() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
 
-    assert state.step_choice("sheets", -2) is None
+    assert step_choice(state, "sheets", -2, SettingsTaskState()) is None
 
     assert _shown(state, "sheets") == ("1", True, True, True)
     assert _shown(state, "needed") == ("1", False, False, True)
 
 
 def test_without_sheets_the_guide_prints_the_passphrase() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     assert _row(state, "passphrase").hint == "Lives in the shards, never shown"
 
     assert state.set_sheet_count(0) is None
@@ -86,36 +86,42 @@ def test_without_sheets_the_guide_prints_the_passphrase() -> None:
 
 
 def test_the_most_sheets_there_can_be() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     assert state.set_sheet_count(255) is None
 
     assert not _row(state, "sheets").can_go_up
-    refused = state.step_choice("sheets", 1)
+    refused = step_choice(state, "sheets", 1, SettingsTaskState())
 
     assert refused is not None
     assert _row(state, "sheets").value == "255"
 
 
 def test_a_step_back_to_the_start_is_no_change() -> None:
-    state = BackupTaskState()
-    state.step_choice("sheets", 1)
-    state.step_choice("needed", 1)
-    state.step_choice("passphrase", -1)
-    assert [row.changed for row in state.choice_rows("key")] == [True, True, True, False]
+    settings = SettingsTaskState()
+    state = BackupRequest()
+    step_choice(state, "sheets", 1, settings)
+    step_choice(state, "needed", 1, settings)
+    step_choice(state, "passphrase", -1, settings)
+    assert [row.changed for row in key_rows(state, settings)] == [
+        True,
+        True,
+        True,
+        False,
+    ]
 
-    state.step_choice("needed", -1)
-    state.step_choice("sheets", -1)
-    state.step_choice("passphrase", 1)
+    step_choice(state, "needed", -1, settings)
+    step_choice(state, "sheets", -1, settings)
+    step_choice(state, "passphrase", 1, settings)
 
-    assert [row.changed for row in state.choice_rows("key")] == [False] * 4
+    assert [row.changed for row in key_rows(state, settings)] == [False] * 4
 
 
 def test_your_own_passphrase_is_never_shown_nor_stepped_away() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_own_passphrase("correct horse battery")
 
     assert _shown(state, "passphrase") == ("your own", False, False, True)
-    refused = state.step_choice("passphrase", -1)
+    refused = step_choice(state, "passphrase", -1, SettingsTaskState())
 
     assert refused is not None
     assert state.passphrase == "correct horse battery"
@@ -134,24 +140,24 @@ def test_what_a_passphrase_may_be_is_told_before_it_is_stored(
     typed: str, problem: str | None
 ) -> None:
     assert passphrase_problem(typed) == problem
-    state = BackupTaskState()
+    state = BackupRequest()
     issue = state.set_own_passphrase(typed)
     assert (issue.message if issue else None) == problem
     assert state.passphrase == (None if problem else typed)
 
 
 def test_own_sheets_for_the_signing_key_have_their_own_numbers() -> None:
-    state = BackupTaskState(input_paths=[Path("note.txt")])
+    state = BackupRequest(input_paths=[Path("note.txt")])
     state.set_sheet_count(5)
 
-    assert state.step_choice("signing_key", 1) is None
+    assert step_choice(state, "signing_key", 1, SettingsTaskState()) is None
 
     assert _shown(state, "signing_key") == ("own shards", True, False, True)
     assert _shown(state, "signing_sheets") == ("5", True, True, False)
-    assert state.step_choice("signing_sheets", -4) is None
+    assert step_choice(state, "signing_sheets", -4, SettingsTaskState()) is None
     assert _shown(state, "signing_sheets") == ("1", False, True, True)
     assert _shown(state, "signing_needed") == ("1", False, False, True)
-    assert not state.validate_task().issues
+    assert not state.issues()
 
 
 def test_saved_settings_are_the_start_not_a_change() -> None:
@@ -160,33 +166,42 @@ def test_saved_settings_are_the_start_not_a_change() -> None:
     settings.set_setting_value("backup_shard_threshold", 3)
     settings.set_setting_value("qr_chunk_size", 700)
     settings.set_setting_value("backup_base_dir", "/records")
-    state = BackupTaskState(
+    state = BackupRequest(
         recovery_method="custom_shards",
         shard_threshold=3,
         shard_count=5,
         base_dir=Path("/records"),
     )
 
-    assert not any(row.changed for row in state.choice_rows("key", settings))
-    assert not any(row.changed for row in state.choice_rows("options", settings))
+    assert not any(row.changed for row in key_rows(state, settings))
+    assert not any(row.changed for row in option_rows(state, settings))
     assert _row(state, "qr_chunk_size", settings).value == "700 bytes"
 
 
 def test_density_steps_and_comes_back_to_the_saved_one() -> None:
     settings = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
-    state = BackupTaskState()
+    state = BackupRequest()
 
-    state.step_choice("qr_chunk_size", 1, settings)
+    step_choice(state, "qr_chunk_size", 1, settings)
     denser = _row(state, "qr_chunk_size", settings)
-    state.step_choice("qr_chunk_size", -1, settings)
+    step_choice(state, "qr_chunk_size", -1, settings)
 
     assert (denser.value, denser.changed) == ("640 bytes", True)
     assert denser.hint == "Fewer pages, harder to scan"
     assert state.qr_chunk_size is None
 
 
+@pytest.mark.parametrize(("edge", "step"), [(128, -1), (1536, 1)])
+def test_density_stops_at_the_displayed_limit(edge: int, step: int) -> None:
+    state, settings = BackupRequest(qr_chunk_size=edge), SettingsTaskState()
+    density = _row(state, "qr_chunk_size", settings)
+    assert (density.can_go_down, density.can_go_up) == (step > 0, step < 0)
+    assert step_choice(state, "qr_chunk_size", step, settings) == CANNOT_STEP
+    assert state.qr_chunk_size == edge
+
+
 def test_a_folder_to_keep_paths_from_is_shown_by_its_name(tmp_path: Path) -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
 
     state.set_base_dir(tmp_path / "records")
     row = _row(state, "base_dir")
@@ -197,13 +212,13 @@ def test_a_folder_to_keep_paths_from_is_shown_by_its_name(tmp_path: Path) -> Non
 
 
 def test_a_folder_is_picked_not_stepped() -> None:
-    refused = BackupTaskState().step_choice("base_dir", 1)
+    refused = step_choice(BackupRequest(), "base_dir", 1, SettingsTaskState())
 
     assert isinstance(refused, TaskIssue)
 
 
 def test_the_name_of_a_folder_can_not_steer_the_terminal() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     name = "tax\x1b]0;hi\x07es"
 
     state.set_base_dir(Path("/records") / name)
@@ -227,7 +242,9 @@ def test_without_sheets_the_signing_key_stays_in_the_backup_when_settings_change
     started_with: str, numbers: tuple[int | None, int | None]
 ) -> None:
     before, after = _signing_settings(started_with), _signing_settings("sharded", *numbers)
-    state = state_from_saved_defaults(BackupTaskState, {"input_paths": [Path("note.txt")]}, before)
+    state = state_from_saved_defaults(
+        BackupRequest, {"input_paths": [Path("note.txt")]}, before.values, before.config_path
+    )
     assert state.set_sheet_count(0) is None
 
     state = follow_saved_settings(state, before, after)
@@ -235,11 +252,11 @@ def test_without_sheets_the_signing_key_stays_in_the_backup_when_settings_change
     assert state.signing_key_mode == "embedded"
     assert _row(state, "signing_key", after).value == "in the backup"
     assert state.facts().signing_recovery is None
-    assert not state.validate_task().issues
+    assert not state.issues()
 
 
 def test_without_sheets_a_backup_without_a_choice_for_the_signing_key_keeps_it_inside() -> None:
-    state = BackupTaskState(input_paths=[Path("note.txt")], signing_key_mode=None)
+    state = BackupRequest(input_paths=[Path("note.txt")], signing_key_mode=None)
 
     assert state.set_sheet_count(0) is None
 
@@ -252,7 +269,9 @@ def test_a_signing_key_that_only_the_sheets_moved_still_follows_the_settings(
 ) -> None:
     before = _signing_settings(started_with)
     after = _signing_settings("sharded" if started_with == "embedded" else "embedded")
-    state = state_from_saved_defaults(BackupTaskState, {"input_paths": [Path("note.txt")]}, before)
+    state = state_from_saved_defaults(
+        BackupRequest, {"input_paths": [Path("note.txt")]}, before.values, before.config_path
+    )
     state.set_sheet_count(0)
     state.set_sheet_count(0)
     state.set_sheet_count(3)
@@ -265,7 +284,9 @@ def test_a_signing_key_that_only_the_sheets_moved_still_follows_the_settings(
 
 def test_a_signing_key_that_the_user_moved_stays_there_when_settings_change() -> None:
     before, after = _signing_settings("sharded"), _signing_settings("sharded", 2, 5)
-    state = state_from_saved_defaults(BackupTaskState, {"input_paths": [Path("note.txt")]}, before)
+    state = state_from_saved_defaults(
+        BackupRequest, {"input_paths": [Path("note.txt")]}, before.values, before.config_path
+    )
     state.set_signing_key("embedded")
     state.set_sheet_count(0)
     state.set_sheet_count(3)
@@ -273,4 +294,4 @@ def test_a_signing_key_that_the_user_moved_stays_there_when_settings_change() ->
     state = follow_saved_settings(state, before, after)
 
     assert state.signing_key_mode == "embedded"
-    assert not state.validate_task().issues
+    assert not state.issues()

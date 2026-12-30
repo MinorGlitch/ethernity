@@ -34,21 +34,16 @@ from textual.geometry import Region
 from textual.message import Message
 from textual.widgets import OptionList
 
-from ethernity.app.desk.app import TaskModels
-from ethernity.app.desk.open_desk import PANELS, OpenDesk
-from ethernity.app.desk.papers import Papers
-from ethernity.app.desk.task_panel import TaskPanel
-from ethernity.app.desk.versions_panel import VersionItem, VersionList
-from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.backup_files import (
+from ethernity.app.desk.file_rows import FolderListing, list_folder
+from ethernity.app.desk.opening.backup_files import (
     PagesToAdd,
     SignatureFile,
     check_pages,
     signatures_in,
     source_from_files,
 )
-from ethernity.tasks.backup_reader import changes_between, lacking_between, read_backup
-from ethernity.tasks.backup_snapshot import (
+from ethernity.app.desk.opening.backup_reader import changes_between, lacking_between, read_backup
+from ethernity.app.desk.opening.backup_snapshot import (
     BackupReading,
     BackupSource,
     LoadedVersion,
@@ -57,12 +52,11 @@ from ethernity.tasks.backup_snapshot import (
     OpenStep,
     OpenTask,
     Unlocks,
-    WayOn,
+    Way,
 )
-from ethernity.tasks.file_scan import FolderListing, list_folder
-from ethernity.tasks.page_layouts import PageLayout
-from ethernity.tasks.papers import PapersFacts
-from ethernity.tasks.read_files import (
+from ethernity.app.desk.opening.page_layouts import PageLayout
+from ethernity.app.desk.opening.papers import PapersFacts
+from ethernity.app.desk.opening.read_files import (
     Began,
     DocumentCodes,
     Expected,
@@ -70,9 +64,17 @@ from ethernity.tasks.read_files import (
     PagesRead,
     ReadStep,
 )
-from ethernity.tasks.recovery_inputs import CheckedSheet, SheetFault
-from ethernity.tasks.restore import chosen_version
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.panels import task as task_panel
+from ethernity.app.desk.panels.restore_facts import chosen_version
+from ethernity.app.desk.panels.task import TaskPanel
+from ethernity.app.desk.panels.versions import VersionItem, VersionList
+from ethernity.app.desk.pictures.papers import Papers, PaperSketches, SeenDesign, sketch_papers
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.screens import opened as open_screen
+from ethernity.app.desk.screens.opened import OpenDesk
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet, SheetFault
 from tests.support.backups import PASSPHRASE
 from tests.support.cells import Drawing, drawing
 from tests.support.desk import Host, OpenDialog, open_desk
@@ -86,7 +88,7 @@ WRONG_PASSPHRASE = OpenProblem(
     "You typed 23 words. Ethernity makes 12, 15, 18, 21 or 24. "
     "Check the passphrase for a typo or a missing word. "
     "If it is right, the original backup may be missing from what you loaded.",
-    (WayOn("change_passphrase", "Change the passphrase"), WayOn("add_files", "Add the pages")),
+    (Way("change_passphrase", "Change the passphrase"), Way("add_files", "Add the pages")),
 )
 
 Reader = Callable[[BackupReading], OpenBackupSnapshot]
@@ -249,7 +251,7 @@ def held_sources() -> Iterator[HeldLook[BackupSource]]:
 
 @contextmanager
 def _held(name: str, look: HeldLook[_Found]) -> Iterator[HeldLook[_Found]]:
-    with mock.patch(f"ethernity.app.desk.task_panel.{name}", look):
+    with mock.patch(f"ethernity.app.desk.panels.task.{name}", look):
         try:
             yield look
         finally:
@@ -523,12 +525,13 @@ async def open_backup(
     read_folder: Callable[[Path], FolderListing] = list_folder,
     size: tuple[int, int] = (120, 36),
     host: Host | None = None,
-    **options: Any,
+    seen: SeenDesign | None = None,
+    sketch: Callable[[str, str], PaperSketches] = sketch_papers,
 ) -> AsyncIterator[OpenedBackup]:
     """Start the desk in ``folder`` and go to a task on an opened backup.
 
     ``source`` was opened before. ``panels`` stand in for those of the tasks. ``check`` looks at
-    more pages. Without one, all of them can join a made-up backup. ``options`` are for the screen.
+    more pages. Without one, all of them can join a made-up backup.
     """
     made_up = _all_can_join if isinstance(read, MadeUp) else check_pages
     host = host or Host()
@@ -536,20 +539,21 @@ async def open_backup(
     host.tasks = TaskModels.fresh(SettingsTaskState.from_current(DEFAULT_CONFIG_PATH))
     if source is not None:
         host.opened_backup.load(source)
-    with chdir(folder):
+    with (
+        chdir(folder),
+        mock.patch.multiple(
+            open_screen,
+            read_backup=read,
+            check_pages=check or made_up,
+            sketch_papers=sketch,
+            PANELS={**open_screen.PANELS, **(panels or {})},
+        ),
+        mock.patch.object(task_panel, "list_folder", read_folder),
+    ):
         async with open_desk(host, size=size, watch=late.look) as desk:
             opened = OpenedBackup(desk, host)
             opened.late = late
-            opened.screen = OpenDesk(
-                host.task_states,
-                host.opened_backup,
-                task,
-                read=read,
-                check=check or made_up,
-                read_folder=read_folder,
-                panels={**PANELS, **(panels or {})},
-                **options,
-            )
+            opened.screen = OpenDesk(host.tasks, host.opened_backup, task, seen=seen)
             shown = opened.papers_so_far = [opened.screen.papers]
 
             def note(papers: PapersFacts) -> None:
@@ -590,7 +594,7 @@ PAGES_MISSING = OpenProblem(
     "SOURCE_PAGES_MISSING",
     "Some pages are missing",
     "The backup needs every page.",
-    (WayOn("add_files", "Add a better scan"), WayOn("type_text", "Type its text")),
+    (Way("add_files", "Add a better scan"), Way("type_text", "Type its text")),
 )
 
 

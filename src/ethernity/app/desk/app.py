@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 from time import monotonic
 from typing import Literal, NamedTuple
 
@@ -23,47 +23,50 @@ from textual.message import Message
 from textual.reactive import reactive
 from textual.screen import Screen
 
-from ethernity.app.desk.backup import Backup
-from ethernity.app.desk.commands import desk_commands
-from ethernity.app.desk.dialogs import DeskScreen, QuitDialog, ScreensApp, TaskScreen, TooSmall
+from ethernity.app.desk import palettes
+from ethernity.app.desk.defaults import load_saved_settings_or_problem
+from ethernity.app.desk.diagnostics import Diagnostics, can_look_inside
+from ethernity.app.desk.execution.outcome import RunResult
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.first_setup import SetupAnswers, first_setup_is_due
+from ethernity.app.desk.held_work import held_work
 from ethernity.app.desk.help import Help, keys_of
 from ethernity.app.desk.home import TASK_NAMES, Home
-from ethernity.app.desk.kit import Kit
 from ethernity.app.desk.look import DESK_THEME, OWN_COLOURS, WithoutGround, theme_of
-from ethernity.app.desk.open_desk import OpenDesk
-from ethernity.app.desk.papers import SeenDesign
-from ethernity.app.desk.run_screen import RunScreen
-from ethernity.app.desk.settings import Settings, SettingsSaves
+from ethernity.app.desk.opening.open_backup import OpenBackup
+from ethernity.app.desk.pictures.papers import SeenDesign
+from ethernity.app.desk.preferences import (
+    SavedSettings,
+    SettingsTaskState,
+    save_settings,
+    themes_folder,
+)
+from ethernity.app.desk.screens.backup import Backup
+from ethernity.app.desk.screens.kit import Kit
+from ethernity.app.desk.screens.opened import OpenDesk
+from ethernity.app.desk.screens.run import RunAnswer, RunScreen
+from ethernity.app.desk.settings import Settings
 from ethernity.app.desk.setup import Setup, SetupEnd
+from ethernity.app.desk.shown_text import shown_text
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.update_check import Release, UpdateCheck
+from ethernity.app.desk.update_ways import Installed
 from ethernity.app.desk.updates import LookDialog, UpdateDialog, UpdateNews
+from ethernity.app.desk.widgets.dialogs import (
+    DeskScreen,
+    QuitDialog,
+    ScreensApp,
+    TaskScreen,
+    TooSmall,
+)
 from ethernity.app.desktop_session import (
     DesktopShutdownRequested,
     publish_activity,
     request_desktop_quit,
 )
 from ethernity.core.execution_control import ExecutionControl
+from ethernity.jobs.shared.issues import TaskIssue
 from ethernity.security.resource_worker import prepare_disposable_worker_runtime
-from ethernity.tasks import palettes
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.first_setup import FirstSetup, SetupAnswers
-from ethernity.tasks.held_work import held_work
-from ethernity.tasks.kit import PrintKitTaskState
-from ethernity.tasks.models import TaskExecutionResult, TaskIssue
-from ethernity.tasks.open_backup import OpenBackup
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.run_progress import RunProgress
-from ethernity.tasks.saved_defaults import (
-    follow_saved_settings,
-    load_saved_settings_or_problem,
-    state_from_saved_defaults,
-)
-from ethernity.tasks.settings import SettingsTaskState, themes_folder
-from ethernity.tasks.task_types import TaskKey, TaskState
-from ethernity.tasks.update_check import Release, UpdateCheck
-from ethernity.tasks.update_ways import Installed
 
 
 class _WantedLook(NamedTuple):
@@ -80,49 +83,6 @@ class _FoundLook(NamedTuple):
     palette: palettes.Palette | None
     see_through: bool
     problem: str = ""
-
-
-@dataclass(slots=True)
-class TaskModels:
-    """What the user has entered so far, one model for each task, in the order Home lists them."""
-
-    backup: BackupTaskState
-    restore: RestoreTaskState
-    add_files: AddFilesTaskState
-    replace_recovery_docs: ReplaceRecoveryDocsTaskState
-    rebuild: RebuildTaskState
-    kit: PrintKitTaskState
-    settings: SettingsTaskState
-
-    @classmethod
-    def fresh(cls, settings: SettingsTaskState) -> TaskModels:
-        """Start every task from the saved settings."""
-
-        return cls(
-            state_from_saved_defaults(BackupTaskState, {}, settings),
-            state_from_saved_defaults(RestoreTaskState, {}, settings),
-            state_from_saved_defaults(AddFilesTaskState, {}, settings),
-            state_from_saved_defaults(ReplaceRecoveryDocsTaskState, {}, settings),
-            state_from_saved_defaults(RebuildTaskState, {}, settings),
-            state_from_saved_defaults(PrintKitTaskState, {}, settings),
-            settings,
-        )
-
-    def by_key(self) -> dict[TaskKey, TaskState]:
-        return {
-            "backup": self.backup,
-            "restore": self.restore,
-            "add_files": self.add_files,
-            "replace_recovery_docs": self.replace_recovery_docs,
-            "rebuild": self.rebuild,
-            "kit": self.kit,
-            "settings": self.settings,
-        }
-
-    def with_fresh(self, task: TaskKey) -> TaskModels:
-        """The same tasks, but this one as it starts under the saved settings."""
-
-        return replace(self, **{task: self.fresh(self.settings).by_key()[task]})
 
 
 class DeskApp(ScreensApp):
@@ -147,7 +107,7 @@ class DeskApp(ScreensApp):
 
     TITLE = "ethernity"
     CSS_PATH = [
-        Path(__file__).with_name(name)
+        Path(__file__).with_name("styles") / name
         for name in (
             "base.tcss",
             "controls.tcss",
@@ -172,7 +132,7 @@ class DeskApp(ScreensApp):
         settings_file: Path | None = None,
         clock: Callable[[], float] = monotonic,
         updates: UpdateCheck | None = None,
-        setup: FirstSetup | None = None,
+        setup: bool = False,
         terminal: Callable[[], palettes.Palette | None] | None = None,
     ) -> None:
         # A task runs part of its work in child processes. Without this none of them starts.
@@ -185,8 +145,10 @@ class DeskApp(ScreensApp):
         self._settings_problem: TaskIssue | None = None
         if tasks is None:
             settings, self._settings_problem = load_saved_settings_or_problem(settings_file)
-            tasks = TaskModels.fresh(settings)
-        self.tasks = tasks
+            self.tasks = TaskModels.fresh(settings)
+        else:
+            # Share the prepared requests, but replacements belong to this app.
+            self.tasks = replace(tasks)
         # With a settings file that can't be read, nobody knows whether to look for new versions.
         self._updates = updates if self._settings_problem is None else None
         self._setup = setup
@@ -199,10 +161,9 @@ class DeskApp(ScreensApp):
         # How the papers of a backup look in the design that was set last. None while unread.
         self._seen_design: SeenDesign | None = None
         # A save of the settings goes on when their screen is left.
-        self.settings_saves = SettingsSaves()
-        # Where the last look was asked for. Its result leads back there.
-        self._asked_from: TaskScreen | None = None
-        self.result: TaskExecutionResult | None = None
+        self._save_lock = Lock()
+        self._last_save: SettingsTaskState | None = None
+        self.result: RunResult | None = None
         # The last report of the run. None until a run has reported something.
         self.progress: RunProgress | None = None
         self._control: ExecutionControl | None = None
@@ -232,7 +193,7 @@ class DeskApp(ScreensApp):
         return OWN_COLOURS
 
     def get_default_screen(self) -> Screen[None]:
-        return Home(self.task_states)
+        return Home(self.tasks)
 
     def on_mount(self) -> None:
         self.screen_change_signal.subscribe(self, self._lock_when_leaving)
@@ -312,10 +273,6 @@ class DeskApp(ScreensApp):
 
     # Home
 
-    def task_states(self) -> Mapping[TaskKey, TaskState]:
-        """Everything the user has entered, as it is now."""
-        return self.tasks.by_key()
-
     @on(Home.Opened)
     def open_from_home(self, event: Home.Opened) -> None:
         # A second key can arrive before the first one has opened its screen.
@@ -323,20 +280,20 @@ class DeskApp(ScreensApp):
             return
         match event.what:
             case "backup":
-                self.push_screen(Backup(self.task_states))
+                self.push_screen(Backup(self.tasks))
             case "kit":
-                self.push_screen(Kit(self.task_states))
+                self.push_screen(Kit(self.tasks))
             case "settings":
                 if self._settings_problem is not None:
                     # It says what Settings itself says at its top.
                     self.clear_notifications()
                     self._settings_problem = None
-                self.push_screen(Settings(self.task_states, self.settings_saves))
+                self.push_screen(Settings(self.tasks, self.take_settings))
             case "help":
                 self.push_screen(Help("home", keys_of(self.screen)))
             case task:
                 self.push_screen(
-                    OpenDesk(self.task_states, self.opened_backup, task, seen=self._seen_design)
+                    OpenDesk(self.tasks, self.opened_backup, task, seen=self._seen_design)
                 )
 
     @on(OpenDesk.DesignSeen)
@@ -346,12 +303,9 @@ class DeskApp(ScreensApp):
     # The first setup. It lies on Home, so what waits for Home waits for its end too.
 
     def _offer_setup(self) -> None:
-        settings, setup = self.tasks.settings, self._setup
-        if setup is None or not setup.is_due(settings):
-            return
-        self.push_screen(
-            Setup(SetupAnswers.usual_ones(settings), setup.count_pages), self._end_setup
-        )
+        settings = self.tasks.settings
+        if self._setup and first_setup_is_due(settings):
+            self.push_screen(Setup(SetupAnswers.usual_ones(settings)), self._end_setup)
 
     def _end_setup(self, end: SetupEnd | None) -> None:
         if end == "restore":
@@ -360,23 +314,27 @@ class DeskApp(ScreensApp):
         elif isinstance(end, TaskIssue):
             self.notify(end.message, severity="warning", markup=False)
         elif end is not None:
-            self._save_settings(end)
+            self.take_settings(end.not_saved_yet())
 
     # What the screens of the tasks ask for. A message can arrive after its screen was left.
 
     @on(TaskScreen.RunAsked)
     def open_last_look(self, message: TaskScreen.RunAsked) -> None:
-        screen = self.screen
-        if isinstance(screen, TaskScreen):
-            self._asked_from = screen
-            self.push_screen(RunScreen(message.job, self, clock=self._clock))
+        # A queued message can outlive the screen or the tab that posted it.
+        screen = message.screen
+        tab = screen.tab if isinstance(screen, OpenDesk) else None
+        if screen is not self.screen or (tab is not None and tab != message.job.task):
+            return
 
-    @on(RunScreen.Left)
-    def go_on_after_result(self, message: RunScreen.Left) -> None:
-        """Lead back to the task that ran, which knows what comes next."""
+        def resume(answer: RunAnswer | None) -> None:
+            if answer is None:
+                return
+            ending, act = answer
+            if act is not None and isinstance(screen, OpenDesk) and tab is not None:
+                screen.action_show_task(tab)
+            screen.go_on_after(ending, act)
 
-        if self._asked_from is not None:
-            self._asked_from.go_on_after(message.ending, message.act)
+        self.push_screen(RunScreen(message.job, self, clock=self._clock), resume)
 
     @on(TaskScreen.HelpAsked)
     @on(RunScreen.HelpAsked)
@@ -389,41 +347,50 @@ class DeskApp(ScreensApp):
     def apply_defaults(self, defaults: SettingsTaskState) -> None:
         """Take over changed settings: what the user has not set follows them."""
 
-        before, tasks = self.tasks.settings, self.tasks
-        self.tasks = TaskModels(
-            follow_saved_settings(tasks.backup, before, defaults),
-            follow_saved_settings(tasks.restore, before, defaults),
-            follow_saved_settings(tasks.add_files, before, defaults),
-            follow_saved_settings(tasks.replace_recovery_docs, before, defaults),
-            follow_saved_settings(tasks.rebuild, before, defaults),
-            follow_saved_settings(tasks.kit, before, defaults),
-            defaults,
-        )
+        self.tasks.apply_defaults(defaults)
+        if (task := self.opened_backup.active_task) is not None:
+            self.opened_backup.activate(task, self.tasks.for_open_backup(task))
         self._apply_animations()
         if (wanted := self._wanted_look()) != self._look:
             self._look = wanted
             self._change_look(wanted)
 
-    @on(TaskScreen.SettingsChanged)
-    def take_settings(self, message: TaskScreen.SettingsChanged) -> None:
-        self.apply_defaults(message.settings)
-        self._note_saved_answer()
-        # The user may be back on Home before the settings are saved.
+    def take_settings(self, settings: SettingsTaskState) -> None:
+        """Apply a change immediately, before its save can finish."""
+
+        self.apply_defaults(settings)
+        if settings.save_pending:
+            self._last_save = settings.model_copy(deep=True)
+            self._write_settings(self._last_save)
+        else:
+            self._note_saved_answer()
         if isinstance(self.screen, Home):
             self.screen.read_tasks()
 
-    def _save_settings(self, changed: SettingsTaskState) -> None:
-        """Use changed settings from now on, and save them as their own screen does."""
+    @work(thread=True, group="save", description="Save the settings")
+    def _write_settings(self, asked: SettingsTaskState) -> None:
+        # Keep writes in order and skip edits overtaken before they reach the disk.
+        with self._save_lock:
+            if asked is not self._last_save:
+                return
+            saved = save_settings(asked)
+        self.call_from_thread(self._take_saved, asked, saved)
 
-        asked = changed.not_saved_yet()
-        self.settings_saves.last = asked
-        self.apply_defaults(asked.model_copy(deep=True))
-        self.run_worker(
-            partial(self.settings_saves.write, self, asked),
-            group="save",
-            description="Save the settings",
-            thread=True,
-        )
+    def _take_saved(self, asked: SettingsTaskState, saved: SavedSettings) -> None:
+        for note in saved.notes:
+            self.notify(shown_text(note), severity="warning", markup=False)
+        if asked is not self._last_save:
+            return
+        self._last_save = None
+        if saved.problem is None:
+            self.take_settings(saved.settings)
+        # Settings may have closed, reopened, or be under a dialog.
+        for screen in self.screen_stack:
+            if isinstance(screen, Settings) and screen.is_running:
+                screen.show_saved(saved)
+                return
+        if saved.problem is not None:
+            self.notify(shown_text(saved.problem.message), severity="warning", markup=False)
 
     # New versions. Nothing about them shows over a task, only on Home.
 
@@ -495,7 +462,7 @@ class DeskApp(ScreensApp):
         if isinstance(changed, TaskIssue):
             self.notify(changed.message, severity="warning", markup=False)
             return
-        self._save_settings(changed)
+        self.take_settings(changed.not_saved_yet())
         self.notify("Ethernity looks once a day. Settings can change that.")
         self.think_of_updates()
 
@@ -527,9 +494,11 @@ class DeskApp(ScreensApp):
         """Forget what the user entered for a task that is over. Quitting then loses nothing."""
 
         if message.ending.task_is_over:
-            self.tasks = self.tasks.with_fresh(message.task)
+            if self.opened_backup.active_task == message.task:
+                self.opened_backup.detach()
+            self.tasks.reset(message.task)
 
-    def end_run(self, result: TaskExecutionResult | None) -> None:
+    def end_run(self, result: RunResult | None) -> None:
         """Say that the run has ended and cleaned up. ``result`` is None when it was stopped.
 
         Call it on the thread of the app, not from the worker.
@@ -569,7 +538,7 @@ class DeskApp(ScreensApp):
     def _losses(self) -> list[tuple[str, str]]:
         """What quitting would lose: where it is, and what."""
 
-        held = held_work(self.task_states(), self.tasks.settings)
+        held = held_work(self.tasks.by_key(), self.tasks.settings)
         losses = [(TASK_NAMES[work.task], work.words) for work in held]
         if isinstance(self.screen, DeskScreen | TooSmall) and self.screen.just_typed:
             losses.append(("Just typed", self.screen.just_typed))
@@ -610,7 +579,16 @@ class DeskApp(ScreensApp):
         return super().check_action(action, parameters)
 
     def get_system_commands(self, screen: Screen[object]) -> Iterable[SystemCommand]:
-        return desk_commands(self, screen)
+        # Leave out built-in commands such as screenshots, which could show a passphrase.
+        yield SystemCommand("Quit", "Close Ethernity", self.action_quit)
+
+        def look_inside() -> None:
+            self.push_screen(Diagnostics(self.tasks.backup))
+
+        if not isinstance(screen, Diagnostics) and can_look_inside(
+            self.tasks.backup, self.tasks.settings
+        ):
+            yield SystemCommand("Backup diagnostics", "What the new backup will hold", look_inside)
 
     def _fatal_error(self) -> None:
         """Report an unhandled error without the values of local variables.
@@ -621,4 +599,4 @@ class DeskApp(ScreensApp):
         self.panic(Traceback(show_locals=False, width=None, suppress=[rich]))
 
 
-__all__ = ["DeskApp", "TaskModels"]
+__all__ = ["DeskApp"]

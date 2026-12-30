@@ -1,17 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
-import click
-
-CONFIG_PATH_KEY = "config_path"
+from ethernity.config import ConfigSnapshot
 
 
-def bind_config_path(ctx: click.Context, config_path: Path | None) -> None:
-    ctx.ensure_object(dict)
-    ctx.obj[CONFIG_PATH_KEY] = config_path
-
-
-def current_config_path(ctx: click.Context) -> Path | None:
-    value = ctx.obj.get(CONFIG_PATH_KEY) if isinstance(ctx.obj, dict) else None
-    return value if isinstance(value, Path) else None
+@dataclass(frozen=True, slots=True)
+class RunContext:
+    config_path: Path | None
+    settings: ConfigSnapshot | ValueError | OSError
+    quiet: bool

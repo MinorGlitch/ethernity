@@ -13,42 +13,28 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
-import unittest
+from pathlib import Path
 
-from ethernity.workflows.shared.backup_validation import validate_backup_request
-from ethernity.workflows.shared.requests import BackupRequest
+import pytest
 
-
-class TestBackupArgsValidation(unittest.TestCase):
-    def test_qr_chunk_size_zero_rejected(self) -> None:
-        args = BackupRequest(qr_chunk_size=0)
-        with self.assertRaises(ValueError) as ctx:
-            validate_backup_request(args)
-        self.assertIn("qr chunk size", str(ctx.exception).lower())
-
-    def test_qr_chunk_size_negative_rejected(self) -> None:
-        args = BackupRequest(qr_chunk_size=-1)
-        with self.assertRaises(ValueError) as ctx:
-            validate_backup_request(args)
-        self.assertIn("qr chunk size", str(ctx.exception).lower())
-
-    def test_base_dir_existence_is_not_validated_in_preflight(self) -> None:
-        args = BackupRequest(base_dir="~/definitely-missing")
-        validate_backup_request(args)
-
-    def test_directly_printed_passphrase_rejects_control_characters(self) -> None:
-        with self.assertRaisesRegex(ValueError, "manually enterable printable text"):
-            validate_backup_request(BackupRequest(passphrase="alpha\tbeta"))
-
-    def test_sharded_passphrase_preserves_exact_control_characters(self) -> None:
-        validate_backup_request(
-            BackupRequest(
-                passphrase="alpha\tbeta",
-                shard_threshold=2,
-                shard_count=3,
-            )
-        )
+from ethernity.jobs.backup.request import BackupRequest
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.mark.parametrize("size", [0, -1])
+def test_nonpositive_qr_chunk_size_is_rejected(size: int) -> None:
+    with pytest.raises(ValueError, match="QR chunk size must be positive"):
+        BackupRequest(qr_chunk_size=size)
+
+
+def test_base_dir_existence_is_not_validated_in_preflight(tmp_path: Path) -> None:
+    request = BackupRequest(base_dir=tmp_path / "missing", input_dirs=[tmp_path])
+    assert not request.issues()
+
+
+def test_directly_printed_passphrase_rejects_control_characters() -> None:
+    with pytest.raises(ValueError, match="manually enterable printable text"):
+        BackupRequest(passphrase="alpha\tbeta", recovery_method="single_phrase")
+
+
+def test_sharded_passphrase_preserves_exact_control_characters() -> None:
+    assert BackupRequest(passphrase="alpha\tbeta").passphrase == "alpha\tbeta"

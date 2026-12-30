@@ -10,12 +10,12 @@ import pytest
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from ethernity.tasks.page_test import PageTest, check_page
-from ethernity.tasks.recovery_check import GeneratedRecoveryCheckRequest
-from ethernity.tasks.saved_defaults import state_from_saved_defaults
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.execution.recovery_check import GeneratedRecoveryCheckRequest
+from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
+from ethernity.app.desk.printing.page_test import PageTest, check_page
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.backup.service import create_backup
+from ethernity.jobs.shared.defaults import state_from_saved_defaults
 from tests.support.samples import DESIGNS
 
 
@@ -37,17 +37,17 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     records = tmp_path / "records.bin"
     records.write_bytes(random.Random(4471).randbytes(9000))
-    backup = state_from_saved_defaults(BackupTaskState, {}, SettingsTaskState())
+    backup = state_from_saved_defaults(BackupRequest, {}, {}, None)
     backup.design = design
     backup.input_paths = [records]
     backup.output_dir = tmp_path / "backup"
-    result = backup.execute()
+    result = create_backup(backup)
     saved = result.documents
     (pdf,) = (document.path for document in saved if document.kind == "backup")
     sheet, *_ = (document.path for document in saved if document.kind == "sheet")
     # The app knows the fingerprint after a backup too, so the PDFs need no reading again.
-    (fingerprint,) = (detail.value for detail in result.details if detail.key == "doc_hash")
-    assert isinstance(fingerprint, str)
+    assert result.doc_hash is not None
+    fingerprint = result.doc_hash.hex()
     request = GeneratedRecoveryCheckRequest((pdf, sheet), expected_head_doc_hash=fingerprint)
 
     pages = [page.images for page in PdfReader(pdf).pages]

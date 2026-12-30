@@ -7,12 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.replace_recovery_docs import (
-    CountedSheets,
-    NewSheets,
-    ReplaceRecoveryDocsTaskState,
-    count_new_sheets,
-)
+from ethernity.app.desk.panels.replace_facts import CountedSheets, NewSheets, count_new_sheets
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import open_snapshot, sheet
 from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW
@@ -102,7 +98,7 @@ async def test_pages_that_were_not_counted_are_counted_when_the_user_comes_back(
 ) -> None:
     fails, gone = True, {"config_path": tmp_path / "gone.toml"}
 
-    def count(state: ReplaceRecoveryDocsTaskState, sheets: NewSheets) -> CountedSheets:
+    def count(state: ReplacementRecoveryRequest, sheets: NewSheets) -> CountedSheets:
         if not fails:
             return made_up_shard_count(state, sheets)
         # This is the real count, so that its answer is the one the panel has to know.

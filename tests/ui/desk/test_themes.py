@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 from textual.color import Color
 
+from ethernity.app.desk import palettes
 from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.dialogs import QuitDialog
 from ethernity.app.desk.look import DESK_THEME, theme_of
-from ethernity.tasks import palettes
-from ethernity.tasks.palettes import Palette
+from ethernity.app.desk.palettes import Palette
+from ethernity.app.desk.widgets.dialogs import QuitDialog
 from tests.support.desk import Desk, on_the_desk, open_desk
 from tests.support.screens import BUILT_IN, OpenSettings, open_settings
 

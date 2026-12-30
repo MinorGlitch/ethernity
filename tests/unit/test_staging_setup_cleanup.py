@@ -10,19 +10,18 @@ from ethernity.config import AppConfig
 from ethernity.core.execution_control import OperationCancelled
 from ethernity.core.models import DocumentPlan
 from ethernity.crypto.signing import derive_public_key
+from ethernity.jobs.replace import service as replacement
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.shared import backup
+from ethernity.jobs.shared.file_inputs import InputFile
+from ethernity.jobs.shared.recovery.keys import RecoveryTrust
 from ethernity.qr.codec import QrConfig
 from ethernity.render.types import DocumentOrigin
-from ethernity.workflows.backup import execution as backup
-from ethernity.workflows.recovery.keys import RecoveryTrust
-from ethernity.workflows.replacement_recovery import service as replacement
-from ethernity.workflows.shared.operation_types import InputFile
-from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
 
 
 def _create_backup(parent: Path, config: AppConfig, debug_dir: Path | None = None):
     return backup.run_backup(
         input_files=[InputFile(None, "sample.txt", b"sample", 0)],
-        base_dir=None,
         output_dir=parent,
         layout_debug_dir=debug_dir,
         plan=DocumentPlan(sealed=False),
@@ -71,9 +70,6 @@ def staged_workflow(request, tmp_path, monkeypatch, backup_config):
                 args=ReplacementRecoveryRequest(
                     output_dir=parent / "replacement",
                     layout_debug_dir=debug_dir,
-                    shard_threshold=2,
-                    shard_count=3,
-                    create_signing_key_shards=False,
                 ),
             )
 

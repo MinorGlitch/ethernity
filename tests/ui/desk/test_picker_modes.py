@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.picker import Picker
+from ethernity.app.desk.widgets.picker import Picker
 from tests.support.desk import OpenDialog, open_dialog, some_records
 
 Check = Callable[[OpenDialog, Path], Awaitable[None]]
@@ -22,7 +22,8 @@ def with_picker(folder: Path, check: Check, **options: object) -> None:
         records = some_records(folder)
         options.setdefault("start", records)
         async with open_dialog(lambda: Picker("Which one?", **options)) as opened:  # type: ignore[arg-type]
-            await opened.wait_to_see("Which one?", "legal/", "notes.txt")
+            await opened.wait_for_dialog("Which one?")
+            await opened.wait_to_see("legal/", "notes.txt")
             await check(opened, records)
 
     asyncio.run(run())

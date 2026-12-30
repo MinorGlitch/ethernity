@@ -5,8 +5,8 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.reactive import reactive
 
-from ethernity.app.desk.dialogs import DeskScreen, ErrorDetail
-from ethernity.app.desk.parts import Words
+from ethernity.app.desk.widgets.dialogs import DeskScreen, ErrorDetail
+from ethernity.app.desk.widgets.parts import Words
 from tests.support.desk import desk, on_the_desk
 
 

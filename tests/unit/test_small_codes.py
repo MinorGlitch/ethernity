@@ -8,11 +8,10 @@ from typing import Literal
 
 import pytest
 
-from ethernity.app.desk.drawing import half_lines
-from ethernity.app.desk.pictures import PrintedCode
-from ethernity.app.desk.small_codes import Codes, SmallCodes, small_codes
+from ethernity.app.desk.pictures.drawing import half_lines
+from ethernity.app.desk.pictures.small_codes import Codes, SmallCodes, small_codes
+from ethernity.app.desk.printing.page_sketch import CodeSlot, PrintedDocument, page_sketch
 from ethernity.render.types import ShardPosition
-from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
 from tests.support.samples import DESIGNS
 
 # A wider page is drawn as it is printed.
@@ -40,7 +39,7 @@ def laid_out(codes: Codes, full: Codes, width: int, ratio: float = A4) -> SmallC
     return max(filter(None, ways), key=lambda way: way.is_centred, default=None)
 
 
-def middle(code: PrintedCode) -> tuple[float, float]:
+def middle(code: CodeSlot) -> tuple[float, float]:
     return code.x + code.width / 2, code.y + code.height / 2
 
 

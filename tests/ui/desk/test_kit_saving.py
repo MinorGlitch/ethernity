@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from unittest import mock
 
-from ethernity.app.desk import run_screen
-from ethernity.tasks.kit import ApprovedKit, PrintKitTaskState
+from ethernity.app.desk.screens import run as run_screen
+from ethernity.jobs.kit import service
+from ethernity.jobs.kit.service import KitRequest
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.samples import LARGE_WINDOW
@@ -39,7 +40,7 @@ async def test_a_file_is_named_in_the_picker_and_shown_in_full_in_the_last_look(
 async def test_another_folder_is_named_in_the_bar(tmp_path: Path) -> None:
     (tmp_path / "paper").mkdir()
 
-    def save_there(state: PrintKitTaskState) -> None:
+    def save_there(state: KitRequest) -> None:
         state.output_path = tmp_path / "paper" / "kit.pdf"
 
     async with open_kit(tmp_path, prepare=save_there, size=LARGE_WINDOW) as kit:
@@ -82,12 +83,17 @@ async def test_pressing_enter_again_and_again_never_replaces_a_file(tmp_path: Pa
 
 
 @on_the_desk
-async def test_a_file_that_appeared_since_the_screen_opened_is_asked_about(tmp_path: Path) -> None:
-    async with open_kit(tmp_path) as kit:
+async def test_switching_kits_reuses_the_file_check_but_review_checks_again(tmp_path: Path) -> None:
+    inspect = mock.Mock(wraps=service.look_at_kit_place)
+    async with open_kit(tmp_path, look_at_place=inspect) as kit:
         await kit.wait_to_see("new file here", "Review pages")
+        await kit.press("tab", "down")
+        await kit.wait_to_see("1 PDF, 6 pages")
+        assert inspect.call_count == 1
         (tmp_path / USUAL_NAME).write_bytes(OLD)
         await kit.last_look()
         await kit.wait_to_see("Replace the file that is here?")
+        assert inspect.call_count == 2
     assert (tmp_path / USUAL_NAME).read_bytes() == OLD
 
 
@@ -124,7 +130,7 @@ async def test_a_read_only_folder_is_noticed_before_the_last_look(tmp_path: Path
 
 @on_the_desk
 async def test_a_refused_save_leads_to_another_place_and_keeps_the_kit(tmp_path: Path) -> None:
-    with mock.patch.object(ApprovedKit, "execute", kit_refused_at_the_end):
+    with mock.patch.object(service, "create_kit", kit_refused_at_the_end):
         async with open_kit(tmp_path) as kit:
             await kit.wait_to_see("5 pages", "6 pages")
             await kit.click("Paste text and scan QR codes")
@@ -141,7 +147,7 @@ async def test_a_refused_save_leads_to_another_place_and_keeps_the_kit(tmp_path:
 async def test_f_opens_the_folder_of_a_finished_kit_and_not_the_pdf(tmp_path: Path) -> None:
     opened: list[Path] = []
     with (
-        mock.patch.object(ApprovedKit, "execute", kit_saved_at_once),
+        mock.patch.object(service, "create_kit", kit_saved_at_once),
         mock.patch.object(run_screen, "open_folder", opened.append),
     ):
         async with open_kit(tmp_path) as kit:
@@ -159,7 +165,7 @@ async def test_a_long_name_in_wide_signs_leaves_the_button_its_room(tmp_path: Pa
     folder = tmp_path / ("\u66f8\u985e" * 12)
     folder.mkdir()
 
-    def save_there(state: PrintKitTaskState) -> None:
+    def save_there(state: KitRequest) -> None:
         state.output_path = folder / ("\u5fa9\u65e7\u30ad\u30c3\u30c8" * 8 + ".pdf")
 
     async with open_kit(tmp_path, prepare=save_there) as kit:

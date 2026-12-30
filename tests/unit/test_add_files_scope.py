@@ -21,8 +21,8 @@ from pathlib import Path
 from unittest import mock
 
 from ethernity.extensions import ReconstructedFile
-from ethernity.workflows.add_files.request import AddFilesRequest
-from ethernity.workflows.add_files.scope import load_selected_scope, summarize_scope_diff
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.scope import load_selected_scope, summarize_scope_diff
 
 
 def _reconstructed_file(path: str, data: bytes, *, mtime: int | None) -> ReconstructedFile:
@@ -47,19 +47,20 @@ class TestAddFilesScope(unittest.TestCase):
 
             scope = load_selected_scope(
                 AddFilesRequest(
-                    input_paths=(str(workspace / "alpha.txt"),),
-                    input_directories=(str(nested),),
-                    base_directory=str(workspace),
+                    input_paths=[workspace / "alpha.txt"],
+                    input_dirs=[nested],
+                    base_dir=workspace,
                 )
             )
 
         assert scope is not None
-        self.assertEqual(scope.input_origin, "mixed")
+        self.assertEqual(scope.base_dir_arg, workspace)
         self.assertEqual(scope.exact_paths, ("alpha.txt",))
         self.assertEqual(scope.directory_prefixes, ("docs/nested",))
-        self.assertEqual(scope.input_roots, ("nested",))
-        self.assertEqual(len(scope.input_files), 2)
-        self.assertEqual(sum(len(item.data) for item in scope.input_files), 9)
+        self.assertEqual(
+            [(item.relative_path, item.data) for item in scope.input_files],
+            [("alpha.txt", b"alpha"), ("docs/nested/beta.txt", b"beta")],
+        )
 
     def test_summarize_scope_diff_reports_new_changed_unchanged_and_missing_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -72,9 +73,9 @@ class TestAddFilesScope(unittest.TestCase):
 
             scope = load_selected_scope(
                 AddFilesRequest(
-                    input_paths=(str(workspace / "alpha.txt"),),
-                    input_directories=(str(docs),),
-                    base_directory=str(workspace),
+                    input_paths=[workspace / "alpha.txt"],
+                    input_dirs=[docs],
+                    base_dir=workspace,
                 )
             )
 
@@ -95,6 +96,47 @@ class TestAddFilesScope(unittest.TestCase):
         self.assertEqual(diff.missing_paths, ("docs/missing.txt",))
         self.assertEqual(diff.ambiguous_path_aliases, ())
 
+    def test_only_missing_files_under_the_selected_directory_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            selected = root / "selected"
+            selected.mkdir()
+            item = selected / "item.txt"
+            item.write_text("new", encoding="utf-8")
+            current = (
+                _reconstructed_file("selected/item.txt", b"old", mtime=int(item.stat().st_mtime)),
+                _reconstructed_file("selected/missing.txt", b"old", mtime=None),
+                _reconstructed_file("selected-other/item.txt", b"old", mtime=None),
+                _reconstructed_file("outside.txt", b"old", mtime=None),
+            )
+
+            for request in (
+                AddFilesRequest(input_dirs=[selected], base_dir=root),
+                AddFilesRequest(input_paths=[selected], base_dir=root),
+            ):
+                with self.subTest(input_dirs=request.input_dirs):
+                    scope = load_selected_scope(request)
+                    assert scope is not None
+                    diff = summarize_scope_diff(current, scope)
+                    self.assertEqual(diff.changed_paths, ("selected/item.txt",))
+                    self.assertEqual(diff.missing_paths, ("selected/missing.txt",))
+                    self.assertEqual(diff.new_paths, ())
+                    self.assertEqual(diff.unchanged_paths, ())
+
+    def test_load_selected_scope_rejects_symlinks_before_resolving_selectors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source = root / "source.txt"
+            source.write_bytes(b"selected")
+            link = root / "link.txt"
+            try:
+                link.symlink_to(source)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlinks unavailable: {exc}")
+
+            with self.assertRaisesRegex(ValueError, "input path must not be a symlink"):
+                load_selected_scope(AddFilesRequest(input_paths=[link], base_dir=root))
+
     def test_summarize_scope_diff_flags_exact_file_path_alias_without_base_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = Path(tmpdir) / "workspace"
@@ -104,7 +146,8 @@ class TestAddFilesScope(unittest.TestCase):
 
             scope = load_selected_scope(
                 AddFilesRequest(
-                    input_paths=(str(docs / "a.txt"),),
+                    input_paths=[docs / "a.txt"],
+                    use_saved_base_dir=False,
                 )
             )
 
@@ -120,11 +163,12 @@ class TestAddFilesScope(unittest.TestCase):
 
     def test_load_selected_scope_accepts_stdin_as_documented_input(self) -> None:
         with mock.patch("sys.stdin", io.StringIO("stdin payload")):
-            scope = load_selected_scope(AddFilesRequest(input_paths=("-",)))
+            scope = load_selected_scope(
+                AddFilesRequest(input_paths=[Path("-")], use_saved_base_dir=False)
+            )
 
         assert scope is not None
-        self.assertEqual(scope.input_origin, "file")
-        self.assertEqual(scope.input_roots, ())
+        self.assertIsNone(scope.base_dir_arg)
         self.assertEqual(scope.exact_paths, ())
         self.assertEqual(scope.directory_prefixes, ())
         self.assertEqual(len(scope.input_files), 1)
@@ -141,8 +185,8 @@ class TestAddFilesScope(unittest.TestCase):
 
             scope = load_selected_scope(
                 AddFilesRequest(
-                    input_directories=(str(source),),
-                    base_directory=str(source),
+                    input_dirs=[source],
+                    base_dir=source,
                 )
             )
 

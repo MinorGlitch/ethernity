@@ -10,6 +10,13 @@ from unittest import mock
 
 import pytest
 
+from ethernity.app.desk.execution import recovery_check
+from ethernity.app.desk.execution.recovery_check import (
+    GeneratedRecoveryCheckRequest,
+    GeneratedRecoveryPassphraseRefused,
+    GeneratedRecoveryPassphraseRequired,
+    check_generated_recovery,
+)
 from ethernity.core.execution_control import OperationCancelled
 from ethernity.crypto import encrypt_bytes_with_passphrase
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
@@ -27,22 +34,12 @@ from ethernity.crypto.signing import (
 from ethernity.encoding.chunking import chunk_payload
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.formats.document_codec import build_single_file_manifest, encode_backup_document
-from ethernity.tasks import recovery_check
-from ethernity.tasks.recovery_check import (
-    GeneratedRecoveryCheckRequest,
-    GeneratedRecoveryPassphraseRefused,
-    GeneratedRecoveryPassphraseRequired,
-    check_generated_recovery,
-)
-from ethernity.workflows.execution import (
-    RecoveryExecutionResult,
-)
-from ethernity.workflows.recovery import frame_inputs, keys, root_selection
-from ethernity.workflows.recovery.frame_inputs import frames_from_payloads
-from ethernity.workflows.recovery.planning import RecoveryPlan
-from ethernity.workflows.recovery.service import execute_recover_plan
-from ethernity.workflows.recovery.session import RecoverySession
-from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.jobs.shared.recovery import frame_inputs, keys, root_selection
+from ethernity.jobs.shared.recovery.frame_inputs import frames_from_payloads
+from ethernity.jobs.shared.recovery.planning import RecoveryPlan
+from ethernity.jobs.shared.recovery.service import RestoreResult, execute_recover_plan
+from ethernity.jobs.shared.recovery.session import RecoverySession
+from ethernity.jobs.shared.requests import RecoveryRequest
 from tests.support.backups import auth_frame, shard_frame
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -120,6 +117,7 @@ def test_generated_check_recovers_using_only_minimum_quorum_and_removes_plaintex
         )
     )
 
+    assert result.files == (("message.txt", len(_PAYLOAD)),)
     assert result.file_count == 1
     assert result.total_bytes == len(_PAYLOAD)
     assert result.recovery_sheet_count == 2
@@ -308,7 +306,9 @@ def test_generated_check_rejects_empty_recovery_results_and_removes_temporary_st
     monkeypatch.setattr(
         recovery_check,
         "execute_recover_plan",
-        lambda request, **options: RecoveryExecutionResult(written_paths=()),
+        lambda request, **options: RestoreResult(
+            output_paths=(), trust_basis="internally_consistent"
+        ),
     )
 
     with pytest.raises(ValueError, match="No files were recovered"):

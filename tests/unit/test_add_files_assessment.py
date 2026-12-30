@@ -1,63 +1,97 @@
+"""The Add Files job checks requests before opening their sources or publishing."""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
-from types import SimpleNamespace
+from pathlib import Path
 
-from ethernity.workflows.add_files.execution import (
-    AssessedAddFilesRun,
-    execute_assessed_add_files,
+import pytest
+
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import add_files, prepare_review
+from ethernity.jobs.shared.issues import TaskValidationError
+from tests.support.backups import PASSPHRASE, small_backup
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"source_paths": []}, "ADD_FILES_SOURCE_REQUIRED"),
+        ({"recovery_text": "broken"}, "ADD_FILES_RECOVERY_TEXT_INVALID"),
+        (
+            {"auth_text_file": Path("auth.txt"), "auth_payloads_file": Path("auth.bin")},
+            "ADD_FILES_SIGNATURE_SOURCE_CONFLICT",
+        ),
+        ({"input_paths": []}, "ADD_FILES_INPUT_REQUIRED"),
+        ({"passphrase": None}, "ADD_FILES_UNLOCK_REQUIRED"),
+        ({"allow_stale_head": False}, "ADD_FILES_HEAD_TRUST_REQUIRED"),
+    ],
 )
-from ethernity.workflows.add_files.request import AddFilesRequest
+def test_invalid_request_never_opens_backup_or_creates_output(
+    tmp_path: Path, changes, code: str
+) -> None:
+    fields = {
+        "source_paths": [tmp_path / "missing.pdf"],
+        "input_paths": [tmp_path / "missing.txt"],
+        "output_dir": tmp_path / "update",
+        "allow_stale_head": True,
+        "passphrase": "test phrase",
+    }
+    request = AddFilesRequest(**(fields | changes))
+    assert [issue.code for issue in request.issues()] == [code]
+
+    with pytest.raises(TaskValidationError) as failure:
+        add_files(request)
+    assert failure.value.code == code
+    assert not (tmp_path / "update").exists()
 
 
-@dataclass(frozen=True)
-class _PreparedRequest:
-    request: AddFilesRequest
-
-
-def test_assessed_execution_publishes_the_exact_reviewed_payload(monkeypatch) -> None:
-    prepared = _PreparedRequest(request=AddFilesRequest(config_path="mutable-config.toml"))
-    output_settings = SimpleNamespace()
-    encrypted = SimpleNamespace(ciphertext=b"reviewed", built=object())
-    assessed = AssessedAddFilesRun(
-        prepared=prepared,
-        output_settings=output_settings,
-        encrypted=encrypted,
+@pytest.mark.parametrize("change", ["input selection", "reviewed destination", "settings"])
+def test_changed_review_stops_publication(tmp_path: Path, change: str) -> None:
+    config = tmp_path / "settings.toml"
+    config.write_bytes(DEFAULT_CONFIG_PATH.read_bytes())
+    selected = tmp_path / "new.txt"
+    selected.write_bytes(b"new")
+    request = AddFilesRequest(
+        config_path=config,
+        recovery_text=small_backup().original.text,
+        passphrase=PASSPHRASE,
+        allow_stale_head=True,
+        input_paths=[selected],
+        output_dir=tmp_path / "reviewed",
     )
-    calls: list[tuple[str, object]] = []
-    executed = SimpleNamespace(result=SimpleNamespace())
+    assert not prepare_review(request)
+    review = request.assessment
+    assert review is not None and review.assessed is not None
 
-    monkeypatch.setattr(
-        "ethernity.workflows.add_files.execution._preflight_prepared_extension_publish_target",
-        lambda value: calls.append(("preflight", value)),
-    )
-    monkeypatch.setattr(
-        "ethernity.workflows.add_files.execution.require_rebuildable_result",
-        lambda value, candidate: calls.append(("capacity", (value, candidate))),
-    )
+    if change == "input selection":
+        extra = tmp_path / "extra.txt"
+        extra.write_bytes(b"more")
+        request.input_paths.append(extra)
+    elif change == "reviewed destination":
+        review.assessed.prepared.request.output_dir = tmp_path / "changed"
+    else:
+        config.write_bytes(config.read_bytes() + b"\n# changed after review\n")
 
-    def fake_execute(value, **kwargs):
-        calls.append(("execute", (value, kwargs)))
-        return executed
+    with pytest.raises(TaskValidationError) as failure:
+        add_files(request)
+    assert failure.value.code == "ADD_FILES_REVIEW_CHANGED"
+    assert not (tmp_path / "reviewed").exists()
+    assert not (tmp_path / "changed").exists()
 
-    monkeypatch.setattr(
-        "ethernity.workflows.add_files.execution._execute_resolved_add_files",
-        fake_execute,
-    )
 
-    result = execute_assessed_add_files(
-        assessed,
-        config_path="reviewed-config.toml",
-        nonce="nonce",
-    )
+def test_unchecked_sheet_count_is_rejected_before_missing_source() -> None:
+    request = AddFilesRequest(create_recovery_sheets=True)
+    unchecked = request.model_copy(update={"recovery_sheet_count": 256})
 
-    assert result is executed
-    preflight_prepared = calls[0][1]
-    assert preflight_prepared.request.config_path == "reviewed-config.toml"
-    assert calls[1] == ("capacity", (preflight_prepared, encrypted.built))
-    value, kwargs = calls[2][1]
-    assert value is preflight_prepared
-    assert kwargs["output_settings"] is output_settings
-    assert kwargs["encrypted"] is encrypted
-    assert "chunker" not in kwargs
-    assert kwargs["nonce"] == "nonce"
+    with pytest.raises(ValueError, match="shard count must be between 1 and 255"):
+        add_files(unchecked)
+
+
+def test_failed_threshold_edit_cannot_bypass_quorum_check() -> None:
+    request = AddFilesRequest(create_recovery_sheets=True)
+    with pytest.raises(ValueError, match="recovery threshold cannot exceed shard count"):
+        request.recovery_threshold = 4
+
+    with pytest.raises(ValueError, match="recovery threshold cannot exceed shard count"):
+        add_files(request)

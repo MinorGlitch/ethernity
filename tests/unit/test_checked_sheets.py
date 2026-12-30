@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.encoding.framing import Frame
-from ethernity.tasks.recovery_inputs import (
+from ethernity.jobs.shared.recovery.recovery_inputs import (
     CheckedSheet,
     SheetsIn,
     SheetTarget,

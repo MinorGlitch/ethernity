@@ -11,12 +11,11 @@ import errno
 import os
 import threading
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
-from contextlib import asynccontextmanager, chdir, contextmanager
+from contextlib import asynccontextmanager, chdir, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from typing import Any
 from unittest import mock
 
 import pytest
@@ -27,17 +26,34 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Label
 
-from ethernity.app.desk import check_dialog
-from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.backup import Backup
-from ethernity.app.desk.check_dialog import CheckDialog, CheckPapers
-from ethernity.app.desk.controls import LoudButton
-from ethernity.app.desk.dialogs import DeskScreen, TaskScreen
-from ethernity.app.desk.drawing import DrawPage
-from ethernity.app.desk.kit import Kit
-from ethernity.app.desk.pictures import Document, Pile
-from ethernity.app.desk.press import KeyTestPicture, TestFacts
-from ethernity.app.desk.scan_picture import ScanFacts, ScanPicture
+from ethernity.app.desk import setup as setup_screen
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.execution.progress import KeyTest, TellKeyTest
+from ethernity.app.desk.execution.recovery_check import (
+    GeneratedRecoveryCheckRequest,
+    GeneratedRecoveryCheckResult,
+)
+from ethernity.app.desk.pictures.page import Document
+from ethernity.app.desk.pictures.press import KeyTestPicture, TestFacts
+from ethernity.app.desk.pictures.scan import ScanFacts, ScanPicture
+from ethernity.app.desk.pictures.wall import Pile
+from ethernity.app.desk.preferences import SettingsTaskState, read_settings_file
+from ethernity.app.desk.printing import design_preview
+from ethernity.app.desk.printing.drawing import DrawPage
+from ethernity.app.desk.printing.page_plan import (
+    BackupCount,
+    DocumentPages,
+    backup_count_key,
+    documents_to_make,
+)
+from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
+from ethernity.app.desk.screens import backup, check_dialog
+from ethernity.app.desk.screens.check_dialog import CheckDialog, CheckPapers
+from ethernity.app.desk.screens.kit import Kit
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.update_check import UpdateCheck
+from ethernity.app.desk.widgets.controls import LoudButton
+from ethernity.app.desk.widgets.dialogs import DeskScreen, TaskScreen
 from ethernity.config import (
     first_run_onboarding_configured_fields,
     first_run_onboarding_marker_path,
@@ -45,35 +61,28 @@ from ethernity.config import (
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.app_paths import DEFAULT_CONFIG_FILENAME, user_config_file_path
 from ethernity.core.execution_control import cancellation_point
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.kit import service as kit_service
+from ethernity.jobs.kit.service import (
+    KitCount,
+    KitPlace,
+    KitRequest,
+    KitResult,
+    KitVariant,
+    look_at_kit_place,
+)
+from ethernity.jobs.shared.events import Phase, emit_finalizing, report
+from ethernity.jobs.shared.file_scan import measure_inputs
+from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.output_checks import check_save_folder
+from ethernity.jobs.shared.recovery.session import RecoverySession
 from ethernity.render.types import ShardPosition
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.file_scan import measure_inputs
-from ethernity.tasks.first_setup import FirstSetup
-from ethernity.tasks.kit import KitCount, KitPlace, KitVariant, PrintKitTaskState, look_at_kit_place
-from ethernity.tasks.models import CreatedDocument, TaskExecutionResult, TaskIssue
-from ethernity.tasks.output_checks import check_save_folder
-from ethernity.tasks.page_plan import (
-    BackupCount,
-    DocumentPages,
-    backup_count_key,
-    documents_to_make,
-)
-from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from ethernity.tasks.recovery_check import (
-    GeneratedRecoveryCheckRequest,
-    GeneratedRecoveryCheckResult,
-)
-from ethernity.tasks.run_progress import KeyTest, TellKeyTest
-from ethernity.tasks.settings import SettingsTaskState, read_settings_file
-from ethernity.tasks.update_check import UpdateCheck
-from ethernity.workflows.recovery.session import RecoverySession
-from ethernity.workflows.shared.events import emit_finalizing, emit_phase
 from tests.support.cells import pile
 from tests.support.desk import Desk, Host, OpenDialog, open_desk, open_dialog, quick_clock
 from tests.support.waiting import wait_for_the_test
 
 
-def made_up_backup_count(state: BackupTaskState, *, pages: int = 14) -> BackupCount:
+def made_up_backup_count(state: BackupRequest, *, pages: int = 14) -> BackupCount:
     """What counting finds, made up at once: ``pages`` for the backup and 1 for all others."""
     key = backup_count_key(state)
     if not state.marked:
@@ -94,13 +103,13 @@ class HeldBackupCount:
     With ``count``, each finds what that does.
     """
 
-    def __init__(self, count: Callable[[BackupTaskState], BackupCount] | None = None) -> None:
+    def __init__(self, count: Callable[[BackupRequest], BackupCount] | None = None) -> None:
         self._count = count
-        self.states: list[BackupTaskState] = []
+        self.states: list[BackupRequest] = []
         self._ends: list[Event] = []
         self._all = False
 
-    def __call__(self, state: BackupTaskState) -> BackupCount:
+    def __call__(self, state: BackupRequest) -> BackupCount:
         end = Event()
         self.states.append(state)
         self._ends.append(end)
@@ -172,7 +181,7 @@ class NewBackup(OpenDialog):
     host: BackupHost
 
     @property
-    def state(self) -> BackupTaskState:
+    def state(self) -> BackupRequest:
         """What the app would back up now."""
         return self.host.tasks.backup
 
@@ -235,7 +244,7 @@ async def open_new_backup(
     marked: Iterable[Path] = (),
     save_in: Path | None = None,
     keep_paths_from: Path | None = None,
-    count: Callable[[BackupTaskState], BackupCount] | None = made_up_backup_count,
+    count: Callable[[BackupRequest], BackupCount] | None = made_up_backup_count,
     check_folder: Callable[[Path], TaskIssue | None] = check_save_folder,
     open_pdfs: Callable[[tuple[Path, ...]], None] | None = None,
     size: tuple[int, int] = (120, 36),
@@ -249,17 +258,25 @@ async def open_new_backup(
         host.tasks.backup.mark(path)
     host.tasks.backup.output_dir = save_in
     host.tasks.backup.set_base_dir(keep_paths_from)
-    more: dict[str, Any] = {"count": count, "open_pdfs": open_pdfs}
-    more = {name: act for name, act in more.items() if act is not None}
+    counting = (
+        nullcontext()
+        if count is None
+        else mock.patch.object(
+            backup, "count_backup", lambda state, *, measured, kept: count(state)
+        )
+    )
     with (
         chdir(folder),
         TemporaryDirectory() as cache,
         # Samples are kept there. Without this it is the cache of whoever runs the tests.
-        mock.patch("ethernity.app.desk.backup.user_cache_dir_path", return_value=Path(cache)),
+        mock.patch.object(design_preview, "user_cache_dir_path", return_value=Path(cache)),
+        counting,
+        mock.patch.object(backup, "check_save_folder", check_folder),
+        mock.patch.object(design_preview, "open_documents", side_effect=open_pdfs),
     ):
         async with open_desk(host, size=size) as desk:
             opened = NewBackup(desk, host)
-            screen = Backup(host.task_states, check_folder=check_folder, **more)
+            screen = backup.Backup(host.tasks)
             host.call_later(host.push_screen, screen, opened.answers.append)
             await desk.until(lambda: host.screen is screen, "New backup")
             await desk.until(lambda: opened.lit is not None, "the files")
@@ -269,7 +286,7 @@ async def open_new_backup(
 USUAL_NAME = "recovery_kit_qr.pdf"
 
 
-def quick_kit_count(state: PrintKitTaskState, variant: KitVariant) -> KitCount:
+def quick_kit_count(state: KitRequest, variant: KitVariant) -> KitCount:
     """What counting finds for the usual design, made up at once."""
     return KitCount(key=state.count_key(variant), pages=5 if variant == "lean" else 6)
 
@@ -281,27 +298,22 @@ class HeldKitCount:
         self.end = Event()
         self.counted: list[KitVariant] = []
 
-    def __call__(self, state: PrintKitTaskState, variant: KitVariant) -> KitCount:
+    def __call__(self, state: KitRequest, variant: KitVariant) -> KitCount:
         self.counted.append(variant)
         wait_for_the_test(self.end, "the count of the pages")
         return quick_kit_count(state, variant)
 
 
-def kit_saved_at_once(kit: PrintKitTaskState) -> TaskExecutionResult:
+def kit_saved_at_once(kit: KitRequest) -> KitResult:
     """A run that saves a file in no time. It is no PDF, so nothing may open it."""
     kit.output_path.write_bytes(b"a kit")
-    return TaskExecutionResult(
-        status="succeeded",
-        message="made",
-        output_paths=(kit.output_path,),
-        documents=(CreatedDocument(path=kit.output_path, kind="kit", pages=5),),
-    )
+    return KitResult(output_path=kit.output_path, chunk_count=10, bytes_total=5, pages=5)
 
 
-def kit_refused_at_the_end(kit: PrintKitTaskState) -> TaskExecutionResult:
+def kit_refused_at_the_end(kit: KitRequest) -> KitResult:
     """A run that gets as far as saving, where the disk refuses the file."""
-    for phase in ("prepare", "output", "render", "verify"):
-        emit_phase(phase=phase, label="Raw label of the core")
+    for phase in (Phase.PREPARE, Phase.OUTPUT, Phase.RENDER, Phase.VERIFY):
+        report(phase)
     emit_finalizing()
     raise PermissionError(errno.EACCES, "Permission denied", str(kit.output_path))
 
@@ -310,7 +322,7 @@ class OpenKit(OpenDialog):
     """Recovery kit on screen."""
 
     @property
-    def state(self) -> PrintKitTaskState:
+    def state(self) -> KitRequest:
         """The kit that the app would make now."""
         return self.host.tasks.kit
 
@@ -338,10 +350,10 @@ class OpenKit(OpenDialog):
 async def open_kit(
     folder: Path,
     *,
-    count: Callable[[PrintKitTaskState, KitVariant], KitCount] = quick_kit_count,
-    look_at_place: Callable[[PrintKitTaskState], KitPlace] = look_at_kit_place,
+    count: Callable[[KitRequest, KitVariant], KitCount] = quick_kit_count,
+    look_at_place: Callable[[KitRequest], KitPlace] = look_at_kit_place,
     open_pdfs: Callable[[tuple[Path, ...]], None] | None = None,
-    prepare: Callable[[PrintKitTaskState], None] | None = None,
+    prepare: Callable[[KitRequest], None] | None = None,
     shown_folder: Path | None = None,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[OpenKit]:
@@ -353,16 +365,18 @@ async def open_kit(
     host.tasks = TaskModels.fresh(SettingsTaskState.from_current(DEFAULT_CONFIG_PATH))
     if prepare is not None:
         prepare(host.tasks.kit)
-    more = {} if open_pdfs is None else {"open_pdfs": open_pdfs}
     with (
         chdir(folder),
         TemporaryDirectory() as cache,
         # Samples are kept there. Without this it is the cache of whoever runs the tests.
-        mock.patch("ethernity.app.desk.kit.user_cache_dir_path", return_value=Path(cache)),
+        mock.patch.object(design_preview, "user_cache_dir_path", return_value=Path(cache)),
+        mock.patch.object(kit_service, "count_kit", count),
+        mock.patch.object(kit_service, "look_at_kit_place", look_at_place),
+        mock.patch.object(design_preview, "open_documents", side_effect=open_pdfs),
     ):
         async with open_desk(host, size=size) as desk:
             opened = OpenKit(desk, host)
-            screen = Kit(host.task_states, count=count, look_at_place=look_at_place, **more)
+            screen = Kit(host.tasks)
             if shown_folder is not None:
                 screen.folder = shown_folder
             host.call_later(host.push_screen, screen, opened.answers.append)
@@ -479,12 +493,8 @@ DESIGN = "How should the pages look?"
 SHEETS = "How many shards hold the key?"
 
 
-def made_up_pages(backup: BackupTaskState) -> int | None:
+def made_up_pages(backup: BackupRequest) -> int | None:
     return PAGES[backup.paper_size][backup.design]
-
-
-# The setup as it is, but without real counting.
-MADE_UP = FirstSetup(count_pages=made_up_pages)
 
 
 class NewComputer:
@@ -515,13 +525,15 @@ class NewComputer:
         self,
         size: tuple[int, int] = (120, 36),
         *,
-        setup: FirstSetup | None = MADE_UP,
+        setup: bool = True,
+        count_pages: Callable[[BackupRequest], int | None] = made_up_pages,
         updates: UpdateCheck | None = None,
         watch: Callable[[Message], None] = lambda _message: None,
     ) -> AsyncIterator[Desk]:
         app = DeskApp(clock=quick_clock(), setup=setup, updates=updates)
-        async with open_desk(app, size=size, watch=watch) as opened:
-            yield opened
+        with mock.patch.object(setup_screen, "count_example_backup", count_pages):
+            async with open_desk(app, size=size, watch=watch) as opened:
+                yield opened
 
 
 async def see(opened: Desk, *words: str) -> None:
@@ -710,7 +722,6 @@ __all__ = [
     "HeldBackupCount",
     "HeldFolderCheck",
     "HeldKitCount",
-    "MADE_UP",
     "NewBackup",
     "NewComputer",
     "OTHER_BACKUP",

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ethernity.tasks.backup_files import (
+from ethernity.app.desk.file_rows import list_folder
+from ethernity.app.desk.opening.backup_files import (
     SignatureFile,
     check_pages,
     describe_backup_files,
@@ -12,7 +13,6 @@ from ethernity.tasks.backup_files import (
     signatures_in,
     source_from_files,
 )
-from ethernity.tasks.file_scan import list_folder
 from tests.support.backups import small_backup, write_codes, write_scans
 
 
@@ -40,10 +40,10 @@ def test_only_what_can_be_more_pages_of_the_opened_backup_can_be_chosen(tmp_path
         "update-03": None,
         "page.pdf": None,
         "guide.txt": None,
-        "inventory.csv": "not a backup",
+        "inventory.csv": "not_backup",
     }
     pages = mark_backup_files(listing, loaded, only_scans=True).rows
-    assert {row.name: row.problem for row in pages} == problems | {"guide.txt": "not a scan"}
+    assert {row.name: row.problem for row in pages} == problems | {"guide.txt": "not_scan"}
 
 
 def test_a_text_file_is_typed_text_or_exported_codes(tmp_path: Path) -> None:

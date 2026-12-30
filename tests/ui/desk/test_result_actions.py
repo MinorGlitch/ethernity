@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk import run_screen
+from ethernity.app.desk.screens import run as run_screen
 from ethernity.app.output_paths import ViewerLaunchError
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import FINGERPRINT, held_backup, open_run
@@ -97,10 +97,9 @@ async def test_leaving_a_good_result_says_that_the_task_is_over(tmp_path: Path) 
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.finish("Your backup is ready")
         await run.press("escape")
-        ending = await run.answer()
-        await run.desk.until(lambda: bool(run.host.left), "the message to the app")
-        (left,) = run.host.left
-        assert (left.task, left.ending, left.act) == ("backup", ending, None)
+        ending, act = await run.answer()
+        assert ending.task_is_over
+        assert act is None
 
 
 @pytest.mark.parametrize(
@@ -119,11 +118,10 @@ async def test_a_failed_run_leads_back_to_the_choices(
         await run.press(*keys)
         if act == "try_again":
             await run.desk.until(lambda: len(run.host.controls) == 2, "another run")
-            assert not run.host.left
+            assert not run.answers
         else:
-            await run.answer()
-            await run.desk.until(lambda: bool(run.host.left), "the message to the app")
-            assert [left.act for left in run.host.left] == [act]
+            _, choice = await run.answer()
+            assert choice == act
 
 
 @on_the_desk
@@ -140,4 +138,5 @@ async def test_a_result_stays_when_another_run_can_not_begin(
         await run.press("enter")
         assert run.ending is ending
         await run.press("escape")
-        assert await run.answer() is ending
+        returned, act = await run.answer()
+        assert returned is ending and act == "go_back"

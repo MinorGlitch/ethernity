@@ -42,25 +42,23 @@ from ethernity.formats.document_codec import (
 from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC
 from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.add_files.planning import resolve_add_files_state
-from ethernity.workflows.add_files.request import AddFilesRequest
-from ethernity.workflows.recovery import inputs, inspection, root_selection
-from ethernity.workflows.recovery.inputs import load_shard_frames
-from ethernity.workflows.recovery.inspection import _inspect_auth_payload
-from ethernity.workflows.recovery.models import RecoveryInspection
-from ethernity.workflows.recovery.planning import (
+from ethernity.jobs.add_files.planning import resolve_add_files_state
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.replace import service as replacement_service
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.shared.events import Event, Phase, event_session
+from ethernity.jobs.shared.file_inputs import InputFile
+from ethernity.jobs.shared.recovery import inputs, inspection, root_selection
+from ethernity.jobs.shared.recovery.inputs import load_shard_frames
+from ethernity.jobs.shared.recovery.inspection import _inspect_auth_payload
+from ethernity.jobs.shared.recovery.models import RecoveryInspection
+from ethernity.jobs.shared.recovery.planning import (
     RecoveryPlan,
     inspect_from_request,
     plan_from_request,
 )
-from ethernity.workflows.recovery.session import RecoverySession
-from ethernity.workflows.replacement_recovery import service as replacement_service
-from ethernity.workflows.shared.events import event_session
-from ethernity.workflows.shared.operation_types import InputFile
-from ethernity.workflows.shared.requests import (
-    RecoveryRequest,
-    ReplacementRecoveryRequest,
-)
+from ethernity.jobs.shared.recovery.session import RecoverySession
+from ethernity.jobs.shared.requests import RecoveryRequest
 from tests.support import backups
 from tests.support.backups import small_backup, write_codes
 
@@ -273,15 +271,15 @@ class TestInspectAuthPayload(unittest.TestCase):
 
         with (
             mock.patch(
-                "ethernity.workflows.recovery.inputs.load_recovery_frames",
+                "ethernity.jobs.shared.recovery.inputs.load_recovery_frames",
                 return_value=(frames, "Recovery input", "inline"),
             ),
             mock.patch(
-                "ethernity.workflows.recovery.inputs.load_extra_auth_frames",
+                "ethernity.jobs.shared.recovery.inputs.load_extra_auth_frames",
                 return_value=[],
             ),
             mock.patch(
-                "ethernity.workflows.recovery.inputs.load_shard_frames",
+                "ethernity.jobs.shared.recovery.inputs.load_shard_frames",
                 return_value=(shard_frames, [], [], []),
             ),
             mock.patch(
@@ -319,7 +317,7 @@ class TestInspectAuthPayload(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "QR payload"):
                 replacement_service._signing_key_shard_frames_from_args(
-                    ReplacementRecoveryRequest(signing_key_shard_payload_files=[str(payload_path)]),
+                    ReplacementRecoveryRequest(signing_key_recovery_payload_files=[payload_path]),
                 )
 
     def test_build_recovery_plan_requires_auth_even_with_shards_in_strict_mode(self) -> None:
@@ -367,15 +365,15 @@ def imported_chain(monkeypatch: pytest.MonkeyPatch) -> ImportedChainInputs:
         decrypt=mock.Mock(side_effect=lambda data, *, passphrase, debug=False: data),
     )
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.load_recovery_frames",
+        "ethernity.jobs.shared.recovery.inputs.load_recovery_frames",
         lambda *args, **kwargs: (chain.frames, "Recovery input", "inline"),
     )
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.load_extra_auth_frames",
+        "ethernity.jobs.shared.recovery.inputs.load_extra_auth_frames",
         lambda *args, **kwargs: chain.auth_frames,
     )
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.load_shard_frames",
+        "ethernity.jobs.shared.recovery.inputs.load_shard_frames",
         lambda *args, **kwargs: (
             chain.shard_frames,
             [],
@@ -584,7 +582,7 @@ def test_shared_session_rescans_changed_carrier_and_rejects_changed_during_read(
 
 
 def test_restore_add_files_and_replacement_share_matching_preparation(
-    imported_chain, monkeypatch
+    imported_chain, monkeypatch, tmp_path: Path
 ) -> None:
     session = RecoverySession()
     source = ("complete-backup.pdf",)
@@ -595,17 +593,22 @@ def test_restore_add_files_and_replacement_share_matching_preparation(
     monkeypatch.setattr(chain_module, "recover_chain_entries", replay)
     plan = plan_from_request(request, session=session)
     restored = session.recover_chain(plan)
-    added = resolve_add_files_state(
-        AddFilesRequest(scan_paths=source, passphrase="secret", allow_stale_head=True),
-        session=session,
+    update = AddFilesRequest(
+        source_paths=[Path(source[0])], passphrase="secret", allow_stale_head=True
     )
+    update.use_recovery_session(session)
+    added = resolve_add_files_state(update)
     assert added.validated_chain is restored.validated_chain
     generate = mock.Mock()
     monkeypatch.setattr(replacement_service, "create_replacement_documents", generate)
-    replaced = replacement_service.execute_replacement_recovery_operation(
-        ReplacementRecoveryRequest(scan_paths=source, passphrase="secret", allow_stale_head=True),
-        session=session,
+    replacement = ReplacementRecoveryRequest(
+        source_paths=update.source_paths,
+        passphrase="secret",
+        allow_stale_head=True,
+        output_dir=tmp_path / "replacement",
     )
+    replacement.use_recovery_session(session)
+    replaced = replacement_service.replace_recovery_docs(replacement)
     assert replaced is generate.return_value
     material = generate.call_args.args[0]
     assert material.trust.doc_hash == plan.doc_hash
@@ -694,15 +697,16 @@ def test_a_source_reports_the_same_phases_in_the_same_order(tmp_path: Path) -> N
         payloads_file=write_codes(tmp_path / "pages.txt", signed[:-1]),
         auth_payloads_file=write_codes(tmp_path / "signature.txt", signed[-1:]),
     )
-    apart, whole = mock.Mock(), mock.Mock()
+    apart: list[Event] = []
+    whole: list[Event] = []
 
-    with event_session(whole):
+    with event_session(whole.append):
         inputs.load_recovery_frames(request, allow_unsigned=False, include_recovery_sheets=True)
         inputs.load_extra_auth_frames(request, allow_unsigned=False)
-    with event_session(apart):
+    with event_session(apart.append):
         RecoverySession().load_source(request)
 
-    assert apart.emit.call_args_list == whole.emit.call_args_list != []
+    assert apart == whole == [Phase.SOURCE, Phase.AUTHENTICATION]
 
 
 def test_a_signature_that_can_not_be_read_leaves_the_frames(

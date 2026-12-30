@@ -4,11 +4,15 @@ from pathlib import Path
 
 import click
 
+from ethernity.jobs.rebuild import service
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.shared.file_summary import display_path, format_count
+from ethernity.jobs.shared.output_checks import planned_backup_output
 from ethernity.page_sizes import paper_size_names
-from ethernity.run.execution import run_task
+from ethernity.run import output
+from ethernity.run.commands.recovery_inputs import signature_source_summary, unlock_input_summary
+from ethernity.run.execution import command_errors, request_with_defaults
 from ethernity.run.passphrase import passphrase_options, resolve_passphrase
-from ethernity.run.task_state import saved_task_state
-from ethernity.tasks.rebuild import RebuildTaskState
 
 
 @click.command()
@@ -79,48 +83,128 @@ from ethernity.tasks.rebuild import RebuildTaskState
 @click.pass_context
 def rebuild(
     ctx: click.Context,
-    backup_folder: Path | None,
-    source_paths: tuple[Path, ...],
-    output_dir: Path | None,
     passphrase: str | None,
     passphrase_file: Path | None,
-    recovery_documents: tuple[Path, ...],
-    recovery_payload_files: tuple[Path, ...],
-    auth_text_file: Path | None,
-    auth_payloads_file: Path | None,
-    qr_chunk_size: int | None,
-    expected_head_doc_hash: str | None,
-    allow_stale_head: bool,
-    paper_size: str | None,
-    design: str | None,
     preview: bool,
     yes: bool,
+    **options: object,
 ) -> None:
     """Rebuild a backup from its latest recoverable state."""
 
-    state = saved_task_state(
-        ctx,
-        RebuildTaskState,
-        backup_folder=backup_folder,
-        source_paths=list(source_paths),
-        output_dir=output_dir,
-        passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
-        recovery_documents=list(recovery_documents),
-        recovery_payload_files=list(recovery_payload_files),
-        auth_text_file=auth_text_file,
-        auth_payloads_file=auth_payloads_file,
-        qr_chunk_size=qr_chunk_size,
-        expected_head_doc_hash=expected_head_doc_hash,
-        allow_stale_head=allow_stale_head,
-        paper_size=paper_size,
-        design=design,
+    with command_errors():
+        request = request_with_defaults(
+            ctx.obj,
+            RebuildRequest,
+            passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
+            **options,
+        )
+        if not _confirm_rebuild(request, preview=preview, yes=yes):
+            return
+        result = service.rebuild(request)
+
+    signing = (
+        "The signing key is preserved."
+        if result.signing_key_preserved
+        else "A new signing key was created."
     )
-    run_task(
-        state,
-        not_ready_message="Rebuild is not ready.",
+    output.print_result(
+        "Backup rebuilt.",
+        result.output_paths,
+        (
+            "Print every new PDF at 100% (actual size).",
+            "Test recovery from scans of the new backup and shards before "
+            "retiring the old documents.",
+            "Keep the shards with the matching backup version.",
+            f"The rebuilt backup uses the same passphrase. {signing}",
+            "Use Create backup when you need a new passphrase or signing key.",
+        ),
+        details=(("Full fingerprint", result.doc_hash.hex()),)
+        if result.doc_hash is not None
+        else (),
+    )
+
+
+def _confirm_rebuild(request: RebuildRequest, *, preview: bool, yes: bool) -> bool:
+    issues, warnings = request.issues(), request.warnings()
+    blocked = {issue.section for issue in issues}
+    source = _source(request)
+    unlock = unlock_input_summary(request)
+    if request.expected_head_doc_hash is not None:
+        freshness = "Latest fingerprint provided"
+    elif request.allow_stale_head:
+        freshness = "Latest loaded version accepted"
+    else:
+        freshness = "Confirm the loaded documents contain the latest version"
+
+    destination = None
+    if request.output_dir is not None:
+        destination = display_path(planned_backup_output(request.output_dir))
+    signature = signature_source_summary(request.auth_text_file, request.auth_payloads_file)
+    items = [
+        ("Existing backup", source),
+        ("Unlock", unlock),
+        ("Backup version", freshness),
+        ("Verification source", signature),
+        ("Destination", destination or "Not selected"),
+        ("Existing backup files", "Left unchanged"),
+        ("Credentials", "Same passphrase; embedded signing key preserved"),
+        ("New documents", "Backup, recovery guide, and shards"),
+    ]
+    if request.qr_chunk_size is not None:
+        items.append(("QR density", f"{request.qr_chunk_size} bytes"))
+
+    advanced = "optional" if request.qr_chunk_size is None else "warning"
+    if "advanced" in blocked:
+        advanced = "blocked"
+    return output.confirm(
+        job="Rebuild",
         preview=preview,
         yes=yes,
+        sections=(
+            ("Existing backup", "missing" if "source" in blocked else "ready", source),
+            ("Unlock backup", "missing" if "unlock" in blocked else "ready", unlock),
+            (
+                "Backup version",
+                "ready"
+                if request.expected_head_doc_hash is not None or request.allow_stale_head
+                else "missing",
+                freshness,
+            ),
+            (
+                "Save rebuilt backup to",
+                "missing" if destination is None else "blocked" if "output" in blocked else "ready",
+                destination or "Choose a parent folder.",
+            ),
+            ("Advanced", advanced, _advanced(request, signature)),
+        ),
+        issues=issues,
+        title="Rebuilt backup to create",
+        items=items,
+        warnings=warnings,
     )
+
+
+def _source(request: RebuildRequest) -> str:
+    if request.backup_folder is not None:
+        if request.source_paths:
+            return "Choose a folder or scans, not both"
+        return display_path(request.backup_folder)
+    if request.source_paths:
+        return format_count(len(request.source_paths), "scanned page")
+    return "Choose a backup folder or scanned pages."
+
+
+def _advanced(request: RebuildRequest, signature: str) -> str:
+    if not (
+        request.backup_folder
+        or request.source_paths
+        or request.auth_text_file
+        or request.auth_payloads_file
+    ):
+        signature = "Verification available after loading a backup"
+    if request.qr_chunk_size is None:
+        return f"{signature}, QR from settings"
+    return f"{signature}, QR {request.qr_chunk_size} bytes"
 
 
 __all__ = ["rebuild"]

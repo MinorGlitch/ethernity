@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.restore import RestoreTaskState
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.restore.service import RestoreRequest
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that can be closed"
@@ -31,7 +31,7 @@ def page(tmp_path: Path) -> Iterator[Path]:
     folder.chmod(0o700)
 
 
-@pytest.mark.parametrize("make", [RestoreTaskState, AddFilesTaskState, RebuildTaskState])
+@pytest.mark.parametrize("make", [RestoreRequest, AddFilesRequest, RebuildRequest])
 def test_a_page_in_a_closed_folder_becomes_an_issue(page: Path, make) -> None:
     state = make(source_paths=[page])
 
@@ -42,11 +42,11 @@ def test_a_page_in_a_closed_folder_becomes_an_issue(page: Path, make) -> None:
     assert assessment.issue.code == "SOURCE_NOT_ALLOWED"
     assert assessment.issue.message.startswith("Ethernity isn't allowed to read ")
     assert "Errno" not in assessment.issue.message
-    assert "SOURCE_NOT_ALLOWED" in [issue.code for issue in state.validate_task().issues]
+    assert assessment.issue in state.issues()
 
 
 def test_a_closed_backup_folder_becomes_an_issue(page: Path) -> None:
-    assessment = RebuildTaskState(backup_folder=page.parent).assess_source()
+    assessment = RebuildRequest(backup_folder=page.parent).assess_source()
 
     assert assessment is not None
     assert assessment.issue is not None
@@ -54,7 +54,7 @@ def test_a_closed_backup_folder_becomes_an_issue(page: Path) -> None:
 
 
 def test_it_is_read_again_once_the_folder_is_open(page: Path) -> None:
-    state = RestoreTaskState(source_paths=[page])
+    state = RestoreRequest(source_paths=[page])
     state.assess_source()
 
     page.parent.chmod(0o700)

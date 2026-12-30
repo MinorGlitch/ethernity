@@ -9,37 +9,38 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable, Hashable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from random import Random
 from typing import Any
 
 import pytest
 
-from ethernity.app.desk.rebuild_panel import RebuildPanel
-from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
-from ethernity.formats.manifest import BackupFile
-from ethernity.tasks import source_assessment
-from ethernity.tasks.backup_snapshot import BackupSource
-from ethernity.tasks.page_plan import DocumentRow
-from ethernity.tasks.rebuild import (
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.panels import rebuild as rebuild_panel
+from ethernity.app.desk.panels.rebuild import RebuildPanel
+from ethernity.app.desk.panels.rebuild_facts import (
     RebuildCount,
-    RebuildTaskState,
     RebuiltContents,
     count_rebuild,
     documents_to_rebuild,
     read_contents,
     rebuild_count_key,
-    rebuild_rows,
+    rebuild_preview,
     rebuild_to_run,
     sheets_to_make,
 )
+from ethernity.app.desk.printing.page_plan import DocumentRow
+from ethernity.app.desk.widgets.controls import DocumentList
+from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
+from ethernity.formats.manifest import BackupFile
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.shared.recovery import source_assessment
 from tests.support.backups import SmallBackup, backup_with_update, small_backup, write_scans
 from tests.support.counting import CountedWork, count_scans, count_work, on_the_ui, still_there
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
 
-Change = Callable[[RebuildTaskState], object]
+Change = Callable[[RebuildRequest], object]
 
 LAYOUTS: dict[str, Change] = {
     "design": lambda state: setattr(state, "design", "ledger"),
@@ -55,7 +56,7 @@ class CountingDesk:
         self.opened, self.work = opened, work
 
     @property
-    def state(self) -> RebuildTaskState:
+    def state(self) -> RebuildRequest:
         return self.opened.tasks.rebuild
 
     @property
@@ -68,14 +69,18 @@ class CountingDesk:
         assert snapshot is not None
         return rebuild_count_key(self.state, snapshot, self.opened.tasks.settings)
 
+    @property
+    def documents(self) -> tuple[DocumentRow, ...]:
+        return self.panel.query_one(DocumentList).documents
+
     async def counted(self) -> tuple[DocumentRow, ...]:
         """Wait until the pages are counted, and give the rows that are shown then."""
 
         await self.opened.nothing_at_work()
         await self.opened.desk.until(
-            lambda: not any(row.counting for row in self.panel.documents), "the count of the pages"
+            lambda: not any(row.counting for row in self.documents), "the count of the pages"
         )
-        return self.panel.documents
+        return self.documents
 
     async def show(self, change: Change | None = None) -> None:
         """Change the task, let the panel find out what follows, and wait for it."""
@@ -99,13 +104,13 @@ class CountingDesk:
         except (OSError, RuntimeError, ValueError):
             count = RebuildCount()
         plan = count.plan or documents_to_rebuild(self.state)
-        rows = rebuild_rows(plan, sheets_to_make(snapshot), counting=False)
-        assert self.panel.documents == rows
+        rows, _ = rebuild_preview(plan, sheets_to_make(snapshot), counting=False)
+        assert self.documents == rows
         self.work.take()
 
     @property
     def backup_pages(self) -> int | None:
-        return next(row.pages for row in self.panel.documents if row.kind == "backup")
+        return next(row.pages for row in self.documents if row.kind == "backup")
 
 
 @pytest.fixture
@@ -131,11 +136,11 @@ def _written(folder: Path, backup: SmallBackup, *, updates: int = 0) -> BackupSo
 
 @asynccontextmanager
 async def rebuilding(
-    folder: Path, source: BackupSource, work: CountedWork, **options: Any
+    folder: Path, source: BackupSource, work: CountedWork
 ) -> AsyncIterator[CountingDesk]:
     """Open a backup that sheets among its pages unlock, and wait for the first count."""
 
-    async with open_backup(folder, task="rebuild", source=source, **options) as opened:
+    async with open_backup(folder, task="rebuild", source=source) as opened:
         await opened.wait_to_see("signed, unlocked")
         desk = CountingDesk(opened, work)
         await desk.counted()
@@ -242,16 +247,16 @@ async def test_a_page_that_is_gone_is_told_with_the_next_design(
 
 @on_the_desk
 async def test_too_much_for_one_backup_says_so_with_every_design(
-    tmp_path: Path, work: CountedWork
+    tmp_path: Path, work: CountedWork, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     much = BackupFile("photo.bin", Random(2).randbytes(MAX_CIPHERTEXT_BYTES), 1)
 
-    def read(run: RebuildTaskState) -> RebuiltContents:
+    def read(run: RebuildRequest) -> RebuiltContents:
         return replace(read_contents(run), files=(much,))
 
-    panels = {"rebuild": partial(RebuildPanel, read=read)}
+    monkeypatch.setattr(rebuild_panel, "read_contents", read)
     source = _written(tmp_path / "will", small_backup())
-    async with rebuilding(tmp_path, source, work, panels=panels) as desk:
+    async with rebuilding(tmp_path, source, work) as desk:
         for change in LAYOUTS.values():
             await desk.show(change)
             assert desk.backup_pages is None
@@ -260,7 +265,7 @@ async def test_too_much_for_one_backup_says_so_with_every_design(
 
 @on_the_desk
 async def test_no_contents_of_the_backup_are_held_after_a_count(
-    tmp_path: Path, work: CountedWork
+    tmp_path: Path, work: CountedWork, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     during: list[int] = []
     mine = (BackupFile("only-in-this-test.txt", b"To my sister", 1),)
@@ -268,14 +273,14 @@ async def test_no_contents_of_the_backup_are_held_after_a_count(
     def held() -> int:
         return sum(contents.files == mine for contents in still_there(RebuiltContents))
 
-    def read(run: RebuildTaskState) -> RebuiltContents:
+    def read(run: RebuildRequest) -> RebuiltContents:
         contents = replace(read_contents(run), files=mine)
         during.append(held())
         return contents
 
-    panels = {"rebuild": partial(RebuildPanel, read=read)}
+    monkeypatch.setattr(rebuild_panel, "read_contents", read)
     source = _written(tmp_path / "will", small_backup())
-    async with rebuilding(tmp_path, source, work, panels=panels) as desk:
+    async with rebuilding(tmp_path, source, work) as desk:
         await desk.show(LAYOUTS["design"])
         assert during and during[0], "While they are counted they are found"
         assert held() == 0

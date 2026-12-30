@@ -50,8 +50,8 @@ from ethernity.formats.manifest import (
     ManifestFile,
 )
 from ethernity.formats.payload_codec import PAYLOAD_ENCODING_AUTO, PayloadEncodingMode
-from ethernity.workflows.backup.execution import _prepare_backup_document
-from ethernity.workflows.shared.operation_types import InputFile
+from ethernity.jobs.shared.backup import _prepare_backup_document
+from ethernity.jobs.shared.file_inputs import InputFile
 
 TEST_SIGNING_SEED = b"\x11" * 32
 UNSAFE_PATHS = (

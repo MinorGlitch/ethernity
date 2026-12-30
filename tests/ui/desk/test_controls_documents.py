@@ -8,8 +8,8 @@ from dataclasses import replace
 
 from textual.widgets import Input, Label, ListView
 
-from ethernity.app.desk.controls import DocumentItem, DocumentList
-from ethernity.tasks.page_plan import DocumentRow
+from ethernity.app.desk.printing.page_plan import DocumentRow
+from ethernity.app.desk.widgets.controls import DocumentItem, DocumentList
 from tests.support.cells import OpenStand, stand
 
 BACKUP = DocumentRow(kind="backup", name="Backup", pages=14)

@@ -6,34 +6,42 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks import backup
-from ethernity.tasks.backup import BackupTaskState
+from ethernity.app.desk import diagnostics
+from ethernity.jobs.backup.request import BackupRequest
 
 
 @pytest.fixture
-def state(tmp_path: Path) -> BackupTaskState:
+def state(tmp_path: Path) -> BackupRequest:
     (tmp_path / "will.txt").write_text("the house goes to Ada", encoding="utf-8")
-    return BackupTaskState(input_paths=[tmp_path / "will.txt"])
+    return BackupRequest(input_paths=[tmp_path / "will.txt"])
 
 
-@pytest.mark.parametrize("error", [OSError, RuntimeError, ValueError])
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (OSError, "Preparing it failed. The error: OSError"),
+        (RuntimeError, "Preparing it failed. The error: RuntimeError"),
+        (ValueError, "Preparing it failed. The error: ValueError"),
+        (PermissionError, "A file you marked can't be read."),
+    ],
+)
 def test_what_is_wrong_outside_the_program_is_told(
-    state: BackupTaskState, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+    state: BackupRequest, monkeypatch: pytest.MonkeyPatch, error: type[Exception], reason: str
 ) -> None:
     def fail(_request: object) -> None:
         raise error("no such thing")
 
-    monkeypatch.setattr(backup, "prepare_backup_run", fail)
-    (block,) = state.diagnostics().blocks
-    assert block.content == f"{error.__name__}: no such thing"
+    monkeypatch.setattr(diagnostics, "prepare_backup_run", fail)
+    (block,) = diagnostics._look_inside(state)
+    assert block.content == reason
 
 
 def test_a_mistake_in_the_program_is_not_hidden(
-    state: BackupTaskState, monkeypatch: pytest.MonkeyPatch
+    state: BackupRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail(_request: object) -> None:
         raise TypeError("a mistake")
 
-    monkeypatch.setattr(backup, "prepare_backup_run", fail)
+    monkeypatch.setattr(diagnostics, "prepare_backup_run", fail)
     with pytest.raises(TypeError, match="a mistake"):
-        state.diagnostics()
+        diagnostics._look_inside(state)

@@ -32,25 +32,25 @@ from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import derive_public_key
 from ethernity.extensions.build import VerifiedExtensionCandidate
 from ethernity.extensions.chain import ValidatedChainState
-from ethernity.workflows.add_files import execution
-from ethernity.workflows.add_files.errors import AddFilesWorkflowError
-from ethernity.workflows.add_files.models import (
+from ethernity.jobs.add_files import execution
+from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.models import (
     EncryptedExtension,
     ExtensionOutputSettings,
     ExtensionPublication,
     ExtensionRenderResult,
     PreparedAddFilesRun,
 )
-from ethernity.workflows.add_files.planning import (
+from ethernity.jobs.add_files.planning import (
     AppendParent,
     AppendSigningKey,
     ResolvedAddFilesPlan,
 )
-from ethernity.workflows.add_files.reporting import EventAddFilesReporter
-from ethernity.workflows.add_files.request import AddFilesRequest
-from ethernity.workflows.recovery.keys import RecoveryTrust
-from ethernity.workflows.shared import events, issue_codes
-from ethernity.workflows.shared.input_scope import InputScopeDiff, SelectedInputScope
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.scope import InputScopeDiff, SelectedInputScope
+from ethernity.jobs.shared import events, issue_codes
+from ethernity.jobs.shared.notices import WorkflowNotice
+from ethernity.jobs.shared.recovery.keys import RecoveryTrust
 from tests.support.backups import frame
 
 
@@ -66,9 +66,9 @@ def assessed(tmp_path: Path) -> execution.AssessedAddFilesRun:
     source = tmp_path / "carrier.pdf"
     source.write_bytes(b"already assessed document")
     request = AddFilesRequest(
-        scan_paths=(str(source),),
-        output_dir=str(tmp_path / "chosen-output"),
-        input_paths=(str(tmp_path / "file.txt"),),
+        source_paths=[source],
+        output_dir=tmp_path / "chosen-output",
+        input_paths=[tmp_path / "file.txt"],
     )
     prepared = PreparedAddFilesRun(
         request=request,
@@ -93,7 +93,7 @@ def assessed(tmp_path: Path) -> execution.AssessedAddFilesRun:
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     encrypted = EncryptedExtension(
         built=mock.Mock(spec=VerifiedExtensionCandidate),
-        plaintext=b"reviewed plaintext",
+        plaintext_size=len(b"reviewed plaintext"),
         ciphertext=ciphertext,
         doc_id=doc_id,
         doc_hash=doc_hash,
@@ -111,17 +111,22 @@ def assessed(tmp_path: Path) -> execution.AssessedAddFilesRun:
 
 
 @pytest.fixture
-def render_stub(monkeypatch: pytest.MonkeyPatch) -> list[ExtensionPublication]:
+def render_stub(
+    assessed: execution.AssessedAddFilesRun, monkeypatch: pytest.MonkeyPatch
+) -> list[ExtensionPublication]:
     plans: list[ExtensionPublication] = []
 
-    def render(plan: ExtensionPublication, **_kwargs: object) -> ExtensionRenderResult:
+    def render(
+        plan: ExtensionPublication, *, output_settings: ExtensionOutputSettings, **_kwargs: object
+    ) -> ExtensionRenderResult:
+        assert output_settings.config is assessed.output_settings.config
+        assert output_settings.qr_chunk_size == assessed.output_settings.qr_chunk_size
         plans.append(plan)
         for path in (
             plan.paths.qr_document_path,
             plan.paths.recovery_document_path,
         ):
             path.write_bytes(plan.encrypted.ciphertext)
-        output_settings = _kwargs["output_settings"]
         if output_settings.layout_debug_dir is not None:
             (Path(output_settings.layout_debug_dir) / "carrier.layout.json").write_text(
                 "{}", encoding="utf-8"
@@ -143,46 +148,44 @@ def test_execute_publishes_assessed_payload_after_source_is_removed(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    Path(assessed.prepared.request.scan_paths[0]).unlink()
+    assessed.prepared.request.source_paths[0].unlink()
     monkeypatch.setattr(
         execution,
         "encrypt_prepared_extension_document",
         lambda *_args: pytest.fail("execution must retain the assessed ciphertext"),
     )
-    executed = execution.execute_assessed_add_files(assessed)
-    assert executed.result.final_dir == tmp_path / "chosen-output"
+    result = execution.execute_assessed_add_files(assessed)
+    assert result.final_dir == tmp_path / "chosen-output"
+    assert render_stub[0].prepared is assessed.prepared
     assert render_stub[0].encrypted is assessed.encrypted
-    assert executed.result.qr_document_path.read_bytes() == assessed.encrypted.ciphertext
+    assert result.qr_document_path.read_bytes() == assessed.encrypted.ciphertext
+    assert result.recovery_document_path.read_bytes() == assessed.encrypted.ciphertext
+    assert result.doc_hash == assessed.encrypted.doc_hash
     assert sorted(path.name for path in tmp_path.iterdir()) == ["chosen-output"]
-    assert executed.result.parent_head_doc_hash == (b"h" * 32).hex()
-    assert executed.result.recovery_frames[0].data == assessed.encrypted.ciphertext
 
 
-@pytest.mark.parametrize("phase", ["validate", "save"])
+@pytest.mark.parametrize("phase", [events.Phase.VALIDATE, events.Phase.SAVE])
 def test_update_cancellation_respects_publication_boundary(
     assessed: execution.AssessedAddFilesRun,
     render_stub: list[ExtensionPublication],
     tmp_path: Path,
-    phase: str,
+    phase: events.Phase,
 ) -> None:
     control = ExecutionControl()
     accepted = []
 
-    class CancelAtPhase:
-        def emit(self, event_type, **payload):
-            if event_type == "phase" and payload.get("id") == phase:
-                accepted.append(control.request_cancel())
+    def cancel_at_phase(event: events.Event) -> None:
+        if event is phase:
+            accepted.append(control.request_cancel())
 
-    with execution_session(control), events.event_session(CancelAtPhase()):
-        if phase == "save":
-            result = execution.execute_assessed_add_files(
-                assessed, reporter=EventAddFilesReporter()
-            )
-            assert result.result.qr_document_path.is_file()
+    with execution_session(control), events.event_session(cancel_at_phase):
+        if phase is events.Phase.SAVE:
+            result = execution.execute_assessed_add_files(assessed)
+            assert result.qr_document_path.is_file()
             assert accepted == [False]
         else:
             with pytest.raises(OperationCancelled):
-                execution.execute_assessed_add_files(assessed, reporter=EventAddFilesReporter())
+                execution.execute_assessed_add_files(assessed)
             assert accepted == [True]
             assert sorted(path.name for path in tmp_path.iterdir()) == ["carrier.pdf"]
     assert not render_stub[0].paths.staging_dir.exists()
@@ -285,9 +288,8 @@ def test_assessment_does_not_create_the_destination_or_parent_directories(
 ) -> None:
     prepared = replace(
         assessed.prepared,
-        request=replace(
-            assessed.prepared.request,
-            output_dir=str(tmp_path / "new-parent" / "chosen-output"),
+        request=assessed.prepared.request.model_copy(
+            update={"output_dir": tmp_path / "new-parent" / "chosen-output"}
         ),
     )
     monkeypatch.setattr(
@@ -313,9 +315,8 @@ def test_failed_debug_sidecar_promotion_preserves_published_documents(
 ) -> None:
     prepared = replace(
         assessed.prepared,
-        request=replace(
-            assessed.prepared.request,
-            layout_debug_directory=str(tmp_path / "debug"),
+        request=assessed.prepared.request.model_copy(
+            update={"layout_debug_directory": tmp_path / "debug"}
         ),
     )
 
@@ -323,15 +324,14 @@ def test_failed_debug_sidecar_promotion_preserves_published_documents(
         raise OSError("diagnostic destination unavailable")
 
     monkeypatch.setattr(execution, "_replace_layout_debug_sidecars", fail_debug_promotion)
-    reporter = mock.Mock()
-    result = execution.execute_assessed_add_files(
-        replace(assessed, prepared=prepared), reporter=reporter
-    )
-    assert result.result.qr_document_path.read_bytes() == assessed.encrypted.ciphertext
+    heard: list[events.Event] = []
+    with events.event_session(heard.append):
+        result = execution.execute_assessed_add_files(replace(assessed, prepared=prepared))
+    assert result.qr_document_path.read_bytes() == assessed.encrypted.ciphertext
     assert not render_stub[0].paths.staging_dir.exists()
     assert list((tmp_path / "debug").iterdir()) == []
-    reporter.warning.assert_called_once()
-    assert "Extension published" in reporter.warning.call_args.args[0]
+    (warning,) = [event for event in heard if isinstance(event, WorkflowNotice)]
+    assert "Extension published" in warning.message
 
 
 def test_assessment_rejects_diagnostics_inside_output_without_writing(
@@ -341,9 +341,8 @@ def test_assessment_rejects_diagnostics_inside_output_without_writing(
 ) -> None:
     prepared = replace(
         assessed.prepared,
-        request=replace(
-            assessed.prepared.request,
-            layout_debug_directory=str(tmp_path / "chosen-output" / "debug"),
+        request=assessed.prepared.request.model_copy(
+            update={"layout_debug_directory": tmp_path / "chosen-output" / "debug"}
         ),
     )
     encrypt = mock.Mock()

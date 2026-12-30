@@ -7,7 +7,7 @@ import asyncio
 from textual import events
 from textual.message import Message
 
-from ethernity.app.desk.dialogs import ErrorDetail
+from ethernity.app.desk.widgets.dialogs import ErrorDetail
 from tests.support.desk import OpenDialog, open_dialog
 from tests.support.samples import USUAL_WINDOW
 

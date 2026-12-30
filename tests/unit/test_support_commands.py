@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from ethernity.core.app_paths import XDG_CONFIG_ENV
-from ethernity.tasks.backup import BackupTaskState
+from ethernity.jobs.backup import service
+from ethernity.jobs.backup.request import BackupRequest
 from tests.support.commands import asked_of_the_task, run_command
 
 BACKUP = ["backup", "--input", "secret.txt"]
@@ -33,10 +34,10 @@ def test_a_defect_in_the_command_is_the_cause_of_the_failure(
 ) -> None:
     defect = TypeError("Invalid internal argument.")
 
-    def fail(_state: BackupTaskState) -> None:
+    def fail(_request: BackupRequest) -> None:
         raise defect
 
-    monkeypatch.setattr(BackupTaskState, "execute", fail)
+    monkeypatch.setattr(service, "create_backup", fail)
     with pytest.raises(AssertionError, match="Invalid internal argument") as failure:
         run_command([*BACKUP, "--yes"])
     assert failure.value.__cause__ is defect

@@ -5,13 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from importlib import import_module
 from itertools import pairwise
-from pkgutil import iter_modules
+from pkgutil import walk_packages
 
 import pytest
 from textual.screen import Screen
 
 from ethernity.app import desk
-from ethernity.app.desk import dialogs
+from ethernity.app.desk.widgets import dialogs
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.doc_types import DOC_TYPES, SHARD_DOC_TYPES
 from tests.support.samples import (
@@ -41,9 +41,9 @@ WIDTHS, HEIGHTS = zip(*EVERY_WINDOW, strict=True)
 
 def _screens() -> list[type[Screen]]:
     """Return the screens and dialogs that the modules of the desk define."""
-    modules = [
-        import_module(f"{desk.__name__}.{found.name}") for found in iter_modules(desk.__path__)
-    ]
+    modules = (
+        import_module(found.name) for found in walk_packages(desk.__path__, desk.__name__ + ".")
+    )
     return [
         item
         for module in modules

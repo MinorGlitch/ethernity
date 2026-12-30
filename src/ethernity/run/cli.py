@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 import click
 
+from ethernity.jobs.shared.defaults import load_saved_settings
+from ethernity.run import output
 from ethernity.run.command_registry import RUN_COMMANDS
-from ethernity.run.context import bind_config_path
-from ethernity.run.output import configure_output
-from ethernity.tasks.saved_defaults import load_saved_settings
+from ethernity.run.context import RunContext
 
 _HELP_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
@@ -33,26 +34,17 @@ _HELP_SETTINGS = {"help_option_names": ["-h", "--help"]}
 def cli(ctx: click.Context, config_path: Path | None, quiet: bool, no_color: bool) -> None:
     """Run scriptable Ethernity tasks."""
 
-    bind_config_path(ctx, config_path)
-    saved_quiet, saved_no_color = _saved_output_preferences(config_path)
-    configure_output(quiet=quiet or saved_quiet, no_color=no_color or saved_no_color)
-
-
-def _saved_output_preferences(config_path: Path | None) -> tuple[bool, bool]:
-    """Return the saved quiet and no-color settings.
-
-    An unusable config file is reported by the command that needs it, so it only means "no saved
-    preference" here; otherwise it would also break ``--help``.
-    """
-
     try:
         settings = load_saved_settings(config_path)
-    except (ValueError, OSError):
-        return False, False
-    return (
-        settings.setting_value("ui_quiet") is True,
-        settings.setting_value("ui_no_color") is True,
-    )
+    except (ValueError, OSError) as exc:
+        # Only commands that need the settings should fail. Help must still work.
+        settings = exc
+    else:
+        ui = cast(dict[str, object], settings.values["ui"])
+        quiet = quiet or ui["quiet"] is True
+        no_color = no_color or ui["no_color"] is True
+    ctx.obj = RunContext(config_path, settings, quiet)
+    output.console.no_color = no_color or output.NO_COLOR_FROM_ENVIRONMENT
 
 
 for command in RUN_COMMANDS:

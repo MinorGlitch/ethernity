@@ -22,9 +22,9 @@ import pytest
 
 from ethernity.encoding.framing import Frame, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
-from ethernity.workflows.recovery import inputs as recover_inputs, planning as recover_plan
-from ethernity.workflows.recovery.frame_inputs import FrameInputResult, NoQrFramesError
-from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.jobs.shared.recovery import inputs as recover_inputs, planning as recover_plan
+from ethernity.jobs.shared.recovery.frame_inputs import FrameInputResult, NoQrFramesError
+from ethernity.jobs.shared.requests import RecoveryRequest
 from tests.support import backups
 from tests.support.commands import home_environment
 

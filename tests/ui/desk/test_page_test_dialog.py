@@ -9,14 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk import check_dialog
-from ethernity.app.desk.pictures import Document, Pile
+from ethernity.app.desk.execution.endings import StoryText
+from ethernity.app.desk.execution.recovery_check import GeneratedRecoveryCheckRequest
+from ethernity.app.desk.pictures.page import Document
+from ethernity.app.desk.pictures.wall import Pile
+from ethernity.app.desk.printing.page_plan import DocumentPages
+from ethernity.app.desk.printing.page_test import PageTest
+from ethernity.app.desk.screens import check_dialog
 from ethernity.core.execution_control import cancellation_point
-from ethernity.tasks.endings import StoryText
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.page_plan import DocumentPages
-from ethernity.tasks.page_test import PageTest
-from ethernity.tasks.recovery_check import GeneratedRecoveryCheckRequest
+from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import backup_job, held_backup, open_run
 from tests.support.samples import SMALLEST_WINDOW
@@ -221,8 +222,8 @@ async def test_a_page_is_not_compared_when_the_access_to_the_new_pdfs_is_lost(
 async def test_from_the_result_a_scanned_page_of_the_new_backup_is_tested(
     tmp_path: Path, scans: Path
 ) -> None:
-    def real_pdfs(result: TaskExecutionResult) -> TaskExecutionResult:
-        return result.model_copy(update={"recovery_check_paths": SAVED.documents, "details": ()})
+    def real_pdfs(result: BackupResult) -> BackupResult:
+        return replace(result, qr_path=BACKUP, shard_paths=SAVED.documents[1:], doc_hash=None)
 
     scan_of(scans / "page.pdf", (BACKUP, 10))
     async with open_run(held_backup(some_records(tmp_path))) as run:

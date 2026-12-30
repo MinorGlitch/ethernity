@@ -9,16 +9,16 @@ from dataclasses import replace
 import pytest
 from textual.widgets import Input, Tree
 
-from ethernity.app.desk.controls import FileTree
-from ethernity.tasks.backup_snapshot import ChangeWords
-from ethernity.tasks.file_scan import FileRow
+from ethernity.app.desk.file_rows import FileRow
+from ethernity.app.desk.opening.backup_snapshot import ChangeWords
+from ethernity.app.desk.widgets.controls import FileTree
 from tests.support.cells import OpenStand, stand
 from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW
 
 ROWS = (
     FileRow(key="/r/letters", name="letters", folder=True, size=31_400, count=9),
     FileRow(key="/r/legal", name="legal", folder=True, size=24_000, count=2, marked="yes"),
-    FileRow(key="/r/photos", name="photos", folder=True, problem="too many files"),
+    FileRow(key="/r/photos", name="photos", folder=True, problem="too_many_files"),
     FileRow(key="/r/notes.txt", name="notes.txt", folder=False, size=7_700),
     FileRow(key="/r/keys.kdbx", name="keys.kdbx", folder=False, size=11_300, marked="yes"),
 )
@@ -39,7 +39,7 @@ LEGAL = (
 
 def filled(**options: object) -> FileTree:
     tree = FileTree(**options)  # type: ignore[arg-type]
-    tree.rows, tree.inside = ROWS, {"/r/legal": LEGAL}
+    tree.listed = {"": ROWS, "/r/legal": LEGAL}
     return tree
 
 
@@ -100,7 +100,7 @@ def test_a_row_tells_mark_name_count_size_and_share() -> None:
 
 def test_a_partly_marked_folder_has_a_half_mark() -> None:
     tree = filled()
-    tree.rows = (replace(ROWS[1], marked="part"),)
+    tree.listed = {"": (replace(ROWS[1], marked="part"),)}
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         assert lines(tree)[0].split()[0] == "◐"
@@ -115,18 +115,18 @@ def test_a_marked_file_that_is_gone_has_a_red_cross_and_no_tick() -> None:
         )
 
     tree = filled()
-    gone = replace(ROWS[-1], marked="yes", problem="gone")
-    tree.rows = (gone,)
+    gone = replace(ROWS[-1], marked="yes", problem="missing")
+    tree.listed = {"": (gone,)}
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         assert lines(tree)[0].split()[0] == "×"
         assert colour(tree, "× ") == colour(tree, "gone") == colour(tree, gone.name)
-        tree.rows = (replace(gone, problem=None),)
+        tree.listed = {**tree.listed, "": (replace(gone, problem=None),)}
         await opened.pilot.pause()
         assert lines(tree)[0].split()[0] == "✓"
         assert colour(tree, "✓ ") != colour(tree, gone.name)
         # Without a mark it is in nobody's way.
-        tree.rows = (replace(gone, marked="no"),)
+        tree.listed = {**tree.listed, "": (replace(gone, marked="no"),)}
         await opened.pilot.pause()
         assert lines(tree)[0].split()[0] == "·"
 
@@ -177,12 +177,14 @@ def test_the_marks_come_and_go_with_what_the_list_is_for() -> None:
 
 def test_names_are_shown_letter_by_letter() -> None:
     tree = FileTree()
-    tree.rows = (
-        FileRow(key="1", name="[red]tax[/red] [2026].pdf", folder=False, size=1),
-        FileRow(key="2", name="two\nlines\x1b[31m.txt", folder=False, size=1),
-        FileRow(key="3", name="[/]", folder=True),
-        FileRow(key="4", name="", folder=False),
-    )
+    tree.listed = {
+        "": (
+            FileRow(key="1", name="[red]tax[/red] [2026].pdf", folder=False, size=1),
+            FileRow(key="2", name="two\nlines\x1b[31m.txt", folder=False, size=1),
+            FileRow(key="3", name="[/]", folder=True),
+            FileRow(key="4", name="", folder=False),
+        )
+    }
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         assert opened.desk.sees("[red]tax[/red] [2026].pdf", "two�lines�[31m.txt", "[/]/")
@@ -203,11 +205,13 @@ def test_names_are_shown_letter_by_letter() -> None:
 )
 def test_ordinary_names_in_any_language_are_shown_as_they_are(name: str) -> None:
     tree = FileTree()
-    tree.rows = (
-        FileRow(key="1", name=name, folder=False, size=1_400),
-        FileRow(key="2", name="plain.txt", folder=False, size=1_400),
-        FileRow(key="3", name=name * 20, folder=False, size=1_400),
-    )
+    tree.listed = {
+        "": (
+            FileRow(key="1", name=name, folder=False, size=1_400),
+            FileRow(key="2", name="plain.txt", folder=False, size=1_400),
+            FileRow(key="3", name=name * 20, folder=False, size=1_400),
+        )
+    }
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         strips = [tree.render_line(y) for y in range(3)]
@@ -236,9 +240,12 @@ def test_codes_that_would_change_the_screen_are_replaced() -> None:
         "\udcff",
     )
     tree = FileTree()
-    tree.rows = tuple(
-        FileRow(key=ascii(code), name=f"photo{code}gpj.exe", folder=False, size=1) for code in codes
-    )
+    tree.listed = {
+        "": tuple(
+            FileRow(key=ascii(code), name=f"photo{code}gpj.exe", folder=False, size=1)
+            for code in codes
+        )
+    }
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         assert tree.size.height >= len(codes)
@@ -251,11 +258,13 @@ def test_codes_that_would_change_the_screen_are_replaced() -> None:
 
 def test_a_long_name_is_cut_and_keeps_its_size_in_line() -> None:
     tree = FileTree()
-    tree.rows = (
-        FileRow(key="1", name="x" * 300, folder=False, size=1_400),
-        FileRow(key="2", name="資料" * 60, folder=False, size=1_400),
-        FileRow(key="3", name="short", folder=False, size=1_400),
-    )
+    tree.listed = {
+        "": (
+            FileRow(key="1", name="x" * 300, folder=False, size=1_400),
+            FileRow(key="2", name="資料" * 60, folder=False, size=1_400),
+            FileRow(key="3", name="short", folder=False, size=1_400),
+        )
+    }
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         assert all("…" in line for line in lines(tree)[:2])
@@ -270,10 +279,12 @@ def test_a_long_folder_gives_way_to_the_name_of_its_file_and_what_changed() -> N
     folders = ("a", "folder/" * 30, "folder/" * 30, "資料/" * 40)
     names = ("short.txt", "short.txt", "x" * 40, "x" * 300)
     tree = FileTree(mode="viewing")
-    tree.rows = tuple(
-        FileRow(key=str(place), name=name, folder=False, size=1_400)
-        for place, name in enumerate(names)
-    )
+    tree.listed = {
+        "": tuple(
+            FileRow(key=str(place), name=name, folder=False, size=1_400)
+            for place, name in enumerate(names)
+        )
+    }
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         tree.facts = {str(place): folder for place, folder in enumerate(folders)}
@@ -294,7 +305,7 @@ def test_a_long_folder_gives_way_to_the_name_of_its_file_and_what_changed() -> N
 
 def test_the_number_of_files_does_not_give_way_to_the_name_of_a_folder() -> None:
     tree = FileTree(mode="viewing")
-    tree.rows = (FileRow(key="1", name="x" * 300, folder=True, size=1_400, count=12),)
+    tree.listed = {"": (FileRow(key="1", name="x" * 300, folder=True, size=1_400, count=12),)}
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         tree.changes = {"1": (ChangeWords("new", "2 new"), ChangeWords("changed", "1 changed"))}
@@ -306,10 +317,12 @@ def test_the_number_of_files_does_not_give_way_to_the_name_of_a_folder() -> None
 
 def test_a_long_reason_takes_the_place_of_the_size() -> None:
     tree = FileTree()
-    tree.rows = tuple(
-        FileRow(key=words, name="photos", folder=True, size=4_400_000_000, problem=words)
-        for words in ("too big", "too many files", "can't be opened")
-    )
+    tree.listed = {
+        "": tuple(
+            FileRow(key=words, name="photos", folder=True, size=4_400_000_000, problem=words)
+            for words in ("too_large", "too_many_files", "unreadable")
+        )
+    }
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         assert [line.partition("photos/")[2].strip() for line in lines(tree)] == [
@@ -465,9 +478,13 @@ def test_a_row_with_a_problem_still_reports_what_the_user_asks() -> None:
     """What may be marked is for the task to say: a file that is gone has to lose its mark."""
 
     tree = FileTree()
-    tree.rows = (
-        FileRow(key="/r/gone.pdf", name="gone.pdf", folder=False, marked="yes", problem="gone"),
-    )
+    tree.listed = {
+        "": (
+            FileRow(
+                key="/r/gone.pdf", name="gone.pdf", folder=False, marked="yes", problem="missing"
+            ),
+        )
+    }
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("space")
@@ -521,7 +538,10 @@ def test_a_new_mark_leaves_cursor_focus_and_folders_alone() -> None:
         tree.focus()
         await opened.press("down", "down", "down")
         node = tree.cursor_node
-        tree.inside = {"/r/legal": (LEGAL[0], replace(LEGAL[1], marked="no", share=None))}
+        tree.listed = {
+            "": tree.rows,
+            "/r/legal": (LEGAL[0], replace(LEGAL[1], marked="no", share=None)),
+        }
         await opened.pilot.pause()
         assert next(line for line in lines(tree) if "will.pdf" in line).split()[0] == "·"
         assert tree.cursor_node is node
@@ -534,7 +554,7 @@ def test_a_file_that_became_a_folder_can_be_opened() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("end", "right")
         assert opened.screen.heard(Tree.NodeExpanded) == []
-        tree.rows = (*ROWS[:-1], replace(ROWS[-1], folder=True))
+        tree.listed = {**tree.listed, "": (*ROWS[:-1], replace(ROWS[-1], folder=True))}
         await opened.pilot.pause()
         await opened.press("right")
         assert len(opened.screen.heard(Tree.NodeExpanded)) == 1
@@ -548,7 +568,7 @@ def test_the_cursor_stays_on_its_file_when_rows_come_and_go() -> None:
         await opened.press("end", "up")
         assert under_cursor(tree) == "/r/notes.txt"
         new = FileRow(key="/r/aaa", name="aaa", folder=False, size=1)
-        tree.rows = (new, *ROWS)
+        tree.listed = {**tree.listed, "": (new, *ROWS)}
         await opened.pilot.pause()
         assert under_cursor(tree) == "/r/notes.txt"
         assert tree.has_focus
@@ -561,7 +581,7 @@ def test_the_cursor_stays_on_its_file_when_rows_come_and_go() -> None:
 def test_the_cursor_goes_to_a_neighbour_when_its_file_is_gone() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("end")
-        tree.rows = ROWS[:-1]
+        tree.listed = {**tree.listed, "": ROWS[:-1]}
         await opened.pilot.pause()
         assert under_cursor(tree) == "/r/notes.txt"
         await opened.press("space")
@@ -572,12 +592,12 @@ def test_the_cursor_goes_to_a_neighbour_when_its_file_is_gone() -> None:
 
 def test_an_emptied_list_marks_nothing_and_can_be_filled_again() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
-        tree.rows = ()
+        tree.listed = {**tree.listed, "": ()}
         await opened.pilot.pause()
         assert lines(tree) == []
         await opened.press("space", "right", "left", "down", "space")
         assert marked(opened) == []
-        tree.rows = ROWS
+        tree.listed = {**tree.listed, "": ROWS}
         await opened.pilot.pause()
         assert under_cursor(tree) == "/r/letters"
 
@@ -588,12 +608,12 @@ def test_a_closed_folder_stays_closed_and_an_open_one_open() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("down", "left")
         assert not opened.desk.sees("will.pdf")
-        tree.rows = ROWS[1:]
+        tree.listed = {**tree.listed, "": ROWS[1:]}
         await opened.pilot.pause()
         assert not opened.desk.sees("will.pdf")
 
         await opened.press("home", "right")
-        tree.rows = ROWS
+        tree.listed = {**tree.listed, "": ROWS}
         await opened.pilot.pause()
         assert opened.desk.sees("will.pdf")
 
@@ -604,7 +624,7 @@ def test_files_appear_in_a_folder_that_was_opened_before_it_was_listed() -> None
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("right")
         letter = FileRow(key="/r/letters/a.txt", name="a.txt", folder=False, size=1)
-        tree.inside = {"/r/letters": (letter,), "/r/legal": LEGAL}
+        tree.listed = {"": tree.rows, "/r/letters": (letter,), "/r/legal": LEGAL}
         await opened.pilot.pause()
         assert opened.desk.sees("a.txt", "will.pdf")
         assert under_cursor(tree) == "/r/letters"
@@ -621,7 +641,7 @@ def test_a_folder_closed_before_it_was_listed_stays_closed(by: str) -> None:
             await opened.click(tree, place(tree, "▸"))
             await opened.click(tree, place(tree, "▾"))
         letter = FileRow(key="/r/letters/a.txt", name="a.txt", folder=False, size=1)
-        tree.inside = {"/r/letters": (letter,), "/r/legal": LEGAL}
+        tree.listed = {"": tree.rows, "/r/letters": (letter,), "/r/legal": LEGAL}
         await opened.pilot.pause()
         assert not opened.desk.sees("a.txt")
         await opened.press("right")
@@ -637,7 +657,7 @@ def test_a_folder_closed_in_the_very_moment_its_files_come_stays_closed() -> Non
         assert node is not None
         # Nothing is awaited in between, so the tree has not heard its own message yet.
         node.collapse()
-        tree.inside = {"/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
+        tree.listed = {"": tree.rows, "/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
         await opened.pilot.pause()
         assert not opened.desk.sees("ers-inside-0")
         # The same for a folder that opened by itself.
@@ -645,7 +665,7 @@ def test_a_folder_closed_in_the_very_moment_its_files_come_stays_closed() -> Non
         node = tree.cursor_node
         assert node is not None
         node.collapse()
-        tree.rows = ROWS[1:]
+        tree.listed = {**tree.listed, "": ROWS[1:]}
         await opened.pilot.pause()
         assert opened.desk.sees("legal/")
         assert not opened.desk.sees("will.pdf")
@@ -659,7 +679,7 @@ def test_a_folder_opened_and_closed_in_the_very_moment_its_files_come_stays_clos
 ) -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         def fill() -> None:
-            tree.inside = {"/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
+            tree.listed = {"": tree.rows, "/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
 
         # Nothing is awaited in between, so the tree has handled none of its own messages yet.
         if files_come == "first":
@@ -681,7 +701,7 @@ def test_a_folder_opened_and_closed_in_the_very_moment_its_files_come_stays_clos
 def test_a_folder_opened_in_the_very_moment_its_files_come_shows_them() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         tree.action_open_folder()
-        tree.inside = {"/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
+        tree.listed = {"": tree.rows, "/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
         await opened.pilot.pause()
         assert opened.desk.sees("ers-inside-0")
         assert len(opened.screen.heard(Tree.NodeExpanded)) == 1
@@ -691,10 +711,10 @@ def test_a_folder_opened_in_the_very_moment_its_files_come_shows_them() -> None:
 
 def test_a_folder_the_user_never_touched_opens_when_its_files_come() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
-        tree.rows = ROWS[:-1]
+        tree.listed = {**tree.listed, "": ROWS[:-1]}
         await opened.pilot.pause()
         assert not opened.desk.sees("ers-inside-0")
-        tree.inside = {"/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
+        tree.listed = {"": tree.rows, "/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
         await opened.pilot.pause()
         assert opened.desk.sees("ers-inside-0", "will.pdf")
 
@@ -704,7 +724,7 @@ def test_a_folder_the_user_never_touched_opens_when_its_files_come() -> None:
 def test_an_opened_folder_shows_as_open_while_its_files_are_on_the_way() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("right")
-        tree.rows = ROWS[:-1]
+        tree.listed = {**tree.listed, "": ROWS[:-1]}
         await opened.pilot.pause()
         assert lines(tree)[0].split()[:3] == ["·", "▾", "letters/"]
 
@@ -714,10 +734,10 @@ def test_an_opened_folder_shows_as_open_while_its_files_are_on_the_way() -> None
 def test_a_folder_that_was_away_comes_back_as_the_user_left_it() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         async def away_and_back() -> None:
-            tree.rows = (ROWS[0], *ROWS[2:])
+            tree.listed = {**tree.listed, "": (ROWS[0], *ROWS[2:])}
             await opened.pilot.pause()
             assert not opened.desk.sees("legal/")
-            tree.rows = ROWS
+            tree.listed = {**tree.listed, "": ROWS}
             await opened.pilot.pause()
             assert opened.desk.sees("legal/")
 
@@ -736,9 +756,9 @@ def test_an_opened_folder_that_comes_back_without_its_files_can_be_opened_again(
 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("right")
-        tree.rows = ROWS[1:]
+        tree.listed = {**tree.listed, "": ROWS[1:]}
         await opened.pilot.pause()
-        tree.rows = ROWS
+        tree.listed = {**tree.listed, "": ROWS}
         await opened.pilot.pause()
         assert lines(tree)[0].split()[:3] == ["·", "▸", "letters/"]
         opened.screen.messages.clear()
@@ -758,7 +778,7 @@ LONG = tuple(
 
 def long_list() -> FileTree:
     tree = FileTree()
-    tree.rows = LONG
+    tree.listed = {"": LONG}
     return tree
 
 
@@ -782,7 +802,7 @@ def test_a_folder_opened_after_scrolling_stays_where_it_is_when_its_files_come()
         await opened.click(tree, (place(tree, "▸")[0], folder[1]))
         (message,) = opened.screen.heard(Tree.NodeExpanded)
         assert message.node.data == LONG[45]
-        tree.inside = {"/l/045": listed("/l/045")}
+        tree.listed = {"": tree.rows, "/l/045": listed("/l/045")}
         await opened.pilot.pause()
         assert place(tree, "row-045/") == folder
         assert place(tree, "045-inside-0")[1] == folder[1] + 1
@@ -798,7 +818,7 @@ def test_a_row_that_goes_away_does_not_move_what_the_user_looks_at() -> None:
         before = names(tree)
         # Below what is shown, above it, and with the row under the cursor.
         for rows in (LONG[:-1], LONG[:10] + LONG[11:], LONG[1:]):
-            tree.rows = rows
+            tree.listed = {**tree.listed, "": rows}
             await opened.pilot.pause()
             assert names(tree) == before
 
@@ -810,7 +830,7 @@ def test_files_that_come_above_do_not_move_what_the_user_looks_at() -> None:
         await opened.press("down", "down", "down", "down", "down", "right")
         await opened.wheel(tree, 15)
         before = names(tree)
-        tree.inside = {"/l/005": listed("/l/005", 30)}
+        tree.listed = {"": tree.rows, "/l/005": listed("/l/005", 30)}
         await opened.pilot.pause()
         assert names(tree) == before
         # The next key goes on from the row under the cursor and shows it.
@@ -826,7 +846,7 @@ def test_the_first_row_seen_takes_over_when_the_one_at_the_top_is_gone() -> None
         await opened.wheel(tree, 15)
         top = int(names(tree)[0].removeprefix("row-").removesuffix("/"))
         line = place(tree, f"row-{top + 2:03}")[1]
-        tree.rows = LONG[: top - 5] + LONG[top + 2 :]
+        tree.listed = {**tree.listed, "": LONG[: top - 5] + LONG[top + 2 :]}
         await opened.pilot.pause()
         assert place(tree, f"row-{top + 2:03}")[1] == line
 
@@ -840,7 +860,10 @@ def test_a_lit_row_in_view_stays_there_when_rows_come_between_it_and_the_first_o
         last, line = LONG[-1], tree.cursor_line
         top = tree.scroll_offset.y
         assert top <= line < top + tree.size.height
-        tree.rows = (*LONG[:-1], *(replace(LONG[0], key=f"/n/{n}") for n in range(5)), last)
+        tree.listed = {
+            **tree.listed,
+            "": (*LONG[:-1], *(replace(LONG[0], key=f"/n/{n}") for n in range(5)), last),
+        }
         await opened.pilot.pause()
         assert under_cursor(tree) == last.key
         assert tree.cursor_line == line + 5
@@ -854,7 +877,7 @@ def test_a_much_shorter_list_shows_its_rows() -> None:
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("end")
         await opened.pilot.wait_for_animation()
-        tree.rows = LONG[:3]
+        tree.listed = {**tree.listed, "": LONG[:3]}
         await opened.pilot.pause()
         assert names(tree) == ["row-000", "row-001", "row-002"]
         assert under_cursor(tree) == "/l/002"
@@ -866,7 +889,7 @@ def test_the_screen_is_told_only_of_the_row_under_the_cursor_when_rows_change() 
     async def check(opened: OpenStand, tree: FileTree) -> None:
         await opened.press("end")
         opened.screen.messages.clear()
-        tree.rows = (LONG[99], LONG[0], LONG[1])
+        tree.listed = {**tree.listed, "": (LONG[99], LONG[0], LONG[1])}
         await opened.pilot.pause()
         assert under_cursor(tree) == "/l/099"
         told = [message.node.data for message in opened.screen.heard(Tree.NodeHighlighted)]
@@ -899,7 +922,7 @@ def test_five_thousand_files_can_be_walked_and_marked(in_a_folder: bool) -> None
     folder = FileRow(key="/m", name="m", folder=True, count=len(MANY))
 
     def show(tree: FileTree, files: tuple[FileRow, ...]) -> None:
-        tree.rows, tree.inside = ((folder,), {"/m": files}) if in_a_folder else (files, {})
+        tree.listed = {"": (folder,), "/m": files} if in_a_folder else {"": files}
 
     tree = FileTree()
     show(tree, MANY)

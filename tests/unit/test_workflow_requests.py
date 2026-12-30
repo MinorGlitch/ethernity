@@ -2,120 +2,177 @@
 
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.workflows import execution
-from ethernity.workflows.backup import service as backup_service
-from ethernity.workflows.recovery.planning import normalize_recovery_request
-from ethernity.workflows.shared import requests
+from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
+from ethernity.jobs.backup import service as backup_service
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import replace_recovery_docs
+from ethernity.jobs.restore.service import RestoreRequest, restore
+from ethernity.jobs.shared import requests
+from ethernity.jobs.shared.events import Event, LoadedFiles, event_session
+from ethernity.jobs.shared.issues import TaskValidationError
+from ethernity.jobs.shared.recovery.planning import normalize_recovery_request
 
 
 @pytest.mark.parametrize(
-    ("workflow_request", "entry_point", "service_name"),
-    (
-        (requests.BackupRequest(sealed=True), "execute_backup", "prepare_backup_run"),
+    ("inputs", "code"),
+    [
+        ({"payloads_file": None}, "REPLACE_RECOVERY_SOURCE_REQUIRED"),
+        ({"passphrase": None}, "REPLACE_RECOVERY_UNLOCK_REQUIRED"),
+        ({"output_dir": None}, "REPLACE_RECOVERY_OUTPUT_REQUIRED"),
+        ({"create_passphrase_recovery": False}, "REPLACE_RECOVERY_DOCUMENT_TYPE_REQUIRED"),
         (
-            requests.RecoveryRequest(extension_index=2, allow_unsigned=True),
-            "execute_recovery",
-            "prepare_recover_plan",
+            {"passphrase_replacement_count": 1},
+            "REPLACE_RECOVERY_PASSPHRASE_REPLACEMENT_INPUT_REQUIRED",
         ),
         (
-            requests.RebuildRequest(allow_stale_head=True),
-            "execute_rebuild",
-            "execute_rebuild_operation",
+            {"signing_key_replacement_count": 1},
+            "REPLACE_RECOVERY_SIGNING_KEY_REPLACEMENT_INPUT_REQUIRED",
         ),
-        (
-            requests.ReplacementRecoveryRequest(output_dir_existing_parent=True),
-            "execute_replacement_recovery",
-            "execute_replacement_recovery_operation",
-        ),
-    ),
+    ],
 )
-def test_execution_accepts_the_same_request_as_its_service(
-    workflow_request, entry_point: str, service_name: str, monkeypatch: pytest.MonkeyPatch
+def test_replacement_refuses_invalid_request_before_reading_input(
+    tmp_path: Path, inputs, code: str
 ) -> None:
-    result = SimpleNamespace(
-        qr_path="backup.pdf",
-        recovery_path="recovery.pdf",
-        shard_paths=(),
-        signing_key_shard_paths=(),
-        kit_index_path=None,
-        signing_key_preserved=True,
-        doc_hash=b"D" * 32,
-        written_paths=(),
-        trust_basis="internally_consistent",
-        signing_key_verified=False,
+    fields = {
+        "payloads_file": tmp_path / "missing",
+        "passphrase": "test phrase",
+        "output_dir": tmp_path / "new-shards",
+    }
+    request = ReplacementRecoveryRequest(**(fields | inputs))
+    with pytest.raises(TaskValidationError) as failure:
+        replace_recovery_docs(request)
+    assert failure.value.code == code
+    assert not (tmp_path / "new-shards").exists()
+
+
+def test_replacement_refuses_even_an_empty_existing_output_folder(tmp_path: Path) -> None:
+    request = ReplacementRecoveryRequest(
+        payloads_file=tmp_path / "missing", passphrase="test phrase", output_dir=tmp_path
     )
-    received = []
-
-    def prepare_or_execute(value, **options):
-        received.append(value)
-        return result
-
-    monkeypatch.setattr(execution, service_name, prepare_or_execute)
-    monkeypatch.setattr(execution, "execute_prepared_backup", lambda prepared: prepared)
-    monkeypatch.setattr(execution, "execute_recover_plan", lambda plan, **options: plan)
-    getattr(execution, entry_point)(workflow_request)
-
-    assert received == [workflow_request]
-    assert received[0] is workflow_request
+    with pytest.raises(TaskValidationError) as failure:
+        replace_recovery_docs(request)
+    assert failure.value.code == "REPLACE_RECOVERY_OUTPUT_EXISTS"
+    assert not list(tmp_path.iterdir())
 
 
-def test_backup_preparation_retains_paths_and_execution_options(
+@pytest.mark.parametrize(
+    ("inputs", "code"),
+    [
+        ({"payloads_file": None}, "RESTORE_SOURCE_REQUIRED"),
+        ({"passphrase": None}, "RESTORE_UNLOCK_REQUIRED"),
+        ({"output_path": None}, "RESTORE_OUTPUT_REQUIRED"),
+        ({"target": "specific_update"}, "RESTORE_UPDATE_REQUIRED"),
+        (
+            {"auth_text_file": Path("auth.txt"), "auth_payloads_file": Path("auth.bin")},
+            "RESTORE_SIGNATURE_SOURCE_CONFLICT",
+        ),
+    ],
+)
+def test_restore_refuses_invalid_request_before_reading_input(
+    tmp_path: Path, inputs, code: str
+) -> None:
+    fields = {
+        "payloads_file": tmp_path / "missing",
+        "passphrase": "test phrase",
+        "output_path": tmp_path / "restored",
+    }
+    request = RestoreRequest(**(fields | inputs))
+    with pytest.raises(TaskValidationError) as failure:
+        restore(request)
+    assert failure.value.code == code
+    assert not (tmp_path / "restored").exists()
+
+
+def test_restore_revalidates_the_unsigned_policy_before_opening_a_source(tmp_path: Path) -> None:
+    request = RestoreRequest(
+        payloads_file=tmp_path / "missing", passphrase="test phrase", output_path=tmp_path / "new"
+    )
+    unchecked = request.model_copy(update={"allow_unsigned": "false"})
+    with pytest.raises(ValueError, match="allow_unsigned"):
+        restore(unchecked)
+    assert not (tmp_path / "new").exists()
+
+
+def test_restore_warns_before_allowing_unsigned_documents() -> None:
+    request = RestoreRequest()
+    assert not request.warnings()
+    request.allow_unsigned = True
+    (warning,) = request.warnings()
+    assert warning.code == "RESTORE_UNSIGNED_ALLOWED"
+    assert warning.severity == "warning"
+
+
+def test_backup_execution_uses_the_files_and_quorums_chosen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = tmp_path / "notes.txt"
+    source = tmp_path / "sub" / "notes.txt"
+    source.parent.mkdir()
     source.write_text("example")
-    request = requests.BackupRequest(
+    request = BackupRequest(
         config_path=DEFAULT_CONFIG_PATH,
-        input_paths=(source,),
+        input_paths=[source],
         base_dir=tmp_path,
         output_dir=tmp_path / "output",
-        layout_debug_dir=tmp_path / "layout",
-        sealed=True,
+        recovery_method="custom_shards",
+        shard_threshold=3,
+        shard_count=5,
+        signing_key_mode="sharded",
+        signing_key_shard_threshold=2,
+        signing_key_shard_count=4,
+        passphrase_words=18,
     )
-    prepared = backup_service.prepare_backup_run(request)
-    assert prepared.request is request
-    assert prepared.plan.sealed
-    assert prepared.input_files[0].data == b"example"
-    assert prepared.base_dir == tmp_path
+    generate = mock.Mock()
+    monkeypatch.setattr(backup_service, "run_backup", generate)
+    assert backup_service.create_backup(request) is generate.return_value
 
-    received = {}
-    result = object()
-
-    def generate(**options):
-        received.update(options)
-        return result
-
-    monkeypatch.setattr(backup_service, "_run_backup", generate)
-    assert backup_service.execute_prepared_backup(prepared) is result
-    assert received["output_dir"] == request.output_dir
-    assert received["layout_debug_dir"] == request.layout_debug_dir
+    options = generate.call_args.kwargs
+    (item,) = options["input_files"]
+    assert item.relative_path == "sub/notes.txt"
+    assert item.data == b"example"
+    assert options["output_dir"] == request.output_dir
+    assert options["passphrase_words"] == 18
+    assert options["render_origin"].kind == "root_backup"
+    assert options["plan"] == DocumentPlan(
+        sealed=False,
+        sharding=ShardingConfig(3, 5),
+        signing_seed_mode=SigningSeedMode.SHARDED,
+        signing_seed_sharding=ShardingConfig(2, 4),
+    )
 
 
 def test_a_backup_request_is_settled_without_opening_a_file_it_names(tmp_path: Path) -> None:
-    request = requests.BackupRequest(
+    request = BackupRequest(
         config_path=DEFAULT_CONFIG_PATH,
-        input_paths=(tmp_path / "not-there.txt",),
+        input_paths=[tmp_path / "not-there.txt"],
         qr_chunk_size=200,
-        sealed=True,
+        signing_key_mode="sharded",
     )
 
     config, plan = backup_service.settled_backup_request(request)
 
     assert config.qr_chunk_size == 200
-    assert plan.sealed
+    assert plan.sharding == plan.signing_seed_sharding == ShardingConfig(2, 3)
 
 
-def test_a_backup_request_that_cannot_be_made_is_refused_when_it_is_settled() -> None:
-    request = requests.BackupRequest(config_path=DEFAULT_CONFIG_PATH, qr_chunk_size=0)
+def test_backup_execution_refuses_an_empty_selection() -> None:
+    with pytest.raises(TaskValidationError) as failure:
+        backup_service.create_backup(BackupRequest())
+    assert failure.value.code == "BACKUP_FILES_REQUIRED"
 
-    with pytest.raises(ValueError, match="qr chunk size must be a positive integer"):
-        backup_service.settled_backup_request(request)
+
+def test_backup_checks_destination_before_reading_input(tmp_path: Path) -> None:
+    file = tmp_path / "occupied"
+    file.touch()
+    request = BackupRequest(output_dir=file, input_paths=[tmp_path / "missing"])
+    with pytest.raises(TaskValidationError) as failure:
+        backup_service.create_backup(request)
+    assert failure.value.code == "BACKUP_DESTINATION_NOT_DIRECTORY"
 
 
 def test_recovery_normalizes_fingerprints_without_changing_the_callers_request() -> None:
@@ -158,20 +215,17 @@ def test_a_backup_tells_the_name_and_the_size_of_each_file_it_has_loaded(tmp_pat
     (tmp_path / "mail").mkdir()
     (tmp_path / "mail" / "long.txt").write_text("a long letter" * 100, encoding="utf-8")
     (tmp_path / "notes.txt").write_text("example", encoding="utf-8")
-    request = requests.BackupRequest(
+    request = BackupRequest(
         config_path=DEFAULT_CONFIG_PATH,
-        input_paths=(tmp_path / "notes.txt",),
-        input_dirs=(tmp_path / "mail",),
+        input_paths=[tmp_path / "notes.txt"],
+        input_dirs=[tmp_path / "mail"],
         base_dir=tmp_path,
     )
-    sink = mock.Mock()
+    events: list[Event] = []
 
-    prepared = backup_service.prepare_backup_run(request, event_sink=sink)
+    with event_session(events.append):
+        prepared = backup_service.prepare_backup_run(request)
 
-    [last] = [
-        told.kwargs["details"]
-        for told in sink.emit.call_args_list
-        if told.args == ("progress",) and "files" in told.kwargs.get("details", {})
-    ]
+    [last] = [event for event in events if isinstance(event, LoadedFiles)]
     loaded = {(item.relative_path, len(item.data)) for item in prepared.input_files}
-    assert set(last["files"]) == loaded == {("mail/long.txt", 1300), ("notes.txt", 7)}
+    assert set(last.files) == loaded == {("mail/long.txt", 1300), ("notes.txt", 7)}

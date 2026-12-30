@@ -14,8 +14,8 @@ from threading import Event
 
 import pytest
 
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.extensions.staging import extension_output_directory_name
-from ethernity.tasks.backup_snapshot import BackupSource
 from tests.support.backups import small_backup, write_scans
 from tests.support.counting import CountedScans, count_scans
 from tests.support.desk import on_the_desk

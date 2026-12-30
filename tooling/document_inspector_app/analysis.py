@@ -33,17 +33,17 @@ from ethernity.formats import decode_document
 from ethernity.formats.document_codec import extract_payloads
 from ethernity.formats.extension_document import ExtensionDocument
 from ethernity.formats.manifest import BackupManifest, ManifestFile
-from ethernity.workflows.recovery.frame_inputs import (
+from ethernity.jobs.shared import issue_codes
+from ethernity.jobs.shared.recovery.frame_inputs import (
     frames_from_fallback_text,
     frames_from_payload_text,
     parse_recovery_text,
 )
-from ethernity.workflows.recovery.keys import (
+from ethernity.jobs.shared.recovery.keys import (
     InsufficientShardError,
     resolve_auth_payload,
     validated_shard_payloads_from_frames,
 )
-from ethernity.workflows.shared import issue_codes
 
 from .constants import MODE_AUTO, MODE_FALLBACK, MODE_PAYLOADS
 from .formatting import (

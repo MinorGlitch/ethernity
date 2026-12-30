@@ -12,16 +12,16 @@ import pytest
 from textual.app import ComposeResult
 from textual.widgets import Static
 
-from ethernity.app.desk.app import TaskModels
-from ethernity.app.desk.dialogs import Masthead, TaskScreen
-from ethernity.app.desk.run_screen import RunJob
+from ethernity.app.desk.defaults import load_saved_settings
+from ethernity.app.desk.execution.endings import StoryAct, StoryButton
+from ethernity.app.desk.execution.job import RunJob
+from ethernity.app.desk.execution.outcome import RunEnding
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.page_plan import documents_to_make
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.widgets.dialogs import Masthead, TaskScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.render.errors import RenderValidationError
-from ethernity.tasks.endings import StoryAct, StoryButton
-from ethernity.tasks.page_plan import documents_to_make
-from ethernity.tasks.run_ending import RunEnding
-from ethernity.tasks.saved_defaults import load_saved_settings
-from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, desk, on_the_desk, some_records
 from tests.support.runs import HeldRun, OtherStories, backup_job, held_backup
 
@@ -33,7 +33,7 @@ class Choices(TaskScreen):
     """A task screen with one widget, which asks the app for everything."""
 
     def __init__(self, opened: Desk) -> None:
-        super().__init__(opened.app.task_states)
+        super().__init__(opened.app.tasks)
         self.words = Static(MINE)
         self.came_back: list[tuple[RunEnding, StoryAct | None]] = []
 
@@ -53,13 +53,14 @@ async def choices(records: Path) -> AsyncIterator[tuple[Desk, Choices, HeldRun, 
     tasks = TaskModels.fresh(settings)
     tasks.backup = state = held_backup(records)
     state.run.prepare(documents_to_make(state).documents)
-    async with desk(tasks=tasks) as opened:
-        screen = Choices(opened)
-        await opened.show(screen)
-        try:
-            yield opened, screen, state.run, backup_job(state)
-        finally:
-            state.run.release()
+    with state.run.held_job():
+        async with desk(tasks=tasks) as opened:
+            screen = Choices(opened)
+            await opened.show(screen)
+            try:
+                yield opened, screen, state.run, backup_job(state)
+            finally:
+                state.run.release()
 
 
 async def look(opened: Desk) -> None:
@@ -69,8 +70,8 @@ async def look(opened: Desk) -> None:
 @on_the_desk
 async def test_a_job_opens_one_last_look_and_esc_leads_back(tmp_path: Path) -> None:
     async with choices(some_records(tmp_path)) as (opened, screen, _run, job):
-        screen.words.post_message(TaskScreen.RunAsked(job))
-        screen.words.post_message(TaskScreen.RunAsked(job))
+        screen.words.post_message(TaskScreen.RunAsked(screen, job))
+        screen.words.post_message(TaskScreen.RunAsked(screen, job))
         await look(opened)
         await opened.press("escape")
         await opened.until(lambda: opened.sees(MINE), "the task")
@@ -81,7 +82,7 @@ async def test_a_job_opens_one_last_look_and_esc_leads_back(tmp_path: Path) -> N
 @on_the_desk
 async def test_after_a_good_run_the_task_is_empty_and_esc_goes_home(tmp_path: Path) -> None:
     async with choices(some_records(tmp_path)) as (opened, screen, run, job):
-        screen.post_message(TaskScreen.RunAsked(job))
+        screen.post_message(TaskScreen.RunAsked(screen, job))
         await look(opened)
         run.release()
         await opened.create()
@@ -96,7 +97,7 @@ async def test_after_a_good_run_the_task_is_empty_and_esc_goes_home(tmp_path: Pa
 @on_the_desk
 async def test_the_way_back_from_a_failure_reaches_the_task_with_its_name(tmp_path: Path) -> None:
     async with choices(some_records(tmp_path)) as (opened, screen, run, job):
-        screen.post_message(TaskScreen.RunAsked(job))
+        screen.post_message(TaskScreen.RunAsked(screen, job))
         await look(opened)
         await opened.create()
         await asyncio.to_thread(run.wait_before, "drawn 1")
@@ -119,7 +120,7 @@ async def test_a_task_that_saved_is_over_also_when_it_names_a_way_on(
         assert isinstance(job.stories, OtherStories)
         stories = replace(job.stories, ends={"buttons": buttons})
         screen.post_message(
-            TaskScreen.RunAsked(replace(job, stories=stories, here="backup 8d44f129"))
+            TaskScreen.RunAsked(screen, replace(job, stories=stories, here="backup 8d44f129"))
         )
         await look(opened)
         assert opened.text.splitlines()[0].split()[-3:] == ["›", "backup", "8d44f129"]
@@ -141,7 +142,7 @@ async def test_a_job_is_not_taken_from_a_task_that_was_left(tmp_path: Path) -> N
     async with choices(some_records(tmp_path)) as (opened, screen, _run, job):
         screen.dismiss()
         await opened.until(lambda: opened.sees(CLAIM), "Home")
-        opened.app.post_message(TaskScreen.RunAsked(job))
+        opened.app.post_message(TaskScreen.RunAsked(screen, job))
         await opened.settle()
         assert opened.sees(CLAIM)
 
@@ -159,7 +160,7 @@ async def test_changed_settings_hold_for_every_task_at_once() -> None:
     async with desk() as opened:
         screen = Choices(opened)
         await opened.show(screen)
-        screen.words.post_message(TaskScreen.SettingsChanged(changed_settings(opened)))
+        opened.app.take_settings(changed_settings(opened))
         await opened.until(lambda: opened.tasks.backup.shard_count == 5, "the new settings")
         screen.dismiss()
         await opened.until(lambda: opened.sees("any 3 of 5 shards"), "Home with them")
@@ -169,5 +170,5 @@ async def test_changed_settings_hold_for_every_task_at_once() -> None:
 async def test_settings_that_are_saved_after_the_way_home_change_home_too() -> None:
     async with desk() as opened:
         await opened.until(lambda: opened.sees("any 2 of 3 shards"), "Home")
-        opened.app.post_message(TaskScreen.SettingsChanged(changed_settings(opened)))
+        opened.app.take_settings(changed_settings(opened))
         await opened.until(lambda: opened.sees("any 3 of 5 shards"), "the new settings")

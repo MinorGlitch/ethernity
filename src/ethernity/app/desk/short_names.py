@@ -7,8 +7,8 @@ from pathlib import PurePosixPath
 
 from rich.cells import cell_len
 
-from ethernity.app.desk.drawing import clipped, clipped_middle
-from ethernity.app.desk.pictures import letters_of
+from ethernity.app.desk.pictures.canvas import letters_of
+from ethernity.app.desk.pictures.drawing import clipped, clipped_middle
 
 # With fewer cells than this, a name has no room for a sign on both sides of a part of it.
 _LEAST_AROUND = 6

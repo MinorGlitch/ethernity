@@ -7,25 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.core.execution_control import ExecutionControl, execution_session
-from ethernity.core.failures import FailureInfo
-from ethernity.tasks.endings import RunStory, StoryAct
-from ethernity.tasks.endings.restore import RestoreStories
-from ethernity.tasks.models import TaskExecutionResult, TaskIssue, TaskResultDetail
-from ethernity.tasks.open_backup import (
-    BackupSource,
-    LoadedVersion,
-    OpenBackup,
-    OpenBackupSnapshot,
-    read_backup,
-)
-from ethernity.tasks.restore import (
-    RestoreTaskState,
-    choose_version,
-    follow_opened_backup,
-    restore_to_run,
-)
-from ethernity.tasks.run_ending import (
+from ethernity.app.desk.execution.endings import RunStory, StoryAct
+from ethernity.app.desk.execution.outcome import (
     FailureReason,
     RunFailure,
     SavedState,
@@ -34,8 +17,22 @@ from ethernity.tasks.run_ending import (
     ending_from_error,
     ending_from_result,
 )
-from ethernity.tasks.run_progress import RunEvents, RunProgress, StageProgress
-from ethernity.workflows.shared.events import event_session
+from ethernity.app.desk.execution.progress import RunEvents, RunProgress
+from ethernity.app.desk.opening.open_backup import (
+    BackupSource,
+    LoadedVersion,
+    OpenBackup,
+    OpenBackupSnapshot,
+    read_backup,
+    set_restore_target,
+)
+from ethernity.app.desk.panels.restore_ending import RestoreStories
+from ethernity.app.desk.panels.restore_facts import restore_to_run
+from ethernity.core.execution_control import ExecutionControl, execution_session
+from ethernity.jobs.restore.service import RestoreRequest, restore
+from ethernity.jobs.shared.events import event_session
+from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.backups import PASSPHRASE, small_backup, write_codes
 
 PAGES = Path("/home/ada/scans")
@@ -69,29 +66,25 @@ WRONG = replace(SNAPSHOT, signatures="wrong", unsigned=True)
 def stories(
     snapshot: OpenBackupSnapshot = SNAPSHOT, *, index: int = 1, answer=None
 ) -> RestoreStories:
-    state = RestoreTaskState(source_paths=[PAGES], output_path=OUT, passphrase=SECRET)
-    assert choose_version(state, snapshot, index) is None
+    state = RestoreRequest(source_paths=[PAGES], output_path=OUT, passphrase=SECRET)
+    set_restore_target(state, index)
     return RestoreStories.of(state, snapshot, answer)
 
 
 def at(stage: str | None, **facts: object) -> RunProgress:
     """The moment at which ``stage`` runs."""
 
-    place = STAGES.index(stage) if stage is not None else -1
-    marks = ["done"] * max(place, 0) + ["running"] * (place >= 0)
-    marks += ["waiting"] * (len(STAGES) - len(marks))
-    pairs = zip(STAGES, marks, strict=True)
-    return RunProgress(stages=tuple(StageProgress(*pair) for pair in pairs), **facts)
+    index = STAGES.index(stage) if stage is not None else -1
+    return RunProgress(stages=STAGES, stage_index=index, **facts)
 
 
-def result(trust: str = "Signatures valid; newer updates may be missing") -> TaskExecutionResult:
-    return TaskExecutionResult(
-        status="succeeded",
-        message="Files restored.",
-        output_paths=(OUT / "legal/will.txt", OUT / "notes.txt"),
-        details=(TaskResultDetail(key="trust_basis", label="Verification", value=trust),),
-    )
-
+VERIFIED = RestoreResult(
+    output_paths=(OUT / "legal/will.txt", OUT / "notes.txt"),
+    trust_basis="internally_consistent",
+    signing_key_verified=False,
+)
+UNVERIFIED = replace(VERIFIED, trust_basis="unauthenticated")
+MATCHED = replace(VERIFIED, trust_basis="matched_expected_head", signing_key_verified=True)
 
 GAP = replace(
     SNAPSHOT,
@@ -109,7 +102,6 @@ GAP = replace(
         ),
     ),
 )
-UNVERIFIED = result("Restored without verifying authenticity")
 
 
 def acts(story: RunStory) -> list[StoryAct]:
@@ -125,7 +117,7 @@ def test_the_last_look_says_what_comes_out_and_where() -> None:
 
     assert story.title == "Restore these files?"
     assert story.sentence == "2 files, 56.8 KB"
-    assert (story.left, story.folder) == ("files", OUT)
+    assert story.folder == OUT
     assert story.buttons[0].label == "Restore 2 files"
 
 
@@ -133,7 +125,7 @@ def test_the_last_look_says_that_pages_of_another_backup_are_left_out() -> None:
     told = stories(replace(SNAPSHOT, foreign_documents=2), answer="fingerprint")
 
     assert notes(told.confirm()) == ["Pages of another backup are left out"]
-    assert notes(told.done("done", result(), at("Save files"))) == []
+    assert notes(told.done("done", VERIFIED, at("Save files"))) == []
 
 
 def test_while_it_runs_it_counts_the_files() -> None:
@@ -145,13 +137,15 @@ def test_while_it_runs_it_counts_the_files() -> None:
 
 
 def test_a_run_that_is_stopping_can_not_be_stopped_again() -> None:
-    story = stories().running(at("Prepare files").as_stopping())
+    story = stories().running(at("Prepare files", files_done=1, files_total=2).as_stopping())
 
     assert (story.title, story.hint) == ("Stopping", "Nothing will be saved.")
+    assert story.folder == OUT
+    assert [(item.text, item.detail) for item in story.outcomes] == [("1", "of 2 files")]
 
 
 def test_a_verified_restore_says_that_a_later_update_may_exist() -> None:
-    story = stories().done("done", result(), at("Save files"))
+    story = stories().done("done", VERIFIED, at("Save files"))
 
     assert (story.title, story.sentence) == ("Your files are back", "2 files, 56.8 KB")
     assert notes(story) == ["A later update may exist on paper"]
@@ -160,9 +154,10 @@ def test_a_verified_restore_says_that_a_later_update_may_exist() -> None:
 
 
 def test_nothing_is_said_about_later_updates_when_the_answer_is_known() -> None:
-    matched = stories(answer="fingerprint").done("done", result(), at("Save files"))
-    older = stories(index=0).done("done", result(), at("Save files"))
+    matched = stories(answer="fingerprint").done("done", MATCHED, at("Save files"))
+    older = stories(index=0).done("done", VERIFIED, at("Save files"))
 
+    assert matched.title == "Your files are back"
     assert notes(matched) == []
     assert notes(older) == []
     assert older.sentence == "1 file, 50.0 KB, from the original"
@@ -171,7 +166,7 @@ def test_nothing_is_said_about_later_updates_when_the_answer_is_known() -> None:
 def test_a_loaded_update_that_is_left_out_is_named_before_and_after() -> None:
     told = stories(GAP, index=0, answer="fingerprint")
 
-    for story in (told.confirm(), told.done("done", result(), at("Save files"))):
+    for story in (told.confirm(), told.done("done", VERIFIED, at("Save files"))):
         assert story.sentence == "1 file, 50.0 KB, from the original"
         assert [(note.text, note.detail) for note in story.notes] == [
             ("Update 02 is left out", "Update 02 can't be used without 01. Load that one too.")
@@ -235,7 +230,7 @@ def test_warnings_of_the_run_reach_the_result() -> None:
     progress = at("Save files", warnings=(warning,))
 
     for kind in ("done_with_notes", "partly_done", "save_unknown", "saved_not_found"):
-        assert "A page was read twice." in notes(stories().done(kind, result(), progress))
+        assert "A page was read twice." in notes(stories().done(kind, VERIFIED, progress))
 
 
 @pytest.mark.parametrize(
@@ -249,7 +244,7 @@ def test_warnings_of_the_run_reach_the_result() -> None:
 def test_a_doubtful_save_never_offers_another_run(
     kind: SuccessKind, title: str, offered: list[str]
 ) -> None:
-    story = stories().done(kind, result(), at("Save files"))
+    story = stories().done(kind, VERIFIED, at("Save files"))
 
     assert story.title == title
     assert story.reason is not None
@@ -258,9 +253,7 @@ def test_a_doubtful_save_never_offers_another_run(
 
 @pytest.mark.parametrize("saved", ["there", "unknown"])
 def test_a_failure_after_something_was_saved_never_offers_another_run(saved: SavedState) -> None:
-    failure = RunFailure(
-        reason="other", saved=saved, stage="Save files", info=FailureInfo(code="X")
-    )
+    failure = RunFailure(reason="other", saved=saved, stage="Save files", code="X")
 
     story = stories().failed(failure, at("Save files"))
 
@@ -287,9 +280,7 @@ def test_every_failure_has_a_reason_and_a_way_on(
     reason: FailureReason, stage: str | None, text: str, first: str
 ) -> None:
     path = PAGES / "page.pdf"
-    failure = RunFailure(
-        reason=reason, saved="nothing", stage=stage, info=FailureInfo(code="X"), path=path
-    )
+    failure = RunFailure(reason=reason, saved="nothing", stage=stage, code="X", path=path)
 
     story = stories().failed(failure, at(stage))
 
@@ -328,14 +319,14 @@ def test_a_real_restore_tells_its_stages_and_ends_well(tmp_path: Path) -> None:
     backup.store(backup.reading(), read_backup(backup.reading()))
     snapshot = backup.snapshot
     assert snapshot is not None
-    state = RestoreTaskState(output_path=tmp_path / "out")
-    follow_opened_backup(state, backup)
+    state = RestoreRequest(output_path=tmp_path / "out")
+    backup.activate("restore", state)
     told, watch = RestoreStories.of(state, snapshot), SaveWatch(tmp_path / "out")
     control, seen = ExecutionControl(), list[RunProgress]()
     events = RunEvents("restore", control, seen.append)
 
     with execution_session(control), event_session(events):
-        done = restore_to_run(state, snapshot).execute()
+        done = restore(restore_to_run(state, snapshot))
     ending = ending_from_result(
         done, progress=events.progress, saved=watch.after(), stories=told, secrets=[PASSPHRASE]
     )

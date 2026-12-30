@@ -6,12 +6,15 @@ from unittest.mock import Mock
 
 import pytest
 
+from ethernity.config import AppConfig
 from ethernity.core.execution_control import (
     ExecutionControl,
     OperationCancelled,
     execution_session,
 )
 from ethernity.crypto import sharding
+from ethernity.jobs.shared import backup as execution, events, shard_rendering
+from ethernity.qr.codec import QrConfig
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import (
     DocumentOrigin,
@@ -19,8 +22,26 @@ from ethernity.render.types import (
     RenderInputs,
     RenderResult,
 )
-from ethernity.workflows.backup import execution
-from ethernity.workflows.shared import events, shard_rendering
+
+
+@pytest.mark.parametrize("requested", (1024, 2048))
+def test_qr_reduction_reports_the_effective_size_only_when_needed(requested: int) -> None:
+    config = AppConfig(
+        design_name="sentinel",
+        paper_size="A4",
+        qr_config=QrConfig(error="H"),
+        qr_chunk_size=requested,
+    )
+    heard: list[events.Event] = []
+    with events.event_session(heard.append):
+        size = execution._backup_qr_chunk_size(b"x" * 5000, config, b"d" * 8, "raw")
+
+    if requested == 1024:
+        assert size == requested
+        assert heard == []
+    else:
+        assert 0 < size < requested
+        assert heard == [events.QrReduced(requested, size, 5000)]
 
 
 @pytest.fixture
@@ -38,7 +59,7 @@ def render_sequence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             render_fallback=False,
         )
 
-    qr = inputs("qr")
+    qr = inputs("main")
     recovery = inputs("recovery")
     kit = inputs("kit_index", inventory_rows=[{"component_id": "root-123"}])
 
@@ -83,12 +104,8 @@ def render_sequence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         renderer=renderer,
         validator=validator,
         shard_renderer=shard_renderer,
-        sink=Mock(spec=events.EventSink),
+        heard=[],
     )
-
-
-def _document_progress(sink: Mock) -> list[dict]:
-    return [call.kwargs for call in sink.emit.call_args_list if call.args == ("progress",)]
 
 
 @pytest.mark.parametrize("include_index", (False, True))
@@ -117,7 +134,7 @@ def test_render_sequence_validates_documents_and_orders_both_shard_groups(
     if not include_index:
         args["kit_index_inputs"] = None
 
-    with events.event_session(sequence.sink):
+    with events.event_session(sequence.heard.append):
         passphrase_paths, signing_paths = execution._render_all_documents(**args)
 
     documents = [args["qr_inputs"], args["recovery_inputs"]]
@@ -136,29 +153,31 @@ def test_render_sequence_validates_documents_and_orders_both_shard_groups(
     assert signing_paths == [
         str(Path(args["output_dir"]) / f"signing-seed-{i}.pdf") for i in (1, 2, 3)
     ]
-    progress = _document_progress(sequence.sink)
     total = len(documents) + 6
-    assert [event["current"] for event in progress] == list(range(total + 1))
-    assert all(event["total"] == total and event["unit"] == "documents" for event in progress)
-    assert [event["details"]["kind"] for event in progress[1:]] == (
-        ["qr_document", "recovery_document"]
-        + (["recovery_kit_index"] if include_index else [])
-        + ["shard_document"] * 3
-        + ["signing_key_shard_document"] * 3
-    )
-    assert [event["details"]["path"] for event in progress[1:]] == (
-        [str(document.output_path) for document in documents] + passphrase_paths + signing_paths
-    )
+    assert sequence.heard == [
+        events.Documents(total),
+        events.DocumentDone("backup", 1, total),
+        events.DocumentDone("guide", 2, total),
+        *([events.DocumentDone("inventory", 3, total)] if include_index else []),
+        *(events.DocumentDone("sheet", len(documents) + i, total, i, 3) for i in (1, 2, 3)),
+        *(
+            events.DocumentDone("signing_sheet", len(documents) + 3 + i, total, i, 3)
+            for i in (1, 2, 3)
+        ),
+    ]
 
 
 def test_failed_validation_stops_rendering_before_reporting_completion(render_sequence) -> None:
     sequence = render_sequence
     sequence.validator.side_effect = [None, RenderValidationError("invalid recovery document")]
-    with events.event_session(sequence.sink), pytest.raises(RenderValidationError):
+    with events.event_session(sequence.heard.append), pytest.raises(RenderValidationError):
         execution._render_all_documents(**sequence.args)
     assert sequence.renderer.call_count == 2
     sequence.shard_renderer.assert_not_called()
-    assert [event["current"] for event in _document_progress(sequence.sink)] == [0, 1]
+    assert sequence.heard == [
+        events.Documents(3),
+        events.DocumentDone("backup", 1, 3),
+    ]
 
 
 def test_pending_cancellation_stops_before_rendering(render_sequence) -> None:
@@ -167,12 +186,13 @@ def test_pending_cancellation_stops_before_rendering(render_sequence) -> None:
     assert control.request_cancel()
     with (
         execution_session(control),
-        events.event_session(sequence.sink),
+        events.event_session(sequence.heard.append),
         pytest.raises(OperationCancelled),
     ):
         execution._render_all_documents(**sequence.args)
     sequence.renderer.assert_not_called()
     sequence.shard_renderer.assert_not_called()
+    assert sequence.heard == []
 
 
 def test_a_stop_at_a_checked_page_ends_the_sequence_before_its_document_is_done(
@@ -189,13 +209,10 @@ def test_a_stop_at_a_checked_page_ends_the_sequence_before_its_document_is_done(
     sequence.validator.side_effect = check_two_pages
     with (
         execution_session(control),
-        events.event_session(sequence.sink),
+        events.event_session(sequence.heard.append),
         pytest.raises(OperationCancelled),
     ):
         execution._render_all_documents(**sequence.args)
 
     assert sequence.renderer.call_count == 1
-    assert [(event["unit"], event["current"]) for event in _document_progress(sequence.sink)] == [
-        ("documents", 0),
-        ("checked pages", 1),
-    ]
+    assert sequence.heard == [events.Documents(3), events.PageChecked("backup", 1, 2)]

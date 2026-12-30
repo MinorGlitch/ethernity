@@ -13,12 +13,13 @@ from ethernity.core.execution_control import (
     OperationCancelled,
     execution_session,
 )
+from ethernity.jobs.kit import service
+from ethernity.jobs.kit.service import KitRequest, create_kit
+from ethernity.jobs.shared import events
+from ethernity.jobs.shared.issues import TaskValidationError
 from ethernity.qr.codec import QrConfig
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.errors import RenderValidationError
-from ethernity.workflows.kit import service
-from ethernity.workflows.kit.service import render_kit_qr_document
-from ethernity.workflows.shared import events
 
 _CONFIG = AppConfig(
     design_name="sentinel", paper_size="A4", qr_config=QrConfig(), qr_chunk_size=1024
@@ -33,21 +34,91 @@ def built_kit(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
 
     load = mock.Mock(return_value=b"test bundle")
     monkeypatch.setattr(service, "_load_kit_bundle", load)
+    monkeypatch.setattr(service, "load_app_config", mock.Mock(return_value=_CONFIG))
     return load
 
 
-def _create_kit(
-    path: Path, *, config: AppConfig | None = None, renderer=None, html_path: Path | None = None
-):
-    return render_kit_qr_document(
-        output_path=path,
-        config=config or _CONFIG,
-        variant="lean",
-        chunk_size=1200,
-        payload_builder=lambda *_args: [b"shell", b"chunk-one", b"chunk-two"],
-        render_pdf=renderer,
-        html_path=html_path,
-    )
+def _create_kit(path: Path, *, config: AppConfig = _CONFIG, save_html: bool = False):
+    request = KitRequest(output_path=path, chunk_size=1200, save_html=save_html, may_replace=True)
+    with (
+        mock.patch.object(service, "load_app_config", return_value=config),
+        mock.patch.object(
+            service, "build_kit_qr_payloads", return_value=[b"shell", b"chunk-one", b"chunk-two"]
+        ),
+    ):
+        return create_kit(request)
+
+
+@pytest.mark.parametrize("filename", ["kit.pdf", "kit.html"])
+def test_a_file_cannot_be_replaced_without_consent(tmp_path: Path, filename: str) -> None:
+    request = KitRequest(output_path=tmp_path / "kit.pdf", save_html=True)
+    path = tmp_path / filename
+    path.write_bytes(b"old")
+    with pytest.raises(TaskValidationError, match="There is now a file"):
+        create_kit(request)
+    assert path.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_an_unchecked_copy_cannot_grant_overwrite_consent(tmp_path: Path) -> None:
+    path = tmp_path / "kit.pdf"
+    path.write_bytes(b"old")
+    request = KitRequest(output_path=path).model_copy(update={"may_replace": "no"})
+    with pytest.raises(ValueError, match="may_replace"):
+        create_kit(request)
+    assert path.read_bytes() == b"old"
+
+
+def test_an_invalid_output_is_refused_before_any_files_are_created(tmp_path: Path) -> None:
+    request = KitRequest(output_path=tmp_path / "new" / "kit.txt")
+    with pytest.raises(TaskValidationError, match="Use a .pdf file name"):
+        create_kit(request)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("phase", (events.Phase.RENDER, events.Phase.SAVE))
+def test_a_file_appearing_before_publication_is_not_replaced(
+    tmp_path: Path, built_kit: mock.Mock, phase: events.Phase
+) -> None:
+    built_kit.return_value = _KIT_WITH_A_PROGRAM
+    destination = tmp_path / "kit.pdf"
+
+    def another_writer(event: events.Event) -> None:
+        if event is phase:
+            destination.write_bytes(b"arrived while printing")
+
+    with (
+        events.event_session(another_writer),
+        pytest.raises(TaskValidationError, match="There is now a file"),
+    ):
+        create_kit(KitRequest(output_path=destination, save_html=True))
+    assert destination.read_bytes() == b"arrived while printing"
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_an_unknown_destination_is_refused_even_when_replacement_is_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "_look_at_file", lambda _: "unknown")
+    with pytest.raises(TaskValidationError, match="can't be opened"):
+        create_kit(KitRequest(output_path=tmp_path / "kit.pdf", may_replace=True))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_kit_moved_away_after_saving_is_not_listed_as_an_available_document(
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "kit.pdf"
+    move = Path.replace
+
+    def save_then_move(path: Path, target: Path):
+        move(path, target)
+        target.rename(tmp_path / "moved.pdf")
+
+    with mock.patch.object(Path, "replace", save_then_move):
+        result = _create_kit(destination)
+    assert result.documents == ()
+    assert result.output_paths == (destination,)
 
 
 @pytest.fixture
@@ -68,8 +139,11 @@ def test_a_kit_that_can_not_be_drawn_leaves_the_old_one_and_nothing_else(tmp_pat
         Path(inputs.output_path).write_bytes(b"partial PDF")
         raise OSError("paint failed")
 
-    with pytest.raises(OSError, match="paint failed"):
-        _create_kit(destination, renderer=fail_after_write)
+    with (
+        mock.patch.object(service, "render_frames_to_pdf", fail_after_write),
+        pytest.raises(OSError, match="paint failed"),
+    ):
+        _create_kit(destination)
 
     assert destination.read_bytes() == b"older PDF"
     assert set(tmp_path.iterdir()) == {destination}
@@ -79,12 +153,15 @@ def test_a_validated_kit_replaces_the_older_pdf_and_web_page(
     tmp_path: Path, older_kit: tuple[Path, Path]
 ) -> None:
     destination, html = older_kit
-    result = _create_kit(destination, html_path=html)
+    result = _create_kit(destination, save_html=True)
     assert result.output_path == destination
     assert result.html_path == html
+    assert result.output_paths == (destination, html)
     # Three codes, and the two startup codes once more.
     assert result.chunk_count == 5
-    assert len(PdfReader(destination).pages) > 0
+    assert result.pages == len(PdfReader(destination).pages) > 0
+    (document,) = result.documents
+    assert document.path == destination and document.pages == result.pages
     assert html.read_bytes() == b"test bundle"
     assert set(tmp_path.iterdir()) == {destination, html}
 
@@ -101,13 +178,12 @@ def test_high_correction_is_lowered_only_for_the_startup_codes(
         return render_frames_to_pdf(inputs)
 
     # Publication reads every code back from the PDF before it saves the file.
-    result = render_kit_qr_document(
-        output_path=tmp_path / "kit.pdf",
-        config=replace(_CONFIG, qr_config=QrConfig(error=level)),
-        variant="lean",
-        chunk_size=1200,
-        render_pdf=render,
-    )
+    config = replace(_CONFIG, qr_config=QrConfig(error=level))
+    with (
+        mock.patch.object(service, "load_app_config", return_value=config),
+        mock.patch.object(service, "render_frames_to_pdf", render),
+    ):
+        result = create_kit(KitRequest(output_path=tmp_path / "kit.pdf", chunk_size=1200))
     assert result.chunk_count == len(printed_with) > 6
     assert printed_with[:2] == printed_with[-2:] == ["M", "M"]
     assert set(printed_with[2:-2]) == {level}
@@ -123,13 +199,8 @@ def test_a_kit_prints_spares_and_both_startup_codes_twice(
         seen.append(inputs)
         return render_frames_to_pdf(inputs)
 
-    render_kit_qr_document(
-        output_path=tmp_path / "kit.pdf",
-        config=_CONFIG,
-        variant="lean",
-        chunk_size=1200,
-        render_pdf=render,
-    )
+    with mock.patch.object(service, "render_frames_to_pdf", render):
+        create_kit(KitRequest(output_path=tmp_path / "kit.pdf", chunk_size=1200))
     (inputs,) = seen
     codes = inputs.qr_payloads
     assert codes[:2] == codes[-2:]
@@ -160,14 +231,13 @@ def test_the_automatic_size_depends_on_the_correction(
     def remember(_bundle, chunk_size, config):
         raise Stop(chunk_size, config.error)
 
-    with pytest.raises(Stop) as stopped:
-        render_kit_qr_document(
-            output_path=tmp_path / "kit.pdf",
-            config=replace(_CONFIG, qr_config=QrConfig(error=level)),
-            variant="lean",
-            chunk_size=None,
-            payload_builder=remember,
-        )
+    config = replace(_CONFIG, qr_config=QrConfig(error=level))
+    with (
+        mock.patch.object(service, "load_app_config", return_value=config),
+        mock.patch.object(service, "build_kit_qr_payloads", remember),
+        pytest.raises(Stop) as stopped,
+    ):
+        create_kit(KitRequest(output_path=tmp_path / "kit.pdf"))
     assert stopped.value.args == (size, "L" if level == "M" else level)
 
 
@@ -176,50 +246,34 @@ def test_cancelled_kit_preserves_existing_output_and_removes_staging(tmp_path: P
     destination.write_bytes(b"original")
     control = ExecutionControl()
 
-    class CancelAtRender:
-        def emit(self, event_type, **payload):
-            if event_type == "phase" and payload.get("id") == "render":
-                control.request_cancel()
+    def cancel_at_render(event: events.Event) -> None:
+        if event is events.Phase.RENDER:
+            control.request_cancel()
 
-    with execution_session(control), events.event_session(CancelAtRender()):
+    with execution_session(control), events.event_session(cancel_at_render):
         with pytest.raises(OperationCancelled):
             _create_kit(destination)
     assert destination.read_bytes() == b"original"
     assert set(tmp_path.iterdir()) == {destination}
 
 
-class HeardPages:
-    """Keeps the phases and the pages of a run, in the order they are told."""
-
-    def __init__(self) -> None:
-        self.told: list[tuple[object, ...]] = []
-
-    def emit(self, event_type, **payload):
-        if event_type == "phase":
-            self.told.append((payload["id"],))
-        elif event_type == "progress":
-            assert payload["details"] == {"document_type": "kit"}
-            self.told.append((payload["unit"], payload["current"], payload["total"]))
-
-    def checked(self) -> list[tuple[object, ...]]:
-        return [report for report in self.told if report[0] == "checked pages"]
-
-
 def test_every_page_of_a_kit_is_told_when_drawn_and_again_when_checked(tmp_path: Path) -> None:
     destination, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
-    heard = HeardPages()
+    heard: list[events.Event] = []
 
-    with events.event_session(heard):
-        result = _create_kit(destination, html_path=html)
+    with events.event_session(heard.append):
+        result = _create_kit(destination, save_html=True)
 
     pages = len(PdfReader(destination).pages)
     assert pages > 1
-    assert heard.told[heard.told.index(("render",)) :] == [
-        ("render",),
-        *(("pages", page, pages) for page in range(pages + 1)),
-        ("verify",),
-        *(("checked pages", page, pages) for page in range(1, pages + 1)),
-        ("save",),
+    assert heard == [
+        events.Phase.PREPARE,
+        events.Phase.OUTPUT,
+        events.Phase.RENDER,
+        *(events.PageDrawn("kit", page, pages) for page in range(pages + 1)),
+        events.Phase.VERIFY,
+        *(events.PageChecked("kit", page, pages) for page in range(1, pages + 1)),
+        events.Phase.SAVE,
     ]
     assert result.html_path == html
     assert html.read_bytes() == b"test bundle"
@@ -230,13 +284,16 @@ def test_a_kit_with_unreadable_codes_keeps_the_older_one_and_tells_no_checked_pa
     tmp_path: Path, older_kit: tuple[Path, Path]
 ) -> None:
     destination, html = older_kit
-    heard = HeardPages()
+    heard: list[events.Event] = []
 
-    with events.event_session(heard), pytest.raises(RenderValidationError, match="no usable QR"):
-        _create_kit(destination, config=_UNREADABLE, html_path=html)
+    with (
+        events.event_session(heard.append),
+        pytest.raises(RenderValidationError, match="no usable QR"),
+    ):
+        _create_kit(destination, config=_UNREADABLE, save_html=True)
 
-    assert ("verify",) in heard.told
-    assert heard.checked() == []
+    assert events.Phase.VERIFY in heard
+    assert not any(isinstance(event, events.PageChecked) for event in heard)
     assert destination.read_bytes() == b"older PDF"
     assert html.read_bytes() == b"older web page"
     assert set(tmp_path.iterdir()) == {destination, html}
@@ -244,7 +301,7 @@ def test_a_kit_with_unreadable_codes_keeps_the_older_one_and_tells_no_checked_pa
 
 def test_a_kit_with_unreadable_codes_leaves_an_empty_folder_empty(tmp_path: Path) -> None:
     with pytest.raises(RenderValidationError, match="no usable QR"):
-        _create_kit(tmp_path / "kit.pdf", config=_UNREADABLE, html_path=tmp_path / "kit.html")
+        _create_kit(tmp_path / "kit.pdf", config=_UNREADABLE, save_html=True)
 
     assert list(tmp_path.iterdir()) == []
 
@@ -254,18 +311,19 @@ def test_a_stop_while_a_kit_is_checked_keeps_the_old_one(tmp_path: Path) -> None
     destination.write_bytes(b"original")
     control = ExecutionControl()
 
-    class StopAtFirstCheckedPage(HeardPages):
-        def emit(self, event_type, **payload):
-            super().emit(event_type, **payload)
-            if self.checked():
-                control.request_cancel()
+    heard: list[events.Event] = []
 
-    heard = StopAtFirstCheckedPage()
-    with execution_session(control), events.event_session(heard):
+    def stop_at_first_checked_page(event: events.Event) -> None:
+        heard.append(event)
+        if isinstance(event, events.PageChecked):
+            assert event.kind == "kit" and event.current == 1
+            assert control.request_cancel()
+
+    with execution_session(control), events.event_session(stop_at_first_checked_page):
         with pytest.raises(OperationCancelled):
             _create_kit(destination)
 
-    assert len(heard.checked()) == 1
-    assert ("save",) not in heard.told
+    assert sum(isinstance(event, events.PageChecked) for event in heard) == 1
+    assert events.Phase.SAVE not in heard
     assert destination.read_bytes() == b"original"
     assert set(tmp_path.iterdir()) == {destination}

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.backup_snapshot import BackupSource, OpenProblem, WayOn
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenProblem, Way
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import held_place, open_restore
@@ -57,13 +57,13 @@ async def test_a_locked_backup_says_so_and_can_not_be_restored(tmp_path: Path) -
             "SOURCE_PAGES_MISSING",
             "Some pages are missing",
             "8 of 9 codes found.",
-            (WayOn("add_files", "Add a better scan"),),
+            (Way("add_files", "Add a better scan"),),
         ),
         OpenProblem(
             "UNSIGNED",
             "These pages are not signed",
             "Nobody can tell if they were changed.",
-            (WayOn("allow_unsigned", "Allow unsigned pages"),),
+            (Way("allow_unsigned", "Allow unsigned pages"),),
         ),
     ],
     ids=["not readable yet", "unsigned"],
@@ -73,7 +73,7 @@ async def test_what_is_wrong_and_what_helps_are_told_and_nothing_can_be_restored
     tmp_path: Path, problem: OpenProblem
 ) -> None:
     async with open_restore(tmp_path, locked_snapshot(phase="failed", problem=problem)) as desk:
-        await desk.wait_to_see(problem.words, problem.detail, problem.ways[0].label)
+        await desk.wait_to_see(problem.words, problem.detail, problem.ways[0].words)
         assert not desk.sees("Restore files")
         await desk.press("r")
         await desk.desk.settle()

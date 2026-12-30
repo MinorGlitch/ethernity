@@ -13,22 +13,23 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Label, Static
 
-from ethernity.app.desk.controls import (
+from ethernity.app.desk.file_rows import PROBLEM_WORDS, FileRow, list_folder, with_shares
+from ethernity.app.desk.pictures.page import Document, PageView
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.page_plan import DocumentRow
+from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
+from ethernity.app.desk.screens import backup_choices
+from ethernity.app.desk.widgets.choices import ChoiceRow
+from ethernity.app.desk.widgets.controls import (
     DetailedValueList,
     DocumentList,
     FileTree,
     LoudButton,
     ValueList,
 )
-from ethernity.app.desk.dialogs import DeskScreen
-from ethernity.app.desk.key_row import KeyRow
-from ethernity.app.desk.pictures import Document, PageView
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.choices import ChoiceRow
-from ethernity.tasks.file_scan import FileRow, list_folder, with_shares
-from ethernity.tasks.page_plan import DocumentRow
-from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.widgets.dialogs import DeskScreen
+from ethernity.app.desk.widgets.key_row import KeyRow
+from ethernity.jobs.backup.request import BackupRequest
 from tests.support.cells import stand
 from tests.support.desk import desk
 from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW, in_windows
@@ -61,7 +62,7 @@ _ALL_FILES = with_shares(
             folder=True,
             size=4_400_000_000,
             count=812,
-            problem="too big",
+            problem="too_large",
         ),
         _file("accounts.kdbx", 11_300),
         _file("gpg-secret-key.asc", 5_200),
@@ -72,7 +73,7 @@ _ALL_FILES = with_shares(
             name="scan-of-passport.tiff",
             folder=False,
             size=48_200_000,
-            problem="too big",
+            problem="too_large",
         ),
         _file("deed-14-elm-street.pdf", 14_200, "legal/"),
         _file("life-insurance.pdf", 9_800, "legal/"),
@@ -303,7 +304,7 @@ class Sampler(DeskScreen[None]):
         with Vertical(classes="slab"):
             yield from self._head("Files", "8 files, [bold $foreground]56.8 KB[/]")
             tree = FileTree()
-            tree.rows, tree.inside = FILES, FILES_INSIDE
+            tree.listed = {"": FILES, **FILES_INSIDE}
             yield tree
 
     def _key(self) -> ComposeResult:
@@ -350,12 +351,15 @@ def test_tab_goes_through_the_panels_and_the_last_line_names_their_keys(
     asyncio.run(run())
 
 
-def test_no_control_sends_a_code_to_the_terminal_or_breaks_its_row() -> None:
+def test_no_control_sends_a_code_to_the_terminal_or_breaks_its_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Whatever the words are, and wherever they come from."""
 
     def words(place: str) -> str:
         return f"{place}\x1b[31m\nend"
 
+    monkeypatch.setitem(PROBLEM_WORDS, "unreadable", words("problem"))
     values = DetailedValueList()
     values.rows = (
         words("heading"),
@@ -372,10 +376,12 @@ def test_no_control_sends_a_code_to_the_terminal_or_breaks_its_row() -> None:
     documents = DocumentList()
     documents.documents = (DocumentRow(kind="kit", name=words("kit"), pages=1),)
     tree = FileTree()
-    tree.rows = (
-        FileRow(key="1", name=words("file"), folder=False, size=1),
-        FileRow(key="2", name="other", folder=True, problem=words("problem")),
-    )
+    tree.listed = {
+        "": (
+            FileRow(key="1", name=words("file"), folder=False, size=1),
+            FileRow(key="2", name="other", folder=True, problem="unreadable"),
+        )
+    }
     button = LoudButton(words("button"), shortcut=words("key"))
 
     async def run() -> None:
@@ -410,12 +416,12 @@ def test_a_folder_with_a_strange_name_is_listed_and_chosen_safely(
 ) -> None:
     folder = tmp_path / name
     folder.mkdir()
-    task = BackupTaskState()
+    task = BackupRequest()
     assert task.set_base_dir(folder) is None
     values = DetailedValueList()
-    values.rows = task.choice_rows(SettingsTaskState())
+    values.rows = backup_choices.option_rows(task, SettingsTaskState())
     tree = FileTree()
-    tree.rows = list_folder(tmp_path).rows
+    tree.listed = {"": list_folder(tmp_path).rows}
 
     async def run() -> None:
         async with stand(values, tree) as opened:

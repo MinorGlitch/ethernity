@@ -14,13 +14,17 @@ from textual.color import Color
 from textual.containers import Container
 from textual.geometry import Region
 
-from ethernity.app.desk.pictures import Document, Fan, PageFan, PageView, Paper, PrintedPage
-from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from tests.support.cells import (
-    Band,
+from ethernity.app.desk.pictures.fan import Fan, PageFan, Paper
+from ethernity.app.desk.pictures.page import Document, PageView
+from ethernity.app.desk.printing.page_sketch import (
     CodeSlot,
+    PageSketch,
+    PrintedDocument,
+    page_sketch,
+)
+from tests.support.cells import (
+    PAGE as PLAIN_PAGE,
     Drawing,
-    SamplePage,
     draw_together,
     drawing,
     shades,
@@ -33,7 +37,6 @@ ORANGE, PAPER, INK = "#f2a20d", "#fbf6ef", "#0b1a26"
 SIZES = [(38, 14), (38, 17), (52, 26)]
 # The room for the papers of a new backup on Home in the usual and in a large window.
 WINDOWS = [(56, 30), (96, 39)]
-PLAIN_PAGE = SamplePage(paper=PAPER, ink=INK, rule=None)
 BACKUP = Document(kind="backup", page=PLAIN_PAGE, name="MAIN", pages=14)
 
 
@@ -140,7 +143,7 @@ def test_nothing_lies_behind_the_last_page_and_the_page_stays_where_it_is() -> N
 
 def test_a_band_comes_only_from_the_page() -> None:
     """It is a plain field of colour. Its words could not be read, so there are none."""
-    with_band = _drawn(replace(BACKUP, page=replace(PLAIN_PAGE, band=Band(ORANGE)), pages=1))
+    with_band = _drawn(replace(BACKUP, page=replace(PLAIN_PAGE, band=ORANGE), pages=1))
     assert ORANGE in with_band.halves[0]
     assert with_band.halves[0] == with_band.halves[1]
     assert not with_band.letters[0].strip()
@@ -200,7 +203,7 @@ def test_the_guide_that_holds_the_passphrase_shows_it() -> None:
 # The codes of a page
 
 
-def _codes(picture: Drawing, page: PrintedPage) -> list[Region]:
+def _codes(picture: Drawing, page: PageSketch) -> list[Region]:
     """Find the codes: each starts with a corner, and goes on as long as the colours of codes do."""
     of_codes, halves = shades(page), picture.halves
     codes: list[Region] = []
@@ -220,7 +223,7 @@ def _sign(picture: Drawing, code: Region) -> list[list[str]]:
     return [row[code.x : code.right] for row in picture.halves[code.y : code.bottom]]
 
 
-def _have_three_corners(sign: Sequence[Sequence[str]], page: PrintedPage) -> bool:
+def _have_three_corners(sign: Sequence[Sequence[str]], page: PageSketch) -> bool:
     """The fourth one is as light as the rest, as on a real code. A loose dot can be there."""
     corner = shades(page)[-1]
     corners = [sign[0][0], sign[0][-1], sign[-1][0], sign[-1][-1]]
@@ -292,7 +295,12 @@ def test_no_corner_is_as_wide_as_the_one_of_a_real_code() -> None:
     """The corners of a real code are 7 dots wide. A camera would look for one here."""
     sizes = ((16, 12), (38, 17), (60, 43), (110, 80))
     cases = [
-        (replace(PLAIN_PAGE, codes=(CodeSlot(0.2, 0.4, part, part * 210 / 297),)), size)
+        (
+            replace(
+                PLAIN_PAGE, codes=(CodeSlot(x=0.2, y=0.4, width=part, height=part * 210 / 297),)
+            ),
+            size,
+        )
         for part, size in product((0.1, 0.2, 0.3, 0.44), sizes)
     ]
     pictures = _draw((replace(BACKUP, page=page, pages=1), size) for page, size in cases)
@@ -306,7 +314,9 @@ def test_no_corner_is_as_wide_as_the_one_of_a_real_code() -> None:
 
 
 def test_a_code_always_looks_the_same_and_the_next_one_looks_different() -> None:
-    page = replace(PLAIN_PAGE, codes=tuple(CodeSlot(x, 0.4, 0.35, 0.25) for x in (0.1, 0.55)))
+    page = replace(
+        PLAIN_PAGE, codes=tuple(CodeSlot(x=x, y=0.4, width=0.35, height=0.25) for x in (0.1, 0.55))
+    )
 
     def signs(document: Document) -> list[list[list[str]]]:
         picture = _drawn(document, (60, 43))
@@ -320,7 +330,11 @@ def test_a_code_always_looks_the_same_and_the_next_one_looks_different() -> None
 
 
 def test_codes_that_have_no_room_are_left_out_and_the_others_stay_apart() -> None:
-    slots = tuple(CodeSlot(x, y / 10, 0.2, 0.14) for y in range(2, 9) for x in (0.1, 0.4, 0.7))
+    slots = tuple(
+        CodeSlot(x=x, y=y / 10, width=0.2, height=0.14)
+        for y in range(2, 9)
+        for x in (0.1, 0.4, 0.7)
+    )
     page = replace(PLAIN_PAGE, codes=slots)
     codes = _codes(_drawn(replace(BACKUP, page=page, pages=1), (9, 6)), page)
     assert 0 < len(codes) < len(slots)

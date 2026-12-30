@@ -9,10 +9,10 @@ import pytest
 from ethernity.crypto import sharding
 from ethernity.crypto.signing import derive_public_key
 from ethernity.encoding.framing import Frame
-from ethernity.workflows.recovery import keys
-from ethernity.workflows.replacement_recovery import service
-from ethernity.workflows.shared import shard_rendering
-from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
+from ethernity.jobs.replace import service
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.shared import shard_rendering
+from ethernity.jobs.shared.recovery import keys
 from tests.support.backups import shard_frame
 
 SIGNING_SEED = b"s" * 32
@@ -39,17 +39,18 @@ class ReplacementChain:
                 cli_defaults=SimpleNamespace(backup=SimpleNamespace(qr_payload_codec="raw"))
             ),
             args=ReplacementRecoveryRequest(
-                output_dir=str(self.output_dir),
-                shard_threshold=2,
-                shard_count=3,
+                output_dir=self.output_dir,
+                recovery_threshold=2,
+                recovery_document_count=3,
                 passphrase_replacement_count=1 if compatible_replacements else None,
-                shard_payload_files=("original-shards.txt",) if compatible_replacements else (),
-                create_signing_key_shards=not compatible_replacements,
+                recovery_payload_files=[Path("original-shards.txt")]
+                if compatible_replacements
+                else [],
+                create_signing_key_recovery=not compatible_replacements,
                 allow_stale_head=True,
             ),
             passphrase_shard_frames=passphrase_frames or [],
             signing_key_frames=signing_key_frames or [],
-            debug=False,
         )
 
 

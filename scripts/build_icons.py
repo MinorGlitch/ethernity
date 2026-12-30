@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from ethernity.app.desk.logo import LOGO_CELLS, Cell, cells_of, logo_moment
+from ethernity.app.desk.pictures.dots import LOGO_CELLS, Cell, cells_of, logo_moment
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ROOT / "images"

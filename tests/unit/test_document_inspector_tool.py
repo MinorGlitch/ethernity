@@ -20,8 +20,8 @@ from ethernity.encoding.qr_payloads import QR_PAYLOAD_CODEC_BASE64, encode_qr_pa
 from ethernity.extensions.build import _build_extension_document
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.recovery import frame_inputs
-from ethernity.workflows.shared.operation_types import InputFile
+from ethernity.jobs.shared.file_inputs import InputFile
+from ethernity.jobs.shared.recovery import frame_inputs
 from tests.support.backups import CHUNKING, auth_frame, encrypt_quickly
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]

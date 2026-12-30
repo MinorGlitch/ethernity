@@ -16,8 +16,8 @@ from ethernity.formats.extension_document import (
 )
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.shared.input_scope import SelectedInputScope
-from ethernity.workflows.shared.operation_types import InputFile
+from ethernity.jobs.add_files.scope import SelectedInputScope
+from ethernity.jobs.shared.file_inputs import InputFile
 
 SEED = b"s" * 32
 ROOT_HASH = b"r" * 32
@@ -40,8 +40,6 @@ def _scope(**files):
     return SelectedInputScope(
         base_dir_arg=None,
         input_files=tuple(InputFile(None, path, data, 1) for path, data in files.items()),
-        input_origin="file",
-        input_roots=(),
         exact_paths=tuple(files),
         directory_prefixes=(),
     )

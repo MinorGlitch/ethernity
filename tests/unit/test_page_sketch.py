@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import re
 import shutil
@@ -16,6 +15,9 @@ from statistics import median
 import pytest
 from textual.color import Color
 
+from ethernity.app.desk.printing.page_sketch import Mark, PageSketch, PrintedDocument, page_sketch
+from ethernity.app.desk.task_types import TaskKey
+from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.page_sizes import PAPER_SIZES
 from ethernity.render.backend_dispatch import plan_page_elements
 from ethernity.render.copy_catalog import build_copy_bundle
@@ -34,13 +36,8 @@ from ethernity.render.direct_pdf.types import PdfColor, PdfRect
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import GridLayout, LayoutElement
 from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
-from ethernity.tasks.models import DocumentKind
-from ethernity.tasks.page_sketch import Mark, PageSketch, PrintedDocument, page_sketch
-from ethernity.tasks.task_types import TaskKey
 from tests.support.documents import document
-from tests.support.samples import PAPER_NAMES, SHARD_KINDS, every_document
-
-PICTURES = Path(__file__).parents[2] / "src" / "ethernity" / "app" / "desk" / "pictures.py"
+from tests.support.samples import CODE_KINDS, PAPER_NAMES, SHARD_KINDS, every_document
 
 SHEET = ShardPosition(index=1, total=3, threshold=2)
 # Each document as tests.support.documents prints it, and the name it has in the design files.
@@ -346,7 +343,7 @@ def _check_title_inks_and_lines(
     assert all((mark.x, mark.y) != sketch.title_at for mark in _words(sketch))
     assert all(mark.y >= below_band for mark in _words(sketch))
     assert sketch.rule == _printed_rule(page, title, paper)
-    assert [sketch.band.fill if sketch.band else None] == (bands or [None])
+    assert [sketch.band] == (bands or [None])
 
 
 def _check_paint(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
@@ -442,8 +439,7 @@ def _check_last_page_of_a_kit(design: str, paper: str) -> None:
     kit = PrintedDocument("kit", "kit")
     before, last = (page_sketch(design, paper, kit, number, 6) for number in (5, 6))
 
-    assert before.body == "codes" and before.codes
-    assert last.body == "instructions" and not last.codes
+    assert before.codes and not last.codes
     assert last.title == "RECOVERY KIT"
     assert (last.paper, last.ink) == (before.paper, before.ink)
 
@@ -613,8 +609,7 @@ def test_each_design_has_its_own_colours(subtests: pytest.Subtests) -> None:
     for design, expected in colours.items():
         with subtests.test(design):
             sketch = page_sketch(design, "A4", PrintedDocument("backup"))
-            band = sketch.band.fill if sketch.band else None
-            found = (sketch.paper, sketch.ink, sketch.subtitle_ink, sketch.rule, band)
+            found = (sketch.paper, sketch.ink, sketch.subtitle_ink, sketch.rule, sketch.band)
             assert found == expected
     assert set(colours) == set(DESIGNS)
 
@@ -652,21 +647,10 @@ def test_a_kit_never_comes_from_a_backup() -> None:
     assert PrintedDocument("kit", "kit").origin == DocumentOrigin(kind="recovery_kit")
 
 
-def test_a_page_says_what_it_is_filled_with(subtests: pytest.Subtests) -> None:
-    bodies = {
-        "main": "codes",
-        "recovery": "text",
-        "kit_index": "table",
-        "shard": "sheet",
-        "signing_key_shard": "sheet",
-        "kit": "codes",
-    }
-
-    for name, body in bodies.items():
-        with subtests.test(name):
-            sketch = page_sketch("sentinel", "A4", DOCUMENTS[name])
-            assert sketch.body == body
-            assert bool(sketch.codes) == (body in ("codes", "sheet"))
+@pytest.mark.parametrize("name", DOCUMENTS)
+def test_only_pages_with_printed_codes_show_them(name: str) -> None:
+    sketch = page_sketch("sentinel", "A4", DOCUMENTS[name])
+    assert bool(sketch.codes) == (name in CODE_KINDS)
 
 
 def test_a_design_without_a_line_below_the_title_gets_none() -> None:
@@ -814,8 +798,7 @@ def test_a_design_that_adds_a_band_gets_one_without_its_words(own_design, words:
 
     sketch = page_sketch(design, "A4", PrintedDocument("backup"))
 
-    assert sketch.band is not None
-    assert asdict(sketch.band) == {"fill": "#336699"}
+    assert sketch.band == "#336699"
     # The line at the edge of the band is not the one below the title.
     assert sketch.rule == before.rule
     added = [mark for mark in sketch.marks if mark not in before.marks]
@@ -925,7 +908,6 @@ def test_instructions_at_the_end_have_no_text_to_type(own_design, name: str) -> 
 
     before, last = (page_sketch(design, "A4", DOCUMENTS[name], n, 2) for n in (1, 2))
 
-    assert last.body == "instructions"
     # Both pages have the same artwork. Only the one before the instructions has more on it.
     assert before.marks[: len(last.marks)] == last.marks
     assert any(mark.kind == "words" for mark in before.marks[len(last.marks) :])
@@ -1046,23 +1028,8 @@ def test_a_paper_that_a_design_does_not_print_on_gives_a_plain_page(own_design) 
     assert _is_plain(page_sketch(design, "A5", PrintedDocument("backup")), "MAIN DOCUMENT")
 
 
-def _asked_for(protocol: str) -> list[str]:
-    """What the drawing side reads. It imports Textual, so its source is read instead."""
-    tree = ast.parse(PICTURES.read_text(encoding="utf-8"))
-    (found,) = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == protocol]
-    return [node.name for node in found.body if isinstance(node, ast.FunctionDef)]
-
-
-def test_a_page_has_everything_that_the_drawing_needs() -> None:
+def test_drawings_can_cache_pages_with_bands_codes_and_marks() -> None:
     page = page_sketch("sentinel", "A4", PrintedDocument("backup"))
 
-    for protocol, thing in (
-        ("PrintedPage", page),
-        ("PrintedBand", page.band),
-        ("PrintedCode", page.codes[0]),
-        ("PrintedMark", page.marks[0]),
-    ):
-        assert _asked_for(protocol)
-        assert [name for name in _asked_for(protocol) if not hasattr(thing, name)] == []
-    # The drawing remembers finished pictures by their pages.
+    assert page.band is not None and page.codes and page.marks
     assert hash(page) == hash(replace(page))

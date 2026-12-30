@@ -15,16 +15,19 @@ from textual.color import Color
 from textual.containers import Container
 from textual.geometry import Region
 
-from ethernity.app.desk.pictures import Arrangement, Fan, PageFan, Paper, PrintedPage
-from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
+from ethernity.app.desk.pictures.fan import Arrangement, Fan, PageFan, Paper
+from ethernity.app.desk.printing.page_sketch import (
+    CodeSlot,
+    PageSketch,
+    PrintedDocument,
+    page_sketch,
+)
 from tests.support.cells import (
     CORNER,
     DOT,
+    SAMPLE_PAGE,
     TILE,
-    Band,
-    CodeSlot,
     Drawing,
-    SamplePage,
     draw_together,
     drawing,
     mixed,
@@ -33,16 +36,21 @@ from tests.support.cells import (
 from tests.support.samples import size_id
 
 ORANGE = "#f2a20d"
-BAND = Band(ORANGE)
 CODES = (
-    CodeSlot(0.47, 0.25, 0.36, 0.26),
-    *(CodeSlot(x, 0.75, 0.21, 0.15) for x in (0.1, 0.4, 0.7)),
+    CodeSlot(x=0.47, y=0.25, width=0.36, height=0.26),
+    *(CodeSlot(x=x, y=0.75, width=0.21, height=0.15) for x in (0.1, 0.4, 0.7)),
 )
-MAIN = Paper(SamplePage(band=BAND, codes=CODES), "MAIN")
+MAIN = Paper(replace(SAMPLE_PAGE, band=ORANGE, codes=CODES), "MAIN")
 SHEET = Paper(
-    SamplePage("SHARD DOCUMENT", band=BAND, codes=(CodeSlot(0.34, 0.28, 0.32, 0.23),)), "SHARD 1"
+    replace(
+        SAMPLE_PAGE,
+        title="SHARD DOCUMENT",
+        band=ORANGE,
+        codes=(CodeSlot(x=0.34, y=0.28, width=0.32, height=0.23),),
+    ),
+    "SHARD 1",
 )
-GUIDE = Paper(SamplePage("RECOVERY DOCUMENT", band=BAND), "RECOVERY")
+GUIDE = Paper(replace(SAMPLE_PAGE, title="RECOVERY DOCUMENT", band=ORANGE), "RECOVERY")
 PLAIN = Paper(page_sketch("no such design", "A4", PrintedDocument("kit", "kit")), "KIT")
 BACKUP = Fan("backup", (MAIN, GUIDE, SHEET, replace(SHEET, name="SHARD 2")))
 # Pages as two designs print them: one with a band, one without.
@@ -122,13 +130,13 @@ def _parts(colour: str) -> tuple[int, int, int]:
     return Color.parse(colour).rgb
 
 
-def _one(page: PrintedPage, name: str = "") -> Fan:
+def _one(page: PageSketch, name: str = "") -> Fan:
     """A fan with nothing but this page, so that nothing covers it or makes it darker."""
     return Fan("kit", (Paper(page, name),))
 
 
 def _blank(colour: str) -> Paper:
-    return Paper(SamplePage("", paper=colour, ink=colour, rule=None), "")
+    return Paper(replace(SAMPLE_PAGE, title="", paper=colour, ink=colour, rule=None), "")
 
 
 def _pure(colour: str) -> str | None:
@@ -189,7 +197,7 @@ def test_without_papers_nothing_is_drawn() -> None:
 
 @pytest.mark.parametrize(("width_mm", "height_mm"), [(210, 297), (216, 279), (148, 210)])
 def test_a_paper_has_the_proportions_of_the_real_one(width_mm: float, height_mm: float) -> None:
-    page = SamplePage(paper="#fbf6ef", width_mm=width_mm, height_mm=height_mm)
+    page = replace(SAMPLE_PAGE, paper="#fbf6ef", width_mm=width_mm, height_mm=height_mm)
     _, _, width, height = _around(_cells_of(_drawn(_one(page)), "#fbf6ef"))
     assert height / width == pytest.approx(height_mm / width_mm, abs=0.05)
 
@@ -243,7 +251,7 @@ def test_the_second_sheet_looks_out_behind_the_first(room: tuple[int, int]) -> N
 
 def test_the_older_update_looks_out_by_its_band_only() -> None:
     paper, band = "#ff0000", "#0000ff"
-    older = Paper(SamplePage("OLDER UPDATE", Band(band), paper=paper), "OLDER")
+    older = Paper(replace(SAMPLE_PAGE, title="OLDER UPDATE", band=band, paper=paper), "OLDER")
     others = [_blank("#00ff00")] * 2
     pictures = _drawn_at(ROOMS, Fan("rebuild", (*others, older, _blank("#ffff00"))))
     for room, (picture,) in zip(ROOMS, pictures, strict=True):
@@ -267,7 +275,7 @@ def test_a_paper_that_only_looks_out_has_no_name(arrangement: Arrangement) -> No
 
     # A name this long would reach the part of the paper that can be seen.
     long_name = with_paper(replace(SHEET, name="LONGEST NAME"))
-    no_name = with_paper(Paper(SamplePage("", band=BAND), ""))
+    no_name = with_paper(Paper(replace(SAMPLE_PAGE, title="", band=ORANGE), ""))
     pictures = _drawn_at(ROOMS, long_name, no_name)
     for room, (named, nameless) in zip(ROOMS, pictures, strict=True):
         assert named.letters == nameless.letters, room
@@ -289,14 +297,14 @@ def test_a_shadow_is_one_half_cell_wide_to_the_right_and_below() -> None:
 
 def test_the_colours_of_a_paper_are_those_of_its_design() -> None:
     band, paper, ink, rule = "#224466", "#fbf6ef", "#0b1a26", "#2b3f46"
-    page = SamplePage(band=Band(band), paper=paper, ink=ink, rule=rule, codes=CODES)
+    page = replace(SAMPLE_PAGE, band=band, paper=paper, ink=ink, rule=rule, codes=CODES)
     codes = {mixed(paper, ink, part) for part in (TILE, DOT, CORNER)}
     assert {band, paper, mixed(paper, rule, 0.4), *codes} <= _drawn(_one(page)).colours()
     assert paper not in _drawn(BACKUP).colours()
 
 
 def test_only_a_page_with_a_band_shows_one() -> None:
-    plain = replace(MAIN, page=SamplePage(codes=CODES))
+    plain = replace(MAIN, page=replace(SAMPLE_PAGE, codes=CODES))
     assert ORANGE in _drawn(Fan("kit", (MAIN,))).colours()
     assert ORANGE not in _drawn(Fan("kit", (plain,))).colours()
 
@@ -304,7 +312,7 @@ def test_only_a_page_with_a_band_shows_one() -> None:
 @pytest.mark.parametrize(
     "page", [MAIN.page, SENTINEL, LEDGER], ids=["sample", "sentinel", "ledger"]
 )
-def test_a_paper_says_its_title_and_nothing_else(page: PrintedPage) -> None:
+def test_a_paper_says_its_title_and_nothing_else(page: PageSketch) -> None:
     """No words stand on the band, and there is no second line below the title."""
     sizes = [(24, 18), *ROOMS]
     for size, (picture,) in zip(sizes, _drawn_at(sizes, _one(page, "MAIN")), strict=True):
@@ -334,7 +342,7 @@ def test_a_paper_beside_the_large_one_says_its_short_name_until_it_is_drawn_as_p
     ],
 )
 def test_a_title_that_is_too_long_ends_after_a_whole_word(title: str, shown: str) -> None:
-    assert "".join(_drawn(_one(SamplePage(title))).letters).strip() == shown
+    assert "".join(_drawn(_one(replace(SAMPLE_PAGE, title=title))).letters).strip() == shown
 
 
 @pytest.mark.parametrize("page", [SENTINEL, LEDGER], ids=["sentinel", "ledger"])
@@ -346,7 +354,7 @@ def test_a_wide_page_of_a_design_is_drawn_as_it_is_printed(page: PageSketch) -> 
         assert area.width >= WIDE, size
         assert page.title in "\n".join(picture.letters), size
         first = set(picture.halves[area.y][area.x : area.right])
-        assert first == {page.paper if page.band is None else page.band.fill}, size
+        assert first == {page.band or page.paper}, size
         # The codes are a light tile with darker corners. Nothing is as dark as the ink.
         assert page.paper is not None and page.ink is not None
         of_codes = {mixed(page.paper, page.ink, part) for part in (TILE, CORNER)}
@@ -365,7 +373,7 @@ def test_a_narrow_page_of_a_design_is_drawn_simply(page: PageSketch) -> None:
         assert area.width < WIDE, size
         assert "".join(picture.letters).split() == ["MAIN"], size
         assert page.paper is not None and page.rule is not None
-        top = page.paper if page.band is None else page.band.fill
+        top = page.band or page.paper
         rows = [set(row[area.x : area.right]) for row in picture.halves[area.y : area.y + 5]]
         # The band, the line of the name and the rule. All of them go from edge to edge.
         ruled = mixed(page.paper, page.rule, 0.4)
@@ -422,8 +430,12 @@ def test_a_code_can_never_be_scanned() -> None:
 
 
 def test_every_code_of_the_page_is_drawn() -> None:
-    kit = tuple(CodeSlot(x, y, 0.24, 0.17) for y in (0.21, 0.43, 0.65) for x in (0.09, 0.38, 0.67))
-    picture = _drawn(_one(SamplePage("RECOVERY KIT", codes=kit)))
+    kit = tuple(
+        CodeSlot(x=x, y=y, width=0.24, height=0.17)
+        for y in (0.21, 0.43, 0.65)
+        for x in (0.09, 0.38, 0.67)
+    )
+    picture = _drawn(_one(replace(SAMPLE_PAGE, title="RECOVERY KIT", codes=kit)))
     tiles = _cells_of(picture, *(mixed("#ffffff", "#000000", part) for part in (TILE, CORNER)))
     # Nine codes in three rows: from top to bottom and across they come and go three times.
     for taken in ({y for _, y in tiles}, {x for x, _ in tiles}):

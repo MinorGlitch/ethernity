@@ -13,7 +13,7 @@ from time import monotonic
 
 from textual import constants
 
-from ethernity.tasks.palettes import Palette, from_colours
+from ethernity.app.desk.palettes import Palette, from_colours
 
 if sys.platform != "win32":
     import termios

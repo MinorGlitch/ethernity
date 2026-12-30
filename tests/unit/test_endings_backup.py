@@ -9,26 +9,21 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError, PyPdfError
 
-from ethernity.core.failures import FailureInfo
-from ethernity.tasks import backup as backup_task
-from ethernity.tasks.backup import BackupTaskState, lost_sheets_warning
-from ethernity.tasks.backup_facts import SheetQuorum
-from ethernity.tasks.endings import RunStory, StoryAct, StoryButton, StoryStep, StoryText
-from ethernity.tasks.endings.backup import BackupStories
-from ethernity.tasks.file_scan import InputMeasure
-from ethernity.tasks.models import (
-    CreatedDocument,
-    TaskExecutionResult,
-    TaskIssue,
-    TaskResultDetail,
+from ethernity.app.desk.execution.backup_ending import BackupStories, lost_sheets_warning
+from ethernity.app.desk.execution.endings import (
+    RunStory,
+    StoryAct,
+    StoryButton,
+    StoryStep,
+    StoryText,
 )
-from ethernity.tasks.page_plan import BackupCount, DocumentPages, PagePlan
-from ethernity.tasks.run_ending import (
+from ethernity.app.desk.execution.outcome import (
     FailureReason,
     RunEnding,
     RunFailure,
@@ -37,8 +32,15 @@ from ethernity.tasks.run_ending import (
     SuccessKind,
     ending_from_result,
 )
-from ethernity.tasks.run_progress import RunProgress, StageProgress
-from ethernity.workflows.execution import BackupExecutionResult
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.printing.page_plan import BackupCount, DocumentPages, PagePlan
+from ethernity.jobs.backup import service
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared import documents
+from ethernity.jobs.shared.backup_facts import BackupResult, SheetQuorum
+from ethernity.jobs.shared.documents import CreatedDocument
+from ethernity.jobs.shared.file_scan import InputMeasure
+from ethernity.jobs.shared.issues import TaskIssue
 
 FILES = Path("/home/ada/legal")
 # With the drive that Windows adds to it, because a story names its whole place.
@@ -60,7 +62,7 @@ NOTHING_SAVED = StoryText("Nothing was saved", "Everything you chose is still th
 
 
 def stories(count: BackupCount = COUNT, **choices: object) -> BackupStories:
-    state = BackupTaskState(input_dirs=[FILES], output_dir=OUT, **choices)
+    state = BackupRequest(input_dirs=[FILES], output_dir=OUT, **choices)
     return BackupStories.of(state, count)
 
 
@@ -68,15 +70,7 @@ def at(stage: str | None, **facts: object) -> RunProgress:
     """The moment at which ``stage`` runs."""
 
     index = STAGES.index(stage) if stage is not None else -1
-    states = ("done", "running", "waiting")
-    return RunProgress(
-        stages=tuple(
-            StageProgress(name, states[1 + (place > index) - (place < index)])
-            for place, name in enumerate(STAGES)
-        ),
-        pdfs=6,
-        **facts,
-    )
+    return RunProgress(stages=STAGES, stage_index=index, pdfs=6, **facts)
 
 
 def failure(
@@ -91,7 +85,7 @@ def failure(
         reason=reason,
         saved=saved,
         stage=progress.stage,
-        info=FailureInfo(code="RUNTIME_ERROR"),
+        code="RUNTIME_ERROR",
         document=progress.document,
         path=path,
         message=message,
@@ -156,8 +150,7 @@ def test_the_last_look_says_what_is_made_and_where() -> None:
 
 def test_a_place_is_whole_also_when_the_run_names_it_from_where_the_app_is() -> None:
     folder = Path("paper", "backup-5ffffa67f89e4309")
-    seen = result(14)
-    relative = seen.model_copy(update={"output_paths": (folder / "0.pdf",)})
+    relative = result(14, folder=folder)
     running = stories().running(at("Save", folder=folder))
     maybe = stories().failed(
         failure(saved="unknown", progress=at("Save")), at("Save", folder=folder)
@@ -564,17 +557,17 @@ FOLDER = OUT / "backup-5ffffa67f89e4309"
 FINGERPRINT = "5ffffa67f89e4309e1432c57d704be77"
 
 
-def result(*pages: int | None) -> TaskExecutionResult:
+def result(*pages: int | None, folder: Path = FOLDER, missing: int = 0) -> BackupResult:
     documents = tuple(
-        CreatedDocument(FOLDER / f"{number}.pdf", "sheet", count)
+        CreatedDocument(folder / f"{number}.pdf", "sheet", count)
         for number, count in enumerate(pages)
     )
-    return TaskExecutionResult(
-        status="succeeded",
-        message="Backup documents created.",
-        documents=documents,
+    return Mock(
+        spec=BackupResult,
+        qr_path=documents[0].path,
+        documents=documents[missing:],
         output_paths=tuple(document.path for document in documents),
-        details=(TaskResultDetail(key="doc_hash", label="Full fingerprint", value=FINGERPRINT),),
+        doc_hash=bytes.fromhex(FINGERPRINT),
     )
 
 
@@ -628,11 +621,10 @@ def test_without_sheets_the_guide_is_to_be_hidden() -> None:
     assert story.steps[-1].text == "Hide the recovery guide well"
 
 
-def with_only(there: int) -> TaskExecutionResult:
+def with_only(there: int) -> BackupResult:
     """What the task reports when only the last ``there`` of its three PDFs are in the folder."""
 
-    whole = result(14, 54, 1)
-    return whole.model_copy(update={"documents": whole.documents[3 - there :]})
+    return result(14, 54, 1, missing=3 - there)
 
 
 WARNED = at(
@@ -721,7 +713,7 @@ def new_folder(tmp_path: Path) -> Path:
 @pytest.fixture
 def made(
     tmp_path: Path, new_folder: Path, monkeypatch: pytest.MonkeyPatch
-) -> Callable[..., TaskExecutionResult]:
+) -> Callable[..., BackupResult]:
     """Runs the task with PDFs that are made here instead of by the core.
 
     ``afterwards`` gets the new folder right after the save, before the task looks at it.
@@ -735,13 +727,14 @@ def made(
         writer.write(path)
         return path
 
-    def run(afterwards: Afterwards = lambda folder: None) -> TaskExecutionResult:
+    def run(afterwards: Afterwards = lambda folder: None) -> BackupResult:
         source = tmp_path / "deed.txt"
         source.write_text("deed")
 
-        def save(request: object) -> BackupExecutionResult:
+        def save(**_options: object) -> BackupResult:
             new_folder.mkdir(parents=True)
-            saved = BackupExecutionResult(
+            saved = BackupResult(
+                doc_id=b"2" * 8,
                 doc_hash=b"2" * 32,
                 qr_path=pdf("backup", 2),
                 recovery_path=pdf("guide", 3),
@@ -752,8 +745,10 @@ def made(
             afterwards(new_folder)
             return saved
 
-        monkeypatch.setattr(backup_task, "execute_backup", save)
-        return BackupTaskState(input_paths=[source], output_dir=tmp_path / "out").execute()
+        monkeypatch.setattr(service, "run_backup", save)
+        return service.create_backup(
+            BackupRequest(input_paths=[source], output_dir=tmp_path / "out")
+        )
 
     return run
 
@@ -791,7 +786,7 @@ def out_of_reach(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Afterwards]:
 
 
 def test_the_pdfs_are_reported_in_the_order_they_are_made(
-    made: Callable[..., TaskExecutionResult],
+    made: Callable[..., BackupResult],
 ) -> None:
     reported = made()
 
@@ -804,27 +799,25 @@ def test_the_pdfs_are_reported_in_the_order_they_are_made(
         ("signing_sheet", 1),
     ]
     assert {document.path for document in reported.documents} == set(reported.output_paths)
-    printed = {detail.key: detail.value for detail in reported.details}
-    assert (printed["backup_pages"], printed["printed_pages"], printed["documents"]) == (2, 9, 6)
+    assert reported.doc_hash == b"2" * 32
 
 
 def test_a_pdf_that_can_not_be_counted_does_not_spoil_a_saved_backup(
-    made: Callable[..., TaskExecutionResult],
+    made: Callable[..., BackupResult],
 ) -> None:
     reported = made(lambda folder: (folder / "guide.pdf").write_bytes(b"not a pdf"))
 
-    assert reported.status == "succeeded"
     assert [document.pages for document in reported.documents] == [2, None, None, None, None, None]
-    assert [detail.key for detail in reported.details] == ["doc_hash"]
+    assert reported.doc_hash == b"2" * 32
 
 
 def test_another_error_while_counting_is_raised_as_it_always_was(
-    made: Callable[..., TaskExecutionResult], monkeypatch: pytest.MonkeyPatch
+    made: Callable[..., BackupResult], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(path: Path) -> object:
         raise PyPdfError("too many objects")
 
-    monkeypatch.setattr(backup_task, "PdfReader", broken)
+    monkeypatch.setattr(documents, "PdfReader", broken)
 
     # `ethernity run backup` shows this error, and it must not say anything else than before.
     with pytest.raises(PyPdfError, match="too many objects"):
@@ -832,10 +825,10 @@ def test_another_error_while_counting_is_raised_as_it_always_was(
 
 
 def test_no_pdf_is_opened_when_one_of_them_is_gone(
-    made: Callable[..., TaskExecutionResult], monkeypatch: pytest.MonkeyPatch
+    made: Callable[..., BackupResult], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     opened: list[Path] = []
-    monkeypatch.setattr(backup_task, "PdfReader", opened.append)
+    monkeypatch.setattr(documents, "PdfReader", opened.append)
 
     reported = made(lose("guide.pdf"))
 
@@ -848,7 +841,7 @@ def test_no_pdf_is_opened_when_one_of_them_is_gone(
         ("signing_sheet", None),
     ]
     assert len(reported.output_paths) == 6
-    assert [detail.key for detail in reported.details] == ["doc_hash"]
+    assert reported.doc_hash == b"2" * 32
 
 
 @pytest.mark.parametrize(
@@ -860,26 +853,25 @@ def test_no_pdf_is_opened_when_one_of_them_is_gone(
     ],
 )
 def test_a_pdf_that_can_not_be_looked_at_is_not_gone(
-    made: Callable[..., TaskExecutionResult],
+    made: Callable[..., BackupResult],
     out_of_reach: Callable[..., Afterwards],
     monkeypatch: pytest.MonkeyPatch,
     number: int,
     name: str,
 ) -> None:
     opened: list[Path] = []
-    monkeypatch.setattr(backup_task, "PdfReader", opened.append)
+    monkeypatch.setattr(documents, "PdfReader", opened.append)
 
     reported = made(out_of_reach(name, number=number))
 
-    assert reported.status == "succeeded"
     assert {document.path for document in reported.documents} == set(reported.output_paths)
     assert {document.pages for document in reported.documents} == {None}
-    assert [detail.key for detail in reported.details] == ["doc_hash"]
+    assert reported.doc_hash == b"2" * 32
     assert opened == []
 
 
 def test_a_look_that_could_not_be_finished_says_nothing_is_gone(
-    made: Callable[..., TaskExecutionResult], out_of_reach: Callable[..., Afterwards]
+    made: Callable[..., BackupResult], out_of_reach: Callable[..., Afterwards]
 ) -> None:
     """The drive goes away: some PDFs look gone already, and the others can't be looked at."""
 
@@ -890,11 +882,11 @@ def test_a_look_that_could_not_be_finished_says_nothing_is_gone(
     reported = made(going_away)
 
     assert len(reported.documents) == len(reported.output_paths) == 6
-    assert [detail.key for detail in reported.details] == ["doc_hash"]
+    assert reported.doc_hash == b"2" * 32
 
 
 def test_something_else_in_place_of_a_pdf_is_no_pdf(
-    made: Callable[..., TaskExecutionResult],
+    made: Callable[..., BackupResult],
 ) -> None:
     def replace_guide(folder: Path) -> None:
         lose("guide.pdf")(folder)
@@ -906,7 +898,7 @@ def test_something_else_in_place_of_a_pdf_is_no_pdf(
 
 
 def test_a_file_in_place_of_the_folder_holds_no_pdfs(
-    made: Callable[..., TaskExecutionResult], tmp_path: Path
+    made: Callable[..., BackupResult], tmp_path: Path
 ) -> None:
     def replace_folder(folder: Path) -> None:
         folder.rename(tmp_path / "moved")
@@ -917,7 +909,7 @@ def test_a_file_in_place_of_the_folder_holds_no_pdfs(
 
 @pytest.mark.parametrize("first", [PdfReadError("no pdf"), OSError(errno.EIO, "io"), ValueError()])
 def test_nothing_is_counted_after_the_first_pdf_that_can_not_be_read(
-    made: Callable[..., TaskExecutionResult], monkeypatch: pytest.MonkeyPatch, first: Exception
+    made: Callable[..., BackupResult], monkeypatch: pytest.MonkeyPatch, first: Exception
 ) -> None:
     opened: list[str] = []
 
@@ -930,19 +922,18 @@ def test_nothing_is_counted_after_the_first_pdf_that_can_not_be_read(
             raise PyPdfError("too many objects")
         return PdfReader(path)
 
-    monkeypatch.setattr(backup_task, "PdfReader", read)
+    monkeypatch.setattr(documents, "PdfReader", read)
 
     reported = made()
 
     assert opened == ["backup.pdf", "guide.pdf", "sheet-1.pdf", "sheet-2.pdf", "signing.pdf"]
-    assert reported.status == "succeeded"
-    assert [detail.key for detail in reported.details] == ["doc_hash"]
+    assert reported.doc_hash == b"2" * 32
 
 
 # How a backup that was saved ends
 
 
-ReportOf = Callable[[str], TaskExecutionResult]
+ReportOf = Callable[[str], BackupResult]
 
 # The title and the buttons of each kind of ending.
 WORDS: dict[SuccessKind, tuple[str, list[StoryAct]]] = {
@@ -957,7 +948,7 @@ WORDS: dict[SuccessKind, tuple[str, list[StoryAct]]] = {
 
 @pytest.fixture
 def report_of(
-    made: Callable[..., TaskExecutionResult], out_of_reach: Callable[..., Afterwards]
+    made: Callable[..., BackupResult], out_of_reach: Callable[..., Afterwards]
 ) -> ReportOf:
     """What the task reports when it finds all of its PDFs, some, none, or can't look at them."""
 
@@ -971,7 +962,7 @@ def report_of(
 
 
 def ending_of(
-    reported: TaskExecutionResult, saved: SavedState, **facts: object
+    reported: BackupResult, saved: SavedState, **facts: object
 ) -> tuple[RunEnding, RunStory]:
     progress = at("Save", can_stop=False, finished=PLAN.documents, **facts)
     ending = ending_from_result(reported, progress=progress, saved=saved, stories=stories())
@@ -1031,7 +1022,7 @@ def test_how_a_saved_backup_ends(
     ],
 )
 def test_a_backup_is_ready_when_its_folder_is_closed_after_the_save(
-    made: Callable[..., TaskExecutionResult],
+    made: Callable[..., BackupResult],
     new_folder: Path,
     mode: int,
     around: bool,

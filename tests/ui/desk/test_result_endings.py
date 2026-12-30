@@ -11,46 +11,41 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from ethernity.tasks.endings import StoryButton, StoryStep, StoryText
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.workflows.shared import issue_codes
+from ethernity.app.desk.execution.endings import StoryButton, StoryStep, StoryText
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.events import QrReduced
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
 from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW, in_windows
 
-_SMALLER_CODES = {
-    "code": issue_codes.BACKUP_QR_CHUNK_SIZE_REDUCED,
-    "message": "Raw words of the core",
-    "details": {"requested_chunk_size": 1024, "effective_chunk_size": 744},
-}
+_SMALLER_CODES = QrReduced(requested=1024, effective=744, encrypted_bytes=9000)
 
 
-def _uncounted(result: TaskExecutionResult) -> TaskExecutionResult:
-    first, *others = result.documents
-    documents = (type(first)(first.path, first.kind, None), *others)
-    return result.model_copy(update={"documents": documents})
+def _uncounted(result: BackupResult) -> BackupResult:
+    result.qr_path.write_bytes(b"unreadable")
+    return result
 
 
-def _one_gone(result: TaskExecutionResult) -> TaskExecutionResult:
-    result.output_paths[-1].unlink()
-    return result.model_copy(update={"documents": result.documents[:-1]})
+def _one_gone(result: BackupResult) -> BackupResult:
+    result.shard_paths[-1].unlink()
+    return result
 
 
-def _all_gone(result: TaskExecutionResult) -> TaskExecutionResult:
+def _all_gone(result: BackupResult) -> BackupResult:
     shutil.rmtree(result.output_paths[0].parent)
-    return result.model_copy(update={"documents": ()})
+    return result
 
 
-def _drive_gone(result: TaskExecutionResult) -> TaskExecutionResult:
+def _drive_gone(result: BackupResult) -> BackupResult:
     shutil.rmtree(result.output_paths[0].parent.parent)
-    return result.model_copy(update={"documents": ()})
+    return result
 
 
-def _not_confirmed(result: TaskExecutionResult) -> TaskExecutionResult:
+def _not_confirmed(result: BackupResult) -> BackupResult:
     raise OSError(errno.EIO, "the disk did not answer")
 
 
-def _nothing_told(result: TaskExecutionResult) -> None:
+def _nothing_told(result: BackupResult) -> None:
     return None
 
 
@@ -58,7 +53,7 @@ class Ending(NamedTuple):
     kind: str
     # Where the run fails, if it does, and what it does once the PDFs are in place.
     fails_at: str | None
-    afterwards: Callable[[TaskExecutionResult], Any] | None
+    afterwards: Callable[[BackupResult], Any] | None
     words: tuple[str, ...]
     buttons: tuple[str, ...]
     keys: tuple[str, ...]
@@ -302,10 +297,6 @@ async def test_e_shows_the_error_itself_without_the_passphrase(tmp_path: Path) -
         assert run.sees("Your backup was not made")
 
 
-def _half(result: TaskExecutionResult) -> TaskExecutionResult:
-    return result.model_copy(update={"status": "partially_succeeded"})
-
-
 @on_the_desk
 async def test_a_half_done_run_shows_each_part_and_the_error_of_the_one_that_failed(
     tmp_path: Path,
@@ -319,12 +310,11 @@ async def test_a_half_done_run_shows_each_part_and_the_error_of_the_one_that_fai
         ),
         "error": "Not created: No [space] left\non the disk",
         "buttons": (StoryButton("only_sheets", "Make only the shards"),),
-        "first_button": "only_sheets",
         "hint": "Don't add the files again.\ne shows the error itself",
     }
     state = held_backup(some_records(tmp_path))
     async with open_run(state, job=lambda state: backup_job(state, ends=ends)) as run:
-        run.run.afterwards = _half
+        run.run.afterwards = _one_gone
         await run.start()
         await run.go_to_the_end()
         await run.wait_to_see("3 new shards", "Don't add the files again.")
@@ -366,6 +356,8 @@ async def test_try_again_makes_one_more_run_of_the_same_backup(tmp_path: Path) -
         await run.desk.until(lambda: len(run.run.states) == 2, "another run")
         await run.go_to_the_end()
         await run.wait_to_see("Your backup is ready")
+        # A queued retry from the earlier failure must not repeat a successful save.
+        run.host.screen.action_do("try_again")
         assert len(run.run.states) == 2
         assert len(run.host.controls) == 2
         assert [path.name for path in (tmp_path / "paper").iterdir()] == ["backup-0123456789abcdef"]

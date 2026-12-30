@@ -25,11 +25,11 @@ from ethernity.core.models import DocumentPlan
 from ethernity.crypto import decrypt_bytes
 from ethernity.crypto.signing import generate_signing_keypair
 from ethernity.formats.document_codec import decode_backup_document, extract_payloads
+from ethernity.jobs.shared import backup as execution
+from ethernity.jobs.shared.backup import _prepare_backup_document
+from ethernity.jobs.shared.file_inputs import InputFile
 from ethernity.qr.codec import QrConfig
 from ethernity.render.types import DocumentOrigin
-from ethernity.workflows.backup import execution
-from ethernity.workflows.backup.execution import _prepare_backup_document
-from ethernity.workflows.shared.operation_types import InputFile
 from tests.support.backups import encrypt_quickly
 
 
@@ -66,7 +66,6 @@ class TestCompressedBackupSizeLimits(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^ciphertext exceeds MAX_CIPHERTEXT_BYTES "):
                 execution.run_backup(
                     input_files=[InputFile(None, "large.bin", raw_payload, 0)],
-                    base_dir=None,
                     output_dir=output_dir,
                     plan=DocumentPlan(sealed=False, sharding=None, signing_seed_sharding=None),
                     passphrase="test passphrase",

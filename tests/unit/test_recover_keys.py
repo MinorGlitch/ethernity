@@ -28,7 +28,7 @@ from ethernity.crypto.sharding import (
 )
 from ethernity.crypto.signing import SHARD_SET_ID_LEN, generate_signing_keypair, sign_shard
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
-from ethernity.workflows.recovery.keys import (
+from ethernity.jobs.shared.recovery.keys import (
     passphrase_from_shard_frames,
     resolve_auth_payload,
     signing_seed_from_shard_frames,
@@ -136,7 +136,7 @@ class TestResolveAuthPayload(unittest.TestCase):
         frame = self._auth_frame(doc_id=b"\x10" * DOC_ID_LEN)
         notices = []
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_auth_payload",
+            "ethernity.jobs.shared.recovery.keys.decode_auth_payload",
             side_effect=ValueError("invalid cbor"),
         ):
             payload, status = resolve_auth_payload(
@@ -154,7 +154,7 @@ class TestResolveAuthPayload(unittest.TestCase):
     def test_invalid_auth_payload_raises_in_strict_mode(self) -> None:
         frame = self._auth_frame(doc_id=b"\x10" * DOC_ID_LEN)
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_auth_payload",
+            "ethernity.jobs.shared.recovery.keys.decode_auth_payload",
             side_effect=ValueError("invalid cbor"),
         ):
             with self.assertRaisesRegex(ValueError, "invalid cbor"):
@@ -173,7 +173,7 @@ class TestResolveAuthPayload(unittest.TestCase):
             doc_hash=b"\x99" * 32, sign_pub=b"p" * 32, signature=b"s" * 64
         )
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_auth_payload",
+            "ethernity.jobs.shared.recovery.keys.decode_auth_payload",
             return_value=payload_obj,
         ):
             payload, status = resolve_auth_payload(
@@ -194,7 +194,7 @@ class TestResolveAuthPayload(unittest.TestCase):
             doc_hash=b"\x99" * 32, sign_pub=b"p" * 32, signature=b"s" * 64
         )
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_auth_payload",
+            "ethernity.jobs.shared.recovery.keys.decode_auth_payload",
             return_value=payload_obj,
         ):
             with self.assertRaisesRegex(ValueError, "doc_hash does not match"):
@@ -206,7 +206,7 @@ class TestResolveAuthPayload(unittest.TestCase):
                     require_auth=True,
                 )
 
-    @mock.patch("ethernity.workflows.recovery.keys.hmac.compare_digest", return_value=False)
+    @mock.patch("ethernity.jobs.shared.recovery.keys.hmac.compare_digest", return_value=False)
     def test_doc_hash_mismatch_uses_compare_digest(
         self,
         compare_digest: mock.MagicMock,
@@ -217,7 +217,7 @@ class TestResolveAuthPayload(unittest.TestCase):
         )
         expected = b"\x20" * 32
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_auth_payload",
+            "ethernity.jobs.shared.recovery.keys.decode_auth_payload",
             return_value=payload_obj,
         ):
             with self.assertRaisesRegex(ValueError, "doc_hash does not match"):
@@ -237,10 +237,10 @@ class TestResolveAuthPayload(unittest.TestCase):
             doc_hash=b"\x20" * 32, sign_pub=b"p" * 32, signature=b"s" * 64
         )
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_auth_payload",
+            "ethernity.jobs.shared.recovery.keys.decode_auth_payload",
             return_value=payload_obj,
         ):
-            with mock.patch("ethernity.workflows.recovery.keys.verify_auth", return_value=False):
+            with mock.patch("ethernity.jobs.shared.recovery.keys.verify_auth", return_value=False):
                 payload, status = resolve_auth_payload(
                     [frame],
                     doc_id=b"\x10" * DOC_ID_LEN,
@@ -259,10 +259,10 @@ class TestResolveAuthPayload(unittest.TestCase):
             doc_hash=b"\x20" * 32, sign_pub=b"p" * 32, signature=b"s" * 64
         )
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_auth_payload",
+            "ethernity.jobs.shared.recovery.keys.decode_auth_payload",
             return_value=payload_obj,
         ):
-            with mock.patch("ethernity.workflows.recovery.keys.verify_auth", return_value=False):
+            with mock.patch("ethernity.jobs.shared.recovery.keys.verify_auth", return_value=False):
                 with self.assertRaisesRegex(ValueError, "invalid auth signature"):
                     resolve_auth_payload(
                         [frame],
@@ -278,10 +278,10 @@ class TestResolveAuthPayload(unittest.TestCase):
             doc_hash=b"\x20" * 32, sign_pub=b"p" * 32, signature=b"s" * 64
         )
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_auth_payload",
+            "ethernity.jobs.shared.recovery.keys.decode_auth_payload",
             return_value=payload_obj,
         ):
-            with mock.patch("ethernity.workflows.recovery.keys.verify_auth", return_value=True):
+            with mock.patch("ethernity.jobs.shared.recovery.keys.verify_auth", return_value=True):
                 payload, status = resolve_auth_payload(
                     [frame],
                     doc_id=b"\x10" * DOC_ID_LEN,
@@ -378,7 +378,7 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
             self._payload(share_index=2, doc_hash=b"\x21" * 32),
         ]
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", side_effect=payloads
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", side_effect=payloads
         ):
             with self.assertRaisesRegex(ValueError, "doc_hash does not match"):
                 passphrase_from_shard_frames(
@@ -399,7 +399,7 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
             self._payload(share_index=2, sign_pub=b"q" * 32),
         ]
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", side_effect=payloads
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", side_effect=payloads
         ):
             with self.assertRaisesRegex(ValueError, "signing key does not match"):
                 passphrase_from_shard_frames(
@@ -414,9 +414,9 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
         frame = self._shard_frame(doc_id=b"\x36" * DOC_ID_LEN)
         payload = self._payload(share_index=1)
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", return_value=payload
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", return_value=payload
         ):
-            with mock.patch("ethernity.workflows.recovery.keys.verify_shard", return_value=False):
+            with mock.patch("ethernity.jobs.shared.recovery.keys.verify_shard", return_value=False):
                 with self.assertRaisesRegex(ValueError, "invalid shard signature"):
                     passphrase_from_shard_frames(
                         [frame],
@@ -436,7 +436,7 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
             self._payload(share_index=1, share=b"B" * 16),
         ]
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", side_effect=payloads
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", side_effect=payloads
         ):
             with self.assertRaisesRegex(ValueError, "duplicate shard index with mismatched data"):
                 passphrase_from_shard_frames(
@@ -468,7 +468,7 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
             ),
         ]
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", side_effect=payloads
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", side_effect=payloads
         ):
             with self.assertRaisesRegex(ValueError, "duplicate shard index with mismatched data"):
                 passphrase_from_shard_frames(
@@ -489,7 +489,7 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
             self._payload(share_index=2, threshold=3),
         ]
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", side_effect=payloads
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", side_effect=payloads
         ):
             with self.assertRaisesRegex(ValueError, "thresholds do not match"):
                 passphrase_from_shard_frames(
@@ -510,7 +510,7 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
             self._payload(share_index=2, share_count=4),
         ]
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", side_effect=payloads
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", side_effect=payloads
         ):
             with self.assertRaisesRegex(ValueError, "share counts do not match"):
                 passphrase_from_shard_frames(
@@ -525,7 +525,7 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
         frame = self._shard_frame(doc_id=b"\x3a" * DOC_ID_LEN)
         payload = self._payload(share_index=1, threshold=2)
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", return_value=payload
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", return_value=payload
         ):
             with self.assertRaisesRegex(ValueError, "need at least 2 shard"):
                 passphrase_from_shard_frames(
@@ -745,10 +745,10 @@ class TestPassphraseFromShardFrames(unittest.TestCase):
             self._payload(share_index=2, share=b"B" * 16),
         ]
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", side_effect=payloads
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", side_effect=payloads
         ):
             with mock.patch(
-                "ethernity.workflows.recovery.keys.recover_passphrase", return_value="ok"
+                "ethernity.jobs.shared.recovery.keys.recover_passphrase", return_value="ok"
             ) as rec:
                 result = passphrase_from_shard_frames(
                     frames,
@@ -800,7 +800,7 @@ class TestSigningSeedFromShardFrames(unittest.TestCase):
             shard_set_id=TEST_SHARD_SET_ID,
         )
         with mock.patch(
-            "ethernity.workflows.recovery.keys.decode_shard_payload", return_value=payload
+            "ethernity.jobs.shared.recovery.keys.decode_shard_payload", return_value=payload
         ):
             with self.assertRaisesRegex(ValueError, "signing key shards"):
                 signing_seed_from_shard_frames(

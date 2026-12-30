@@ -7,8 +7,8 @@ import pytest
 from ethernity.crypto.document_identity import doc_hash_from_ciphertext
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.recovery.service import execute_recover_plan
-from ethernity.workflows.recovery.source_state import recovery_source_fields
+from ethernity.jobs.shared.recovery.service import execute_recover_plan
+from ethernity.jobs.shared.recovery.source_state import recovery_source_fields
 from tests.support.backups import encrypt_quickly, recovery_plan
 
 
@@ -53,6 +53,7 @@ def test_root_recovery_reports_only_the_trust_established_by_verification(
 
     result = execute_recover_plan(plan)
 
-    assert Path(result.written_paths[0]).read_bytes() == b"recover me"
+    assert result.output_paths[0].read_bytes() == b"recover me"
+    assert result.files == (("secret.txt", len(b"recover me")),)
     assert result.trust_basis == expected_basis
     assert result.signing_key_verified is key_verified

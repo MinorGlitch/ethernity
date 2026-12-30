@@ -11,8 +11,8 @@ from threading import Event
 
 import pytest
 
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.models import TaskIssue
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk, some_records
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, in_windows
@@ -262,15 +262,15 @@ def held_marks() -> Iterator[tuple[Event, Event]]:
     The first event says that one is being stored.
     """
     storing, go_on = Event(), Event()
-    store = BackupTaskState.mark
+    store = BackupRequest.mark
 
-    def slow(state: BackupTaskState, path: Path) -> TaskIssue | None:
+    def slow(state: BackupRequest, path: Path) -> TaskIssue | None:
         storing.set()
         wait_for_the_test(go_on, "the mark")
         return store(state, path)
 
     with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(BackupTaskState, "mark", slow)
+        patched.setattr(BackupRequest, "mark", slow)
         try:
             yield storing, go_on
         finally:

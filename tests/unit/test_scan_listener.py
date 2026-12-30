@@ -11,14 +11,14 @@ import pytest
 
 from ethernity.core.execution_control import OperationCancelled
 from ethernity.encoding.framing import DOC_ID_LEN, Frame, encode_frame
-from ethernity.qr import scan as qr_scan
-from ethernity.qr.scan import NoQrPayloadsError, QrDecoder, QrScanError
-from ethernity.workflows.recovery.frame_inputs import (
+from ethernity.jobs.shared.events import Event, Phase, Scanned, event_session
+from ethernity.jobs.shared.recovery.frame_inputs import (
     NoQrFramesError,
     frames_from_scan,
     scan_listener,
 )
-from ethernity.workflows.shared.events import event_session
+from ethernity.qr import scan as qr_scan
+from ethernity.qr.scan import NoQrPayloadsError, QrDecoder, QrScanError
 from tests.support.backups import frame
 
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -81,16 +81,6 @@ class Heard:
 
     def refused(self, path: Path) -> None:
         self.told.append((path, "refused"))
-
-
-class Events:
-    """What a run would print or draw while it scans."""
-
-    def __init__(self) -> None:
-        self.seen: list[tuple[str, dict[str, Any]]] = []
-
-    def emit(self, event_type: str, **payload: Any) -> None:
-        self.seen.append((event_type, payload))
 
 
 # The scan
@@ -293,7 +283,7 @@ def test_without_a_listener_the_scan_is_called_as_it_was_before_there_were_any(
     page = photos.add("a.png", code(0))
     scan = Mock(wraps=qr_scan.scan_qr_payloads_with_sources)
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources", scan
+        "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources", scan
     )
 
     frames_from_scan([str(page)])
@@ -321,16 +311,12 @@ def test_a_broken_file_of_a_backup_is_told_and_raises_the_same_error(photos: Pho
 
 def test_a_run_reports_its_progress_also_while_somebody_listens(photos: Photos) -> None:
     files = [str(photos.add("a.png", code(0))), str(photos.add("b.png", code(1)))]
-    events = Events()
+    events: list[Event] = []
 
-    with event_session(events), scan_listener(Heard()):
+    with event_session(events.append), scan_listener(Heard()):
         frames_from_scan(files)
 
-    assert [name for name, _ in events.seen] == ["phase", "progress", "progress", "progress"]
-    assert events.seen[0][1] == {"id": "scan", "label": "Scanning backup documents"}
-    assert [
-        (payload["phase"], payload["current"], payload["unit"]) for _, payload in events.seen[1:]
-    ] == [("scan", done, "documents") for done in range(3)]
+    assert events == [Phase.SCAN, Scanned(0), Scanned(1), Scanned(2)]
 
 
 def test_nobody_listens_any_more_after_an_error_in_the_block(photos: Photos) -> None:

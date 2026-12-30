@@ -7,11 +7,17 @@ from collections.abc import Sequence
 
 import pytest
 
+from ethernity.app.desk.opening.page_layouts import (
+    PageLayout,
+    Pages,
+    Seen,
+    pages_shown,
+    printed_layouts,
+)
 from ethernity.page_sizes import PAPER_SIZES
 from ethernity.render.backend_dispatch import plan_qr_pages
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.doc_types import DOC_TYPE_MAIN
-from ethernity.tasks.page_layouts import PageLayout, Pages, Seen, pages_shown, printed_layouts
 
 NINE, TWELVE = PageLayout(9, 9), PageLayout(12, 12)
 Codes = list[int]

@@ -3,8 +3,8 @@
 import pytest
 from pypdf import PdfReader
 
+from ethernity.app.desk.printing.design_preview import create_design_preview
 from ethernity.page_sizes import resolve_paper_size
-from ethernity.tasks.design_preview import create_design_preview
 from tests.support.samples import DESIGNS
 
 

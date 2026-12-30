@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.check_dialog import CheckDialog
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.recovery_check import (
+from ethernity.app.desk.execution.recovery_check import (
     GeneratedRecoveryCheckRequest,
     GeneratedRecoveryPassphraseRefused,
     GeneratedRecoveryPassphraseRequired,
 )
+from ethernity.app.desk.screens.check_dialog import CheckDialog
+from ethernity.jobs.backup.request import BackupRequest
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import PASSPHRASE, held_backup, open_run
 from tests.support.screens import (
@@ -239,7 +239,7 @@ async def test_a_passphrase_is_noticed_also_when_the_error_spells_it_another_way
 @on_the_desk
 async def test_refused_values_are_never_repeated(check: Check) -> None:
     with pytest.raises(ValueError) as refused:
-        BackupTaskState.model_validate({"shard_count": "something typed"})
+        BackupRequest.model_validate({"shard_count": "something typed"})
     check.error = refused.value
     async with open_check() as dialog:
         await dialog.test_the_pdfs()

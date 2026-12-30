@@ -9,7 +9,13 @@ from contextlib import asynccontextmanager
 from textual.containers import Container
 from textual.widget import Widget
 
-from ethernity.app.desk.press import KeyTestPicture, PageGrid, PdfPlaces, Press, TestFacts as Facts
+from ethernity.app.desk.pictures.press import (
+    KeyTestPicture,
+    PageGrid,
+    PdfPlaces,
+    Press,
+    TestFacts as Facts,
+)
 from tests.support.cells import LONG, ONE_READ, OPENED, OpenStand, key_test, pile, stand
 from tests.support.runs import HeldClock
 from tests.support.samples import HIGH_WINDOW

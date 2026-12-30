@@ -11,11 +11,9 @@ from pathlib import Path
 import desk_terminal_write_app
 from desktop_pipe_app import WindowsPipeDriver
 
-from ethernity.app.bootstrap import run_app
-
 if __name__ == "__main__":
     desk_terminal_write_app.DIRECTORY = Path(sys.argv[1])
     desk_terminal_write_app.PHASE = sys.argv[2]
     app = desk_terminal_write_app.WriteDesk()
     app.driver_class = WindowsPipeDriver
-    run_app(app)
+    desk_terminal_write_app.run_staged_write(app)

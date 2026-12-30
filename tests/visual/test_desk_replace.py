@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from ethernity.tasks.backup_snapshot import BackupSource
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.replace_recovery_docs import check_new_sheets_folder
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.panels.replace_facts import check_new_sheets_folder
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.desk import Host
 from tests.support.pictures import Picture, check_picture, photograph
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size

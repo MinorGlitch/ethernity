@@ -32,7 +32,7 @@ from ethernity.crypto.signing import (
     verify_shard,
 )
 from ethernity.encoding.framing import DOC_ID_LEN, FrameType
-from ethernity.workflows.backup.execution import _create_auth_frame
+from ethernity.jobs.shared.backup import _create_auth_frame
 
 TEST_SHARD_SET_ID = b"s" * SHARD_SET_ID_LEN
 

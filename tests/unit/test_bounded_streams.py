@@ -6,7 +6,7 @@ from io import BytesIO
 
 import pytest
 
-from ethernity.workflows.shared.streams import StreamSizeLimitError, read_bounded_bytes
+from ethernity.jobs.shared.streams import StreamSizeLimitError, read_bounded_bytes
 
 
 @pytest.mark.parametrize("size", [0, 65536, 65537])

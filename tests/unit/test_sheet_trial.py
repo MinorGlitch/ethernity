@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.opening.backup_reader import read_backup
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.encoding.framing import Frame
-from ethernity.tasks.backup_reader import read_backup
-from ethernity.tasks.backup_snapshot import BackupSource
-from ethernity.tasks.open_backup import OpenBackup
-from ethernity.tasks.rebuild import RebuildTaskState
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.rebuild.service import rebuild
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
 
@@ -103,10 +104,11 @@ def test_a_rebuild_goes_on_without_sheets_that_wait_for_more(tmp_path: Path) -> 
 
     # The core takes a passphrase or sheets, never both.
     opened.say_newest_is_last()
-    state = RebuildTaskState(output_dir=tmp_path / "out")
-    opened.fill("rebuild", state)
+    state = RebuildRequest(output_dir=tmp_path / "out")
+    opened.activate("rebuild", state)
     assert (state.passphrase, state.recovery_payload_files) == (PASSPHRASE, [])
-    assert state.execute().status == "succeeded"
+    result = rebuild(state)
+    assert result.output_paths and all(path.is_file() for path in result.output_paths)
 
 
 def test_signing_key_sheets_among_the_pages_wait_for_all_recovery_sheets(tmp_path: Path) -> None:

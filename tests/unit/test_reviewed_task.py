@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.execution.review import ReviewedTask
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.reviewed import ReviewedTask
+from ethernity.jobs.backup.request import BackupRequest
 
 
-def _state(config_path: Path) -> BackupTaskState:
-    return BackupTaskState(
+def _state(config_path: Path) -> BackupRequest:
+    return BackupRequest(
         input_paths=[Path("secrets.txt")],
         output_dir=Path("reviewed-output"),
         config_path=config_path,
@@ -20,7 +20,7 @@ def _state(config_path: Path) -> BackupTaskState:
 
 
 def _output_dir(state: object) -> Path | None:
-    assert isinstance(state, BackupTaskState)
+    assert isinstance(state, BackupRequest)
     return state.output_dir
 
 
@@ -33,12 +33,12 @@ def test_a_reviewed_task_keeps_what_was_reviewed(tmp_path: Path) -> None:
     state.output_dir = Path("edited-output")
     config_path.write_text("changed", encoding="utf-8")
     attempt = reviewed.execution_state()
-    assert isinstance(attempt, BackupTaskState)
+    assert isinstance(attempt, BackupRequest)
     attempt.output_dir = Path("attempt-only-output")
 
     assert _output_dir(reviewed.state_snapshot) == Path("reviewed-output")
     assert _output_dir(reviewed.execution_state()) == Path("reviewed-output")
-    assert reviewed.reviewed_config.contents == DEFAULT_CONFIG_PATH.read_bytes()
+    assert reviewed.config == DEFAULT_CONFIG_PATH.read_bytes()
 
 
 def test_a_settings_file_that_is_not_there_can_not_be_reviewed(tmp_path: Path) -> None:

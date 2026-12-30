@@ -5,21 +5,22 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from ethernity.app.desk.controls import FileTree
-from ethernity.tasks.file_scan import FileRow
+from ethernity.app.desk.file_rows import FileRow
+from ethernity.app.desk.widgets.controls import FileTree
 from tests.support.cells import OpenStand, stand
 
 ROWS = (
     FileRow(key="/r/new", name="backup-new", folder=True),
     FileRow(key="/r/old", name="backup-old", folder=True, problem="loaded"),
     FileRow(key="/r/scans", name="scans", folder=True, count=9),
-    FileRow(key="/r/list.csv", name="list.csv", folder=False, size=7_700, problem="not a backup"),
+    FileRow(key="/r/list.csv", name="list.csv", folder=False, size=7_700, problem="not_backup"),
 )
 
 
 def choosing(rows: tuple[FileRow, ...], facts: dict[str, str] | None = None) -> FileTree:
     tree = FileTree(mode="choosing")
-    tree.rows, tree.facts = rows, facts or {}
+    tree.listed = {"": rows}
+    tree.facts = facts or {}
     return tree
 
 
@@ -69,7 +70,10 @@ def test_a_long_name_moves_the_facts_and_a_very_long_one_is_cut() -> None:
         first, second = lines(tree)
         assert "n" * 40 in first
         assert first.index("2 PDFs") == second.index("2 PDFs") > 42
-        tree.rows = (FileRow(key="short", name="界" * 90, folder=False, size=825),)
+        tree.listed = {
+            **tree.listed,
+            "": (FileRow(key="short", name="界" * 90, folder=False, size=825),),
+        }
         await opened.pilot.pause()
         (only,) = lines(tree)
         assert "…" in only

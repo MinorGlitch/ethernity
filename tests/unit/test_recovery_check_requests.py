@@ -4,20 +4,25 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.backup_snapshot import LoadedVersion, OpenBackupSnapshot
-from ethernity.tasks.models import TaskExecutionResult, TaskResultDetail
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.recovery_check_requests import generated_recovery_request, older_sheets_of
-from ethernity.tasks.recovery_inputs import CheckedSheet
-from ethernity.tasks.reviewed import ReviewedTask
+from ethernity.app.desk.execution.recovery_check_requests import (
+    generated_recovery_request,
+    older_sheets_of,
+)
+from ethernity.app.desk.execution.review import ReviewedTask
+from ethernity.app.desk.opening.backup_snapshot import LoadedVersion, OpenBackupSnapshot
+from ethernity.jobs.add_files.models import PublishedExtensionResult
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import AddFilesExecutionResult, RecoverySheetCreationResult
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
 
 
 def test_generated_update_check_keeps_ancestry_and_pins_new_head(tmp_path: Path) -> None:
     parent_hash = "11" * 32
     new_hash = "22" * 32
-    state = AddFilesTaskState(
+    state = AddFilesRequest(
         source_paths=[tmp_path / "original.pdf"],
         payloads_file=tmp_path / "updates.bin",
         recovery_documents=[tmp_path / "root-sheet.pdf"],
@@ -26,20 +31,19 @@ def test_generated_update_check_keeps_ancestry_and_pins_new_head(tmp_path: Path)
         expected_head_doc_hash=parent_hash,
     )
     reviewed = _reviewed(state)
-    result = TaskExecutionResult(
-        status="succeeded",
-        message="Update created.",
-        output_paths=(
-            tmp_path / "update.pdf",
-            tmp_path / "recovery-guide.pdf",
-            tmp_path / "sheet.pdf",
-            tmp_path / "index.html",
+    result = AddFilesExecutionResult(
+        PublishedExtensionResult(
+            index=1,
+            doc_id=b"D" * 8,
+            doc_hash=bytes.fromhex(new_hash),
+            final_dir=tmp_path,
+            qr_document_path=tmp_path / "update.pdf",
+            recovery_document_path=tmp_path / "recovery-guide.pdf",
         ),
-        recovery_check_paths=(tmp_path / "update.pdf", tmp_path / "sheet.pdf"),
-        details=(TaskResultDetail(key="doc_hash", label="Fingerprint", value=new_hash),),
+        RecoverySheetCreationResult(status="created", paths=(tmp_path / "sheet.pdf",)),
     )
     request = generated_recovery_request(reviewed, result)
-    assert request.documents == result.recovery_check_paths
+    assert request.documents == (tmp_path / "update.pdf", tmp_path / "sheet.pdf")
     assert request.expected_head_doc_hash == new_hash
     assert request.base_request is not None
     assert request.base_request.scan_paths == (tmp_path / "original.pdf",)
@@ -52,13 +56,17 @@ def test_generated_update_check_keeps_ancestry_and_pins_new_head(tmp_path: Path)
 def test_generated_check_requires_explicit_carriers_without_filename_fallback(
     tmp_path: Path,
 ) -> None:
-    reviewed = _reviewed(AddFilesTaskState())
-    result = TaskExecutionResult(
-        status="succeeded",
-        message="Created.",
-        output_paths=(tmp_path / "qr_document.pdf", tmp_path / "recovery-sheet.pdf"),
+    result = BackupResult(
+        doc_id=b"D" * 8,
+        qr_path=tmp_path / "something.pdf",
+        recovery_path=tmp_path / "qr_document.pdf",
+        shard_paths=(),
+        signing_key_shard_paths=(),
+        kit_index_path=tmp_path / "recovery-sheet.pdf",
     )
-    assert generated_recovery_request(reviewed, result).documents == ()
+    request = generated_recovery_request(ReviewedTask.capture(BackupRequest()), result)
+    assert request.documents == (result.qr_path,)
+    assert request.expected_head_doc_hash is None
 
 
 def test_the_check_of_a_new_or_rebuilt_backup_pins_the_head_of_the_result(
@@ -66,14 +74,15 @@ def test_the_check_of_a_new_or_rebuilt_backup_pins_the_head_of_the_result(
 ) -> None:
     new_hash = "42" * 32
     carrier = tmp_path / "arbitrary-created-document.pdf"
-    result = TaskExecutionResult(
-        status="succeeded",
-        message="Created.",
-        output_paths=(carrier,),
-        recovery_check_paths=(carrier,),
-        details=(TaskResultDetail(key="doc_hash", label="Full fingerprint", value=new_hash),),
+    result = BackupResult(
+        doc_id=b"D" * 8,
+        qr_path=carrier,
+        recovery_path=tmp_path / "guide.pdf",
+        shard_paths=(),
+        signing_key_shard_paths=(),
+        doc_hash=bytes.fromhex(new_hash),
     )
-    for state in (BackupTaskState(), RebuildTaskState(expected_head_doc_hash="13" * 32)):
+    for state in (BackupRequest(), RebuildRequest(expected_head_doc_hash="13" * 32)):
         generated = generated_recovery_request(ReviewedTask.capture(state), result)
         assert generated.expected_head_doc_hash == new_hash, type(state).__name__
 
@@ -104,11 +113,11 @@ def _opened(*sheets: CheckedSheet) -> OpenBackupSnapshot:
 
 def test_an_update_is_checked_with_the_sheets_of_the_original_that_opened_it() -> None:
     scans = [Path("three.pdf"), Path("one.pdf")]
-    state = AddFilesTaskState(recovery_documents=scans)
+    state = AddFilesRequest(recovery_documents=scans)
     sheets = older_sheets_of(state, _opened(_sheet(3, scans[0]), _sheet(1, scans[1])))
     assert sheets is not None
     assert (sheets.loaded, sheets.needed, sheets.total) == ((1, 3), 2, 3)
-    among_the_pages = older_sheets_of(AddFilesTaskState(), _opened(_sheet(2), _sheet(3)))
+    among_the_pages = older_sheets_of(AddFilesRequest(), _opened(_sheet(2), _sheet(3)))
     assert among_the_pages is not None and among_the_pages.loaded == (2, 3)
 
 
@@ -120,10 +129,10 @@ def test_an_update_is_checked_with_the_sheets_of_the_original_that_opened_it() -
 def test_an_update_is_checked_with_the_passphrase_when_no_sheet_opened_it(
     sheet: CheckedSheet | None,
 ) -> None:
-    state = AddFilesTaskState(passphrase="plum orbit")
+    state = AddFilesRequest(passphrase="plum orbit")
     assert older_sheets_of(state, _opened(*(() if sheet is None else (sheet,)))) is None
 
 
-def _reviewed(state: AddFilesTaskState) -> ReviewedTask:
+def _reviewed(state: AddFilesRequest) -> ReviewedTask:
     # Only the task snapshot is consumed by the request mapper.
     return ReviewedTask.capture(state)

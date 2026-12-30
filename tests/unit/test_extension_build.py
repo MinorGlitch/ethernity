@@ -27,7 +27,7 @@ from ethernity.formats.extension_constants import (
 from ethernity.formats.extension_document import (
     ExtensionChunkingProfile,
 )
-from ethernity.workflows.shared.operation_types import InputFile
+from ethernity.jobs.shared.file_inputs import InputFile
 from tests.support.backups import CHUNKING
 
 

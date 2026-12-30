@@ -10,9 +10,9 @@ import pytest
 
 from ethernity.app.desk import app as desk_app
 from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.update_check import UpdateCheck
+from ethernity.app.desk.update_ways import UpdateWay
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.update_check import UpdateCheck
-from ethernity.tasks.update_ways import UpdateWay
 from tests.support.desk import open_desk, quick_clock
 from tests.support.pictures import Picture, check_picture, home_with, photograph
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size

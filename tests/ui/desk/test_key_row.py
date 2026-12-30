@@ -7,8 +7,8 @@ from collections.abc import Sequence
 from textual.app import ComposeResult
 from textual.binding import Binding
 
-from ethernity.app.desk.dialogs import DeskScreen
-from ethernity.app.desk.key_row import KeyRow
+from ethernity.app.desk.widgets.dialogs import DeskScreen
+from ethernity.app.desk.widgets.key_row import KeyRow
 from tests.support.desk import Desk, desk, on_the_desk
 from tests.support.samples import SMALLEST_WINDOW
 

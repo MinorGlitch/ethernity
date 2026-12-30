@@ -10,122 +10,80 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings as run_settings, strategies as st
 
+from ethernity.app.desk.execution.progress import (
+    KeyTest,
+    PdfPages,
+    RunEvents,
+    RunProgress,
+    SheetPart,
+)
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.app.desk.task_types import TaskKey
 from ethernity.core.execution_control import ExecutionControl
-from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from ethernity.tasks.run_progress import KeyTest, PdfPages, RunEvents, RunProgress, SheetPart
-from ethernity.tasks.task_types import TaskKey
-
-Event = tuple[str, dict[str, object]]
+from ethernity.jobs.shared import events as job
+from ethernity.jobs.shared.documents import DocumentKind
+from ethernity.jobs.shared.events import Event, Phase
+from ethernity.jobs.shared.notices import WorkflowNotice
 
 FOLDER = "/home/ada/paper/backup-5ffffa67f89e4309"
-STAGING = "/home/ada/paper/.staging-backup-5ffffa67f89e4309-gu5zc18k"
 
 
-def phase(name: str, label: str = "Raw label of the core") -> Event:
-    return "phase", {"id": name, "label": label}
+def pages(kind: DocumentKind, total: int) -> list[Event]:
+    return [job.PageDrawn(kind, page, total) for page in range(total + 1)]
 
 
-def counted(name: str, current: int, total: int | None, unit: str, **details: object) -> Event:
-    return "progress", {
-        "phase": name,
-        "current": current,
-        "total": total,
-        "unit": unit,
-        "label": None,
-        "details": details,
-    }
+def read_back(kind: DocumentKind, total: int) -> list[Event]:
+    return [job.PageChecked(kind, page, total) for page in range(1, total + 1)]
 
 
-def pages(document_type: str, total: int) -> list[Event]:
-    return [
-        counted("render", page, total, "pages", document_type=document_type)
-        for page in range(total + 1)
-    ]
+def drawn_and_read_back(kind: DocumentKind, total: int) -> list[Event]:
+    return [*pages(kind, total), *read_back(kind, total)]
 
 
-def read_back(document_type: str, total: int) -> list[Event]:
-    return [
-        counted("render", page, total, "checked pages", document_type=document_type)
-        for page in range(1, total + 1)
-    ]
-
-
-def drawn_and_read_back(document_type: str, total: int) -> list[Event]:
-    return [*pages(document_type, total), *read_back(document_type, total)]
-
-
-def sheet_read(count: int, needed: int, **details: object) -> Event:
-    return counted("verify", count, needed, "sheets", **details)
-
-
-KEY_IS_BACK = counted("verify", 1, 1, "keys")
-BACKUP_IS_OPEN = counted("verify", 1, 1, "backups")
-
-
-def checked(number: int, total: int, kind: str, name: str) -> Event:
-    event, payload = counted(
-        "render", number, total, "documents", kind=kind, path=f"{STAGING}/{name}"
-    )
-    return event, payload | {"label": f"Rendered {name}"}
+KEY_IS_BACK = job.KeyCheck.KEY
+BACKUP_IS_OPEN = job.KeyCheck.OPEN
 
 
 def destination(path: str = FOLDER) -> Event:
-    return "destination", {"path": path}
+    return job.Destination(Path(path))
 
 
-def smaller_codes(asked: object, used: object) -> Event:
-    return "warning", {
-        "code": "BACKUP_QR_CHUNK_SIZE_REDUCED",
-        "message": (
-            f"Requested QR chunk size ({asked} bytes) was reduced to {used} bytes to fit "
-            "current QR settings."
-        ),
-        "details": {"requested_chunk_size": asked, "effective_chunk_size": used},
-    }
-
-
-# Recorded from a real backup of two small files with 2 of 3 sheets. Only the paths and most labels
-# were replaced.
-# The checked pages and the test of the key were added from a later recording.
+# Events of a backup of two small files with 2 of 3 sheets.
 REAL_BACKUP: list[Event] = [
-    phase("configuration"),
-    phase("input"),
-    counted("input", 1, None, "files"),
-    counted("input", 2, None, "files"),
-    counted("input", 0, 2, "files"),
-    counted("input", 1, 2, "files"),
-    counted("input", 2, 2, "files", input_origin="directory", input_roots=["files"]),
-    phase("backup"),
-    phase("prepare"),
-    counted("prepare", 1, 1, "step", input_count=2, manifest_file_count=2, payload_bytes=1250),
-    phase("encrypt"),
-    counted("encrypt", 1, 1, "step", ciphertext_bytes=504),
-    phase("shard"),
-    counted("shard", 3, 3, "documents", passphrase_shards=3, signing_key_shards=0),
-    smaller_codes(512, 504),
-    phase("output"),
+    Phase.CONFIGURATION,
+    Phase.INPUT,
+    job.FilesRead(1),
+    job.FilesRead(2),
+    job.FilesRead(0, 2),
+    job.FilesRead(1, 2),
+    job.LoadedFiles((("a.txt", 10), ("b.txt", 20))),
+    Phase.PREPARE,
+    Phase.ENCRYPT,
+    Phase.SHARD,
+    job.QrReduced(512, 504, 504),
+    Phase.OUTPUT,
     destination(),
-    phase("render"),
-    counted("render", 0, 6, "documents"),
-    *drawn_and_read_back("main", 1),
-    checked(1, 6, "qr_document", "qr_document.pdf"),
-    *drawn_and_read_back("recovery", 2),
-    checked(2, 6, "recovery_document", "recovery_document.pdf"),
-    *drawn_and_read_back("kit_index", 2),
-    checked(3, 6, "recovery_kit_index", "recovery_kit_index.pdf"),
-    *drawn_and_read_back("shard", 1),
-    checked(4, 6, "shard_document", "shard-5ffffa67f89e4309-1-of-3.pdf"),
-    *drawn_and_read_back("shard", 1),
-    checked(5, 6, "shard_document", "shard-5ffffa67f89e4309-2-of-3.pdf"),
-    *drawn_and_read_back("shard", 1),
-    checked(6, 6, "shard_document", "shard-5ffffa67f89e4309-3-of-3.pdf"),
-    phase("verify"),
-    sheet_read(1, 2, shard=1),
-    sheet_read(2, 2, shard=2),
+    Phase.RENDER,
+    job.Documents(6),
+    *drawn_and_read_back("backup", 1),
+    job.DocumentDone("backup", 1, 6),
+    *drawn_and_read_back("guide", 2),
+    job.DocumentDone("guide", 2, 6),
+    *drawn_and_read_back("inventory", 2),
+    job.DocumentDone("inventory", 3, 6),
+    *drawn_and_read_back("sheet", 1),
+    job.DocumentDone("sheet", 4, 6, 1, 3),
+    *drawn_and_read_back("sheet", 1),
+    job.DocumentDone("sheet", 5, 6, 2, 3),
+    *drawn_and_read_back("sheet", 1),
+    job.DocumentDone("sheet", 6, 6, 3, 3),
+    Phase.VERIFY,
+    job.SheetRead(1, 2, 1),
+    job.SheetRead(2, 2, 2),
     KEY_IS_BACK,
     BACKUP_IS_OPEN,
     destination(),
-    phase("save"),
+    Phase.SAVE,
 ]
 
 PLANNED = (
@@ -140,87 +98,75 @@ BACKUP_STAGES = ("Read files", "Encrypt backup", "Create and check PDFs", "Test 
 
 # The other tasks were not recorded. These lists were typed from the phase logs of earlier runs,
 # without all fields. Whoever writes the stories of a task should record its real events.
-OPENED = [
-    phase("source"),
-    phase("scan"),
-    counted("scan", 0, None, "documents"),
-    counted("scan", 1, None, "documents"),
-    phase("authentication"),
-    phase("unlock"),
+OPENED: list[Event] = [
+    Phase.SOURCE,
+    Phase.SCAN,
+    job.Scanned(0),
+    job.Scanned(1),
+    Phase.AUTHENTICATION,
+    Phase.UNLOCK,
 ]
 UPDATE: list[Event] = [
-    phase("render"),
-    *drawn_and_read_back("main", 1),
-    *drawn_and_read_back("recovery", 2),
-    counted("render", 1, 1, "step"),
-    phase("validate"),
-    phase("scan"),
-    counted("scan", 0, None, "documents"),
-    counted("scan", 1, None, "documents"),
-    counted("validate", 1, 1, "step"),
-    phase("publish"),
-    phase("save"),
-    counted("publish", 1, 1, "step"),
+    Phase.RENDER,
+    *drawn_and_read_back("backup", 1),
+    *drawn_and_read_back("guide", 2),
+    Phase.VALIDATE,
+    Phase.SCAN,
+    job.Scanned(0),
+    job.Scanned(1),
+    Phase.PUBLISH,
+    Phase.SAVE,
 ]
 UPDATE_SHEETS: list[Event] = [
-    phase("output"),
-    counted("generate", 1, 1, "step"),
-    phase("render"),
+    Phase.OUTPUT,
+    Phase.RENDER,
     *(
         event
         for number in (1, 2, 3)
         for event in (
-            *drawn_and_read_back("shard", 1),
-            checked(number, 3, "shard_document", f"shard-{number}-of-3.pdf"),
+            *drawn_and_read_back("sheet", 1),
+            job.DocumentDone("sheet", number, 3, number, 3),
         )
     ),
     destination("/home/ada/paper/update-01-recovery-sheets/replacement-recovery-1c362b335fc771ea"),
-    phase("save"),
+    Phase.SAVE,
 ]
 REPLACE: list[Event] = [
-    phase("plan"),
+    Phase.PLAN,
     *OPENED,
-    counted("plan", 1, 1, "step"),
-    phase("generate"),
-    phase("output"),
-    counted("generate", 1, 1, "step"),
-    phase("render"),
-    *UPDATE_SHEETS[3:-2],
+    Phase.GENERATE,
+    Phase.OUTPUT,
+    Phase.RENDER,
+    *UPDATE_SHEETS[2:-2],
     destination(),
-    phase("save"),
+    Phase.SAVE,
 ]
 KIT: list[Event] = [
-    phase("prepare"),
-    phase("output"),
-    phase("render"),
+    Phase.PREPARE,
+    Phase.OUTPUT,
+    Phase.RENDER,
     *pages("kit", 5),
-    phase("verify"),
+    Phase.VERIFY,
     *read_back("kit", 5),
-    phase("save"),
+    Phase.SAVE,
 ]
 RESTORE: list[Event] = [
-    phase("plan"),
-    phase("configuration"),
+    Phase.PLAN,
+    Phase.CONFIGURATION,
     *OPENED,
-    counted("plan", 1, 1, "step"),
-    phase("decrypt"),
-    counted("decrypt", 1, 1, "step"),
-    phase("write"),
+    Phase.DECRYPT,
+    Phase.WRITE,
     destination("/home/ada/restored"),
-    counted("write", 0, 2, "files"),
-    counted("write", 1, 2, "files"),
-    counted("write", 2, 2, "files"),
-    phase("save"),
-    counted("write", 1, 2, "files", output_path="/home/ada/restored/a.pdf"),
-    ("file", {"kind": "recovered_file", "path": "/home/ada/restored/a.pdf", "details": {}}),
-    counted("write", 2, 2, "files", output_path="/home/ada/restored/b.txt"),
-    ("file", {"kind": "recovered_file", "path": "/home/ada/restored/b.txt", "details": {}}),
+    job.FilesWritten(0, 2),
+    job.FilesWritten(1, 2),
+    job.FilesWritten(2, 2),
+    Phase.SAVE,
 ]
 REBUILD: list[Event] = [
-    phase("source"),
-    phase("output"),
-    phase("configuration"),
-    *REAL_BACKUP[8:],
+    Phase.SOURCE,
+    Phase.OUTPUT,
+    Phase.CONFIGURATION,
+    *REAL_BACKUP[REAL_BACKUP.index(Phase.PREPARE) :],
 ]
 
 
@@ -233,48 +179,33 @@ class Run:
         self.events = RunEvents(task, self.control, self.seen.append, **options)
 
     def send(self, events: list[Event]) -> RunProgress:
-        for name, payload in events:
-            if name == "phase" and payload.get("id") == "save":
+        for event in events:
+            if event is Phase.SAVE:
                 self.control.begin_commit()
-            self.events.emit(name, **payload)
+            self.events(event)
         return self.events.progress
-
-
-def states(progress: RunProgress) -> tuple[str, ...]:
-    return tuple(stage.state for stage in progress.stages)
 
 
 def before(event: Event) -> list[Event]:
     return REAL_BACKUP[: REAL_BACKUP.index(event)]
 
 
-def furthest(progress: RunProgress) -> int:
-    return sum(("waiting", "running", "done").index(stage.state) for stage in progress.stages)
-
-
 def test_the_files_that_the_run_loaded_are_kept_the_largest_first() -> None:
     files = (("notes.txt", 12), ("deed.pdf", 3000), ("a.txt", 12))
     run = Run(planned=PLANNED)
 
-    assert run.send([phase("input"), counted("input", 1, None, "files")]).loaded == ()
-    progress = run.send([counted("input", 3, 3, "files", input_origin="mixed", files=files)])
+    assert run.send([Phase.INPUT, job.FilesRead(1)]).loaded == ()
+    progress = run.send([job.LoadedFiles(files)])
 
     assert progress.loaded == (("deed.pdf", 3000), ("a.txt", 12), ("notes.txt", 12))
-    assert run.send([phase("prepare"), phase("encrypt")]).loaded == progress.loaded
-
-
-@pytest.mark.parametrize("told", ["deed.pdf", 3, [("deed.pdf",)], [("deed.pdf", -1)], [3]])
-def test_a_report_of_loaded_files_that_makes_no_sense_names_none(told: object) -> None:
-    progress = Run(planned=PLANNED).send([counted("input", 1, 1, "files", files=told)])
-
-    assert progress.loaded == ()
+    assert run.send([Phase.PREPARE, Phase.ENCRYPT]).loaded == progress.loaded
 
 
 def test_nothing_has_started_before_the_first_event() -> None:
     progress = Run(planned=PLANNED).events.progress
 
-    assert tuple(stage.name for stage in progress.stages) == BACKUP_STAGES
-    assert states(progress) == ("waiting",) * 5
+    assert progress.stages == BACKUP_STAGES
+    assert progress.stage_index == -1 and progress.stage is None
     assert progress.pdfs == 6
     assert progress.finished == ()
     assert progress.can_stop
@@ -288,7 +219,7 @@ def test_a_real_backup_passes_every_stage_in_order() -> None:
     reached = list(dict.fromkeys(progress.stage for progress in run.seen))
 
     assert reached == list(BACKUP_STAGES)
-    assert states(run.seen[-1]) == ("done", "done", "done", "done", "running")
+    assert run.seen[-1].stage_index == 4
 
 
 def test_a_real_backup_ends_with_every_pdf_and_its_real_page_count() -> None:
@@ -317,14 +248,14 @@ def test_without_a_plan_the_pdfs_are_found_on_the_way() -> None:
 def test_the_number_of_pdfs_is_unknown_until_the_core_says_it() -> None:
     run = Run()
 
-    assert run.send(before(counted("render", 0, 6, "documents"))).pdfs is None
-    assert run.send([counted("render", 0, 6, "documents")]).pdfs == 6
+    assert run.send(before(job.Documents(6))).pdfs is None
+    assert run.send([job.Documents(6)]).pdfs == 6
 
 
 def test_the_next_pdf_is_named_before_its_first_page() -> None:
     run = Run(planned=PLANNED)
 
-    progress = run.send(before(counted("render", 0, 2, "pages", document_type="recovery")))
+    progress = run.send(before(job.PageDrawn("guide", 0, 2)))
 
     assert progress.document == "guide"
     assert (progress.page, progress.pages) == (0, None)
@@ -333,8 +264,8 @@ def test_the_next_pdf_is_named_before_its_first_page() -> None:
 def test_no_pdf_is_named_before_the_core_begins_with_them() -> None:
     run = Run(planned=PLANNED)
 
-    making_the_folder = run.send(before(phase("render")))
-    begun = run.send([phase("render")])
+    making_the_folder = run.send(before(Phase.RENDER))
+    begun = run.send([Phase.RENDER])
 
     assert making_the_folder.stage == "Create and check PDFs"
     assert making_the_folder.document is None
@@ -358,7 +289,7 @@ def test_the_first_sheet_is_named_before_its_first_page(
 ) -> None:
     run = Run(task, **options)
 
-    progress = run.send(events[: events.index(pages("shard", 1)[0])])
+    progress = run.send(events[: events.index(pages("sheet", 1)[0])])
 
     assert progress.stage == stage
     assert (progress.document, progress.document_number, progress.pages) == ("sheet", 1, None)
@@ -367,9 +298,7 @@ def test_the_first_sheet_is_named_before_its_first_page(
 def test_a_sheet_is_named_by_its_number() -> None:
     run = Run(planned=PLANNED)
 
-    progress = run.send(
-        before(checked(5, 6, "shard_document", "shard-5ffffa67f89e4309-2-of-3.pdf"))
-    )
+    progress = run.send(before(job.DocumentDone("sheet", 5, 6, 2, 3)))
 
     assert (progress.document, progress.document_number) == ("sheet", 2)
 
@@ -377,7 +306,7 @@ def test_a_sheet_is_named_by_its_number() -> None:
 def test_all_pages_are_drawn_before_a_pdf_is_checked() -> None:
     run = Run(planned=PLANNED)
 
-    progress = run.send(before(checked(2, 6, "recovery_document", "recovery_document.pdf")))
+    progress = run.send(before(job.DocumentDone("guide", 2, 6)))
 
     assert (progress.document, progress.page, progress.pages) == ("guide", 2, 2)
     assert [made.kind for made in progress.finished] == ["backup"]
@@ -387,7 +316,7 @@ def test_a_plan_that_turns_out_wrong_is_no_longer_used() -> None:
     planned = (PLANNED[0], PLANNED[2], PLANNED[1], *PLANNED[3:])
     run = Run(planned=planned)
 
-    after_guide = run.send(before(counted("render", 0, 2, "pages", document_type="kit_index")))
+    after_guide = run.send(before(job.PageDrawn("inventory", 0, 2)))
 
     assert [made.kind for made in after_guide.finished] == ["backup", "guide"]
     assert after_guide.document is None
@@ -399,7 +328,7 @@ def test_no_stage_ever_goes_back() -> None:
     run.send(REAL_BACKUP)
     run.send(REAL_BACKUP)
 
-    steps = [furthest(progress) for progress in run.seen]
+    steps = [progress.stage_index for progress in run.seen]
 
     assert steps == sorted(steps)
 
@@ -407,7 +336,7 @@ def test_no_stage_ever_goes_back() -> None:
 def test_a_plan_for_another_number_of_pdfs_is_no_longer_used() -> None:
     run = Run(planned=PLANNED[:3])
 
-    progress = run.send(before(counted("render", 0, 1, "pages", document_type="main")))
+    progress = run.send(before(job.PageDrawn("backup", 0, 1)))
 
     assert (progress.pdfs, progress.document) == (6, None)
 
@@ -415,7 +344,7 @@ def test_a_plan_for_another_number_of_pdfs_is_no_longer_used() -> None:
 def test_sheets_that_the_core_does_not_count_are_still_told_apart() -> None:
     run = Run()
 
-    progress = run.send([phase("render"), *pages("shard", 1), *pages("shard", 1)])
+    progress = run.send([Phase.RENDER, *pages("sheet", 1), *pages("sheet", 1)])
 
     assert [made.number for made in progress.finished] == [1]
     assert progress.document_number == 2
@@ -431,31 +360,43 @@ def test_sheets_that_are_printed_again_keep_their_numbers() -> None:
 
     run.send(
         [
-            *REPLACE[: REPLACE.index(phase("render")) + 1],
-            *drawn_and_read_back("shard", 1),
-            checked(1, 3, "shard_document", "shard-5ffffa67f89e4309-3-of-5.pdf"),
-            *drawn_and_read_back("shard", 1),
-            checked(2, 3, "shard_document", "shard-5ffffa67f89e4309-5-of-5.pdf"),
-            *drawn_and_read_back("signing_key_shard", 1),
-            checked(3, 3, "signing_key_shard_document", "signing-key-shard-2-of-5.pdf"),
+            *REPLACE[: REPLACE.index(Phase.RENDER) + 1],
+            *drawn_and_read_back("sheet", 1),
+            job.DocumentDone("sheet", 1, 3, 3, 5),
+            *drawn_and_read_back("sheet", 1),
+            job.DocumentDone("sheet", 2, 3, 5, 5),
+            *drawn_and_read_back("signing_sheet", 1),
+            job.DocumentDone("signing_sheet", 3, 3, 2, 5),
             destination(),
-            phase("save"),
+            Phase.SAVE,
         ]
     )
 
     assert run.seen[-1].finished == again
     # The places are there from the first report to the last, and never in between only.
-    assert all(progress.follows(plan) for progress in run.seen)
+    assert all(progress.papers(plan).follows_plan for progress in run.seen)
     now = [progress.document_number for progress in run.seen if progress.document is not None]
     assert list(dict.fromkeys(now)) == [3, 5, 2]
 
 
+def test_a_replacement_reports_its_actual_number_even_if_the_plan_is_wrong() -> None:
+    planned = DocumentPages(kind="sheet", pages=1, number=1, total=3)
+    run = Run("replace_recovery_docs", planned=(planned,))
+    progress = run.send(
+        [Phase.RENDER, *drawn_and_read_back("sheet", 1), job.DocumentDone("sheet", 1, 1, 5, 7)]
+    )
+    papers = progress.papers(PagePlan(documents=(planned,), exact=True))
+
+    assert not papers.follows_plan
+    assert papers.ordered == (PdfPages(replace(planned, number=5, total=7), 1, 1),)
+
+
 def test_only_pages_in_the_middle_are_left_out() -> None:
     run = Run(planned=PLANNED)
-    run.send(before(counted("render", 0, 2, "pages", document_type="recovery")))
+    run.send(before(job.PageDrawn("guide", 0, 2)))
     run.seen.clear()
 
-    run.send([*pages("recovery", 54), checked(2, 6, "recovery_document", "guide.pdf")])
+    run.send([*pages("guide", 54), job.DocumentDone("guide", 2, 6)])
 
     assert [(seen.document, seen.page, seen.pages) for seen in run.seen] == [
         ("guide", 0, 54),
@@ -467,10 +408,10 @@ def test_only_pages_in_the_middle_are_left_out() -> None:
 
 def test_nothing_is_sent_when_nothing_changed() -> None:
     run = Run()
-    run.send([phase("configuration")])
+    run.send([Phase.CONFIGURATION])
     run.seen.clear()
 
-    run.send([phase("input"), counted("input", 1, None, "files"), phase("backup")])
+    run.send([Phase.INPUT, job.FilesRead(1), Phase.INPUT])
 
     assert run.seen == []
 
@@ -515,21 +456,21 @@ def test_every_task_passes_its_own_stages_and_only_new_backups_have_their_key_te
     run.send(events)
 
     assert list(dict.fromkeys(progress.stage for progress in run.seen)) == stages
-    assert states(run.seen[-1])[-1] == "running"
+    assert run.seen[-1].stage_index == len(run.seen[-1].stages) - 1
     if "Test the key" in stages:
         assert run.seen[-1].test == KeyTest((1, 2), key_is_back=True, backup_is_open=True)
         return
 
-    run.send([sheet_read(1, 2, shard=1), KEY_IS_BACK, BACKUP_IS_OPEN])
+    run.send([job.SheetRead(1, 2, 1), KEY_IS_BACK, BACKUP_IS_OPEN])
 
     assert not any(progress.testing for progress in run.seen)
     assert key_test(run) == [KeyTest()]
 
 
 def test_an_update_without_new_sheets_does_not_promise_any() -> None:
-    names = [stage.name for stage in Run("add_files").events.progress.stages]
+    names = Run("add_files").events.progress.stages
 
-    assert names == ["Prepare", "Create and check PDFs", "Read them back", "Save update"]
+    assert names == ("Prepare", "Create and check PDFs", "Read them back", "Save update")
 
 
 def test_settings_can_not_be_run() -> None:
@@ -570,71 +511,71 @@ def test_a_restore_counts_files_and_never_backwards() -> None:
     assert (run.seen[-1].files_done, run.seen[-1].files_total) == (2, 2)
 
 
+def written(done: int) -> Event:
+    return job.FilesWritten(done, 300)
+
+
+def test_file_counts_reach_the_screen_with_a_pause_between_them() -> None:
+    now = 0.0
+    run = Run("restore", clock=lambda: now)
+    run.send([written(done) for done in range(1, 100)])
+    assert [report.files_done for report in run.seen] == [1]
+    assert run.events.progress.files_done == 99
+
+    now += 0.1
+    run.send([written(100), written(101)])
+    assert [report.files_done for report in run.seen] == [1, 100]
+
+
+def test_the_last_file_reaches_the_screen_without_a_pause() -> None:
+    run = Run("restore", clock=lambda: 0.0)
+    run.send([written(done) for done in range(1, 301)])
+    assert [report.files_done for report in run.seen] == [1, 300]
+
+
+@pytest.mark.parametrize("stopping", [False, True])
+def test_a_stop_or_commit_reaches_the_screen_even_while_file_counts_are_paced(
+    stopping: bool,
+) -> None:
+    run = Run("restore", clock=lambda: 0.0)
+    run.send([written(1), written(2)])
+    if stopping:
+        run.control.request_cancel()
+    else:
+        run.control.begin_commit()
+    run.send([written(3)])
+
+    assert [report.files_done for report in run.seen] == [1, 3]
+    assert run.seen[-1].stopping is stopping
+    assert not run.seen[-1].can_stop
+
+
+def test_checking_a_page_also_reports_the_latest_count() -> None:
+    run = Run(clock=lambda: 0.0)
+    run.send([*pages("backup", 1), written(1), written(2), *read_back("backup", 1)])
+    assert (run.seen[-1].checked, run.seen[-1].files_done) == (1, 2)
+
+
+def test_each_run_paces_its_own_reports() -> None:
+    first = Run("restore", clock=lambda: 0.0)
+    first.send([written(1)])
+    second = Run("restore", clock=lambda: 0.0)
+    second.send([written(2)])
+    assert [report.files_done for report in first.seen + second.seen] == [1, 2]
+
+
 BROKEN: dict[str, Event] = {
-    "unknown event": ("celebrate", {"id": "save"}),
-    "phase without a name": ("phase", {}),
-    "phase with a number for a name": ("phase", {"id": 4, "label": None}),
-    "phase with a list for a name": ("phase", {"id": ["save"]}),
-    "phase nobody knows": phase("teleport"),
-    "progress without anything": ("progress", {}),
-    "progress without details": (
-        "progress",
-        {"phase": "render", "current": 1, "total": 2, "unit": "pages"},
-    ),
-    "details that are not a mapping": (
-        "progress",
-        {"phase": "render", "current": 1, "total": 2, "unit": "pages", "details": ["main"]},
-    ),
-    "a list for a phase and a unit": (
-        "progress",
-        {"phase": ["render"], "current": 1, "total": 2, "unit": ["pages"], "details": {}},
-    ),
-    "true for a page number": counted("render", True, 2, "pages", document_type="main"),
-    "words for a page number": (
-        "progress",
-        {
-            "phase": "render",
-            "current": "1",
-            "total": "2",
-            "unit": "pages",
-            "details": {"document_type": "main"},
-        },
-    ),
-    "a page below zero": counted("render", -1, 2, "pages", document_type="main"),
-    "more pages than there are": counted("render", 3, 2, "pages", document_type="main"),
-    "no page total": counted("render", 1, None, "pages", document_type="main"),
-    "a pdf without pages": counted("render", 0, 0, "pages", document_type="main"),
-    "a document nobody knows": counted("render", 0, 2, "pages", document_type="poster"),
-    "a document type that is no text": counted("render", 0, 2, "pages", document_type=["main"]),
-    "a finished pdf nobody knows": counted("render", 1, 6, "documents", kind="poster"),
-    "a finished pdf without a kind": counted("render", 1, 6, "documents"),
-    "more pdfs than there are": counted("render", 7, 6, "documents", kind="shard_document"),
-    "no pdf total": counted("render", 0, None, "documents"),
-    "a checked page of a document nobody knows": counted(
-        "render", 1, 1, "checked pages", document_type="poster"
-    ),
-    "a checked page of no document": counted("render", 1, 1, "checked pages"),
-    "a checked page of a document with other pages": counted(
-        "render", 1, 9, "checked pages", document_type="main"
-    ),
-    "more checked pages than there are": counted(
-        "render", 3, 2, "checked pages", document_type="recovery"
-    ),
-    "no total of checked pages": counted("render", 1, None, "checked pages", document_type="main"),
-    "true for a checked page": counted("render", True, 1, "checked pages", document_type="main"),
-    "a shard without a number": sheet_read(1, 2),
-    "true for the number of a shard": sheet_read(1, 2, shard=True),
-    "a word for the number of a shard": sheet_read(1, 2, shard="3"),
-    "a shard that is number none": sheet_read(1, 2, shard=0),
-    "a shard below zero": sheet_read(1, 2, shard=-3),
-    "more shards than are needed": sheet_read(3, 2, shard=3),
-    "a shard nobody knows how many are needed of": counted("verify", 1, None, "sheets", shard=3),
-    "a shard that is told by another phase": counted("render", 1, 2, "sheets", shard=3),
-    "a part of the test nobody knows": counted("verify", 1, 1, "wishes"),
-    "files without a total": counted("write", 1, None, "files"),
-    "a folder without a path": ("destination", {}),
-    "a folder that is no text": ("destination", {"path": 7}),
-    "an empty folder": ("destination", {"path": ""}),
+    "a page below zero": job.PageDrawn("backup", -1, 2),
+    "more pages than there are": job.PageDrawn("backup", 3, 2),
+    "a pdf without pages": job.PageDrawn("backup", 0, 0),
+    "more pdfs than there are": job.DocumentDone("sheet", 7, 6),
+    "a negative pdf count": job.Documents(-1),
+    "a checked page of a document with other pages": job.PageChecked("backup", 1, 9),
+    "more checked pages than there are": job.PageChecked("guide", 3, 2),
+    "a shard that is number none": job.SheetRead(1, 2, 0),
+    "a shard below zero": job.SheetRead(1, 2, -3),
+    "more shards than are needed": job.SheetRead(3, 2, 3),
+    "more files than there are": job.FilesWritten(3, 2),
 }
 
 
@@ -685,7 +626,7 @@ def test_whatever_comes_nothing_fails_and_nothing_goes_back(
     run = Run(task, planned=PLANNED)
     run.send(events)
 
-    steps = [furthest(progress) for progress in run.seen]
+    steps = [progress.stage_index for progress in run.seen]
     made = [len(progress.finished) for progress in run.seen]
     assert steps == sorted(steps)
     assert made == sorted(made)
@@ -720,8 +661,9 @@ def assert_nothing_is_ahead(progress: RunProgress) -> None:
     assert progress.test.sheets or not progress.test.key_is_back
     assert progress.testing or progress.test == KeyTest()
 
-    printed = progress.printed(PLAN)
-    assert len(printed) == (len(PLANNED) if progress.follows(PLAN) else 0)
+    printed = progress.papers(PLAN).ordered
+    if progress.papers(PLAN).follows_plan:
+        assert len(printed) == len(PLANNED)
     for pdf in printed:
         assert 0 <= pdf.drawn <= (pdf.document.pages or 0)
         assert 0 <= pdf.checked <= (pdf.document.pages or 0)
@@ -740,22 +682,12 @@ def test_a_lost_event_loses_no_other_pdf() -> None:
 
 
 def test_smaller_codes_are_told_in_plain_words() -> None:
-    encrypted = counted("encrypt", 1, 1, "step", ciphertext_bytes=9000)
-
-    progress = Run().send([encrypted, smaller_codes(1024, 744)])
+    progress = Run().send([job.QrReduced(1024, 744, 9000)])
 
     (warning,) = progress.warnings
     assert warning.code == "BACKUP_QR_CHUNK_SIZE_REDUCED"
     assert warning.message == "744 bytes, not 1024. More doesn't fit. It takes more pages."
     assert warning.severity == "warning"
-
-
-def test_missing_signing_key_sheets_are_told() -> None:
-    event = ("warning", {"code": "BACKUP_SIGNING_KEY_SHARDING_DISABLED", "message": "x"})
-
-    (warning,) = Run().send([event]).warnings
-
-    assert warning.message.startswith("There are no signing-key shards")
 
 
 def test_a_backup_that_fits_in_one_code_is_no_reason_to_warn() -> None:
@@ -768,10 +700,8 @@ def test_a_backup_that_fits_in_one_code_is_no_reason_to_warn() -> None:
 @pytest.mark.parametrize(
     "warning",
     [
-        ("warning", {"code": "WARNING", "message": "cat: /home/ada/secret", "details": {}}),
-        ("warning", {"code": "/home/ada/secret", "message": "x", "details": {"error": "secret"}}),
-        ("warning", {"message": "/home/ada/secret"}),
-        smaller_codes("secret", None),
+        WorkflowNotice("WARNING", "cat: /home/ada/secret", {}),
+        WorkflowNotice("/home/ada/secret", "x", {"error": "secret"}),
     ],
 )
 def test_an_unexpected_warning_is_kept_but_not_repeated_word_for_word(warning: Event) -> None:
@@ -782,7 +712,7 @@ def test_an_unexpected_warning_is_kept_but_not_repeated_word_for_word(warning: E
 
 
 def test_warnings_stay_until_the_end() -> None:
-    progress = Run().send([smaller_codes(1024, 744), *REAL_BACKUP])
+    progress = Run().send([job.QrReduced(1024, 744, 9000), *REAL_BACKUP])
 
     assert len(progress.warnings) == 2
 
@@ -799,15 +729,15 @@ def test_labels_and_hidden_folders_are_never_passed_on() -> None:
 
 def test_a_stop_is_shown_at_once_and_stays() -> None:
     run = Run()
-    progress = run.send(before(phase("render")))
+    progress = run.send(before(Phase.RENDER))
 
     run.control.request_cancel()
 
     assert progress.as_stopping().stopping
     assert not progress.as_stopping().can_stop
-    assert progress.as_stopping().stages == progress.stages
+    assert progress.as_stopping().stage_index == progress.stage_index
     # Something was already on its way.
-    late = run.send([smaller_codes(1024, 744)])
+    late = run.send([job.QrReduced(1024, 744, 9000)])
     assert late.stopping
     assert not late.can_stop
 
@@ -825,10 +755,25 @@ def test_a_run_goes_on_when_the_screen_takes_no_more_news() -> None:
         return False
 
     events = RunEvents("backup", ExecutionControl(), refuse)
-    for name, payload in REAL_BACKUP:
-        events.emit(name, **payload)
+    for event in REAL_BACKUP:
+        events(event)
 
     assert len(events.progress.finished) == 6
+    assert not events.publish_failed
+
+
+def test_a_later_report_cannot_hide_a_fault_of_the_screen() -> None:
+    def show(progress: RunProgress) -> None:
+        if progress.stage == "Read files":
+            raise LookupError("screen broke")
+
+    events = RunEvents("backup", ExecutionControl(), show)
+    with pytest.raises(LookupError, match="screen broke"):
+        events(Phase.INPUT)
+    events(Phase.ENCRYPT)
+
+    assert events.progress.stage == "Encrypt backup"
+    assert events.publish_failed
 
 
 def test_the_folder_is_told_each_time_so_its_state_can_be_noted() -> None:
@@ -850,10 +795,10 @@ def test_the_folder_is_told_each_time_so_its_state_can_be_noted() -> None:
 
 def test_the_pages_of_a_pdf_are_counted_as_they_are_read_back() -> None:
     run = Run(planned=PLANNED)
-    run.send(before(counted("render", 0, 2, "pages", document_type="recovery")))
+    run.send(before(job.PageDrawn("guide", 0, 2)))
     run.seen.clear()
 
-    run.send(drawn_and_read_back("recovery", 2))
+    run.send(drawn_and_read_back("guide", 2))
 
     assert [(seen.document, seen.page, seen.checked) for seen in run.seen] == [
         ("guide", 0, 0),
@@ -865,11 +810,11 @@ def test_the_pages_of_a_pdf_are_counted_as_they_are_read_back() -> None:
 
 def test_the_next_pdf_starts_without_a_checked_page() -> None:
     run = Run(planned=PLANNED)
-    done = checked(2, 6, "recovery_document", "recovery_document.pdf")
+    done = job.DocumentDone("guide", 2, 6)
 
     guide = run.send(before(done))
     inventory = run.send([done])
-    begun = run.send(pages("kit_index", 2))
+    begun = run.send(pages("inventory", 2))
 
     assert (guide.document, guide.checked) == ("guide", 2)
     assert (inventory.document, inventory.checked) == ("inventory", 0)
@@ -881,10 +826,10 @@ def test_a_sheet_starts_without_the_checked_page_of_the_sheet_before(
     counts_documents: bool,
 ) -> None:
     run = Run()
-    done = [checked(1, 3, "shard_document", "shard-1-of-3.pdf")] if counts_documents else []
+    done = [job.DocumentDone("sheet", 1, 3, 1, 3)] if counts_documents else []
 
-    first = run.send([phase("render"), *drawn_and_read_back("shard", 1)])
-    second = run.send([*done, *pages("shard", 1)])
+    first = run.send([Phase.RENDER, *drawn_and_read_back("sheet", 1)])
+    second = run.send([*done, *pages("sheet", 1)])
 
     assert (first.document_number, first.checked) == (1, 1)
     assert (second.document_number, second.page, second.checked) == (2, 1, 0)
@@ -892,27 +837,27 @@ def test_a_sheet_starts_without_the_checked_page_of_the_sheet_before(
 
 def test_a_checked_page_of_another_document_changes_nothing() -> None:
     run = Run(planned=PLANNED)
-    drawn = run.send(before(read_back("recovery", 2)[0]))
+    drawn = run.send(before(read_back("guide", 2)[0]))
 
     assert (drawn.document, drawn.page) == ("guide", 2)
     # It has as many pages as the document that is open.
-    assert run.send(read_back("kit_index", 2)[1:]) == drawn
+    assert run.send(read_back("inventory", 2)[1:]) == drawn
 
 
 def test_a_checked_page_of_a_pdf_that_was_not_begun_changes_nothing() -> None:
     run = Run(planned=PLANNED)
-    named = run.send(before(counted("render", 0, 1, "pages", document_type="main")))
+    named = run.send(before(job.PageDrawn("backup", 0, 1)))
 
     assert (named.document, named.pages) == ("backup", None)
-    assert run.send(read_back("main", 1)) == named
+    assert run.send(read_back("backup", 1)) == named
 
 
 def test_checked_pages_never_go_back() -> None:
     run = Run()
-    all_checked = run.send([phase("render"), *drawn_and_read_back("recovery", 4)])
+    all_checked = run.send([Phase.RENDER, *drawn_and_read_back("guide", 4)])
 
     assert all_checked.checked == 4
-    for report in read_back("recovery", 4):
+    for report in read_back("guide", 4):
         assert run.send([report]) == all_checked
 
 
@@ -962,44 +907,44 @@ def test_a_run_tests_from_the_stage_of_the_test_on() -> None:
 
 def test_a_report_before_the_test_changes_nothing() -> None:
     reports = {
-        "a shard": sheet_read(1, 2, shard=1),
+        "a shard": job.SheetRead(1, 2, 1),
         "the key": KEY_IS_BACK,
         "the open backup": BACKUP_IS_OPEN,
     }
 
-    assert_changes_nothing(reports, range(REAL_BACKUP.index(phase("verify")) + 1))
+    assert_changes_nothing(reports, range(REAL_BACKUP.index(Phase.VERIFY) + 1))
 
 
 def run_at_the_test() -> Run:
     run = Run()
-    run.send(before(sheet_read(1, 2, shard=1)))
+    run.send(before(job.SheetRead(1, 2, 1)))
     return run
 
 
 def test_a_sheet_opens_nothing_even_when_it_is_the_last_one_needed() -> None:
-    progress = run_at_the_test().send([sheet_read(1, 1, shard=1)])
+    progress = run_at_the_test().send([job.SheetRead(1, 1, 1)])
 
     assert progress.test == KeyTest(sheets=(1,))
 
 
 def test_sheets_are_kept_in_the_order_they_were_read() -> None:
-    progress = run_at_the_test().send([sheet_read(1, 2, shard=3), sheet_read(2, 2, shard=1)])
+    progress = run_at_the_test().send([job.SheetRead(1, 2, 3), job.SheetRead(2, 2, 1)])
 
     assert progress.test.sheets == (3, 1)
 
 
 def test_a_sheet_that_is_told_twice_was_read_once() -> None:
     run = run_at_the_test()
-    once = run.send([sheet_read(1, 2, shard=1)])
+    once = run.send([job.SheetRead(1, 2, 1)])
 
-    assert run.send([sheet_read(2, 2, shard=1)]) == once
+    assert run.send([job.SheetRead(2, 2, 1)]) == once
 
 
 def test_no_sheet_is_read_any_more_once_the_key_is_back() -> None:
     run = run_at_the_test()
-    back = run.send([sheet_read(1, 1, shard=1), KEY_IS_BACK])
+    back = run.send([job.SheetRead(1, 1, 1), KEY_IS_BACK])
 
-    assert run.send([sheet_read(1, 1, shard=2)]) == back
+    assert run.send([job.SheetRead(1, 1, 2)]) == back
 
 
 def test_a_key_that_no_sheet_gave_is_not_back() -> None:
@@ -1016,7 +961,7 @@ def test_a_backup_without_sheets_opens_without_a_key_that_came_back() -> None:
 
 def test_a_test_that_stops_halfway_keeps_what_was_read() -> None:
     run = run_at_the_test()
-    progress = run.send([sheet_read(1, 2, shard=1)])
+    progress = run.send([job.SheetRead(1, 2, 1)])
 
     run.control.request_cancel()
     late = run.send([destination()])
@@ -1077,7 +1022,7 @@ def at(
 ) -> RunProgress:
     """A run that has made ``finished`` and is at ``now``, which has that many pages."""
 
-    progress = RunProgress(stages=(), finished=finished, pdfs=pdfs)
+    progress = RunProgress(finished=finished, pdfs=pdfs)
     if now is None:
         return progress
     return replace(
@@ -1106,8 +1051,8 @@ def at(
     ),
 )
 def test_a_run_that_makes_what_was_counted_follows_the_plan(progress: RunProgress) -> None:
-    assert progress.follows(PLAN)
-    assert len(progress.printed(PLAN)) == 6
+    assert progress.papers(PLAN).follows_plan
+    assert len(progress.papers(PLAN).ordered) == 6
 
 
 @pytest.mark.parametrize(
@@ -1138,8 +1083,10 @@ def test_a_run_that_makes_what_was_counted_follows_the_plan(progress: RunProgres
     ),
 )
 def test_a_run_that_makes_something_else_has_no_places(progress: RunProgress) -> None:
-    assert not progress.follows(PLAN)
-    assert progress.printed(PLAN) == ()
+    assert not progress.papers(PLAN).follows_plan
+    assert [
+        pdf.document.kind for pdf in progress.papers(PLAN).ordered[: len(progress.finished)]
+    ] == [paper.kind for paper in progress.finished]
 
 
 @pytest.mark.parametrize("uncounted", range(6))
@@ -1152,21 +1099,21 @@ def test_a_plan_that_is_not_counted_has_no_places(uncounted: int) -> None:
 
     # Also not once the PDF that was not counted is made: the places would appear all at once.
     for progress in (at(), at(BACKUP), at(*PLANNED)):
-        assert not progress.follows(plan)
-        assert progress.printed(plan) == ()
+        assert not progress.papers(plan).follows_plan
+        assert len(progress.papers(plan).ordered) == len(PLANNED)
 
 
 def test_an_empty_plan_has_no_places() -> None:
     plan = PagePlan(documents=(), exact=True)
 
-    assert not at(pdfs=None).follows(plan)
-    assert at(pdfs=0).printed(plan) == ()
+    assert not at(pdfs=None).papers(plan).follows_plan
+    assert at(pdfs=0).papers(plan).ordered == ()
 
 
 def test_finished_open_and_waiting_pdfs_are_told_apart() -> None:
     progress = at(BACKUP, now=GUIDE, page=2, checked=1)
 
-    assert progress.printed(PLAN) == (
+    assert progress.papers(PLAN).ordered == (
         PdfPages(BACKUP, drawn=1, checked=1),
         PdfPages(GUIDE, drawn=2, checked=1),
         PdfPages(INVENTORY),
@@ -1177,15 +1124,23 @@ def test_finished_open_and_waiting_pdfs_are_told_apart() -> None:
 def test_a_pdf_that_is_named_and_not_begun_has_its_planned_places() -> None:
     progress = at(BACKUP, now=replace(GUIDE, pages=None))
 
-    assert progress.printed(PLAN)[1] == PdfPages(GUIDE)
+    assert progress.papers(PLAN).ordered[1] == PdfPages(GUIDE)
+
+
+def test_a_stop_keeps_finished_pdfs_and_discards_the_partly_checked_one() -> None:
+    progress = at(BACKUP, now=GUIDE, page=2, checked=1)
+    papers = progress.papers(PLAN, stopped=True)
+
+    assert papers.ordered[0] == PdfPages(BACKUP, drawn=1, checked=1)
+    assert papers.ordered[1:] == tuple(PdfPages(paper) for paper in PLANNED[1:])
 
 
 @pytest.mark.parametrize("real", (1, 5))
 def test_a_pdf_with_other_pages_than_were_counted_keeps_its_place(real: int) -> None:
     guide = replace(GUIDE, pages=real)
 
-    now = at(BACKUP, now=guide, page=1, checked=1).printed(PLAN)
-    then = at(BACKUP, guide, now=INVENTORY).printed(PLAN)
+    now = at(BACKUP, now=guide, page=1, checked=1).papers(PLAN).ordered
+    then = at(BACKUP, guide, now=INVENTORY).papers(PLAN).ordered
 
     assert [pdf.document.kind for pdf in now] == [document.kind for document in PLANNED]
     assert now[1] == PdfPages(guide, drawn=1, checked=1)
@@ -1198,7 +1153,7 @@ def test_a_made_pdf_keeps_what_the_plan_knows_of_it() -> None:
 
     bare = [replace(document, codes=None, total=None) for document in PLANNED]
 
-    assert at(*bare).printed(PLAN) == tuple(
+    assert at(*bare).papers(PLAN).ordered == tuple(
         PdfPages(document, document.pages or 0, document.pages or 0) for document in PLANNED
     )
 
@@ -1207,7 +1162,7 @@ def test_a_real_backup_fills_its_places_page_by_page() -> None:
     run = Run(planned=PLANNED)
     run.send(REAL_BACKUP)
 
-    printed = [progress.printed(PLAN) for progress in run.seen]
+    printed = [progress.papers(PLAN).ordered for progress in run.seen]
 
     assert all(len(pdfs) == 6 for pdfs in printed)
     white = [[pdf.checked for pdf in pdfs] for pdfs in printed]
@@ -1233,8 +1188,9 @@ def test_a_run_that_leaves_its_plan_loses_its_places() -> None:
     plan = PagePlan(documents=documents, exact=True)
     run = Run(planned=documents)
 
-    follows = run.send(before(counted("render", 0, 2, "pages", document_type="recovery")))
-    begun = run.send(pages("recovery", 2))
+    follows = run.send(before(job.PageDrawn("guide", 0, 2)))
+    begun = run.send(pages("guide", 2))
 
-    assert follows.follows(plan)
-    assert begun.printed(plan) == ()
+    assert follows.papers(plan).follows_plan
+    assert not begun.papers(plan).follows_plan
+    assert begun.papers(plan).ordered[1].document == GUIDE

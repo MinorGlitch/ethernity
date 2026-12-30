@@ -16,102 +16,107 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from pathlib import Path
 
+import click
 from rich.console import Console
 from rich.table import Table
 
-from ethernity.tasks.models import TaskExecutionResult, TaskPreview, TaskValidation
+from ethernity.jobs.shared.file_summary import display_path, format_count
+from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.run.context import RunContext
 
 console = Console()
-_NO_COLOR_FROM_ENVIRONMENT = console.no_color
+NO_COLOR_FROM_ENVIRONMENT = console.no_color
 
 
-@dataclass
-class _OutputPreferences:
-    quiet: bool = False
-
-
-_preferences = _OutputPreferences()
-
-
-def configure_output(*, quiet: bool, no_color: bool) -> None:
-    """Apply the output preferences for the command about to run."""
-
-    _preferences.quiet = quiet
-    console.no_color = no_color or _NO_COLOR_FROM_ENVIRONMENT
-
-
-def print_task_review(
-    validation: TaskValidation,
-    preview: TaskPreview,
+def selected_paths_summary(
     *,
-    requested: bool,
-) -> None:
-    """Print the review before a task runs.
+    input_paths: Sequence[Path],
+    input_dirs: Sequence[Path],
+    base_dir: Path | None,
+    empty_label: str,
+) -> str:
+    count = len(input_paths) + len(input_dirs)
+    if not count:
+        return empty_label
+    selected = format_count(count, "path" if input_dirs else "file")
+    size = _direct_file_size(input_paths, input_dirs)
+    amount = "size available after backup planning" if size is None else format_count(size, "byte")
+    base = display_path(base_dir) if base_dir is not None else "automatic"
+    return f"{selected} selected; {amount}; base folder: {base}"
 
-    Quiet output drops the review tables for a task that is ready to run, but never the warnings,
-    a review the caller asked for, or the reasons a task cannot run.
-    """
 
-    if requested or not validation.ready or not _preferences.quiet:
-        print_task_validation(validation)
-        print_task_preview(preview)
-        return
-    _print_issues(validation)
-    _print_preview_warnings(preview)
+def _direct_file_size(input_paths: Sequence[Path], input_dirs: Sequence[Path]) -> int | None:
+    if input_dirs:
+        return None
+    total = 0
+    for path in input_paths:
+        try:
+            if not path.is_file():
+                return None
+            total += path.stat().st_size
+        except OSError:
+            return None
+    return total
 
 
-def print_task_validation(validation: TaskValidation) -> None:
-    table = Table("Section", "Status", "Summary", show_lines=False)
-    for section in validation.sections:
-        table.add_row(section.title, section.status, section.summary)
+def _table(columns: tuple[str, ...], rows: Iterable[tuple[str, ...]]) -> None:
+    table = Table(*columns, show_lines=False)
+    for row in rows:
+        table.add_row(*row)
     console.print(table)
-    _print_issues(validation)
 
 
-def _print_issues(validation: TaskValidation) -> None:
-    for issue in validation.issues:
+@click.pass_obj
+def confirm(
+    run: RunContext,
+    *,
+    preview: bool,
+    yes: bool,
+    job: str,
+    sections: Iterable[tuple[str, str, str]],
+    issues: tuple[TaskIssue, ...],
+    title: str,
+    items: Iterable[tuple[str, str]],
+    warnings: tuple[TaskIssue, ...],
+) -> bool:
+    """Print the review and return whether the command may proceed. Always show warnings."""
+
+    blocked = any(issue.severity == "error" for issue in issues)
+    show = preview or blocked or not run.quiet
+    if show:
+        _table(("Section", "Status", "Summary"), sections)
+    for issue in issues:
         style = "yellow" if issue.severity == "warning" else "red"
         console.print(f"[{style}]{issue.message}[/{style}]")
-
-
-def print_task_preview(preview: TaskPreview) -> None:
-    table = Table(preview.title, "Detail", show_lines=False)
-    for item in preview.items:
-        table.add_row(item.label, item.detail or "")
-    console.print(table)
-    _print_preview_warnings(preview)
-
-
-def _print_preview_warnings(preview: TaskPreview) -> None:
-    for warning in preview.warnings:
+    if show:
+        _table((title, "Detail"), items)
+    for warning in warnings:
         console.print(f"[yellow]{warning.message}[/yellow]")
 
+    if blocked:
+        raise click.ClickException(f"{job} is not ready.")
+    if preview:
+        return False
+    if not yes:
+        raise click.ClickException("Use --preview to inspect the task or --yes to execute.")
+    return True
 
-def print_task_execution_result(result: TaskExecutionResult) -> None:
-    style = {
-        "succeeded": "green",
-        "partially_succeeded": "yellow",
-        "failed": "red",
-    }[result.status]
-    console.print(f"[{style}]{result.message}[/{style}]")
-    if result.details:
-        details = Table("Result", "Value", show_lines=False)
-        for detail in result.details:
-            value = (
-                ", ".join(detail.value)
-                if isinstance(detail.value, tuple)
-                else ""
-                if detail.value is None
-                else str(detail.value)
-            )
-            details.add_row(detail.label, value)
-        console.print(details)
-    if result.output_paths:
-        table = Table("Written files", show_lines=False)
-        for path in result.output_paths:
-            table.add_row(str(path))
-        console.print(table)
-    for step in result.next_steps:
+
+def print_result(
+    message: str,
+    paths: tuple[Path, ...],
+    next_steps: tuple[str, ...],
+    *,
+    details: Sequence[tuple[str, str]] = (),
+    style: str = "green",
+) -> None:
+    console.print(f"[{style}]{message}[/{style}]")
+    if details:
+        _table(("Result", "Value"), details)
+    if paths:
+        _table(("Written files",), ((str(path),) for path in paths))
+    for step in next_steps:
         console.print(f"[yellow]{step}[/yellow]")

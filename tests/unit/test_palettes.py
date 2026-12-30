@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk import palettes
+from ethernity.app.desk.palettes import Palette, ThemeError
 from ethernity.config.paths import DEFAULT_CONFIG_PATH, RESOURCES_ROOT
-from ethernity.tasks import palettes
-from ethernity.tasks.palettes import Palette, ThemeError
 
 SMALLEST = 'background = "#101010"\nforeground = "#eeeeee"\n'
 

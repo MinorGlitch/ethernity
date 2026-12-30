@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from tooling.release.inventory import LINUX_PACKAGES, TARGETS
 
-from ethernity.tasks.update_ways import Installed, UpdateWay
+from ethernity.app.desk.update_ways import Installed, UpdateWay
 
 PACKAGED_IN = Path("/usr/lib/ethernity/ethernity")
 

@@ -16,13 +16,15 @@ from textual.color import Color
 from textual.containers import Container
 from textual.geometry import Region, Size
 
-from ethernity.app.desk.drawing import KEY_SIZE, draw_key
+from ethernity.app.desk import palettes
 from ethernity.app.desk.look import DESK_THEME, contrast, theme_of
-from ethernity.app.desk.papers import Papers, PaperSketches, PapersPanel, sketch_papers
-from ethernity.app.desk.pictures import Canvas, Look, PageDrawing, PrintedPage
-from ethernity.tasks import palettes
-from ethernity.tasks.papers import TO_OPEN, Paper, PapersFacts, Tone
-from tests.support.cells import Band, CodeSlot, Drawing, OpenStand, SamplePage, drawing, stand
+from ethernity.app.desk.opening.papers import TO_OPEN, Paper, PapersFacts, Tone
+from ethernity.app.desk.pictures.canvas import Canvas
+from ethernity.app.desk.pictures.drawing import KEY_SIZE, draw_key
+from ethernity.app.desk.pictures.page import Look, PageDrawing
+from ethernity.app.desk.pictures.papers import Papers, PaperSketches, PapersPanel, sketch_papers
+from ethernity.app.desk.printing.page_sketch import CodeSlot, PageSketch
+from tests.support.cells import SAMPLE_PAGE, Drawing, OpenStand, drawing, stand
 from tests.support.opened_backup import things_in
 from tests.support.samples import size_id
 
@@ -49,9 +51,13 @@ ODD_NAMES = [
     "\N{WHITE HEAVY CHECK MARK}\N{HEAVY BLACK HEART}\N{VARIATION SELECTOR-16}" * 9,
 ]
 # A page has codes, and a shard has one. Both have a coloured band.
-_CODES = tuple(CodeSlot(x, y, 0.25, 0.18) for y in (0.2, 0.42, 0.64) for x in (0.08, 0.37, 0.66))
-_PAGE = SamplePage(band=Band("#f2a20d"), codes=_CODES)
-_SHARD = SamplePage("SHARD DOCUMENT", band=Band("#3366cc"), codes=_CODES[4:5])
+_CODES = tuple(
+    CodeSlot(x=x, y=y, width=0.25, height=0.18)
+    for y in (0.2, 0.42, 0.64)
+    for x in (0.08, 0.37, 0.66)
+)
+_PAGE = replace(SAMPLE_PAGE, band="#f2a20d", codes=_CODES)
+_SHARD = replace(SAMPLE_PAGE, title="SHARD DOCUMENT", band="#3366cc", codes=_CODES[4:5])
 EXAMPLES = PaperSketches(first_page=_PAGE, page=_PAGE, shard=_SHARD, signing_shard=_SHARD)
 
 
@@ -685,13 +691,24 @@ def test_the_key_grows_with_the_papers() -> None:
     assert heights[-1] >= 3 * KEY_SIZE.height
 
 
-def _codes_on(page: PrintedPage, size: Size) -> tuple[Region, ...]:
+def _codes_on(page: PageSketch, size: Size) -> tuple[Region, ...]:
     """Where the codes are on a paper of this size."""
     white, black = Color.parse("#ffffff"), Color.parse("#000000")
     canvas = Canvas(size.width, size.height // 2, black)
     paper = PageDrawing(canvas, Region(0, 0, *size), 0, Look(black, white, black, black))
-    paper.draw(page, "", 0)
-    return paper.code_places
+    return paper.draw(page, "", 0)
+
+
+def test_scan_positions_belong_only_to_the_page_just_drawn() -> None:
+    white, black = Color.parse("#ffffff"), Color.parse("#000000")
+    canvas = Canvas(32, 24, black)
+    area = Region(4, 6, 22, 32)
+    drawing = PageDrawing(canvas, area, 0, Look(black, white, black, black))
+    page = replace(SAMPLE_PAGE, codes=(CodeSlot(x=0.25, y=0.25, width=0.5, height=0.35),))
+
+    (local,) = _codes_on(page, area.size)
+    assert drawing.draw(page, "", 0) == (local.translate(area.offset),)
+    assert drawing.draw(SAMPLE_PAGE, "", 0) == ()
 
 
 @pytest.mark.parametrize("size", ROOMS, ids=size_id)
@@ -807,8 +824,11 @@ def test_nothing_moves_while_nothing_is_open(clock: Clock) -> None:
 
 
 def test_the_papers_look_as_the_design_prints_them() -> None:
-    band = Band("#f2a20d")
-    page, shard = SamplePage(band=band), SamplePage("SHARD DOCUMENT", band=Band("#3366cc"))
+    band = "#f2a20d"
+    page, shard = (
+        replace(SAMPLE_PAGE, band=band),
+        replace(SAMPLE_PAGE, title="SHARD DOCUMENT", band="#3366cc"),
+    )
     sketches = PaperSketches(first_page=page, page=page, shard=shard, signing_shard=shard)
     key = replace(_shard(1), kind="signing_shard", words=("Key shard 1",))
     # With room they have the titles that are printed, and else their short names.
@@ -851,7 +871,7 @@ def test_the_paperfills_its_room_exactly_whatever_it_shows(size: tuple[int, int]
         _gathered(*many, wrong, wrong, *map(_coming, range(1, 9)), places=("any shard",) * 2),
         PapersFacts((_page(1, ODD_NAMES[1], tone="asks"),) * 300),
     ):
-        for sketches in (PaperSketches(), PaperSketches(first_page=SamplePage())):
+        for sketches in (PaperSketches(), PaperSketches(first_page=SAMPLE_PAGE)):
             letters = _drawn(facts, size, sketches=sketches).picture.letters
             assert [cell_len(line) for line in letters] == [size[0]] * size[1]
 

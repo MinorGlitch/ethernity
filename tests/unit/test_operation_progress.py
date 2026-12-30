@@ -12,7 +12,7 @@ from ethernity.core.execution_control import (
     cancellation_point,
     execution_session,
 )
-from ethernity.workflows.shared import events, outputs
+from ethernity.jobs.shared import events, outputs
 
 
 def test_cancellation_and_commit_are_mutually_exclusive() -> None:
@@ -45,12 +45,11 @@ def test_cancelled_restore_removes_staging_and_preserves_destination(tmp_path: P
     destination.mkdir()
     control = ExecutionControl()
 
-    class CancelAfterFirstFile:
-        def emit(self, event_type: str, **payload: object) -> None:
-            if event_type == "progress" and payload.get("current") == 1:
-                control.request_cancel()
+    def cancel_after_first_file(event: events.Event) -> None:
+        if event == events.FilesWritten(1, 2):
+            control.request_cancel()
 
-    with execution_session(control), events.event_session(CancelAfterFirstFile()):
+    with execution_session(control), events.event_session(cancel_after_first_file):
         with pytest.raises(OperationCancelled):
             outputs.write_recovered_outputs(
                 str(destination),
@@ -86,51 +85,49 @@ def test_last_checkpoint_prevents_publication_and_commit_rejects_cancellation(
     assert (final / "payload").read_bytes() == b"data"
 
 
-class Heard:
-    def __init__(self) -> None:
-        self.told: list[tuple[str, dict[str, object]]] = []
+@pytest.mark.parametrize(
+    ("doc_type", "kind"),
+    (
+        ("main", "backup"),
+        ("recovery", "guide"),
+        ("kit_index", "inventory"),
+        ("shard", "sheet"),
+        ("signing_key_shard", "signing_sheet"),
+        ("kit", "kit"),
+    ),
+)
+def test_a_checked_page_is_told_apart_from_a_drawn_one(doc_type, kind) -> None:
+    heard: list[events.Event] = []
+    with events.event_session(heard.append):
+        events.report_render_page(doc_type, 2, 5)
+        events.report_checked_page(doc_type, 2, 5)
 
-    def emit(self, event_type: str, **payload: object) -> None:
-        self.told.append((event_type, payload))
-
-
-def test_a_checked_page_is_told_apart_from_a_drawn_one() -> None:
-    heard = Heard()
-
-    with events.event_session(heard):
-        events.report_render_page("recovery", 2, 5)
-        events.report_checked_page("recovery", 2, 5)
-
-    drawn, checked = (
-        (
-            "progress",
-            {
-                "phase": "render",
-                "current": 2,
-                "total": 5,
-                "unit": unit,
-                "label": None,
-                "details": {"document_type": "recovery"},
-            },
-        )
-        for unit in ("pages", "checked pages")
-    )
-    assert heard.told == [drawn, checked]
+    assert heard == [events.PageDrawn(kind, 2, 5), events.PageChecked(kind, 2, 5)]
 
 
 def test_a_checked_page_needs_nobody_to_hear_of_it() -> None:
-    assert events.active_event_sink() is None
+    heard: list[events.Event] = []
+    with events.event_session(heard.append):
+        events.report_render_page("main", 1, 1)
     events.report_checked_page("main", 1, 1)
+    assert heard == [events.PageDrawn("backup", 1, 1)]
+
+
+def test_cancellation_still_applies_without_a_listener() -> None:
+    control = ExecutionControl()
+    assert control.request_cancel()
+    with execution_session(control), pytest.raises(OperationCancelled):
+        events.report_checked_page("main", 1, 1)
 
 
 @pytest.mark.parametrize("report", (events.report_render_page, events.report_checked_page))
 def test_a_stop_that_was_asked_for_ends_the_run_before_a_page_is_told(report) -> None:
-    heard = Heard()
+    heard: list[events.Event] = []
     control = ExecutionControl()
     assert control.request_cancel()
 
-    with execution_session(control), events.event_session(heard):
+    with execution_session(control), events.event_session(heard.append):
         with pytest.raises(OperationCancelled):
             report("main", 1, 1)
 
-    assert heard.told == []
+    assert heard == []

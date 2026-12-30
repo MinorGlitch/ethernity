@@ -10,11 +10,11 @@ from unittest.mock import Mock
 import pytest
 
 from ethernity.encoding.framing import encode_frame
+from ethernity.jobs.shared.recovery import frame_inputs, scanned_files
+from ethernity.jobs.shared.recovery.scanned_files import ScannedFiles
+from ethernity.jobs.shared.recovery.session import RecoverySession
+from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.qr.scan import NoQrPayloadsError, QrScanError, scan_qr_payloads_with_sources
-from ethernity.workflows.recovery import frame_inputs, scanned_files
-from ethernity.workflows.recovery.scanned_files import ScannedFiles
-from ethernity.workflows.recovery.session import RecoverySession
-from ethernity.workflows.shared.requests import RecoveryRequest
 from tests.support.backups import small_backup, write_scans
 from tests.support.counting import CountedScans, count_scans, write_picture
 

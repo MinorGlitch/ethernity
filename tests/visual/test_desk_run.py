@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.jobs.shared.events import QrReduced
 from ethernity.render.errors import RenderValidationError
-from ethernity.workflows.shared import issue_codes
 from tests.support.pictures import (
     Picture,
     check_picture,
@@ -19,11 +19,7 @@ from tests.support.pictures import (
 )
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, UNREADABLE, USUAL_WINDOW, Size
 
-_SMALLER_CODES = {
-    "code": issue_codes.BACKUP_QR_CHUNK_SIZE_REDUCED,
-    "message": "Raw words of the core",
-    "details": {"requested_chunk_size": 1024, "effective_chunk_size": 744},
-}
+_SMALLER_CODES = QrReduced(requested=1024, effective=744, encrypted_bytes=9000)
 
 
 def _look(*, large: bool = False) -> Callable[[Size], Awaitable[str]]:
@@ -78,7 +74,7 @@ async def _stopping(size: Size) -> str:
         return await photograph(run.desk, at_work=["run"])
 
 
-def _done(*warnings: dict[str, object]) -> Callable[[Size], Awaitable[str]]:
+def _done(*warnings: QrReduced) -> Callable[[Size], Awaitable[str]]:
     async def take(size: Size) -> str:
         async with pictured_run(size) as run:
             run.run.warnings = list(warnings)

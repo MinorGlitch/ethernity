@@ -3,131 +3,119 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import takewhile
 from pathlib import Path
 from threading import Event
 from typing import Any
+from unittest import mock
 
 from pydantic import PrivateAttr
+from pypdf import PdfWriter
 from textual import events, on
 from textual.widget import Widget
 from textual.widgets import Button, Digits, Label
 
-from ethernity.app.desk import backup as new_backup
-from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.pictures import PageWall
-from ethernity.app.desk.run_screen import Answer, NextStep, RunJob, RunScreen, StoryPanel
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.execution.backup_ending import BackupStories
+from ethernity.app.desk.execution.endings import RunStory
+from ethernity.app.desk.execution.job import RunJob
+from ethernity.app.desk.execution.outcome import RunEnding, RunResult, SuccessKind
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.execution.review import ReviewedTask
+from ethernity.app.desk.pictures.wall import PageWall
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.page_plan import DocumentPages
+from ethernity.app.desk.screens import backup as new_backup
+from ethernity.app.desk.screens.run import Answer, NextStep, RunScreen, StoryPanel
+from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.execution_control import ExecutionControl, begin_final_write, cancellation_point
+from ethernity.jobs.backup import service
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.shared import events as job_events
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.documents import DocumentKind
+from ethernity.jobs.shared.events import Phase, report
 from ethernity.publication import (
     create_sibling_staging_dir,
     discard_staging_directory,
     promote_staged_directory,
 )
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.endings import RunStory
-from ethernity.tasks.endings.backup import BackupStories
-from ethernity.tasks.models import (
-    CreatedDocument,
-    DocumentKind,
-    TaskExecutionResult,
-    TaskResultDetail,
-)
-from ethernity.tasks.page_plan import DocumentPages
-from ethernity.tasks.run_ending import RunEnding, SuccessKind
-from ethernity.tasks.run_progress import RunProgress
-from ethernity.tasks.settings import SettingsTaskState
-from ethernity.workflows.shared.events import emit_event
 from tests.support.cells import drawing
 from tests.support.desk import Desk, OpenDialog, open_desk
 from tests.support.samples import ARCHIVE
 from tests.support.screens import made_up_backup_count
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
-Told = tuple[str, dict[str, Any]]
-
 PASSPHRASE = "plum orbit candle"
 FINGERPRINT = "5ad07c13e96b4f2288c1d0b7f3a6915e4c7be2190ad86f35b1e47092cd58a3f6"
-# What the core calls each document while it draws it, and when it has checked it.
-_IN_THE_CORE: dict[DocumentKind, tuple[str, str]] = {
-    "backup": ("main", "qr_document"),
-    "guide": ("recovery", "recovery_document"),
-    "inventory": ("kit_index", "recovery_kit_index"),
-    "sheet": ("shard", "shard_document"),
-    "signing_sheet": ("signing_key_shard", "signing_key_shard_document"),
-}
 
 
-def _phase(name: str) -> Told:
-    return "phase", {"id": name, "label": "Raw label of the core"}
-
-
-def _count(phase: str, done: int, total: int, unit: str, **details: object) -> Told:
-    return "progress", {
-        "phase": phase,
-        "current": done,
-        "total": total,
-        "unit": unit,
-        "label": None,
-        "details": details,
-    }
-
-
-def _read_back(number: int, document: DocumentPages) -> dict[str, list[Told]]:
+def _read_back(number: int, document: DocumentPages) -> dict[str, list[job_events.Event]]:
     """A point for each page of a PDF that is read back from it."""
-    drawn, _ = _IN_THE_CORE[document.kind]
     pages = document.pages or 1
     return {
-        f"page {page} of {number}": [
-            _count("render", page, pages, "checked pages", document_type=drawn)
-        ]
+        f"page {page} of {number}": [job_events.PageChecked(document.kind, page, pages)]
         for page in range(1, pages + 1)
     }
 
 
-def _tested(needed: int) -> dict[str, list[Told]]:
+def _tested(needed: int) -> dict[str, list[job_events.Event]]:
     """The points of the test of the key, for a backup that ``needed`` sheets open."""
     sheets = {
-        f"shard {number}": [_count("verify", number, needed, "sheets", shard=number)]
+        f"shard {number}": [job_events.SheetRead(number, needed, number)]
         for number in range(1, needed + 1)
     }
-    key = {"key": [_count("verify", 1, 1, "keys")]} if needed else {}
-    return sheets | key | {"open": [_count("verify", 1, 1, "backups")]}
+    key = {"key": [job_events.KeyCheck.KEY]} if needed else {}
+    return sheets | key | {"open": [job_events.KeyCheck.OPEN]}
 
 
 def _script(
     documents: tuple[DocumentPages, ...],
     needed: int | None = None,
     loaded: tuple[tuple[str, int], ...] = (),
-) -> dict[str, list[Told]]:
+) -> dict[str, list[job_events.Event]]:
     """What the core tells at each point of a backup, in order. See ``HeldRun``."""
-    files = [_count("input", len(loaded), len(loaded), "files", files=loaded)] if loaded else []
-    script = {
-        "reading": [_phase("configuration"), _phase("input"), *files],
-        "encrypting": [_phase("prepare"), _phase("encrypt")],
+    files = [job_events.LoadedFiles(loaded)] if loaded else []
+    script: dict[str, list[job_events.Event]] = {
+        "reading": [Phase.CONFIGURATION, Phase.INPUT, *files],
+        "encrypting": [Phase.PREPARE, Phase.ENCRYPT],
         "drawing": [
-            _phase("output"),
-            _phase("render"),
-            _count("render", 0, len(documents), "documents"),
+            Phase.OUTPUT,
+            Phase.RENDER,
+            job_events.Documents(len(documents)),
         ],
     }
     for number, document in enumerate(documents, 1):
-        drawn, checked = _IN_THE_CORE[document.kind]
         pages = document.pages or 1
-        script[f"begin {number}"] = [_count("render", 0, pages, "pages", document_type=drawn)]
-        script[f"drawn {number}"] = [_count("render", pages, pages, "pages", document_type=drawn)]
+        script[f"begin {number}"] = [job_events.PageDrawn(document.kind, 0, pages)]
+        script[f"drawn {number}"] = [job_events.PageDrawn(document.kind, pages, pages)]
         if needed is not None:
             script |= _read_back(number, document)
         script[f"checked {number}"] = [
-            _count("render", number, len(documents), "documents", kind=checked)
+            job_events.DocumentDone(
+                document.kind,
+                number,
+                len(documents),
+                document.number,
+                document.total,
+            )
         ]
-    script["testing"] = [_phase("verify")]
+    script["testing"] = [Phase.VERIFY]
     if needed is not None:
         script |= _tested(needed)
-    return script | {"saving": [_phase("save")], "end": []}
+    return script | {"saving": [Phase.SAVE], "end": []}
+
+
+def blank_pdf(path: Path, pages: int) -> None:
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=100, height=100)
+    writer.write(path)
 
 
 class HeldRun:
@@ -145,12 +133,12 @@ class HeldRun:
     """
 
     def __init__(self) -> None:
-        self.states: list[BackupTaskState] = []
+        self.states: list[BackupRequest | RebuildRequest] = []
         self.look = Event()
         self.look.set()
         self.error: BaseException | None = None
-        self.warnings: list[dict[str, Any]] = []
-        self.afterwards: Callable[[TaskExecutionResult], Any] = lambda result: result
+        self.warnings: list[job_events.Event] = []
+        self.afterwards: Callable[[RunResult], Any] = lambda result: result
         # The name and the size of each file that the run says it has loaded, set before
         # ``prepare``.
         self.loaded: tuple[tuple[str, int], ...] = ()
@@ -198,11 +186,17 @@ class HeldRun:
         for gate in self._gates.values():
             gate.set()
 
-    def play(self, state: BackupTaskState) -> Any:
+    def play(self, state: BackupRequest | RebuildRequest) -> BackupResult:
         self.states.append(state)
-        place = state.destination().parent / "backup-0123456789abcdef"
+        if isinstance(state, RebuildRequest):
+            assert state.output_dir is not None
+            folder = state.output_dir
+        else:
+            folder = state.destination().parent
+        place = folder / "backup-0123456789abcdef"
         staging = create_sibling_staging_dir(place)
-        documents: list[CreatedDocument] = []
+        documents = iter(self._documents)
+        paths: dict[DocumentKind, list[Path]] = {}
         try:
             for point, events in self._script.items():
                 self._reached[point].set()
@@ -211,38 +205,55 @@ class HeldRun:
                     raise self.error
                 cancellation_point()
                 if point.startswith("drawn"):
-                    (staging / f"{point}.pdf").write_text("a page", encoding="utf-8")
-                    made = self._documents[len(documents)]
+                    made = next(documents)
                     path = place / f"{point}.pdf"
-                    documents.append(CreatedDocument(path, made.kind, made.pages or 1))
+                    blank_pdf(staging / path.name, made.pages or 1)
+                    paths.setdefault(made.kind, []).append(path)
                 if point == "testing":
                     for warning in self.warnings:
-                        emit_event("warning", **warning)
+                        report(warning)
                 if point == "saving":
                     begin_final_write()
-                    emit_event("destination", path=str(place))
-                for name, payload in events:
-                    emit_event(name, **payload)
+                    report(job_events.Destination(place))
+                for event in events:
+                    report(event)
             promote_staged_directory(staging, place)
         finally:
             # A run that was stopped or failed cleans up. After saving there is nothing left here.
             if staging.exists():
                 discard_staging_directory(staging)
-        paths = tuple(document.path for document in documents)
-        identity = TaskResultDetail(key="doc_hash", label="Full fingerprint", value=FINGERPRINT)
+        fingerprint = bytes.fromhex(FINGERPRINT)
         return self.afterwards(
-            TaskExecutionResult(
-                status="succeeded",
-                message="Backup documents created.",
-                output_paths=paths,
-                recovery_check_paths=paths,
-                details=(identity,),
-                documents=tuple(documents),
+            BackupResult(
+                doc_id=fingerprint[:8],
+                doc_hash=fingerprint,
+                signing_key_preserved=True if isinstance(state, RebuildRequest) else None,
+                qr_path=paths["backup"][0],
+                recovery_path=paths["guide"][0],
+                shard_paths=tuple(paths.get("sheet", ())),
+                signing_key_shard_paths=tuple(paths.get("signing_sheet", ())),
+                kit_index_path=paths["inventory"][0] if "inventory" in paths else None,
             )
         )
 
+    @contextmanager
+    def held_job(self) -> Iterator[None]:
+        """Hold the review after capturing the choices, then let the test drive execution."""
+        capture = ReviewedTask.capture
 
-class HeldBackup(BackupTaskState):
+        def review(request: BackupRequest) -> ReviewedTask:
+            reviewed = capture(request)
+            wait_for_the_test(self.look, "the last look")
+            return reviewed
+
+        with (
+            mock.patch.object(ReviewedTask, "capture", review),
+            mock.patch.object(service, "create_backup", self.play),
+        ):
+            yield
+
+
+class HeldBackup(BackupRequest):
     """What the user entered for a backup, which then runs as ``run`` says."""
 
     _run: HeldRun = PrivateAttr(default_factory=HeldRun)
@@ -250,12 +261,6 @@ class HeldBackup(BackupTaskState):
     @property
     def run(self) -> HeldRun:
         return self._run
-
-    def prepare_review(self) -> None:
-        wait_for_the_test(self._run.look, "the last look")
-
-    def execute(self) -> TaskExecutionResult:
-        return self._run.play(self)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -272,14 +277,12 @@ class OtherStories(BackupStories):
     def running(self, progress: RunProgress) -> RunStory:
         return replace(BackupStories.running(self, progress), **self.runs)
 
-    def done(
-        self, kind: SuccessKind, result: TaskExecutionResult, progress: RunProgress
-    ) -> RunStory:
+    def done(self, kind: SuccessKind, result: BackupResult, progress: RunProgress) -> RunStory:
         return replace(BackupStories.done(self, kind, result, progress), **self.ends)
 
 
 def backup_job(
-    state: BackupTaskState,
+    state: BackupRequest,
     *,
     look: Mapping[str, Any] | None = None,
     runs: Mapping[str, Any] | None = None,
@@ -319,7 +322,6 @@ class RunHost(DeskApp):
         self.said: list[str] = []
         # How many messages of the run the desk had handled when the user stopped it.
         self.said_when_stopped: int | None = None
-        self.left: list[RunScreen.Left] = []
 
     def begin_run(self) -> ExecutionControl | None:
         control = super().begin_run()
@@ -336,10 +338,6 @@ class RunHost(DeskApp):
         # The app would open the help. These tests stay on the run screen.
         message.prevent_default()
         self.asked_for_help += 1
-
-    @on(RunScreen.Left)
-    def note_leaving(self, message: RunScreen.Left) -> None:
-        self.left.append(message)
 
     @on(RunScreen.Progressed)
     @on(RunScreen.Ended)
@@ -526,19 +524,20 @@ async def open_run(
     host.tasks.backup = state
     run_job = job(state)
     state.run.prepare(run_job.plan.documents)
-    async with open_desk(host, size=size) as desk:
-        opened = OpenRun(desk, host, state)
-        screen = RunScreen(run_job, host, clock=opened.clock)
-        host.call_later(host.push_screen, screen, opened.answers.append)
-        try:
-            await desk.until(lambda: host.screen is screen, "the last look")
-            yield opened
-        finally:
-            state.run.release()
-            if not desk.closed:
-                await desk.until(
-                    lambda: not host.busy or not state.run.states, "the end of the run"
-                )
+    with state.run.held_job():
+        async with open_desk(host, size=size) as desk:
+            opened = OpenRun(desk, host, state)
+            screen = RunScreen(run_job, host, clock=opened.clock)
+            host.call_later(host.push_screen, screen, opened.answers.append)
+            try:
+                await desk.until(lambda: host.screen is screen, "the last look")
+                yield opened
+            finally:
+                state.run.release()
+                if not desk.closed:
+                    await desk.until(
+                        lambda: not host.busy or not state.run.states, "the end of the run"
+                    )
 
 
 NEW_FOLDER = ARCHIVE / f"backup-{FINGERPRINT[:16]}"
@@ -551,6 +550,7 @@ __all__ = [
     "OpenRun",
     "PASSPHRASE",
     "backup_job",
+    "blank_pdf",
     "held_backup",
     "open_run",
 ]

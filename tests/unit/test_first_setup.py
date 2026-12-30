@@ -8,6 +8,19 @@ from random import Random
 
 import pytest
 
+from ethernity.app.desk.defaults import load_saved_settings_or_problem
+from ethernity.app.desk.first_setup import (
+    SETUP_STEPS,
+    SetupAnswers,
+    SetupStep,
+    first_setup_is_due,
+)
+from ethernity.app.desk.pictures.fan import SheetRow
+from ethernity.app.desk.preferences import SettingsTaskState, read_settings_file, save_settings
+from ethernity.app.desk.printing import page_plan
+from ethernity.app.desk.printing.page_plan import EXAMPLE_KB, count_backup, count_example_backup
+from ethernity.app.desk.setup import _picture
+from ethernity.app.desk.task_story import sheet_papers
 from ethernity.config import (
     first_run_onboarding_configured_fields,
     first_run_onboarding_marker_path,
@@ -20,19 +33,8 @@ from ethernity.config import (
 from ethernity.config.editing import service
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.app_paths import DEFAULT_CONFIG_FILENAME, user_config_file_path
-from ethernity.tasks import page_plan
-from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY, SheetQuorum
-from ethernity.tasks.first_setup import (
-    SETUP_STEPS,
-    SetupAnswers,
-    SetupStep,
-    deal_sheets,
-    first_setup_is_due,
-)
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.page_plan import EXAMPLE_KB, count_backup, count_example_backup
-from ethernity.tasks.saved_defaults import load_saved_settings_or_problem
-from ethernity.tasks.settings import SettingsTaskState, read_settings_file, save_settings
+from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY, SheetQuorum
+from ethernity.jobs.shared.issues import TaskIssue
 
 BUILT_IN = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
 
@@ -250,11 +252,14 @@ def test_settings_that_the_setup_has_not_answered_say_nothing_about_it() -> None
 # What it shows
 
 
-def test_every_sheet_is_dealt(settings_file: Path) -> None:
-    dealt = deal_sheets(SheetQuorum(3, 5))
-    assert dealt.needed == 3
-    assert [sheet.name for sheet in dealt.sheets] == [f"SHARD {number}" for number in range(1, 6)]
-    places = [sheet.document.sheet for sheet in dealt.sheets]
+def test_every_sheet_is_dealt() -> None:
+    answers = replace(_usual(), sheets=SheetQuorum(3, 5))
+    row = _picture("sheets", answers)
+    assert isinstance(row, SheetRow)
+    assert row.needed == 3
+    assert [sheet.name for sheet in row.sheets] == [f"SHARD {number}" for number in range(1, 6)]
+    sheets = sheet_papers(answers.sheets, "backup", most=5)
+    places = [sheet.document.sheet for sheet in sheets]
     assert [(place.index, place.total, place.threshold) for place in places if place] == [
         (number, 5, 3) for number in range(1, 6)
     ]

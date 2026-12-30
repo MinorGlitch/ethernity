@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.tasks.settings import read_settings_file
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.preferences import read_settings_file
+from ethernity.app.desk.task_types import TaskModels
 from tests.support.desk import Desk, desk, on_the_desk, open_desk
 from tests.support.screens import BUILT_IN, open_settings
 
@@ -60,9 +61,16 @@ async def test_a_changed_group_of_settings_can_be_put_back(tmp_path: Path) -> No
     text = BUILT_IN.replace('size = "A4"', 'size = "Letter"').replace(
         "quiet = false", "quiet = true"
     )
-    async with open_settings(tmp_path, text=text) as settings:
+    async with open_settings(tmp_path, text=text, size=(120, 60)) as settings:
         offered = await open_commands(settings.desk)
-        assert "Put back: In scripts, ethernity run" in offered
+        titles = (
+            "Put back: Paper",
+            "Put back: In scripts, ethernity run",
+            "Put everything back",
+            "Copy the path of the settings file",
+            "Show the settings file",
+        )
+        assert sorted(titles, key=offered.index) == list(titles)
         assert "Put back: New backups" not in offered
         await settings.press("escape")
 

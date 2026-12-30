@@ -13,16 +13,17 @@ from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, Label, Static
 
 from ethernity.app.desk import app as desk_app
-from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.controls import LoudButton, ValueList, ValueRow
-from ethernity.app.desk.dialogs import DeskDialog, DeskScreen
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.defaults import load_saved_settings
+from ethernity.app.desk.held_work import held_work
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.widgets.choices import ChoiceRow
+from ethernity.app.desk.widgets.controls import LoudButton, ValueList, ValueRow
+from ethernity.app.desk.widgets.dialogs import DeskDialog, DeskScreen
 from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.choices import ChoiceRow
-from ethernity.tasks.held_work import held_work
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.saved_defaults import load_saved_settings
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support import pictures
 from tests.support.cells import stand
 from tests.support.desk import desk, open_desk
@@ -32,7 +33,7 @@ from tests.support.samples import USUAL_WINDOW, Size
 SECRET = "correct horse battery staple"
 
 
-DONE = TaskExecutionResult(status="succeeded", title="Done", message="Written")
+DONE = RestoreResult(output_paths=(Path("restored.txt"),), trust_basis="internally_consistent")
 
 
 def _settings(**changes: object) -> SettingsTaskState:

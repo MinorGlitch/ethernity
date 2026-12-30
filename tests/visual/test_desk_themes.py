@@ -10,11 +10,11 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
-from ethernity.app.desk.app import TaskModels
+from ethernity.app.desk import palettes
+from ethernity.app.desk.defaults import load_saved_settings
 from ethernity.app.desk.look import theme_of
+from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks import palettes
-from ethernity.tasks.saved_defaults import load_saved_settings
 from tests.support.desk import Desk, desk
 from tests.support.opened_backup import with_files
 from tests.support.pictures import (

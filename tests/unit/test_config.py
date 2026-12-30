@@ -19,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
+from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.config import (
     DEFAULT_PAPER_SIZE,
     DEFAULT_RENDER_STYLE,
@@ -32,7 +33,6 @@ from ethernity.config.types import DEFAULT_EXTENSION_CHUNKING_PROFILE
 from ethernity.encoding.chunking import DEFAULT_CHUNK_SIZE
 from ethernity.page_sizes import paper_size_names
 from ethernity.qr.codec import QrConfig
-from ethernity.tasks.settings import SettingsTaskState
 
 _Read = TypeVar("_Read")
 
@@ -55,11 +55,12 @@ class TestConfig(unittest.TestCase):
     def test_chunk_size_code_default_matches_the_shipped_config(self) -> None:
         """A config file without qr.chunk_size must behave like the shipped one."""
         shipped = load_app_config(path=DEFAULT_CONFIG_PATH)
-        descriptor = SettingsTaskState().descriptor("qr_chunk_size")
+        settings = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
+        settings.set_setting_value("qr_chunk_size", 128)
+        settings.clear_setting("qr_chunk_size")
 
         self.assertEqual(shipped.qr_chunk_size, DEFAULT_CHUNK_SIZE)
-        assert descriptor is not None
-        self.assertEqual(descriptor.default, DEFAULT_CHUNK_SIZE)
+        self.assertEqual(settings.setting_value("qr_chunk_size"), DEFAULT_CHUNK_SIZE)
 
     @staticmethod
     def _with_required_qr_payload_codec(toml: str) -> str:

@@ -7,34 +7,40 @@ import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from pypdf import PdfReader
 
-from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.add_files import (
-    AddFilesTaskState,
+from ethernity.app.desk.held_work import held_work
+from ethernity.app.desk.opening.open_backup import (
+    BackupSource,
+    OpenBackup,
+    OpenBackupSnapshot,
+    read_backup,
+)
+from ethernity.app.desk.panels.add_choices import sheet_choices, step_update_choice, update_options
+from ethernity.app.desk.panels.add_facts import (
     UpdateCount,
     check_update_folder,
     count_update,
     measure_update,
-    print_choices,
-    step_print_choice,
-    step_update_choice,
     update_documents,
     update_folder,
-    update_options,
     update_readiness,
     update_rows,
     update_to_run,
 )
-from ethernity.tasks.held_work import held_work
-from ethernity.tasks.open_backup import BackupSource, OpenBackup, OpenBackupSnapshot, read_backup
-from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from ethernity.tasks.saved_defaults import state_from_saved_defaults
-from ethernity.tasks.settings import SettingsTaskState
-from ethernity.workflows.add_files.prepare import prepare_add_files_run
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.choices import print_choices, step_print_choice
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.formats.extension_mode import UpdateMode
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import add_files, prepare_review
+from ethernity.jobs.shared.defaults import state_from_saved_defaults
+from ethernity.render.backend_dispatch import plan_document_summary
+from ethernity.render.doc_types import DOC_TYPE_SHARD
 from tests.support.backups import FILES, PASSPHRASE, small_backup, write_codes
 
 SETTINGS = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
@@ -86,20 +92,20 @@ def snapshot_of(backup: OpenBackup) -> OpenBackupSnapshot:
     return backup.snapshot
 
 
-def task(backup: OpenBackup, *paths: Path, answered: bool = True) -> AddFilesTaskState:
+def task(backup: OpenBackup, *paths: Path, answered: bool = True) -> AddFilesRequest:
     if answered:
         backup.say_newest_is_last()
-    state = AddFilesTaskState(config_path=DEFAULT_CONFIG_PATH)
-    backup.fill("add_files", state)
+    state = AddFilesRequest(config_path=DEFAULT_CONFIG_PATH)
+    backup.activate("add_files", state)
     assert state.add_new_files(paths) is None
     return state
 
 
-def counted(state: AddFilesTaskState, backup: OpenBackup) -> UpdateCount:
+def counted(state: AddFilesRequest, backup: OpenBackup) -> UpdateCount:
     return count_update(state, snapshot_of(backup), measure_update(state))
 
 
-def made_up_count(state: AddFilesTaskState) -> UpdateCount:
+def made_up_count(state: AddFilesRequest) -> UpdateCount:
     """What a real count says, without making the update, for tests about what follows from it."""
 
     documents = (DocumentPages(kind="backup", pages=1), DocumentPages(kind="guide", pages=2))
@@ -132,10 +138,9 @@ def test_a_folder_alone_keeps_its_own_name(backup: OpenBackup, new_files: Path) 
 
     state = task(backup, new_files / "receipts")
     run = update_to_run(state, snapshot_of(backup), new_files / "update")
-    run.prepare_review()
 
     assert run.base_dir == new_files
-    assert run.validate_task().ready
+    assert not prepare_review(run)
 
 
 def test_the_folder_that_the_user_chose_stays(backup: OpenBackup, new_files: Path) -> None:
@@ -168,9 +173,9 @@ def test_automatic_wins_over_the_folder_in_the_settings(
     elsewhere.mkdir()
     saved = tmp_path if saved_folder == "around the file" else elsewhere
     settings = settings_with_base(tmp_path, saved)
-    state = state_from_saved_defaults(AddFilesTaskState, {}, settings)
+    state = state_from_saved_defaults(AddFilesRequest, {}, settings.values, settings.config_path)
     backup.say_newest_is_last()
-    backup.fill("add_files", state)
+    backup.activate("add_files", state)
     state.add_new_files([new_files / "tax.pdf"])
     assert state.base_dir == saved
 
@@ -179,10 +184,10 @@ def test_automatic_wins_over_the_folder_in_the_settings(
     assert (options["base_dir"].value, options["base_dir"].changed) == ("automatic", True)
     assert counted(state, backup).plan is not None
     run = update_to_run(state, snapshot_of(backup), tmp_path / "update")
-    run.prepare_review()
-    assert run.validate_task().ready
-    prepared = prepare_add_files_run(run.to_add_files_request(), session=run.recovery_session)
-    assert prepared.new_paths == ("tax.pdf",)
+    assert not prepare_review(run)
+    assessment = run.assessment
+    assert assessment is not None and assessment.assessed is not None
+    assert assessment.assessed.prepared.plan.diff.new_paths == ("tax.pdf",)
 
 
 def test_without_a_choice_the_folder_in_the_settings_is_used(
@@ -191,9 +196,9 @@ def test_without_a_choice_the_folder_in_the_settings_is_used(
     """`ethernity run add-files` relies on this when --base-dir is left out."""
 
     settings = settings_with_base(tmp_path, new_files)
-    state = AddFilesTaskState(config_path=settings.config_path, input_paths=[new_files / "tax.pdf"])
+    state = AddFilesRequest(config_path=settings.config_path, input_paths=[new_files / "tax.pdf"])
 
-    assert state.to_add_files_request().base_directory == str(new_files)
+    assert state.resolved_base_dir() == new_files
 
 
 # The count
@@ -217,17 +222,36 @@ def test_the_counted_pages_are_those_that_the_run_makes(
     state.create_recovery_sheets = True
     snapshot = snapshot_of(backup)
 
-    plan = counted(state, backup).plan
+    with patch(
+        "ethernity.app.desk.printing.page_plan.plan_document_summary", wraps=plan_document_summary
+    ) as layout:
+        plan = counted(state, backup).plan
+    layout.assert_called_once()
+    assert layout.call_args.args[0].doc_type == DOC_TYPE_SHARD
     assert plan is not None
-    result = update_to_run(state, snapshot, new_files / "out" / "update-03").execute()
+    result = add_files(update_to_run(state, snapshot, new_files / "out" / "update-03"))
 
     assert plan.exact
+    assert result.recovery_check_paths == (result.output_paths[0], *result.output_paths[2:])
     assert [made.kind for made in result.documents] == [made.kind for made in plan.documents]
     assert [made.pages for made in result.documents] == [made.pages for made in plan.documents]
     assert [made.pages for made in result.documents] == [
         len(PdfReader(path).pages) for path in result.output_paths
     ]
     assert [document.kind for document in plan.documents] == ["backup", "guide", *["sheet"] * 3]
+
+
+def test_a_new_shard_that_does_not_fit_is_reported_without_the_passphrase(
+    backup: OpenBackup, new_files: Path
+) -> None:
+    state = task(backup, new_files / "tax.pdf")
+    state.create_recovery_sheets = True
+    with patch("ethernity.app.desk.printing.page_plan.fits_qr_payload", return_value=False):
+        count = counted(state, backup)
+
+    assert count.problem is not None
+    assert count.problem.code == "ADD_FILES_PASSPHRASE_TOO_LONG"
+    assert PASSPHRASE not in repr(count)
 
 
 def test_counting_writes_nothing(backup: OpenBackup, new_files: Path, monkeypatch) -> None:
@@ -321,7 +345,7 @@ def test_the_folder_of_the_original_can_be_added_again(backup: OpenBackup, tmp_p
 
 
 def test_it_says_what_is_missing_first(backup: OpenBackup, new_files: Path) -> None:
-    state = AddFilesTaskState(config_path=DEFAULT_CONFIG_PATH)
+    state = AddFilesRequest(config_path=DEFAULT_CONFIG_PATH)
     assert update_readiness(state, OpenBackup(), None, None).words == "Open a backup first"
 
     state = task(backup, answered=False)
@@ -360,7 +384,8 @@ def test_a_file_that_is_gone_can_be_left_out(backup: OpenBackup, new_files: Path
     assert readiness.way_out is not None
     assert (readiness.way_out.key, readiness.way_out.label) == ("leave_out", "Leave it out")
     assert count.problem_paths == (new_files / "tax.pdf",)
-    assert [row.problem for row in count.rows] == ["gone", None]
+    assert [row.problem for row in count.rows] == ["missing", None]
+    assert [row.reason for row in count.rows] == ["gone", ""]
 
 
 @pytest.mark.skipif(
@@ -448,11 +473,11 @@ def test_a_folder_that_cannot_be_written_to_asks_for_another(
 
 def test_new_sheets_start_with_the_usual_number(backup: OpenBackup) -> None:
     state = task(backup)
-    (sheets,) = state.sheet_choices()
+    (sheets,) = sheet_choices(state)
     assert (sheets.value, sheets.can_go_down, sheets.changed) == ("none", False, False)
 
     assert step_update_choice(state, backup, "sheets", 1, SETTINGS) is None
-    assert [row.value for row in state.sheet_choices()] == ["3", "2"]
+    assert [row.value for row in sheet_choices(state)] == ["3", "2"]
     assert update_documents(state).pdfs == 5
 
 
@@ -466,8 +491,36 @@ def test_fewer_sheets_lower_how_many_are_needed(backup: OpenBackup) -> None:
     assert not state.create_recovery_sheets
 
 
-def options(state: AddFilesTaskState, backup: OpenBackup) -> dict[str, str]:
+def options(state: AddFilesRequest, backup: OpenBackup) -> dict[str, str]:
     return {row.label: row.value for row in update_options(state, backup, SETTINGS)}
+
+
+def test_source_and_signature_choices_appear_together_when_pages_are_loaded() -> None:
+    state, backup = AddFilesRequest(), OpenBackup()
+    before = update_options(state, backup, SETTINGS)
+    assert [row.key for row in before] == ["base_dir", "update_mode", "qr_chunk_size"]
+
+    backup.load(BackupSource("text", text="typed"))
+    backup.use_signatures(codes=Path("signatures.txt"))
+    source, signatures, *rest = update_options(state, backup, SETTINGS)
+    assert (source.key, source.value) == ("source", "typed text")
+    assert (signatures.key, signatures.value) == ("signatures", "signatures.txt")
+    assert source.changed and signatures.changed
+    assert tuple(rest) == before
+
+
+def test_update_density_keeps_its_hint_and_can_return_to_a_custom_default() -> None:
+    state, backup, settings = AddFilesRequest(), OpenBackup(), SettingsTaskState()
+    settings.set_setting_value("qr_chunk_size", 700)
+    default = update_options(state, backup, settings)[-1]
+    assert default.value == "700 bytes"
+    assert step_update_choice(state, backup, default.key, -1, settings) is None
+    lowered = update_options(state, backup, settings)[-1]
+    assert lowered.value == "640 bytes"
+    assert lowered.hint == default.hint == "More: fewer pages, finer codes"
+    assert step_update_choice(state, backup, default.key, 1, settings) is None
+    assert state.qr_chunk_size is None
+    assert update_options(state, backup, settings)[-1] == default
 
 
 def test_the_options(backup: OpenBackup) -> None:
@@ -505,14 +558,14 @@ def test_the_design_and_the_paper_go_round(backup: OpenBackup) -> None:
     before = print_choices(state, SETTINGS)
     assert before == (SETTINGS.design, SETTINGS.paper_size)
 
-    step_print_choice(state, SETTINGS, design=1)
-    step_print_choice(state, SETTINGS, paper=1)
+    step_print_choice(state, SETTINGS, "design", 1)
+    step_print_choice(state, SETTINGS, "paper_size", 1)
     after = print_choices(state, SETTINGS)
     assert after[0] != before[0]
     assert after[1] != before[1]
 
-    step_print_choice(state, SETTINGS, paper=-1)
-    step_print_choice(state, SETTINGS, design=-1)
+    step_print_choice(state, SETTINGS, "paper_size", -1)
+    step_print_choice(state, SETTINGS, "design", -1)
     assert print_choices(state, SETTINGS) == before
 
 
@@ -548,4 +601,4 @@ def test_a_backup_that_is_not_open_has_no_folder_for_an_update(backup: OpenBacku
     snapshot = snapshot_of(backup)
     locked = replace(snapshot, phase="locked", versions=())
 
-    assert update_folder(AddFilesTaskState(), locked, Path("/")) is None
+    assert update_folder(AddFilesRequest(), locked, Path("/")) is None

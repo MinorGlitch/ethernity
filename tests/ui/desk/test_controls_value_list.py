@@ -9,8 +9,8 @@ from dataclasses import replace
 import pytest
 from textual.widgets import Input, ListView
 
-from ethernity.app.desk.controls import DetailedValueList, ValueList, ValueRow
-from ethernity.tasks.choices import ChoiceRow
+from ethernity.app.desk.widgets.choices import ChoiceRow
+from ethernity.app.desk.widgets.controls import DetailedValueList, ValueList, ValueRow
 from tests.support.cells import OpenStand, stand
 
 SHEETS = ChoiceRow(

@@ -34,13 +34,13 @@ from ethernity.formats.document_codec import (
 )
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.add_files.errors import AddFilesWorkflowError
-from ethernity.workflows.add_files.planning import resolve_add_files_state
-from ethernity.workflows.add_files.prepare import prepare_add_files_run_from_state
-from ethernity.workflows.add_files.request import AddFilesRequest
-from ethernity.workflows.recovery.frame_inputs import frames_from_payloads
-from ethernity.workflows.shared import issue_codes
-from tests.support.backups import auth_frame, encrypt_quickly
+from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.planning import resolve_add_files_state
+from ethernity.jobs.add_files.prepare import prepare_add_files_run_from_state
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.shared import issue_codes
+from ethernity.jobs.shared.recovery.frame_inputs import frames_from_payloads
+from tests.support import backups
 
 # These tests open the same few frozen backups again and again.
 pytestmark = pytest.mark.usefixtures("remember_decryption")
@@ -67,8 +67,8 @@ def _hash(frames: tuple[Frame, ...]) -> str:
 
 def _request(**kwargs) -> AddFilesRequest:
     values = {
-        "config_path": str(DEFAULT_CONFIG_PATH),
-        "frames": _frames(),
+        "config_path": DEFAULT_CONFIG_PATH,
+        "payloads_file": GZIP_CHAIN / "chain_payloads.txt",
         "passphrase": PASSPHRASE,
         "allow_stale_head": True,
     }
@@ -77,11 +77,11 @@ def _request(**kwargs) -> AddFilesRequest:
 
 
 def _signed_frames(plaintext: bytes, signing_seed: bytes) -> tuple[Frame, ...]:
-    ciphertext = encrypt_quickly(plaintext, PASSPHRASE)
+    ciphertext = backups.encrypt_quickly(plaintext, PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     return (
         *chunk_payload(ciphertext, doc_id=doc_id, frame_type=FrameType.MAIN_DOCUMENT),
-        auth_frame(doc_hash, signing_seed=signing_seed),
+        backups.auth_frame(doc_hash, signing_seed=signing_seed),
     )
 
 
@@ -91,7 +91,7 @@ def _issue_codes(resolved) -> set[str]:
 
 def test_preparation_requires_recovery_inputs() -> None:
     with pytest.raises(AddFilesWorkflowError) as exc_info:
-        resolve_add_files_state(_request(frames=()))
+        resolve_add_files_state(_request(payloads_file=None))
     assert exc_info.value.code == issue_codes.INPUT_REQUIRED
 
 
@@ -102,12 +102,14 @@ def test_existing_series_rejects_mode_change_before_publication() -> None:
     assert resolved.validated_chain.update_mode == UpdateMode.CUMULATIVE
 
 
-def test_shuffled_duplicate_frames_resolve_the_authenticated_chain() -> None:
+def test_shuffled_duplicate_frames_resolve_the_authenticated_chain(tmp_path: Path) -> None:
     root_frames = _frames(name="root")
     extension_frames = _frames(name="extension_01")
-    supplied = tuple(reversed((*extension_frames, *root_frames, *extension_frames)))
+    supplied = reversed((*extension_frames, *root_frames, *extension_frames))
 
-    resolved = resolve_add_files_state(_request(frames=supplied))
+    resolved = resolve_add_files_state(
+        _request(payloads_file=backups.write_codes(tmp_path / "shuffled.txt", supplied))
+    )
 
     assert not resolved.blocking_issues
     assert resolved.validated_chain is not None
@@ -127,24 +129,35 @@ def test_shuffled_duplicate_frames_resolve_the_authenticated_chain() -> None:
     }
 
 
-def test_text_payload_import_matches_preloaded_frame_import() -> None:
-    from_frames = resolve_add_files_state(_request())
-    from_text = resolve_add_files_state(
-        _request(frames=(), payloads_file=str(GZIP_CHAIN / "chain_payloads.txt"))
+def test_pasted_root_and_exported_update_match_an_export_of_the_whole_chain(tmp_path: Path) -> None:
+    backup = backups.small_backup(updates=1)
+    whole = backups.write_codes(tmp_path / "chain.txt", backup.signed)
+    update = backups.write_codes(tmp_path / "update.txt", backup.updates[0].signed)
+    exported = resolve_add_files_state(_request(payloads_file=whole, passphrase=backups.PASSPHRASE))
+    mixed = resolve_add_files_state(
+        _request(
+            recovery_text=backup.original.text,
+            payloads_file=update,
+            passphrase=backups.PASSPHRASE,
+        )
     )
 
-    assert not from_text.blocking_issues
-    assert from_text.validated_chain == from_frames.validated_chain
-    assert from_text.resolved_passphrase == from_frames.resolved_passphrase
+    assert not exported.blocking_issues
+    assert not mixed.blocking_issues
+    assert mixed.validated_chain == exported.validated_chain
+    assert mixed.resolved_passphrase == exported.resolved_passphrase
 
 
-def test_extra_auth_frames_are_matched_by_document_identity() -> None:
+def test_extra_auth_frames_are_matched_by_document_identity(tmp_path: Path) -> None:
     frames = _frames()
     main_frames = tuple(frame for frame in frames if frame.frame_type == FrameType.MAIN_DOCUMENT)
     auth_frames = tuple(frame for frame in frames if frame.frame_type == FrameType.AUTH)
 
     resolved = resolve_add_files_state(
-        _request(frames=tuple(reversed(main_frames)), auth_frames=tuple(reversed(auth_frames)))
+        _request(
+            payloads_file=backups.write_codes(tmp_path / "pages.txt", reversed(main_frames)),
+            auth_payloads_file=backups.write_codes(tmp_path / "auth.txt", reversed(auth_frames)),
+        )
     )
 
     assert not resolved.blocking_issues
@@ -154,7 +167,9 @@ def test_extra_auth_frames_are_matched_by_document_identity() -> None:
 
 @pytest.mark.parametrize("name", ["root", "chain"])
 def test_source_freshness_requires_a_pin_or_explicit_acknowledgement(name: str) -> None:
-    resolved = resolve_add_files_state(_request(frames=_frames(name=name), allow_stale_head=False))
+    resolved = resolve_add_files_state(
+        _request(payloads_file=GZIP_CHAIN / f"{name}_payloads.txt", allow_stale_head=False)
+    )
 
     assert issue_codes.RECOVERY_HEAD_UNTRUSTED in _issue_codes(resolved)
 
@@ -172,16 +187,18 @@ def test_expected_head_pin_is_normalized_and_enforced() -> None:
     assert issue_codes.RECOVERY_HEAD_UNTRUSTED in _issue_codes(wrong)
 
 
-def test_missing_ancestor_cannot_be_used_as_an_append_source() -> None:
+def test_missing_ancestor_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
     frames = (*_frames(RAW_CHAIN, "root"), *_frames(RAW_CHAIN, "extension_02"))
 
-    resolved = resolve_add_files_state(_request(frames=frames))
+    resolved = resolve_add_files_state(
+        _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+    )
 
     assert issue_codes.RECOVERY_HEAD_UNTRUSTED in _issue_codes(resolved)
     assert resolved.validated_chain is None
 
 
-def test_authenticated_forks_cannot_be_used_as_an_append_source() -> None:
+def test_authenticated_forks_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
     root_manifest, _ = decode_backup_document(
         decrypt_bytes(_ciphertext(_frames(name="root")), passphrase=PASSPHRASE)
     )
@@ -191,14 +208,18 @@ def test_authenticated_forks_cannot_be_used_as_an_append_source() -> None:
     )
     fork = _signed_frames(extension_plaintext, root_manifest.signing_seed)
 
-    resolved = resolve_add_files_state(_request(frames=(*_frames(), *fork)))
+    resolved = resolve_add_files_state(
+        _request(payloads_file=backups.write_codes(tmp_path / "fork.txt", (*_frames(), *fork)))
+    )
 
     assert issue_codes.RECOVERY_HEAD_UNTRUSTED in _issue_codes(resolved)
     assert resolved.validated_chain is None
 
 
 @pytest.mark.parametrize("role", ["root", "extension_01"])
-def test_invalid_authentication_cannot_be_used_as_an_append_source(role: str) -> None:
+def test_invalid_authentication_cannot_be_used_as_an_append_source(
+    tmp_path: Path, role: str
+) -> None:
     doc_id = bytes.fromhex(_hash(_frames(name=role))[:16])
     frames = []
     for frame in _frames():
@@ -213,26 +234,30 @@ def test_invalid_authentication_cannot_be_used_as_an_append_source(role: str) ->
             )
         frames.append(frame)
 
-    resolved = resolve_add_files_state(_request(frames=tuple(frames)))
+    resolved = resolve_add_files_state(
+        _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+    )
 
     assert resolved.blocking_issues
     assert resolved.validated_chain is None
     assert resolved.plan is None
 
 
-def test_sealed_root_cannot_be_used_as_an_append_source() -> None:
+def test_sealed_root_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
     manifest, payload = build_manifest_and_payload(
         (BackupFile("sealed.txt", b"sealed root", 1),), sealed=True, created_at=1.0
     )
     frames = _signed_frames(encode_backup_document(payload, manifest), b"s" * 32)
 
-    resolved = resolve_add_files_state(_request(frames=frames))
+    resolved = resolve_add_files_state(
+        _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+    )
 
     assert issue_codes.SEALED_ROOT_CANNOT_ACCEPT_UPDATES in _issue_codes(resolved)
     assert resolved.plan is None
 
 
-def test_embedded_seed_must_match_authenticated_root_signing_key() -> None:
+def test_embedded_seed_must_match_authenticated_root_signing_key(tmp_path: Path) -> None:
     manifest, payload = build_manifest_and_payload(
         (BackupFile("root.txt", b"unsealed root", 1),),
         signing_seed=b"a" * 32,
@@ -240,17 +265,21 @@ def test_embedded_seed_must_match_authenticated_root_signing_key() -> None:
     )
     frames = _signed_frames(encode_backup_document(payload, manifest), b"b" * 32)
 
-    resolved = resolve_add_files_state(_request(frames=frames))
+    resolved = resolve_add_files_state(
+        _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+    )
 
     assert issue_codes.ROOT_SIGNING_KEY_MISMATCH in _issue_codes(resolved)
     assert resolved.plan is None
 
 
 def test_root_shards_unlock_a_multi_extension_source_without_a_passphrase() -> None:
-    shards = tuple(frames_from_payloads(str(RAW_CHAIN / "root_shard_payloads_threshold.txt")))
-
     resolved = resolve_add_files_state(
-        _request(frames=_frames(RAW_CHAIN), passphrase=None, shard_frames=shards)
+        _request(
+            payloads_file=RAW_CHAIN / "chain_payloads.txt",
+            passphrase=None,
+            recovery_payload_files=[RAW_CHAIN / "root_shard_payloads_threshold.txt"],
+        )
     )
 
     assert not resolved.blocking_issues
@@ -260,10 +289,15 @@ def test_root_shards_unlock_a_multi_extension_source_without_a_passphrase() -> N
     assert resolved.resolved_passphrase == PASSPHRASE
 
 
-def test_insufficient_root_shards_do_not_produce_append_authority() -> None:
-    shards = tuple(frames_from_payloads(str(RAW_CHAIN / "root_shard_payloads_threshold.txt")))
+def test_insufficient_root_shards_do_not_produce_append_authority(tmp_path: Path) -> None:
+    shards = frames_from_payloads(str(RAW_CHAIN / "root_shard_payloads_threshold.txt"))
+    sheet = backups.write_codes(tmp_path / "sheet.txt", shards[:1])
     resolved = resolve_add_files_state(
-        _request(frames=_frames(RAW_CHAIN, "root"), passphrase=None, shard_frames=shards[:1])
+        _request(
+            payloads_file=RAW_CHAIN / "root_payloads.txt",
+            passphrase=None,
+            recovery_payload_files=[sheet],
+        )
     )
     assert issue_codes.PASSPHRASE_SHARDS_UNDER_QUORUM in _issue_codes(resolved)
     assert resolved.plan is None
@@ -290,10 +324,11 @@ def test_conflicting_update_paths_require_a_new_backup(
     selected = tmp_path / selected_path
     selected.parent.mkdir(parents=True, exist_ok=True)
     selected.write_bytes(b"new file")
+    frames = _signed_frames(encode_backup_document(payload, manifest), seed)
     request = _request(
-        frames=_signed_frames(encode_backup_document(payload, manifest), seed),
-        input_paths=(str(selected),),
-        base_directory=str(tmp_path),
+        payloads_file=backups.write_codes(tmp_path / "codes.txt", frames),
+        input_paths=[selected],
+        base_dir=tmp_path,
     )
     resolved = resolve_add_files_state(request)
 
@@ -311,7 +346,7 @@ def test_selected_file_diff_uses_latest_reconstructed_content(tmp_path: Path) ->
     selected = tmp_path / "alpha.txt"
     selected.write_bytes(b"next alpha")
 
-    resolved = resolve_add_files_state(_request(input_paths=(str(selected),)))
+    resolved = resolve_add_files_state(_request(input_paths=[selected]))
 
     assert not resolved.blocking_issues
     assert resolved.plan is not None
@@ -328,9 +363,7 @@ def test_directory_scope_omissions_remain_a_domain_error(tmp_path: Path) -> None
     selected.mkdir()
     (selected / "alpha.txt").write_bytes(b"next alpha")
 
-    resolved = resolve_add_files_state(
-        _request(input_directories=(str(selected),), base_directory=str(selected))
-    )
+    resolved = resolve_add_files_state(_request(input_dirs=[selected], base_dir=selected))
 
     assert issue_codes.DELETE_NOT_SUPPORTED in _issue_codes(resolved)
     assert resolved.plan is not None
@@ -347,7 +380,7 @@ def test_ambiguous_backup_paths_still_require_an_explicit_base_directory(tmp_pat
     selected = nested / "inherited.txt"
     selected.write_bytes(b"next inherited")
 
-    resolved = resolve_add_files_state(_request(input_paths=(str(selected),)))
+    resolved = resolve_add_files_state(_request(input_paths=[selected]))
 
     assert issue_codes.INVALID_INPUT in _issue_codes(resolved)
     assert resolved.plan is not None
@@ -363,9 +396,9 @@ def test_chunking_configuration_only_changes_a_new_chain(
         "[extension.chunking]\ntarget_size = 32768\nmin_size = 8192\nmax_size = 131072\n",
         encoding="utf-8",
     )
-    frames = _frames(name="chain" if existing_chain else "root")
+    payloads = GZIP_CHAIN / ("chain_payloads.txt" if existing_chain else "root_payloads.txt")
 
-    resolved = resolve_add_files_state(_request(config_path=str(config), frames=frames))
+    resolved = resolve_add_files_state(_request(config_path=config, payloads_file=payloads))
 
     assert not resolved.blocking_issues
     assert resolved.validated_chain is not None

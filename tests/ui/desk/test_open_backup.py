@@ -10,8 +10,8 @@ from threading import Event
 
 import pytest
 
-from ethernity.tasks.backup_files import PagesToAdd
-from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask
+from ethernity.app.desk.opening.backup_files import PagesToAdd
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import (
     WRONG_PASSPHRASE,
@@ -101,9 +101,7 @@ async def test_coming_back_during_a_reading_waits_for_it_to_end(tmp_path: Path) 
         await asyncio.to_thread(_wait_for, read)
         await opened.press("escape")
         await opened.wait_to_see("backups that live on paper")
-        again = type(opened.screen)(
-            opened.host.task_states, opened.host.opened_backup, "restore", read=read
-        )
+        again = type(opened.screen)(opened.host.tasks, opened.host.opened_backup, "restore")
         opened.host.call_later(opened.host.push_screen, again)
         await opened.wait_to_see("Still reading it")
         read.end.set()

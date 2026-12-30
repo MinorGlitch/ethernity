@@ -5,9 +5,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ethernity.app.desk.run_screen import RunJob
-from ethernity.tasks.endings import StoryButton, StoryText
-from ethernity.tasks.page_plan import PagePlan
+from ethernity.app.desk.execution.endings import StoryButton, StoryText
+from ethernity.app.desk.execution.job import RunJob
+from ethernity.app.desk.pictures.files import FilesPicture
+from ethernity.app.desk.pictures.press import Press
+from ethernity.app.desk.pictures.wall import PageWall
+from ethernity.app.desk.printing.page_plan import PagePlan
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import HeldBackup, backup_job, held_backup, open_run
 from tests.support.samples import LARGE_WINDOW
@@ -27,7 +30,7 @@ def test_the_papers_stay_as_they_were_approved(tmp_path: Path) -> None:
 
 @on_the_desk
 async def test_enter_goes_back_when_the_story_puts_that_first(tmp_path: Path) -> None:
-    look = {"buttons": ONLY_CREATE, "first_button": "go_back"}
+    look = {"buttons": ONLY_CREATE, "focus": "go_back"}
     state = held_backup(some_records(tmp_path))
     async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
         await last_look.wait_for_look()
@@ -38,7 +41,7 @@ async def test_enter_goes_back_when_the_story_puts_that_first(tmp_path: Path) ->
 
 @on_the_desk
 async def test_a_risky_start_is_red_and_can_still_be_chosen(tmp_path: Path) -> None:
-    look = {"buttons": ONLY_CREATE, "first_button": "go_back", "risky": True}
+    look = {"buttons": ONLY_CREATE, "focus": "go_back", "risky": True}
     state = held_backup(some_records(tmp_path))
     async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
         await last_look.wait_for_look()
@@ -70,22 +73,24 @@ async def test_a_note_shows_its_detail(tmp_path: Path) -> None:
     state = held_backup(some_records(tmp_path))
     async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
         await last_look.wait_to_see("A newer version may exist.", "Look for its pages.")
+        assert not last_look.host.screen.query(FilesPicture)
 
 
 @on_the_desk
-async def test_files_are_shown_when_the_story_asks_for_them(tmp_path: Path) -> None:
+async def test_a_restore_shows_files_without_a_pdf_preview(tmp_path: Path) -> None:
     files = (("will.pdf", 900),)
-    look = {"left": "files", "outcomes": (StoryText("1 file", "900 bytes"),)}
+    look = {"outcomes": (StoryText("1 file", "900 bytes"),)}
     state = held_backup(some_records(tmp_path))
 
     def restore(state: HeldBackup) -> RunJob:
         nothing = PagePlan(documents=(), exact=True)
-        return backup_job(
-            state, look=look, runs={"left": "files"}, restored=files, plan=nothing, draw=None
-        )
+        return backup_job(state, look=look, restored=files, plan=nothing, draw=None)
 
     async with open_run(state, job=restore) as run:
         await run.wait_to_see("will.pdf", "1 file")
+        assert run.host.screen.query_one(FilesPicture).facts.files == files
+        assert not run.host.screen.query(Press)
+        assert not run.host.screen.query(PageWall)
         await run.start()
         await run.wait_to_see("Making your backup", "will.pdf")
 

@@ -6,10 +6,11 @@ import pytest
 
 from ethernity.core.execution_control import OperationCancelled
 from ethernity.crypto.age_runtime import AgeError
+from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.backup import service
+from ethernity.jobs.backup.request import BackupRequest
 from ethernity.qr.scan import QrScanError
 from ethernity.security.resource_worker import DisposableWorkerError
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.workflows.add_files.errors import AddFilesWorkflowError
 from tests.support.commands import run_command
 
 
@@ -19,7 +20,8 @@ def failing_backup(monkeypatch):
         def fail(_self, **_kwargs):
             raise error
 
-        monkeypatch.setattr(BackupTaskState, method, fail, raising=False)
+        owner = service if method == "create_backup" else BackupRequest
+        monkeypatch.setattr(owner, method, fail)
         return run_command(["backup", "--input", "secret.txt", mode], expect=1)
 
     return invoke
@@ -32,25 +34,25 @@ def _case_id(value) -> str:
 @pytest.mark.parametrize(
     ("method", "mode", "error"),
     [
-        ("prepare_review", "--yes", ValueError("Invalid task input.")),
-        ("validate_task", "--yes", ValueError("Invalid task input.")),
-        ("preview", "--preview", ValueError("Invalid task input.")),
-        ("execute", "--yes", ValueError("Invalid task input.")),
+        ("facts", "--yes", ValueError("Invalid task input.")),
+        ("issues", "--yes", ValueError("Invalid task input.")),
+        ("warnings", "--preview", ValueError("Invalid task input.")),
+        ("create_backup", "--yes", ValueError("Invalid task input.")),
         (
-            "execute",
+            "create_backup",
             "--yes",
             FileNotFoundError(errno.ENOENT, "input file not found", "missing.txt"),
         ),
-        ("execute", "--yes", PermissionError("Cannot read the selected file.")),
-        ("execute", "--yes", OSError("Cannot write the destination.")),
+        ("create_backup", "--yes", PermissionError("Cannot read the selected file.")),
+        ("create_backup", "--yes", OSError("Cannot write the destination.")),
         (
-            "execute",
+            "create_backup",
             "--yes",
             AddFilesWorkflowError(code="UPDATE_INVALID", message="Invalid update."),
         ),
-        ("execute", "--yes", AgeError(backend="test", detail="Encryption backend failed.")),
-        ("execute", "--yes", QrScanError("Cannot scan the selected PDF.")),
-        ("execute", "--yes", DisposableWorkerError("Recovery worker exceeded its limit.")),
+        ("create_backup", "--yes", AgeError(backend="test", detail="Encryption backend failed.")),
+        ("create_backup", "--yes", QrScanError("Cannot scan the selected PDF.")),
+        ("create_backup", "--yes", DisposableWorkerError("Recovery worker exceeded its limit.")),
     ],
     ids=_case_id,
 )
@@ -79,14 +81,14 @@ def test_real_missing_input_reports_its_path_without_writing(tmp_path, option) -
 @pytest.mark.parametrize(
     ("method", "error"),
     [
-        ("prepare_review", TypeError("Invalid internal argument.")),
-        ("validate_task", TypeError("Invalid internal argument.")),
-        ("preview", TypeError("Invalid internal argument.")),
-        ("execute", TypeError("Invalid internal argument.")),
-        ("execute", AssertionError("Broken invariant.")),
-        ("execute", KeyError("missing_internal_field")),
-        ("execute", RuntimeError("Unexpected internal state.")),
-        ("execute", KeyboardInterrupt()),
+        ("facts", TypeError("Invalid internal argument.")),
+        ("issues", TypeError("Invalid internal argument.")),
+        ("warnings", TypeError("Invalid internal argument.")),
+        ("create_backup", TypeError("Invalid internal argument.")),
+        ("create_backup", AssertionError("Broken invariant.")),
+        ("create_backup", KeyError("missing_internal_field")),
+        ("create_backup", RuntimeError("Unexpected internal state.")),
+        ("create_backup", KeyboardInterrupt()),
     ],
     ids=_case_id,
 )
@@ -105,7 +107,7 @@ def test_unexpected_errors_and_interrupts_are_not_command_failures(
 def test_cooperative_cancellation_propagates_unchanged(failing_backup) -> None:
     error = OperationCancelled()
     with pytest.raises(OperationCancelled) as raised:
-        failing_backup("execute", error)
+        failing_backup("create_backup", error)
     assert raised.value is error
 
 
@@ -118,7 +120,7 @@ def test_preview_with_blocking_errors_fails_after_showing_them() -> None:
 
 def test_preview_of_a_ready_task_succeeds_without_executing(monkeypatch) -> None:
     monkeypatch.setattr(
-        BackupTaskState, "execute", lambda _state: pytest.fail("Preview reached execution")
+        service, "create_backup", lambda _state: pytest.fail("Preview reached execution")
     )
 
     result = run_command(["backup", "--input", "secret.txt", "--preview"])

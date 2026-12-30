@@ -14,18 +14,19 @@ from textual.geometry import Region
 from textual.message import Message
 from textual.screen import Screen
 
-from ethernity.app.desk import settings as settings_screen
+from ethernity.app.desk import app as desk_app
 from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.home import Claim, Explanation, Home
-from ethernity.app.desk.pictures import Logo, PageFan
+from ethernity.app.desk.pictures.fan import PageFan
+from ethernity.app.desk.pictures.logo import Logo
+from ethernity.app.desk.preferences import SavedSettings, SettingsTaskState
+from ethernity.app.desk.printing.page_plan import count_example_backup
 from ethernity.app.desk.setup import Choices, GoOnButton, Setup
+from ethernity.app.desk.update_check import UpdateCheck
 from ethernity.config import first_run_onboarding_marker_path, mark_first_run_onboarding_complete
 from ethernity.config.editing import service
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.first_setup import FirstSetup
-from ethernity.tasks.settings import SavedSettings, SettingsTaskState
-from ethernity.tasks.update_check import UpdateCheck
+from ethernity.jobs.backup.request import BackupRequest
 from tests.support.cells import drawing
 from tests.support.desk import Desk, on_the_desk, open_desk, quick_clock
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, in_windows, size_id
@@ -465,12 +466,12 @@ async def test_nobody_waits_for_the_counts_and_late_ones_of_another_paper_never_
 ) -> None:
     go_on = Event()
 
-    def count(backup: BackupTaskState) -> int | None:
+    def count(backup: BackupRequest) -> int | None:
         if backup.paper_size == "A4":
             wait_for_the_test(go_on, "counting")
         return made_up_pages(backup)
 
-    async with computer.start(setup=FirstSetup(count_pages=count)) as opened:
+    async with computer.start(count_pages=count) as opened:
         try:
             await see(opened, PAPER)
             await opened.press("enter")
@@ -487,7 +488,7 @@ async def test_nobody_waits_for_the_counts_and_late_ones_of_another_paper_never_
 @pytest.mark.parametrize("key", ["q", "r"])
 @on_the_desk
 async def test_real_counting_writes_no_settings(computer: NewComputer, key: str) -> None:
-    async with computer.start(setup=FirstSetup()) as opened:
+    async with computer.start(count_pages=count_example_backup) as opened:
         await see(opened, PAPER)
         await opened.press("enter")
         await opened.until(lambda: re.search(r"\d pages", opened.text) is not None, "a count")
@@ -500,10 +501,10 @@ async def test_real_counting_writes_no_settings(computer: NewComputer, key: str)
 
 @on_the_desk
 async def test_a_design_that_cannot_be_counted_has_no_number(computer: NewComputer) -> None:
-    def count(backup: BackupTaskState) -> int | None:
+    def count(backup: BackupRequest) -> int | None:
         return None if backup.design == "archive" else made_up_pages(backup)
 
-    async with computer.start(setup=FirstSetup(count_pages=count)) as opened:
+    async with computer.start(count_pages=count) as opened:
         await see(opened, PAPER)
         await opened.press("enter")
         await see(opened, _count_row("maritime", "A4"))
@@ -542,14 +543,14 @@ async def test_a_change_during_the_save_keeps_the_answers(
     """The question about new versions can be answered before the setup is saved."""
 
     go_on, held = Event(), []
-    save = settings_screen.save_settings
+    save = desk_app.save_settings
 
     def slow(settings: SettingsTaskState) -> SavedSettings:
         held.append(settings)
         wait_for_the_test(go_on, "saving")
         return save(settings)
 
-    monkeypatch.setattr(settings_screen, "save_settings", slow)
+    monkeypatch.setattr(desk_app, "save_settings", slow)
     async with computer.start(updates=updates) as opened:
         await see(opened, PAPER)
         await opened.press("down", "enter")
@@ -627,7 +628,7 @@ async def test_after_restore_the_question_waits_for_home(
 
 @on_the_desk
 async def test_without_the_argument_nobody_gets_it(computer: NewComputer) -> None:
-    async with computer.start(setup=None) as opened:
+    async with computer.start(setup=False) as opened:
         await on_home(opened)
         await opened.settle()
         assert not opened.sees(PAPER)
@@ -665,7 +666,7 @@ async def test_another_settings_file_gets_no_setup(computer: NewComputer, tmp_pa
 
     other = tmp_path / "other.toml"
     other.write_bytes(DEFAULT_CONFIG_PATH.read_bytes())
-    app = DeskApp(settings_file=other, clock=quick_clock(), setup=FirstSetup())
+    app = DeskApp(settings_file=other, clock=quick_clock(), setup=True)
     async with open_desk(app) as opened:
         await on_home(opened)
 

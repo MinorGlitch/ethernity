@@ -9,9 +9,16 @@ from contextlib import asynccontextmanager
 import pytest
 from textual import on
 
-from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.press import KeyTestPicture, PageGrid, PdfPlaces, Press, TestFacts as Facts
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.pictures.press import (
+    KeyTestPicture,
+    PageGrid,
+    PdfPlaces,
+    Press,
+    TestFacts as Facts,
+)
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.task_types import TaskModels
 from tests.support.cells import KEY_BACK, LONG, OPENED, Stand, key_test, passphrase_test, pile
 from tests.support.desk import open_desk
 from tests.support.runs import HeldClock

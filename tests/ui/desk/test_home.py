@@ -4,23 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import re
-from functools import partial
 from pathlib import Path
 
 import pytest
 from textual import events
 from textual.color import Color
 
-from ethernity.app.desk import app as desk_app, home
-from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.kit import Kit
-from ethernity.app.desk.pictures import Logo, PrintedPage
+from ethernity.app.desk import home
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.defaults import load_saved_settings
+from ethernity.app.desk.pictures.logo import Logo
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.page_sketch import PageSketch, PrintedDocument, page_sketch
+from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.kit import service as kit_service
 from ethernity.render.types import ShardPosition
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from ethernity.tasks.saved_defaults import load_saved_settings
-from ethernity.tasks.settings import SettingsTaskState
 from tests.support.desk import Desk, desk, open_desk
 from tests.support.samples import (
     DESIGNS,
@@ -68,7 +68,7 @@ async def _is_home(opened: Desk) -> None:
     await opened.until(lambda: opened.sees("backups that live on paper", "pages of codes"), "Home")
 
 
-async def _pages(opened: Desk) -> list[PrintedPage]:
+async def _pages(opened: Desk) -> list[PageSketch]:
     """The pages on Home, once they are drawn."""
     await opened.until(lambda: opened.fan is not None, "the papers")
     assert opened.fan is not None
@@ -78,7 +78,7 @@ async def _pages(opened: Desk) -> list[PrintedPage]:
 @pytest.fixture
 def quick_kit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make up the pages of a kit. To count them it is laid out, which takes a while."""
-    monkeypatch.setattr(desk_app, "Kit", partial(Kit, count=quick_kit_count))
+    monkeypatch.setattr(kit_service, "count_kit", quick_kit_count)
 
 
 # Opening a task
@@ -224,7 +224,7 @@ def test_the_sentence_and_the_sheets_follow_the_saved_settings(
 
 def test_a_backup_without_sheets_shows_none(monkeypatch: pytest.MonkeyPatch) -> None:
     # The settings can't say this today, but a backup can.
-    alone = BackupTaskState(recovery_method="single_phrase")
+    alone = BackupRequest(recovery_method="single_phrase")
     monkeypatch.setattr(home, "state_from_saved_defaults", lambda *_: alone)
 
     async def run() -> None:
@@ -282,7 +282,7 @@ def test_the_papers_are_those_of_the_saved_design_and_paper_size(
             paper, ink = Color.parse(main.paper), Color.parse(main.ink)
             # The ink is in the title. The codes are a light tile with darker corners.
             codes = {paper.blend(ink, part).hex.lower() for part in (0.1, 0.62)}
-            colours = {main.paper, main.ink, main.band and main.band.fill, *codes}
+            colours = {main.paper, main.ink, main.band, *codes}
             await opened.until(lambda: colours - {None} <= opened.colours, "the colours")
 
     asyncio.run(run())

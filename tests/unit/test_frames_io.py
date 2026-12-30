@@ -25,8 +25,8 @@ from unittest import mock
 from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import encode_qr_payload
 from ethernity.encoding.zbase32 import encode_zbase32
-from ethernity.qr.scan import NoQrPayloadsError, QrScanError, ScannedQrPayload
-from ethernity.workflows.recovery.frame_inputs import (
+from ethernity.jobs.shared.notices import WorkflowNotice, WorkflowNoticeSink
+from ethernity.jobs.shared.recovery.frame_inputs import (
     FrameInputResult,
     NoQrFramesError,
     _all_lines_match_fallback_text,
@@ -45,7 +45,7 @@ from ethernity.workflows.recovery.frame_inputs import (
     parse_recovery_text,
     recovery_frames_from_scan,
 )
-from ethernity.workflows.shared.notices import WorkflowNotice, WorkflowNoticeSink
+from ethernity.qr.scan import NoQrPayloadsError, QrScanError, ScannedQrPayload
 
 
 class TestFramesIo(unittest.TestCase):
@@ -120,7 +120,7 @@ class TestFramesIo(unittest.TestCase):
                 )
             )
             with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs.MAX_RECOVERY_TEXT_BYTES",
+                "ethernity.jobs.shared.recovery.frame_inputs.MAX_RECOVERY_TEXT_BYTES",
                 10,
             ):
                 with (
@@ -133,7 +133,7 @@ class TestFramesIo(unittest.TestCase):
     def test_frame_from_fallback_lines_returns_parsed_frame(self) -> None:
         frame = self._frame()
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._parse_fallback_frame",
+            "ethernity.jobs.shared.recovery.frame_inputs._parse_fallback_frame",
             return_value=frame,
         ):
             parsed = _frame_from_fallback_lines(["a", "b"], label="fallback")
@@ -142,11 +142,11 @@ class TestFramesIo(unittest.TestCase):
     def test_frame_from_fallback_uses_read_lines_and_parser(self) -> None:
         frame = self._frame()
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._read_text_lines",
+            "ethernity.jobs.shared.recovery.frame_inputs._read_text_lines",
             return_value=["line"],
         ):
             with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._frame_from_fallback_lines",
+                "ethernity.jobs.shared.recovery.frame_inputs._frame_from_fallback_lines",
                 return_value=frame,
             ) as parse_mock:
                 parsed = frame_from_fallback("fallback.txt")
@@ -156,11 +156,11 @@ class TestFramesIo(unittest.TestCase):
     def test_frame_from_fallback_strips_single_marked_shard_section(self) -> None:
         frame = self._frame(frame_type=FrameType.KEY_DOCUMENT)
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._read_text_lines",
+            "ethernity.jobs.shared.recovery.frame_inputs._read_text_lines",
             return_value=["SHARD FRAME", "line"],
         ):
             with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._frame_from_fallback_lines",
+                "ethernity.jobs.shared.recovery.frame_inputs._frame_from_fallback_lines",
                 return_value=frame,
             ) as parse_mock:
                 parsed = frame_from_fallback("fallback.txt")
@@ -169,7 +169,7 @@ class TestFramesIo(unittest.TestCase):
 
     def test_frame_from_fallback_rejects_multiple_marked_sections(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._read_text_lines",
+            "ethernity.jobs.shared.recovery.frame_inputs._read_text_lines",
             return_value=["MAIN FRAME", "aaa", "SHARD FRAME", "bbb"],
         ):
             with self.assertRaisesRegex(ValueError, "exactly one marked fallback section"):
@@ -177,11 +177,11 @@ class TestFramesIo(unittest.TestCase):
 
     def test_parse_fallback_section_requires_requested_marker_section(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._contains_fallback_markers",
+            "ethernity.jobs.shared.recovery.frame_inputs._contains_fallback_markers",
             return_value=True,
         ):
             with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._split_fallback_sections",
+                "ethernity.jobs.shared.recovery.frame_inputs._split_fallback_sections",
                 return_value={"auth": [], "main": ["a"]},
             ):
                 with self.assertRaisesRegex(ValueError, "missing auth section"):
@@ -195,15 +195,15 @@ class TestFramesIo(unittest.TestCase):
 
     def test_parse_fallback_section_invalid_section_raises_in_strict_mode(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._contains_fallback_markers",
+            "ethernity.jobs.shared.recovery.frame_inputs._contains_fallback_markers",
             return_value=True,
         ):
             with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._split_fallback_sections",
+                "ethernity.jobs.shared.recovery.frame_inputs._split_fallback_sections",
                 return_value={"auth": ["bad"], "main": ["main"]},
             ):
                 with mock.patch(
-                    "ethernity.workflows.recovery.frame_inputs._frame_from_fallback_lines",
+                    "ethernity.jobs.shared.recovery.frame_inputs._frame_from_fallback_lines",
                     side_effect=ValueError("invalid"),
                 ):
                     with self.assertRaisesRegex(ValueError, "invalid"):
@@ -247,11 +247,11 @@ class TestFramesIo(unittest.TestCase):
 
     def test_frames_from_fallback_lines_requires_main_section_when_marked(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs._contains_fallback_markers",
+            "ethernity.jobs.shared.recovery.frame_inputs._contains_fallback_markers",
             return_value=True,
         ):
             with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._split_fallback_sections",
+                "ethernity.jobs.shared.recovery.frame_inputs._split_fallback_sections",
                 return_value={"main": [], "auth": []},
             ):
                 with self.assertRaisesRegex(ValueError, "missing MAIN fallback section"):
@@ -344,11 +344,11 @@ class TestFramesIo(unittest.TestCase):
         fallback_frame = self._frame(frame_type=FrameType.KEY_DOCUMENT, doc_id=b"\x34" * DOC_ID_LEN)
         payload_frame = self._frame(frame_type=FrameType.KEY_DOCUMENT, doc_id=b"\x35" * DOC_ID_LEN)
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.frame_from_fallback",
+            "ethernity.jobs.shared.recovery.frame_inputs.frame_from_fallback",
             return_value=fallback_frame,
         ) as fallback_mock:
             with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs.frames_from_payloads",
+                "ethernity.jobs.shared.recovery.frame_inputs.frames_from_payloads",
                 return_value=[payload_frame],
             ) as payload_mock:
                 frames = _frames_from_shard_inputs(
@@ -361,7 +361,7 @@ class TestFramesIo(unittest.TestCase):
 
     def test_frames_from_scan_reports_scan_failures(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             side_effect=QrScanError("boom"),
         ):
             with self.assertRaisesRegex(ValueError, "scan failed"):
@@ -369,7 +369,7 @@ class TestFramesIo(unittest.TestCase):
 
     def test_frames_from_scan_reports_no_payloads(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=[],
         ):
             with self.assertRaisesRegex(NoQrFramesError, "no QR payloads found"):
@@ -377,7 +377,7 @@ class TestFramesIo(unittest.TestCase):
 
     def test_frames_from_scan_preserves_no_qr_classification(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             side_effect=NoQrPayloadsError("no QR codes found in scan inputs"),
         ):
             with self.assertRaisesRegex(NoQrFramesError, "scan failed: no QR codes found"):
@@ -385,14 +385,14 @@ class TestFramesIo(unittest.TestCase):
 
     def test_frames_from_scan_reports_all_invalid_payloads(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=[
                 ScannedQrPayload(data=b"bad-1", source_path=Path("scan.png")),
                 ScannedQrPayload(data=b"bad-2", source_path=Path("scan.png")),
             ],
         ):
             with mock.patch(
-                "ethernity.workflows.recovery.frame_inputs._frame_from_scanned_payload",
+                "ethernity.jobs.shared.recovery.frame_inputs._frame_from_scanned_payload",
                 side_effect=[ValueError("bad one"), ValueError("bad two")],
             ):
                 with self.assertRaisesRegex(ValueError, r"invalid QR payloads \(2\)"):
@@ -402,7 +402,7 @@ class TestFramesIo(unittest.TestCase):
         root_frame = self._frame(doc_id=b"\x31" * DOC_ID_LEN)
         loose_extension = Path("wallet-extension-one.pdf")
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=[
                 ScannedQrPayload(data=encode_frame(root_frame), source_path=Path("root.pdf")),
                 ScannedQrPayload(
@@ -421,7 +421,7 @@ class TestFramesIo(unittest.TestCase):
     def test_frames_from_scan_accepts_raw_frame_bytes(self) -> None:
         frame = self._frame(frame_type=FrameType.AUTH, doc_id=b"\x31" * DOC_ID_LEN, data=b"auth")
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=[ScannedQrPayload(data=encode_frame(frame), source_path=Path("scan.png"))],
         ):
             parsed = frames_from_scan(["scan.png"])
@@ -446,7 +446,7 @@ class TestFramesIo(unittest.TestCase):
             ),
         ]
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=payloads,
         ):
             self.assertEqual(frames_from_scan(["copies", "photo-of-page.png"]), [main, auth])
@@ -465,7 +465,7 @@ class TestFramesIo(unittest.TestCase):
             for index, data in enumerate(companions)
         )
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=payloads,
         ):
             self.assertEqual(frames_from_scan(["folder"]), [main])
@@ -473,7 +473,7 @@ class TestFramesIo(unittest.TestCase):
     def test_companion_payload_does_not_hide_invalid_explicit_frame_payload(self) -> None:
         source = Path("mixed.pdf")
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=[
                 ScannedQrPayload(
                     data=b"<!doctype html><title>Ethernity Recovery Kit</title>",
@@ -496,7 +496,7 @@ class TestFramesIo(unittest.TestCase):
             data=b"auth",
         )
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=[
                 ScannedQrPayload(data=encode_frame(extension_main), source_path=extension_path),
                 ScannedQrPayload(data=encode_frame(extension_auth), source_path=extension_path),
@@ -516,7 +516,7 @@ class TestFramesIo(unittest.TestCase):
             data=b"auth",
         )
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.scan_qr_payloads_with_sources",
+            "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources",
             return_value=[
                 ScannedQrPayload(data=encode_frame(extension_main), source_path=extension_path),
                 ScannedQrPayload(data=encode_frame(extension_auth), source_path=extension_path),
@@ -531,7 +531,7 @@ class TestFramesIo(unittest.TestCase):
         auth = self._frame(frame_type=FrameType.AUTH, doc_id=b"\x40" * DOC_ID_LEN, data=b"auth")
         shard = self._frame(frame_type=FrameType.KEY_DOCUMENT, doc_id=b"\x40" * DOC_ID_LEN)
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.frames_from_scan",
+            "ethernity.jobs.shared.recovery.frame_inputs.frames_from_scan",
             return_value=[main, auth, shard],
         ):
             result = recovery_frames_from_scan(["backup-dir"])
@@ -542,7 +542,7 @@ class TestFramesIo(unittest.TestCase):
     def test_recovery_frames_from_scan_rejects_shard_only_input(self) -> None:
         shard = self._frame(frame_type=FrameType.KEY_DOCUMENT, doc_id=b"\x41" * DOC_ID_LEN)
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.frames_from_scan",
+            "ethernity.jobs.shared.recovery.frame_inputs.frames_from_scan",
             return_value=[shard],
         ):
             with self.assertRaisesRegex(ValueError, "did not contain recovery QR payloads"):
@@ -553,13 +553,13 @@ class TestFramesIo(unittest.TestCase):
             _decode_payload("π".encode())
 
     def test_decode_payload_enforces_char_limit(self) -> None:
-        with mock.patch("ethernity.workflows.recovery.frame_inputs.MAX_QR_PAYLOAD_CHARS", 4):
+        with mock.patch("ethernity.jobs.shared.recovery.frame_inputs.MAX_QR_PAYLOAD_CHARS", 4):
             with self.assertRaisesRegex(ValueError, "MAX_QR_PAYLOAD_CHARS"):
                 _decode_payload("AAAAAA")
 
     def test_read_text_lines_reads_stdin(self) -> None:
         with mock.patch(
-            "ethernity.workflows.recovery.frame_inputs.sys.stdin",
+            "ethernity.jobs.shared.recovery.frame_inputs.sys.stdin",
             new=io.StringIO("a\nb\n"),
         ):
             lines = _read_text_lines("-")

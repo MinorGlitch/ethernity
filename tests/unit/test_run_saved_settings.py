@@ -6,11 +6,12 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.defaults import load_saved_settings_or_problem
+from ethernity.app.desk.preferences import SettingsTaskState, save_settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.saved_defaults import load_saved_settings_or_problem, state_from_saved_defaults
-from ethernity.tasks.settings import SettingsTaskState
-from tests.support.commands import asked_of_the_task
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared.defaults import state_from_saved_defaults
+from tests.support.commands import asked_of_the_task, run_command
 
 
 @pytest.fixture
@@ -31,7 +32,7 @@ def saved_config(tmp_path: Path) -> Path:
         "recover_output": str(tmp_path / "saved-recovered"),
     }.items():
         settings.set_setting_value(key, value)
-    assert settings.execute().ok
+    assert save_settings(settings).problem is None
     return config_path
 
 
@@ -47,8 +48,7 @@ def test_backup_uses_saved_settings_for_omitted_options(monkeypatch, saved_confi
     assert (state.design, state.paper_size) == ("forge", "LETTER")
     assert state.base_dir == tmp_path / "saved-base"
     assert state.output_dir == tmp_path / "saved-out"
-    request = state.to_backup_request()
-    assert (request.shard_threshold, request.shard_count) == (3, 5)
+    assert isinstance(state, BackupRequest)
 
 
 def test_backup_flags_override_saved_settings(monkeypatch, saved_config, tmp_path):
@@ -95,7 +95,7 @@ def test_backup_passphrase_only_flag_overrides_saved_recovery_sheets(monkeypatch
     _, state = asked_of_the_task(monkeypatch, "backup", ["--config", saved_config, *args])
 
     assert state.recovery_method == "single_phrase"
-    assert state.to_backup_request().shard_count is None
+    assert state.facts().recovery is None
 
 
 def test_backup_without_saved_settings_keeps_the_recommended_setup(monkeypatch):
@@ -108,7 +108,6 @@ def test_backup_without_saved_settings_keeps_the_recommended_setup(monkeypatch):
     assert (state.design, state.paper_size) == ("sentinel", "A4")
     assert state.base_dir is None
     assert state.output_dir is None
-    assert state.to_backup_request().output_dir is None
 
 
 @pytest.mark.parametrize(
@@ -116,7 +115,6 @@ def test_backup_without_saved_settings_keeps_the_recommended_setup(monkeypatch):
     [
         ("rebuild", "rebuild"),
         ("replace_recovery_docs", "replace-recovery-docs"),
-        ("kit", "print-kit"),
     ],
 )
 def test_document_commands_use_the_saved_paper_and_design(
@@ -134,6 +132,13 @@ def test_document_commands_use_the_saved_paper_and_design(
     )
 
     assert (state.design, state.paper_size) == ("sentinel", "A5")
+
+
+def test_print_kit_previews_saved_or_explicit_paper_and_design(saved_config: Path) -> None:
+    args = ["--config", saved_config, "print-kit", "--preview"]
+
+    assert "Letter, Forge" in run_command(args).output
+    assert "A5, Sentinel" in run_command([*args, "--design", "sentinel", "--paper", "A5"]).output
 
 
 def test_restore_uses_the_saved_output_folder_unless_one_is_given(
@@ -211,5 +216,10 @@ def test_a_broken_settings_file_gives_the_built_in_settings_and_says_so(tmp_path
     assert problem is not None
     assert (problem.code, problem.severity) == ("SETTINGS_FILE_UNUSABLE", "warning")
     assert "built-in settings" in problem.message
-    assert state_from_saved_defaults(BackupTaskState, {}, settings).facts().recovery is not None
+    assert (
+        state_from_saved_defaults(BackupRequest, {}, settings.values, settings.config_path)
+        .facts()
+        .recovery
+        is not None
+    )
     assert not config_path.exists() or config_path.read_text(encoding="utf-8") == text

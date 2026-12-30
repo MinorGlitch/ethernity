@@ -14,10 +14,9 @@ from random import Random
 
 import pytest
 
-from ethernity.app.desk.add_panel import AddPanel
-from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.add_files import (
-    AddFilesTaskState,
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.panels.add import AddPanel
+from ethernity.app.desk.panels.add_facts import (
     UpdateCount,
     count_update,
     measure_update,
@@ -26,7 +25,10 @@ from ethernity.tasks.add_files import (
     update_documents,
     update_rows,
 )
-from ethernity.tasks.backup_snapshot import BackupSource
+from ethernity.app.desk.printing.page_plan import DocumentRow
+from ethernity.app.desk.widgets.controls import DocumentList
+from ethernity.formats.extension_mode import UpdateMode
+from ethernity.jobs.add_files.request import AddFilesRequest
 from tests.support.backups import FILES, SmallBackup, backup_with_update, small_backup, write_scans
 from tests.support.counting import (
     CountedWork,
@@ -40,12 +42,12 @@ from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
 from tests.support.update_tasks import AddHost
 
-Change = Callable[[AddFilesTaskState], object]
+Change = Callable[[AddFilesRequest], object]
 SIZE = 12_000
 NOISE, OTHER_NOISE, ZEROS = Random(1).randbytes(SIZE), Random(2).randbytes(SIZE), bytes(SIZE)
 
 
-def _make_sheets(state: AddFilesTaskState) -> None:
+def _make_sheets(state: AddFilesRequest) -> None:
     state.create_recovery_sheets = True
 
 
@@ -64,17 +66,21 @@ class CountingDesk:
         self.opened, self.work = opened, work
 
     @property
-    def state(self) -> AddFilesTaskState:
+    def state(self) -> AddFilesRequest:
         return self.opened.tasks.add_files
 
     @property
     def panel(self) -> AddPanel:
         return self.opened.screen.query_one(AddPanel)
 
+    @property
+    def documents(self) -> tuple[DocumentRow, ...]:
+        return self.panel.query_one(DocumentList).documents
+
     async def counted(self) -> None:
         await self.opened.nothing_at_work()
         await self.opened.desk.until(
-            lambda: not any(row.counting for row in self.panel.documents), "the count of the pages"
+            lambda: not any(row.counting for row in self.documents), "the count of the pages"
         )
 
     async def after(self, change: Change, *, check: bool = True) -> Work:
@@ -113,7 +119,7 @@ class CountingDesk:
         assert snapshot is not None
         found = self.new_count()
         plan = found.plan or update_documents(self.state)
-        assert self.panel.documents == update_rows(plan, snapshot, counting=False)
+        assert self.documents == update_rows(plan, snapshot, counting=False)
         assert self.panel.rows == found.rows
         told = "" if found.problem is None else problem_words(found.problem.code)[1]
         assert self.panel.trouble == ("" if found.problem_paths else told)
@@ -121,7 +127,7 @@ class CountingDesk:
 
     @property
     def update_pages(self) -> int | None:
-        return next(row.pages for row in self.panel.documents if row.kind == "backup")
+        return next(row.pages for row in self.documents if row.kind == "backup")
 
 
 @pytest.fixture
@@ -250,7 +256,7 @@ async def test_coming_back_from_another_screen_looks_at_the_files_again(
 async def test_a_backup_that_can_not_be_unlocked_any_more_is_told(
     new: Path, tmp_path: Path, work: CountedWork
 ) -> None:
-    def change(state: AddFilesTaskState) -> None:
+    def change(state: AddFilesRequest) -> None:
         state.passphrase = "another one 4471"
         LAYOUTS["design"](state)
 
@@ -279,7 +285,7 @@ async def test_another_folder_to_keep_paths_from_is_counted(
     (tmp_path / "elsewhere").mkdir()
 
     def keep_from(folder: Path) -> Change:
-        def change(state: AddFilesTaskState) -> None:
+        def change(state: AddFilesRequest) -> None:
             state.base_dir = folder
             LAYOUTS["design"](state)
 
@@ -310,11 +316,11 @@ async def test_a_folder_that_became_the_one_of_the_backup_is_noticed(
 async def test_an_answer_that_does_not_fit_the_backup_is_told(
     new: Path, tmp_path: Path, work: CountedWork
 ) -> None:
-    def expect(state: AddFilesTaskState) -> None:
+    def expect(state: AddFilesRequest) -> None:
         state.expected_head_doc_hash, state.allow_stale_head = "ab" * 32, False
         LAYOUTS["design"](state)
 
-    def allow(state: AddFilesTaskState) -> None:
+    def allow(state: AddFilesRequest) -> None:
         state.expected_head_doc_hash, state.allow_stale_head = None, True
         LAYOUTS["paper"](state)
 

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
+from ethernity.app.desk.preferences import SettingsTaskState, save_settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.backup import service
+from ethernity.jobs.shared import defaults
 from ethernity.run import output
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.tasks.settings import SettingsTaskState
 from tests.support.commands import run_command
 
 BACKUP = ["backup", "--input", "secret.txt"]
@@ -20,12 +22,9 @@ QUORUM_WARNING = "Keep at least 2 of the 5"
 
 @pytest.fixture(autouse=True)
 def _isolated_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(output, "_NO_COLOR_FROM_ENVIRONMENT", False)
-    monkeypatch.setattr(
-        BackupTaskState,
-        "execute",
-        lambda _state: TaskExecutionResult(status="succeeded", message="Backup documents created."),
-    )
+    monkeypatch.setattr(output, "NO_COLOR_FROM_ENVIRONMENT", False)
+    saved = SimpleNamespace(output_paths=(), documents=(), doc_hash=None)
+    monkeypatch.setattr(service, "create_backup", lambda _request: saved)
 
 
 def _config_with(tmp_path: Path, **settings_values: object) -> list[str]:
@@ -34,8 +33,17 @@ def _config_with(tmp_path: Path, **settings_values: object) -> list[str]:
     settings = SettingsTaskState.from_current(config_path)
     for key, value in settings_values.items():
         settings.set_setting_value(key, value)
-    assert settings.execute().ok
+    assert save_settings(settings).problem is None
     return ["--config", str(config_path)]
+
+
+def test_output_and_request_share_the_saved_settings(tmp_path: Path) -> None:
+    options = _config_with(tmp_path, ui_quiet=True)
+    with patch.object(defaults, "get_config_snapshot", wraps=defaults.get_config_snapshot) as read:
+        result = run_command([*options, *BACKUP, "--yes"])
+
+    read.assert_called_once_with(Path(options[1]))
+    assert REVIEW_TABLE_HEADING not in result.output
 
 
 def test_review_tables_are_printed_by_default() -> None:

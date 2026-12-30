@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from ethernity.app.desk.dialogs import Confirm, ErrorDetail, QuitDialog
+from ethernity.app.desk.widgets.dialogs import Confirm, ErrorDetail, QuitDialog
 from tests.support.desk import open_dialog
 from tests.support.samples import SMALLEST_WINDOW
 

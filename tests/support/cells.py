@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, NamedTuple, TypeVar
 
 from rich.cells import cell_len
@@ -26,50 +26,35 @@ from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import Button, ListView, Tabs, Tree
 
-from ethernity.app.desk.app import DeskApp, TaskModels
-from ethernity.app.desk.controls import DocumentList, FileTree, ValueRow
-from ethernity.app.desk.dialogs import DeskScreen
-from ethernity.app.desk.drawing import Drawing as DrawnWidget
-from ethernity.app.desk.key_row import KeyRow
-from ethernity.app.desk.pictures import Canvas, Document, PaperState, Pile, PrintedPage
-from ethernity.app.desk.press import TestedFile, TestFacts
-from ethernity.tasks.models import DocumentKind
-from ethernity.tasks.page_sketch import Mark
-from ethernity.tasks.run_progress import KeyTest
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.execution.progress import KeyTest
+from ethernity.app.desk.pictures.canvas import Canvas
+from ethernity.app.desk.pictures.drawing import Drawing as DrawnWidget
+from ethernity.app.desk.pictures.page import Document
+from ethernity.app.desk.pictures.press import TestFacts
+from ethernity.app.desk.pictures.wall import PaperState, Pile
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.page_sketch import PageSketch
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.widgets.controls import DocumentList, FileTree, ValueRow
+from ethernity.app.desk.widgets.dialogs import DeskScreen
+from ethernity.app.desk.widgets.key_row import KeyRow
+from ethernity.jobs.shared.documents import DocumentKind
 from tests.support.desk import Desk
 from tests.support.samples import Size
 from tests.support.waiting import HANDLED, hear_every_message
 
-
-@dataclass(frozen=True)
-class Band:
-    fill: str
-
-
-@dataclass(frozen=True)
-class CodeSlot:
-    x: float
-    y: float
-    width: float
-    height: float
-
-
-@dataclass(frozen=True)
-class SamplePage:
-    """A printed page with made-up facts, for a test or a picture."""
-
-    title: str = "MAIN DOCUMENT"
-    band: Band | None = None
-    codes: tuple[CodeSlot, ...] = ()
-    paper: str = "#ffffff"
-    ink: str = "#000000"
-    subtitle_ink: str | None = "#9c7f49"
-    rule: str | None = "#000000"
-    width_mm: float = 210
-    height_mm: float = 297
-    marks: tuple[Mark, ...] = ()
-    title_at: tuple[float, float] = (0.07, 0.05)
+SAMPLE_PAGE = PageSketch(
+    width_mm=210,
+    height_mm=297,
+    title="MAIN DOCUMENT",
+    page_number=1,
+    page_count=None,
+    paper="#ffffff",
+    ink="#000000",
+    subtitle_ink="#9c7f49",
+    rule="#000000",
+)
 
 
 @dataclass(frozen=True)
@@ -195,7 +180,7 @@ async def stand(*controls: Widget, size: tuple[int, int] = (120, 36)) -> AsyncIt
 
 
 PAPER, INK = "#fbf6ef", "#0b1a26"
-PAGE = SamplePage(paper=PAPER, ink=INK, rule=None)
+PAGE = replace(SAMPLE_PAGE, paper=PAPER, ink=INK, rule=None)
 # The room that the run screen has for these pictures in windows of 116x34, 120x36, 116x60, 205x54.
 SMALL_ROOM, USUAL_ROOM, HIGH_ROOM, LARGE_ROOM = (61, 27), (65, 29), (61, 53), (150, 47)
 EVERY_ROOM = [SMALL_ROOM, USUAL_ROOM, HIGH_ROOM, LARGE_ROOM]
@@ -221,7 +206,7 @@ def pile(
     return Pile(document=document, label=label, short_label=short_label, state=state)
 
 
-FILES = (TestedFile("deed.pdf", 3000), TestedFile("letter.txt", 1200))
+FILES = (("deed.pdf", 3000), ("letter.txt", 1200))
 
 
 def key_test(
@@ -232,7 +217,7 @@ def key_test(
     key: bool = False,
     is_open: bool = False,
     failed: bool = False,
-    files: Sequence[TestedFile] = FILES,
+    files: Sequence[tuple[str, int]] = FILES,
 ) -> TestFacts:
     """What the run screen gives when the first ``read`` sheets were read."""
 
@@ -393,7 +378,7 @@ def mixed(paper: str, ink: str, part: float) -> str:
     return Color.parse(paper).blend(Color.parse(ink), part).hex.lower()
 
 
-def shades(page: PrintedPage) -> tuple[str, str, str]:
+def shades(page: PageSketch) -> tuple[str, str, str]:
     """The colours of the tile, the loose dots and the corners of the codes on a page."""
     paper, ink = page.paper, page.ink
     assert paper is not None and ink is not None
@@ -421,11 +406,9 @@ def draw_together(asked: Sequence[tuple[Widget, Size]], theme: str = "") -> list
 
 __all__ = [
     "ALL_READ",
-    "Band",
     "CORNER",
     "Cell",
     "Cells",
-    "CodeSlot",
     "DOT",
     "Drawing",
     "EVERY_ROOM",
@@ -441,8 +424,8 @@ __all__ = [
     "OpenStand",
     "PAGE",
     "PAPER",
+    "SAMPLE_PAGE",
     "SMALL_ROOM",
-    "SamplePage",
     "Stand",
     "TILE",
     "USUAL_ROOM",

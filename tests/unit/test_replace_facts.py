@@ -3,24 +3,20 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks.backup_facts import SheetQuorum
-from ethernity.tasks.choices import ChoiceRow
-from ethernity.tasks.held_work import held_work
-from ethernity.tasks.models import TaskExecutionResult, TaskIssue
-from ethernity.tasks.open_backup import (
+from ethernity.app.desk.held_work import held_work
+from ethernity.app.desk.opening.open_backup import (
     BackupSource,
     OpenBackup,
     OpenBackupSnapshot,
     read_backup,
 )
-from ethernity.tasks.replace_recovery_docs import (
+from ethernity.app.desk.panels.replace_facts import (
     CountedSheets,
     NewSheets,
-    ReplaceRecoveryDocsTaskState,
     SheetSet,
     about_the_old_sheets,
     check_new_sheets_folder,
@@ -28,12 +24,20 @@ from ethernity.tasks.replace_recovery_docs import (
     new_sheets,
     new_sheets_folder,
     replace_choices,
-    replace_options,
     replace_readiness,
     replace_to_run,
     step_replace_choice,
 )
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.choices import step_print_choice
+from ethernity.app.desk.widgets.choices import ChoiceRow
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import ReplacementResult, replace_recovery_docs
+from ethernity.jobs.shared.backup_facts import SheetQuorum
+from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.render.backend_dispatch import plan_document_summary
+from ethernity.render.doc_types import DOC_TYPE_SIGNING_KEY_SHARD
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
 THREE = NewSheets(SheetSet.new(2, 3))
@@ -63,9 +67,9 @@ def snapshot_of(backup: OpenBackup) -> OpenBackupSnapshot:
     return backup.snapshot
 
 
-def replacing(backup: OpenBackup) -> ReplaceRecoveryDocsTaskState:
-    state = ReplaceRecoveryDocsTaskState(config_path=DEFAULT_CONFIG_PATH)
-    backup.fill("replace_recovery_docs", state)
+def replacing(backup: OpenBackup) -> ReplacementRecoveryRequest:
+    state = ReplacementRecoveryRequest(config_path=DEFAULT_CONFIG_PATH)
+    backup.activate("replace_recovery_docs", state)
     return state
 
 
@@ -102,22 +106,21 @@ def with_signing_sheets(tmp_path_factory: pytest.TempPathFactory) -> OpenBackup:
     )
 
 
-def rows(state: ReplaceRecoveryDocsTaskState, backup: OpenBackup) -> dict[str, ChoiceRow]:
-    return {
-        row.key: row for row in (*replace_choices(state, backup), *replace_options(state, backup))
-    }
+def rows(state: ReplacementRecoveryRequest, backup: OpenBackup) -> dict[str, ChoiceRow]:
+    choices = replace_choices(state, backup)
+    return {row.key: row for row in (*choices.rows, *choices.options)}
 
 
-def values(state: ReplaceRecoveryDocsTaskState, backup: OpenBackup) -> list[str]:
-    return [row.value for row in replace_choices(state, backup)]
+def values(state: ReplacementRecoveryRequest, backup: OpenBackup) -> list[str]:
+    return [row.value for row in replace_choices(state, backup).rows]
 
 
-def step(state: ReplaceRecoveryDocsTaskState, backup: OpenBackup, key: str, *steps: int) -> None:
+def step(state: ReplacementRecoveryRequest, backup: OpenBackup, key: str, *steps: int) -> None:
     for one in steps:
         assert step_replace_choice(state, backup, key, one) is None
 
 
-def made(result: TaskExecutionResult) -> list[tuple[str, int | None]]:
+def made(result: ReplacementResult) -> list[tuple[str, int | None]]:
     return [(document.kind, document.pages) for document in result.documents]
 
 
@@ -168,7 +171,7 @@ def test_a_missing_sheet_is_printed_again_and_works_with_the_old_ones(
         SheetQuorum(2, 4), (2,), again=True
     )
 
-    result = replace_to_run(state, snapshot_of(by_two_sheets), tmp_path).execute()
+    result = replace_recovery_docs(replace_to_run(state, snapshot_of(by_two_sheets), tmp_path))
 
     assert made(result) == [("sheet", 1)]
     old = by_two_sheets.sheet_files[0]
@@ -180,9 +183,10 @@ def test_a_new_set_opens_the_backup_and_so_do_the_old_sheets(
 ) -> None:
     state = replacing(by_two_sheets)
 
-    result = replace_to_run(state, snapshot_of(by_two_sheets), tmp_path).execute()
+    result = replace_recovery_docs(replace_to_run(state, snapshot_of(by_two_sheets), tmp_path))
 
     assert made(result) == [("sheet", 1)] * 3
+    assert tuple(document.path for document in result.documents) == result.output_paths
     assert {document.path.parent for document in result.documents} == {
         tmp_path / "replacement-recovery-docs"
     }
@@ -198,7 +202,7 @@ def test_the_count_stands_for_what_is_missing_and_a_new_set_when_the_sheets_are_
     again = new_sheets(state, by_two_sheets.snapshot).recovery
     assert again is not None
     assert again.numbers == (2, 4)
-    by_passphrase.fill("replace_recovery_docs", state)
+    by_passphrase.activate("replace_recovery_docs", state)
     assert new_sheets(state, by_passphrase.snapshot) == THREE
 
 
@@ -225,7 +229,15 @@ def test_a_missing_signing_key_sheet_is_printed_again_without_other_sheets(
     step(state, backup, "print", -1)
     assert values(state, backup) == ["none", "none", "none", "only shard 3"]
 
-    result = replace_to_run(state, snapshot_of(backup), tmp_path).execute()
+    with patch(
+        "ethernity.app.desk.printing.page_plan.plan_document_summary", wraps=plan_document_summary
+    ) as layout:
+        counted = count_new_sheets(state, new_sheets(state, backup.snapshot))
+    layout.assert_called_once()
+    assert layout.call_args.args[0].doc_type == DOC_TYPE_SIGNING_KEY_SHARD
+    assert counted.problem is None
+    assert counted.plan.pages == 1
+    result = replace_recovery_docs(replace_to_run(state, snapshot_of(backup), tmp_path))
 
     assert made(result) == [("signing_sheet", 1)]
     # Without sheets for the signing key there would be nothing left to print.
@@ -280,22 +292,32 @@ def test_sheets_that_can_not_be_laid_out_block_with_a_reason() -> None:
 
 
 def test_a_passphrase_that_does_not_fit_is_told_without_it() -> None:
-    state = ReplaceRecoveryDocsTaskState(config_path=DEFAULT_CONFIG_PATH, passphrase="kiwi " * 900)
+    state = ReplacementRecoveryRequest(config_path=DEFAULT_CONFIG_PATH, passphrase="kiwi " * 900)
     counted = count_new_sheets(state, THREE)
     assert counted.problem is not None
+    assert counted.problem.code == "REPLACE_RECOVERY_SHEETS_DO_NOT_FIT"
     assert "kiwi" not in repr(counted)
 
 
+def test_unreadable_sheet_settings_can_be_tried_again(tmp_path: Path) -> None:
+    state = ReplacementRecoveryRequest(config_path=tmp_path / "missing.toml")
+    counted = count_new_sheets(state, THREE)
+    assert counted.problem is not None
+    assert counted.problem.code == "REPLACE_RECOVERY_SHEETS_NOT_COUNTED"
+    assert counted.can_be_tried_again
+
+
 def test_design_and_paper_change_together_with_what_they_can_print() -> None:
-    state = ReplaceRecoveryDocsTaskState()
-    state.step_design(("ledger", "sentinel", "archive"), 1)
+    state = ReplacementRecoveryRequest()
+    settings = SettingsTaskState(options={"render_styles": ("ledger", "sentinel", "archive")})
+    step_print_choice(state, settings, "design", 1)
     assert state.design == "archive"
-    state.next_paper()
-    assert state.paper_size != ReplaceRecoveryDocsTaskState().paper_size
+    step_print_choice(state, settings, "paper_size", 1)
+    assert state.paper_size != ReplacementRecoveryRequest().paper_size
 
 
 def test_only_what_the_user_chose_is_held(by_passphrase: OpenBackup) -> None:
-    state, defaults = ReplaceRecoveryDocsTaskState(), SettingsTaskState()
+    state, defaults = ReplacementRecoveryRequest(), SettingsTaskState()
     assert held_work({"replace_recovery_docs": state}, defaults) == ()
     step(state, by_passphrase, "sheets", 1)
     (held,) = held_work({"replace_recovery_docs": state}, defaults)

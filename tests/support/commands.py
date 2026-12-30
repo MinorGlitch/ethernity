@@ -152,7 +152,7 @@ def asked_of_the_task(
     __tracebackhide__ = True
     states: list[Any] = []
     monkeypatch.setattr(
-        f"ethernity.run.commands.{module}.run_task",
+        f"ethernity.run.commands.{module}._confirm_{module}",
         lambda state, **_options: states.append(state),
     )
     result = run_command(args, input=input, expect=expect)

@@ -7,20 +7,23 @@ import pytest
 from hypothesis import example, given, settings, strategies as st
 from pydantic import ValidationError
 
+from ethernity.app.desk.defaults import follow_saved_settings
+from ethernity.app.desk.held_work import held_work
+from ethernity.app.desk.preferences import SETTINGS, SettingsTaskState, save_settings
+from ethernity.app.desk.screens.backup_choices import key_rows, step_choice
 from ethernity.config import get_config_snapshot
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.encoding.framing import DOC_ID_LEN, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup import BackupDestination, BackupTaskState
-from ethernity.tasks.backup_facts import SheetQuorum
-from ethernity.tasks.kit import PrintKitTaskState
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.saved_defaults import follow_saved_settings
-from ethernity.tasks.settings import SETTING_DESCRIPTORS, SettingsTaskState
-from ethernity.workflows.backup.service import prepare_backup_run
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.backup.request import BackupDestination, BackupRequest
+from ethernity.jobs.backup.service import prepare_backup_run
+from ethernity.jobs.kit.service import KitRequest, check_kit
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.restore.service import RestoreRequest, restore
+from ethernity.jobs.shared.backup_facts import SheetQuorum
+from ethernity.jobs.shared.issues import TaskValidationError
 from tests.support.backups import frame
 
 
@@ -33,119 +36,35 @@ def test_settings_task_rejects_an_unknown_field() -> None:
         SettingsTaskState(made_up_feature=True)
 
 
-def test_backup_task_reports_missing_required_sections() -> None:
-    state = BackupTaskState()
-
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert [issue.code for issue in validation.issues] == [
-        "BACKUP_FILES_REQUIRED",
-    ]
-    assert [(section.key, section.status) for section in validation.sections] == [
-        ("files", "missing"),
-        ("recovery", "ready"),
-        ("print", "ready"),
-        ("output", "ready"),
-        ("advanced", "optional"),
-    ]
-    output_section = next(section for section in validation.sections if section.key == "output")
-    assert output_section.summary == "backup-<id>"
+def test_backup_requires_files() -> None:
+    assert [issue.code for issue in BackupRequest().issues()] == ["BACKUP_FILES_REQUIRED"]
 
 
-def test_backup_task_preview_uses_beginner_language() -> None:
-    state = BackupTaskState(input_paths=[Path("secrets.txt")], output_dir=Path("backup-out"))
-
-    preview = state.preview()
-
-    assert preview.title == "Documents to create"
-    assert [item.label for item in preview.items] == [
-        "Backup pages",
-        "Recovery guide",
-        "3 shards",
-        "Document inventory",
-        "Print setup",
-    ]
-    assert preview.warnings == ()
-    assert state.validate_task().ready
-
-
-def test_backup_task_diagnostics_redact_sensitive_values(tmp_path) -> None:
-    input_path = tmp_path / "secrets.txt"
-    input_text = "hello backup internals"
-    input_path.write_text(input_text, encoding="utf-8")
-    config_path = tmp_path / "config.toml"
-    config_path.write_text(
-        DEFAULT_CONFIG_PATH.read_text(encoding="utf-8").replace(
-            "max_bytes = 1024", "max_bytes = 8"
-        ),
-        encoding="utf-8",
-    )
-    state = BackupTaskState(
-        input_paths=[input_path],
-        output_dir=tmp_path / "backup-out",
-        passphrase="super secret",
-        config_path=config_path,
-    )
-
-    diagnostics = state.diagnostics()
-    block_titles = {block.title for block in diagnostics.blocks}
-    secret_block = next(block for block in diagnostics.blocks if block.title == "Passphrase")
-    manifest_block = next(
-        block for block in diagnostics.blocks if block.title == "Backup metadata (JSON)"
-    )
-    metadata_block = next(
-        block for block in diagnostics.blocks if block.title == "Backup metadata (CBOR)"
-    )
-    signing_seed_block = next(
-        block for block in diagnostics.blocks if block.title == "Signing Private Key (hex)"
-    )
-
-    assert "<masked chars=" in secret_block.content
-    assert not any("super secret" in block.content for block in diagnostics.blocks)
-    assert "Passphrase" in block_titles
-    assert "Backup metadata (JSON)" in block_titles
-    assert "Backup metadata (CBOR)" in block_titles
-    assert "Input entries" in block_titles
-    assert "File data (hex)" in block_titles
-    assert "Backup document (hex)" in block_titles
-    assert "File data (z-base-32)" in block_titles
-    payload_preview = next(
-        block for block in diagnostics.blocks if block.title == "File data (hex)"
-    )
-    assert f"|{input_text[:8]}|" in payload_preview.content
-    assert "... truncated 14 bytes" in payload_preview.content
-    assert "<masked bytes=" in manifest_block.content
-    metadata_redacted = metadata_block.content
-    assert "manifest_cbor_bytes" in metadata_redacted
-    assert '"cbor"' in metadata_redacted
-    assert '"files"' in metadata_redacted
-    assert '"seed": "<masked bytes=' in metadata_redacted
-    assert signing_seed_block.content.startswith("<masked bytes=")
+def test_a_default_backup_with_files_needs_no_warnings() -> None:
+    state = BackupRequest(input_paths=[Path("secrets.txt")], output_dir=Path("backup-out"))
+    assert state.issues() == ()
+    assert state.warnings() == ()
 
 
 def test_a_count_below_the_threshold_is_accepted_only_for_passphrase_recovery() -> None:
-    state = BackupTaskState(recovery_method="single_phrase", shard_count=0)
+    state = BackupRequest(recovery_method="single_phrase", shard_count=0)
 
-    args = state.to_backup_request()
-
-    assert args.shard_threshold is None
-    assert args.shard_count is None
+    assert state.facts().recovery is None
     with pytest.raises(ValidationError, match="count must be at least the threshold"):
-        BackupTaskState(recovery_method="custom_shards", shard_count=0)
+        BackupRequest(recovery_method="custom_shards", shard_count=0)
     with pytest.raises(ValidationError, match="count must be at least the threshold"):
-        BackupTaskState(recovery_method="custom_shards", shard_threshold=3, shard_count=2)
+        BackupRequest(recovery_method="custom_shards", shard_threshold=3, shard_count=2)
     with pytest.raises(ValidationError, match="count must be at least 1"):
-        BackupTaskState(recovery_method="single_phrase", shard_count=-1)
+        BackupRequest(recovery_method="single_phrase", shard_count=-1)
 
 
 def test_backup_task_rejects_invalid_qr_chunk_size() -> None:
     with pytest.raises(ValidationError):
-        BackupTaskState(qr_chunk_size=0)
+        BackupRequest(qr_chunk_size=0)
 
 
 def test_backup_task_exposes_and_validates_advanced_signing_key_options() -> None:
-    state = BackupTaskState(
+    state = BackupRequest(
         input_paths=[Path("secrets.txt")],
         output_dir=Path("backup-out"),
         signing_key_mode="sharded",
@@ -156,111 +75,71 @@ def test_backup_task_exposes_and_validates_advanced_signing_key_options() -> Non
         qr_chunk_size=384,
     )
 
-    validation = state.validate_task()
-    preview = state.preview()
-    args = state.to_backup_request()
-
-    assert validation.ready
-    assert "5 key shards; any 3 can recover the key" in validation.sections[-1].summary
-    assert [item.label for item in preview.items] == [
-        "Backup pages",
-        "Recovery guide",
-        "3 shards",
-        "5 signing-key shards",
-        "Document inventory",
-        "Print setup",
-        "QR density",
-    ]
-    assert args.signing_key_mode == "sharded"
-    assert args.signing_key_shard_threshold == 3
-    assert args.signing_key_shard_count == 5
-    assert args.passphrase_words == 18
-    assert args.base_dir == Path(".")
-    assert args.qr_chunk_size == 384
+    assert state.issues() == ()
+    assert [warning.code for warning in state.warnings()] == ["BACKUP_CUSTOM_QR_DENSITY"]
+    assert state.facts().signing_recovery == SheetQuorum(3, 5)
+    assert state.passphrase_words == 18
+    assert state.base_dir == Path(".")
+    assert state.qr_chunk_size == 384
 
 
 def test_backup_task_rejects_nonprintable_direct_passphrase_but_allows_sharding() -> None:
     with pytest.raises(ValueError, match="manually enterable printable text"):
-        BackupTaskState(recovery_method="single_phrase", passphrase="alpha\nbeta")
+        BackupRequest(recovery_method="single_phrase", passphrase="alpha\nbeta")
 
-    state = BackupTaskState(recovery_method="recommended_shards", passphrase="alpha\nbeta")
+    state = BackupRequest(recovery_method="recommended_shards", passphrase="alpha\nbeta")
 
     assert state.passphrase == "alpha\nbeta"
 
 
 def test_task_models_reject_quorum_counts_above_shamir_limit() -> None:
     with pytest.raises(ValidationError):
-        BackupTaskState(shard_count=256)
+        BackupRequest(shard_count=256)
     with pytest.raises(ValidationError):
-        BackupTaskState(signing_key_shard_threshold=2, signing_key_shard_count=256)
+        BackupRequest(signing_key_shard_threshold=2, signing_key_shard_count=256)
     with pytest.raises(ValidationError):
-        ReplaceRecoveryDocsTaskState(recovery_document_count=256)
+        ReplacementRecoveryRequest(recovery_document_count=256)
     with pytest.raises(ValidationError):
-        ReplaceRecoveryDocsTaskState(
+        ReplacementRecoveryRequest(
             signing_key_recovery_threshold=2,
             signing_key_recovery_count=256,
         )
 
 
 def test_backup_task_blocks_incompatible_signing_key_options() -> None:
-    state = BackupTaskState(
+    state = BackupRequest(
         input_paths=[Path("secrets.txt")],
         output_dir=Path("backup-out"),
         recovery_method="single_phrase",
         signing_key_mode="sharded",
     )
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert [issue.code for issue in validation.issues] == [
+    assert [issue.code for issue in state.issues()] == [
         "BACKUP_SIGNING_KEY_SHARDS_REQUIRE_RECOVERY_DOCS"
     ]
 
 
-def test_restore_task_reports_missing_required_sections() -> None:
-    state = RestoreTaskState()
-
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert [issue.code for issue in validation.issues] == [
+def test_restore_needs_a_source_unlock_inputs_and_a_destination() -> None:
+    assert [issue.code for issue in RestoreRequest().issues()] == [
         "RESTORE_SOURCE_REQUIRED",
         "RESTORE_UNLOCK_REQUIRED",
         "RESTORE_OUTPUT_REQUIRED",
     ]
-    assert [(section.key, section.status) for section in validation.sections] == [
-        ("source", "missing"),
-        ("unlock", "missing"),
-        ("target", "ready"),
-        ("output", "missing"),
-    ]
 
 
 def test_restore_task_ready_with_scans_passphrase_and_output() -> None:
-    state = RestoreTaskState(
+    state = RestoreRequest(
         source_paths=[Path("scans")],
         passphrase="secret",
         output_path=Path("recovered"),
     )
 
-    validation = state.validate_task()
-    preview = state.preview()
-
-    assert validation.ready
-    assert preview.title == "Files to restore"
-    assert [item.label for item in preview.items] == [
-        "Backup source",
-        "Latest fingerprint",
-        "Unlock",
-        "Version",
-        "Signature check",
-        "Verification source",
-    ]
+    assert state.issues() == ()
+    assert state.warnings() == ()
 
 
 def test_restore_task_exposes_signature_source_and_unsigned_policy() -> None:
-    state = RestoreTaskState(
+    state = RestoreRequest(
         source_paths=[Path("scans")],
         passphrase="secret",
         output_path=Path("recovered"),
@@ -268,77 +147,61 @@ def test_restore_task_exposes_signature_source_and_unsigned_policy() -> None:
         allow_unsigned=True,
     )
 
-    validation = state.validate_task()
-    details = {item.label: item.detail for item in state.preview().items}
+    assert state.issues() == ()
+    assert [warning.code for warning in state.warnings()] == ["RESTORE_UNSIGNED_ALLOWED"]
     args = state.to_recovery_request()
-
-    assert validation.ready
-    assert details["Verification source"] == "Signature text: auth.txt"
-    assert details["Signature check"] == "Unsigned legacy backups allowed"
     assert args.auth_text_file == Path("auth.txt")
     assert args.auth_payloads_file is None
     assert args.allow_unsigned
 
 
 def test_restore_task_accepts_pasted_recovery_text() -> None:
-    state = RestoreTaskState(
+    state = RestoreRequest(
         recovery_text=_fallback_text_frame(),
         passphrase="secret",
         output_path=Path("recovered"),
     )
 
-    validation = state.validate_task()
+    assert state.issues() == ()
     args = state.to_recovery_request()
-
-    assert validation.ready
     assert args.recovery_text_file is None
     assert len(args.frames) == 1
 
 
-def test_restore_task_rejects_conflicting_signature_source_inputs() -> None:
-    state = RestoreTaskState(
+def test_restore_rejects_conflicting_signature_source_inputs(tmp_path: Path) -> None:
+    destination = tmp_path / "recovered"
+    state = RestoreRequest(
         source_paths=[Path("scans")],
         passphrase="secret",
-        output_path=Path("recovered"),
+        output_path=destination,
         auth_text_file=Path("auth.txt"),
         auth_payloads_file=Path("auth-payloads.json"),
     )
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert "RESTORE_SIGNATURE_SOURCE_CONFLICT" in [issue.code for issue in validation.issues]
+    (issue,) = state.issues()
+    assert issue.code == "RESTORE_SIGNATURE_SOURCE_CONFLICT"
+    with pytest.raises(TaskValidationError) as refused:
+        restore(state)
+    assert (refused.value.code, refused.value.section) == (issue.code, "source")
+    assert not destination.exists()
 
 
 def test_print_kit_task_is_ready_with_default_output() -> None:
-    state = PrintKitTaskState()
+    state = KitRequest()
 
-    validation = state.validate_task()
-    preview = state.preview()
-
-    assert validation.ready
-    assert preview.title == "Offline recovery kit to create"
-    assert [section.key for section in validation.sections] == [
-        "output",
-        "layout",
-        "variant",
-        "qr",
-    ]
+    assert check_kit(state) is None
     assert str(state.output_path) == "recovery_kit_qr.pdf"
 
 
 def test_print_kit_task_rejects_invalid_chunk_size() -> None:
     with pytest.raises(ValidationError):
-        PrintKitTaskState(chunk_size=0)
+        KitRequest(chunk_size=0)
 
 
 def test_add_files_task_reports_missing_required_sections() -> None:
-    state = AddFilesTaskState()
+    state = AddFilesRequest()
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert [issue.code for issue in validation.issues] == [
+    assert [issue.code for issue in state.issues()] == [
         "ADD_FILES_SOURCE_REQUIRED",
         "ADD_FILES_INPUT_REQUIRED",
         "ADD_FILES_UNLOCK_REQUIRED",
@@ -346,7 +209,7 @@ def test_add_files_task_reports_missing_required_sections() -> None:
 
 
 def test_add_files_task_ready_with_documents_files_and_passphrase() -> None:
-    state = AddFilesTaskState(
+    state = AddFilesRequest(
         source_paths=[Path("backup-out")],
         output_dir=Path("update-out"),
         allow_stale_head=True,
@@ -354,26 +217,20 @@ def test_add_files_task_ready_with_documents_files_and_passphrase() -> None:
         passphrase="secret",
     )
 
-    validation = state.validate_task()
-    preview = state.preview()
-
-    assert validation.ready
-    assert preview.title == "Backup update to create"
-    args = state.to_add_files_request()
-    assert args.scan_paths == ("backup-out",)
-    assert args.output_dir == "update-out"
-    assert args.allow_stale_head
-    assert args.input_paths == ("new-file.txt",)
+    assert state.issues() == ()
+    assert [warning.code for warning in state.warnings()] == ["ADD_FILES_STALE_SOURCE_ACCEPTED"]
+    assert state.resolved_output_dir() == Path("update-out")
+    assert state.new_files == (Path("new-file.txt"),)
 
 
 def test_add_files_task_rejects_removed_folder_identity_field() -> None:
     with pytest.raises(ValidationError, match="extra_forbidden"):
-        AddFilesTaskState(backup_folder=Path("backup-out"))
+        AddFilesRequest(backup_folder=Path("backup-out"))
 
 
 def test_a_refused_add_files_task_does_not_repeat_what_it_was_given() -> None:
     with pytest.raises(ValidationError) as refused:
-        AddFilesTaskState(passphrase="s3cret", recovery_threshold=4)
+        AddFilesRequest(passphrase="s3cret", recovery_threshold=4)
 
     assert "s3cret" not in str(refused.value)
 
@@ -387,41 +244,37 @@ def test_a_refused_add_files_task_does_not_repeat_what_it_was_given() -> None:
     ],
 )
 def test_add_files_requires_freshness_for_every_document_source(source) -> None:
-    state = AddFilesTaskState(
+    state = AddFilesRequest(
         **source,
         input_paths=[Path("new-file.txt")],
         passphrase="secret",
         output_dir=Path("update-out"),
     )
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert len(validation.issues) == 1
-    assert validation.issues[0].code == "ADD_FILES_HEAD_TRUST_REQUIRED"
+    assert [issue.code for issue in state.issues()] == ["ADD_FILES_HEAD_TRUST_REQUIRED"]
 
     state.allow_stale_head = True
-    assert state.validate_task().ready
+    assert state.issues() == ()
     state.allow_stale_head = False
     state.expected_head_doc_hash = "ab" * 32
-    assert state.validate_task().ready
+    assert state.issues() == ()
 
 
 def test_add_files_automatic_destination_is_deferred_until_verified_review() -> None:
-    state = AddFilesTaskState(
+    state = AddFilesRequest(
         source_paths=[Path("documents")],
         input_paths=[Path("new-file.txt")],
         passphrase="secret",
         allow_stale_head=True,
     )
 
-    assert state.validate_task().ready
+    assert state.issues() == ()
     assert state.resolved_output_dir() is None
-    assert state.to_add_files_request().output_dir is None
+    assert state.output_dir is None
 
 
 def test_add_files_task_decodes_pasted_text_and_forwards_signature_source() -> None:
-    state = AddFilesTaskState(
+    state = AddFilesRequest(
         recovery_text=_fallback_text_frame(),
         auth_text_file=Path("signature.txt"),
         input_paths=[Path("new-file.txt")],
@@ -430,18 +283,18 @@ def test_add_files_task_decodes_pasted_text_and_forwards_signature_source() -> N
         allow_stale_head=True,
     )
 
-    request = state.to_add_files_request()
-
-    assert state.validate_task().ready
-    assert len(request.frames) == 1
-    assert request.frames[0].frame_type == FrameType.MAIN_DOCUMENT
-    assert request.auth_text_file == "signature.txt"
-    assert request.scan_paths == ()
-    assert request.recovery_text_file is None
+    assert state.issues() == ()
+    selection = state.source_selection()
+    assert selection is not None and selection.parsed_text is not None
+    (frame,) = selection.parsed_text.require_frames()
+    assert frame.frame_type == FrameType.MAIN_DOCUMENT
+    assert selection.auth_text_file == Path("signature.txt")
+    assert selection.scan_paths == ()
+    assert selection.recovery_text_file is None
 
 
 def test_add_files_task_preserves_mixed_document_carriers() -> None:
-    state = AddFilesTaskState(
+    state = AddFilesRequest(
         source_paths=[Path("renamed-root.pdf"), Path("scanned-update.png")],
         recovery_text=_fallback_text_frame(),
         recovery_text_file=Path("transcribed.txt"),
@@ -452,20 +305,17 @@ def test_add_files_task_preserves_mixed_document_carriers() -> None:
         expected_head_doc_hash="ab" * 32,
     )
 
-    request = state.to_add_files_request()
-    source_request = state.source_assessment_request()
-
-    assert state.validate_task().ready
-    assert source_request is not None
-    assert source_request.source_kind == "recovery_inputs"
-    assert request.scan_paths == ("renamed-root.pdf", "scanned-update.png")
-    assert len(request.frames) == 1
-    assert request.recovery_text_file == "transcribed.txt"
-    assert request.payloads_file == "payloads.txt"
+    assert state.issues() == ()
+    source = state.source_assessment_request()
+    assert source is not None and source.source_kind == "recovery_inputs"
+    assert source.scan_paths == (Path("renamed-root.pdf"), Path("scanned-update.png"))
+    assert source.parsed_text is not None and len(source.parsed_text.require_frames()) == 1
+    assert source.recovery_text_file == Path("transcribed.txt")
+    assert source.payloads_file == Path("payloads.txt")
 
 
 def test_add_files_task_exposes_advanced_update_options() -> None:
-    state = AddFilesTaskState(
+    state = AddFilesRequest(
         source_paths=[Path("backup-out")],
         output_dir=Path("update-out"),
         input_paths=[Path("new-file.txt")],
@@ -475,38 +325,22 @@ def test_add_files_task_exposes_advanced_update_options() -> None:
         qr_chunk_size=384,
     )
 
-    validation = state.validate_task()
-    preview = state.preview()
-    args = state.to_add_files_request()
-
-    assert validation.ready
-    assert validation.sections[-1].key == "advanced"
-    assert "No new shards" in validation.sections[-1].summary
-    assert [item.label for item in preview.items] == [
-        "Backup source",
-        "Files",
-        "Unlock",
-        "Destination",
-        "Backup version",
-        "Verification source",
-        "Shards",
-        "Update mode",
-        "New documents",
-        "QR density",
-    ]
-    assert args.base_directory == "."
-    assert args.expected_head_doc_hash == "ab" * 32
-    assert args.qr_chunk_size == 384
+    assert state.issues() == ()
+    assert [warning.code for warning in state.warnings()] == ["ADD_FILES_CUSTOM_QR_DENSITY"]
+    assert state.new_sheets is None
+    assert state.resolved_base_dir() == Path(".")
+    assert state.expected_head_doc_hash == "ab" * 32
+    assert state.qr_chunk_size == 384
 
 
 def test_add_files_task_rejects_invalid_qr_chunk_size() -> None:
     with pytest.raises(ValidationError):
-        AddFilesTaskState(qr_chunk_size=0)
+        AddFilesRequest(qr_chunk_size=0)
 
 
 def test_add_files_task_rejects_invalid_recovery_sheet_quorum() -> None:
     with pytest.raises(ValidationError):
-        AddFilesTaskState(
+        AddFilesRequest(
             create_recovery_sheets=True,
             recovery_threshold=4,
             recovery_sheet_count=3,
@@ -514,12 +348,9 @@ def test_add_files_task_rejects_invalid_recovery_sheet_quorum() -> None:
 
 
 def test_rebuild_task_reports_missing_required_sections() -> None:
-    state = RebuildTaskState()
+    state = RebuildRequest()
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert [issue.code for issue in validation.issues] == [
+    assert [issue.code for issue in state.issues()] == [
         "REBUILD_SOURCE_REQUIRED",
         "REBUILD_UNLOCK_REQUIRED",
         "REBUILD_OUTPUT_REQUIRED",
@@ -527,23 +358,23 @@ def test_rebuild_task_reports_missing_required_sections() -> None:
 
 
 def test_rebuild_folder_import_requires_an_explicit_freshness_basis() -> None:
-    state = RebuildTaskState(
+    state = RebuildRequest(
         backup_folder=Path("renamed-documents"),
         passphrase="secret",
         output_dir=Path("rebuilt"),
     )
 
-    assert [issue.code for issue in state.validate_task().issues] == ["REBUILD_HEAD_TRUST_REQUIRED"]
+    assert [issue.code for issue in state.issues()] == ["REBUILD_HEAD_TRUST_REQUIRED"]
 
     state.expected_head_doc_hash = "ab" * 32
-    assert state.validate_task().ready
+    assert state.issues() == ()
     state.expected_head_doc_hash = None
     state.allow_stale_head = True
-    assert state.validate_task().ready
+    assert state.issues() == ()
 
 
-def test_rebuild_task_shows_and_requests_what_was_chosen() -> None:
-    state = RebuildTaskState(
+def test_rebuild_keeps_the_chosen_signature_source_and_warns_about_print_settings() -> None:
+    state = RebuildRequest(
         backup_folder=Path("backup-out"),
         allow_stale_head=True,
         passphrase="secret",
@@ -552,30 +383,27 @@ def test_rebuild_task_shows_and_requests_what_was_chosen() -> None:
         qr_chunk_size=384,
     )
 
-    validation = state.validate_task()
-    preview = state.preview()
-    details = {item.label: item.detail for item in preview.items}
-    args = state.to_rebuild_request()
-
-    assert validation.ready
-    assert preview.title == "Rebuilt backup to create"
-    assert details["Credentials"] == "Same passphrase; embedded signing key preserved"
-    assert details["Verification source"] == "Signature payload: auth-payloads.json"
-    assert details["QR density"] == "384 bytes"
-    assert args.backup_folder == Path("backup-out")
-    assert args.output_dir == Path("rebuilt")
-    assert args.auth_text_file is None
-    assert args.auth_payloads_file == Path("auth-payloads.json")
-    assert args.qr_chunk_size == 384
+    assert state.issues() == ()
+    assert [warning.code for warning in state.warnings()] == [
+        "REBUILD_STALE_SOURCE_ACCEPTED",
+        "REBUILD_CUSTOM_QR_DENSITY",
+    ]
+    source = state.source_selection()
+    assert source is not None
+    assert source.backup_folder == Path("backup-out")
+    assert source.auth_text_file is None
+    assert source.auth_payloads_file == Path("auth-payloads.json")
+    assert state.output_dir == Path("rebuilt")
+    assert state.qr_chunk_size == 384
 
 
 def test_rebuild_task_rejects_invalid_qr_chunk_size() -> None:
     with pytest.raises(ValidationError):
-        RebuildTaskState(qr_chunk_size=0)
+        RebuildRequest(qr_chunk_size=0)
 
 
 def test_rebuild_task_rejects_conflicting_signature_source_inputs() -> None:
-    state = RebuildTaskState(
+    state = RebuildRequest(
         backup_folder=Path("backup-out"),
         allow_stale_head=True,
         passphrase="secret",
@@ -584,19 +412,13 @@ def test_rebuild_task_rejects_conflicting_signature_source_inputs() -> None:
         auth_payloads_file=Path("auth-payloads.json"),
     )
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert "REBUILD_SIGNATURE_SOURCE_CONFLICT" in [issue.code for issue in validation.issues]
+    assert [issue.code for issue in state.issues()] == ["REBUILD_SIGNATURE_SOURCE_CONFLICT"]
 
 
 def test_replace_recovery_docs_task_reports_missing_required_sections() -> None:
-    state = ReplaceRecoveryDocsTaskState()
+    state = ReplacementRecoveryRequest()
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert [issue.code for issue in validation.issues] == [
+    assert [issue.code for issue in state.issues()] == [
         "REPLACE_RECOVERY_SOURCE_REQUIRED",
         "REPLACE_RECOVERY_UNLOCK_REQUIRED",
         "REPLACE_RECOVERY_OUTPUT_REQUIRED",
@@ -604,29 +426,27 @@ def test_replace_recovery_docs_task_reports_missing_required_sections() -> None:
 
 
 def test_replace_recovery_docs_task_ready_with_scan_passphrase_and_output() -> None:
-    state = ReplaceRecoveryDocsTaskState(
+    state = ReplacementRecoveryRequest(
         source_paths=[Path("scans")],
         passphrase="secret",
         output_dir=Path("replacement-docs"),
         allow_stale_head=True,
     )
 
-    validation = state.validate_task()
-    preview = state.preview()
-
-    assert validation.ready
-    assert preview.title == "Replacement shards to create"
-    args = state.to_replacement_recovery_request()
-    assert args.scan_paths == (Path("scans"),)
-    assert args.output_dir == Path("replacement-docs")
-    assert args.shard_threshold == 2
-    assert args.shard_count == 3
-    assert args.create_passphrase_shards
-    assert not args.create_signing_key_shards
+    assert state.issues() == ()
+    assert [warning.code for warning in state.warnings()] == [
+        "REPLACE_RECOVERY_STALE_SOURCE_ACCEPTED",
+        "REPLACE_RECOVERY_SIGNING_KEY_RECOVERY_OFF",
+    ]
+    assert state.source_paths == [Path("scans")]
+    assert state.output_dir == Path("replacement-docs")
+    assert (state.recovery_threshold, state.recovery_document_count) == (2, 3)
+    assert state.create_passphrase_recovery
+    assert not state.makes_signing_key_sheets
 
 
 def test_replace_recovery_docs_signing_key_count_enables_signing_key_replacements() -> None:
-    state = ReplaceRecoveryDocsTaskState(
+    state = ReplacementRecoveryRequest(
         payloads_file=Path("main_payloads.txt"),
         recovery_payload_files=[Path("recovery_payloads.txt")],
         signing_key_recovery_payload_files=[Path("signing_payloads.txt")],
@@ -635,34 +455,29 @@ def test_replace_recovery_docs_signing_key_count_enables_signing_key_replacement
         signing_key_replacement_count=1,
     )
 
-    args = state.to_replacement_recovery_request()
-    preview = state.preview()
-
-    assert not args.create_passphrase_shards
-    assert args.create_signing_key_shards
-    assert args.signing_key_replacement_count == 1
-    assert args.signing_key_shard_payload_files == (Path("signing_payloads.txt"),)
-    assert any(item.label == "Existing key payloads" for item in preview.items)
+    assert state.issues() == ()
+    assert not state.create_passphrase_recovery
+    assert state.makes_signing_key_sheets
+    assert state.signing_key_replacement_count == 1
+    assert state.signing_key_recovery_payload_files == [Path("signing_payloads.txt")]
 
 
 def test_replace_recovery_docs_accepts_pasted_recovery_text() -> None:
-    state = ReplaceRecoveryDocsTaskState(
+    state = ReplacementRecoveryRequest(
         recovery_text=_fallback_text_frame(),
         passphrase="secret",
         output_dir=Path("replacement-docs"),
     )
 
-    validation = state.validate_task()
-    args = state.to_replacement_recovery_request()
-
-    assert validation.ready
-    assert args.recovery_text_file is None
-    assert len(args.frames) == 1
-    assert args.input_label == "Pasted recovery text"
+    assert state.issues() == ()
+    source = state.source_selection()
+    assert source is not None and source.source_kind == "recovery_text"
+    assert source.recovery_text_file is None
+    assert source.parsed_text is not None and len(source.parsed_text.require_frames()) == 1
 
 
-def test_replace_recovery_docs_signing_key_recovery_outputs_preview_and_args() -> None:
-    state = ReplaceRecoveryDocsTaskState(
+def test_replace_recovery_docs_uses_the_chosen_signing_key_quorum() -> None:
+    state = ReplacementRecoveryRequest(
         payloads_file=Path("main_payloads.txt"),
         recovery_payload_files=[Path("recovery_payloads.txt")],
         output_dir=Path("replacement-docs"),
@@ -671,13 +486,9 @@ def test_replace_recovery_docs_signing_key_recovery_outputs_preview_and_args() -
         signing_key_recovery_count=5,
     )
 
-    preview = state.preview()
-    args = state.to_replacement_recovery_request()
-
-    assert any(item.label == "Signing-key shards" for item in preview.items)
-    assert args.create_signing_key_shards
-    assert args.signing_key_shard_threshold == 3
-    assert args.signing_key_shard_count == 5
+    assert state.issues() == ()
+    assert state.makes_signing_key_sheets
+    assert state.signing_key_recovery_quorum() == (3, 5)
 
 
 def test_settings_task_reports_unsupported_design() -> None:
@@ -689,16 +500,13 @@ def test_settings_task_reports_unsupported_design() -> None:
         options={"render_styles": ("sentinel",)},
     )
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert [issue.code for issue in validation.issues] == ["SETTINGS_UNSUPPORTED_VALUE"]
+    assert [issue.code for issue in state.errors()] == ["SETTINGS_UNSUPPORTED_VALUE"]
 
 
 def test_settings_descriptors_cover_config_snapshot() -> None:
     snapshot = get_config_snapshot(DEFAULT_CONFIG_PATH)
 
-    descriptor_paths = {descriptor.path for descriptor in SETTING_DESCRIPTORS}
+    descriptor_paths = {setting.path for setting in SETTINGS.values()}
 
     assert descriptor_paths == _leaf_paths(snapshot.values)
 
@@ -709,23 +517,20 @@ def test_settings_task_validates_extension_chunking_profile() -> None:
     state.set_setting_value("extension_chunk_min", 64 * 1024)
     state.set_setting_value("extension_chunk_max", 128 * 1024)
 
-    validation = state.validate_task()
-
-    assert not validation.ready
-    assert [issue.code for issue in validation.issues] == ["SETTINGS_EXTENSION_CHUNKING_INVALID"]
+    assert [issue.code for issue in state.errors()] == ["SETTINGS_EXTENSION_CHUNKING_INVALID"]
 
 
-def test_settings_task_warns_once_for_custom_extension_chunking_profile() -> None:
-    state = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
+def test_settings_task_saves_a_custom_extension_chunking_profile(tmp_path) -> None:
+    config_path = tmp_path / "config.toml"
+    config_path.write_bytes(DEFAULT_CONFIG_PATH.read_bytes())
+    state = SettingsTaskState.from_current(config_path)
     state.set_setting_value("extension_chunk_target", 32 * 1024)
     state.set_setting_value("extension_chunk_min", 8 * 1024)
     state.set_setting_value("extension_chunk_max", 128 * 1024)
 
-    validation = state.validate_task()
-
-    assert validation.ready
-    assert [issue.code for issue in validation.issues] == ["SETTINGS_RISKY_CUSTOM_VALUE"]
-    assert validation.issues[0].section == "extension_chunk_target"
+    assert not state.errors()
+    assert save_settings(state).problem is None
+    assert get_config_snapshot(config_path).values["extension"] == state.values["extension"]
 
 
 def test_settings_task_writes_common_defaults(tmp_path) -> None:
@@ -736,11 +541,12 @@ def test_settings_task_writes_common_defaults(tmp_path) -> None:
     state.set_setting_value("page_size", "LETTER")
     state.set_setting_value("backup_output_dir", "backup-out")
 
-    result = state.execute()
+    result = save_settings(state)
     snapshot = get_config_snapshot(config_path)
 
-    assert result.message == "Settings saved."
-    assert result.output_paths == (config_path,)
+    assert result.problem is None
+    assert not result.settings.save_pending
+    assert result.settings.file_path == config_path
     assert snapshot.values["page"]["size"] == "LETTER"
     assert snapshot.values["defaults"]["backup"]["output_dir"] == "backup-out"
 
@@ -754,7 +560,7 @@ def _leaf_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, .
     return {prefix}
 
 
-def _choices(state: BackupTaskState) -> tuple[dict[str, object], set[str]]:
+def _choices(state: BackupRequest) -> tuple[dict[str, object], set[str]]:
     return state.model_dump(), set(state.model_fields_set)
 
 
@@ -770,7 +576,7 @@ def _choices(state: BackupTaskState) -> tuple[dict[str, object], set[str]]:
     ],
 )
 def test_a_refused_choice_leaves_the_backup_as_it_was(change) -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_sheet_count(5)
     state.set_own_passphrase("private words")
     before = _choices(state)
@@ -805,24 +611,26 @@ STEPS = st.tuples(
 @example([("set_own_passphrase", "private\nwords"), ("sheets", -1), ("set_sheet_count", 0)])
 @settings(deadline=None)
 def test_no_order_of_choices_gives_a_backup_that_can_not_be_made(choices) -> None:
-    state = BackupTaskState(input_paths=[Path("note.txt")])
+    state = BackupRequest(input_paths=[Path("note.txt")])
 
+    defaults = SettingsTaskState()
     for name, value in choices:
         before = _choices(state)
         if name.startswith("set_"):
             issue = getattr(state, name)(value)
         else:
-            issue = state.step_choice(name, value)
+            issue = step_choice(state, name, value, defaults)
 
         assert issue is None or _choices(state) == before
         assert "private" not in repr(issue)
-        assert "private" not in repr((state.choice_rows("key"), state.held_words()))
-        assert state.validate_task().issues == ()
-        assert BackupTaskState.model_validate(state.model_dump()).model_dump() == state.model_dump()
+        assert "private" not in repr(key_rows(state, defaults))
+        assert "private" not in repr(held_work({"backup": state}, defaults))
+        assert state.issues() == ()
+        assert BackupRequest.model_validate(state.model_dump()).model_dump() == state.model_dump()
 
 
 def test_choices_that_need_sheets_are_refused_without_them() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_sheet_count(0)
     before = _choices(state)
 
@@ -838,28 +646,28 @@ def test_choices_that_need_sheets_are_refused_without_them() -> None:
 def test_choosing_a_number_of_sheets_sets_everything_that_goes_with_it(
     count: int, method: str, needed: int
 ) -> None:
-    state = BackupTaskState(input_paths=[Path("note.txt")])
+    state = BackupRequest(input_paths=[Path("note.txt")])
     state.set_sheet_count(7)
     assert state.set_sheet_count(count) is None
 
     recovery = state.facts().recovery
     assert recovery is not None
     assert (state.recovery_method, recovery.total, recovery.required) == (method, count, needed)
-    assert (state.to_backup_request().shard_count, state.validate_task().issues) == (count, ())
+    assert (state.shard_count, state.issues()) == (count, ())
 
 
-def _quorum(state: BackupTaskState) -> tuple[int, int]:
+def _quorum(state: BackupRequest) -> tuple[int, int]:
     recovery = state.facts().recovery
     return (recovery.required, recovery.total) if recovery else (0, 0)
 
 
-def _step(state: BackupTaskState, key: str, *steps: int) -> None:
+def _step(state: BackupRequest, key: str, *steps: int) -> None:
     for step in steps:
-        assert state.step_choice(key, step) is None
+        assert step_choice(state, key, step, SettingsTaskState()) is None
 
 
 def test_fewer_sheets_and_then_more_again_need_as_many_as_before() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
 
     _step(state, "sheets", -1, -1, -1, 1, 1, 1)
 
@@ -867,7 +675,7 @@ def test_fewer_sheets_and_then_more_again_need_as_many_as_before() -> None:
 
 
 def test_more_sheets_bring_back_the_number_needed_that_was_chosen() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_sheet_count(5)
     state.set_needed(4)
 
@@ -880,7 +688,7 @@ def test_more_sheets_bring_back_the_number_needed_that_was_chosen() -> None:
 
 
 def test_a_copy_of_a_backup_remembers_how_many_were_needed() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_sheet_count(1)
 
     copy = state.model_copy(deep=True)
@@ -890,7 +698,7 @@ def test_a_copy_of_a_backup_remembers_how_many_were_needed() -> None:
 
 
 def test_a_new_choice_of_how_many_are_needed_replaces_the_one_before() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     _step(state, "sheets", -1, -1, 1)
     state.set_needed(1)
 
@@ -900,7 +708,7 @@ def test_a_new_choice_of_how_many_are_needed_replaces_the_one_before() -> None:
 
 
 def test_a_refused_number_needed_forgets_nothing() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_sheet_count(1)
     assert state.set_needed(2) is not None
 
@@ -910,7 +718,7 @@ def test_a_refused_number_needed_forgets_nothing() -> None:
 
 
 def test_fewer_signing_key_sheets_and_then_more_need_as_many_as_before() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_signing_key("sharded")
 
     _step(state, "signing_sheets", -1, -1, 1, 1)
@@ -926,7 +734,7 @@ def test_fewer_signing_key_sheets_and_then_more_need_as_many_as_before() -> None
 
 
 def test_no_sheets_puts_the_signing_key_back_in_the_backup() -> None:
-    state = BackupTaskState(input_paths=[Path("note.txt")])
+    state = BackupRequest(input_paths=[Path("note.txt")])
     state.set_signing_key("sharded")
     state.signing_key_shard_threshold = 1
     state.signing_key_shard_count = 2
@@ -935,11 +743,11 @@ def test_no_sheets_puts_the_signing_key_back_in_the_backup() -> None:
 
     assert state.facts().recovery is None
     assert state.signing_key_mode == "embedded"
-    assert state.validate_task().issues == ()
+    assert state.issues() == ()
 
 
 def test_the_signing_key_gets_its_own_sheets_back_with_the_recovery_sheets() -> None:
-    state = BackupTaskState(
+    state = BackupRequest(
         signing_key_mode="sharded", signing_key_shard_threshold=2, signing_key_shard_count=5
     )
 
@@ -949,11 +757,11 @@ def test_the_signing_key_gets_its_own_sheets_back_with_the_recovery_sheets() -> 
     _step(copy, "sheets", 3)
 
     assert copy.facts().signing_recovery == SheetQuorum(2, 5)
-    assert [issue.section for issue in copy.validate_task().issues] == ["files"]
+    assert [issue.section for issue in copy.issues()] == ["files"]
 
 
 def test_a_signing_key_in_the_backup_stays_there_when_sheets_come_back() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_signing_key("sharded")
     state.set_signing_key("embedded")
 
@@ -970,7 +778,7 @@ def test_a_signing_key_in_the_backup_stays_there_when_sheets_come_back() -> None
 
 
 def test_the_signing_key_keeps_the_numbers_of_its_own_sheets() -> None:
-    state = BackupTaskState(
+    state = BackupRequest(
         signing_key_mode="sharded", signing_key_shard_threshold=2, signing_key_shard_count=5
     )
 
@@ -982,7 +790,7 @@ def test_the_signing_key_keeps_the_numbers_of_its_own_sheets() -> None:
 
 
 def test_a_passphrase_that_can_not_be_written_down_is_refused() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_sheet_count(0)
     before = _choices(state)
 
@@ -994,7 +802,7 @@ def test_a_passphrase_that_can_not_be_written_down_is_refused() -> None:
 
 
 def test_a_path_that_no_disk_can_have_can_be_unmarked() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     folder = Path("/bad\0name")
     state.mark(folder)
 
@@ -1005,7 +813,7 @@ def test_a_path_that_no_disk_can_have_can_be_unmarked() -> None:
 
 
 def test_a_passphrase_that_can_not_be_printed_keeps_its_sheets() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     assert state.set_own_passphrase("two\nlines") is None
     before = _choices(state)
 
@@ -1018,7 +826,7 @@ def test_a_passphrase_that_can_not_be_printed_keeps_its_sheets() -> None:
 
 
 def test_without_sheets_a_passphrase_that_can_not_be_printed_is_refused() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_sheet_count(0)
     before = _choices(state)
 
@@ -1030,7 +838,7 @@ def test_without_sheets_a_passphrase_that_can_not_be_printed_is_refused() -> Non
 
 
 def test_your_own_passphrase_and_a_made_up_one_replace_each_other() -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     assert state.set_passphrase_words(12) is None
     assert state.set_own_passphrase("private words") is None
     assert (state.passphrase, state.passphrase_words) == ("private words", None)
@@ -1048,7 +856,7 @@ def test_a_chosen_number_of_sheets_survives_changed_settings() -> None:
     before = settings.model_copy(deep=True)
     settings.set_setting_value("backup_shard_count", 9)
     settings.set_setting_value("backup_shard_threshold", 8)
-    state = BackupTaskState()
+    state = BackupRequest()
     state.set_sheet_count(5)
 
     recovery = follow_saved_settings(state, before, settings).facts().recovery
@@ -1059,7 +867,7 @@ def test_a_chosen_number_of_sheets_survives_changed_settings() -> None:
 
 def test_a_backup_is_saved_in_a_new_folder_with_a_full_path(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    state = BackupTaskState()
+    state = BackupRequest()
     assert state.destination() == BackupDestination(Path.cwd(), "backup-<id>")
 
     state.output_dir = Path("papers")
@@ -1068,13 +876,13 @@ def test_a_backup_is_saved_in_a_new_folder_with_a_full_path(tmp_path, monkeypatc
 
 
 def test_paths_can_be_kept_from_a_folder_of_your_own(tmp_path) -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
 
     state.set_base_dir(tmp_path)
-    assert state.to_backup_request().base_dir == tmp_path
+    assert state.base_dir == tmp_path
     state.set_base_dir(None)
 
-    assert state.to_backup_request().base_dir is None
+    assert state.base_dir is None
 
 
 @pytest.fixture
@@ -1087,13 +895,13 @@ def legal(tmp_path) -> Path:
     return folder
 
 
-def _stored(state: BackupTaskState) -> tuple[list[str], tuple[str, ...]]:
-    prepared = prepare_backup_run(state.to_backup_request())
+def _stored(state: BackupRequest) -> tuple[list[str], tuple[str, ...]]:
+    prepared = prepare_backup_run(state)
     return [item.relative_path for item in prepared.input_files], prepared.input_roots
 
 
 def test_files_marked_one_by_one_lose_the_name_of_their_folder(legal) -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.mark(legal / "deed.pdf")
     state.mark(legal / "will.pdf")
 
@@ -1101,7 +909,7 @@ def test_files_marked_one_by_one_lose_the_name_of_their_folder(legal) -> None:
 
 
 def test_a_folder_and_a_file_beside_it_are_stored_with_the_folder(legal) -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.mark(legal)
     state.mark(legal.parent / "codes.txt")
 
@@ -1110,7 +918,7 @@ def test_a_folder_and_a_file_beside_it_are_stored_with_the_folder(legal) -> None
 
 @pytest.mark.parametrize("order", [("", "deed.pdf"), ("deed.pdf", "")])
 def test_a_file_inside_a_marked_folder_is_never_taken_twice(legal, order) -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     for name in order:
         state.mark(legal / name)
 
@@ -1121,7 +929,7 @@ def test_a_file_inside_a_marked_folder_is_never_taken_twice(legal, order) -> Non
 
 def test_a_hidden_file_goes_in_with_its_folder(legal) -> None:
     (legal / ".notes").write_text("hidden")
-    state = BackupTaskState()
+    state = BackupRequest()
     state.mark(legal)
 
     assert _stored(state)[0] == [".notes", "deed.pdf", "will.pdf"]
@@ -1130,7 +938,7 @@ def test_a_hidden_file_goes_in_with_its_folder(legal) -> None:
 def test_unmarking_one_file_keeps_the_rest_of_its_folder(legal) -> None:
     (legal / "old").mkdir()
     (legal / "old" / "draft.pdf").write_text("draft")
-    state = BackupTaskState()
+    state = BackupRequest()
     state.mark(legal)
 
     assert state.unmark(legal / "deed.pdf") is None
@@ -1144,7 +952,7 @@ def test_unmarking_one_file_keeps_the_rest_of_its_folder(legal) -> None:
 
 
 def test_unmarking_a_folder_takes_off_all_marks_in_it(legal) -> None:
-    state = BackupTaskState()
+    state = BackupRequest()
     state.mark(legal / "deed.pdf")
     state.mark(legal.parent / "codes.txt")
 
@@ -1155,7 +963,7 @@ def test_unmarking_a_folder_takes_off_all_marks_in_it(legal) -> None:
 
 def test_unmarking_in_a_folder_that_is_gone_changes_nothing(tmp_path) -> None:
     gone = tmp_path / "gone"
-    state = BackupTaskState(input_dirs=[gone])
+    state = BackupRequest(input_dirs=[gone])
 
     issue = state.unmark(gone / "deed.pdf")
 

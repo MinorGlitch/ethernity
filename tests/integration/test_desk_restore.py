@@ -11,12 +11,12 @@ import pytest
 from click.testing import CliRunner
 from textual import constants
 
-from ethernity.app.desk.run_screen import RunScreen
+from ethernity.app.desk.opening.backup_reader import read_backup
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.opening.open_backup import OpenBackup
+from ethernity.app.desk.opening.papers import Asked, PapersFacts
+from ethernity.app.desk.screens.run import RunScreen
 from ethernity.run.cli import cli
-from ethernity.tasks.backup_reader import read_backup
-from ethernity.tasks.backup_snapshot import BackupSource
-from ethernity.tasks.open_backup import OpenBackup
-from ethernity.tasks.papers import Asked, PapersFacts
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
 

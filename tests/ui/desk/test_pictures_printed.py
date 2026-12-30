@@ -16,20 +16,26 @@ from textual.color import Color
 from textual.containers import Container
 from textual.geometry import Region
 
-from ethernity.app.desk.pictures import (
+from ethernity.app.desk.pictures.fan import (
     Arrangement,
-    Document,
     Fan,
     PageFan,
-    PageView,
     Paper,
     SetupPapers,
     SetupPicture,
     SheetRow,
 )
+from ethernity.app.desk.pictures.page import Document, PageView
+from ethernity.app.desk.printing.page_sketch import (
+    CodeSlot,
+    Mark,
+    MarkKind,
+    PageSketch,
+    PrintedDocument,
+    page_sketch,
+)
+from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.render.types import ShardPosition
-from ethernity.tasks.models import DocumentKind, MarkKind
-from ethernity.tasks.page_sketch import CodeSlot, Mark, PageSketch, PrintedDocument, page_sketch
 from tests.support.cells import FEW_CODES, Drawing, draw_together, drawing, shades, stand
 from tests.support.samples import DESIGNS
 
@@ -1228,7 +1234,7 @@ def test_nothing_goes_through_the_title(design: str, paper: str) -> None:
 def test_nothing_goes_through_the_title_of_the_last_page_of_a_kit(design: str, paper: str) -> None:
     """It is a page of instructions, and its design prints no title where this one stands."""
     page = _sketch(design, "kit", 3, paper)
-    assert page.body == "instructions"
+    assert page.title == "RECOVERY KIT" and not page.codes
     assert not _struck_through([Asked(page, width, "kit") for width in WIDTHS])
 
 

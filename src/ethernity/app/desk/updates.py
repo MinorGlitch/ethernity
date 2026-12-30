@@ -13,12 +13,12 @@ from textual.content import Content
 from textual.screen import Screen
 from textual.widgets import Button, Label, Static
 
-from ethernity.app.desk.dialogs import AnswerButton, DeskDialog
-from ethernity.app.desk.key_row import KeyRow
+from ethernity.app.desk.shown_text import shown_text
+from ethernity.app.desk.update_check import RELEASES_PAGE, Release
+from ethernity.app.desk.update_ways import UpdateWay
+from ethernity.app.desk.widgets.dialogs import AnswerButton, DeskDialog
+from ethernity.app.desk.widgets.key_row import KeyRow
 from ethernity.app.output_paths import open_page
-from ethernity.tasks.shown_text import shown_text
-from ethernity.tasks.update_check import RELEASES_PAGE, Release
-from ethernity.tasks.update_ways import UpdateWay
 
 # Each character in rows of dots, from the top.
 _CHARACTERS = {
@@ -91,7 +91,7 @@ class PanelButton(AnswerButton, inherit_bindings=False):
 class LookDialog(DeskDialog[bool]):
     """Ask once whether to look for new versions."""
 
-    CSS_PATH = "updates.tcss"
+    CSS_PATH = "styles/updates.tcss"
     AUTO_FOCUS = "#yes"
     BINDINGS = [Binding("escape", "dismiss(False)", "no", show=False, key_display="esc")]
 
@@ -114,7 +114,7 @@ class LookDialog(DeskDialog[bool]):
 class _NewsPanel(DeskDialog[None]):
     """What the panels about one new version have in common."""
 
-    CSS_PATH = "updates.tcss"
+    CSS_PATH = "styles/updates.tcss"
 
     def __init__(self, news: UpdateNews) -> None:
         super().__init__()

@@ -11,7 +11,10 @@ from unicodedata import normalize
 
 import pytest
 
-from ethernity.app.desk.press import KeyTestPicture, TestedFile as OpenedFile, TestFacts as Facts
+from ethernity.app.desk.pictures.press import (
+    KeyTestPicture,
+    TestFacts as Facts,
+)
 from tests.support.cells import (
     EVERY_ROOM,
     KEY_BACK,
@@ -466,7 +469,7 @@ def test_a_late_step_still_brings_the_picture_to_its_end() -> None:
 def _opened(names: Sequence[str]) -> list[_Seen]:
     """The opened backup with these files in it, in each size."""
 
-    files = [OpenedFile(name, 1000) for name in names]
+    files = [(name, 1000) for name in names]
     return _in_each_size(key_test(2, key=True, is_open=True, files=files))
 
 

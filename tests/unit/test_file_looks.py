@@ -11,9 +11,9 @@ from threading import Event
 
 import pytest
 
+from ethernity.app.desk.opening.file_looks import FileLook, RunningLooks
 from ethernity.core.execution_control import ExecutionControl
-from ethernity.tasks.file_looks import FileLook, RunningLooks
-from ethernity.workflows.recovery.scanned_files import ScannedFiles
+from ethernity.jobs.shared.recovery.scanned_files import ScannedFiles
 from tests.support.waiting import wait_for_the_test
 
 Codes = list[list[bytes]]

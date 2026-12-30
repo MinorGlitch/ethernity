@@ -21,9 +21,9 @@ from PIL import Image
 
 from ethernity.crypto import age_runtime
 from ethernity.formats import document_codec
+from ethernity.jobs.shared import file_inputs
 from ethernity.qr import scan as qr_scan
 from ethernity.qr.codec import qr_bytes
-from ethernity.workflows.shared import file_inputs
 from tests.support.desk import OpenDialog
 
 

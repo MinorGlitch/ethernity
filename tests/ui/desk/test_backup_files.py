@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.file_scan import measure_inputs
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup
+from ethernity.app.desk.printing.page_plan import BackupCount, backup_count_key, count_backup
+from ethernity.jobs.shared.file_scan import measure_inputs
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.desk import on_the_desk, some_records
 from tests.support.screens import HeldBackupCount, made_up_backup_count, open_new_backup
 
@@ -145,7 +145,10 @@ def _too_much(state, *, fits: int = 2) -> BackupCount:
         return made_up_backup_count(state)
     problem = TaskIssue(code="BACKUP_TOO_LARGE", message="1.8 MB too much.", section="files")
     return BackupCount(
-        key=backup_count_key(state), measure=measure, problem=problem, over_by=1_800_000
+        key=backup_count_key(state),
+        measure=measure,
+        problem=problem,
+        packed_bytes=BackupCount.limit_bytes + 1_800_000,
     )
 
 

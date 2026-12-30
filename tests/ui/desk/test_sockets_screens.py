@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.open_desk import OpenDesk
+from ethernity.app.desk.screens.opened import OpenDesk
 from tests.support.desk import Desk, desk, on_the_desk
 
 CLAIM = "backups that live on paper"

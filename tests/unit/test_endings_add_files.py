@@ -2,29 +2,35 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from pypdf import PdfWriter
 
-from ethernity.core.failures import FailureInfo
-from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.add_files import AddFilesTaskState, UpdateCount, update_count_key
-from ethernity.tasks.backup_facts import SheetQuorum
-from ethernity.tasks.endings import RunStory, StoryAct
-from ethernity.tasks.endings.add_files import AddFilesStories, SheetsLeftStory
-from ethernity.tasks.file_scan import InputMeasure
-from ethernity.tasks.models import CreatedDocument, TaskExecutionResult, TaskResultDetail
-from ethernity.tasks.open_backup import LoadedVersion, NewestAnswer, OpenBackupSnapshot
-from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from ethernity.tasks.run_ending import (
+from ethernity.app.desk.execution.endings import RunStory, StoryAct
+from ethernity.app.desk.execution.outcome import (
     FailureReason,
     RunFailure,
     SavedState,
     SuccessKind,
+    ending_from_error,
     ending_from_result,
 )
-from ethernity.tasks.run_progress import RunProgress, StageProgress
-from ethernity.workflows.shared import issue_codes
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.opening.open_backup import LoadedVersion, NewestAnswer, OpenBackupSnapshot
+from ethernity.app.desk.panels.add_ending import AddFilesStories, SheetsLeftStory
+from ethernity.app.desk.panels.add_facts import UpdateCount, update_count_key
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.formats.extension_mode import UpdateMode
+from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.models import PublishedExtensionResult
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import AddFilesExecutionResult, RecoverySheetCreationResult
+from ethernity.jobs.shared import issue_codes
+from ethernity.jobs.shared.backup_facts import SheetQuorum
+from ethernity.jobs.shared.events import CommandError
+from ethernity.jobs.shared.file_scan import InputMeasure
 
 OUT = Path("/home/ada/backup-8d44f12960c1b7aa-update-03")
 SECRET = "zulu marmalade 4471"
@@ -64,7 +70,7 @@ def stories(
     sheets: bool = False,
     answer: NewestAnswer = "fingerprint",
 ) -> AddFilesStories:
-    state = AddFilesTaskState(
+    state = AddFilesRequest(
         input_paths=[Path("/home/ada/records/tax.pdf")],
         output_dir=OUT,
         passphrase=SECRET,
@@ -84,31 +90,29 @@ def stories(
 def at(stage: str | None, **facts: object) -> RunProgress:
     """The moment at which ``stage`` runs."""
 
-    place = STAGES.index(stage) if stage is not None else -1
-    states = ("done" if n < place else "running" if n == place else "waiting" for n in range(5))
-    pairs = zip(STAGES, states, strict=True)
-    return RunProgress(stages=tuple(StageProgress(*pair) for pair in pairs), **facts)
+    index = STAGES.index(stage) if stage is not None else -1
+    return RunProgress(stages=STAGES, stage_index=index, **facts)
 
 
-def result(*, there: int = 2, sheets_failed: bool = False) -> TaskExecutionResult:
-    paths = (OUT / "backup.pdf", OUT / "recovery-guide.pdf")
-    made = (
-        CreatedDocument(path=paths[0], kind="backup", pages=5),
-        CreatedDocument(path=paths[1], kind="guide", pages=2),
+@pytest.fixture
+def result(tmp_path: Path) -> AddFilesExecutionResult:
+    update = PublishedExtensionResult(
+        index=3,
+        doc_id=bytes.fromhex("8d44f12960c1b7aa"),
+        doc_hash=bytes.fromhex("1f2c" * 16),
+        final_dir=tmp_path,
+        qr_document_path=tmp_path / "backup.pdf",
+        recovery_document_path=tmp_path / "recovery-guide.pdf",
     )
-    details = [TaskResultDetail(key="doc_hash", label="Fingerprint", value="1f2c" * 16)]
-    if sheets_failed:
-        failed = TaskResultDetail(
-            key="recovery_sheets", label="Shards", value=f"Not created: no room for {SECRET}"
-        )
-        details.append(failed)
-    return TaskExecutionResult(
-        status="partially_succeeded" if sheets_failed else "succeeded",
-        message="Added files as backup update 03.",
-        output_paths=paths,
-        documents=made[:there],
-        details=tuple(details),
-    )
+    for path, pages in ((update.qr_document_path, 5), (update.recovery_document_path, 2)):
+        writer = PdfWriter()
+        for _ in range(pages):
+            writer.add_blank_page(width=100, height=100)
+        writer.write(path)
+    return AddFilesExecutionResult(executed=update)
+
+
+FAILED_SHEETS = RecoverySheetCreationResult(status="failed", error=f"no room for {SECRET}")
 
 
 def failure(
@@ -119,7 +123,7 @@ def failure(
     stage: str | None = "Prepare",
     **facts: object,
 ) -> RunFailure:
-    return RunFailure(reason=reason, saved=saved, stage=stage, info=FailureInfo(code=code), **facts)
+    return RunFailure(reason=reason, saved=saved, stage=stage, code=code, **facts)
 
 
 def acts(story: RunStory) -> list[StoryAct]:
@@ -150,8 +154,8 @@ def test_a_first_update_is_on_top_of_the_original() -> None:
     assert story.sentence.endswith("on top of the original")
 
 
-def test_a_finished_update_says_what_to_do_with_the_pages() -> None:
-    story = stories().done("done", result(), at("Save update"))
+def test_a_finished_update_says_what_to_do_with_the_pages(result: AddFilesExecutionResult) -> None:
+    story = stories().done("done", result, at("Save update"))
 
     assert story.title == "Update 03 is ready"
     assert story.sentence == "2 PDFs, 7 pages, all checked"
@@ -159,7 +163,7 @@ def test_a_finished_update_says_what_to_do_with_the_pages() -> None:
     assert {"open_pdfs", "test_pdfs", "copy_fingerprint"} <= story.offered
     assert words(story)[-1] == ("Keep it with the original", "01 and 02 only hold older versions")
     assert story.notes == ()
-    assert "".join(story.fingerprint) == "1f2c" * 16
+    assert story.fingerprint == ("1f2c",) * 16
 
 
 @pytest.mark.parametrize(
@@ -184,15 +188,17 @@ def test_a_finished_update_says_what_to_do_with_the_pages() -> None:
     ],
 )
 def test_older_updates_can_only_go_when_the_new_one_has_everything(
-    newest: int, mode: UpdateMode, keep: tuple[str, str]
+    newest: int, mode: UpdateMode, keep: tuple[str, str], result: AddFilesExecutionResult
 ) -> None:
-    story = stories(snapshot(newest, mode)).done("done", result(), at("Save update"))
+    story = stories(snapshot(newest, mode)).done("done", result, at("Save update"))
 
     assert words(story)[-1] == keep
 
 
-def test_an_update_on_the_word_of_the_user_warns_of_a_newer_one() -> None:
-    story = stories(answer="said_last").done("done", result(), at("Save update"))
+def test_an_update_on_the_word_of_the_user_warns_of_a_newer_one(
+    result: AddFilesExecutionResult,
+) -> None:
+    story = stories(answer="said_last").done("done", result, at("Save update"))
 
     assert [(note.text, note.detail) for note in story.notes] == [
         (
@@ -203,11 +209,11 @@ def test_an_update_on_the_word_of_the_user_warns_of_a_newer_one() -> None:
     assert words(story)[-1] == ("Keep it with 01 and 02", "Until you are sure 02 was the last")
 
 
-def test_new_sheets_that_were_not_made_are_made_alone() -> None:
+def test_new_sheets_that_were_not_made_are_made_alone(result: AddFilesExecutionResult) -> None:
     """The update is saved, so the files must not be added a second time."""
 
     ending = ending_from_result(
-        result(sheets_failed=True),
+        replace(result, recovery_sheets=FAILED_SHEETS),
         progress=at("Make new shards", can_stop=False),
         saved="there",
         stories=stories(sheets=True),
@@ -227,12 +233,28 @@ def test_new_sheets_that_were_not_made_are_made_alone() -> None:
     # How many sheets to make goes along, as the task is emptied by now.
     assert isinstance(story, SheetsLeftStory)
     assert story.sheets == QUORUM
+    assert story.error == ""
     assert ending.detail is not None
+    assert "left out" in ending.detail
     assert SECRET not in ending.detail
 
 
-def test_a_pdf_that_is_missing_is_looked_for_first() -> None:
-    story = stories().done("partly_done", result(there=1), at("Save update"))
+def test_a_pdf_that_cannot_be_counted_leaves_out_the_page_total(
+    result: AddFilesExecutionResult,
+) -> None:
+    result.executed.qr_document_path.write_bytes(b"")
+    ending = ending_from_result(
+        result, progress=at("Save update"), saved="there", stories=stories()
+    )
+
+    assert ending.kind == "done_uncounted"
+    assert ending.story.sentence == "2 PDFs, all checked"
+    assert [doc.pages for doc in result.documents] == [None, 2]
+
+
+def test_a_pdf_that_is_missing_is_looked_for_first(result: AddFilesExecutionResult) -> None:
+    result.executed.recovery_document_path.unlink()
+    story = stories().done("partly_done", result, at("Save update"))
 
     assert story.title == "Update 03 is not complete"
     assert story.reason is not None
@@ -240,11 +262,16 @@ def test_a_pdf_that_is_missing_is_looked_for_first() -> None:
     assert acts(story) == ["open_folder", "go_back"]
 
 
-def test_new_sheets_are_not_offered_when_the_update_is_not_complete_either() -> None:
-    lost = result(there=0, sheets_failed=True)
+def test_new_sheets_are_not_offered_when_the_update_is_not_complete_either(
+    result: AddFilesExecutionResult,
+) -> None:
+    for path in result.output_paths:
+        path.unlink()
+    lost = replace(result, recovery_sheets=FAILED_SHEETS)
     story = stories(sheets=True).done("partly_done", lost, at("Make new shards"))
 
     assert [part.state for part in story.outcomes] == ["failed", "failed"]
+    assert story.error == f"Not created: no room for {SECRET}"
     assert acts(story) == ["open_folder", "go_back"]
 
 
@@ -261,18 +288,24 @@ KINDS: tuple[SuccessKind, ...] = (
 @pytest.mark.parametrize("sheets", [False, True])
 @pytest.mark.parametrize("kind", KINDS)
 def test_nothing_that_may_be_saved_is_offered_a_second_time(
-    kind: SuccessKind, sheets: bool
+    kind: SuccessKind, sheets: bool, result: AddFilesExecutionResult
 ) -> None:
-    there = 1 if kind == "partly_done" and not sheets else 2
-    made = result(there=there, sheets_failed=kind == "partly_done" and sheets)
-    story = stories(sheets=sheets).done(kind, made, at("Save update"))
+    if kind == "partly_done":
+        if sheets:
+            result = replace(result, recovery_sheets=FAILED_SHEETS)
+        else:
+            result.executed.recovery_document_path.unlink()
+    story = stories(sheets=sheets).done(kind, result, at("Save update"))
 
     assert not {"try_again", "start_again"} & story.offered
     assert story.buttons
     assert story.first_button == story.buttons[0].act
     if kind in ("save_unknown", "saved_not_found"):
         # Without it the app would empty the task, although nobody saw the update.
-        assert "go_back" in story.offered
+        assert acts(story) == (
+            ["go_back"] if kind == "saved_not_found" else ["open_folder", "go_back"]
+        )
+        assert story.buttons[-1].label == "Back to the files"
     assert (story.folder is None) == (kind == "saved_not_found")
 
 
@@ -283,6 +316,8 @@ def test_a_save_that_was_not_confirmed_is_looked_at_first(saved: SavedState) -> 
     assert acts(story) == ["open_folder", "go_back"]
     assert story.folder == OUT
     assert ("may be" in story.title) == (saved == "unknown")
+    assert (story.reason is None) == (saved == "there")
+    assert [step.text for step in story.steps if step.state == "failed"] == ["Save update"]
 
 
 @pytest.mark.parametrize(
@@ -314,6 +349,22 @@ def test_every_failure_has_a_reason_and_a_way_on(
     assert story.outcomes[0].text == "Nothing was saved"
 
 
+@pytest.mark.parametrize(
+    ("code", "first"),
+    [(issue_codes.RUNTIME_ERROR, "choose_folder"), (issue_codes.ADD_FILES_NO_CHANGES, "go_back")],
+)
+def test_the_first_specific_code_decides_what_to_offer(code: str, first: StoryAct) -> None:
+    wrapper = AddFilesWorkflowError(code=code, message="worker stopped")
+    wrapper.__cause__ = CommandError(issue_codes.EXTENSION_PUBLISH_TARGET_INVALID, SECRET)
+
+    ending = ending_from_error(
+        wrapper, progress=at("Prepare"), saved="nothing", stories=stories(), secrets=(SECRET,)
+    )
+
+    assert ending.story.first_button == first
+    assert ending.detail and SECRET not in ending.detail
+
+
 def test_a_backup_pdf_that_cannot_be_read_back_leads_to_larger_codes() -> None:
     broken = failure("document_unreadable", document="backup", stage="Create and check PDFs")
     story = stories().failed(broken, at("Create and check PDFs", document="backup"))
@@ -327,6 +378,16 @@ def test_a_file_is_named_as_it_stands_in_the_list() -> None:
 
     assert story.reason is not None
     assert story.reason.text == "tax.pdf is no longer there."
+
+
+def test_stopping_keeps_the_update_folder_and_pdf_count() -> None:
+    progress = at("Create and check PDFs", pdfs=2).as_stopping()
+    story = stories().running(progress)
+
+    assert (story.title, story.folder) == ("Stopping", OUT)
+    assert [(item.text, item.detail) for item in story.outcomes] == [("0", "of 2 PDFs")]
+    assert story.steps[1].state == "waiting"
+    assert story.first_button is None
 
 
 def test_a_stopped_run_can_start_again() -> None:

@@ -6,51 +6,46 @@ The pages are made up, and the run waits for the test.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from threading import Event
-from typing import Any
 from unittest import mock
 
-from pydantic import PrivateAttr
 from textual import on
 
-from ethernity.app.desk.app import TaskModels
-from ethernity.app.desk.dialogs import TaskScreen
-from ethernity.app.desk.files_picture import FilesFacts, FilesPicture
-from ethernity.app.desk.rebuild_panel import RebuildPanel
-from ethernity.app.desk.restore_panel import RestorePanel
-from ethernity.app.desk.run_screen import RunScreen
+from ethernity.app.desk.execution.endings import RunStory
+from ethernity.app.desk.execution.outcome import RunEnding, SuccessKind
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
+from ethernity.app.desk.panels import rebuild as rebuild_panel, restore as restore_panel
+from ethernity.app.desk.panels.rebuild_ending import RebuildStories
+from ethernity.app.desk.panels.rebuild_facts import (
+    RebuildCount,
+    RebuiltContents,
+    check_rebuild_folder,
+    documents_to_rebuild,
+)
+from ethernity.app.desk.panels.restore_facts import restore_folder_in
+from ethernity.app.desk.pictures.files import FilesFacts, FilesPicture
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.app.desk.screens.run import RunScreen
+from ethernity.app.desk.widgets.dialogs import TaskScreen
 from ethernity.core.execution_control import begin_final_write, cancellation_point
+from ethernity.jobs.rebuild import service as rebuild_job
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.restore import service as restore_job
+from ethernity.jobs.shared import events as job_events
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.documents import DocumentKind
+from ethernity.jobs.shared.events import Phase, report
+from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.recovery.service import RestoreResult
 from ethernity.publication import (
     create_sibling_staging_dir,
     discard_staging_directory,
     promote_staged_directory,
 )
-from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot
-from ethernity.tasks.endings import RunStory
-from ethernity.tasks.endings.rebuild import RebuildStories
-from ethernity.tasks.models import (
-    DocumentKind,
-    TaskExecutionResult,
-    TaskIssue,
-    TaskResultDetail,
-    TaskValidation,
-)
-from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from ethernity.tasks.rebuild import (
-    RebuildCount,
-    RebuildTaskState,
-    RebuiltContents,
-    check_rebuild_folder,
-    documents_to_rebuild,
-)
-from ethernity.tasks.restore import RestoreTaskState, restore_folder_in
-from ethernity.tasks.run_ending import RunEnding, SuccessKind
-from ethernity.tasks.run_progress import RunProgress
-from ethernity.workflows.shared.events import emit_event
 from tests.support.desk import Host
 from tests.support.opened_backup import (
     Checker,
@@ -61,7 +56,7 @@ from tests.support.opened_backup import (
     open_snapshot,
     sheet,
 )
-from tests.support.runs import NEW_FOLDER, HeldRun, Told
+from tests.support.runs import NEW_FOLDER, HeldRun
 from tests.support.waiting import wait_for_the_test
 
 # What the new backup is made of, when the test doesn't care: 9 pages and a guide of 2.
@@ -70,11 +65,11 @@ PAGES: Mapping[DocumentKind, int] = {"backup": 9, "guide": 2, "inventory": 1}
 WITH_SHEETS = open_snapshot(sheets=(sheet(1), sheet(2), sheet(3)))
 BARE = open_snapshot(by_passphrase=True)
 
-Count = Callable[[RebuildTaskState, OpenBackupSnapshot, RebuiltContents | None], RebuildCount]
+Count = Callable[[RebuildRequest, OpenBackupSnapshot, RebuiltContents | None], RebuildCount]
 
 
 def made_up_rebuild_count(
-    state: RebuildTaskState,
+    state: RebuildRequest,
     _snapshot: OpenBackupSnapshot,
     _contents: RebuiltContents | None = None,
     *,
@@ -87,50 +82,10 @@ def made_up_rebuild_count(
     return RebuildCount(plan=PagePlan(documents=documents, exact=False))
 
 
-class HeldRebuild(RebuildTaskState):
-    """What the user entered to rebuild a backup, which then runs as ``run`` says."""
-
-    _run: HeldRun = PrivateAttr(default_factory=HeldRun)
-    _issues: tuple[TaskIssue, ...] = PrivateAttr(default=())
-    _pages: Pages = PrivateAttr(default_factory=Pages)
-
-    @property
-    def run(self) -> HeldRun:
-        return self._run
-
-    @property
-    def pages(self) -> Pages:
-        return self._pages
-
-    def destination(self) -> Path:
-        assert self.output_dir is not None
-        return self.output_dir / "backup-new"
-
-    def assess_source(self) -> Any:
-        """There are no pages to look at, but the look can fail."""
-        self._pages.look()
-
-    def prepare_review(self) -> None:
-        """There is nothing to look at."""
-
-    def validate_task(self) -> TaskValidation:
-        return TaskValidation(sections=(), issues=self._issues)
-
-    def refuse(self, words: str) -> None:
-        self._issues = (TaskIssue(code="REFUSED", message=words, section="source"),)
-
-    def execute(self) -> TaskExecutionResult:
-        # The core tells less about a rebuilt backup than about a new one.
-        made = self._run.play(self)
-        return made.model_copy(update={"documents": ()})
-
-
 class _ToldElsewhere(RebuildStories):
     """The words of a rebuild, with a new folder that is the same on every machine."""
 
-    def done(
-        self, kind: SuccessKind, result: TaskExecutionResult, progress: RunProgress
-    ) -> RunStory:
+    def done(self, kind: SuccessKind, result: BackupResult, progress: RunProgress) -> RunStory:
         return replace(RebuildStories.done(self, kind, result, progress), folder=NEW_FOLDER)
 
 
@@ -143,6 +98,8 @@ class RebuildHost(Host):
     def __init__(
         self, save_in: Path | None = None, clock: Callable[[], float] | None = None
     ) -> None:
+        self.pages = Pages()
+        self.issues: tuple[TaskIssue, ...] = ()
         self.run_of_pages = HeldRun()
         self.save_in = save_in
         super().__init__(clock)
@@ -151,27 +108,12 @@ class RebuildHost(Host):
     def save_elsewhere(self, message: TaskScreen.RunAsked) -> None:
         # The app opens the last look at this job right after it.
         job = message.job
-        if self.save_in is None or not isinstance(job.state, HeldRebuild):
+        if self.save_in is None or not isinstance(job.state, RebuildRequest):
             return
         assert isinstance(job.stories, RebuildStories)
         job.state.output_dir = self.save_in
         told = _ToldElsewhere(job.stories.made, job.stories.sheets, job.stories.version)
         message.job = replace(job, stories=told, places=(self.save_in,))
-
-    @property
-    def tasks(self) -> TaskModels:
-        return self._tasks
-
-    @tasks.setter
-    def tasks(self, tasks: TaskModels) -> None:
-        if not isinstance(tasks.rebuild, HeldRebuild):
-            held = HeldRebuild(**{name: getattr(tasks.rebuild, name) for name in _REBUILD_FIELDS})
-            held._run = self.run_of_pages
-            tasks = replace(tasks, rebuild=held)
-        self._tasks = tasks
-
-
-_REBUILD_FIELDS = tuple(RebuildTaskState.model_fields)
 
 
 class RebuildDesk(OpenedBackup):
@@ -184,13 +126,12 @@ class RebuildDesk(OpenedBackup):
         return self.host.run_of_pages
 
     @property
-    def state(self) -> RebuildTaskState:
+    def state(self) -> RebuildRequest:
         return self.host.tasks.rebuild
 
     @property
     def pages(self) -> Pages:
-        assert isinstance(self.state, HeldRebuild)
-        return self.state.pages
+        return self.host.pages
 
     @property
     def ending(self) -> RunEnding | None:
@@ -199,8 +140,7 @@ class RebuildDesk(OpenedBackup):
 
     def refuse(self, words: str) -> None:
         """From now on the last look says that this can't be made, and why."""
-        assert isinstance(self.state, HeldRebuild)
-        self.state.refuse(words)
+        self.host.issues = (TaskIssue(code="REFUSED", message=words, section="source"),)
 
     async def say_newest(self) -> None:
         """Answer that the last update is among the pages."""
@@ -231,8 +171,8 @@ async def open_rebuild(
     *found: OpenBackupSnapshot,
     source: BackupSource | None = None,
     count: Count = made_up_rebuild_count,
-    read_contents: Callable[[RebuildTaskState], RebuiltContents | None] = lambda _run: None,
-    check_folder: Callable[[RebuildTaskState, Path], TaskIssue | None] = check_rebuild_folder,
+    read_contents: Callable[[RebuildRequest], RebuiltContents | None] = lambda _run: None,
+    check_folder: Callable[[RebuildRequest, Path], TaskIssue | None] = check_rebuild_folder,
     size: tuple[int, int] = (120, 36),
     save_in: Path | None = None,
     clock: Callable[[], float] | None = None,
@@ -253,40 +193,34 @@ async def open_rebuild(
             *(DocumentPages(kind="sheet", pages=1, number=n + 1) for n in range(sheets)),
         )
     )
-    panel = partial(RebuildPanel, count=count, read=read_contents, check_folder=check_folder)
-    async with open_backup(
-        folder,
-        task="rebuild",
-        read=MadeUp(*snapshots),
-        source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
-        panels={"rebuild": panel},
-        size=size,
-        host=host,
-    ) as opened:
-        desk = RebuildDesk(opened.desk, host)
-        desk.screen = opened.screen
-        try:
-            yield desk
-        finally:
-            host.run_of_pages.release()
-            if not desk.desk.closed:
-                await desk.desk.until(lambda: not host.busy, "the end of the run")
-
-
-# What a run says about the signatures.
-VERIFIED = "Signatures valid; newer updates may be missing"
-NOT_VERIFIED = "Restored without verifying authenticity"
-
-
-def _written(done: int, total: int) -> Told:
-    return "progress", {
-        "phase": "write",
-        "current": done,
-        "total": total,
-        "unit": "files",
-        "label": None,
-        "details": {},
-    }
+    with (
+        mock.patch.multiple(
+            rebuild_panel,
+            count_rebuild=lambda *args, kept: count(*args),
+            read_contents=read_contents,
+            check_rebuild_folder=check_folder,
+        ),
+        mock.patch.multiple(
+            RebuildRequest, assess_source=host.pages.look, issues=lambda _state: host.issues
+        ),
+        mock.patch.object(rebuild_job, "rebuild", host.run_of_pages.play),
+    ):
+        async with open_backup(
+            folder,
+            task="rebuild",
+            read=MadeUp(*snapshots),
+            source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
+            size=size,
+            host=host,
+        ) as opened:
+            desk = RebuildDesk(opened.desk, host)
+            desk.screen = opened.screen
+            try:
+                yield desk
+            finally:
+                host.run_of_pages.release()
+                if not desk.desk.closed:
+                    await desk.desk.until(lambda: not host.busy, "the end of the run")
 
 
 class HeldFiles(HeldRun):
@@ -299,24 +233,27 @@ class HeldFiles(HeldRun):
     def __init__(self) -> None:
         super().__init__()
         self.verified = True
-        self.restored: list[HeldRestore] = []
+        self.restored: list[restore_job.RestoreRequest] = []
         self._files: tuple[tuple[str, int], ...] = ()
 
     def prepare_files(self, files: Iterable[tuple[str, int]]) -> None:
         self._files = tuple(files)
         total = len(self._files)
-        written = {f"written {number}": [_written(number, total)] for number in range(1, total + 1)}
+        written = {
+            f"written {number}": [job_events.FilesWritten(number, total)]
+            for number in range(1, total + 1)
+        }
         self._script = {
-            "reading": [("phase", {"id": "scan", "label": "Raw label"})],
-            "unlocking": [("phase", {"id": "unlock", "label": "Raw label"})],
-            "writing": [("phase", {"id": "write", "label": "Raw label"}), _written(0, total)],
+            "reading": [Phase.SCAN],
+            "unlocking": [Phase.UNLOCK],
+            "writing": [Phase.WRITE, job_events.FilesWritten(0, total)],
             **written,
-            "saving": [("phase", {"id": "save", "label": "Raw label"})],
+            "saving": [Phase.SAVE],
             "end": [],
         }
         self.hold()
 
-    def save(self, state: HeldRestore) -> TaskExecutionResult:
+    def save(self, state: restore_job.RestoreRequest) -> RestoreResult:
         self.restored.append(state)
         assert state.output_path is not None
         place = state.output_path
@@ -330,11 +267,11 @@ class HeldFiles(HeldRun):
                 cancellation_point()
                 if point == "saving":
                     for warning in self.warnings:
-                        emit_event("warning", **warning)
+                        report(warning)
                     begin_final_write()
-                    emit_event("destination", path=str(place))
-                for name, payload in events:
-                    emit_event(name, **payload)
+                    report(job_events.Destination(place))
+                for event in events:
+                    report(event)
             for name, size in self._files:
                 path = staging / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -344,43 +281,13 @@ class HeldFiles(HeldRun):
             if staging.exists():
                 discard_staging_directory(staging)
         paths = tuple(place / name for name, _ in self._files)
-        words = VERIFIED if self.verified else NOT_VERIFIED
         return self.afterwards(
-            TaskExecutionResult(
-                status="succeeded",
-                message="Files restored.",
+            RestoreResult(
                 output_paths=paths,
-                details=(TaskResultDetail(key="trust_basis", label="Verification", value=words),),
+                trust_basis="internally_consistent" if self.verified else "unauthenticated",
+                files=self._files,
             )
         )
-
-
-class HeldRestore(RestoreTaskState):
-    """What the user entered to restore a backup, which then runs as ``run`` says."""
-
-    _run: HeldFiles = PrivateAttr(default_factory=HeldFiles)
-    _pages: Pages = PrivateAttr(default_factory=Pages)
-
-    @property
-    def run(self) -> HeldFiles:
-        return self._run
-
-    @property
-    def pages(self) -> Pages:
-        return self._pages
-
-    def assess_source(self) -> Any:
-        """There are no pages to look at, but the look can fail."""
-        self._pages.look()
-
-    def prepare_review(self) -> None:
-        """There is nothing to look at."""
-
-    def validate_task(self) -> TaskValidation:
-        return TaskValidation(sections=())
-
-    def execute(self) -> TaskExecutionResult:
-        return self._run.save(self)
 
 
 class RestoreHost(Host):
@@ -390,6 +297,7 @@ class RestoreHost(Host):
     """
 
     def __init__(self, save_in: Path | None = None) -> None:
+        self.pages = Pages()
         self.run_of_files = HeldFiles()
         self.save_in = save_in
         super().__init__()
@@ -398,24 +306,9 @@ class RestoreHost(Host):
     def save_elsewhere(self, message: TaskScreen.RunAsked) -> None:
         # The app opens the last look at this job right after it.
         state = message.job.state
-        if self.save_in is not None and isinstance(state, HeldRestore):
+        if self.save_in is not None and isinstance(state, restore_job.RestoreRequest):
             state.output_path = self.save_in
             message.job = replace(message.job, places=(self.save_in,))
-
-    @property
-    def tasks(self) -> TaskModels:
-        return self._tasks
-
-    @tasks.setter
-    def tasks(self, tasks: TaskModels) -> None:
-        if not isinstance(tasks.restore, HeldRestore):
-            held = HeldRestore(**{name: getattr(tasks.restore, name) for name in _RESTORE_FIELDS})
-            held._run = self.run_of_files
-            tasks = replace(tasks, restore=held)
-        self._tasks = tasks
-
-
-_RESTORE_FIELDS = tuple(RestoreTaskState.model_fields)
 
 
 class RestoreDesk(OpenedBackup):
@@ -428,13 +321,12 @@ class RestoreDesk(OpenedBackup):
         return self.host.run_of_files
 
     @property
-    def state(self) -> RestoreTaskState:
+    def state(self) -> restore_job.RestoreRequest:
         return self.host.tasks.restore
 
     @property
     def pages(self) -> Pages:
-        assert isinstance(self.state, HeldRestore)
-        return self.state.pages
+        return self.host.pages
 
     @property
     def ending(self) -> RunEnding | None:
@@ -471,6 +363,18 @@ class RestoreDesk(OpenedBackup):
         await self.wait_to_see(*words, "enter go")
 
 
+@contextmanager
+def made_up_restore(
+    save: Callable[[restore_job.RestoreRequest], RestoreResult | BackupResult],
+) -> Iterator[None]:
+    """The opened backup stands in for real pages and the run can save without reading them."""
+    with (
+        mock.patch.object(restore_job.RestoreRequest, "issues", return_value=()),
+        mock.patch.object(restore_job, "restore", save),
+    ):
+        yield
+
+
 @asynccontextmanager
 async def open_restore(
     folder: Path,
@@ -489,24 +393,32 @@ async def open_restore(
     host.animation_level = "none"
     versions = [version for version in snapshots[-1].versions if version.is_newest]
     host.run_of_files.prepare_files(versions[0].files if versions else ())
-    panel = RestorePanel if check_folder is None else _panel(check_folder)
-    async with open_backup(
-        folder,
-        read=MadeUp(*snapshots),
-        check=check,
-        source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
-        panels={"restore": panel},
-        size=size,
-        host=host,
-    ) as opened:
-        desk = RestoreDesk(opened.desk, host)
-        desk.screen = opened.screen
-        try:
-            yield desk
-        finally:
-            host.run_of_files.release()
-            if not desk.desk.closed:
-                await desk.desk.until(lambda: not host.busy, "the end of the run")
+    folder_check = (
+        mock.patch.object(restore_panel, "check_restore_folder", check_folder)
+        if check_folder is not None
+        else nullcontext()
+    )
+    with (
+        folder_check,
+        mock.patch.object(restore_job.RestoreRequest, "assess_source", host.pages.look),
+        made_up_restore(host.run_of_files.save),
+    ):
+        async with open_backup(
+            folder,
+            read=MadeUp(*snapshots),
+            check=check,
+            source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
+            size=size,
+            host=host,
+        ) as opened:
+            desk = RestoreDesk(opened.desk, host)
+            desk.screen = opened.screen
+            try:
+                yield desk
+            finally:
+                host.run_of_files.release()
+                if not desk.desk.closed:
+                    await desk.desk.until(lambda: not host.busy, "the end of the run")
 
 
 @contextmanager
@@ -519,30 +431,22 @@ def held_place() -> Iterator[Event]:
         wait_for_the_test(end, "finding a place in the chosen folder")
         return restore_folder_in(chosen)
 
-    with mock.patch("ethernity.app.desk.restore_panel.restore_folder_in", find):
+    with mock.patch.object(restore_panel, "restore_folder_in", find):
         try:
             yield end
         finally:
             end.set()
 
 
-def _panel(check_folder: Callable[[Path], TaskIssue | None]) -> type[RestorePanel]:
-    class Checked(RestorePanel):
-        def __init__(self, id: str) -> None:
-            super().__init__(id, check_folder=check_folder)
-
-    return Checked
-
-
 __all__ = [
     "BARE",
-    "HeldRestore",
     "PAGES",
     "RebuildDesk",
     "RestoreDesk",
     "WITH_SHEETS",
     "held_place",
     "made_up_rebuild_count",
+    "made_up_restore",
     "open_rebuild",
     "open_restore",
 ]

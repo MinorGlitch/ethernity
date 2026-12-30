@@ -27,11 +27,11 @@ from ethernity import desktop
 from ethernity.app import bootstrap
 from ethernity.app.browser import run_browser
 from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.first_setup import NO_SETUP_ENV
+from ethernity.app.desk.update_check import NO_UPDATE_CHECK_ENV, UpdateCheck
 from ethernity.app.terminal_colours import ask_terminal
 from ethernity.config import migrate_existing_user_config
 from ethernity.run.cli import cli as run_cli
-from ethernity.tasks.first_setup import NO_SETUP_ENV, FirstSetup
-from ethernity.tasks.update_check import NO_UPDATE_CHECK_ENV, UpdateCheck
 from ethernity.version import get_ethernity_version
 
 ROOT_HELP = """Usage: ethernity [run] [OPTIONS] COMMAND [ARGS]...
@@ -70,7 +70,7 @@ def run_app() -> None:
     try:
         app = DeskApp(
             updates=UpdateCheck() if looks else None,
-            setup=FirstSetup() if asks else None,
+            setup=asks,
             terminal=ask_terminal,
         )
     except KeyboardInterrupt:

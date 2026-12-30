@@ -11,8 +11,8 @@ from textual.containers import Grid, Horizontal, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Label
 
-from ethernity.app.desk.dialogs import DeskScreen, Masthead
-from ethernity.app.desk.key_row import KeyRow
+from ethernity.app.desk.widgets.dialogs import DeskScreen, Masthead
+from ethernity.app.desk.widgets.key_row import KeyRow
 from ethernity.version import get_ethernity_version
 
 _TROUBLES = (
@@ -42,7 +42,7 @@ _TROUBLES = (
 
 
 class Help(DeskScreen[None]):
-    CSS_PATH = "settings.tcss"
+    CSS_PATH = "styles/settings.tcss"
     BINDINGS = [
         Binding("escape", "leave('home')", "home", key_display="esc"),
         Binding("escape", "leave('back')", "back", key_display="esc"),

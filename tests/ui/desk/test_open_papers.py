@@ -13,19 +13,19 @@ from unittest import mock
 import pytest
 from textual import on
 
-from ethernity.app.desk.open_desk import OpenDesk
-from ethernity.app.desk.papers import PaperSketches, SeenDesign
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.backup_files import PagesToAdd
-from ethernity.tasks.backup_snapshot import (
+from ethernity.app.desk.opening.backup_files import PagesToAdd
+from ethernity.app.desk.opening.backup_snapshot import (
     BackupReading,
     BackupSource,
     OpenBackupSnapshot,
     OpenProblem,
-    WayOn,
+    Way,
 )
-from ethernity.tasks.read_files import Began, Expected, FileCodes
-from tests.support.cells import SamplePage
+from ethernity.app.desk.opening.read_files import Began, Expected, FileCodes
+from ethernity.app.desk.pictures.papers import PaperSketches, SeenDesign
+from ethernity.app.desk.screens.opened import OpenDesk
+from ethernity.jobs.backup.request import BackupRequest
+from tests.support.cells import SAMPLE_PAGE
 from tests.support.desk import Host, on_the_desk
 from tests.support.opened_backup import (
     PAGES_MISSING,
@@ -63,7 +63,7 @@ UNREADABLE = OpenProblem(
     "SOURCE_UNREADABLE",
     "These pages can't be read",
     "The files may be damaged, or not be scans at all.",
-    (WayOn("choose_another", "Choose something else"),),
+    (Way("choose_another", "Choose something else"),),
 )
 
 
@@ -181,12 +181,12 @@ async def test_the_papers_that_are_read_have_their_labels_in_the_smallest_window
         await opened.wait_to_see("36 of 70 codes", "✓ 9 codes", "■ photo-5", "photo-6", "photo-8")
 
 
-SKETCHES = PaperSketches(first_page=SamplePage(), page=SamplePage(), shard=SamplePage())
+SKETCHES = PaperSketches(first_page=SAMPLE_PAGE, page=SAMPLE_PAGE, shard=SAMPLE_PAGE)
 
 
 @on_the_desk
 async def test_the_picture_does_not_wait_for_a_design_that_was_seen_before(tmp_path: Path) -> None:
-    usual = BackupTaskState()
+    usual = BackupRequest()
     seen = SeenDesign(usual.design, usual.paper_size, SKETCHES)
     read: list[str] = []
 

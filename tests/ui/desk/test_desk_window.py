@@ -12,7 +12,7 @@ from textual.app import ComposeResult
 from textual.widgets import Input, Static
 
 from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.dialogs import DeskDialog, DeskScreen, TooSmall
+from ethernity.app.desk.widgets.dialogs import DeskDialog, DeskScreen, TooSmall
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import Desk, desk, open_desk
 from tests.support.waiting import wait_for_the_test

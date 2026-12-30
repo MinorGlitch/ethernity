@@ -7,7 +7,7 @@ from itertools import takewhile
 
 from textual.widgets import Button, Input, Tab, Tabs
 
-from ethernity.app.desk.controls import DocTabs, LoudButton, PageProgress
+from ethernity.app.desk.widgets.controls import DocTabs, LoudButton, PageProgress
 from tests.support.cells import stand
 from tests.support.samples import USUAL_WINDOW
 

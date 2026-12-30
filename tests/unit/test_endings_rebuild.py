@@ -7,22 +7,25 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.core.failures import FailureInfo
-from ethernity.tasks.endings import RunStory, StoryAct
-from ethernity.tasks.endings.rebuild import RebuildStories
-from ethernity.tasks.models import TaskExecutionResult, TaskIssue, TaskResultDetail
-from ethernity.tasks.open_backup import LoadedVersion, OpenBackupSnapshot
-from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.recovery_inputs import CheckedSheet
-from ethernity.tasks.run_ending import (
+from ethernity.app.desk.execution.endings import RunStory, StoryAct
+from ethernity.app.desk.execution.outcome import (
     FailureReason,
     RunFailure,
     SavedState,
     SuccessKind,
+    ending_from_error,
     ending_from_result,
 )
-from ethernity.tasks.run_progress import RunProgress, StageProgress
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.opening.open_backup import LoadedVersion, OpenBackupSnapshot
+from ethernity.app.desk.panels.rebuild_ending import RebuildStories
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.crypto.age_runtime import AgeError, PassphraseAuthenticationError
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.events import CommandError
+from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
 
 OLD, OUT = Path("/home/ada/scans"), Path("/home/ada/paper")
 SECRET = "zulu marmalade 4471"
@@ -72,24 +75,15 @@ KINDS: tuple[SuccessKind, ...] = (
 
 
 def stories(snapshot: OpenBackupSnapshot = SHEETS) -> RebuildStories:
-    state = RebuildTaskState(backup_folder=OLD, output_dir=OUT, passphrase=SECRET)
+    state = RebuildRequest(backup_folder=OLD, output_dir=OUT, passphrase=SECRET)
     return RebuildStories.of(state, snapshot, PLAN)
 
 
 def at(stage: str | None, **facts: object) -> RunProgress:
     """The moment at which ``stage`` runs."""
 
-    reached = STAGES.index(stage) if stage is not None else -1
-    return RunProgress(
-        stages=tuple(
-            StageProgress(
-                name,
-                "done" if place < reached else "running" if place == reached else "waiting",
-            )
-            for place, name in enumerate(STAGES)
-        ),
-        **facts,
-    )
+    index = STAGES.index(stage) if stage is not None else -1
+    return RunProgress(stages=STAGES, stage_index=index, **facts)
 
 
 def failure(
@@ -99,15 +93,20 @@ def failure(
     saved: SavedState = "nothing",
     stage: str = "Open backup",
 ) -> RunFailure:
-    return RunFailure(reason=reason, saved=saved, stage=stage, info=FailureInfo(code=code))
+    return RunFailure(reason=reason, saved=saved, stage=stage, code=code)
 
 
-def result() -> TaskExecutionResult:
-    return TaskExecutionResult(
-        status="succeeded",
-        message="Backup rebuilt.",
-        output_paths=tuple(OUT / "backup-1234" / f"{name}.pdf" for name in "abcdef"),
-        details=(TaskResultDetail(key="doc_hash", label="Full fingerprint", value="ab" * 32),),
+def result() -> BackupResult:
+    folder = OUT / "backup-1234"
+    return BackupResult(
+        doc_id=bytes.fromhex("ab" * 8),
+        doc_hash=bytes.fromhex("ab" * 32),
+        qr_path=folder / "backup.pdf",
+        recovery_path=folder / "guide.pdf",
+        kit_index_path=folder / "inventory.pdf",
+        shard_paths=tuple(folder / f"shard-{n}.pdf" for n in (1, 2, 3)),
+        signing_key_shard_paths=(),
+        signing_key_preserved=True,
     )
 
 
@@ -222,6 +221,18 @@ def test_a_backup_that_does_not_open_again_says_why(code: str, expected: str) ->
     assert story.reason.detail
     assert acts(story) == ["go_back", "try_again"]
     assert story.buttons[0].label == "Back to the backup"
+
+
+def test_a_wrapped_unlock_error_explains_why_rebuild_cannot_open_the_backup() -> None:
+    error = CommandError("RUNTIME_ERROR", "worker stopped")
+    error.__cause__ = PassphraseAuthenticationError(AgeError(backend="test", detail="refused"))
+
+    ending = ending_from_error(
+        error, progress=at("Open backup"), saved="nothing", stories=stories()
+    )
+
+    assert ending.story.reason and "passphrase doesn't open" in ending.story.reason.text
+    assert ending.story.first_button == "go_back"
 
 
 def test_another_failure_offers_what_helps_as_in_a_new_backup() -> None:

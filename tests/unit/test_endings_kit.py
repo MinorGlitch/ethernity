@@ -9,12 +9,11 @@ from typing import get_args
 
 import pytest
 
-from ethernity.core.failures import FailureInfo
-from ethernity.tasks.endings import RunStory, StoryText
-from ethernity.tasks.endings.kit import KitStories
-from ethernity.tasks.models import CreatedDocument, TaskExecutionResult
-from ethernity.tasks.run_ending import FailureReason, RunFailure, SavedState, SuccessKind
-from ethernity.tasks.run_progress import RunProgress, StageProgress
+from ethernity.app.desk.execution.endings import RunStory, StoryText
+from ethernity.app.desk.execution.outcome import FailureReason, RunFailure, SavedState, SuccessKind
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.screens.kit_ending import KitStories
+from ethernity.jobs.kit.service import KitResult
 
 FILE = Path("/home/ada/paper/recovery_kit_qr.pdf")
 NEW = KitStories(folder=FILE, pages=5, replaces=False, own_density=False)
@@ -23,26 +22,17 @@ REASONS = tuple(
     reason for reason in get_args(FailureReason) if reason not in ("file_refused", "file_missing")
 )
 SAVING = RunProgress(
-    stages=(
-        StageProgress("Prepare", "done"),
-        StageProgress("Create PDF", "done"),
-        StageProgress("Check document", "done"),
-        StageProgress("Save", "running"),
-    ),
+    stages=("Prepare", "Create PDF", "Check document", "Save"),
+    stage_index=3,
     pdfs=1,
 )
-RESULT = TaskExecutionResult(
-    status="succeeded",
-    message="made",
-    output_paths=(FILE,),
-    documents=(CreatedDocument(path=FILE, kind="kit", pages=5),),
-)
+RESULT = KitResult(output_path=FILE, chunk_count=10, bytes_total=4500, pages=5)
 
 
 def failed(
     reason: FailureReason, *, saved: SavedState = "nothing", stories: KitStories = NEW, **more: str
 ) -> RunStory:
-    failure = RunFailure(reason=reason, saved=saved, stage="Save", info=FailureInfo(code="X"))
+    failure = RunFailure(reason=reason, saved=saved, stage="Save", code="X")
     return stories.failed(replace(failure, **more), SAVING)
 
 
@@ -78,7 +68,8 @@ def test_replacing_a_file_is_asked_and_going_back_comes_first() -> None:
 def test_the_run_says_until_when_it_can_be_stopped() -> None:
     assert "saves nothing" in NEW.running(replace(SAVING, can_stop=True)).hint
     assert "can't be stopped" in NEW.running(replace(SAVING, can_stop=False)).hint
-    assert NEW.running(SAVING.as_stopping()).title == "Stopping"
+    stopping = NEW.running(SAVING.as_stopping())
+    assert (stopping.title, stopping.folder) == ("Stopping", None)
 
 
 def test_a_stopped_kit_can_be_started_again() -> None:
@@ -101,17 +92,21 @@ def test_a_finished_kit_says_how_to_keep_it() -> None:
 
 
 def test_pages_that_were_not_counted_are_left_out() -> None:
-    result = RESULT.model_copy(
-        update={"documents": (CreatedDocument(path=FILE, kind="kit", pages=None),)}
-    )
+    result = replace(RESULT, pages=None)
     assert NEW.done("done_uncounted", result, SAVING).sentence == "1 PDF, checked"
 
 
 @pytest.mark.parametrize("kind", ("partly_done", "save_unknown", "saved_not_found"))
 def test_a_kit_that_is_not_seen_after_saving_keeps_the_task(kind: SuccessKind) -> None:
-    story = NEW.done(kind, RESULT.model_copy(update={"documents": ()}), SAVING)
+    story = NEW.done(kind, replace(RESULT, pages=None), SAVING)
     assert story.reason is not None
-    assert "go_back" in acts(story)
+    if kind == "save_unknown":
+        assert acts(story) == ["open_folder", "go_back"]
+        assert story.folder_to_open == FILE.parent
+    else:
+        assert acts(story) == ["go_back"]
+        assert story.folder_to_open is None
+    assert story.buttons[-1].label == "Back to the kit"
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,7 @@ from math import hypot
 
 import pytest
 
-from ethernity.app.desk.logo import (
+from ethernity.app.desk.pictures.dots import (
     DEEP,
     FLIGHT,
     LIGHT,

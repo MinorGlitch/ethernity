@@ -6,16 +6,16 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
-from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.add_files import (
-    AddFilesTaskState,
+from ethernity.app.desk.opening.backup_files import PagesToAdd
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
+from ethernity.app.desk.panels.add_facts import (
     UpdateCount,
     UpdateFolderCheck,
     check_update_folder,
     update_problem,
 )
-from ethernity.tasks.backup_files import PagesToAdd
-from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot
+from ethernity.formats.extension_mode import UpdateMode
+from ethernity.jobs.add_files.request import AddFilesRequest
 from tests.support.desk import on_the_desk
 from tests.support.opened_backup import HeldLook, held_sources, locked_snapshot
 from tests.support.update_tasks import (
@@ -103,7 +103,7 @@ async def test_the_lit_file_is_taken_off_the_list(tmp_path: Path) -> None:
 @on_the_desk
 async def test_files_without_anything_new_say_so(tmp_path: Path) -> None:
     def nothing_new(
-        _state: AddFilesTaskState, _snapshot: OpenBackupSnapshot, measured: UpdateCount
+        _state: AddFilesRequest, _snapshot: OpenBackupSnapshot, measured: UpdateCount
     ) -> UpdateCount:
         return replace(measured, problem=update_problem("ADD_FILES_NO_CHANGES"))
 

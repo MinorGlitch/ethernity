@@ -10,15 +10,15 @@ from typing import Any
 
 import pytest
 
-from ethernity.tasks.backup_snapshot import (
+from ethernity.app.desk.opening.backup_snapshot import (
     BackupReading,
     BackupSource,
     OpenBackupSnapshot,
     OpenProblem,
     OpenStep,
-    WayOn,
+    Way,
 )
-from ethernity.tasks.recovery_inputs import CheckedSheet
+from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
 from tests.support.desk import Host
 from tests.support.opened_backup import (
     PAGES_MISSING,
@@ -42,7 +42,7 @@ WRONG_PAGE = OpenProblem(
     "SOURCE_PAGES_MISSING",
     "Some pages are missing",
     "8 of 9 codes found. The backup needs every page.",
-    (WayOn("add_files", "Add a better scan"), WayOn("type_text", "Type its text")),
+    (Way("add_files", "Add a better scan"), Way("type_text", "Type its text")),
 )
 
 # Every page as a photo of its own, all read.

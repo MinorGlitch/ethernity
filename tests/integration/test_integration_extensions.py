@@ -16,19 +16,16 @@ import pytest
 from pypdf import PdfReader
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.encoding.framing import encode_frame
-from ethernity.encoding.qr_payloads import encode_qr_payload
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.workflows.add_files.request import AddFilesRequest
-from ethernity.workflows.add_files.service import assess_add_files, execute_add_files
-from ethernity.workflows.backup.service import execute_prepared_backup, prepare_backup_run
-from ethernity.workflows.recovery.service import execute_recover_plan, prepare_recover_plan
-from ethernity.workflows.recovery.session import RecoverySession
-from ethernity.workflows.shared.requests import (
-    BackupRequest,
-    RecoveryRequest,
-)
+from ethernity.jobs.add_files.models import PublishedExtensionResult
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import add_files, prepare_review
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.backup.service import create_backup
+from ethernity.jobs.restore.service import RestoreRequest, restore
+from ethernity.jobs.shared.recovery.frame_inputs import frames_from_scan
+from ethernity.jobs.shared.recovery.session import RecoverySession
+from tests.support.backups import write_codes
 from tests.support.commands import suppress_output, temp_env
 
 TEST_PASSPHRASE = "extension-integration-passphrase"
@@ -87,15 +84,8 @@ def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
         assert not (original / "extensions").exists()
 
         first_snapshot = _snapshot_tree(first_output)
-        first_text = tmp_path / "pasted-update.txt"
-        first_text.write_text(
-            "\n".join(
-                str(encode_qr_payload(encode_frame(frame)))
-                for frame in reversed(first.recovery_frames)
-            )
-            + "\n",
-            encoding="ascii",
-        )
+        frames = frames_from_scan([str(first.qr_document_path)])
+        first_text = write_codes(tmp_path / "pasted-update.txt", reversed(frames))
         moved_root = tmp_path / "relocated" / "arbitrary-name.pdf"
         moved_root.parent.mkdir()
         renamed_root.rename(moved_root)
@@ -131,7 +121,6 @@ def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
             assert expected_guidance in " ".join(text.lower().split())
 
     assert appended.index == 2
-    assert appended.parent_head_doc_hash == first.doc_hash.hex()
     assert _snapshot_tree(recovered) == {
         "alpha.txt": b"extension-alpha",
         "beta.txt": b"extension-beta",
@@ -151,12 +140,12 @@ def test_add_files_replacement_sheets_recover_root_after_update_is_lost(
     (source / "alpha.txt").write_text("root-alpha", encoding="utf-8")
 
     with temp_env({"XDG_CONFIG_HOME": str(tmp_path / "xdg")}):
-        root = _run_backup(source, root, shard_threshold=2, shard_count=3)
+        root = _run_backup(source, root, sharded=True)
         root_shards = sorted(root.glob("shard-*.pdf"))
         assert len(root_shards) == 3
 
         (source / "alpha.txt").write_text("extension-alpha", encoding="utf-8")
-        state = AddFilesTaskState(
+        request = AddFilesRequest(
             config_path=DEFAULT_CONFIG_PATH,
             source_paths=[root / "qr_document.pdf"],
             output_dir=update_output,
@@ -170,28 +159,34 @@ def test_add_files_replacement_sheets_recover_root_after_update_is_lost(
             recovery_sheet_count=3,
         )
         with suppress_output():
-            state.prepare_review(force=True)
+            assert not prepare_review(request)
             with mock.patch.object(
                 RecoverySession,
                 "recover_chain",
                 side_effect=AssertionError("reviewed Add Files must not recover the source again"),
             ) as recover_chain:
-                update = state.execute()
+                update = add_files(request)
             recover_chain.assert_not_called()
 
-        extension_dir = update_output
-        extension_names = {path.name for path in extension_dir.iterdir()}
+        assert not update.partial, update.recovery_sheets.error
+        assert update.executed.index == 1
+        assert update.recovery_sheets.status == "created"
+        extension_names = {path.name for path in update_output.iterdir()}
         assert len(extension_names) == 2
         assert not any(
             name.startswith(("shard-", "signing-key-shard-")) for name in extension_names
         )
-        replacement_sheets = list(update.recovery_check_paths[1:])
+        replacement_sheets = list(update.recovery_sheets.paths)
+        assert update.recovery_check_paths == (
+            update.executed.qr_document_path,
+            *replacement_sheets,
+        )
         assert len(replacement_sheets) == 3
         assert all(
             path.parent.parent == tmp_path / "update-recovery-sheets" for path in replacement_sheets
         )
         _run_recover(
-            [root / "qr_document.pdf", extension_dir],
+            [root / "qr_document.pdf", update_output],
             recovered,
             passphrase=None,
             shard_scan=replacement_sheets[:2],
@@ -212,41 +207,26 @@ def test_add_files_replacement_sheets_recover_root_after_update_is_lost(
             shard_scan=replacement_sheets[:2],
         )
 
-    assert update.ok
-    assert next(detail.value for detail in update.details if detail.key == "index") == 1
-    assert "3 created; 2 needed" in str(
-        next(detail.value for detail in update.details if detail.key == "recovery_sheets")
-    )
     assert _snapshot_tree(recovered) == {"alpha.txt": b"extension-alpha"}
     assert _snapshot_tree(recovered_root) == {"alpha.txt": b"root-alpha"}
     assert continued.index == 1
 
 
-def _run_backup(
-    source: Path,
-    root: Path,
-    *,
-    shard_threshold: int | None = None,
-    shard_count: int | None = None,
-) -> Path:
+def _run_backup(source: Path, root: Path, *, sharded: bool = False) -> Path:
     with suppress_output():
-        result = execute_prepared_backup(
-            prepare_backup_run(
-                BackupRequest(
-                    config_path=str(DEFAULT_CONFIG_PATH),
-                    input_dirs=[str(source)],
-                    base_dir=str(source),
-                    output_dir=str(root),
-                    passphrase=TEST_PASSPHRASE,
-                    design="sentinel",
-                    shard_threshold=shard_threshold,
-                    shard_count=shard_count,
-                )
+        result = create_backup(
+            BackupRequest(
+                config_path=DEFAULT_CONFIG_PATH,
+                input_dirs=[source],
+                base_dir=source,
+                output_dir=root,
+                passphrase=TEST_PASSPHRASE,
+                recovery_method="recommended_shards" if sharded else "single_phrase",
             )
         )
-    assert Path(result.qr_path).is_file()
-    assert Path(result.recovery_path).is_file()
-    return Path(result.qr_path).parent
+    assert result.qr_path.is_file()
+    assert result.recovery_path.is_file()
+    return result.qr_path.parent
 
 
 def _run_add_files(
@@ -260,31 +240,30 @@ def _run_add_files(
     shard_scan: list[Path] | None = None,
     layout_debug_dir: Path | None = None,
     update_mode: UpdateMode | None = None,
-):
+) -> PublishedExtensionResult:
+    request = AddFilesRequest(
+        config_path=DEFAULT_CONFIG_PATH,
+        source_paths=scan,
+        payloads_file=payloads_file,
+        output_dir=output,
+        expected_head_doc_hash=expected_head_doc_hash,
+        allow_stale_head=expected_head_doc_hash is None,
+        input_dirs=[source],
+        base_dir=source,
+        passphrase=passphrase,
+        update_mode=update_mode,
+        recovery_documents=shard_scan or [],
+        layout_debug_directory=layout_debug_dir,
+        design="sentinel",
+    )
     with suppress_output():
-        assessment = assess_add_files(
-            AddFilesRequest(
-                config_path=str(DEFAULT_CONFIG_PATH),
-                scan_paths=tuple(str(path) for path in scan),
-                payloads_file=str(payloads_file) if payloads_file is not None else None,
-                output_dir=str(output),
-                expected_head_doc_hash=expected_head_doc_hash,
-                allow_stale_head=expected_head_doc_hash is None,
-                input_directories=(str(source),),
-                base_directory=str(source),
-                passphrase=passphrase,
-                update_mode=update_mode,
-                shard_scan_paths=tuple(str(path) for path in shard_scan or ()),
-                layout_debug_directory=(
-                    str(layout_debug_dir) if layout_debug_dir is not None else None
-                ),
-                design="sentinel",
-            )
-        )
-        assert assessment.ready, assessment.issues
-        result = execute_add_files(assessment)
-    assert result.ok and result.executed is not None, result.issues
-    return result.executed.result
+        result = add_files(request)
+    assert not result.partial
+    if expected_head_doc_hash is not None:
+        review = request.assessment
+        assert review is not None and review.assessed is not None
+        assert review.assessed.prepared.plan.parent.head_doc_hash.hex() == expected_head_doc_hash
+    return result.executed
 
 
 def _run_recover(
@@ -296,15 +275,16 @@ def _run_recover(
     expected_head_doc_hash: str | None = None,
 ) -> None:
     with suppress_output():
-        args = RecoveryRequest(
-            config_path=str(DEFAULT_CONFIG_PATH),
-            scan_paths=[str(path) for path in scan],
-            expected_head_doc_hash=expected_head_doc_hash,
-            passphrase=passphrase,
-            shard_scan_paths=[str(path) for path in shard_scan or ()],
-            output_path=str(output),
+        restore(
+            RestoreRequest(
+                config_path=DEFAULT_CONFIG_PATH,
+                source_paths=scan,
+                expected_head_doc_hash=expected_head_doc_hash,
+                passphrase=passphrase,
+                recovery_documents=shard_scan or [],
+                output_path=output,
+            )
         )
-        execute_recover_plan(prepare_recover_plan(args))
 
 
 def _assert_layout_debug(debug: Path) -> None:

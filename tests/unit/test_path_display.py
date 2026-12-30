@@ -16,14 +16,12 @@
 from __future__ import annotations
 
 import unicodedata
-import unittest
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 from rich.cells import cell_len
 
-from ethernity.tasks.file_summary import display_path
-from ethernity.workflows.shared.paths import display_parent_path
+from ethernity.jobs.shared.file_summary import display_path
 
 FILENAME = "\u5fa9\u5143.pdf"
 CJK_PATH = (
@@ -41,24 +39,6 @@ SKIN_TONE_PATH = "/tmp/" + "\U0001f44d\U0001f3fd" * 30 + "/kit.pdf"
 SOFT_HYPHEN_PATH = "/tmp/" + "a\u00ad\u00ad" * 30 + "/kit.pdf"
 LONG_PATH = "/tmp/long-folder-name/another-long-folder-name/document/kit.pdf"
 ALPHABET = "abcdefghijklmnopqrstuvwxyz"
-
-
-@pytest.mark.portability
-class TestPathDisplay(unittest.TestCase):
-    def test_display_parent_path_preserves_posix_string_style(self) -> None:
-        self.assertEqual(display_parent_path("/tmp/out/qr_document.pdf"), "/tmp/out")
-
-    def test_display_parent_path_preserves_windows_string_style(self) -> None:
-        self.assertEqual(
-            display_parent_path(r"C:\tmp\out\qr_document.pdf"),
-            r"C:\tmp\out",
-        )
-
-    def test_display_parent_path_uses_host_style_for_path_objects(self) -> None:
-        self.assertEqual(
-            display_parent_path(Path("out") / "qr_document.pdf"),
-            str(Path("out")),
-        )
 
 
 @pytest.mark.portability

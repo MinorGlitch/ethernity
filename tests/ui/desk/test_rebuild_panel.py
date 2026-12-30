@@ -8,14 +8,20 @@ from threading import Event
 
 import pytest
 
-from ethernity.app.desk.versions_panel import version_rows
-from ethernity.tasks.backup_snapshot import BackupSource, OpenTask
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.rebuild import DOES_NOT_FIT, RebuildCount
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenTask
+from ethernity.app.desk.panels.rebuild_facts import DOES_NOT_FIT, RebuildCount
+from ethernity.app.desk.panels.versions import version_rows
+from ethernity.app.desk.pictures.page import PageView
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
-from tests.support.opened_backup import locked_snapshot, open_snapshot, sheet, with_versions
+from tests.support.opened_backup import (
+    locked_snapshot,
+    open_snapshot,
+    sheet,
+    with_versions,
+)
 from tests.support.samples import SMALLEST_WINDOW
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
@@ -56,6 +62,11 @@ async def test_without_old_sheets_the_user_agrees_to_the_printed_passphrase_firs
     async with open_rebuild(tmp_path, BARE) as desk:
         await desk.wait_to_see("no old shards", "Your passphrase will be", "2 questions left")
         await desk.wait_to_see("Guide with", " passphrase ", "about 2")
+        preview = desk.screen.query_one("RebuildPanel PageView", PageView)
+        await desk.desk.until(
+            lambda: preview.document is not None and preview.document.holds_passphrase,
+            "the guide with the passphrase in the preview",
+        )
         await desk.say_newest()
         await desk.wait_to_see("1 question left", "g print in guide", "? help")
         assert not desk.sees("Review pages  r")

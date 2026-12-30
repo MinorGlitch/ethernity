@@ -12,16 +12,16 @@ import pytest
 from textual.color import Color
 from textual.containers import Container, VerticalScroll
 
-from ethernity.app.desk.pictures import Document, PageWall, PaperState, Pile
-from ethernity.tasks.models import DocumentKind
-from ethernity.tasks.page_plan import DocumentPages, PagePlan
-from tests.support.cells import Band, Drawing, SamplePage, drawing, stand
+from ethernity.app.desk.pictures.page import Document
+from ethernity.app.desk.pictures.wall import PageWall, PaperState, Pile
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.jobs.shared.documents import DocumentKind
+from tests.support.cells import PAGE, Drawing, drawing, stand
 from tests.support.samples import size_id
 
 ORANGE, PAPER, INK = "#f2a20d", "#fbf6ef", "#0b1a26"
 # The room beside the last look in the usual and in a large window.
 USUAL, LARGE = (68, 31), (106, 40)
-PAGE = SamplePage(paper=PAPER, ink=INK, rule=None)
 NAMES: dict[DocumentKind, tuple[str, str]] = {
     "backup": ("Backup", "Backup"),
     "guide": ("Recovery guide", "Guide"),
@@ -180,7 +180,7 @@ def test_a_pile_that_is_not_counted_has_no_number() -> None:
 
 def test_only_a_page_with_a_band_shows_one() -> None:
     pile = _piles(_plan())[0]
-    page = replace(PAGE, band=Band(ORANGE))
+    page = replace(PAGE, band=ORANGE)
     with_band = replace(pile, document=replace(pile.document, page=page))
     assert ORANGE in _drawn((with_band,)).colours()
     assert ORANGE not in _drawn((pile,)).colours()

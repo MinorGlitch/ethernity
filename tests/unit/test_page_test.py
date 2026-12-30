@@ -13,22 +13,22 @@ import pytest
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
-from ethernity.core.execution_control import ExecutionControl, OperationCancelled, execution_session
-from ethernity.crypto.sharding import decode_shard_payload, encode_shard_payload
-from ethernity.encoding.framing import encode_frame
-from ethernity.qr.codec import qr_bytes
-from ethernity.tasks.page_test import PageTest, check_page
-from ethernity.tasks.recovery_check import (
+from ethernity.app.desk.execution.progress import KeyTest
+from ethernity.app.desk.execution.recovery_check import (
     GeneratedRecoveryCheckError,
     GeneratedRecoveryCheckRequest,
     GeneratedRecoveryPassphraseRefused,
     check_generated_recovery,
     explain_failed_check,
 )
-from ethernity.tasks.run_progress import KeyTest
-from ethernity.workflows.recovery.frame_inputs import frames_from_scan, scan_store
-from ethernity.workflows.recovery.scanned_files import ScannedFiles
-from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.app.desk.printing.page_test import PageTest, check_page
+from ethernity.core.execution_control import ExecutionControl, OperationCancelled, execution_session
+from ethernity.crypto.sharding import decode_shard_payload, encode_shard_payload
+from ethernity.encoding.framing import encode_frame
+from ethernity.jobs.shared.recovery.frame_inputs import frames_from_scan, scan_store
+from ethernity.jobs.shared.recovery.scanned_files import ScannedFiles
+from ethernity.jobs.shared.requests import RecoveryRequest
+from ethernity.qr.codec import qr_bytes
 from tests.support.counting import count_scans
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures"

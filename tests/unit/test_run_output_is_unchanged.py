@@ -1,6 +1,6 @@
 """``ethernity run`` prints exactly what it printed before the new frontend was built.
 
-The new frontend shares ``ethernity.tasks`` with the scriptable commands, so a change made for a
+The desk shares jobs with the scriptable commands, so a change made for a
 screen can change a command by accident. ``run_output_is_unchanged.txt`` holds the recorded output:
 the help, a preview and a refusal of every command. Do not refresh it to make this test pass. Edit
 it by hand, and only when a command is meant to print something else.

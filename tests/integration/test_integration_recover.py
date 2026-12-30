@@ -41,14 +41,14 @@ from ethernity.formats.document_codec import (
 )
 from ethernity.formats.manifest import PAYLOAD_CODEC_GZIP, BackupFile
 from ethernity.formats.payload_codec import encode_payload_for_manifest
-from ethernity.render.fallback_text import format_zbase32_lines
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.workflows.recovery.service import (
+from ethernity.jobs.restore.service import RestoreRequest, restore
+from ethernity.jobs.shared.issues import TaskValidationError
+from ethernity.jobs.shared.recovery.service import (
     execute_recover_plan,
-    inspect_restore_inventory,
     prepare_recover_plan,
 )
-from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.jobs.shared.requests import RecoveryRequest
+from ethernity.render.fallback_text import format_zbase32_lines
 from tests.support.backups import auth_frame, encrypt_quickly, shard_frame
 from tests.support.commands import suppress_output
 
@@ -225,7 +225,7 @@ class TestIntegrationRecover(unittest.TestCase):
         self.assertFalse(self.output_path.exists())
 
 
-def test_restore_task_creates_a_folder_for_a_single_file_backup(tmp_path: Path) -> None:
+def test_restore_creates_a_folder_for_a_single_file_backup(tmp_path: Path) -> None:
     payload = b"restore folder semantics"
     phrase = "restore test phrase"
     document = _single_file_document(payload, "note.txt")
@@ -233,24 +233,27 @@ def test_restore_task_creates_a_folder_for_a_single_file_backup(tmp_path: Path) 
     source = tmp_path / "payloads.txt"
     _write_codes(source, [*backup.pages(chunk_size=500), backup.signature()])
     destination = tmp_path / "recovered"
-    state = RestoreTaskState(payloads_file=source, passphrase=phrase, output_path=destination)
-    assert state.validate_task().ready
-    wrong_phrase = RestoreTaskState(payloads_file=source, passphrase="incorrect test phrase")
-    with pytest.raises(ValueError):
-        inspect_restore_inventory(wrong_phrase.to_recovery_request())
+    request = RestoreRequest(
+        payloads_file=source, passphrase="incorrect test phrase", output_path=destination
+    )
+    assert not request.issues()
+    with pytest.raises(ValueError, match="decryption failed"):
+        restore(request)
     assert not destination.exists()
-    inventory = inspect_restore_inventory(replace(state.to_recovery_request(), output_path=None))
-    assert inventory.authenticated
-    assert inventory.files == (("note.txt", len(payload)),)
-    assert not destination.exists()
-    assert payload not in repr(inventory).encode()
-    result = state.execute()
-    assert result.ok
+
+    request.passphrase = phrase
+    result = restore(request)
+    assert result.trust_basis == "internally_consistent"
+    assert result.files == (("note.txt", len(payload)),)
+    assert payload not in repr(result).encode()
     assert result.output_paths == (destination / "note.txt",)
     assert (destination / "note.txt").read_bytes() == payload
-    assert any(
-        issue.code == "RESTORE_DESTINATION_INVALID" for issue in state.validate_task().issues
-    )
+
+    (destination / "note.txt").write_bytes(b"edited")
+    with pytest.raises(TaskValidationError) as failure:
+        restore(request)
+    assert failure.value.code == "RESTORE_DESTINATION_INVALID"
+    assert (destination / "note.txt").read_bytes() == b"edited"
 
 
 def _write_signed_backup(

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.page_plan import BackupCount, backup_count_key
+from ethernity.app.desk.printing.page_plan import BackupCount, backup_count_key
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.desk import on_the_desk, some_records
 from tests.support.screens import HeldBackupCount, made_up_backup_count, open_new_backup
 

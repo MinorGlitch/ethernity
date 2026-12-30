@@ -10,11 +10,10 @@ from typing import Literal
 import pytest
 from textual.geometry import Region
 
-from ethernity.app.desk.pictures import PrintedPage
-from ethernity.app.desk.scan_picture import ScanFacts, ScanPicture, ShownPaper
+from ethernity.app.desk.pictures.scan import ScanFacts, ScanPicture, ShownPaper
+from ethernity.app.desk.printing.page_sketch import PageSketch, PrintedDocument, page_sketch
+from ethernity.app.desk.printing.page_test import TestedPaper as Paper
 from ethernity.render.types import ShardPosition
-from ethernity.tasks.page_sketch import PageSketch, PrintedDocument, page_sketch
-from ethernity.tasks.page_test import TestedPaper as Paper
 from tests.support.cells import (
     EVERY_ROOM,
     HIGH_ROOM,
@@ -54,7 +53,7 @@ def page(
     Every page is full, unless ``codes`` says how many the backup has.
     """
 
-    def sketch(codes: int | None) -> PrintedPage:
+    def sketch(codes: int | None) -> PageSketch:
         document = PrintedDocument("backup", made_by="backup", codes=codes)
         return page_sketch(design, "A4", document, number, total)
 

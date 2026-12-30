@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -15,15 +15,16 @@ from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import Label, ListItem, ListView
 
-from ethernity.app.desk.dialogs import DeskScreen
-from ethernity.app.desk.key_row import KeyRow
-from ethernity.app.desk.pictures import Arrangement, Fan, Logo, PageFan, Paper
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.held_work import HeldWork, held_work
-from ethernity.tasks.saved_defaults import state_from_saved_defaults
-from ethernity.tasks.settings import SettingsTaskState
-from ethernity.tasks.task_story import TaskStory, short_held_words, task_story
-from ethernity.tasks.task_types import TaskKey, TaskState, require_state
+from ethernity.app.desk.held_work import HeldWork, held_work
+from ethernity.app.desk.pictures.fan import Arrangement, Fan, PageFan, Paper
+from ethernity.app.desk.pictures.logo import Logo
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.task_story import TaskStory, short_held_words, task_story
+from ethernity.app.desk.task_types import TaskKey, TaskModels
+from ethernity.app.desk.widgets.dialogs import DeskScreen
+from ethernity.app.desk.widgets.key_row import KeyRow
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared.defaults import state_from_saved_defaults
 
 _MOVE = Binding.Group("choose", compact=True)
 
@@ -125,7 +126,7 @@ class Explanation(Vertical):
 class Home(DeskScreen[None]):
     """The first screen.
 
-    It asks ``read_states`` for the tasks each time it comes to the top, and keeps none of them.
+    It reads the current tasks whenever it comes to the top.
     ``Opened`` says what the user wants to see. The app opens it.
     """
 
@@ -159,9 +160,9 @@ class Home(DeskScreen[None]):
     # The logo moves only while Home is on top.
     on_top: reactive[bool] = reactive(False)
 
-    def __init__(self, read_states: Callable[[], Mapping[TaskKey, TaskState]]) -> None:
+    def __init__(self, tasks: TaskModels) -> None:
         super().__init__()
-        self._read_states = read_states
+        self.tasks = tasks
 
     def compose(self) -> ComposeResult:
         with Horizontal():
@@ -189,10 +190,8 @@ class Home(DeskScreen[None]):
     def read_tasks(self) -> None:
         """Show the tasks and the settings as they are now."""
 
-        states = self._read_states()
-        settings = require_state(states["settings"], SettingsTaskState)
-        self.settings = settings
-        self.held = held_work(states, settings)
+        self.settings = self.tasks.settings
+        self.held = held_work(self.tasks.by_key(), self.tasks.settings)
 
     @on(ListView.Highlighted)
     def show_task(self, event: ListView.Highlighted) -> None:
@@ -202,7 +201,9 @@ class Home(DeskScreen[None]):
     def watch_settings(self) -> None:
         if self.settings is None:
             return
-        new_backup = state_from_saved_defaults(BackupTaskState, {}, self.settings)
+        new_backup = state_from_saved_defaults(
+            BackupRequest, {}, self.settings.values, self.settings.config_path
+        )
         recovery = new_backup.facts().recovery
         self.stories = {row.task: task_story(row.task, recovery) for row in HOME_TASKS}
         self.read_pages(new_backup.design, new_backup.paper_size)
@@ -211,19 +212,12 @@ class Home(DeskScreen[None]):
     async def read_pages(self, design: str, paper_size: str) -> None:
         self.fans = await asyncio.to_thread(_lay_out, self.stories, design, paper_size)
 
-    def watch_chosen(self) -> None:
-        self._show_chosen()
+    def compute_fan(self) -> Fan | None:
+        return self.fans.get(self.chosen)
 
-    def watch_stories(self) -> None:
-        self._show_chosen()
-
-    def watch_fans(self) -> None:
-        self._show_chosen()
-
-    def _show_chosen(self) -> None:
-        self.fan = self.fans.get(self.chosen)
-        if story := self.stories.get(self.chosen):
-            self.lines = story.lines
+    def compute_lines(self) -> tuple[str, str]:
+        story = self.stories.get(self.chosen)
+        return story.lines if story is not None else ("", "")
 
     @on(ListView.Selected)
     def open_row(self, event: ListView.Selected) -> None:

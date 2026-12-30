@@ -1,9 +1,4 @@
-"""Imports go down only: the desk and the command, then the jobs, then the core.
-
-The two older packages, tasks and workflows, are being taken apart. Until they are gone they
-may not get a new module, may not grow, and stay free of both frontends. Nothing new may stand
-beside the known parts either: that is how a layer nobody planned would come back.
-"""
+"""The frontends depend on the jobs and the core. Neither frontend imports the other."""
 
 import ast
 from collections.abc import Iterator
@@ -13,7 +8,6 @@ from pathlib import Path
 import pytest
 
 PACKAGE_ROOT = Path(__file__).parents[2] / "src" / "ethernity"
-LEGACY_MODULES = Path(__file__).with_name("legacy_modules.txt")
 STARTERS = ("ethernity.main", "ethernity.desktop", "ethernity.__main__")
 FRONTENDS = (
     *STARTERS,
@@ -24,8 +18,7 @@ FRONTENDS = (
     "rich",
     "textual",
 )
-LEGACY = ("ethernity.tasks", "ethernity.workflows")
-ABOVE_THE_CORE = (*FRONTENDS, "ethernity.jobs", *LEGACY)
+ABOVE_THE_CORE = (*FRONTENDS, "ethernity.jobs")
 CORE = (
     "formats",
     "crypto",
@@ -51,8 +44,6 @@ KNOWN_PARTS = {
     "app",
     "run",
     "jobs",
-    "tasks",
-    "workflows",
     "resources",
 }
 
@@ -60,21 +51,10 @@ KNOWN_PARTS = {
 MUST_NOT_IMPORT = {
     **{part: ABOVE_THE_CORE for part in CORE},
     "jobs": FRONTENDS,
-    "tasks": FRONTENDS,
-    "workflows": (*FRONTENDS, "ethernity.tasks"),
     "run": (*STARTERS, "ethernity.app", "ethernity.cli", "textual"),
     "app": (*STARTERS, "ethernity.run", "ethernity.cli", "click"),
 }
-# A part that is not there yet has nothing to read, and these three files import nothing of
-# ethernity at all. Every other part must show imports. Take "jobs" out with the first job.
-MAY_SHOW_NO_IMPORTS = ("jobs", "page_sizes.py", "version.py", "publication.py")
-# The legacy modules a job may still import until what they hold has moved. The migration of a
-# job adds what that job needs, by full name, and takes it out again when it has moved.
-JOBS_MAY_STILL_IMPORT: tuple[str, ...] = ()
-# Lines of Python in each legacy package. They only go down: lower them when code leaves.
-LEGACY_CEILING = {"tasks": 20079, "workflows": 10619}
-
-
+MAY_SHOW_NO_IMPORTS = ("page_sizes.py", "version.py", "publication.py")
 # What the desk may use of the package around it. The rest of ethernity.app starts the desk.
 DESK_MAY_IMPORT = tuple(
     f"ethernity.app.{module}"
@@ -125,51 +105,11 @@ def test_no_part_imports_what_stands_above_or_beside_it(part) -> None:
     assert not violations, f"{part} imports what it must not:\n" + "\n".join(violations)
 
 
-def test_a_job_imports_only_the_legacy_modules_listed_for_it() -> None:
-    violations = [
-        f"{place}: {module}"
-        for place, module in _imports(PACKAGE_ROOT / "jobs")
-        if _is_within(module, LEGACY) and not _is_within(module, JOBS_MAY_STILL_IMPORT)
-    ]
-    assert not violations, "a job leans on legacy code that is not listed:\n" + "\n".join(
-        violations
-    )
-
-
 def test_nothing_new_stands_beside_the_known_parts() -> None:
-    present = {
-        path.name
-        for path in PACKAGE_ROOT.iterdir()
-        if path.suffix == ".py" or (path / "__init__.py").exists() or path.name == "resources"
-    }
+    present = {path.relative_to(PACKAGE_ROOT).parts[0] for path in PACKAGE_ROOT.rglob("*.py")}
     assert present <= KNOWN_PARTS, (
         f"not a known part of the program: {sorted(present - KNOWN_PARTS)}"
     )
-
-
-@pytest.mark.parametrize("package", sorted(LEGACY_CEILING))
-def test_the_older_packages_do_not_grow(package) -> None:
-    lines = sum(
-        len(path.read_text(encoding="utf-8").splitlines())
-        for path in (PACKAGE_ROOT / package).rglob("*.py")
-    )
-    ceiling = LEGACY_CEILING[package]
-    assert lines <= ceiling, f"{package} has {lines} lines of Python, its ceiling is {ceiling}"
-
-
-def test_the_older_packages_get_no_new_module() -> None:
-    listed = set(LEGACY_MODULES.read_text(encoding="utf-8").split())
-    present = {
-        path.relative_to(PACKAGE_ROOT).as_posix()
-        for package in ("tasks", "workflows")
-        for path in (PACKAGE_ROOT / package).rglob("*.py")
-    }
-    added = sorted(present - listed)
-    assert not added, "new code belongs to jobs, the desk or the command, not here:\n" + "\n".join(
-        added
-    )
-    gone = sorted(listed - present)
-    assert not gone, "take these out of legacy_modules.txt, they are gone:\n" + "\n".join(gone)
 
 
 def test_the_desk_does_not_import_what_starts_it() -> None:
@@ -177,6 +117,25 @@ def test_the_desk_does_not_import_what_starts_it() -> None:
     assert imports
     violations = [f"{place}: {module}" for place, module in imports if _starts_the_desk(module)]
     assert not violations, "the desk imports what starts it:\n" + "\n".join(violations)
+
+
+@pytest.mark.parametrize("part", ["widgets", "execution"])
+def test_shared_desk_code_is_independent_of_task_screens(part: str) -> None:
+    screens = ("ethernity.app.desk.screens", "ethernity.app.desk.panels")
+    imports = list(_imports(PACKAGE_ROOT / "app" / "desk" / part))
+    assert imports
+    assert not [(place, module) for place, module in imports if _is_within(module, screens)]
+
+
+def test_pictures_use_facts_without_running_jobs() -> None:
+    allowed = ("ethernity.jobs.shared.documents", "ethernity.jobs.shared.file_summary")
+    imports = list(_imports(PACKAGE_ROOT / "app" / "desk" / "pictures"))
+    assert imports
+    assert not [
+        (place, module)
+        for place, module in imports
+        if _is_within(module, ("ethernity.jobs",)) and not _is_within(module, allowed)
+    ]
 
 
 def test_the_desk_rule_tells_the_launchers_apart() -> None:
@@ -191,7 +150,7 @@ def test_the_desk_rule_tells_the_launchers_apart() -> None:
         "from ethernity.app.desktop_session import publish_activity",
         "from ethernity.app import output_paths",
         "from .look import DESK_THEME",
-        "from ethernity.tasks.models import TaskIssue",
+        "from ethernity.jobs.shared.issues import TaskIssue",
     }
     imported = {
         source: [module for _, module in _imports_of(source, "ethernity.app.desk", "example.py")]

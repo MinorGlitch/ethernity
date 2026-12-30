@@ -21,8 +21,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from ethernity.jobs.kit import printed, service as kit_module
 from ethernity.qr.codec import QrConfig, make_qr
-from ethernity.workflows.kit import printed, service as kit_module
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -120,11 +120,11 @@ class TestKitFlowHelpers(unittest.TestCase):
         def _fits(payload: bytes, _cfg: QrConfig) -> bool:
             return len(payload) <= 10
 
-        with mock.patch("ethernity.workflows.kit.service.fits_qr_payload", side_effect=_fits):
+        with mock.patch("ethernity.jobs.kit.service.fits_qr_payload", side_effect=_fits):
             self.assertEqual(kit_module._max_qr_payload_bytes(b"x" * 100, cfg), 10)
 
     def test_max_qr_payload_bytes_rejects_no_capacity(self) -> None:
-        with mock.patch("ethernity.workflows.kit.service.fits_qr_payload", return_value=False):
+        with mock.patch("ethernity.jobs.kit.service.fits_qr_payload", return_value=False):
             with self.assertRaisesRegex(ValueError, "cannot encode any payload bytes"):
                 kit_module._max_qr_payload_bytes(b"x", QrConfig())
 
@@ -133,7 +133,7 @@ class TestKitFlowHelpers(unittest.TestCase):
         fake_join = mock.Mock()
         fake_join.read_bytes.return_value = b"pkg"
         fake_package.joinpath.return_value = fake_join
-        with mock.patch("ethernity.workflows.kit.service.files", return_value=fake_package):
+        with mock.patch("ethernity.jobs.kit.service.files", return_value=fake_package):
             self.assertEqual(kit_module._load_kit_bundle(), b"pkg")
             fake_package.joinpath.assert_called_with("kit", kit_module.DEFAULT_KIT_BUNDLE_NAME)
 
@@ -141,7 +141,7 @@ class TestKitFlowHelpers(unittest.TestCase):
         fake_join_scanner = mock.Mock()
         fake_join_scanner.read_bytes.return_value = b"scanner-pkg"
         fake_package_scanner.joinpath.return_value = fake_join_scanner
-        with mock.patch("ethernity.workflows.kit.service.files", return_value=fake_package_scanner):
+        with mock.patch("ethernity.jobs.kit.service.files", return_value=fake_package_scanner):
             self.assertEqual(kit_module._load_kit_bundle(variant="scanner"), b"scanner-pkg")
             fake_package_scanner.joinpath.assert_called_with(
                 "kit", kit_module.SCANNER_KIT_BUNDLE_NAME
@@ -153,28 +153,20 @@ class TestKitFlowHelpers(unittest.TestCase):
             candidate = dev_dist_root / kit_module.DEFAULT_KIT_BUNDLE_NAME
             candidate.parent.mkdir(parents=True, exist_ok=True)
             candidate.write_bytes(b"dev")
-            with mock.patch("ethernity.workflows.kit.service.files", side_effect=FileNotFoundError):
-                with mock.patch(
-                    "ethernity.workflows.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root
-                ):
+            with mock.patch("ethernity.jobs.kit.service.files", side_effect=FileNotFoundError):
+                with mock.patch("ethernity.jobs.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root):
                     self.assertEqual(kit_module._load_kit_bundle(), b"dev")
 
             scanner_candidate = dev_dist_root / kit_module.SCANNER_KIT_BUNDLE_NAME
             scanner_candidate.write_bytes(b"scanner-dev")
-            with mock.patch("ethernity.workflows.kit.service.files", side_effect=FileNotFoundError):
-                with mock.patch(
-                    "ethernity.workflows.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root
-                ):
+            with mock.patch("ethernity.jobs.kit.service.files", side_effect=FileNotFoundError):
+                with mock.patch("ethernity.jobs.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root):
                     self.assertEqual(kit_module._load_kit_bundle(variant="scanner"), b"scanner-dev")
             scanner_candidate.unlink()
 
             candidate.unlink()
-            with mock.patch(
-                "ethernity.workflows.kit.service.files", side_effect=ModuleNotFoundError
-            ):
-                with mock.patch(
-                    "ethernity.workflows.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root
-                ):
+            with mock.patch("ethernity.jobs.kit.service.files", side_effect=ModuleNotFoundError):
+                with mock.patch("ethernity.jobs.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root):
                     with self.assertRaisesRegex(FileNotFoundError, "Recovery kit bundle not found"):
                         kit_module._load_kit_bundle()
 

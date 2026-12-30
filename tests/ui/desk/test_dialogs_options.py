@@ -6,10 +6,10 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from ethernity.app.desk.dialogs import OptionsDialog
-from ethernity.app.desk.picker import Picker
-from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow
-from ethernity.tasks.models import TaskIssue
+from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow
+from ethernity.app.desk.widgets.dialogs import OptionsDialog
+from ethernity.app.desk.widgets.picker import Picker
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.desk import OpenDialog, open_dialog
 
 SIZES = (256, 512, 1024)
@@ -90,7 +90,9 @@ def with_options(
             )
 
         async with open_dialog(make) as opened:
-            await opened.wait_to_see("More options", "most backups need none", "512 bytes")
+            await opened.wait_to_see(
+                "More options", "most backups need none", "512 bytes", "esc close"
+            )
             await check(opened, task)
 
     asyncio.run(run())

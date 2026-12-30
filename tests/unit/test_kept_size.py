@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import pytest
 
-from ethernity.tasks.kept_size import KeptSize
+from ethernity.jobs.shared.kept_size import KeptSize
 
 
 def _never() -> int:

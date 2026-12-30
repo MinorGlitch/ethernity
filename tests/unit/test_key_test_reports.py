@@ -19,12 +19,13 @@ from ethernity.crypto import sharding, signing
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.sharding import ShardPayload
 from ethernity.encoding.framing import Frame, encode_frame
+from ethernity.jobs.shared import backup as execution, events
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.events import KeyCheck, Phase, SheetRead
+from ethernity.jobs.shared.file_inputs import InputFile
 from ethernity.qr.codec import QrConfig
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin
-from ethernity.workflows.backup import execution
-from ethernity.workflows.shared import events
-from ethernity.workflows.shared.operation_types import BackupResult, InputFile
 from tests.support.backups import shard_frame
 
 PASSPHRASE = "test passphrase"
@@ -32,31 +33,19 @@ DOCUMENT = b"the files of the backup"
 SEED, SIGN_PUB = b"s" * 32, signing.derive_public_key(b"s" * 32)
 OTHER_SEED = b"x" * 32
 
-Report = tuple[object, ...]
-
 
 class Heard:
-    """Keeps what is told while the key is tested: unit, current, total and details."""
+    """The phases and verified parts of the key test, in order."""
 
     def __init__(self) -> None:
-        self.reports: list[Report] = []
-        self.phases: list[object] = []
+        self.reports: list[SheetRead | KeyCheck] = []
+        self.phases: list[Phase] = []
 
-    def emit(self, event_type: str, **payload: object) -> None:
-        if event_type == "phase":
-            self.phases.append(payload["id"])
-        if event_type == "progress" and payload["phase"] == "verify":
-            self.reports.append(
-                (payload["unit"], payload["current"], payload["total"], payload["details"])
-            )
-
-
-def sheet_read(count: int, needed: int, shard: int) -> Report:
-    return "sheets", count, needed, {"shard": shard}
-
-
-KEY_IS_BACK: Report = ("keys", 1, 1, {})
-BACKUP_IS_OPEN: Report = ("backups", 1, 1, {})
+    def __call__(self, event: events.Event) -> None:
+        if isinstance(event, Phase):
+            self.phases.append(event)
+        elif isinstance(event, SheetRead | KeyCheck):
+            self.reports.append(event)
 
 
 @pytest.fixture
@@ -160,10 +149,10 @@ def test_each_sheet_that_was_needed_is_told_then_the_key_then_the_backup(
     staged.with_sheets(staged.split(needed=2, sheets=3)).test(heard)
 
     assert heard.reports == [
-        sheet_read(1, 2, shard=1),
-        sheet_read(2, 2, shard=2),
-        KEY_IS_BACK,
-        BACKUP_IS_OPEN,
+        SheetRead(1, 2, number=1),
+        SheetRead(2, 2, number=2),
+        KeyCheck.KEY,
+        KeyCheck.OPEN,
     ]
 
 
@@ -172,13 +161,13 @@ def test_a_sheet_is_told_by_its_own_number(staged: Staged, heard: Heard) -> None
 
     staged.with_sheets([third, first]).test(heard)
 
-    assert heard.reports[:2] == [sheet_read(1, 2, shard=3), sheet_read(2, 2, shard=1)]
+    assert heard.reports[:2] == [SheetRead(1, 2, number=3), SheetRead(2, 2, number=1)]
 
 
 def test_a_backup_without_sheets_tells_only_that_it_is_open(staged: Staged, heard: Heard) -> None:
     staged.test(heard)
 
-    assert heard.reports == [BACKUP_IS_OPEN]
+    assert heard.reports == [KeyCheck.OPEN]
 
 
 def test_signing_key_sheets_are_read_but_not_told(staged: Staged, heard: Heard) -> None:
@@ -194,12 +183,12 @@ def test_signing_key_sheets_are_read_but_not_told(staged: Staged, heard: Heard) 
     paths = tuple(write_sheets(staged.folder, signing_shards, staged.doc_id))
 
     replace(with_sheets, signing_key_shard_paths=paths).test(heard)
-    assert heard.reports == [sheet_read(1, 1, shard=1), KEY_IS_BACK, BACKUP_IS_OPEN]
+    assert heard.reports == [SheetRead(1, 1, number=1), KeyCheck.KEY, KeyCheck.OPEN]
 
     heard.reports.clear()
     with pytest.raises(ValueError, match="complete quorum"):
         replace(with_sheets, signing_key_shard_paths=paths[:1]).test(heard)
-    assert heard.reports == [sheet_read(1, 1, shard=1), KEY_IS_BACK]
+    assert heard.reports == [SheetRead(1, 1, number=1), KeyCheck.KEY]
 
 
 def _of_another_signer(staged: Staged, sheet: Path) -> None:
@@ -232,7 +221,7 @@ def test_a_sheet_that_is_refused_is_not_told(
     with pytest.raises(ValueError):
         with_sheets.test(heard)
 
-    assert heard.reports == [sheet_read(1, 2, shard=1)]
+    assert heard.reports == [SheetRead(1, 2, number=1)]
 
 
 @pytest.mark.parametrize("codes", (0, 2))
@@ -253,7 +242,7 @@ def test_too_few_sheets_give_no_key(staged: Staged, heard: Heard) -> None:
     with pytest.raises(ValueError, match="complete quorum"):
         staged.with_sheets(staged.split(needed=2, sheets=3)[:1]).test(heard)
 
-    assert heard.reports == [sheet_read(1, 2, shard=1)]
+    assert heard.reports == [SheetRead(1, 2, number=1)]
 
 
 def test_the_same_sheet_twice_gives_no_key(staged: Staged, heard: Heard) -> None:
@@ -262,8 +251,8 @@ def test_the_same_sheet_twice_gives_no_key(staged: Staged, heard: Heard) -> None
     with pytest.raises(ValueError):
         staged.with_sheets([first, first]).test(heard)
 
-    assert KEY_IS_BACK not in heard.reports
-    assert BACKUP_IS_OPEN not in heard.reports
+    assert KeyCheck.KEY not in heard.reports
+    assert KeyCheck.OPEN not in heard.reports
 
 
 def test_the_same_sheet_twice_is_told_once(staged: Staged, heard: Heard) -> None:
@@ -272,7 +261,7 @@ def test_the_same_sheet_twice_is_told_once(staged: Staged, heard: Heard) -> None
     with pytest.raises(ValueError, match="duplicate shard index"):
         staged.with_sheets([first, first]).test(heard)
 
-    assert heard.reports == [sheet_read(1, 2, shard=1)]
+    assert heard.reports == [SheetRead(1, 2, number=1)]
 
 
 def test_a_sheet_with_a_bad_signature_is_not_told(staged: Staged, heard: Heard) -> None:
@@ -282,7 +271,7 @@ def test_a_sheet_with_a_bad_signature_is_not_told(staged: Staged, heard: Heard) 
         staged.with_sheets([replace(first, signature=bytes(64)), second]).test(heard)
 
     # The other sheet is as good as it was.
-    assert heard.reports == [sheet_read(1, 2, shard=2)]
+    assert heard.reports == [SheetRead(1, 2, number=2)]
 
 
 def test_sheets_of_the_signing_key_are_not_told_as_recovery_sheets(
@@ -310,7 +299,7 @@ def test_a_sheet_of_another_set_is_not_told(staged: Staged, heard: Heard) -> Non
     with pytest.raises(ValueError, match="shard share counts do not match"):
         staged.with_sheets([first, other]).test(heard)
 
-    assert heard.reports == [sheet_read(1, 2, shard=1)]
+    assert heard.reports == [SheetRead(1, 2, number=1)]
 
 
 def test_sheets_that_give_another_passphrase_give_no_key(
@@ -321,7 +310,7 @@ def test_sheets_that_give_another_passphrase_give_no_key(
     with pytest.raises(ValueError, match="does not recover the backup passphrase"):
         staged.with_sheets(staged.split(needed=2, sheets=2)).test(heard)
 
-    assert heard.reports == [sheet_read(1, 2, shard=1), sheet_read(2, 2, shard=2)]
+    assert heard.reports == [SheetRead(1, 2, number=1), SheetRead(2, 2, number=2)]
 
 
 def _locked_with_another_passphrase(staged: Staged) -> Staged:
@@ -375,7 +364,7 @@ def test_a_backup_that_does_not_open_or_is_not_signed_is_not_told(
     with pytest.raises(ValueError):
         spoiled.test(heard)
 
-    assert heard.reports == ([sheet_read(1, 1, shard=1), KEY_IS_BACK] if with_sheets else [])
+    assert heard.reports == ([SheetRead(1, 1, number=1), KeyCheck.KEY] if with_sheets else [])
 
 
 def test_a_quorum_that_nobody_asked_to_hear_of_is_silent(staged: Staged, heard: Heard) -> None:
@@ -419,7 +408,6 @@ class Backup:
         with execution_session(self.control), events.event_session(self.heard):
             return execution.run_backup(
                 input_files=[InputFile(None, "hello.txt", b"hello", 0)],
-                base_dir=None,
                 output_dir=str(self.folder),
                 plan=DocumentPlan(
                     sealed=False,
@@ -444,26 +432,11 @@ def backup(tmp_path: Path, heard: Heard, monkeypatch: pytest.MonkeyPatch) -> Bac
     return backup
 
 
-def stop_at(backup: Backup, monkeypatch: pytest.MonkeyPatch, report: int) -> None:
-    """Press stop after everything before this report, and before the report itself."""
-
-    tell = execution._report_test
-    told: list[str] = []
-
-    def stop_then_tell(unit: str, current: int, total: int, **details: object) -> None:
-        if len(told) == report:
-            backup.control.request_cancel()
-        told.append(unit)
-        tell(unit, current, total, **details)
-
-    monkeypatch.setattr(execution, "_report_test", stop_then_tell)
-
-
 ALL_REPORTS = [
-    sheet_read(1, 2, shard=1),
-    sheet_read(2, 2, shard=2),
-    KEY_IS_BACK,
-    BACKUP_IS_OPEN,
+    SheetRead(1, 2, number=1),
+    SheetRead(2, 2, number=2),
+    KeyCheck.KEY,
+    KeyCheck.OPEN,
 ]
 
 
@@ -471,41 +444,48 @@ def test_a_backup_that_nobody_stops_is_saved_after_its_test(backup: Backup) -> N
     result = backup.run()
 
     assert backup.heard.reports == ALL_REPORTS
-    assert backup.heard.phases[-2:] == ["verify", "save"]
+    assert backup.heard.phases[-2:] == [Phase.VERIFY, Phase.SAVE]
     assert [folder.name for folder in backup.folder.iterdir()] == [f"backup-{result.doc_id.hex()}"]
 
 
-@pytest.mark.parametrize("report", (0, 2, 3), ids=("shard 1", "key", "backup"))
+@pytest.mark.parametrize("report", (0, 1, 2, 3), ids=("shard 1", "shard 2", "key", "backup"))
 def test_a_stop_at_any_report_of_the_test_saves_nothing(
     backup: Backup, monkeypatch: pytest.MonkeyPatch, report: int
 ) -> None:
-    stop_at(backup, monkeypatch, report)
+    tell = events.report
+
+    def stop_then_tell(event: events.Event) -> None:
+        if event == ALL_REPORTS[report]:
+            assert backup.control.request_cancel()
+        tell(event)
+
+    monkeypatch.setattr(events, "report", stop_then_tell)
 
     with pytest.raises(OperationCancelled):
         backup.run()
 
     assert backup.heard.reports == ALL_REPORTS[:report]
-    assert "save" not in backup.heard.phases
+    assert Phase.SAVE not in backup.heard.phases
     assert list(backup.folder.iterdir()) == []
 
 
 def test_a_stop_after_the_backup_was_opened_still_saves_nothing(
     backup: Backup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tell = execution._report_test
+    tell = events.report
 
-    def tell_then_stop(unit: str, *numbers: int, **details: object) -> None:
-        tell(unit, *numbers, **details)
-        if unit == "backups":
-            backup.control.request_cancel()
+    def tell_then_stop(event: events.Event) -> None:
+        tell(event)
+        if event is KeyCheck.OPEN:
+            assert backup.control.request_cancel()
 
-    monkeypatch.setattr(execution, "_report_test", tell_then_stop)
+    monkeypatch.setattr(events, "report", tell_then_stop)
 
     with pytest.raises(OperationCancelled):
         backup.run()
 
     assert backup.heard.reports == ALL_REPORTS
-    assert "save" not in backup.heard.phases
+    assert Phase.SAVE not in backup.heard.phases
     assert list(backup.folder.iterdir()) == []
 
 

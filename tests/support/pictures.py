@@ -22,16 +22,18 @@ from unittest import mock
 
 from textual.widgets import Input
 
-from ethernity.app.desk.run_screen import RunJob, TaskStories
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.backup_estimate import BackupEstimate
-from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot
-from ethernity.tasks.endings import RunStory
-from ethernity.tasks.file_scan import InputMeasure, format_size, measure_inputs
-from ethernity.tasks.models import DocumentKind, TaskExecutionResult, TaskIssue
-from ethernity.tasks.page_plan import BackupCount, PagePlan, count_backup
-from ethernity.tasks.run_ending import RunFailure, SuccessKind
-from ethernity.tasks.run_progress import RunProgress
+from ethernity.app.desk.execution.endings import RunStory
+from ethernity.app.desk.execution.job import RunJob, TaskStories
+from ethernity.app.desk.execution.outcome import RunFailure, RunResult, SuccessKind
+from ethernity.app.desk.execution.progress import RunProgress
+from ethernity.app.desk.file_rows import format_size
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
+from ethernity.app.desk.printing.page_plan import BackupCount, PagePlan, count_backup
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared.documents import DocumentKind
+from ethernity.jobs.shared.file_scan import InputMeasure, measure_inputs
+from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.desk import Desk
 from tests.support.new_place_tasks import RebuildDesk, RestoreDesk, open_rebuild, open_restore
 from tests.support.opened_backup import with_files
@@ -183,7 +185,7 @@ def home_with(files: Mapping[str, int]) -> Iterator[Path]:
             yield records
 
 
-def count_pages(state: BackupTaskState) -> BackupCount:
+def count_pages(state: BackupRequest) -> BackupCount:
     """What counting finds, made up at once, so that no change of the pages changes a picture."""
 
     if not state.marked:
@@ -196,13 +198,15 @@ def count_pages(state: BackupTaskState) -> BackupCount:
     if over_by > 0:
         words = f"{format_size(over_by)} too much."
         problem = TaskIssue(code="BACKUP_TOO_LARGE", message=words, section="files")
-        return replace(count, plan=None, measure=measure, problem=problem, over_by=over_by)
+        return replace(
+            count, plan=None, measure=measure, problem=problem, packed_bytes=measure.bytes
+        )
     assert count.plan is not None
     main, guide = MANY if measure.files > 20 else FEW
     return replace(
         count,
         measure=measure,
-        estimate=BackupEstimate(main, 6 * main, measure.bytes),
+        packed_bytes=measure.bytes,
         plan=planned(count.plan, main, guide),
     )
 
@@ -277,9 +281,7 @@ class _ToldElsewhere:
     def failed(self, failure: RunFailure, progress: RunProgress) -> RunStory:
         return _in_the_new_folder(self.stories.failed(failure, progress))
 
-    def done(
-        self, kind: SuccessKind, result: TaskExecutionResult, progress: RunProgress
-    ) -> RunStory:
+    def done(self, kind: SuccessKind, result: RunResult, progress: RunProgress) -> RunStory:
         return _in_the_new_folder(self.stories.done(kind, result, progress))
 
 
@@ -410,7 +412,7 @@ def unplugged_restore(error: Callable[[Path], Exception]) -> Callable[[Size], Aw
     async def take(size: Size) -> str:
         async with pictured_restore(size) as desk:
 
-            def unplug(result: TaskExecutionResult) -> TaskExecutionResult:
+            def unplug(result: RestoreResult) -> RestoreResult:
                 drive = result.output_paths[0].parents[2]
                 drive.rename(drive.with_name("unplugged"))
                 raise error(drive)

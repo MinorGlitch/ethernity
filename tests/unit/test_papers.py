@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.backup_snapshot import OpenBackupSnapshot
-from ethernity.tasks.page_layouts import printed_layouts
-from ethernity.tasks.papers import Asked, Paper, PapersFacts, listed, papers_facts
-from ethernity.tasks.read_files import (
+from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
+from ethernity.app.desk.opening.page_layouts import printed_layouts
+from ethernity.app.desk.opening.papers import Asked, Paper, PapersFacts, listed, papers_facts
+from ethernity.app.desk.opening.read_files import (
     Began,
     DocumentCodes,
     Expected,
@@ -20,7 +20,7 @@ from ethernity.tasks.read_files import (
     ReadFiles,
     ReadStep,
 )
-from ethernity.tasks.recovery_inputs import CheckedSheet, SheetFault, SheetKind
+from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet, SheetFault, SheetKind
 
 DOCUMENT, STRANGER = b"document", b"stranger"
 TOTAL = 70

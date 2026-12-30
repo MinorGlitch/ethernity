@@ -11,12 +11,20 @@ import pytest
 
 from ethernity.crypto.sharding import LEGACY_SHARD_VERSION, ShardPayload
 from ethernity.encoding.framing import Frame
-from ethernity.workflows.recovery.keys import passphrase_from_shard_frames
-from ethernity.workflows.replacement_recovery import service as replacement_service
-from ethernity.workflows.shared import issue_codes, shard_rendering
-from ethernity.workflows.shared.events import CommandError as ApiCommandError
-from ethernity.workflows.shared.operation_types import ReplacementRecoveryOperationResult
-from ethernity.workflows.shared.requests import ReplacementRecoveryRequest
+from ethernity.jobs.replace import service as replacement_service
+from ethernity.jobs.replace.request import (
+    ReplacementRecoveryRequest,
+    require_replacement_recovery_output_available,
+)
+from ethernity.jobs.replace.service import ReplacementResult
+from ethernity.jobs.shared import issue_codes, shard_rendering
+from ethernity.jobs.shared.events import (
+    CommandError as ApiCommandError,
+    Event,
+    Phase,
+    event_session,
+)
+from ethernity.jobs.shared.recovery.keys import passphrase_from_shard_frames
 from tests.support.backups import (
     PASSPHRASE,
     SETTINGS,
@@ -28,16 +36,16 @@ from tests.support.backups import (
 
 
 class TestReplacementRecoveryService(unittest.TestCase):
-    def test_validate_replacement_args_requires_output_selection(self) -> None:
+    def test_replacement_requires_output_selection(self) -> None:
         args = ReplacementRecoveryRequest(
             payloads_file="qr.txt",
             passphrase="passphrase",
-            create_passphrase_shards=False,
-            create_signing_key_shards=False,
+            create_passphrase_recovery=False,
+            create_signing_key_recovery=False,
         )
 
-        with self.assertRaisesRegex(ValueError, "at least one shard document type"):
-            replacement_service._validate_replacement_args(args)
+        (issue,) = args.replacement_option_issues()
+        assert issue.code == "REPLACE_RECOVERY_DOCUMENT_TYPE_REQUIRED"
 
     def test_output_preflight_rejects_dangling_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -48,34 +56,34 @@ class TestReplacementRecoveryService(unittest.TestCase):
                 self.skipTest(f"symlinks unavailable: {exc}")
 
             with self.assertRaisesRegex(ValueError, "output directory already exists"):
-                replacement_service.require_replacement_recovery_output_available(output_dir)
+                require_replacement_recovery_output_available(output_dir)
 
-    def test_validate_replacement_args_replacement_requires_matching_inputs(self) -> None:
+    def test_replacement_requires_matching_inputs(self) -> None:
         args = ReplacementRecoveryRequest(
             payloads_file="qr.txt",
             passphrase="passphrase",
             passphrase_replacement_count=1,
-            create_signing_key_shards=False,
+            create_signing_key_recovery=False,
         )
 
-        with self.assertRaisesRegex(ValueError, "existing passphrase shard inputs"):
-            replacement_service._validate_replacement_args(args)
+        (issue,) = args.replacement_option_issues()
+        assert issue.code == "REPLACE_RECOVERY_PASSPHRASE_REPLACEMENT_INPUT_REQUIRED"
 
-    def test_validate_replacement_args_accepts_scan_only_passphrase_replacement_inputs(
+    def test_replacement_accepts_scan_only_passphrase_replacement_inputs(
         self,
     ) -> None:
         args = ReplacementRecoveryRequest(
             payloads_file="qr.txt",
             passphrase="passphrase",
-            shard_scan_paths=["old-passphrase-shard.pdf"],
+            recovery_documents=[Path("old-passphrase-shard.pdf")],
             passphrase_replacement_count=1,
-            create_signing_key_shards=False,
+            create_signing_key_recovery=False,
         )
 
-        replacement_service._validate_replacement_args(args)
+        assert not args.replacement_option_issues()
 
     @mock.patch(
-        "ethernity.workflows.replacement_recovery.service.RecoveryTrust.validated_shards",
+        "ethernity.jobs.replace.service.RecoveryTrust.validated_shards",
         side_effect=replacement_service.InsufficientShardError(
             threshold=2,
             provided_count=1,
@@ -158,7 +166,7 @@ def _replace_shards(
     shards: Sequence[Frame],
     signing_key_shards: Sequence[Frame] = (),
     **options: Any,
-) -> ReplacementRecoveryOperationResult:
+) -> ReplacementResult:
     """Make new passphrase shards for the small backup in ``folder / "new" / "shards"``."""
 
     signing_key_files = (
@@ -166,14 +174,14 @@ def _replace_shards(
         if signing_key_shards
         else []
     )
-    return replacement_service.execute_replacement_recovery_operation(
+    return replacement_service.replace_recovery_docs(
         ReplacementRecoveryRequest(
             config_path=SETTINGS,
             payloads_file=write_codes(folder / "backup.txt", small_backup().signed),
             passphrase=PASSPHRASE,
-            shard_payload_files=[write_codes(folder / "old-shards.txt", shards)],
-            signing_key_shard_payload_files=signing_key_files,
-            create_signing_key_shards=False,
+            recovery_payload_files=[write_codes(folder / "old-shards.txt", shards)],
+            signing_key_recovery_payload_files=signing_key_files,
+            create_signing_key_recovery=False,
             output_dir=folder / "new" / "shards",
             **options,
         )
@@ -219,6 +227,32 @@ def test_a_replacement_for_legacy_shards_fits_them_and_has_a_note(
 
 
 @pytest.mark.usefixtures("remember_decryption")
+def test_replacement_keeps_checked_options_during_progress(
+    tmp_path: Path, new_shards: list[ShardPayload]
+) -> None:
+    request = ReplacementRecoveryRequest(
+        config_path=SETTINGS,
+        recovery_text=small_backup().original.text,
+        passphrase=PASSPHRASE,
+        output_dir=tmp_path / "checked",
+        recovery_document_count=2,
+    )
+
+    def edit_during_progress(event: Event) -> None:
+        if event is Phase.PLAN:
+            request.output_dir = tmp_path / "changed"
+            request.recovery_document_count = 3
+
+    with event_session(edit_during_progress):
+        replacement_service.replace_recovery_docs(request)
+
+    assert request.output_dir == tmp_path / "changed"
+    assert not (tmp_path / "changed").exists()
+    assert (tmp_path / "checked").is_dir()
+    assert len(new_shards) == 2
+
+
+@pytest.mark.usefixtures("remember_decryption")
 def test_a_new_set_does_not_look_at_the_old_shards(
     tmp_path: Path, new_shards: list[ShardPayload]
 ) -> None:
@@ -228,8 +262,8 @@ def test_a_new_set_does_not_look_at_the_old_shards(
         tmp_path,
         shards=stranger.sheets()[:1],
         signing_key_shards=stranger.signing_sheets()[:1],
-        shard_threshold=2,
-        shard_count=2,
+        recovery_threshold=2,
+        recovery_document_count=2,
     )
 
     assert result.notes == ()

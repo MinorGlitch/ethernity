@@ -4,29 +4,45 @@ from __future__ import annotations
 
 import os
 import sys
+import weakref
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.defaults import follow_saved_settings
+from ethernity.app.desk.execution.endings import RunStory
+from ethernity.app.desk.execution.outcome import RunEnding
+from ethernity.app.desk.fingerprint_words import compare_fingerprint
+from ethernity.app.desk.held_work import held_work
+from ethernity.app.desk.opening.backup_reader import read_backup
+from ethernity.app.desk.opening.backup_snapshot import (
+    BackupSource,
+    OpenBackupSnapshot,
+    OpenTask,
+    VersionState,
+)
+from ethernity.app.desk.opening.open_backup import OpenBackup
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.screens.run import RunScreen
+from ethernity.app.desk.task_types import TaskModels
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.encoding.chunking import chunk_payload
 from ethernity.encoding.framing import Frame, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
+from ethernity.extensions.recovery import ChainRecoveryResult
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup_reader import read_backup
-from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask, VersionState
-from ethernity.tasks.fingerprint import compare_fingerprint
-from ethernity.tasks.held_work import held_work
-from ethernity.tasks.open_backup import OpenBackup
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.recovery_inputs import SheetsIn, SheetTarget, check_sheets
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.saved_defaults import follow_saved_settings
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import AddFilesAssessment, AddFilesIssue, add_files
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.rebuild.service import rebuild
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import replace_recovery_docs
+from ethernity.jobs.restore.service import RestoreRequest
+from ethernity.jobs.shared.recovery.recovery_inputs import SheetsIn, SheetTarget, check_sheets
+from ethernity.jobs.shared.recovery.session import RecoverySession
 from tests.support.backups import (
     FILES,
     PASSPHRASE,
@@ -165,6 +181,31 @@ def test_an_opened_backup_lists_its_versions_with_their_files(updated: Loaded) -
     assert dict(found.versions[0].files) == {path: len(data) for path, data in FILES.items()}
     assert [len(version.files) for version in found.versions] == [3, 4, 5]
     assert found.newest == found.versions[2]
+
+
+@pytest.mark.usefixtures("remember_decryption")
+def test_opening_versions_releases_old_contents_before_the_newest_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recover = RecoverySession.recover_chain
+    previous: list[weakref.ReferenceType[ChainRecoveryResult]] = []
+    replayed: list[int | None] = []
+
+    def observe(session, plan):
+        result = recover(session, plan)
+        replayed.append(plan.extension_index)
+        if plan.extension_index is not None:
+            previous.append(weakref.ref(result))
+        else:
+            assert all(ref() is None for ref in previous)
+        return result
+
+    monkeypatch.setattr(RecoverySession, "recover_chain", observe)
+    found = load(export(tmp_path, *small_backup(updates=2).signed), PASSPHRASE).snapshot
+
+    assert replayed == [0, 1, 2, None]
+    assert found.newest_works
+    assert [len(version.files) for version in found.versions] == [3, 4, 5]
 
 
 def test_a_single_document_has_only_the_original(single: Loaded) -> None:
@@ -512,8 +553,8 @@ def test_sheets_unlock_once_there_are_enough(tmp_path: Path) -> None:
     loaded.backup.add_sheets([two])
     loaded.read()
     assert loaded.backup.phase == "open"
-    state = RestoreTaskState()
-    loaded.backup.fill("restore", state)
+    state = RestoreRequest()
+    loaded.backup.activate("restore", state)
     assert state.recovery_payload_files == [one, two]
 
 
@@ -570,6 +611,20 @@ def test_a_late_answer_is_not_taken_over(tmp_path: Path) -> None:
 
     assert not backup.store(reading, found)
     assert backup.phase == "reading"
+
+
+def test_allowing_unsigned_pages_rejects_an_earlier_pending_reading() -> None:
+    backup = OpenBackup()
+    backup.load(BackupSource("text", text="an original"))
+    reading = backup.reading()
+    found = OpenBackupSnapshot(phase="locked", form="text", signatures="verified")
+
+    backup.allow_unsigned_pages(True)
+    assert not backup.store(reading, found)
+    assert backup.needs_reading
+    assert backup.store(backup.reading(), found)
+    backup.allow_unsigned_pages(False)
+    assert not backup.needs_reading
 
 
 def test_the_number_is_new_for_each_backup_and_not_for_a_change_of_it(tmp_path: Path) -> None:
@@ -746,8 +801,8 @@ def test_a_sealed_backup_gets_new_sheets_with_its_signing_key_sheets(tmp_path: P
     loaded.read()
 
     assert loaded.backup.why_not("replace_recovery_docs") is None
-    state = ReplaceRecoveryDocsTaskState()
-    loaded.backup.fill("replace_recovery_docs", state)
+    state = ReplacementRecoveryRequest()
+    loaded.backup.activate("replace_recovery_docs", state)
     assert state.signing_key_recovery_payload_files == [one, two]
     assert state.recovery_payload_files == []
 
@@ -766,15 +821,15 @@ def test_a_wrong_signing_key_sheet_among_the_pages_stops_only_new_sheets(sealed:
 
 
 @pytest.mark.parametrize(
-    ("task", "make"),
+    ("task", "make", "run"),
     [
-        ("add_files", AddFilesTaskState),
-        ("replace_recovery_docs", ReplaceRecoveryDocsTaskState),
-        ("rebuild", RebuildTaskState),
+        ("add_files", AddFilesRequest, add_files),
+        ("replace_recovery_docs", ReplacementRecoveryRequest, replace_recovery_docs),
+        ("rebuild", RebuildRequest, rebuild),
     ],
 )
 def test_a_task_runs_with_a_wrong_sheet_loaded_beside_enough_right_ones(
-    tmp_path: Path, wrong_sheet: Loaded, task: OpenTask, make
+    tmp_path: Path, wrong_sheet: Loaded, task: OpenTask, make, run
 ) -> None:
     backup = wrong_sheet.backup
     assert backup.why_not(task) is None
@@ -787,9 +842,12 @@ def test_a_task_runs_with_a_wrong_sheet_loaded_beside_enough_right_ones(
         state.input_paths = [new]
     state.output_dir = tmp_path / "out"
 
-    backup.fill(task, state)
+    backup.activate(task, state)
 
-    assert state.execute().status == "succeeded"
+    result = run(state)
+    if task == "add_files":
+        assert not result.partial
+    assert result.output_paths and all(path.is_file() for path in result.output_paths)
 
 
 def test_new_sheets_for_a_sealed_backup_with_a_wrong_signing_key_sheet_loaded(
@@ -800,12 +858,13 @@ def test_new_sheets_for_a_sealed_backup_with_a_wrong_signing_key_sheet_loaded(
     wrong = codes(tmp_path, stranger.signing_sheets()[0], name="wrong.txt")
     loaded = load(export(tmp_path, *backup.signed), PASSPHRASE, right, wrong)
     assert loaded.backup.why_not("replace_recovery_docs") is None
-    state = ReplaceRecoveryDocsTaskState(output_dir=tmp_path / "out")
+    state = ReplacementRecoveryRequest(output_dir=tmp_path / "out")
 
-    loaded.backup.fill("replace_recovery_docs", state)
+    loaded.backup.activate("replace_recovery_docs", state)
 
     assert state.signing_key_recovery_payload_files == [right]
-    assert state.execute().status == "succeeded"
+    result = replace_recovery_docs(state)
+    assert result.output_paths and all(path.is_file() for path in result.output_paths)
 
 
 def test_a_loaded_sheet_of_another_set_does_not_stop_a_rebuild(single: Loaded) -> None:
@@ -862,29 +921,33 @@ def test_a_task_gets_the_backup_in_its_own_fields(scanned: Loaded) -> None:
     source = scanned.backup.source
     assert source is not None
     folder = source.paths[0]
-    restore, rebuild = RestoreTaskState(), RebuildTaskState()
+    restore, rebuild = RestoreRequest(), RebuildRequest()
 
-    scanned.backup.fill("restore", restore)
-    scanned.backup.fill("rebuild", rebuild)
-
+    scanned.backup.activate("restore", restore)
+    session = restore.recovery_session
     assert restore.source_paths == [folder]
     assert restore.passphrase == PASSPHRASE
+
+    scanned.backup.activate("rebuild", rebuild)
+
+    assert restore.passphrase is None and not restore.source_paths
     assert (rebuild.backup_folder, rebuild.source_paths) == (folder, [])
-    assert restore.recovery_session is rebuild.recovery_session
+    assert restore.recovery_session is not session
+    assert rebuild.recovery_session is session
 
 
 def test_a_task_gets_the_answer_about_the_newest_version(updated: Loaded) -> None:
-    state = AddFilesTaskState()
-    updated.backup.fill("add_files", state)
+    state = AddFilesRequest()
+    updated.backup.activate("add_files", state)
     assert (state.allow_stale_head, state.expected_head_doc_hash) == (False, None)
 
     updated.backup.say_newest_is_last()
-    updated.backup.fill("add_files", state)
+    updated.backup.activate("add_files", state)
     assert (state.allow_stale_head, state.expected_head_doc_hash) == (True, None)
 
     versions = updated.snapshot.versions
     updated.backup.newest_matches(compare_fingerprint(versions[2].fingerprint or "", versions))
-    updated.backup.fill("add_files", state)
+    updated.backup.activate("add_files", state)
     assert (state.allow_stale_head, state.expected_head_doc_hash) == (
         False,
         versions[2].fingerprint,
@@ -892,9 +955,9 @@ def test_a_task_gets_the_answer_about_the_newest_version(updated: Loaded) -> Non
 
 
 def test_new_sheets_for_a_single_document_need_no_answer(single: Loaded) -> None:
-    state = ReplaceRecoveryDocsTaskState()
+    state = ReplacementRecoveryRequest()
 
-    single.backup.fill("replace_recovery_docs", state)
+    single.backup.activate("replace_recovery_docs", state)
 
     assert state.allow_stale_head
 
@@ -902,10 +965,10 @@ def test_new_sheets_for_a_single_document_need_no_answer(single: Loaded) -> None
 @pytest.mark.parametrize(
     ("task", "make"),
     [
-        ("restore", RestoreTaskState),
-        ("add_files", AddFilesTaskState),
-        ("replace_recovery_docs", ReplaceRecoveryDocsTaskState),
-        ("rebuild", RebuildTaskState),
+        ("restore", RestoreRequest),
+        ("add_files", AddFilesRequest),
+        ("replace_recovery_docs", ReplacementRecoveryRequest),
+        ("rebuild", RebuildRequest),
     ],
 )
 def test_a_closed_backup_leaves_a_task_as_it_was_before(
@@ -916,53 +979,118 @@ def test_a_closed_backup_leaves_a_task_as_it_was_before(
     backup, state, defaults = OpenBackup(), make(), SettingsTaskState()
     backup.load(BackupSource.from_paths([folder]))
     backup.use_passphrase(PASSPHRASE)
-    backup.fill(task, state)
+    backup.activate(task, state)
     assert held_work({task: state}, defaults) != ()
 
     backup.close()
-    backup.fill(task, state)
+    assert backup.active_task is None
+    assert state.recovery_session.scans is None
 
     assert held_work({task: state}, defaults) == ()
     assert backup.phase == "nothing"
 
 
 def test_what_updates_hold_is_chosen_for_one_backup() -> None:
-    backup, state = OpenBackup(), AddFilesTaskState()
+    backup, state = OpenBackup(), AddFilesRequest()
     source = BackupSource("text", text=small_backup().original.text)
     backup.load(source)
-    backup.fill("add_files", state)
+    backup.activate("add_files", state)
     state.update_mode = UpdateMode.INCREMENTAL
 
-    # The desk fills the task after every change, and empties it while another tab is in front.
+    # Changes refresh the active request. Switching tabs detaches it.
     backup.use_passphrase(PASSPHRASE)
-    backup.fill("add_files", state)
-    OpenBackup().fill("add_files", state)
-    backup.fill("add_files", state)
+    backup.activate("add_files", state)
+    backup.activate("restore", RestoreRequest())
+    backup.activate("add_files", state)
     assert state.update_mode == UpdateMode.INCREMENTAL
 
     backup.load(BackupSource("text", text="another original"))
-    backup.fill("add_files", state)
+    backup.activate("add_files", state)
     assert state.update_mode is None
 
     state.update_mode = UpdateMode.INCREMENTAL
     backup.close()
-    backup.fill("add_files", state)
     assert state.update_mode is None
+
+
+def test_an_inactive_tab_drops_its_secrets_and_keeps_its_choices() -> None:
+    backup, state = OpenBackup(), AddFilesRequest(input_paths=[Path("new.txt")])
+    backup.load(BackupSource("text", text=small_backup().original.text))
+    backup.use_passphrase(PASSPHRASE)
+    backup.activate("add_files", state)
+    session = state.recovery_session
+    text = state.parsed_recovery_text()
+    state.store_review(
+        state.assessment_key(),
+        AddFilesAssessment(request=state, issues=(AddFilesIssue("INPUT", "Missing file"),)),
+    )
+    assert state.has_review
+
+    backup.activate("restore", RestoreRequest())
+
+    assert state.passphrase is None and state.recovery_text is None
+    assert state.recovery_session is not session
+    assert state.recovery_session.scans is None
+    assert not state.has_review
+    assert state.input_paths == [Path("new.txt")]
+    backup.activate("add_files", state)
+    assert state.passphrase == PASSPHRASE
+    assert state.recovery_session is session
+    assert state.parsed_recovery_text() is not text
+
+
+def test_saving_settings_transfers_the_backup_to_the_replacement_request() -> None:
+    app = DeskApp(TaskModels.fresh(SettingsTaskState()))
+    backup, previous = app.opened_backup, app.tasks.add_files
+    backup.load(BackupSource("text", text="an original"))
+    backup.use_passphrase(PASSPHRASE)
+    backup.activate("add_files", previous)
+    previous.update_mode = UpdateMode.INCREMENTAL
+    session = previous.recovery_session
+
+    changed = SettingsTaskState()
+    changed.set_setting_value("page_size", "LETTER")
+    app.apply_defaults(changed)
+    current = app.tasks.add_files
+
+    assert previous.passphrase is None and previous.recovery_text is None
+    assert previous.recovery_session is not session
+    assert current.passphrase == PASSPHRASE and current.recovery_session is session
+    assert (current.paper_size, current.update_mode) == ("LETTER", UpdateMode.INCREMENTAL)
+    backup.activate("restore", app.tasks.restore)
+    assert current.passphrase is None and current.recovery_session is not session
+
+
+def test_a_finished_task_releases_the_backup_until_it_is_needed_again() -> None:
+    app = DeskApp(TaskModels.fresh(SettingsTaskState()))
+    backup, previous = app.opened_backup, app.tasks.restore
+    backup.load(BackupSource("text", text="an original"))
+    backup.use_passphrase(PASSPHRASE)
+    backup.activate("restore", previous)
+    story = RunStory(title="Restored", sentence="The files were saved.")
+    ending = RunEnding(kind="done", story=story, saved="there")
+    app.empty_finished_task(RunScreen.Ended("restore", ending))
+
+    assert backup.active_task is None
+    assert previous.passphrase is None and previous.recovery_text is None
+    assert app.tasks.restore.passphrase is None
+    backup.activate("restore", app.tasks.restore)
+    assert app.tasks.restore.passphrase == PASSPHRASE
 
 
 def test_saved_settings_do_not_take_what_updates_hold_to_another_backup() -> None:
     before, after = SettingsTaskState(), SettingsTaskState()
     after.set_setting_value("page_size", "LETTER")
-    backup, state = OpenBackup(), AddFilesTaskState()
+    backup, state = OpenBackup(), AddFilesRequest()
     backup.load(BackupSource("text", text="an original"))
-    backup.fill("add_files", state)
+    backup.activate("add_files", state)
     state.update_mode = UpdateMode.INCREMENTAL
 
     followed = follow_saved_settings(state, before, after)
     assert (followed.paper_size, followed.update_mode) == ("LETTER", UpdateMode.INCREMENTAL)
 
     backup.load(BackupSource("text", text="another original"))
-    backup.fill("add_files", followed)
+    backup.activate("add_files", followed)
     assert followed.update_mode is None
 
 

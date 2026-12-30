@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from ethernity.app.desk.pictures import letters_of
-from ethernity.app.desk.run_screen import _broken
+from ethernity.app.desk.pictures.canvas import letters_of
+from ethernity.app.desk.screens.run import _broken
 from ethernity.app.desk.short_names import short_names
 
 PHOTOS = [f"IMG_20240812_1530{at:02}_original.jpg" for at in range(1, 7)]

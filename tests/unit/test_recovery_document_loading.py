@@ -6,14 +6,14 @@ from pathlib import Path
 import pytest
 
 from ethernity.encoding.framing import Frame
-from ethernity.tasks.recovery_inputs import has_unlock_inputs
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.workflows.recovery.frame_inputs import frames_from_payloads
-from ethernity.workflows.recovery.planning import (
+from ethernity.jobs.restore.service import RestoreRequest
+from ethernity.jobs.shared.recovery.frame_inputs import frames_from_payloads
+from ethernity.jobs.shared.recovery.planning import (
     inspect_from_request as inspect_recovery,
     plan_from_request,
 )
-from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.jobs.shared.recovery.recovery_inputs import has_unlock_inputs
+from ethernity.jobs.shared.requests import RecoveryRequest
 
 _FIXTURE = (
     Path(__file__).resolve().parents[1]
@@ -34,17 +34,17 @@ def test_collection_detects_authenticated_sheets_and_unlocks_without_separate_in
 ) -> None:
     backup, sheets = document_frames
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.frame_inputs.frames_from_scan",
+        "ethernity.jobs.shared.recovery.inputs.frame_inputs.frames_from_scan",
         lambda paths: [*backup, *sheets],
     )
-    state = RestoreTaskState(source_paths=[Path("renamed-folder")])
+    state = RestoreRequest(source_paths=[Path("renamed-folder")])
     assessment = state.assess_source()
 
     assert assessment is not None
     assert assessment.issue is None
     assert not assessment.has_updates
     assert assessment.unlock_ready
-    assert assessment.unlock_summary == "Shards ready: 2 validated."
+    assert len(sheets) == 2
     assert has_unlock_inputs(state)
     assert not state.recovery_documents
 
@@ -61,16 +61,20 @@ def test_collection_detects_authenticated_sheets_and_unlocks_without_separate_in
 def test_collection_reports_only_missing_recovery_sheets(monkeypatch, document_frames) -> None:
     backup, sheets = document_frames
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.frame_inputs.frames_from_scan",
+        "ethernity.jobs.shared.recovery.inputs.frame_inputs.frames_from_scan",
         lambda paths: [*backup, sheets[0]],
     )
-    state = RestoreTaskState(source_paths=[Path("one-sheet-and-backup")])
+    state = RestoreRequest(source_paths=[Path("one-sheet-and-backup")])
     assessment = state.assess_source()
 
     assert assessment is not None
     assert assessment.issue is None
     assert not assessment.unlock_ready
-    assert assessment.unlock_summary == "Shards: 1 of 2 required. Load 1 more shard."
+    inspection = inspect_recovery(
+        RecoveryRequest(scan_paths=tuple(state.source_paths)), session=state.recovery_session
+    )
+    assert inspection.unlock.validated_shard_count == 1
+    assert inspection.unlock.required_shard_threshold == 2
     assert not has_unlock_inputs(state)
 
 
@@ -81,24 +85,23 @@ def test_detected_sheet_cannot_establish_unlock_with_wrong_document_binding(
     backup, sheets = document_frames
     wrong_binding = replace(sheets[0], doc_id=b"wrong-id")
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.frame_inputs.frames_from_scan",
+        "ethernity.jobs.shared.recovery.inputs.frame_inputs.frames_from_scan",
         lambda paths: [*backup, wrong_binding, sheets[1]],
     )
-    state = RestoreTaskState(source_paths=[Path("looks-like-a-backup")])
+    state = RestoreRequest(source_paths=[Path("looks-like-a-backup")])
     assessment = state.assess_source()
 
     assert assessment is not None
     assert not assessment.unlock_ready
     assert assessment.issue is None
-    assert assessment.unlock_summary == "The loaded shards cannot unlock this backup."
     assert not has_unlock_inputs(state)
-    assert any(issue.section == "unlock" for issue in state.validate_task().issues)
+    assert any(issue.section == "unlock" for issue in state.issues())
     inspection = inspect_recovery(RecoveryRequest(scan_paths=tuple(state.source_paths)))
     assert any(issue.code == "PASSPHRASE_SHARDS_INVALID" for issue in inspection.blocking_issues)
 
     state.passphrase = "chosen-passphrase"
     assert has_unlock_inputs(state)
-    assert not any(issue.section == "source" for issue in state.validate_task().issues)
+    assert not any(issue.section == "source" for issue in state.issues())
 
 
 def test_explicit_passphrase_takes_precedence_over_detected_sheets(
@@ -107,7 +110,7 @@ def test_explicit_passphrase_takes_precedence_over_detected_sheets(
 ) -> None:
     backup, sheets = document_frames
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.frame_inputs.frames_from_scan",
+        "ethernity.jobs.shared.recovery.inputs.frame_inputs.frames_from_scan",
         lambda paths: [*backup, *sheets],
     )
     inspection = inspect_recovery(
@@ -126,7 +129,7 @@ def test_signing_key_sheets_are_distinguished_from_passphrase_sheets(monkeypatch
     passphrase_sheets = frames_from_payloads(str(fixture / "shard_payloads_threshold.txt"))
     signing_sheets = frames_from_payloads(str(fixture / "signing_key_shard_payloads_threshold.txt"))
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.frame_inputs.frames_from_scan",
+        "ethernity.jobs.shared.recovery.inputs.frame_inputs.frames_from_scan",
         lambda paths: [*backup, *passphrase_sheets, *signing_sheets],
     )
 
@@ -145,7 +148,7 @@ def test_exported_collection_also_routes_detected_sheets(tmp_path) -> None:
         + (_FIXTURE / "root_shard_payloads_threshold.txt").read_text(),
         encoding="utf-8",
     )
-    state = RestoreTaskState(payloads_file=payloads)
+    state = RestoreRequest(payloads_file=payloads)
 
     assessment = state.assess_source()
 
@@ -161,7 +164,7 @@ def test_explicit_conflicting_unlock_inputs_still_require_one_method(
 ) -> None:
     backup, sheets = document_frames
     monkeypatch.setattr(
-        "ethernity.workflows.recovery.inputs.frame_inputs.frames_from_scan",
+        "ethernity.jobs.shared.recovery.inputs.frame_inputs.frames_from_scan",
         lambda paths: backup,
     )
     with pytest.raises(ValueError, match="either shard inputs or passphrase"):

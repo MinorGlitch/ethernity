@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks import update_check
-from ethernity.tasks.update_check import (
+from ethernity.app.desk import update_check
+from ethernity.app.desk.update_check import (
     MAX_HIGHLIGHTS,
     Highlight,
     Release,

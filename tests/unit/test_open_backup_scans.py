@@ -6,33 +6,29 @@ The files are real, with real codes. ``CountedScans`` counts every scan of one.
 from __future__ import annotations
 
 import os
-from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from threading import Event, Thread
-from typing import Any
 
 import pytest
 
+from ethernity.app.desk.opening.backup_files import PagesToAdd, check_pages
+from ethernity.app.desk.opening.backup_reader import read_backup
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenStep
+from ethernity.app.desk.opening.open_backup import OpenBackup
+from ethernity.app.desk.opening.read_files import Began, FileCodes
+from ethernity.app.desk.panels.add_facts import UpdateFolderCheck, check_update_folder
+from ethernity.app.desk.panels.replace_facts import replace_to_run, step_replace_choice
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.encoding.framing import Frame, encode_frame
-from ethernity.tasks.add_files import UpdateFolderCheck, check_update_folder
-from ethernity.tasks.backup_files import PagesToAdd, check_pages
-from ethernity.tasks.backup_reader import read_backup
-from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenStep
-from ethernity.tasks.open_backup import OpenBackup
-from ethernity.tasks.read_files import Began, FileCodes
-from ethernity.tasks.replace_recovery_docs import (
-    ReplaceRecoveryDocsTaskState,
-    replace_to_run,
-    step_replace_choice,
-)
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.workflows.recovery import scanned_files
-from ethernity.workflows.shared.events import event_session
-from ethernity.workflows.shared.source_files import source_files_version
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.replace.service import replace_recovery_docs
+from ethernity.jobs.restore.service import RestoreRequest
+from ethernity.jobs.shared.events import Event as JobEvent, Scanned, event_session
+from ethernity.jobs.shared.recovery import scanned_files
+from ethernity.jobs.shared.source_files import source_files_version
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 from tests.support.counting import CountedScans, count_scans, write_pdf, write_picture
 
@@ -215,7 +211,7 @@ def test_new_shards_made_with_signing_key_shards_scan_no_page_again(
     state = replacing(desk)
     assert {path.name for path in state.source_paths} == {*PAGES, "key-1.png", "key-2.png"}
 
-    result = replace_to_run(state, desk.read(), tmp_path / "made").execute()
+    result = replace_recovery_docs(replace_to_run(state, desk.read(), tmp_path / "made"))
 
     assert [document.kind for document in result.documents] == ["sheet"] * 3
     assert scans.counts == once(*PAGES, "key-1.png", "key-2.png")
@@ -230,7 +226,7 @@ def test_printing_a_missing_signing_key_shard_scans_the_others_no_second_time(
         for step in steps:
             assert step_replace_choice(state, desk.backup, row, step) is None
 
-    result = replace_to_run(state, desk.read(), tmp_path / "made").execute()
+    result = replace_recovery_docs(replace_to_run(state, desk.read(), tmp_path / "made"))
 
     assert [document.kind for document in result.documents] == ["signing_sheet"]
     assert scans.counts == once(*PAGES, "key-1.png", "key-2.png")
@@ -278,15 +274,15 @@ def with_signing_key_shards(folder: Path) -> Opened:
     return desk
 
 
-def replacing(desk: Opened) -> ReplaceRecoveryDocsTaskState:
-    state = ReplaceRecoveryDocsTaskState(config_path=DEFAULT_CONFIG_PATH)
-    desk.backup.fill("replace_recovery_docs", state)
+def replacing(desk: Opened) -> ReplacementRecoveryRequest:
+    state = ReplacementRecoveryRequest(config_path=DEFAULT_CONFIG_PATH)
+    desk.backup.activate("replace_recovery_docs", state)
     return state
 
 
-def restoring(desk: Opened) -> RestoreTaskState:
-    state = RestoreTaskState(config_path=DEFAULT_CONFIG_PATH)
-    desk.backup.fill("restore", state)
+def restoring(desk: Opened) -> RestoreRequest:
+    state = RestoreRequest(config_path=DEFAULT_CONFIG_PATH)
+    desk.backup.activate("restore", state)
     return state
 
 
@@ -791,21 +787,16 @@ def test_a_reading_with_known_pages_reports_the_same_as_one_that_scans_all(
 ) -> None:
     desk = opened(files_in(will))
     desk.backup.add_pages([later])
-    again, anew = Events(), Events()
+    again: list[JobEvent] = []
+    anew: list[JobEvent] = []
 
-    with event_session(again):
+    with event_session(again.append):
         known = desk.read()
-    with event_session(anew):
+    with event_session(anew.append):
         fresh = opened(BackupSource("files", (*files_in(will).paths, later))).read()
 
     assert known == fresh
-    assert again.seen == anew.seen
-    assert Counter(name for name, _ in again.seen)["progress"] == len(PAGES) + 2
-
-
-class Events:
-    def __init__(self) -> None:
-        self.seen: list[tuple[str, dict[str, Any]]] = []
-
-    def emit(self, event_type: str, **payload: Any) -> None:
-        self.seen.append((event_type, payload))
+    assert again == anew
+    assert [event for event in again if isinstance(event, Scanned)] == [
+        Scanned(i) for i in range(len(PAGES) + 2)
+    ]

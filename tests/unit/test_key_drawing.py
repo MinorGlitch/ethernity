@@ -8,8 +8,8 @@ import pytest
 from textual.color import Color
 from textual.geometry import Region
 
-from ethernity.app.desk.drawing import KEY_SIZE, draw_key
-from ethernity.app.desk.pictures import Canvas
+from ethernity.app.desk.pictures.canvas import Canvas
+from ethernity.app.desk.pictures.drawing import KEY_SIZE, draw_key
 
 GROUND, GOLD = Color.parse("#101010"), Color.parse("#f2a20d")
 KEY = [

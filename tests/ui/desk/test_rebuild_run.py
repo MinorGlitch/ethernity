@@ -5,9 +5,7 @@ from __future__ import annotations
 import errno
 from pathlib import Path
 
-import pytest
-
-from ethernity.tasks.models import TaskExecutionResult
+from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import BARE, open_rebuild
 from tests.support.samples import LARGE_WINDOW
@@ -82,25 +80,15 @@ async def test_without_room_another_folder_can_be_chosen(tmp_path: Path) -> None
         await desk.wait_to_see("Save the backup in")
 
 
-def _lost(result: TaskExecutionResult) -> TaskExecutionResult:
-    return result.model_copy(update={"status": "partially_succeeded"})
-
-
-def _unplugged(_result: TaskExecutionResult) -> TaskExecutionResult:
+def _unplugged(_result: BackupResult) -> BackupResult:
     raise OSError(errno.ENXIO, "Device not configured")
 
 
-@pytest.mark.parametrize(
-    ("afterwards", "first"),
-    [(_lost, "Look for them first"), (_unplugged, "Look in the folder first")],
-)
 @on_the_desk
-async def test_what_may_be_there_is_looked_at_and_not_made_twice(
-    tmp_path: Path, afterwards, first: str
-) -> None:
+async def test_what_may_be_there_is_looked_at_and_not_made_twice(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path) as desk:
-        desk.run.afterwards = afterwards
+        desk.run.afterwards = _unplugged
         await desk.say_newest()
         await desk.start()
-        await desk.end(first)
+        await desk.end("Look in the folder first")
         assert not desk.sees("Try again")

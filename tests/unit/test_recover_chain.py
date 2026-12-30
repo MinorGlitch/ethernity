@@ -45,10 +45,10 @@ from ethernity.formats.document_codec import (
 from ethernity.formats.extension_constants import CHUNK_ALGORITHM_FASTCDC
 from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.manifest import BackupFile
-from ethernity.workflows.recovery.planning import RecoveryPlan
-from ethernity.workflows.recovery.source_state import LoadedRecoverySource
-from ethernity.workflows.shared import issue_codes
-from ethernity.workflows.shared.operation_types import InputFile
+from ethernity.jobs.shared import issue_codes
+from ethernity.jobs.shared.file_inputs import InputFile
+from ethernity.jobs.shared.recovery.planning import RecoveryPlan
+from ethernity.jobs.shared.recovery.source_state import LoadedRecoverySource
 from tests.support import backups
 
 SIGNING_SEED = b"\x33" * 32

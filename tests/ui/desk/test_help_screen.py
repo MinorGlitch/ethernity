@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.app import TaskModels
-from ethernity.tasks.settings import SettingsTaskState
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.task_types import TaskModels
 from tests.support.desk import Desk, desk, on_the_desk
 from tests.support.new_place_tasks import open_restore
 from tests.support.opened_backup import with_versions

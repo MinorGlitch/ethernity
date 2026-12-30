@@ -7,11 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenProblem, Unlocks
-from ethernity.tasks.open_backup import OpenBackup
-from ethernity.tasks.page_layouts import PageLayout
-from ethernity.tasks.papers import TO_OPEN, Asked, PapersFacts
-from ethernity.tasks.read_files import (
+from ethernity.app.desk.opening.backup_snapshot import (
+    BackupSource,
+    OpenBackupSnapshot,
+    OpenProblem,
+    Unlocks,
+)
+from ethernity.app.desk.opening.open_backup import OpenBackup
+from ethernity.app.desk.opening.page_layouts import PageLayout
+from ethernity.app.desk.opening.papers import TO_OPEN, Asked, PapersFacts
+from ethernity.app.desk.opening.read_files import (
     Began,
     DocumentCodes,
     Expected,
@@ -19,7 +24,7 @@ from ethernity.tasks.read_files import (
     PagesRead,
     ReadFiles,
 )
-from ethernity.tasks.recovery_inputs import CheckedSheet, SheetFault
+from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet, SheetFault
 
 PHOTOS = tuple(Path(f"IMG_{number}.jpg") for number in (1, 2, 3))
 SHARDS = tuple(Path(f"shard-{number}.jpg") for number in (1, 2, 3))

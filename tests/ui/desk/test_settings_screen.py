@@ -9,15 +9,15 @@ from threading import Event
 
 import pytest
 
-from ethernity.app.desk import settings as settings_screen
-from ethernity.tasks.models import TaskIssue
-from ethernity.tasks.settings import (
+from ethernity.app.desk import app as desk_app, settings as settings_screen
+from ethernity.app.desk.preferences import (
     SavedSettings,
     SettingsFile,
     SettingsTaskState,
     read_settings_file,
     save_settings,
 )
+from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.desk import on_the_desk
 from tests.support.samples import SMALLEST_WINDOW
 from tests.support.screens import BUILT_IN, OpenSettings, open_settings
@@ -204,10 +204,12 @@ async def test_a_failed_save_says_so_and_can_be_tried_again(tmp_path: Path) -> N
         await settings.press("escape")
 
         away.rename(settings.file)
-        await settings.press("s")
+        # Even with focus in Prints, S retries the save and does not change paper.
+        await settings.press("tab", "s")
 
         await settings.desk.until(lambda: not settings.app_has.save_pending, "the save")
         assert settings.saved("render_style") != "sentinel"
+        assert settings.saved("page_size") == "A4"
         await settings.wait_until_gone("could not be saved")
 
 
@@ -258,7 +260,7 @@ def held_saves(*, refused: int = 0) -> Iterator[tuple[Event, list[SettingsTaskSt
         return save_settings(settings)
 
     with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(settings_screen, "save_settings", save)
+        patched.setattr(desk_app, "save_settings", save)
         try:
             yield go_on, begun
         finally:
@@ -525,12 +527,12 @@ async def test_a_folder_that_cannot_be_opened_is_told(
 async def test_a_save_that_ends_at_once_leaves_nothing_unsaved(tmp_path: Path) -> None:
     """The end of a quick save reached the app before the word that the save had begun."""
 
-    def at_once(screen: settings_screen.Settings, asked: SettingsTaskState) -> None:
-        screen.saves._take_saved(screen.app, asked, save_settings(asked))
+    def at_once(app: desk_app.DeskApp, asked: SettingsTaskState) -> None:
+        app._take_saved(asked, save_settings(asked))
 
     async with open_settings(tmp_path) as settings:
         with pytest.MonkeyPatch.context() as patched:
-            patched.setattr(settings_screen.Settings, "write_file", at_once)
+            patched.setattr(desk_app.DeskApp, "_write_settings", at_once)
             await settings.light("Paper size")
             await settings.press("right")
 

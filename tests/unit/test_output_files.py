@@ -25,9 +25,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ethernity.workflows.shared.outputs import (
+from ethernity.jobs.shared.events import Destination, Event, FilesWritten, Phase, event_session
+from ethernity.jobs.shared.outputs import (
     _safe_join,
-    _write_output,
     ensure_directory,
     prepare_backup_output_dir,
     write_recovered_outputs,
@@ -45,19 +45,16 @@ class TestOutputFiles(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unsafe output path"):
                 _safe_join(base, absolute_path)
 
-    def test_write_output_writes_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "out.bin"
-            _write_output(str(path), b"payload")
-            self.assertEqual(path.read_bytes(), b"payload")
-
     def test_write_output_expands_user_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = Path(tmpdir) / "home"
             home.mkdir()
             path = home / "out.bin"
             with mock.patch.dict("os.environ", home_environment(home), clear=False):
-                _write_output("~/out.bin", b"payload")
+                written = write_recovered_outputs(
+                    "~/out.bin", [(types.SimpleNamespace(path="a.txt"), b"payload")]
+                )
+                self.assertEqual(written, (path,))
             self.assertEqual(path.read_bytes(), b"payload")
 
     def test_permissions_hardened_on_posix(self) -> None:
@@ -67,7 +64,9 @@ class TestOutputFiles(unittest.TestCase):
             out_dir = Path(tmpdir) / "secure"
             ensure_directory(out_dir, exist_ok=False)
             out_file = out_dir / "payload.bin"
-            _write_output(str(out_file), b"payload")
+            write_recovered_outputs(
+                str(out_file), [(types.SimpleNamespace(path="a.txt"), b"payload")]
+            )
 
             dir_mode = stat.S_IMODE(out_dir.stat().st_mode)
             file_mode = stat.S_IMODE(out_file.stat().st_mode)
@@ -78,15 +77,17 @@ class TestOutputFiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir) / "secure"
             out_file = out_dir / "payload.bin"
-            with mock.patch("ethernity.workflows.shared.outputs._is_posix", return_value=True):
+            with mock.patch("ethernity.jobs.shared.outputs._is_posix", return_value=True):
                 with mock.patch("pathlib.Path.chmod", side_effect=OSError("denied")):
                     ensure_directory(out_dir, exist_ok=False)
-                    _write_output(str(out_file), b"payload")
+                    write_recovered_outputs(
+                        str(out_file), [(types.SimpleNamespace(path="a.txt"), b"payload")]
+                    )
 
     def test_prepare_backup_output_dir_does_not_harden_existing_parent_permissions(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             parent = Path(tmpdir)
-            with mock.patch("ethernity.workflows.shared.outputs._harden_dir_permissions") as harden:
+            with mock.patch("ethernity.jobs.shared.outputs._harden_dir_permissions") as harden:
                 final_dir, staging_dir = prepare_backup_output_dir(
                     parent,
                     "deadbeef",
@@ -100,7 +101,10 @@ class TestOutputFiles(unittest.TestCase):
     def test_write_output_writes_stdout_when_path_is_none(self) -> None:
         fake_stdout = types.SimpleNamespace(buffer=io.BytesIO())
         with mock.patch("sys.stdout", new=fake_stdout):
-            _write_output(None, b"stdout-bytes")
+            written = write_recovered_outputs(
+                None, [(types.SimpleNamespace(path="stdout.bin"), b"stdout-bytes")]
+            )
+        self.assertEqual(written, ())
         self.assertEqual(fake_stdout.buffer.getvalue(), b"stdout-bytes")
 
     def test_write_recovered_outputs_rejects_empty_entries(self) -> None:
@@ -205,30 +209,30 @@ class TestOutputFiles(unittest.TestCase):
                 (types.SimpleNamespace(path="README.txt"), b"B"),
             ]
             with mock.patch(
-                "ethernity.workflows.shared.outputs._is_directory_case_sensitive",
+                "ethernity.jobs.shared.outputs._is_directory_case_sensitive",
                 return_value=False,
             ):
                 with self.assertRaisesRegex(ValueError, "collide on this filesystem"):
                     write_recovered_outputs(str(out_dir), entries)
 
-    def test_write_recovered_outputs_stdout_invokes_callback(self) -> None:
-        fake_stdout = types.SimpleNamespace(buffer=io.BytesIO())
-        calls: list[tuple[str, str, int, int]] = []
+    def test_write_progress_counts_entries_once_before_publication(self) -> None:
+        events: list[Event] = []
+        entries = [(types.SimpleNamespace(path=name), b"data") for name in ("b.txt", "a.txt")]
+        with tempfile.TemporaryDirectory() as tmpdir, event_session(events.append):
+            destination = Path(tmpdir) / "restored"
+            written = write_recovered_outputs(str(destination), entries)
 
-        def _capture(
-            entry: object, _data: bytes, written_path: str, index: int, total: int
-        ) -> None:
-            calls.append((getattr(entry, "path", ""), written_path, index, total))
-
-        with mock.patch("sys.stdout", new=fake_stdout):
-            write_recovered_outputs(
-                None,
-                [(types.SimpleNamespace(path="stdout.bin"), b"stdout-bytes")],
-                on_entry_written=_capture,
-            )
-
-        self.assertEqual(fake_stdout.buffer.getvalue(), b"stdout-bytes")
-        self.assertEqual(calls, [("stdout.bin", "-", 1, 1)])
+        self.assertEqual(written, (destination / "b.txt", destination / "a.txt"))
+        self.assertEqual(
+            events,
+            [
+                Destination(destination.absolute()),
+                FilesWritten(0, 2),
+                FilesWritten(1, 2),
+                FilesWritten(2, 2),
+                Phase.SAVE,
+            ],
+        )
 
     def test_ensure_directory_expands_user_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

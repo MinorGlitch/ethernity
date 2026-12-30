@@ -12,7 +12,7 @@ from ethernity.encoding.fallback_text import (
 )
 from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
-from ethernity.workflows.recovery.frame_inputs import parse_recovery_text
+from ethernity.jobs.shared.recovery.frame_inputs import parse_recovery_text
 
 CASES = json.loads((Path(__file__).parents[1] / "fixtures/recovery_text_entry.json").read_text())
 

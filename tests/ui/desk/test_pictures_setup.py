@@ -11,7 +11,7 @@ from itertools import product
 import pytest
 from textual.containers import Container
 
-from ethernity.app.desk.pictures import (
+from ethernity.app.desk.pictures.fan import (
     BlankPapers,
     Fan,
     PageFan,
@@ -20,18 +20,24 @@ from ethernity.app.desk.pictures import (
     SetupPicture,
     SheetRow,
 )
+from ethernity.app.desk.printing.page_sketch import CodeSlot
+from ethernity.app.desk.task_story import task_story
+from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY
 from ethernity.page_sizes import PAPER_SIZES
-from ethernity.tasks.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY
-from ethernity.tasks.task_story import task_story
-from tests.support.cells import Band, CodeSlot, Drawing, SamplePage, draw_together, drawing, stand
+from tests.support.cells import SAMPLE_PAGE, Drawing, draw_together, drawing, stand
 from tests.support.samples import DESIGNS, PAPER_NAMES, size_id
 
-BAND = Band("#f2a20d")
-CODES = tuple(CodeSlot(x, 0.6, 0.21, 0.15) for x in (0.1, 0.4, 0.7))
-MAIN_PAGE = SamplePage(band=BAND, codes=CODES)
-SHEET_PAGE = SamplePage("SHARD DOCUMENT", band=BAND, codes=(CodeSlot(0.34, 0.28, 0.32, 0.23),))
+BAND = "#f2a20d"
+CODES = tuple(CodeSlot(x=x, y=0.6, width=0.21, height=0.15) for x in (0.1, 0.4, 0.7))
+MAIN_PAGE = replace(SAMPLE_PAGE, band=BAND, codes=CODES)
+SHEET_PAGE = replace(
+    SAMPLE_PAGE,
+    title="SHARD DOCUMENT",
+    band=BAND,
+    codes=(CodeSlot(x=0.34, y=0.28, width=0.32, height=0.23),),
+)
 MAIN, SHEET = Paper(MAIN_PAGE, "MAIN"), Paper(SHEET_PAGE, "SHARD 1")
-GUIDE = Paper(SamplePage("RECOVERY DOCUMENT", band=BAND), "RECOVERY")
+GUIDE = Paper(replace(SAMPLE_PAGE, title="RECOVERY DOCUMENT", band=BAND), "RECOVERY")
 BACKUP = Fan("backup", (MAIN, GUIDE, SHEET, replace(SHEET, name="SHARD 2")))
 A4 = BlankPapers(name="A4", width="210 mm", height="297 mm", width_mm=210, height_mm=297)
 A5 = BlankPapers(name="A5", width="148 mm", height="210 mm", width_mm=148, height_mm=210)

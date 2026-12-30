@@ -8,10 +8,10 @@ import pytest
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.extensions.errors import OrphanAuthFramesError
 from ethernity.extensions.recovery import imported_documents_from_recovery_frames
-from ethernity.workflows.recovery import root_selection
-from ethernity.workflows.recovery.keys import AuthValidationError
-from ethernity.workflows.recovery.planning import inspect_from_request, plan_from_request
-from ethernity.workflows.shared.requests import RecoveryRequest
+from ethernity.jobs.shared.recovery import root_selection
+from ethernity.jobs.shared.recovery.keys import AuthValidationError
+from ethernity.jobs.shared.recovery.planning import inspect_from_request, plan_from_request
+from ethernity.jobs.shared.requests import RecoveryRequest
 from tests.support.backups import frame
 
 

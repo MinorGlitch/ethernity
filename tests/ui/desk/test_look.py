@@ -13,6 +13,7 @@ from textual.constants import DIM_FACTOR
 from textual.strip import Strip
 from textual.theme import Theme
 
+from ethernity.app.desk import palettes
 from ethernity.app.desk.look import (
     DESK_THEME,
     OWN_COLOURS,
@@ -20,8 +21,7 @@ from ethernity.app.desk.look import (
     contrast,
     theme_of,
 )
-from ethernity.tasks import palettes
-from ethernity.tasks.palettes import Palette
+from ethernity.app.desk.palettes import Palette
 
 # Written out here so that no change of the code can move the look that everybody knows.
 USUAL_LOOK = {

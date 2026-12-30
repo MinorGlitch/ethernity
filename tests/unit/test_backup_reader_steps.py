@@ -10,14 +10,19 @@ from unittest.mock import Mock
 import pytest
 from PIL import Image
 
+from ethernity.app.desk.opening.backup_reader import read_backup
+from ethernity.app.desk.opening.backup_snapshot import (
+    BackupSource,
+    OpenBackupSnapshot,
+    OpenStep,
+    Unlocks,
+)
+from ethernity.app.desk.opening.open_backup import OpenBackup
+from ethernity.app.desk.opening.read_files import Began, Expected, FileCodes, PagesRead
 from ethernity.encoding.framing import Frame
+from ethernity.jobs.shared.recovery import frame_inputs
+from ethernity.jobs.shared.recovery.recovery_inputs import SheetFault
 from ethernity.qr.codec import qr_bytes
-from ethernity.tasks.backup_reader import read_backup
-from ethernity.tasks.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenStep, Unlocks
-from ethernity.tasks.open_backup import OpenBackup
-from ethernity.tasks.read_files import Began, Expected, FileCodes, PagesRead
-from ethernity.tasks.recovery_inputs import SheetFault
-from ethernity.workflows.recovery import frame_inputs
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
 

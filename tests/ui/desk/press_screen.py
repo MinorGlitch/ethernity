@@ -12,11 +12,12 @@ from typing import Any, NamedTuple
 from textual.color import Color
 from textual.screen import Screen
 
-from ethernity.app.desk.controls import PageProgress
-from ethernity.app.desk.pictures import PageWall, WallLook
-from ethernity.app.desk.press import KeyTestPicture, PageGrid
-from ethernity.app.desk.run_screen import Blocks, RunJob
-from ethernity.tasks.page_plan import DocumentPages, PagePlan
+from ethernity.app.desk.execution.job import RunJob
+from ethernity.app.desk.pictures.press import KeyTestPicture, PageGrid
+from ethernity.app.desk.pictures.wall import PageWall, WallLook
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.app.desk.screens.run import Blocks
+from ethernity.app.desk.widgets.controls import PageProgress
 from tests.support.cells import drawing
 from tests.support.runs import HeldBackup, OpenRun, backup_job, open_run
 from tests.support.samples import USUAL_WINDOW

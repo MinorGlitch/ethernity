@@ -22,15 +22,15 @@ from unittest import mock
 from ethernity.crypto.sharding import ShardPayload
 from ethernity.encoding.framing import FrameType
 from ethernity.encoding.qr_payloads import QR_PAYLOAD_CODEC_RAW
+from ethernity.jobs.shared.shard_rendering import render_shard_document
 from ethernity.render.types import DocumentOrigin
-from ethernity.workflows.shared.shard_rendering import render_shard_document
 
 
 class TestShardRendering(unittest.TestCase):
-    @mock.patch("ethernity.workflows.shared.shard_rendering.validate_rendered_pdf_document")
-    @mock.patch("ethernity.workflows.shared.shard_rendering.backend_dispatch.render_frames_to_pdf")
+    @mock.patch("ethernity.jobs.shared.shard_rendering.validate_rendered_pdf_document")
+    @mock.patch("ethernity.jobs.shared.shard_rendering.backend_dispatch.render_frames_to_pdf")
     @mock.patch(
-        "ethernity.workflows.shared.shard_rendering.sharding_module.encode_shard_payload",
+        "ethernity.jobs.shared.shard_rendering.sharding_module.encode_shard_payload",
         return_value=b"encoded-shard",
     )
     def test_render_shard_document_builds_and_validates_its_pdf(

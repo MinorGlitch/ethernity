@@ -17,18 +17,18 @@ from threading import Event
 
 import pytest
 
-from ethernity.app.desk.backup import Backup
+from ethernity.app.desk.printing.page_plan import BackupCount, backup_count_key, count_backup
+from ethernity.app.desk.readiness import is_counting
+from ethernity.app.desk.screens.backup import Backup
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES, MAX_DECOMPRESSED_PAYLOAD_BYTES
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.page_plan import BackupCount, backup_count_key, count_backup
-from ethernity.tasks.readiness import is_counting
+from ethernity.jobs.backup.request import BackupRequest
 from tests.support.counting import CountedWork, Work, count_work, edit_in_place, on_the_ui
 from tests.support.desk import on_the_desk
 from tests.support.screens import Elsewhere, NewBackup, open_new_backup
 from tests.support.waiting import wait_for_the_test
 
-Change = Callable[[BackupTaskState], object]
+Change = Callable[[BackupRequest], object]
 SIZE = 12_000
 # Files that don't get smaller when they are packed, and one that nearly disappears.
 NOISE, OTHER_NOISE = Random(1).randbytes(SIZE), Random(2).randbytes(SIZE)
@@ -52,7 +52,7 @@ class CountingDesk:
         self.opened, self.work = opened, work
 
     @property
-    def state(self) -> BackupTaskState:
+    def state(self) -> BackupRequest:
         return self.opened.state
 
     @property
@@ -265,7 +265,7 @@ async def test_settings_that_pack_another_way_are_noticed(
         before = (await desk.counted()).packed_bytes
         other = _settings_file(settings if same_file else tmp_path / "other.toml", "raw")
 
-        def change(state: BackupTaskState) -> None:
+        def change(state: BackupRequest) -> None:
             state.config_path = other
             LAYOUTS["design"](state)
 

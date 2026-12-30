@@ -3,23 +3,35 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from threading import Lock
 
 from textual import on, work
-from textual.app import App, ComposeResult, SystemCommand
+from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.command import DiscoveryHit, Hit, Hits, Provider
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import reactive
-from textual.widgets import Input, Label, ListView
+from textual.widgets import Input, Label
 
-from ethernity.app.desk.commands import ScreenCommands
-from ethernity.app.desk.controls import DetailedValueList, DocumentItem, DocumentList, ValueRow
-from ethernity.app.desk.dialogs import (
+from ethernity.app.desk.palettes import TERMINAL_CAN_BE_ASKED
+from ethernity.app.desk.preferences import (
+    SETTINGS,
+    SavedSettings,
+    SettingsFile,
+    SettingsTaskState,
+    read_settings_file,
+)
+from ethernity.app.desk.printing.drawing import backup_drawing
+from ethernity.app.desk.printing.page_plan import document_rows, documents_to_make
+from ethernity.app.desk.shown_text import shown_text
+from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow
+from ethernity.app.desk.widgets.controls import DetailedValueList, ValueRow
+from ethernity.app.desk.widgets.dialogs import (
     NO_CODES,
     Confirm,
     DeskDialog,
@@ -27,39 +39,16 @@ from ethernity.app.desk.dialogs import (
     RefusalLine,
     TaskScreen,
 )
-from ethernity.app.desk.key_row import KeyRow
-from ethernity.app.desk.parts import Words
-from ethernity.app.desk.picker import Picker
-from ethernity.app.desk.pictures import Document, PageView
+from ethernity.app.desk.widgets.key_row import KeyRow
+from ethernity.app.desk.widgets.parts import Words
+from ethernity.app.desk.widgets.picker import Picker
+from ethernity.app.desk.widgets.print_preview import PrintPreview
 from ethernity.app.output_paths import open_folder
-from ethernity.page_sizes import paper_size_display_name
-from ethernity.render.types import ShardPosition
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.choices import CANNOT_STEP, ChoiceRow
-from ethernity.tasks.file_summary import display_path
-from ethernity.tasks.models import DocumentKind, TaskIssue
-from ethernity.tasks.page_plan import DocumentRow, document_rows, documents_to_make
-from ethernity.tasks.page_sketch import PrintedDocument, page_sketch
-from ethernity.tasks.palettes import TERMINAL_CAN_BE_ASKED
-from ethernity.tasks.saved_defaults import state_from_saved_defaults
-from ethernity.tasks.settings import (
-    PICKED_SETTINGS,
-    TYPED_SETTINGS,
-    SavedSettings,
-    SettingsFile,
-    SettingsTaskState,
-    read_settings_file,
-    save_settings,
-)
-from ethernity.tasks.shown_text import shown_text
-from ethernity.tasks.task_types import TaskKey, TaskState, require_state
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared.defaults import state_from_saved_defaults
+from ethernity.jobs.shared.file_summary import display_path
+from ethernity.jobs.shared.issues import TaskIssue
 
-_FOLDER_QUESTIONS = {
-    "backup_output_dir": "Save new backups in",
-    "recover_output": "Restore to",
-    "backup_base_dir": "Keep the paths of a backup from",
-    "add_files_base_dir": "Keep the paths of an update from",
-}
 _SHOW_FILE = ChoiceRow(
     key="show_file",
     label="Show the file",
@@ -74,50 +63,6 @@ _PUT_BACK = replace(
 )
 _NOTHING_TO_PUT_BACK = replace(_PUT_BACK, value="nothing changed", hint=None, kind="step")
 _USUAL_STATE = "saved as you change them"
-
-
-class SettingsSaves:
-    """The saves of one app. They go on when the screen that began them is left.
-
-    ``one_at_a_time`` keeps two of them from ending in the wrong order. The rest is only changed
-    on the UI thread. ``last`` is what was asked for last, on whichever screen. It is set before
-    that save begins, and what became of an earlier one no longer counts. ``screen`` is the
-    Settings screen that is open now, or None. It is told how the last save ended, also under a
-    dialog.
-    """
-
-    def __init__(self) -> None:
-        self.one_at_a_time = Lock()
-        self.last: SettingsTaskState | None = None
-        self.screen: Settings | None = None
-
-    def write(self, app: App[object], asked: SettingsTaskState) -> None:
-        """Save ``asked`` if it is still what was asked for last. Call it from a thread."""
-
-        with self.one_at_a_time:
-            if asked is not self.last:
-                return
-            saved = save_settings(asked)
-        # Not as a message: a screen takes none once it is left.
-        app.call_from_thread(self._take_saved, app, asked, saved)
-
-    def _take_saved(self, app: App[object], asked: SettingsTaskState, saved: SavedSettings) -> None:
-        """Tell how saving ``asked`` went, also when the screen was left meanwhile.
-
-        A later change is unsaved until its own save ends, whatever became of this one.
-        """
-
-        for note in saved.notes:
-            _tell(app, note)
-        if asked is not self.last:
-            return
-        if saved.problem is None:
-            app.post_message(TaskScreen.SettingsChanged(saved.settings.model_copy(deep=True)))
-        # The user may have left, and may be back in Settings by now.
-        if self.screen is not None and self.screen.is_running:
-            self.screen.show_saved(saved)
-        elif saved.problem is not None:
-            _tell(app, saved.problem.message)
 
 
 def _tell(app: App[object], words: str) -> None:
@@ -159,7 +104,11 @@ class SettingsList(DetailedValueList):
 
     def _lit_number(self) -> ChoiceRow | None:
         row = self.highlighted_child
-        if isinstance(row, ValueRow) and row.choice.key in TYPED_SETTINGS:
+        if (
+            isinstance(row, ValueRow)
+            and (setting := SETTINGS.get(row.choice.key))
+            and setting.numbers
+        ):
             return row.choice
         return None
 
@@ -213,6 +162,43 @@ class NumberDialog(DeskDialog[None]):
             self.refusal = "This is not such a number." if again else issue.message
 
 
+class SettingsCommands(Provider):
+    """Keep groups in screen order and include changes loaded while the palette is open."""
+
+    async def discover(self) -> AsyncIterator[DiscoveryHit]:
+        screen = self.screen
+        if not isinstance(screen, Settings) or screen.settings is None:
+            return
+        groups = screen.settings.changed_groups()
+        for group in groups:
+            yield DiscoveryHit(
+                f"Put back: {group}",
+                partial(screen.put_group_back, group),
+                help="These settings go back to how they were at first",
+            )
+        if groups:
+            yield DiscoveryHit(
+                "Put everything back", screen.action_put_everything_back, help="Asks first"
+            )
+        # The palette reads both texts as markup, so the path itself must not be in them.
+        yield DiscoveryHit(
+            "Copy the path of the settings file",
+            screen.action_copy_path,
+            help="It goes to the clipboard",
+        )
+        yield DiscoveryHit(
+            "Show the settings file", screen.action_show_file, help="Opens its folder"
+        )
+
+    async def search(self, query: str) -> Hits:
+        matcher = self.matcher(query)
+        async for command in self.discover():
+            if command.text and (score := matcher.match(command.text)) > 0:
+                yield Hit(
+                    score, matcher.highlight(command.text), command.command, help=command.help
+                )
+
+
 class Settings(TaskScreen):
     """The settings that every task starts with.
 
@@ -221,9 +207,9 @@ class Settings(TaskScreen):
     After each change the app gets a copy, first as unsaved, and once more when it is in the file.
     """
 
-    CSS_PATH = "settings.tcss"
+    CSS_PATH = "styles/settings.tcss"
     AUTO_FOCUS = "SettingsList"
-    COMMANDS = {ScreenCommands}
+    COMMANDS = {SettingsCommands}
     HORIZONTAL_BREAKPOINTS = [(0, "-usual"), (150, "-wide")]
     BINDINGS = [
         Binding("tab", "app.focus_next", "next"),
@@ -239,24 +225,14 @@ class Settings(TaskScreen):
     state_words: reactive[str] = reactive(_USUAL_STATE)
     rows: reactive[tuple[ChoiceRow | str, ...]] = reactive(())
 
-    design_words: reactive[str] = reactive("")
-    documents: reactive[tuple[DocumentRow, ...]] = reactive(())
-    lit_document: reactive[DocumentKind] = reactive[DocumentKind]("backup", init=False)
-    page: reactive[Document | None] = reactive(None)
-
-    def __init__(
-        self, read_states: Callable[[], Mapping[TaskKey, TaskState]], saves: SettingsSaves
-    ) -> None:
-        super().__init__(read_states)
-        self.saves = saves
-
-    @property
-    def app_settings(self) -> SettingsTaskState:
-        return require_state(self.read_states()["settings"], SettingsTaskState)
+    def __init__(self, tasks: TaskModels, apply: Callable[[SettingsTaskState], None]) -> None:
+        super().__init__(tasks)
+        self._apply = apply
+        self._preview = PrintPreview(compact=True)
 
     def compose(self) -> ComposeResult:
         yield Masthead("Settings")
-        path = shown_text(display_path(self.app_settings.file_path, max_chars=110))
+        path = shown_text(display_path(self.tasks.settings.file_path, max_chars=110))
         yield Label(path, classes="where", markup=False)
         with Horizontal(classes="panels"):
             with Vertical(classes="slab"):
@@ -265,12 +241,7 @@ class Settings(TaskScreen):
                     yield Words(classes="slab-fact").data_bind(words=Settings.state_words)
                 yield Words(classes="problem").data_bind(words=Settings.problem)
                 yield SettingsList().data_bind(Settings.rows)
-            with Vertical(classes="slab prints"):
-                with Horizontal(classes="slab-head"):
-                    yield Label("Prints", classes="slab-title")
-                    yield Words(classes="slab-fact").data_bind(words=Settings.design_words)
-                yield PageView().data_bind(document=Settings.page)
-                yield DocumentList().data_bind(Settings.documents)
+            yield self._preview
         yield KeyRow()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -285,16 +256,12 @@ class Settings(TaskScreen):
 
     @on(SettingsList.AllAsked)
     def leave(self) -> None:
-        # Closing takes a moment, and a save that fails during it has to be told on Home.
-        self.saves.screen = None
         self.dismiss()
 
     # The file
 
     def on_mount(self) -> None:
-        # Before the read begins, so that no save ends unnoticed during it.
-        self.saves.screen = self
-        self.read_file(self.app_settings.config_path)
+        self.read_file(self.tasks.settings.config_path)
 
     @work(group="read", exclusive=True, description="Read the settings file")
     async def read_file(self, path: Path | None) -> None:
@@ -313,7 +280,7 @@ class Settings(TaskScreen):
             # The last save ended during the read, and what it told is newer than ``file``.
             self.settings = self.settings.model_copy(update=options)
             return
-        known = self.app_settings
+        known = self.tasks.settings
         if known.save_pending:
             # An earlier change could not be saved. It still counts.
             self.settings = known.model_copy(deep=True, update=options)
@@ -323,26 +290,12 @@ class Settings(TaskScreen):
         if file.problem is not None:
             self._show_state(file.problem.message)
         elif file.settings.values != known.values:
-            self._tell_app(file.settings)
-
-    def _tell_app(self, settings: SettingsTaskState) -> None:
-        # Straight to the app, the way the end of a save is told. On the way up from this screen
-        # the word of a save that began came after the word that it had ended, when it ended
-        # fast, and the app took saved settings for unsaved.
-        self.app.post_message(TaskScreen.SettingsChanged(settings.model_copy(deep=True)))
+            self._apply(file.settings)
 
     def _save(self, settings: SettingsTaskState) -> None:
-        asked = settings.not_saved_yet()
-        self.saves.last = asked
-        self.settings = asked
-        self._tell_app(asked)
-        self.write_file(asked)
-
-    @work(thread=True, group="save", description="Save the settings")
-    def write_file(self, asked: SettingsTaskState) -> None:
-        """Save what was asked for last. It goes on when the screen is left."""
-
-        self.saves.write(self.app, asked)
+        pending = settings.not_saved_yet()
+        self.settings = pending
+        self._apply(pending)
 
     def show_saved(self, saved: SavedSettings) -> None:
         self.settings = saved.settings
@@ -389,8 +342,8 @@ class Settings(TaskScreen):
         key, step = event.choice.key, event.step
         self._change_or_tell(lambda settings: settings.stepped(key, step))
 
-    @on(DocumentList.DesignStepped)
-    def step_design(self, event: DocumentList.DesignStepped) -> None:
+    @on(PrintPreview.Step)
+    def step_design(self, event: PrintPreview.Step) -> None:
         step = event.step
         self._change_or_tell(lambda settings: settings.stepped("render_style", step))
 
@@ -419,10 +372,10 @@ class Settings(TaskScreen):
             self.action_put_everything_back()
         elif key == "show_file":
             self.action_show_file()
-        elif key in PICKED_SETTINGS and self.settings is not None:
-            words = self.settings.folder_words(key)
+        elif self.settings is not None and (setting := SETTINGS.get(key)) and setting.folder:
+            question, words = setting.folder
             picker = Picker(
-                _FOLDER_QUESTIONS[key],
+                question,
                 takes="folders",
                 chosen=self.settings.path_value(key),
                 nothing=words[0].upper() + words[1:],
@@ -458,32 +411,13 @@ class Settings(TaskScreen):
 
     # Commands
 
-    def commands(self) -> Iterable[SystemCommand]:
-        if self.settings is None:
-            return
-        for group in self.settings.changed_groups():
-            yield SystemCommand(
-                f"Put back: {group}",
-                "These settings go back to how they were at first",
-                partial(self.put_group_back, group),
-            )
-        if self.settings.changed_groups():
-            yield SystemCommand(
-                "Put everything back", "Asks first", self.action_put_everything_back
-            )
-        # The palette reads both texts as markup, so the path itself must not be in them.
-        yield SystemCommand(
-            "Copy the path of the settings file", "It goes to the clipboard", self.action_copy_path
-        )
-        yield SystemCommand("Show the settings file", "Opens its folder", self.action_show_file)
-
     def action_copy_path(self) -> None:
-        self.app.copy_to_clipboard(str(self.app_settings.file_path))
+        self.app.copy_to_clipboard(str(self.tasks.settings.file_path))
         # Whether the terminal took it is not known.
         self.notify("Sent to the clipboard.")
 
     def action_show_file(self) -> None:
-        self.open_folder_of_file(self.app_settings.file_path.parent)
+        self.open_folder_of_file(self.tasks.settings.file_path.parent)
 
     @work(thread=True, group="folder", description="Open the folder of the settings file")
     def open_folder_of_file(self, folder: Path) -> None:
@@ -508,46 +442,17 @@ class Settings(TaskScreen):
             _SHOW_FILE,
             replace(_PUT_BACK, value=f"{count} changed") if count else _NOTHING_TO_PUT_BACK,
         )
-        self._show_prints()
 
-    @property
-    def printing(self) -> BackupTaskState:
-        """A new backup with these settings. While one is wrong, the app has settings that work."""
-
-        settings = self.settings
-        if settings is None or settings.errors():
-            settings = self.app_settings
-        return state_from_saved_defaults(BackupTaskState, {}, settings)
-
-    def _show_prints(self) -> None:
-        backup = self.printing
-        paper = paper_size_display_name(backup.paper_size)
-        self.design_words = f"{backup.design.title()} {paper}"
-        self.documents = document_rows(documents_to_make(backup))
-        self._show_page(backup)
-
-    @on(ListView.Highlighted)
-    def look_at_document(self, event: ListView.Highlighted) -> None:
-        if isinstance(event.item, DocumentItem):
-            self.lit_document = event.item.document.kind
-
-    def watch_lit_document(self) -> None:
-        self._show_page(self.printing)
-
-    def _show_page(self, backup: BackupTaskState) -> None:
-        kinds = {document.kind for document in documents_to_make(backup).documents}
-        kind = self.lit_document if self.lit_document in kinds else "backup"
-        facts = backup.facts()
-        quorum = {"sheet": facts.recovery, "signing_sheet": facts.signing_recovery}.get(kind)
-        sheet = None
-        if quorum is not None:
-            sheet = ShardPosition(index=1, total=quorum.total, threshold=quorum.required)
-        self.draw_page(backup.design, backup.paper_size, PrintedDocument(kind, sheet=sheet))
-
-    @work(group="page", exclusive=True, description="Read how a page looks")
-    async def draw_page(self, design: str, paper_size: str, printed: PrintedDocument) -> None:
-        page = await asyncio.to_thread(page_sketch, design, paper_size, printed)
-        self.page = Document(kind=printed.kind, page=page, name=page.title, pages=None)
+        # Show a new backup with these defaults. If the file is invalid, use the app's defaults.
+        if settings.errors():
+            settings = self.tasks.settings
+        backup = state_from_saved_defaults(BackupRequest, {}, settings.values, settings.config_path)
+        plan = documents_to_make(backup)
+        self._preview.show_plan(
+            document_rows(plan),
+            plan.documents,
+            backup_drawing(backup, label="title"),
+        )
 
 
-__all__ = ["Settings", "SettingsSaves"]
+__all__ = ["Settings"]

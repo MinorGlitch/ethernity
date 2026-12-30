@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import errno
+import os
+from pathlib import Path
+from typing import Literal
+
+from ethernity.jobs.shared.file_scan import absolute_path
+from ethernity.jobs.shared.file_summary import display_path
+from ethernity.jobs.shared.issues import TaskIssue, TaskIssueSeverity
+from ethernity.jobs.shared.outputs import backup_output_path
+
+ExistingOutputTarget = Literal["pdf_file", "html_file"]
+
+_EXISTING_OUTPUT_WORDS: dict[ExistingOutputTarget, str] = {
+    "pdf_file": "Selected PDF file already exists and may be replaced.",
+    "html_file": "The HTML file already exists and may be replaced.",
+}
+
+
+def planned_backup_output(parent: Path | None) -> Path:
+    return backup_output_path(parent, "<id>")
+
+
+def backup_destination_issues(parent: Path | None) -> tuple[TaskIssue, ...]:
+    directory = planned_backup_output(parent).parent
+    for ancestor in (directory, *directory.parents):
+        if ancestor.exists() and not ancestor.is_dir():
+            return (
+                TaskIssue(
+                    code="BACKUP_DESTINATION_NOT_DIRECTORY",
+                    message=f"Choose a folder; this path is a file: {display_path(ancestor)}",
+                    section="output",
+                ),
+            )
+    return ()
+
+
+def check_save_folder(path: Path, *, must_be_new: bool = False) -> TaskIssue | None:
+    """Look at the disk to tell what is wrong with a folder to save in, in a few words.
+
+    ``must_be_new`` is for a folder that the task makes itself and never writes over.
+    Whether the folder can be written to is only a hint, so saving can still fail. This reads the
+    disk, which can be slow: call it from a worker.
+    """
+
+    if os.path.expanduser(path).startswith("~"):
+        return _save_folder_issue("NO_HOME", "there is no user with this name")
+    path = absolute_path(path)
+    if not _is_possible(path):
+        return _save_folder_issue("BAD_NAME", "a folder can't have this name")
+    there = os.path.lexists(path)
+    if there and must_be_new:
+        return _save_folder_issue("EXISTS", "it won't be replaced")
+    # None on a drive that is not there.
+    nearest = next((folder for folder in (path, *path.parents) if os.path.lexists(folder)), None)
+    if nearest is not None and not os.path.exists(nearest):
+        return _save_folder_issue("DEAD_LINK", "this link leads to a folder that is not there")
+    if nearest is not None and not nearest.is_dir():
+        return _save_folder_issue("IS_A_FILE", "this is a file, not a folder")
+    if nearest is None or not os.access(nearest, os.W_OK | os.X_OK):
+        words = "this folder is read-only" if there else "this folder can't be made here"
+        return _save_folder_issue("READ_ONLY", words)
+    if there or must_be_new:
+        return None
+    return _save_folder_issue("NEW", "this folder will be made", severity="info")
+
+
+def _is_possible(path: Path) -> bool:
+    """Tell whether the disk can have a path like this, whether it is there or not."""
+
+    try:
+        os.lstat(path)
+    except ValueError:
+        return False
+    except OSError as error:
+        return error.errno != errno.ENAMETOOLONG
+    return True
+
+
+def _save_folder_issue(
+    reason: str, message: str, *, severity: TaskIssueSeverity = "error"
+) -> TaskIssue:
+    return TaskIssue(
+        code=f"SAVE_FOLDER_{reason}", message=message, severity=severity, section="output"
+    )
+
+
+def existing_output_warning(
+    path: Path | None,
+    *,
+    code: str,
+    target: ExistingOutputTarget,
+) -> tuple[TaskIssue, ...]:
+    if path is None or not path.exists():
+        return ()
+    return (
+        TaskIssue(
+            code=code,
+            message=_EXISTING_OUTPUT_WORDS[target],
+            severity="warning",
+            section="output",
+        ),
+    )

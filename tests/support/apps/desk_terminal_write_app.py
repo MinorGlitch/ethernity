@@ -13,57 +13,67 @@ import os
 import sys
 from pathlib import Path
 from threading import Event
+from unittest import mock
 
 from textual import events, on
 from textual.widgets import Button, Tree
 
 from ethernity.app.bootstrap import run_app
 from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.backup import Backup
 from ethernity.app.desk.home import Home
-from ethernity.app.desk.run_screen import Answer
+from ethernity.app.desk.screens.backup import Backup
+from ethernity.app.desk.screens.run import Answer
 from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.core.execution_control import begin_final_write
+from ethernity.jobs.backup import service
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.documents import CreatedDocument
+from ethernity.jobs.shared.events import Phase, report
 from ethernity.publication import (
     create_sibling_staging_dir,
     discard_staging_directory,
     promote_staged_directory,
 )
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.models import TaskExecutionResult
-from ethernity.workflows.shared.events import emit_phase
 
 _LOOKS_AGAIN_AFTER, _LONGEST_WAIT = 0.02, 30.0
 
 
-class StagedBackup(BackupTaskState):
-    """A backup that saves one file, the way the real one does."""
+def staged_backup(_request: BackupRequest) -> BackupResult:
+    """Save one file, the way the real backup does."""
+    place = DIRECTORY / "out" / "backup-test"
+    staging = create_sibling_staging_dir(place)
+    try:
+        (staging / "sheet.pdf").write_text("shard", encoding="utf-8")
+        if PHASE == "saving":
+            begin_final_write()
+        _wait_for_release()
+        promote_staged_directory(staging, place)
+    finally:
+        # A saved backup has moved away from here, so there is nothing left to remove.
+        discard_staging_directory(staging)
+    sheet = place / "sheet.pdf"
+    return mock.Mock(
+        spec=BackupResult,
+        qr_path=sheet,
+        output_paths=(sheet,),
+        documents=(CreatedDocument(sheet, "sheet", 1),),
+        recovery_check_paths=(sheet,),
+        doc_hash=None,
+    )
 
-    def execute(self) -> TaskExecutionResult:
-        place = DIRECTORY / "out" / "backup-test"
-        staging = create_sibling_staging_dir(place)
-        try:
-            (staging / "sheet.pdf").write_text("shard", encoding="utf-8")
-            if PHASE == "saving":
-                begin_final_write()
-            self._wait_for_release()
-            promote_staged_directory(staging, place)
-        finally:
-            # A saved backup has moved away from here, so there is nothing left to remove.
-            discard_staging_directory(staging)
-        return TaskExecutionResult(status="succeeded", message="Backup complete.")
 
-    def _wait_for_release(self) -> None:
-        (DIRECTORY / "started").touch()
-        release, never = DIRECTORY / "release", Event()
-        for _ in range(int(_LONGEST_WAIT / _LOOKS_AGAIN_AFTER)):
-            if release.exists():
-                return
-            # Each report redraws the screen and notices a cancelled run, as real work does.
-            for phase in ("render", "verify"):
-                emit_phase(phase=phase, label="")
-            never.wait(_LOOKS_AGAIN_AFTER)
-        raise TimeoutError("The test did not release the write")
+def _wait_for_release() -> None:
+    (DIRECTORY / "started").touch()
+    release, never = DIRECTORY / "release", Event()
+    for _ in range(int(_LONGEST_WAIT / _LOOKS_AGAIN_AFTER)):
+        if release.exists():
+            return
+        # Each report redraws the screen and notices a cancelled run, as real work does.
+        for phase in (Phase.RENDER, Phase.VERIFY):
+            report(phase)
+        never.wait(_LOOKS_AGAIN_AFTER)
+    raise TimeoutError("The test did not release the write")
 
 
 class WriteDesk(DeskApp):
@@ -71,7 +81,7 @@ class WriteDesk(DeskApp):
 
     def __init__(self) -> None:
         super().__init__()
-        self.tasks.backup = StagedBackup(
+        self.tasks.backup = BackupRequest(
             input_paths=[DIRECTORY / "input.txt"], output_dir=DIRECTORY / "out"
         )
 
@@ -111,7 +121,12 @@ def seen_terminal() -> str:
     return f"its three streams have {', '.join(sizes)}, its environment has {left}"
 
 
+def run_staged_write(app: WriteDesk) -> None:
+    with mock.patch.object(service, "create_backup", staged_backup):
+        run_app(app)
+
+
 if __name__ == "__main__":
     DIRECTORY, PHASE = Path(sys.argv[1]), sys.argv[2]
     (DIRECTORY / "terminal").write_text(seen_terminal(), encoding="utf-8")
-    run_app(WriteDesk())
+    run_staged_write(WriteDesk())

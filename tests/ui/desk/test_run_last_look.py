@@ -11,7 +11,9 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Static
 
-from ethernity.app.desk.run_screen import RunJob, RunScreen, Scroller
+from ethernity.app.desk.execution.job import RunJob
+from ethernity.app.desk.screens.run import RunScreen
+from ethernity.app.desk.widgets.controls import Scroller
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import on_the_desk, some_records
 from tests.support.runs import PASSPHRASE, HeldBackup, backup_job, held_backup, open_run
@@ -89,6 +91,9 @@ async def test_text_that_grows_out_of_sight_can_be_read_on() -> None:
         app.query_one(Static).update("\n".join("ten lines."))
         await pilot.pause()
         assert app.query_one(Scroller).below
+        app.query_one(Static).update("one line")
+        await pilot.pause()
+        assert not app.query_one(Scroller).below
 
 
 @on_the_desk

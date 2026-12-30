@@ -9,26 +9,23 @@ from typing import get_args
 import pytest
 from rich.console import Console
 
+from ethernity.app.desk.file_rows import FileRow
+from ethernity.app.desk.widgets.choices import ChoiceRow
+from ethernity.jobs.kit.service import KitResult
+from ethernity.jobs.shared.documents import CreatedDocument, DocumentKind, counted_documents
 from ethernity.render.doc_types import DOC_TYPES
 from ethernity.run import output
-from ethernity.tasks.choices import ChoiceRow
-from ethernity.tasks.file_scan import FileRow
-from ethernity.tasks.models import CreatedDocument, DocumentKind, TaskExecutionResult
-
-GUIDE = CreatedDocument(Path("backup-1/recovery_document.pdf"), "guide", 54)
-UNCOUNTED_SHEET = CreatedDocument(Path("backup-1/shard-1-of-3.pdf"), "sheet", None)
 
 
-def test_result_keeps_the_created_documents_in_order() -> None:
-    result = TaskExecutionResult(
-        status="succeeded", message="Backup documents created.", documents=(GUIDE, UNCOUNTED_SHEET)
-    )
-
-    assert result.documents == (GUIDE, UNCOUNTED_SHEET)
-
-
-def test_result_names_no_documents_unless_told() -> None:
-    assert TaskExecutionResult(status="cancelled", message="Stopped.").documents == ()
+def test_result_keeps_surviving_documents_in_order_without_guessing_page_counts(
+    tmp_path: Path,
+) -> None:
+    guide = tmp_path / "guide.pdf"
+    sheet = tmp_path / "sheet.pdf"
+    guide.touch()
+    sheet.touch()
+    made = counted_documents((("guide", (guide,)), ("sheet", (tmp_path / "gone.pdf", sheet))))
+    assert made == (CreatedDocument(guide, "guide", None), CreatedDocument(sheet, "sheet", None))
 
 
 def test_every_document_that_can_be_printed_has_a_kind() -> None:
@@ -36,22 +33,16 @@ def test_every_document_that_can_be_printed_has_a_kind() -> None:
 
 
 def test_run_prints_the_same_with_and_without_documents(monkeypatch: pytest.MonkeyPatch) -> None:
-    def printed(documents: tuple[CreatedDocument, ...]) -> str:
+    def printed(pages: int | None) -> str:
         paper = io.StringIO()
         monkeypatch.setattr(output, "console", Console(file=paper, width=120))
-        output.print_task_execution_result(
-            TaskExecutionResult(
-                status="succeeded",
-                message="Backup documents created.",
-                output_paths=(GUIDE.path,),
-                documents=documents,
-            )
-        )
+        result = KitResult(output_path=Path("kit.pdf"), chunk_count=1, bytes_total=5, pages=pages)
+        output.print_result("Printed", result.output_paths, ())
         return paper.getvalue()
 
-    without_documents = printed(())
-    assert "recovery_document.pdf" in without_documents
-    assert printed((GUIDE, UNCOUNTED_SHEET)) == without_documents
+    without_documents = printed(None)
+    assert "kit.pdf" in without_documents
+    assert printed(5) == without_documents
 
 
 def test_a_choice_is_stepped_through_unless_it_opens_a_dialog() -> None:

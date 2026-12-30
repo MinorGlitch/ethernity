@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
-from ethernity.tasks.read_files import (
+from ethernity.app.desk.opening.read_files import (
     Began,
     DocumentCodes,
     Expected,
@@ -20,7 +19,8 @@ from ethernity.tasks.read_files import (
     ReadStep,
     codes_in,
 )
-from ethernity.tasks.recovery_inputs import CheckedSheet
+from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
+from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
 from tests.support.backups import SmallBackup, frame, small_backup
 
 ONE, TWO = b"\x01" * DOC_ID_LEN, b"\x02" * DOC_ID_LEN
@@ -124,6 +124,24 @@ def test_the_files_that_are_expected_wait_in_their_order() -> None:
 
     assert read.files == (ReadFile(OTHER), ReadFile(PAGE), ReadFile(SHARD, as_shard=True))
     assert {item.state for item in read.files} == {"waiting"}
+
+
+def test_a_batch_keeps_previous_results_and_appends_only_new_paths() -> None:
+    found = FileCodes(SHARD, codes=2)
+    before = after(Began(PAGE), Expected((SHARD,), as_shards=True), found)
+    more = Path("more.pdf")
+
+    read = before.after(Expected((OTHER, SHARD, PAGE, OTHER, more)))
+
+    assert read.files == (
+        ReadFile(PAGE, state="reading"),
+        ReadFile(SHARD, state="read", found=found),
+        ReadFile(OTHER),
+        ReadFile(more),
+    )
+    assert before.files[1].as_shard
+    assert read.found_in(SHARD) is found
+    assert not read.told
 
 
 def test_a_file_is_read_in_its_place() -> None:

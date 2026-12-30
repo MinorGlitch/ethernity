@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ethernity.tasks.shown_text import shown_lines, shown_text
+from ethernity.app.desk.shown_text import shown_lines, shown_text
 
 CODES = [
     "\0",

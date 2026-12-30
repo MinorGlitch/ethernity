@@ -7,9 +7,9 @@ from unittest import mock
 
 import pytest
 
-from ethernity.app.desk.fingerprint import FingerprintDialog
-from ethernity.app.desk.paste import PasteDialog
-from ethernity.app.desk.unlock_panel import WrongPassphrase
+from ethernity.app.desk.panels.unlock import WrongPassphrase
+from ethernity.app.desk.widgets.fingerprint import FingerprintDialog
+from ethernity.app.desk.widgets.paste import PasteDialog
 from tests.support.desk import on_the_desk, open_dialog
 from tests.support.opened_backup import (
     WRONG_PASSPHRASE,

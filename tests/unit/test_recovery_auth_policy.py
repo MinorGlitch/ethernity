@@ -9,9 +9,9 @@ import pytest
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.signing import derive_public_key, encode_auth_payload, sign_auth
 from ethernity.encoding.framing import VERSION, Frame, FrameType
-from ethernity.workflows.recovery.inspection import inspect_document
-from ethernity.workflows.recovery.keys import resolve_auth_payload
-from ethernity.workflows.recovery.source_state import (
+from ethernity.jobs.shared.recovery.inspection import inspect_document
+from ethernity.jobs.shared.recovery.keys import resolve_auth_payload
+from ethernity.jobs.shared.recovery.source_state import (
     AssembledRecoveryDocument,
     LoadedRecoverySource,
     recovery_source_fields,

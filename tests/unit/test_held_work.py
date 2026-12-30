@@ -8,23 +8,21 @@ import pytest
 from hypothesis import example, given, settings as run_settings, strategies as st
 from pydantic import BaseModel
 
+from ethernity.app.desk.defaults import changed_fields, follow_saved_settings
+from ethernity.app.desk.held_work import HeldWork, held_work
+from ethernity.app.desk.preferences import SettingsTaskState
+from ethernity.app.desk.printing.page_plan import backup_count_key
+from ethernity.app.desk.screens.backup_choices import key_rows, option_rows, step_choice
+from ethernity.app.desk.task_types import TaskKey, TaskState
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.tasks import backup as backup_task
-from ethernity.tasks.add_files import AddFilesTaskState
-from ethernity.tasks.backup import BackupTaskState
-from ethernity.tasks.held_work import HeldWork, held_work
-from ethernity.tasks.kit import PrintKitTaskState
-from ethernity.tasks.page_plan import backup_count_key
-from ethernity.tasks.rebuild import RebuildTaskState
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
-from ethernity.tasks.restore import RestoreTaskState
-from ethernity.tasks.saved_defaults import (
-    changed_fields,
-    follow_saved_settings,
-    state_from_saved_defaults,
-)
-from ethernity.tasks.settings import SettingsTaskState
-from ethernity.tasks.task_types import TaskKey, TaskState
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.kit.service import KitRequest
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.restore.service import RestoreRequest
+from ethernity.jobs.shared import page_layout
+from ethernity.jobs.shared.defaults import state_from_saved_defaults
 
 
 @pytest.fixture
@@ -39,14 +37,22 @@ def settings() -> SettingsTaskState:
 @pytest.fixture
 def states(settings: SettingsTaskState) -> dict[TaskKey, TaskState]:
     return {
-        "backup": state_from_saved_defaults(BackupTaskState, {}, settings),
-        "restore": state_from_saved_defaults(RestoreTaskState, {}, settings),
-        "add_files": state_from_saved_defaults(AddFilesTaskState, {}, settings),
-        "rebuild": state_from_saved_defaults(RebuildTaskState, {}, settings),
-        "replace_recovery_docs": state_from_saved_defaults(
-            ReplaceRecoveryDocsTaskState, {}, settings
+        "backup": state_from_saved_defaults(
+            BackupRequest, {}, settings.values, settings.config_path
         ),
-        "kit": state_from_saved_defaults(PrintKitTaskState, {}, settings),
+        "restore": state_from_saved_defaults(
+            RestoreRequest, {}, settings.values, settings.config_path
+        ),
+        "add_files": state_from_saved_defaults(
+            AddFilesRequest, {}, settings.values, settings.config_path
+        ),
+        "rebuild": state_from_saved_defaults(
+            RebuildRequest, {}, settings.values, settings.config_path
+        ),
+        "replace_recovery_docs": state_from_saved_defaults(
+            ReplacementRecoveryRequest, {}, settings.values, settings.config_path
+        ),
+        "kit": state_from_saved_defaults(KitRequest, {}, settings.values, settings.config_path),
         "settings": settings,
     }
 
@@ -175,8 +181,8 @@ def _saved(choices: dict[str, object]) -> SettingsTaskState:
     return saved
 
 
-def _changed(backup: BackupTaskState, saved: SettingsTaskState) -> list[str]:
-    rows = (*backup.choice_rows("key", saved), *backup.choice_rows("options", saved))
+def _changed(backup: BackupRequest, saved: SettingsTaskState) -> list[str]:
+    rows = (*key_rows(backup, saved), *option_rows(backup, saved))
     return [row.key for row in rows if row.changed]
 
 
@@ -215,14 +221,14 @@ def test_a_choice_that_was_put_back_is_not_held(
     first, back = steps
     for place, choices in enumerate(SAVED_CHOICES):
         saved = _saved(choices)
-        backup = state_from_saved_defaults(BackupTaskState, {}, saved)
+        backup = state_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
         key = backup_count_key(backup)
-        refused = backup.step_choice(*first, saved) is not None
+        refused = step_choice(backup, *first, saved) is not None
         assert refused == (place in refused_with), choices
         if not refused:
             assert _changed(backup, saved), choices
             assert held_work({"backup": backup}, saved) != (), choices
-            assert backup.step_choice(*back, saved) is None, choices
+            assert step_choice(backup, *back, saved) is None, choices
 
         assert _changed(backup, saved) == [], choices
         assert held_work({"backup": backup}, saved) == (), choices
@@ -238,12 +244,12 @@ def test_a_choice_that_was_put_back_is_not_held(
 @run_settings(deadline=None)
 def test_choices_are_held_exactly_when_a_row_says_that_they_changed(steps, order, choices) -> None:
     saved = _saved(choices)
-    backup = state_from_saved_defaults(BackupTaskState, {}, saved)
+    backup = state_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
     key = backup_count_key(backup)
     back = [(name, -step) for name, step in steps]
 
     for name, step in (*steps, *(back[place] for place in order if place < len(back))):
-        backup.step_choice(name, step, saved)
+        step_choice(backup, name, step, saved)
 
         untouched = not _changed(backup, saved)
         assert (held_work({"backup": backup}, saved) == ()) == untouched
@@ -252,7 +258,7 @@ def test_choices_are_held_exactly_when_a_row_says_that_they_changed(steps, order
 
 def test_picking_the_folders_from_the_settings_again_is_not_held(tmp_path: Path) -> None:
     saved = _saved({"backup_base_dir": "~/records", "backup_output_dir": "~/papers"})
-    backup = state_from_saved_defaults(BackupTaskState, {}, saved)
+    backup = state_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
 
     backup.set_base_dir(Path.home() / "records")
     backup.output_dir = Path.home() / "papers"
@@ -286,8 +292,8 @@ def test_the_density_that_becomes_the_saved_one_is_no_longer_a_change(
     density: int | None,
 ) -> None:
     before = _saved({})
-    backup = state_from_saved_defaults(BackupTaskState, {}, before)
-    assert backup.step_choice("qr_chunk_size", 1, before) is None
+    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
+    assert step_choice(backup, "qr_chunk_size", 1, before) is None
     assert _changed(backup, before) == ["qr_chunk_size"]
 
     after = _saved({"qr_chunk_size": density})
@@ -298,7 +304,7 @@ def test_the_density_that_becomes_the_saved_one_is_no_longer_a_change(
 
 
 def test_a_backup_that_leaves_the_density_open_holds_nothing_when_the_saved_one_changes() -> None:
-    backup = state_from_saved_defaults(BackupTaskState, {}, _saved({}))
+    backup = state_from_saved_defaults(BackupRequest, {}, _saved({}).values, None)
 
     assert held_work({"backup": backup}, _saved({"qr_chunk_size": 640})) == ()
 
@@ -306,29 +312,32 @@ def test_a_backup_that_leaves_the_density_open_holds_nothing_when_the_saved_one_
 # Following changed settings
 
 TASKS: tuple[type[BaseModel], ...] = (
-    BackupTaskState,
-    RestoreTaskState,
-    AddFilesTaskState,
-    RebuildTaskState,
-    ReplaceRecoveryDocsTaskState,
-    PrintKitTaskState,
+    BackupRequest,
+    RestoreRequest,
+    AddFilesRequest,
+    RebuildRequest,
+    ReplacementRecoveryRequest,
+    KitRequest,
 )
 
 
 @pytest.mark.parametrize("task", TASKS)
 def test_an_untouched_task_follows_changed_settings_fully(task: type[BaseModel]) -> None:
     before, after = _saved({}), _saved({"page_size": "LETTER", "render_style": "forge"})
-    state = state_from_saved_defaults(task, {}, before)
+    state = state_from_saved_defaults(task, {}, before.values, before.config_path)
 
     followed = follow_saved_settings(state, before, after)
 
-    assert followed.model_dump() == state_from_saved_defaults(task, {}, after).model_dump()
+    assert (
+        followed.model_dump()
+        == state_from_saved_defaults(task, {}, after.values, after.config_path).model_dump()
+    )
     assert followed.model_fields_set == set()
 
 
 def test_a_choice_that_was_put_back_follows_changed_settings() -> None:
     before, after = _saved({}), _saved({"page_size": "LETTER"})
-    backup = state_from_saved_defaults(BackupTaskState, {}, before)
+    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
     backup.paper_size = before.paper_size
 
     assert follow_saved_settings(backup, before, after).paper_size == "LETTER"
@@ -337,7 +346,7 @@ def test_a_choice_that_was_put_back_follows_changed_settings() -> None:
 def test_what_the_user_chose_stays_and_the_rest_follows(tmp_path: Path) -> None:
     before = _saved({})
     after = _saved({"page_size": "LETTER", "render_style": "forge", "backup_shard_count": 5})
-    backup = state_from_saved_defaults(BackupTaskState, {}, before)
+    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
     backup.mark(tmp_path / "will.pdf")
     backup.set_own_passphrase("private words")
     backup.design = "ledger"
@@ -358,7 +367,7 @@ def test_settings_that_do_not_go_with_a_choice_give_way_to_it() -> None:
     after = _saved(
         {"backup_shard_threshold": 4, "backup_shard_count": 5, "backup_output_dir": "/new"}
     )
-    backup = state_from_saved_defaults(BackupTaskState, {}, before)
+    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
     backup.shard_count = 2
 
     followed = follow_saved_settings(backup, before, after)
@@ -376,9 +385,9 @@ def test_a_paper_size_that_the_chosen_design_does_not_have_gives_way(
         if (design, paper) == ("archive", "LETTER"):
             raise ValueError("This design has no pages of this size")
 
-    monkeypatch.setattr(backup_task, "require_workflow_page_size", only_on_a4)
+    monkeypatch.setattr(page_layout, "require_workflow_page_size", only_on_a4)
     before, after = _saved({}), _saved({"page_size": "LETTER", "backup_base_dir": "/records"})
-    backup = state_from_saved_defaults(BackupTaskState, {}, before)
+    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
     backup.design = "archive"
 
     followed = follow_saved_settings(backup, before, after)
