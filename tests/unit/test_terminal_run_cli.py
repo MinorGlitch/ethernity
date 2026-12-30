@@ -194,6 +194,28 @@ def test_run_shard_count_options_reject_values_above_shamir_limit() -> None:
         assert "255" in result.output
 
 
+@pytest.mark.parametrize(
+    ("options", "refusal"),
+    [
+        (["--recovery-threshold", "4"], "recovery threshold cannot exceed shard count"),
+        (
+            ["--new-recovery-sheets", "--recovery-threshold", "4", "--recovery-count", "3"],
+            "recovery threshold cannot exceed shard count",
+        ),
+        (["--design", "unknown", "--paper", "A4"], "unknown renderer design: unknown"),
+    ],
+)
+def test_add_files_refuses_options_that_contradict_in_one_line(
+    options: list[str], refusal: str
+) -> None:
+    result = run_command(
+        ["add-files", "--scan", "pages", "--input", "new.txt", "--passphrase", "s3cret", *options],
+        expect=1,
+    )
+
+    assert result.output == f"Error: {refusal}\n"
+
+
 def test_run_backup_yes_executes_task_model(monkeypatch) -> None:
     calls = []
 

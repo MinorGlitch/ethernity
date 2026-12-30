@@ -132,7 +132,7 @@ class _AssessmentCache:
 class AddFilesTaskState(ContentRecoveryTaskState):
     """Beginner-facing state for adding files to an existing backup."""
 
-    model_config = ConfigDict(validate_assignment=True, extra="forbid")
+    model_config = ConfigDict(validate_assignment=True, extra="forbid", hide_input_in_errors=True)
 
     output_dir: Path | None = None
     input_paths: list[Path] = Field(default_factory=list)

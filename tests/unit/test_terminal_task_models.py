@@ -371,6 +371,13 @@ def test_add_files_task_rejects_removed_folder_identity_field() -> None:
         AddFilesTaskState(backup_folder=Path("backup-out"))
 
 
+def test_a_refused_add_files_task_does_not_repeat_what_it_was_given() -> None:
+    with pytest.raises(ValidationError) as refused:
+        AddFilesTaskState(passphrase="s3cret", recovery_threshold=4)
+
+    assert "s3cret" not in str(refused.value)
+
+
 @pytest.mark.parametrize(
     "source",
     [

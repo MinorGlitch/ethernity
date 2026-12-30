@@ -31,14 +31,16 @@ def saved_task_state(
         settings = load_saved_settings(config_path)
         return state_from_saved_defaults(state_type, explicit_values, settings)
     except ValidationError as exc:
-        raise click.ClickException(_validation_summary(exc)) from exc
+        raise click.ClickException(validation_summary(exc)) from exc
     except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
 
 
-def _validation_summary(error: ValidationError) -> str:
+def validation_summary(error: ValidationError) -> str:
+    """Return the refusals of a task state in one line, without the values that were given."""
+
     messages = [str(item["msg"]).removeprefix("Value error, ") for item in error.errors()]
     return "; ".join(dict.fromkeys(messages))
 
 
-__all__ = ["saved_task_state"]
+__all__ = ["saved_task_state", "validation_summary"]

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import click
+from pydantic import ValidationError
 
 from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.formats.extension_mode import UpdateMode
@@ -11,6 +12,7 @@ from ethernity.run.commands.recovery_inputs import recovery_source_fields
 from ethernity.run.context import current_config_path
 from ethernity.run.execution import run_task
 from ethernity.run.passphrase import passphrase_options, resolve_passphrase
+from ethernity.run.task_state import validation_summary
 from ethernity.tasks.add_files import AddFilesTaskState
 
 
@@ -161,28 +163,31 @@ def add_files(
 ) -> None:
     """Add or replace files in an existing backup."""
 
-    state = AddFilesTaskState(
-        **recovery_source_fields(
-            source_paths, recovery_text, payloads_file, auth_text_file, auth_payloads_file
-        ),
-        output_dir=output_dir,
-        config_path=current_config_path(ctx),
-        input_paths=list(input_paths),
-        input_dirs=list(input_dirs),
-        base_dir=base_dir,
-        passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
-        update_mode=UpdateMode(update_mode) if update_mode is not None else None,
-        recovery_documents=list(recovery_documents),
-        recovery_payload_files=list(recovery_payload_files),
-        expected_head_doc_hash=expected_head_doc_hash,
-        allow_stale_head=allow_stale_head,
-        create_recovery_sheets=create_recovery_sheets,
-        recovery_threshold=recovery_threshold,
-        recovery_sheet_count=recovery_sheet_count,
-        qr_chunk_size=qr_chunk_size,
-        paper_size=(resolve_paper_size(paper_size).name if paper_size is not None else None),
-        design=design,
-    )
+    try:
+        state = AddFilesTaskState(
+            **recovery_source_fields(
+                source_paths, recovery_text, payloads_file, auth_text_file, auth_payloads_file
+            ),
+            output_dir=output_dir,
+            config_path=current_config_path(ctx),
+            input_paths=list(input_paths),
+            input_dirs=list(input_dirs),
+            base_dir=base_dir,
+            passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
+            update_mode=UpdateMode(update_mode) if update_mode is not None else None,
+            recovery_documents=list(recovery_documents),
+            recovery_payload_files=list(recovery_payload_files),
+            expected_head_doc_hash=expected_head_doc_hash,
+            allow_stale_head=allow_stale_head,
+            create_recovery_sheets=create_recovery_sheets,
+            recovery_threshold=recovery_threshold,
+            recovery_sheet_count=recovery_sheet_count,
+            qr_chunk_size=qr_chunk_size,
+            paper_size=(resolve_paper_size(paper_size).name if paper_size is not None else None),
+            design=design,
+        )
+    except ValidationError as exc:
+        raise click.ClickException(validation_summary(exc)) from exc
     run_task(
         state,
         not_ready_message="Add Files is not ready.",
