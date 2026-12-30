@@ -23,8 +23,7 @@ high-risk areas.
 
 - Python package metadata, dependency groups, Ruff, Pyrefly, pytest, and coverage settings:
   `pyproject.toml`.
-- Which part may import which, and the list of legacy modules:
-  `tests/unit/test_layer_dependencies.py` and `tests/unit/legacy_modules.txt`.
+- Import boundaries are enforced by `tests/unit/test_layer_dependencies.py`.
 - Scriptable task commands: `src/ethernity/run/command_registry.py` and
   `src/ethernity/run/cli.py`.
 - What `ethernity run` prints: `tests/unit/run_output_is_unchanged.txt` and
@@ -54,97 +53,79 @@ high-risk areas.
   explicit user approval.
 - Keep generated or incidental metadata churn out of your patch.
 
-## Structure
+## Architecture
 
-Two frontends stand on one layer of jobs, and the jobs stand on the core. Imports go down only.
-This is the structure the code is being moved to, one job at a time. `jobs/<job>/` exists only for
-a job that has been moved; "Legacy packages" below says where the others live until then.
+Keep three layers under `src/ethernity/`. Dependencies point down. The two frontends never
+import each other. See `tests/unit/test_layer_dependencies.py` for the enforced boundaries.
 
 ```
-app/desk/ (the Textual app)        run/ (ethernity run)
-               \                    /
-                jobs/<job>/   jobs/shared/
-                        |
-formats/ crypto/ encoding/ qr/ extensions/ security/ render/ config/ core/
+app/desk/ (Textual)         run/ (Click)
+             \             /
+              jobs/<job>/
+              jobs/shared/
+                   |
+        existing core, including render/
 ```
 
-- The core (`src/ethernity/formats/`, `crypto/`, `encoding/`, `qr/`, `extensions/`, `security/`,
-  `render/`, `config/`, `core/`): format, recovery, crypto, extension, QR, rendering and settings
-  files, with `publication.py`, `page_sizes.py` and `version.py`. It imports nothing above it. Do
-  not add text or layout of a frontend to it; the layout of printed documents belongs to
-  `render/`.
-- `src/ethernity/jobs/<job>/`: what the program does: make a backup, restore, add files, replace
-  shards, rebuild, print the kit. A job has one description of what is asked, with its checks; one
-  function that does it, which begins with those checks; and one result type, which holds facts and
-  no words for a screen. It raises errors and reports progress through one callback. Cancelling
-  goes through `core/execution_control.py`; do not build a second way. `jobs/shared/` holds only
-  what two jobs use or both frontends need, such as saved defaults. Jobs do not import `app`,
-  `run`, click, rich or textual.
-- `src/ethernity/app/desk/`: the Textual app: screens, widgets, pictures, styles, and every word,
-  row, choice and ending that the desk shows. Between key presses it keeps the job's own
-  description, not a second one. It calls a job's checks and its function directly. What only the
-  desk has, such as first setup, lives here. The rest of `src/ethernity/app/` starts the desk or
-  supports it.
-- `src/ethernity/run/`: the Click commands: flags, reading a passphrase, and the review and
-  result that only the command prints. It calls the same checks and the same function.
-- The desk and the command do not import each other. What both must do alike is a check or the
-  function of the job. What only one of them shows lives with that one.
-- `src/ethernity/render/`: render interfaces, layout policy, design/style parsing, and backend
-  dispatch. Rendering behavior should be driven by typed inputs, geometry, and style capabilities,
-  not by ad-hoc style-name checks. `render/direct_pdf/` holds the direct PDF implementation; keep
-  backend-specific drawing behind the local surface/component abstractions.
-- `kit/`: browser recovery kit source and tests. Generated bundles are not source.
-- The removed `src/ethernity/cli/` tree must not be recreated.
+### Frontends
 
-If a frontend needs something a job can do, call the job. If the job cannot do it yet, extend the
-job. Do not reach across with string parsing, a copied rule, a new type that adapts one part to
-another, or a "just this once" import.
+- `app/desk/` owns screens, navigation, first setup, choices, confirmations, progress displays,
+  and every ending shown to a person. Keep the job request between key presses. Keep temporary
+  interaction state with the screen that needs it. The rest of `app/` starts or supports the desk.
+- Use Textual screens, widgets, reactive values, bindings, messages, workers and CSS. Avoid a
+  second state store, event bus, navigation or form framework. Do not add prompt-loop libraries.
+  Share widgets only after a second screen needs them.
+- In the desk, task screens live in `screens/` and the tabs of an opened backup in `panels/`.
+  Keep shared controls in `widgets/`, styles in `styles/` and the work from approval through
+  completion in `execution/`. Widgets and execution code do not import task screens or panels.
+  Derive the action bar and permission to proceed from the same facts. Never use a button or
+  its text as the source of readiness.
+- `app/desk/pictures/` draws facts supplied by the screen. Keep half-cell geometry in
+  `pictures/layout.py` independent of painting and animation. Pictures never decide readiness,
+  recovery or success.
+- `run/` owns flags, passphrase input, review tables, output and exit codes for `ethernity run`.
+  Use the command registry. Do not recreate `src/ethernity/cli/`.
+- Both frontends call the same job checks and execution function. Each builds only the
+  presentation it uses. Never parse display text to recover facts or copy business rules.
 
-### Legacy packages
+### Jobs
 
-`src/ethernity/tasks/` and `src/ethernity/workflows/` are from earlier frontends and are being
-taken apart into the structure above. A job that has no `jobs/<job>/` yet lives there, and the
-desk and the command reach it through them. Until they are gone:
+- Give each operation its own `jobs/<job>/` when needed. Start with one module and split only
+  for distinct responsibilities. Use ordinary functions. No universal task base class, job
+  registry, plugin system, or intermediate service layer.
+- Keep one typed request, one set of checks, one execution entry point and one result containing
+  facts read by callers. Do not mirror request fields in a frontend state, approval subclass or
+  workflow input. Keep tables, rows, button labels and next-step instructions in the frontend.
+- A preview may ask for checks or estimates. Execution must enforce the rules itself even when
+  called directly. Check once per execution and recheck mutable conditions where safety requires
+  it. Preserve overwrite consent, reviewed configuration, retries and publication safeguards.
+- Capture mutable inputs when ownership changes, such as handing work to a worker. Report
+  progress through one callback and use `core/execution_control.py` for cancellation. Preserve
+  the boundary after which saving cannot be cancelled.
+- Jobs never import `app`, `run`, Click, Rich or Textual. Use `jobs/shared/` for logic needed by
+  two jobs or both frontends, such as saved defaults. Keep single-job logic with that job.
 
-- Change such a job where it lives today. If a new input has to go into both of its existing
-  types, put it into both; do not build a third way around them.
-- Do not create `jobs/<job>/`, and do not move code out of the legacy packages, unless moving
-  that job is the task you were given. Jobs move one at a time, on the owner's word.
-- Add no module to them and do not let them grow. The layer test holds the list of their modules
-  and a ceiling for their lines; both only go down. Adding a name to the list or raising a
-  ceiling is not a fix. If a repair there truly needs more lines, raise the ceiling in the same
-  commit and say why in its message.
-- Deleting legacy code that nothing uses is welcome at any time.
-- A moved job imports from the legacy packages only the modules the layer test lists for it.
+### Core and browser kit
+
+- Keep the core unchanged during frontend and job refactors. It owns formats, cryptography,
+  recovery primitives, encoding, QR, extensions, security, rendering and configuration. It
+  imports nothing above it. Printed document layout belongs to `render/`.
+- `kit/` contains the browser recovery kit source and tests. Printing the kit is a Python job.
 
 ## Keeping it small
 
-These rules exist because the code above the core grew to twice the size of the core. Each names
-a cause that was found in this repository. They are for code you add or change above the core.
-They are not a licence to clean up on your own, and in the core, in publication and in recovery a
-check is never removed because it looks unreachable or untested: add the test, or ask.
-
-- Code lives with its only user. It moves to a shared place when a second user exists, not
-  before. Users are code in `src`, `tooling` and `scripts`. Tests are not users.
-- One description of a job. Do not add a type that repeats the fields of another to cross from
-  one part to the next, and no function that copies one into the other.
-- One result type for a job, with only the fields that some user reads.
-- A check is written once, in the job, and runs once on the way down. A frontend asks the job;
-  it does not repeat the rule.
-- No protocol, base class, registry, hook or option that has one case. Two cases that really
-  differ earn one. A protocol that lets the core stay free of an import from above is a case of
-  its own, and Textual messages are how the desk talks. A parameter that every caller leaves
-  alone, or that only tests set, is not an option; tests use fixtures.
-- A function that only forwards to another is not needed. Call the other.
-- State is copied or frozen once, at the point where it can really change underneath, such as a
-  hand-over to a worker thread, not at every call.
-- Do not build a value that nothing reads or that is thrown away.
-- A guard, a fallback or a branch needs an input that can reach it, and a test that names that
-  input. A finding of a review is fixed at its cause, not with one more layer of defence.
-- When a consumer goes (a command, a screen, a flag, an output format), everything that only it
-  used goes in the same change: types, fields, events, options and their tests.
-- Before adding a shared module, a package or an abstraction, name its two users. If there is
-  one, write the code where that one is.
+- Measure Python lines across all affected production packages, including new files. Aim for
+  fewer responsibilities and a net reduction. Never trade clarity, safety or coverage for size.
+- Verify direct job checks, both frontends, failures, cancellation and outputs. Preserve recorded
+  CLI output and visual baselines. Use the verification matrix below and report omissions.
+- Name two production consumers before extracting shared code or introducing an abstraction.
+  Tests alone do not count. A protocol that keeps the core independent is a valid exception.
+- Avoid forwarding functions, unused values, speculative options and test-only parameters.
+  Use fixtures for test setup. A guard or fallback needs a reachable input and a test for it.
+- Fix defects at their source. When a consumer goes, remove the types, fields, events, options
+  and tests used only by it. Keep unrelated cleanup out of the change.
+- Never remove a core, publication or recovery check because it looks unreachable or untested.
+  Add a test or ask the owner.
 
 ## Stable coding conventions
 
@@ -192,6 +173,8 @@ check is never removed because it looks unreachable or untested: add the test, o
 
 ### Rendering and layout
 
+- Drive rendering from typed inputs, geometry and style capabilities. Keep backend-specific
+  drawing behind the local surface and component abstractions in `render/direct_pdf/`.
 - Templates are JSON data. Keep document composition in the shared engine and add reusable
   layout features through its components and validated template settings. Do not add per-design
   Python builders or registration tables. See `docs/render_templates.md`.
@@ -205,19 +188,6 @@ check is never removed because it looks unreachable or untested: add the test, o
   render behavior.
 - Layout code should fail fast on impossible pagination or zero-capacity fallback pages rather than
   loop or silently degrade.
-
-### The desk and the command
-
-- `ethernity` is the human Textual app. Do not reintroduce prompt-loop UI libraries such as
-  Questionary or prompt-toolkit.
-- Scriptable usage lives under `ethernity run ...`; use the command registry as the current command
-  list.
-- Use what Textual gives (widgets, bindings, screens, messages, workers, CSS) before writing a
-  mechanism of your own for the same thing.
-- What a job accepts and refuses is decided in the job. The words for it are chosen by the
-  frontend that shows them.
-- Do not write the same behavior once for the desk and once for the command. If both need it, it
-  belongs to the job.
 
 ### Browser kit
 
@@ -273,6 +243,3 @@ Before adding a rule, ask:
 - Is it expected to remain true across branches?
 - Is this the best source of truth, or should the rule live next to code/config/docs instead?
 - Will it help agents avoid real mistakes without encouraging broad rewrites?
-
-Remove the "Legacy packages" part, and `tests/unit/legacy_modules.txt` with its test, when
-`tasks/` and `workflows/` are gone.

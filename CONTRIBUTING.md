@@ -43,9 +43,9 @@ logic together; avoid forwarding wrappers and new context objects whose only pur
 a size limit. Comments and docstrings should explain constraints and reasons that the code does not
 already express. In tests, use shared fixtures for repeated setup and patching.
 
-The [repository guidance](AGENTS.md) describes module boundaries and rules for coding agents.
-Task and recovery behavior belongs in the shared task and workflow layers so the app and commands
-use the same rules.
+The [repository guidance](AGENTS.md) describes the structure and the rules for coding agents.
+What a job accepts and does belongs in the job, so the app and the commands use the same rules.
+The words and the layout belong to the app or the command that shows them.
 
 ## Check your change
 
@@ -279,7 +279,7 @@ Keep examples aligned with the app and commands. Each document has a different p
 | Installation or first use | [README](README.md) |
 | Command procedures | [Advanced operations](docs/advanced_operations.md) |
 | Encoded data or decoder rules | [Format specification](docs/format.md) |
-| Update output, recovery, replacement sheets, or Rebuild requirements | [Update and recovery rules](docs/extension_publication_rules.md) |
+| Update output, recovery, replacement shards, or Rebuild requirements | [Update and recovery rules](docs/extension_publication_rules.md) |
 | Reasons for a design choice | [Design decisions](docs/format_rationale.md) |
 | Reader or writer compatibility | [Compatibility history](docs/format_history.md) |
 | Distributed files or release verification | [Release files](docs/release_files.md) |
