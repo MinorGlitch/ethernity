@@ -1,0 +1,79 @@
+--- a/ethernity/app/desk/screens/opened.py
++++ b/ethernity/app/desk/screens/opened.py
+@@ -20,6 +20,7 @@
+
+ from ethernity.app.desk.execution.attempt import Attempt
+ from ethernity.app.desk.execution.endings import StoryAct
++from ethernity.app.desk.execution.job import RunJob
+ from ethernity.app.desk.execution.outcome import RunEnding
+ from ethernity.app.desk.fingerprint_words import FingerprintMatch
+ from ethernity.app.desk.home import TASK_NAMES
+@@ -45,6 +46,7 @@
+ from ethernity.app.desk.panels.add import AddPanel
+ from ethernity.app.desk.panels.rebuild import RebuildPanel
+ from ethernity.app.desk.panels.replace import ReplacePanel
++from ethernity.app.desk.panels.replace_ending import ReplaceStories
+ from ethernity.app.desk.panels.restore import RestorePanel
+ from ethernity.app.desk.panels.restore_facts import chosen_version
+ from ethernity.app.desk.panels.source import RefusedPanel, SourcePanel
+@@ -72,7 +74,7 @@
+ Stage = OpenTask | PaperStage | Literal["refused"]
+
+ # In the order of the tabs.
+-PANELS: Mapping[OpenTask, type[TaskPanel]] = {
++PANELS: Mapping[OpenTask, type[TaskPanel | ReplacePanel]] = {
+     "restore": RestorePanel,
+     "add_files": AddPanel,
+     "replace_recovery_docs": ReplacePanel,
+@@ -585,7 +587,7 @@
+         return (*self.ways, *self.answers)
+
+     @property
+-    def _panel_in_front(self) -> TaskPanel:
++    def _panel_in_front(self) -> TaskPanel | ReplacePanel:
+         return self._panels[self.tab]
+
+     def _take_way(self, way: Way) -> None:
+@@ -737,7 +739,42 @@
+         if refusal := self.opened.choose_version(message.index):
+             self.tell(refusal)
+         self.show_backup()
++
++    @on(ReplacePanel.LoadShards)
++    def replace_shards(self, message: ReplacePanel.LoadShards) -> None:
++        if message.signing is None:
++            self._ask_for_sheets(signing_key=False)
++        else:
++            self._add_sheets(message.signing, signing_key=True)
+
++    @on(ReplacePanel.Prepared)
++    def confirm_replacement(self, message: ReplacePanel.Prepared) -> None:
++        snapshot = self.opened.snapshot
++        if not self.is_active or self.stage != "replace_recovery_docs" or snapshot is None:
++            return
++        state = message.request
++        words = ReplaceStories.of(
++            state, message.sheets, pages=message.plan.pages, backup_id=snapshot.backup_id or ""
++        )
++        job = RunJob(
++            state=state,
++            task="replace_recovery_docs",
++            folder=self.folder,
++            here=self.here,
++            stories=words,
++            plan=message.plan,
++            draw=message.draw,
++            places=(words.folder,),
++            secrets=(state.passphrase,),
++            told=frozenset(
++                {
++                    "REPLACE_RECOVERY_STALE_SOURCE_ACCEPTED",
++                    "REPLACE_RECOVERY_SIGNING_KEY_RECOVERY_OFF",
++                }
++            ),
++        )
++        self.post_message(TaskScreen.RunAsked(self, job))
++
+     # Runs
+
+     def go_on_after(self, ending: RunEnding, act: StoryAct | None) -> None:
