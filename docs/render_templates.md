@@ -124,7 +124,7 @@ long for them continues on: its room there is the box of the text that prints
 Inventory tables measure each row and paginate without truncating descriptions. Templates
 choose appearance; the engine owns encoding, content measurement, pagination, and payload
 accounting.
-A sheet is one [stack](#stacks) among the elements of its page that holds the QR code and the
+A shard is one [stack](#stacks) among the elements of its page that holds the QR code and the
 fallback text. The stack that takes the text has `lines` in place of children. The QR code
 fills what the text leaves, down to its `min_height`, so the text of a large payload takes
 room from the code and not the other way round. QR frames and corner marks belong in the same
@@ -194,7 +194,7 @@ A text element can hold `runs` instead of `text`. Each run is printed in its own
     {"text": "{shard_threshold}", "style": "numeral"},
     {"text": " of "},
     {"text": "{shard_total}", "style": "numeral"},
-    {"text": " sheets restore this backup."}
+    {"text": " shards restore this backup."}
   ]
 }
 ```
@@ -337,7 +337,7 @@ The `box` of a stack is in template coordinates and scales with the page like an
 length inside a stack is in printed millimeters and does not scale, like the size of text.
 `"scale": "page"` changes that for a stack and the stacks inside it: their lengths then follow
 the page, across by its width and down by its height, like a box. Use it for a part that was
-drawn to fill the page, such as a sheet. A stack inside it returns to printed millimeters with
+drawn to fill the page, such as a shard. A stack inside it returns to printed millimeters with
 `"scale": "none"`. The `min_height` of a stack is one of its own lengths and scales as they
 do. The size of text never scales.
 
@@ -421,8 +421,8 @@ number, an element that is shown only with that word is left out, and a text tha
 says nothing. The details of a recovery
 document are words too: `recovery_meta` gives them as the renderer makes them. `rows` is how
 many rows the document has for the page: lines of text for a recovery document and for a
-sheet, below the one title of a sheet, and components for an inventory; without it they fill
-the page. This matters for a sheet: some designs print its code lower or larger above a
+shard, below the one title of a shard, and components for an inventory; without it they fill
+the page. This matters for a shard: some designs print its code lower or larger above a
 shorter text. The rows are apart from the elements: `rows` of the result has the elements of
 the rows of an inventory and the names over the columns of a fallback text, and `columns` the
 place, the line height and the colour of each column of that text. Lines, the background of a
@@ -440,7 +440,7 @@ shards.
 ### Fallback lines
 
 A stack with `lines` in place of `children` prints the fallback text of a recovery document
-or of a sheet. One component makes every row of it, in every design and on every paper. A
+or of a shard. One component makes every row of it, in every design and on every paper. A
 design says how the rows look. It has nowhere to say where the number or the words stand, how
 many groups a line has, or how many lines a page holds: those are measured.
 
@@ -504,16 +504,16 @@ The other settings are the look of the rows:
   rule of a row in every place of the page that holds no line, so that a ruled page is
   ruled to its end.
 - `section`, `section_gap_rows`, `fill_rows` and `empty_rows` are for the pages of a recovery
-  document. A sheet takes them and prints the same without them. `row_gap` of a size is for a
-  sheet: a recovery document prints the same with any.
+  document. A shard takes them and prints the same without them. `row_gap` of a size is for a
+  shard: a recovery document prints the same with any.
 - `sizes` lists the sizes the text may be printed at, each with `font_size` and `title_size`
   in points (not under 6), `columns` (1 or 2), its own `padding`, and `row_gap` under each
   row. Without `sizes` the text has the size of its styles in one column. A set `font_size`
   scales the numbers with the words, but not under 6.5 pt. `column_gap` of the stack lies
-  between two columns. `balanced_columns` fills the columns of a sheet evenly.
+  between two columns. `balanced_columns` fills the columns of a shard evenly.
 
-A sheet prints its text on one page: the engine takes the first of the `sizes` at which all
-lines fit the room of the stack, and refuses a sheet whose text fits at none of them. A
+A shard prints its text on one page: the engine takes the first of the `sizes` at which all
+lines fit the room of the stack, and refuses a shard whose text fits at none of them. A
 recovery document continues on further pages: it takes the first size at which a line holds
 one group. Each page has lines as long as its own stack and its own numbers leave room for:
 a continuation page with a wider stack prints longer lines, and a page whose numbers have
@@ -522,7 +522,7 @@ continue within each frame across page breaks and restart for a new frame.
 
 A stack too narrow for one group at its smallest size is refused with the names of the
 design, the document and the paper. A text of the design cannot print `{payload}` or
-`{number}`, and a recovery page or a sheet whose stack has `rows` or children in place of
+`{number}`, and a recovery page or a shard whose stack has `rows` or children in place of
 `lines` is refused: there is no second way to print a fallback line.
 
 Recovery from typed text does not depend on how a line is cut: `docs/format.md` has spaces,
@@ -602,13 +602,13 @@ Each style entry inherits a font and color from the base template and clears cha
 the design's compact overrides. Optional `documents` replace named entries in the compact
 source. Components retain the usual group references. This needs no new Python builder.
 
-The card of a sheet is a stack of layers: its panel fills the stack, and the stack is as high
+The card of a shard is a stack of layers: its panel fills the stack, and the stack is as high
 as the rows it holds.
 
 The compact layout uses fewer QR codes per page, a single fallback column, and measured metadata
-stacks. Ordinary recovery sheets start at 8pt fallback text; unusually large sheet payloads can
+stacks. Ordinary shards start at 8pt fallback text; unusually large shard payloads can
 use the smaller `sizes` of their lines, down to the 6pt floor, to keep one QR and its complete
-fallback on one sheet. Line numbers remain at least 6.5pt. Passphrases and recovery-document
+fallback on one page. Line numbers remain at least 6.5pt. Passphrases and recovery-document
 fallback continue onto extra pages without dropping content. Keep passphrase pagination and
 text-box line heights equal.
 
@@ -626,7 +626,7 @@ content and instructions. Missing and cyclic references fail validation.
   the codes into pages; `responsive_layout.py` sizes the grid of a page in its room.
 - `fallback_rows.py` makes every row of fallback text: the number, the gap and the words,
   and how many groups a line holds. `artwork_recovery.py` cuts those rows into the pages of
-  a recovery document and `artwork_sheet.py` fits them on a sheet; neither draws a row of
+  a recovery document and `artwork_sheet.py` fits them on a shard; neither draws a row of
   its own. `artwork_inventory.py` makes a row for each component of an inventory.
 - `page_elements.py` returns the elements of one page and where the design puts them, laid
   out by the code that prints the page, for a picture of a page before a document exists.
@@ -649,7 +649,7 @@ Run the template and output contracts:
 uv run pytest tests/unit/test_design_style.py tests/rendering/test_template_documents.py tests/rendering/test_template_recovery.py tests/rendering/test_template_shards.py tests/rendering/test_render_output_validation.py
 ```
 
-These cover all built-in document types, supported page geometries, maximum-size sheets, long
+These cover all built-in document types, supported page geometries, maximum-size shards, long
 passphrases, new templates without registration, and multi-page fallback payloads. Output checks
 decode the composed QR images and extracted fallback text and compare them with the inputs.
 

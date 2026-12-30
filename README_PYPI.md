@@ -2,9 +2,9 @@
 
 **Backups that live on paper.**
 
-Ethernity encrypts your files and turns them into pages of QR codes to print. It splits the key over
-separate sheets. The pages plus any two of the three sheets bring the files back. A recovery guide has
-the same data as text, to type if a code won't scan.
+Ethernity encrypts your files and turns them into pages of QR codes to print. It splits the key into
+three shards. The backup pages plus any two shards bring the files back. A recovery guide has the same
+data as text, to type if a code won't scan.
 
 Use it for the small files you can't afford to lose: seed phrases, password databases, recovery codes,
 SSH keys, certificates. It runs on macOS, Windows and Linux, in the terminal or in your browser. It
@@ -40,15 +40,15 @@ the ways to install without Python: a one-line script, Homebrew, Linux packages 
 2. Press `r` to review the pages, then create the PDFs.
 3. Press `o` to open the PDFs. Print them at 100% size.
 4. Press `t`, choose the printed page, and pick a scan of it to test that it reads.
-5. Go home with `esc` and press `r`. Open your scans, load two sheets, and restore into a new folder.
-6. Store the sheets in different places, away from the backup pages.
+5. Go home with `esc` and press `r`. Open your scans, load two shards, and restore into a new folder.
+6. Store the shards in different places, away from the backup pages.
 
 Press `?` anywhere for help. To use the same app in your browser, run `ethernity --web`.
 
 ## After the first backup
 
-- **Add files** prints an update of a few pages. The sheets you already have open it too.
-- **Replace sheets** makes new recovery sheets.
+- **Add files** prints an update of a few pages. The shards you already have open it too.
+- **Replace shards** makes new shards when one is lost.
 - **Rebuild** combines a backup and its updates into one new backup.
 - **Recovery kit** prints a web page that opens your backups offline, without Ethernity.
 
@@ -57,7 +57,7 @@ Press `?` anywhere for help. To use the same app in your browser, run `ethernity
 A recovery phrase or a short note fits on one page of codes. These counts are for one file that
 doesn't compress, in the default design on A4.
 
-| File size | Pages of QR codes | All pages, with the guide and sheets |
+| File size | Pages of QR codes | All pages, with the guide and shards |
 | ---: | ---: | ---: |
 | 1 KB | 1 | 8 |
 | 10 KB | 3 | 18 |
@@ -76,9 +76,9 @@ You can run the same tasks as commands.
 # Back up a folder. Add --preview instead of --yes to see the plan and write nothing.
 ethernity run backup --input ./documents --output-dir ./paper-backup --yes
 
-# Restore from a folder of scans and two sheets.
+# Restore from a folder of scans and two shards.
 ethernity run restore --scan ./scans \
-  --recovery-document sheet-1.pdf --recovery-document sheet-3.pdf \
+  --recovery-document shard-1.pdf --recovery-document shard-3.pdf \
   --output ./restored --yes
 ```
 
@@ -87,8 +87,8 @@ ethernity run restore --scan ./scans \
 ## Security
 
 Ethernity encrypts with [age](https://age-encryption.org/) and splits the key with Shamir secret sharing.
-The backup pages don't reveal your files without the passphrase or enough sheets. Signatures show
-whether pages and sheets belong together. The
+The backup pages don't reveal your files without the passphrase or enough shards. Signatures show
+whether pages and shards belong together. The
 [security page](https://github.com/MinorGlitch/ethernity/blob/master/SECURITY.md) has the full details.
 
 Ethernity 1.2 opens backups made with 1.0 and 1.1. The

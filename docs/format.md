@@ -1406,7 +1406,7 @@ NOT trust a caller-supplied or serialized `chain_id` value to establish chain me
 Requirements:
 - every extension ciphertext in one chain MUST decrypt with the same passphrase as the root backup
 - an appendable root MUST be unsealed and carry its signing seed in the encrypted standalone
-  manifest; possession of the root carriers plus a passphrase or sufficient recovery sheets is
+  manifest; possession of the root carriers plus a passphrase or sufficient shards is
   therefore sufficient to create an authenticated extension
 - chain validation MUST start from the authenticated root `doc_hash`
 - after Section 8 deduplication, each extension MUST carry exactly one distinct AUTH payload bound

@@ -8,45 +8,45 @@ define the requirements. [Advanced operations](advanced_operations.md) gives com
 ## Why split the passphrase
 
 Ethernity encrypts the files with age and can split the passphrase with Shamir secret sharing.
-This lets several people or locations hold recovery sheets without any one sheet being enough to
-unlock the backup. Splitting a small secret also keeps each sheet small, regardless of the file
+This lets several people or locations hold shards without any one shard being enough to
+unlock the backup. Splitting a small secret also keeps each shard small, regardless of the file
 contents. The same sharing scheme can protect a signing seed.
 
 Fewer than the required number of shares reveal nothing about the shared secret. Share indexes
-are not secret. With a threshold of one, each sheet can recover the secret by itself; storing
-sibling sheets apart does not change that. Distribute sheets separately among the people or
+are not secret. With a threshold of one, each shard can recover the secret by itself; storing
+sibling shards apart does not change that. Distribute shards separately among the people or
 locations responsible for them.
 
 Encryption protects the file contents. Checksums and hashes detect corruption. Ed25519 signatures
-check backup authentication records and recovery sheets against a signing key. These checks have
+check backup authentication records and shards against a signing key. These checks have
 different jobs; a set of matching signatures alone does not establish that the key is one you trust.
 
 ### Sealed and unsealed backups
 
 An unsealed backup stores its signing seed inside the encrypted manifest. Someone who unlocks the
-backup can recover that seed and create signed replacement sheets or updates. Separate signing-key
-sheets provide another way to recover the same key.
+backup can recover that seed and create signed replacement shards or updates. Separate signing-key
+shards provide another way to recover the same key.
 
-A sealed backup omits the seed and has no signing-key recovery sheets. Unlocking it therefore does
-not recover the key needed to regenerate its signed sheets. Only unsealed originals can be
+A sealed backup omits the seed and has no signing-key shards. Unlocking it therefore does
+not recover the key needed to regenerate its signed shards. Only unsealed originals can be
 updated. Changing sealed state requires a new backup document with a different ciphertext hash
 and document ID.
 
-The people holding passphrase sheets can decrypt once they have enough sheets. A separate group
-holding signing-key sheets can sign authentication records or recovery sheets for a document hash
+The people holding passphrase shards can decrypt once they have enough shards. A separate group
+holding signing-key shards can sign authentication records or shards for a document hash
 without decrypting its contents. That second group is not an extra approver for Add Files: anyone
 who can unlock an unsealed original already has access to its signing seed.
 
-### Why sheet sets have an identifier
+### Why shard sets have an identifier
 
-Two independently generated sets of recovery sheets can have the same backup hash, signing key,
-threshold, and sheet count. Those fields do not make the shares interchangeable. With Shamir
+Two independently generated sets of shards can have the same backup hash, signing key,
+threshold, and shard count. Those fields do not make the shares interchangeable. With Shamir
 sharing, any exact-threshold subset defines a polynomial, so the share calculations alone cannot
 reliably detect a mixture of sets.
 
 Shard payload v2 adds a signed `set_id`. Readers can reject mixed sets before trying to recover the
-secret or create replacement sheets. Released shard v1 remains readable, but lacks this check.
-Do not mix sheets across sets even when their other labels match. See the
+secret or create replacement shards. Released shard v1 remains readable, but lacks this check.
+Do not mix shards across sets even when their other labels match. See the
 [v1.1 compatibility entry](format_history.md#v110-2026-03-29).
 
 ## Why there are two update modes
@@ -95,10 +95,10 @@ An older update history may still restore within the recovery limits even when i
 are too large for Rebuild. Recovery remains available. Replacing large files with smaller ones
 can bring the file set within the limit again; see [Advanced operations](advanced_operations.md).
 
-### Why Rebuild creates new sheets
+### Why Rebuild creates new shards
 
-Rebuild creates new ciphertext with a new identity. Recovery sheets are bound to a document hash,
-so the rebuilt backup needs fresh sheets even when its passphrase stays the same.
+Rebuild creates new ciphertext with a new identity. Shards are bound to a document hash,
+so the rebuilt backup needs fresh shards even when its passphrase stays the same.
 
 | Source | Passphrase after Rebuild | Signing key after Rebuild |
 | --- | --- | --- |
@@ -109,16 +109,16 @@ Rebuild preserves the sealed state. Its new AUTH record identifies the resulting
 It does not take separate signing-key recovery inputs for a sealed source. Rebuild does not revoke
 old passphrases or signing keys; changing credentials after compromise requires a new backup.
 
-Replacement sheets for an existing update series are bound to its original backup. They can
+Replacement shards for an existing update series are bound to its original backup. They can
 unlock any intact version of that series, even if a later update is lost. A complete new set has a
 new signed set identifier; compatible replacements keep an existing set bound to the original.
 Earlier sets bound to a particular update still need that update. A complete replacement set is
 needed to gain coverage of the original alone.
 
-Add Files delegates optional sheet creation to Replace Recovery Docs after the update is saved.
-The sheets go outside the update folder so later scans do not accidentally collect older sets.
-An error while making sheets does not undo the update. Neither replacement nor Rebuild revokes
-previous sheets when the credentials they recover remain unchanged.
+Add Files delegates optional shard creation to Replace Recovery Docs after the update is saved.
+The shards go outside the update folder so later scans do not accidentally collect older sets.
+An error while making shards does not undo the update. Neither replacement nor Rebuild revokes
+previous shards when the credentials they recover remain unchanged.
 
 ## How documents identify a version
 
@@ -158,8 +158,8 @@ sure its QR data and designated text sections agree. Imported data only needs a 
 representation, so recovery does not require both original PDFs.
 
 Extracting matching text from a PDF cannot prove the print is visible or legible. It also cannot
-prove that every recovery sheet was published. Released document v1 has no inventory that could
-show an entirely missing sheet role. Output checks and input checks therefore have different jobs;
+prove that every shard was published. Released document v1 has no inventory that could
+show an entirely missing shard role. Output checks and input checks therefore have different jobs;
 the [document validation rules](extension_publication_rules.md#check-the-generated-documents)
 keep those requirements separate.
 
@@ -284,7 +284,7 @@ Automatic detection checks for fallback section markers first: `MAIN FRAME`, `AU
 then z-base-32 fallback lines. If neither interpretation succeeds for the whole input, it rejects
 the input as invalid or ambiguous. Mixing payload and fallback lines in one block is unsupported.
 
-The recovery kit takes backup pages and recovery sheets in one box, in any order. One paste can hold
+The recovery kit takes backup pages and shards in one box, in any order. One paste can hold
 several of them, as long as it is all QR payloads or all fallback text. When it holds more than one
 typed frame, keep the printed headings, such as `MAIN FRAME`, because they mark where each frame
 starts. The kit decodes a whole paste before it adds anything, so text that it cannot read leaves

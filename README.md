@@ -11,7 +11,7 @@
 
 <p align="center">
   Ethernity encrypts your files and turns them into pages of QR codes to print.<br>
-  It splits the key over separate sheets. The pages plus any two of the three sheets bring the files back.
+  It splits the key into three shards. The backup pages plus any two shards bring the files back.
 </p>
 
 <p align="center">
@@ -44,17 +44,17 @@ works offline and needs no account.
   <tr>
     <td width="33%"><a href="images/readme/page_backup.png"><img src="images/readme/page_backup.png" alt="A backup page with numbered QR codes"></a></td>
     <td width="33%"><a href="images/readme/page_guide.png"><img src="images/readme/page_guide.png" alt="A recovery guide page with numbered lines of text"></a></td>
-    <td width="33%"><a href="images/readme/page_sheet.png"><img src="images/readme/page_sheet.png" alt="Recovery sheet 1 of 3 with one QR code"></a></td>
+    <td width="33%"><a href="images/readme/page_sheet.png"><img src="images/readme/page_sheet.png" alt="Shard 1 of 3 with one QR code"></a></td>
   </tr>
   <tr>
     <td valign="top"><strong>Backup pages</strong><br>Your files, encrypted, as QR codes.</td>
     <td valign="top"><strong>Recovery guide</strong><br>The same data as text, to type if a code won't scan.</td>
-    <td valign="top"><strong>Recovery sheets</strong><br>Each one is a part of the key. One sheet alone opens nothing.</td>
+    <td valign="top"><strong>Shards</strong><br>Each one is a part of the key. One shard alone opens nothing.</td>
   </tr>
 </table>
 
-By default you get three sheets, and any two unlock the backup pages. You can choose other numbers,
-or skip the sheets and keep the passphrase yourself.
+By default you get three shards, and any two unlock the backup pages. You can choose other numbers,
+or skip the shards and keep the passphrase yourself.
 
 <details>
 <summary>The five page designs: Archive, Forge, Ledger, Maritime and Sentinel</summary>
@@ -79,18 +79,18 @@ or skip the sheets and keep the passphrase yourself.
 All five print on A4, A5 and Letter paper.
 </details>
 
-## Lose a sheet and still get your files back
+## Lose a shard and still get your files back
 
-Open scans or PDFs of the backup pages, then load any two sheets. Here sheet 2 is lost, and sheets 1
+Open scans or PDFs of the backup pages, then load any two shards. Here shard 2 is lost, and shards 1
 and 3 restore all four files.
 
 <p align="center">
-  <img src="images/readme/restore.gif" alt="Opening the backup pages, loading sheets 1 and 3, and restoring four files" width="900">
+  <img src="images/readme/restore.gif" alt="Opening the backup pages, loading shards 1 and 3, and restoring four files" width="900">
 </p>
 
 ## Add files without printing everything again
 
-When a file changes, print an update of a few pages and put it with the old ones. The sheets you
+When a file changes, print an update of a few pages and put it with the old ones. The shards you
 already have open it too.
 
 <p align="center">
@@ -161,8 +161,8 @@ Windows terminal version, updates, removal and [verifying a download](docs/relea
 2. Press `r` to review the pages, then create the PDFs.
 3. Press `o` to open the PDFs. Print them at 100% size.
 4. Press `t`, choose the printed page, and pick a scan of it to test that it reads.
-5. Go home with `esc` and press `r`. Open your scans, load two sheets, and restore into a new folder.
-6. Store the sheets in different places, away from the backup pages.
+5. Go home with `esc` and press `r`. Open your scans, load two shards, and restore into a new folder.
+6. Store the shards in different places, away from the backup pages.
 
 Press `?` anywhere for help.
 
@@ -171,7 +171,7 @@ Press `?` anywhere for help.
 A recovery phrase or a short note fits on one page of codes. These counts are for one file that
 doesn't compress, in the default design on A4.
 
-| File size | Pages of QR codes | All pages, with the guide and sheets |
+| File size | Pages of QR codes | All pages, with the guide and shards |
 | ---: | ---: | ---: |
 | 1 KB | 1 | 8 |
 | 10 KB | 3 | 18 |
@@ -189,14 +189,14 @@ You can run the same tasks as commands.
 # Back up a folder. Add --preview instead of --yes to see the plan and write nothing.
 ethernity run backup --input ./documents --output-dir ./paper-backup --yes
 
-# Restore from a folder of scans and two sheets.
+# Restore from a folder of scans and two shards.
 ethernity run restore --scan ./scans \
-  --recovery-document sheet-1.pdf --recovery-document sheet-3.pdf \
+  --recovery-document shard-1.pdf --recovery-document shard-3.pdf \
   --output ./restored --yes
 ```
 
 `ethernity run --help` lists the other commands. [Advanced operations](docs/advanced_operations.md)
-explains updates, older versions and replacement sheets.
+explains updates, older versions and replacement shards.
 
 ## Compared with PaperAge and Paperback
 
@@ -206,7 +206,7 @@ explains updates, older versions and replacement sheets.
 | | Ethernity | PaperAge | Paperback |
 | --- | --- | --- | --- |
 | Backs up | Files and folders, up to 1 MiB encrypted | One input, up to about 1.9 KiB | One input |
-| Opens with | A passphrase, or some of the sheets | A passphrase | Some of the sheets |
+| Opens with | A passphrase, or some of the shards | A passphrase | Some of the shards |
 | Reads the paper | From scans, PDFs or typed text | With any QR scanner and any age tool | From codes you scan yourself and paste in |
 | Later changes | Prints an update | Print a new page | Print a new backup |
 | Used through | Terminal app, browser or commands | Commands, or a web app | Commands |
@@ -217,8 +217,8 @@ changes.
 ## Security
 
 Ethernity encrypts with [age](https://age-encryption.org/) and splits the key with Shamir secret sharing.
-The backup pages don't reveal your files without the passphrase or enough sheets. Signatures show
-whether pages and sheets belong together. The [security page](SECURITY.md) has the full details.
+The backup pages don't reveal your files without the passphrase or enough shards. Signatures show
+whether pages and shards belong together. The [security page](SECURITY.md) has the full details.
 
 Ethernity 1.2 opens backups made with 1.0 and 1.1. The [format](docs/format.md) is documented, so
 anyone can write a reader for it.

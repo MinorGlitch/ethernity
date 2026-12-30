@@ -86,10 +86,10 @@ a heading such as `[colors]`.
 | `green` | What went well | `color2` |
 | `cyan` | The recovery guide | `color6` |
 | `blue` | The backup document | `color4` |
-| `magenta` | Recovery sheets | `color5` |
+| `magenta` | Shards | `color5` |
 | `accent` | The chosen row, main buttons and the start of the logo | `blue`, then `color4` |
 | `second` | The end of the logo | `purple`, `magenta`, then `color5` |
-| `key` | Signing key sheets | `yellow`, `purple`, then `color3` |
+| `key` | Signing-key shards | `yellow`, `purple`, then `color3` |
 
 The last column names the keys that stand in, in the order they are tried. `color1` to `color6` are
 the numbered colors of a terminal. If none of them is there either, the color of the usual look is

@@ -1,6 +1,6 @@
 # Advanced operations
 
-Use this guide to update a backup, restore a chosen version, rebuild it, replace recovery sheets,
+Use this guide to update a backup, restore a chosen version, rebuild it, replace shards,
 or print the browser recovery kit. These operations are available in the terminal app and through
 `ethernity run`.
 
@@ -12,12 +12,12 @@ Each operation has a key on the first screen:
 | --- | --- |
 | `r` | **Restore** |
 | `a` | **Add files** |
-| `s` | **Replace sheets** |
+| `s` | **Replace shards** |
 | `b` | **Rebuild** |
 | `k` | **Recovery kit** |
 
 The first four work on a backup you open. Press `o` to open its pages as scans or PDFs, or `t` to
-type or paste the text of the recovery guide. Unlock it with `a` for recovery sheets or `p` for the
+type or paste the text of the recovery guide. Unlock it with `a` for shards or `p` for the
 passphrase. The keys `1` to `4` then switch between the four operations without opening the backup
 again.
 
@@ -34,7 +34,7 @@ Start with the original backup and the updates needed for the version you want:
 | Incremental | Original backup and every update through the selected version |
 
 Restoring the original alone needs no updates. To unlock a backup, supply its passphrase or enough
-recovery sheets. Signing-key sheets recover the signing key; they are not another approval step
+shards. Signing-key shards recover the signing key; they are not another approval step
 for an update.
 
 Use `--scan` for PDFs, images of printed pages, or folders. Repeat it for separate locations.
@@ -52,17 +52,17 @@ After creating a backup, update, or rebuilt backup, save its full fingerprint. I
 be used in place of the full 64-character fingerprint.
 
 `--expected-head` checks against that recorded fingerprint. Ethernity cannot discover a newer
-version kept elsewhere. For Add Files, Rebuild, or replacement sheets, you can instead use
+version kept elsewhere. For Add Files, Rebuild, or replacement shards, you can instead use
 `--allow-stale-head` to accept that the loaded documents may be out of date.
 
-For Add files and Rebuild, the app asks whether you ever printed a newer update. Replace sheets
+For Add files and Rebuild, the app asks whether you ever printed a newer update. Replace shards
 asks too when an update is loaded. Press `n` if you didn't, `y` to load it, or `f` to compare the
 fingerprint you saved.
 
 The examples below use `./backup` for the original and `./update-02` for a cumulative update.
-Replace the paths, passphrase, and fingerprint placeholders with your own values. To use recovery
-sheets, replace `--passphrase` with one `--recovery-document` option per sheet, or one
-`--recovery-payloads-file` per saved sheet payload file.
+Replace the paths, passphrase, and fingerprint placeholders with your own values. To use
+shards, replace `--passphrase` with one `--recovery-document` option per shard, or one
+`--recovery-payloads-file` per saved shard payload file.
 
 Each example starts with `--preview`, which writes no files. Check the preview, then rerun the
 command with `--yes` in place of `--preview` to execute it. A preview that finds a blocking problem
@@ -72,7 +72,7 @@ A passphrase given with `--passphrase` is stored in shell history and visible in
 To keep it out of both, put it on a single line in a file and pass `--passphrase-file <path>`, or
 pipe it in with `--passphrase-file -`.
 
-Options you leave out, such as `--paper`, `--design`, and the backup recovery-sheet counts, use the
+Options you leave out, such as `--paper`, `--design`, and the backup shard counts, use the
 values saved in the app's settings, which `,` opens from the first screen. The **Quiet** and
 **Colour** settings there are for these commands. `ethernity run --quiet <command>` and
 `ethernity run --no-color <command>` turn off the review tables and the color for one run.
@@ -130,16 +130,16 @@ Updates cannot delete or truly rename files. They also cannot create conflicting
 files named `a` and `a/b`. Create a new backup to make those changes. Updates require an unsealed
 original; see [sealed and unsealed backups](format_rationale.md#sealed-and-unsealed-backups).
 
-### Create new recovery sheets with an update
+### Create new shards with an update
 
-Add `--new-recovery-sheets` to create a new passphrase sheet set after the update succeeds. The
-default is three sheets, any two needed. Use `--recovery-threshold` and `--recovery-count` to change
-those numbers. In the app, set the number of **Sheets** under "New sheets" in Add files.
+Add `--new-recovery-sheets` to create a new passphrase shard set after the update succeeds. The
+default is three shards, any two needed. Use `--recovery-threshold` and `--recovery-count` to change
+those numbers. In the app, set the number of **Shards** under "New shards" in Add files.
 
-The sheets are saved outside the update folder, under
+The shards are saved outside the update folder, under
 `<output-dir>-recovery-sheets/replacement-recovery-<document-id>`. They unlock the original and any
-recoverable version based on it. If sheet creation fails, the update is already saved: run
-**Replace sheets** for its new fingerprint instead of repeating Add Files.
+recoverable version based on it. If shard creation fails, the update is already saved: run
+**Replace shards** for its new fingerprint instead of repeating Add Files.
 
 ## Restore a version
 
@@ -181,14 +181,14 @@ ethernity run rebuild \
   --preview
 ```
 
-Rebuild creates `./backup-rebuilt/backup-<id>/` with a separate backup and fresh recovery sheets.
+Rebuild creates `./backup-rebuilt/backup-<id>/` with a separate backup and fresh shards.
 As with a new backup, the selected destination is always a parent folder, whether it already
 exists or needs to be created. Each backup gets its own folder. It keeps the passphrase and sealed
 state. Unsealed backups keep their signing key; sealed sources receive a new key because they
 have no stored signing seed.
 
-Restore the rebuilt backup with its new sheets before retiring the previous documents. Record its
-new full fingerprint; the old sheets and fingerprint belong to the old backup.
+Restore the rebuilt backup with its new shards before retiring the previous documents. Record its
+new full fingerprint; the old shards and fingerprint belong to the old backup.
 
 Rebuild uses automatic compression. An older backup history may exceed the standalone size limit
 while still being recoverable. Restore its files into separate new backups, or replace large files
@@ -199,36 +199,36 @@ want and use **New backup**. Choose new credentials if the old ones were comprom
 recovery before retiring the superseded pages and digital copies. Rebuild does not revoke old
 credentials.
 
-## Replace recovery sheets
+## Replace shards
 
-Press `s` on the first screen, or `3` in an open backup, to create sheets without changing the
+Press `s` on the first screen, or `3` in an open backup, to create shards without changing the
 backed-up files. On the command line:
 
 ```sh
 ethernity run replace-recovery-docs \
   --scan ./backup \
   --scan ./update-02 \
-  --output-dir ./replacement-sheets \
+  --output-dir ./replacement-shards \
   --expected-head "<full update 2 fingerprint>" \
   --passphrase "your backup passphrase" \
   --preview
 ```
 
 Choose an output folder that does not already exist, even if an existing folder is empty.
-Ethernity creates the folder for the replacement sheets.
+Ethernity creates the folder for the replacement shards.
 
-By default, this creates a new passphrase set with three sheets, any two needed. Change the numbers
+By default, this creates a new passphrase set with three shards, any two needed. Change the numbers
 with `--recovery-threshold` and `--recovery-count`. Add `--signing-key-recovery` for signing-key
-sheets too, or combine it with `--no-passphrase-recovery` for signing-key sheets only. The app has
-the same choices as **Print**, **Sheets**, **Needed** and **Signing key**.
+shards too, or combine it with `--no-passphrase-recovery` for signing-key shards only. The app has
+the same choices as **Print**, **Shards**, **Needed** and **Signing key**.
 
-New sheets belong to the original backup, even when you loaded an update. They can unlock an intact
-earlier version if a later update is lost. Rebuilt backups need their own new sheets.
+New shards belong to the original backup, even when you loaded an update. They can unlock an intact
+earlier version if a later update is lost. Rebuilt backups need their own new shards.
 
-Print and test the new set before retiring the old one. Do not mix sheets from different sets.
+Print and test the new set before retiring the old one. Do not mix shards from different sets.
 Old sets still work when the credentials have not changed, so keep them secure or destroy them.
 
-For compatible replacements within an existing set, supply enough existing sheets and use
+For compatible replacements within an existing set, supply enough existing shards and use
 `--passphrase-replacement-count`, or use `--signing-key-replacement-count` with existing signing-key
 payloads. See `ethernity run replace-recovery-docs --help` for those inputs. Earlier sets bound to a
 particular update still require that document; create a complete new set to obtain coverage of
@@ -237,7 +237,7 @@ the original alone.
 ## Create a reusable offline browser recovery kit
 
 The kit contains recovery software and works across compatible backups. You still need your
-backup pages and the passphrase or recovery sheets.
+backup pages and the passphrase or shards.
 
 ```sh
 ethernity run print-kit --output ./recovery-kit.pdf --preview
@@ -282,8 +282,8 @@ If one does not fit at your QR error correction, it is printed with the highest 
 holds it. Previously printed kits still use the
 instructions printed with them.
 
-In the kit, add your backup pages and recovery sheets in any order. It shows which ones are missing,
-and enough recovery sheets fill in the passphrase. Then choose **Unlock** and save the files. To
+In the kit, add your backup pages and shards in any order. It shows which ones are missing,
+and enough shards fill in the passphrase. Then choose **Unlock** and save the files. To
 recover an earlier version, such as the original backup, open **Choose a version or check a
 fingerprint**.
 

@@ -21,12 +21,12 @@ alone does not reveal the files without the passphrase. Backup and recovery work
 The only thing the app itself asks the internet for is the latest release of Ethernity, from GitHub,
 and only if you turn that on. See [new versions](docs/install.md#new-versions).
 
-Recovery sheets use Shamir secret sharing to divide a passphrase or signing seed. Fewer than the
-required number of shares do not reveal the shared secret. If the threshold is one, each sheet
+Shards use Shamir secret sharing to divide a passphrase or signing seed. Fewer than the
+required number of shares do not reveal the shared secret. If the threshold is one, each shard
 holds enough information to recover that secret on its own.
 
 Checksums and hashes detect damaged or incorrectly transcribed data. Ed25519 signatures verify
-backup authentication records and recovery sheets against a signing key. Establishing that the
+backup authentication records and shards against a signing key. Establishing that the
 key belongs to the backup you intended to restore requires a trusted reference; agreement among
 the supplied documents alone is not proof of their origin. The
 [update and recovery rules](docs/extension_publication_rules.md#restore-and-version-checks) define
@@ -38,12 +38,12 @@ Use a computer you trust for creation and recovery. A compromised computer can r
 passphrases before encryption or after decryption. Ethernity cannot prevent coercion or social
 engineering, or make a weak user-chosen passphrase resistant to guessing.
 
-Control access to backup pages and recovery sheets. Know how many sheets are needed and who holds
-them. Keep the sheets in separate locations, apart from the backup pages, and prefer generated
+Control access to backup pages and shards. Know how many shards are needed and who holds
+them. Keep the shards in separate locations, apart from the backup pages, and prefer generated
 passphrases. Keep an independent backup and test recovery from the printed copies you store. Keep
 the offline recovery kit separately from the backup documents.
 
-Replacing recovery sheets does not disable old sheets when the credentials stay the same.
+Replacing shards does not disable old shards when the credentials stay the same.
 Rebuild also keeps the passphrase and, for unsealed backups, the signing key. See
 [creating a new backup after compromise](docs/advanced_operations.md#rebuild-a-standalone-backup).
 
