@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.panels.replace import SheetValues
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.replace.service import ReplacementResult
 from tests.support.commands import needs_folder_rights
@@ -18,6 +19,17 @@ from tests.support.update_tasks import (
     shards_refused_at_the_end,
     shards_saved_at_once,
 )
+
+
+@on_the_desk
+async def test_a_queued_shard_review_cannot_open_over_restore(tmp_path: Path) -> None:
+    async with open_replace(tmp_path) as desk:
+        await desk.wait_to_see("Review pages  r")
+        choices = desk.screen.query_one(SheetValues)
+        await desk.go_to("1", "restore")
+        choices.post_message(SheetValues.ReviewAsked())
+        await desk.desk.settle()
+        assert desk.task == "restore"
 
 
 @on_the_desk

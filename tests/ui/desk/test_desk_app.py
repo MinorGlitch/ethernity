@@ -221,6 +221,33 @@ def test_untouched_tasks_follow_changed_settings() -> None:
     assert held_work(app.tasks.by_key(), app.tasks.settings) == ()
 
 
+def test_failed_settings_change_keeps_every_live_request() -> None:
+    app = DeskApp(TaskModels.fresh(_settings()))
+    before = app.tasks.by_key()
+    # The paper change is valid for Backup. Restore rejects the second setting.
+    with pytest.raises(ValueError, match="output_path"):
+        app.apply_defaults(_settings(page_size="LETTER", recover_output=42))
+    assert all(request is before[key] for key, request in app.tasks.by_key().items())
+
+
+def test_reset_replaces_only_the_finished_request_in_this_app(tmp_path: Path) -> None:
+    prepared = TaskModels.fresh(_settings())
+    prepared.backup.input_paths = [tmp_path / "letter"]
+    app = DeskApp(prepared)
+    live = app.tasks
+    app.apply_defaults(_settings(page_size="LETTER"))
+    assert app.tasks is live
+    before = live.by_key()
+    live.reset("backup")
+    assert live.backup.marked == ()
+    assert live.backup.paper_size == "LETTER"
+    assert prepared.backup.input_paths == [tmp_path / "letter"]
+    assert prepared.backup.paper_size == "A4"
+    for key, request in live.by_key().items():
+        if key != "backup":
+            assert request is before[key]
+
+
 def test_a_choice_that_was_taken_back_follows_changed_settings() -> None:
     app = DeskApp(TaskModels.fresh(_settings()))
     app.tasks.backup.paper_size = app.tasks.settings.paper_size

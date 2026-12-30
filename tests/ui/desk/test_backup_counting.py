@@ -22,6 +22,24 @@ async def test_no_page_count_is_shown_until_it_is_known(tmp_path: Path) -> None:
 
 
 @on_the_desk
+async def test_measuring_then_counting_does_one_destination_check(tmp_path: Path) -> None:
+    records, counting = some_records(tmp_path), HeldBackupCount()
+    checks: list[Path] = []
+
+    async with open_new_backup(
+        records,
+        marked=[records / "notes.txt"],
+        save_in=records / "legal",
+        check_folder=checks.append,
+        count=counting,
+    ) as backup:
+        await backup.wait_to_see("counting pages", "1 file, 700 B")
+        counting.finish_all()
+        await backup.wait_to_see("about 106 pages")
+        assert checks == [records / "legal"]
+
+
+@on_the_desk
 async def test_page_counts_go_at_once_when_the_files_change(tmp_path: Path) -> None:
     records, counting = some_records(tmp_path), HeldBackupCount()
     async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:

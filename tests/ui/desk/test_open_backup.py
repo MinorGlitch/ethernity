@@ -475,6 +475,19 @@ async def test_the_backup_is_held_once_wherever_the_user_was(tmp_path: Path) -> 
 
 
 @on_the_desk
+async def test_quitting_names_an_edited_passphrase_without_showing_it(tmp_path: Path) -> None:
+    read = MadeUp(locked_snapshot(), locked_snapshot(problem=WRONG_PASSPHRASE))
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+        await opened.wait_to_see("signed, locked")
+        await opened.type_passphrase("marmalade")
+        await opened.wait_to_see("This didn't open the backup")
+        await opened.type("x")
+        await opened.press("ctrl+c")
+        await opened.wait_to_see("Quit and lose this?", "a passphrase", "an opened backup")
+        assert not opened.sees("marmalade")
+
+
+@on_the_desk
 async def test_pasted_text_is_named_before_quitting(tmp_path: Path) -> None:
     async with open_backup(tmp_path) as opened:
         await opened.press("t")

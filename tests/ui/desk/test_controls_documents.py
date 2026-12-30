@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import warnings
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
@@ -10,6 +12,7 @@ from textual.widgets import Input, Label, ListView
 
 from ethernity.app.desk.printing.page_plan import DocumentRow
 from ethernity.app.desk.widgets.controls import DocumentItem, DocumentList
+from ethernity.app.desk.widgets.print_preview import PrintPreview
 from tests.support.cells import OpenStand, stand
 
 BACKUP = DocumentRow(kind="backup", name="Backup", pages=14)
@@ -43,6 +46,16 @@ def with_documents(
             await check(opened, control)
 
     asyncio.run(run())
+
+
+def test_a_list_discarded_before_mount_leaves_no_unawaited_updates() -> None:
+    gc.collect()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        documents = filled()
+        del documents
+        gc.collect()
+    assert not [w.message for w in caught if "was never awaited" in str(w.message)]
 
 
 def test_each_document_has_its_name_and_pages() -> None:
@@ -116,6 +129,21 @@ def test_a_disabled_list_does_nothing() -> None:
         assert opened.screen.heard(DocumentList.DesignStepped) == []
 
     with_documents(check, filled(disabled=True))
+
+
+def test_the_guide_is_selected_even_if_the_list_mounts_after_the_first_refresh() -> None:
+    async def run() -> None:
+        preview = PrintPreview()
+        async with stand(preview) as opened:
+            documents = preview.query_one(DocumentList)
+            ready = asyncio.Event()
+            documents.call_next(ready.wait)
+            documents.documents = ROWS
+            preview.select("guide")
+            preview.call_after_refresh(ready.set)
+            await opened.desk.until(lambda: lit(documents) == GUIDE.name, "the guide selected")
+
+    asyncio.run(run())
 
 
 def test_counted_pages_keep_the_document_and_the_focus() -> None:

@@ -16,7 +16,7 @@ from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk, some_records
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, in_windows
-from tests.support.screens import HeldBackupCount, HeldFolderCheck, open_new_backup
+from tests.support.screens import Elsewhere, HeldBackupCount, HeldFolderCheck, open_new_backup
 from tests.support.waiting import wait_for_the_test
 
 # A line break for a file name. Windows refuses the usual one there, but takes this other one (NEL).
@@ -66,6 +66,24 @@ async def test_review_waits_for_a_look_at_the_save_folder(tmp_path: Path) -> Non
         await backup.desk.until(lambda: backup.host.reviews > 0, "the review")
         await backup.desk.settle()
         assert backup.host.reviews == 1
+
+
+@on_the_desk
+async def test_a_review_waits_for_the_screen_that_requested_it(tmp_path: Path) -> None:
+    records, looking = some_records(tmp_path), HeldFolderCheck()
+    async with open_new_backup(
+        records, marked=[records / "notes.txt"], check_folder=looking
+    ) as backup:
+        await backup.press("r")
+        await backup.go_to(Elsewhere())
+        looking.end.set()
+        await backup.desk.until(
+            lambda: not any(worker.group == "readiness" for worker in backup.host.workers),
+            "the folder check to finish while another screen is in front",
+        )
+        assert backup.host.reviews == 0
+        await backup.press("escape")
+        await backup.desk.until(lambda: backup.host.reviews == 1, "the original review")
 
 
 @on_the_desk
@@ -275,6 +293,33 @@ def held_marks() -> Iterator[tuple[Event, Event]]:
             yield storing, go_on
         finally:
             go_on.set()
+
+
+@on_the_desk
+async def test_two_toggles_on_a_slow_drive_run_once_each_before_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    records = some_records(tmp_path)
+    writes: list[Path] = []
+    mark = BackupRequest.mark
+
+    def record(state: BackupRequest, path: Path) -> TaskIssue | None:
+        writes.append(path)
+        return mark(state, path)
+
+    async with open_new_backup(records, marked=[records / "keys.kdbx"]) as backup:
+        await backup.light("notes.txt")
+        monkeypatch.setattr(BackupRequest, "mark", record)
+        with held_marks() as (storing, go_on):
+            await backup.press("space")
+            await backup.desk.until(storing.is_set, "the first mark")
+            await backup.desk.press_at_once("space", "r")
+            await backup.desk.settle()
+            assert backup.host.reviews == 0
+            go_on.set()
+            await backup.desk.until(lambda: backup.host.reviews == 1, "review after both edits")
+        assert writes == [records / "notes.txt"]
+        assert backup.marked == {"keys.kdbx"}
 
 
 @on_the_desk

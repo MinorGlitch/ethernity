@@ -10,6 +10,7 @@ from threading import Event
 import pytest
 
 from ethernity.app.desk import app as desk_app, settings as settings_screen
+from ethernity.app.desk.pictures.page import PageView
 from ethernity.app.desk.preferences import (
     SavedSettings,
     SettingsFile,
@@ -241,6 +242,22 @@ async def test_the_page_beside_them_is_of_the_chosen_design(tmp_path: Path) -> N
         await settings.wait_until_gone("Sentinel A4")
 
 
+@on_the_desk
+async def test_settings_previews_the_selected_shard_with_its_full_title(tmp_path: Path) -> None:
+    async with open_settings(tmp_path, size=SMALLEST_WINDOW) as settings:
+        await settings.wait_to_see("Sentinel A4", "Shards")
+        await settings.press("tab", "down", "down", "down")
+        preview = settings.desk.app.screen.query_one(PageView)
+        await settings.desk.until(
+            lambda: preview.document is not None and preview.document.kind == "sheet",
+            "the first shard",
+        )
+        document = preview.document
+        assert document is not None and document.name == document.page.title
+        assert document.pages is None
+        assert not settings.desk.sees("sample PDF")
+
+
 @contextmanager
 def held_saves(*, refused: int = 0) -> Iterator[tuple[Event, list[SettingsTaskState]]]:
     """Hold every save until the event is set. ``refused`` is the save that then fails, from 1.
@@ -395,6 +412,29 @@ def held_read() -> Iterator[tuple[Event, Event]]:
             yield was_read, go_on
         finally:
             go_on.set()
+
+
+@on_the_desk
+async def test_a_palette_opened_while_settings_load_uses_them_for_search(tmp_path: Path) -> None:
+    async with open_settings(tmp_path) as settings:
+        desk = settings.desk
+        await settings.press("escape")
+        await desk.until(lambda: desk.open_task is None, "Home")
+        with held_read() as (was_read, read_ends):
+            await settings.press("comma")
+            await desk.until(was_read.is_set, "the settings file to be read")
+            screen = desk.app.screen
+            assert isinstance(screen, settings_screen.Settings)
+            await settings.press("ctrl+p")
+            await settings.wait_to_see("Search for commands", "Close Ethernity")
+            assert not desk.sees("Copy the path of the settings file")
+
+            read_ends.set()
+            await desk.until(lambda: screen.settings is not None, "the settings to load")
+            await desk.type("Copy the path")
+            await settings.wait_to_see(
+                "Copy the path of the settings file", "It goes to the clipboard"
+            )
 
 
 @on_the_desk

@@ -17,6 +17,7 @@ from tests.support.commands import needs_folder_rights
 from tests.support.desk import on_the_desk
 from tests.support.new_place_tasks import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
 from tests.support.opened_backup import (
+    HeldChecks,
     locked_snapshot,
     open_snapshot,
     sheet,
@@ -242,6 +243,33 @@ async def test_the_user_need_not_wait_for_the_count(tmp_path: Path) -> None:
             await desk.wait_to_see("About 12 pages and new shards")
     finally:
         end.set()
+
+
+@on_the_desk
+async def test_a_count_that_fails_during_the_final_folder_check_stops_review(
+    tmp_path: Path,
+) -> None:
+    count = HeldChecks(RebuildCount(problem=DOES_NOT_FIT), at="the count")
+    folder = HeldChecks()
+    count.hold()
+    try:
+        async with open_rebuild(tmp_path, count=count, check_folder=folder) as desk:
+            await desk.say_newest()
+            await desk.wait_to_see("Counting pages", "Review pages  r")
+            await count.begin()
+            await desk.only_one_at_work()
+            folder.hold()
+            await desk.press("r")
+            await folder.begin()
+            count.end.set()
+            await desk.wait_to_see("Doesn't fit this design")
+            folder.end.set()
+            await desk.nothing_at_work()
+            assert not desk.pages.begun.is_set()
+            assert not desk.sees("Create this new backup?")
+    finally:
+        count.end.set()
+        folder.end.set()
 
 
 @on_the_desk
