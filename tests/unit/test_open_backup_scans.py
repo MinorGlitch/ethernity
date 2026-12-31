@@ -32,6 +32,8 @@ from ethernity.jobs.shared.source_files import source_files_version
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 from tests.support.counting import CountedScans, count_scans, write_pdf, write_picture
 
+pytestmark = pytest.mark.slow
+
 PATIENCE = 30
 PAGES = ("page-1.png", "page-2.png", "page-3.png", "page-4.png")
 

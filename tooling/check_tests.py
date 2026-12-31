@@ -28,6 +28,7 @@ UI_SPLIT = (
     "--durations-path=tests/ui/durations.json",
 )
 SUITES = {
+    "fast": ("tests/unit", "-m", "not slow"),
     "core": ("tests/unit", "tests/integration"),
     "rendering": ("tests/rendering",),
     "ui-1": (*UI_SPLIT, "--group=1"),

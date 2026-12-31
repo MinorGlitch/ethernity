@@ -28,6 +28,8 @@ from tests.support.cells import SAMPLE_PAGE, Drawing, OpenStand, drawing, stand
 from tests.support.opened_backup import things_in
 from tests.support.samples import size_id
 
+pytestmark = pytest.mark.slow
+
 # The room for the papers in the smallest window, in the usual one, and in larger ones.
 SMALLEST, USUAL, WIDE, TALL, LARGE, HUGE = (
     (65, 14),

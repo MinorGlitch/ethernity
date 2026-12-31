@@ -34,6 +34,8 @@ from ethernity.jobs.shared.issues import TaskIssue, TaskValidationError
 from ethernity.page_sizes import paper_size_names
 from ethernity.run.cli import cli
 
+pytestmark = pytest.mark.slow
+
 SETTINGS = SettingsTaskState(
     options={"render_styles": ("archive", "forge", "ledger", "maritime", "sentinel")}
 )

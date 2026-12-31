@@ -31,6 +31,8 @@ from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.qr.codec import qr_bytes
 from tests.support.counting import count_scans
 
+pytestmark = pytest.mark.slow
+
 _FIXTURES = Path(__file__).parents[1] / "fixtures"
 _GOLDEN = _FIXTURES / "v1_0/golden/base64"
 _SMALL = _GOLDEN / "sharded_embedded/backup"

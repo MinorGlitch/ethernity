@@ -43,6 +43,8 @@ from ethernity.render.designs import list_design_definitions, supported_paper_si
 from tests.support.backups import PASSPHRASE, small_backup, write_codes
 from tests.support.counting import CountedWork, Work, count_work, edit_in_place
 
+pytestmark = pytest.mark.slow
+
 Real = tuple[PreparedAddFilesRun, EncryptedExtension]
 ALL_DESIGNS = [
     (name, paper)

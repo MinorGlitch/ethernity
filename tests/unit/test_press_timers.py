@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
+import pytest
 from textual.containers import Container
 from textual.widget import Widget
 
@@ -19,6 +20,8 @@ from ethernity.app.desk.pictures.press import (
 from tests.support.cells import LONG, ONE_READ, OPENED, OpenStand, key_test, pile, stand
 from tests.support.runs import HeldClock
 from tests.support.samples import HIGH_WINDOW
+
+pytestmark = pytest.mark.slow
 
 
 class _Steps:

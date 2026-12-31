@@ -34,6 +34,8 @@ from tests.support.cells import (
 from tests.support.runs import HeldClock
 from tests.support.samples import DESIGNS, size_id
 
+pytestmark = pytest.mark.slow
+
 HUGE = (245, 83)
 ROOMS = [*EVERY_ROOM, HUGE]
 TINY = [(1, 1), (2, 2), (3, 1), (5, 3), (12, 4)]

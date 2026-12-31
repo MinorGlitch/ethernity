@@ -19,6 +19,8 @@ from ethernity.render.backend_dispatch import plan_qr_pages
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.doc_types import DOC_TYPE_MAIN
 
+pytestmark = pytest.mark.slow
+
 NINE, TWELVE = PageLayout(9, 9), PageLayout(12, 12)
 Codes = list[int]
 

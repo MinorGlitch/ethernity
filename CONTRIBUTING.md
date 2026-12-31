@@ -119,11 +119,15 @@ Job summaries group test time by subsystem and list the slowest cases. These tot
 and teardown and are summed across workers, so they can exceed elapsed time. To read a downloaded
 JUnit report locally, run `uv run python scripts/summarize_test_timings.py <report-directory>`.
 
+For a quick unit pass, run `uv run --locked --extra dev python -m tooling.check_tests fast`.
+It skips cases marked `slow` that mount the desk or do expensive document work. The full
+`core` selection still runs every unit and integration test, including these cases.
+
 Choose the smallest suite that exercises the change:
 
 | Directory | What it tests |
 | --- | --- |
-| `tests/unit` | Core rules, parsers, crypto and individual services |
+| `tests/unit` | Core rules, parsers, crypto, services and desk components |
 | `tests/ui/desk` | The terminal app: screens, controls and dialogs |
 | `tests/rendering` | PDF generation, layout, printed content and scan validation |
 | `tests/integration` | Backup/recovery workflows and Python/browser integration |
@@ -151,10 +155,10 @@ is fast enough for this check.
 
 UI tests use the driver in `tests/support/desk.py`. Do not replace its waits with fixed sleeps.
 
-CI divides the UI suite into two jobs on each platform using `pytest-split`. Every test runs
-once per platform; both Linux jobs contribute to the same coverage gates. The timings in
-`tests/ui/durations.json` balance the jobs, not decide which tests run. New tests receive an
-average duration until the timings are refreshed.
+CI divides the UI suite into two jobs per platform using `pytest-split`. Every test runs
+once per platform. Both Linux jobs contribute to the coverage gates. An empty
+`tests/ui/durations.json` gives each case equal weight. With recorded timings, new cases
+receive the average weight. The weights affect scheduling only.
 
 To reproduce one group locally, use `ui-1` or `ui-2`:
 

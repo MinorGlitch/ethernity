@@ -29,6 +29,8 @@ from ethernity.jobs.shared.backup import _prepare_backup_document
 from ethernity.jobs.shared.file_inputs import InputFile
 from tests.support.backups import auth_frame, encrypt_quickly, write_codes
 
+pytestmark = pytest.mark.slow
+
 SMALL_LIMIT = 10 * 1024
 SIGNING_SEED = b"s" * 32
 PASSPHRASE = "standalone-capacity-test-passphrase"

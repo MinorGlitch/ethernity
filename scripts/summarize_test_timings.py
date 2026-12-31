@@ -13,7 +13,7 @@ _GROUPS = (
     ("tests.integration.", "Integration"),
     ("tests.visual.", "Terminal visuals"),
     ("tests.e2e.", "End-to-end and compatibility"),
-    ("tests.unit.", "Core unit tests"),
+    ("tests.unit.", "Unit tests"),
 )
 
 

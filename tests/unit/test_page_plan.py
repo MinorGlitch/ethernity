@@ -100,6 +100,7 @@ def _expected(plan: PagePlan) -> Counter[tuple[DocumentKind, int | None]]:
 
 
 @pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.slow
 def test_a_real_backup_has_exactly_the_planned_pages(state: BackupRequest, design: str) -> None:
     state.design = design
     state.set_sheet_count(2)
@@ -123,6 +124,7 @@ def test_a_real_backup_has_exactly_the_planned_pages(state: BackupRequest, desig
     assert plan.pdfs == len(result.output_paths)
 
 
+@pytest.mark.slow
 def test_a_real_backup_that_prints_a_long_passphrase_has_the_planned_pages(
     state: BackupRequest,
 ) -> None:

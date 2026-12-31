@@ -165,7 +165,10 @@ ignore-missing-imports = ["*"]
 testpaths = ["tests"]
 addopts = "-v"
 junit_duration_report = "total"
-markers = ["portability: fast native-platform filesystem, process, and UI checks"]
+markers = [
+    "portability: fast native-platform filesystem, process, and UI checks",
+    "slow: expensive drawing, scanning, or document generation excluded from the fast unit run",
+]
 
 [tool.coverage.run]
 source = ["src/ethernity"]

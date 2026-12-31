@@ -23,6 +23,8 @@ from tests.support.cells import KEY_BACK, LONG, OPENED, Stand, key_test, passphr
 from tests.support.desk import open_desk
 from tests.support.runs import HeldClock
 
+pytestmark = pytest.mark.slow
+
 
 class _PressStand(Stand):
     """It counts how often the press says that the opened backup was read."""

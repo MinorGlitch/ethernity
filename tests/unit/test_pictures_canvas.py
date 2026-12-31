@@ -13,6 +13,8 @@ from textual.geometry import Region
 from ethernity.app.desk.pictures.canvas import Canvas, letters_of
 from tests.support.cells import Cells, cells_of, hex_of, text_of, words_of
 
+pytestmark = pytest.mark.slow
+
 GROUND, PAPER, INK = Color.parse("#101010"), Color.parse("#f0f0f0"), Color.parse("#204060")
 WIDE = "日本"
 

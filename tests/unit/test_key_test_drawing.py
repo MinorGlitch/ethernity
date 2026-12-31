@@ -40,6 +40,8 @@ from tests.support.cells import (
 from tests.support.runs import HeldClock
 from tests.support.samples import size_id
 
+pytestmark = pytest.mark.slow
+
 LINES = frozenset("━┃┓┛┗┏┫┣┳┻╋")
 
 

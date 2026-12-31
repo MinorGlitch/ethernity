@@ -39,6 +39,8 @@ from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
 from tests.support.documents import document
 from tests.support.samples import CODE_KINDS, PAPER_NAMES, SHARD_KINDS, every_document
 
+pytestmark = pytest.mark.slow
+
 SHEET = ShardPosition(index=1, total=3, threshold=2)
 # Each document as tests.support.documents prints it, and the name it has in the design files.
 DOCUMENTS: dict[str, PrintedDocument] = {

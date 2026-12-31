@@ -38,6 +38,8 @@ from tests.support.cells import (
 from tests.support.runs import HeldClock
 from tests.support.samples import size_id
 
+pytestmark = pytest.mark.slow
+
 RATIO = PAGE.height_mm / PAGE.width_mm
 # Also the room in windows of 160x45 and 300x90.
 ROOMS = [*EVERY_ROOM, (105, 38), (245, 83)]

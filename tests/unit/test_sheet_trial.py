@@ -15,6 +15,8 @@ from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.rebuild.service import rebuild
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
+pytestmark = pytest.mark.slow
+
 
 def _read(opened: OpenBackup) -> None:
     reading = opened.reading()
