@@ -137,17 +137,15 @@ async def counting(
 # What is counted
 
 
-@pytest.mark.parametrize("what", ["reads", "packs"])
 @on_the_desk
 async def test_how_it_is_printed_and_opened_takes_no_more_work(
-    what: str, papers: Path, tmp_path: Path, work: CountedWork
+    papers: Path, tmp_path: Path, work: CountedWork
 ) -> None:
-    done: dict[str, int] = {}
     async with counting(tmp_path, work, papers) as desk:
         for name, change in LAYOUTS.items():
             found = await desk.after(change)
-            done[name] = found.packs if what == "packs" else sum(found.reads.values())
-    assert done == dict.fromkeys(LAYOUTS, 0)
+            assert not sum(found.reads.values()), name
+            assert found.packs == 0, name
 
 
 # What has to be done again

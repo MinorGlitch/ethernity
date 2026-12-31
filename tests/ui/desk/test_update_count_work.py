@@ -178,17 +178,15 @@ async def adding(
 # What is counted
 
 
-@pytest.mark.parametrize("what", ["reads", "keys"])
 @on_the_desk
 async def test_how_it_is_printed_takes_no_more_work(
-    what: str, new: Path, tmp_path: Path, work: CountedWork
+    new: Path, tmp_path: Path, work: CountedWork
 ) -> None:
-    done: dict[str, int] = {}
     async with adding(tmp_path, work, new / "a.bin") as desk:
         for name, change in LAYOUTS.items():
-            found = await desk.after(change, check=what == "keys")
-            done[name] = found.keys if what == "keys" else sum(found.reads.values())
-    assert done == dict.fromkeys(LAYOUTS, 0)
+            found = await desk.after(change)
+            assert not sum(found.reads.values()), name
+            assert found.keys == 0, name
 
 
 # What has to be done again
@@ -261,7 +259,7 @@ async def test_a_backup_that_can_not_be_unlocked_any_more_is_told(
         LAYOUTS["design"](state)
 
     async with adding(tmp_path, work, new / "a.bin") as desk:
-        await desk.after(change)
+        await desk.after(change, check=False)
         assert desk.is_what_a_new_count_finds().problem is not None
         assert desk.update_pages is None
 
@@ -325,9 +323,9 @@ async def test_an_answer_that_does_not_fit_the_backup_is_told(
         LAYOUTS["paper"](state)
 
     async with adding(tmp_path, work, new / "a.bin") as desk:
-        await desk.after(expect)
+        await desk.after(expect, check=False)
         assert desk.is_what_a_new_count_finds().problem is not None
-        await desk.after(allow)
+        await desk.after(allow, check=False)
         assert desk.is_what_a_new_count_finds().plan is not None
 
 
