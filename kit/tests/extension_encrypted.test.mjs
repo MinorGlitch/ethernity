@@ -1,15 +1,8 @@
 import { RecoveryError } from "../lib/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  DOCUMENT_KIND_UPDATE,
-  MAX_CIPHERTEXT_BYTES,
-  MAX_RECOVERY_DOCUMENTS,
-  textEncoder,
-} from "../app/constants.js";
-import { decodeExtensionDocumentHeader } from "../app/extensions/document.js";
-import { recoverLatestFromEncryptedDocuments as recoverEncryptedCore } from "../app/extensions/recovery.js";
-import { readDocumentHeader } from "../app/document_header.js";
+import { MAX_CIPHERTEXT_BYTES, MAX_RECOVERY_DOCUMENTS, textEncoder } from "../app/constants.js";
+import { recoverLatestFromEncryptedDocuments } from "../app/extensions/recovery.js";
 import { blake2b256 } from "../lib/blake2b.js";
 import { bytesToHex } from "../lib/bytes.js";
 import {
@@ -22,42 +15,20 @@ import {
   verifiedSignature,
 } from "./extension_test_data.mjs";
 
-function recoverLatestFromEncryptedDocuments(documents, passphrase, decrypt, options = {}) {
-  const target = options.extensionTarget ?? "latest";
-  if (!options.freshnessUnknownAcknowledged && (target === "latest" || target?.kind === "latest")) {
-    return recoverEncryptedCore(documents, passphrase, decrypt, {
-      ...options,
-      freshnessUnknownAcknowledged: true,
-    });
-  }
-  if (!target?.expectedHeadDocHashHex) {
-    if (target === "root" || target?.kind === "root" || target?.index === 0) {
-      const root = documents[0];
-      return recoverEncryptedCore(documents, passphrase, decrypt, {
-        ...options,
-        extensionTarget: {
-          kind: "root",
-          expectedHeadDocHashHex:
-            root.docHashHex ?? bytesToHex(root.docHash ?? blake2b256(root.ciphertext)),
-        },
-      });
-    }
-    if (target?.kind === "index") {
-      const selected = documents.find((document) => {
-        if (!document.plaintext) return false;
-        if (readDocumentHeader(document.plaintext).kind !== DOCUMENT_KIND_UPDATE) return false;
-        return decodeExtensionDocumentHeader(document.plaintext).index === target.index;
-      });
-      if (selected) {
-        return recoverEncryptedCore(documents, passphrase, decrypt, {
-          ...options,
-          extensionTarget: { ...target, expectedHeadDocHashHex: selected.docHashHex },
-        });
-      }
-    }
-  }
-  return recoverEncryptedCore(documents, passphrase, decrypt, options);
-}
+test("encrypted recovery refuses an unacknowledged latest version before decrypting", async () => {
+  const root = documentFromPlaintext({
+    ciphertextSeed: Uint8Array.of(0x16),
+    plaintext: buildRootPlaintext([{ path: "a.txt", data: textEncoder.encode("root") }]),
+  });
+  await assert.rejects(
+    () =>
+      recoverLatestFromEncryptedDocuments([root], "pw", () => assert.fail("unexpected decrypt"), {
+        freshnessUnknownAcknowledged: false,
+        verifySignature: verifiedSignature,
+      }),
+    /confirm that newer updates may be missing/,
+  );
+});
 
 test("browser encrypted recovery fails closed when a supplied document cannot decrypt", async () => {
   const rootPlaintext = buildRootPlaintext([
@@ -90,7 +61,7 @@ test("browser encrypted recovery fails closed when a supplied document cannot de
           }
           throw new Error("damaged age payload");
         },
-        { verifySignature: verifiedSignature },
+        { verifySignature: verifiedSignature, freshnessUnknownAcknowledged: true },
       ),
     /one or more supplied backup documents could not be decrypted/,
   );
@@ -112,6 +83,7 @@ test("browser latest recovery rejects a failed scrypt preflight before any KDF w
         [{ ciphertext: Uint8Array.of(1) }, { ciphertext: Uint8Array.of(2) }],
         "pw",
         decrypt,
+        { freshnessUnknownAcknowledged: true },
       ),
     /scrypt work factor must be between 1 and 22/,
   );
@@ -136,6 +108,7 @@ test("browser latest recovery rejects an invalid supplied AUTH before any KDF wo
           throw new Error("decrypt must not run");
         },
         {
+          freshnessUnknownAcknowledged: true,
           verifySignature() {
             verifyCalls += 1;
             return false;
@@ -171,6 +144,7 @@ test("browser latest recovery rejects mixed advertised authorities before any KD
           throw new Error("decrypt must not run");
         },
         {
+          freshnessUnknownAcknowledged: true,
           verifySignature() {
             verifyCalls += 1;
             return true;
@@ -208,7 +182,7 @@ test("browser root-only recovery skips an unrelated document with invalid AUTH",
       return rootPlaintext;
     },
     {
-      extensionTarget: "root",
+      extensionTarget: { kind: "root", expectedHeadDocHashHex: root.docHashHex },
       verifySignature(_docHash, _signPub, signature) {
         return signature[0] === SIGNATURE[0];
       },
@@ -237,7 +211,7 @@ test("browser encrypted recovery rejects caller-supplied doc hash metadata", asy
     () =>
       recoverLatestFromEncryptedDocuments([tampered], "pw", async () => rootPlaintext, {
         verifySignature: verifiedSignature,
-        extensionTarget: "root",
+        extensionTarget: { kind: "root", expectedHeadDocHashHex: root.docHashHex },
       }),
     /supplied doc_hash does not match derived ciphertext identity/,
   );
@@ -259,7 +233,10 @@ test("browser encrypted recovery enforces its size caps before decrypting", asyn
       return new Uint8Array();
     };
     await assert.rejects(
-      () => recoverLatestFromEncryptedDocuments(documents, "pw", decrypt),
+      () =>
+        recoverLatestFromEncryptedDocuments(documents, "pw", decrypt, {
+          freshnessUnknownAcknowledged: true,
+        }),
       message,
       name,
     );
@@ -305,7 +282,10 @@ test("browser encrypted recovery ignores later decrypt failures for an explicit 
       if (bytesToHex(ciphertext) === bytesToHex(ext1.ciphertext)) return ext1Plaintext;
       throw new Error("damaged age payload");
     },
-    { verifySignature: verifiedSignature, extensionTarget: { kind: "index", index: 1 } },
+    {
+      verifySignature: verifiedSignature,
+      extensionTarget: { kind: "index", index: 1, expectedHeadDocHashHex: ext1.docHashHex },
+    },
   );
 
   assert.equal(result.selectedExtensionIndex, 1);
@@ -390,7 +370,7 @@ test("browser root-only encrypted recovery ignores a supplied extension decrypt 
 
   const result = await recoverLatestFromEncryptedDocuments([root, extension], "pw", decrypt, {
     verifySignature: verifiedSignature,
-    extensionTarget: "root",
+    extensionTarget: { kind: "root", expectedHeadDocHashHex: root.docHashHex },
   });
 
   assert.equal(decryptCalls, 1);

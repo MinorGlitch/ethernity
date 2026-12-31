@@ -11,10 +11,7 @@ import {
   textEncoder,
 } from "../app/constants.js";
 import { deriveSigningPublicKey } from "../app/auth.js";
-import { decodeExtensionDocumentHeader } from "../app/extensions/document.js";
 import { defaultExtensionChunker } from "../app/extensions/chunking.js";
-import { recoverLatestFromPlaintextDocuments as recoverPlaintextCore } from "../app/extensions/recovery.js";
-import { readDocumentHeader } from "../app/document_header.js";
 import { addFrame } from "../app/frames_apply.js";
 import { decodeFrame } from "../app/frames_protocol.js";
 import { encodeCbor } from "../lib/cbor.js";
@@ -178,43 +175,6 @@ function updateDocument(ciphertextByte, { index, root, parent = root, text, sign
   });
 }
 
-function explicitPlaintextFreshness(documents, options = {}) {
-  const target = options.extensionTarget ?? "latest";
-  if (options.freshnessUnknownAcknowledged === true || target?.expectedHeadDocHashHex) {
-    return options;
-  }
-  if (target === "latest" || target?.kind === "latest") {
-    return { ...options, freshnessUnknownAcknowledged: true };
-  }
-  if (target?.kind === "doc_hash") {
-    return options;
-  }
-  if (target === "root" || target?.kind === "root" || target?.index === 0) {
-    const root = documents.find(
-      (document) => readDocumentHeader(document.plaintext).kind === DOCUMENT_KIND_BACKUP,
-    );
-    return {
-      ...options,
-      extensionTarget: { kind: "root", expectedHeadDocHashHex: root?.docHashHex },
-    };
-  }
-  if (target?.kind === "index") {
-    const selected = documents.find((document) => {
-      if (readDocumentHeader(document.plaintext).kind !== DOCUMENT_KIND_UPDATE) return false;
-      return decodeExtensionDocumentHeader(document.plaintext).index === target.index;
-    });
-    return {
-      ...options,
-      extensionTarget: { ...target, expectedHeadDocHashHex: selected?.docHashHex },
-    };
-  }
-  return options;
-}
-
-function recoverLatestFromPlaintextDocuments(documents, options = {}) {
-  return recoverPlaintextCore(documents, explicitPlaintextFreshness(documents, options));
-}
-
 function addSingleFrameDocument(
   state,
   { docId, ciphertext, signPub = ROOT_SIGN_PUB, signature = SIGNATURE },
@@ -272,8 +232,6 @@ export {
   documentFromPlaintext,
   rootDocument,
   updateDocument,
-  explicitPlaintextFreshness,
-  recoverLatestFromPlaintextDocuments,
   addSingleFrameDocument,
   docIdForCiphertext,
   verifiedSignature,

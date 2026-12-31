@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { textEncoder } from "../app/constants.js";
-import { recoverLatestFromPlaintextDocuments as recoverPlaintextCore } from "../app/extensions/recovery.js";
+import { recoverLatestFromPlaintextDocuments } from "../app/extensions/recovery.js";
 import { encodeCbor } from "../lib/cbor.js";
 import {
   CHUNKING,
@@ -15,9 +15,13 @@ import {
   documentFromPlaintext,
   rootDocument,
   updateDocument,
-  recoverLatestFromPlaintextDocuments,
   verifiedSignature,
 } from "./extension_test_data.mjs";
+
+const acknowledgedLatest = {
+  verifySignature: verifiedSignature,
+  freshnessUnknownAcknowledged: true,
+};
 
 test("browser recovery replays the latest supplied authenticated extension chain", async () => {
   const rootPlaintext = buildRootPlaintext([
@@ -51,9 +55,7 @@ test("browser recovery replays the latest supplied authenticated extension chain
     plaintext: ext2Plaintext,
   });
 
-  const result = await recoverLatestFromPlaintextDocuments([ext2, root, ext1], {
-    verifySignature: verifiedSignature,
-  });
+  const result = await recoverLatestFromPlaintextDocuments([ext2, root, ext1], acknowledgedLatest);
 
   assert.equal(result.selectedExtensionIndex, 2);
   assert.equal(result.freshnessScope, "supplied_carriers_only");
@@ -83,7 +85,7 @@ test("browser recovery rejects silent latest without a freshness decision", asyn
   });
 
   await assert.rejects(
-    () => recoverPlaintextCore([root], { verifySignature: verifiedSignature }),
+    () => recoverLatestFromPlaintextDocuments([root], { verifySignature: verifiedSignature }),
     /Enter the expected backup fingerprint, or confirm that newer updates may be missing\./u,
   );
 });
@@ -106,7 +108,7 @@ test("trusted extension fingerprint binds the root signing key after complete re
     { kind: "latest", expectedHeadDocHashHex: extension.docHashHex },
     { kind: "doc_hash", docHashHex: extension.docHashHex },
   ]) {
-    const result = await recoverPlaintextCore([extension, root], {
+    const result = await recoverLatestFromPlaintextDocuments([extension, root], {
       verifySignature: verifiedSignature,
       extensionTarget,
     });
@@ -115,7 +117,7 @@ test("trusted extension fingerprint binds the root signing key after complete re
     assert.equal(result.selectedExtensionDocHash, extension.docHashHex);
     await assert.rejects(
       () =>
-        recoverPlaintextCore([extension], {
+        recoverLatestFromPlaintextDocuments([extension], {
           verifySignature: verifiedSignature,
           extensionTarget,
         }),
@@ -131,7 +133,7 @@ test("sealed standalone fingerprint verifies backup identity without verifying i
       sealed: true,
     }),
   });
-  const result = await recoverPlaintextCore([root], {
+  const result = await recoverLatestFromPlaintextDocuments([root], {
     verifySignature: verifiedSignature,
     extensionTarget: { kind: "latest", expectedHeadDocHashHex: root.docHashHex },
   });
@@ -223,7 +225,7 @@ test("browser recovery ignores later documents that an explicit target does not 
   const update2 = updateDocument(0x63, secondUpdate);
   const duplicateUpdate2 = updateDocument(0x64, secondUpdate);
   const foreignUpdate2 = updateDocument(0x65, { ...secondUpdate, signPub: OTHER_SIGN_PUB });
-  const byIndex = { kind: "index", index: 1 };
+  const byIndex = { kind: "index", index: 1, expectedHeadDocHashHex: update1.docHashHex };
   const byDocHash = { kind: "doc_hash", docHashHex: update1.docHashHex };
 
   for (const [name, extensionTarget, documents] of [
@@ -289,9 +291,7 @@ test("browser recovery rejects duplicate authenticated extension indexes for lat
 
   await assert.rejects(
     () =>
-      recoverLatestFromPlaintextDocuments([root, ext2, ext1, conflictingExt2], {
-        verifySignature: verifiedSignature,
-      }),
+      recoverLatestFromPlaintextDocuments([root, ext2, ext1, conflictingExt2], acknowledgedLatest),
     /Two signed updates have the same number \(2\)/,
   );
 });
@@ -305,35 +305,43 @@ test("browser recovery rejects a supplied root AUTH that fails its checks", asyn
     authPayload: { ...root.authPayload, docHash: new Uint8Array(32).fill(0xaa) },
   };
 
-  for (const { name, documents, extensionTarget, verifySignature = verifiedSignature, message } of [
+  for (const { name, documents, options, message } of [
     {
       name: "other signing key, root alone",
       documents: [foreignRoot],
-      extensionTarget: "root",
+      options: {
+        verifySignature: verifiedSignature,
+        extensionTarget: { kind: "root", expectedHeadDocHashHex: foreignRoot.docHashHex },
+      },
       message: /AUTH signing key does not match root signing key/,
     },
     {
       name: "other signing key, root with an update",
       documents: [foreignRoot, foreignRootUpdate],
-      extensionTarget: "latest",
+      options: acknowledgedLatest,
       message: /AUTH signing key does not match root signing key/,
     },
     {
       name: "hash of another ciphertext",
       documents: [mismatchedRoot],
-      extensionTarget: "root",
+      options: {
+        verifySignature: verifiedSignature,
+        extensionTarget: { kind: "root", expectedHeadDocHashHex: root.docHashHex },
+      },
       message: /AUTH doc_hash does not match ciphertext/,
     },
     {
       name: "invalid signature",
       documents: [root],
-      extensionTarget: "root",
-      verifySignature: () => false,
+      options: {
+        verifySignature: () => false,
+        extensionTarget: { kind: "root", expectedHeadDocHashHex: root.docHashHex },
+      },
       message: /AUTH signature is invalid/,
     },
   ]) {
     await assert.rejects(
-      () => recoverLatestFromPlaintextDocuments(documents, { verifySignature, extensionTarget }),
+      () => recoverLatestFromPlaintextDocuments(documents, options),
       message,
       name,
     );
@@ -368,10 +376,7 @@ test("browser recovery fails closed when a supplied document cannot decode", asy
   });
 
   await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, malformedDocument], {
-        verifySignature: verifiedSignature,
-      }),
+    () => recoverLatestFromPlaintextDocuments([root, malformedDocument], acknowledgedLatest),
     /extension signed by the root key could not be decoded/,
   );
 });
@@ -399,7 +404,7 @@ test("browser root-only recovery bypasses broken authenticated extension ancestr
 
   const result = await recoverLatestFromPlaintextDocuments([root, extension], {
     verifySignature: verifiedSignature,
-    extensionTarget: "root",
+    extensionTarget: { kind: "root", expectedHeadDocHashHex: root.docHashHex },
   });
 
   assert.equal(result.replayTarget, "root");
@@ -451,7 +456,7 @@ test("browser recovery does not decode later extension bodies for explicit index
 
   const result = await recoverLatestFromPlaintextDocuments([root, ext1, ext2], {
     verifySignature: verifiedSignature,
-    extensionTarget: { kind: "index", index: 1 },
+    extensionTarget: { kind: "index", index: 1, expectedHeadDocHashHex: ext1.docHashHex },
   });
   assert.deepEqual(
     result.files.map((file) => [file.path, new TextDecoder().decode(file.data)]),
@@ -459,10 +464,7 @@ test("browser recovery does not decode later extension bodies for explicit index
   );
 
   await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, ext1, ext2], {
-        verifySignature: verifiedSignature,
-      }),
+    () => recoverLatestFromPlaintextDocuments([root, ext1, ext2], acknowledgedLatest),
     /extension signed by the root key could not be decoded/,
   );
 });

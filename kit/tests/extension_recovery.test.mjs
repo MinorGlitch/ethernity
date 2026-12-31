@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MAX_CIPHERTEXT_BYTES, MAX_RECOVERY_DOCUMENTS, textEncoder } from "../app/constants.js";
-import { recoverLatestFromPlaintextDocuments as recoverPlaintextCore } from "../app/extensions/recovery.js";
+import { recoverLatestFromPlaintextDocuments } from "../app/extensions/recovery.js";
 import { signAuthPayload } from "./protocol_test_data.mjs";
 import {
   CHUNKING,
@@ -17,9 +17,13 @@ import {
   documentFromPlaintext,
   rootDocument,
   updateDocument,
-  recoverLatestFromPlaintextDocuments,
   verifiedSignature,
 } from "./extension_test_data.mjs";
+
+const acknowledgedLatest = {
+  verifySignature: verifiedSignature,
+  freshnessUnknownAcknowledged: true,
+};
 
 function signWithRootKey(document) {
   document.authPayload.signature = signAuthPayload(
@@ -55,7 +59,9 @@ for (const mode of ["cumulative", "incremental"]) {
       updates.push(update);
     }
     for (const document of [root, ...updates]) signWithRootKey(document);
-    const complete = await recoverLatestFromPlaintextDocuments([root, ...updates]);
+    const complete = await recoverLatestFromPlaintextDocuments([root, ...updates], {
+      freshnessUnknownAcknowledged: true,
+    });
     assert.equal(complete.selectedExtensionIndex, 3);
     assert.equal(complete.files.length, 4);
     if (mode === "cumulative") {
@@ -63,11 +69,13 @@ for (const mode of ["cumulative", "incremental"]) {
         [root, updates[2]],
         [updates[2], root, updates[0]],
       ]) {
-        const sparse = await recoverLatestFromPlaintextDocuments(documents);
+        const sparse = await recoverLatestFromPlaintextDocuments(documents, {
+          freshnessUnknownAcknowledged: true,
+        });
         assert.deepEqual(sparse.files, complete.files);
       }
       const selected = await recoverLatestFromPlaintextDocuments([root, updates[0], updates[2]], {
-        extensionTarget: { kind: "index", index: 1 },
+        extensionTarget: { kind: "index", index: 1, expectedHeadDocHashHex: updates[0].docHashHex },
       });
       assert.equal(selected.files.length, 2);
     } else {
@@ -77,7 +85,10 @@ for (const mode of ["cumulative", "incremental"]) {
         ["update 2 that follows the root", misnumbered],
       ]) {
         await assert.rejects(
-          () => recoverLatestFromPlaintextDocuments([root, update]),
+          () =>
+            recoverLatestFromPlaintextDocuments([root, update], {
+              freshnessUnknownAcknowledged: true,
+            }),
           /extension index sequence is invalid/,
           name,
         );
@@ -93,7 +104,7 @@ test("browser recovery labels explicitly acknowledged latest as internally consi
     plaintext: buildRootPlaintext([{ path: "a.txt", data: new TextEncoder().encode("root") }]),
   });
 
-  const result = await recoverPlaintextCore([root], {
+  const result = await recoverLatestFromPlaintextDocuments([root], {
     verifySignature: verifiedSignature,
     freshnessUnknownAcknowledged: true,
   });
@@ -123,10 +134,7 @@ test("extension replay rejects file and directory conflicts across versions in e
       }),
     });
     await assert.rejects(
-      () =>
-        recoverLatestFromPlaintextDocuments([root, extension], {
-          verifySignature: verifiedSignature,
-        }),
+      () => recoverLatestFromPlaintextDocuments([root, extension], acknowledgedLatest),
       /logical latest file paths contain a file\/directory conflict/u,
     );
   }
@@ -149,9 +157,7 @@ test("extension file-tree validation accepts replacements and names sharing only
       ],
     }),
   });
-  const result = await recoverLatestFromPlaintextDocuments([root, extension], {
-    verifySignature: verifiedSignature,
-  });
+  const result = await recoverLatestFromPlaintextDocuments([root, extension], acknowledgedLatest);
   assert.deepEqual(
     result.files.map((file) => [file.path, Array.from(file.data)]),
     [
@@ -181,9 +187,7 @@ test("browser recovery resolves extension references to virtual root chunks", as
     plaintext: extPlaintext,
   });
 
-  const result = await recoverLatestFromPlaintextDocuments([root, extension], {
-    verifySignature: verifiedSignature,
-  });
+  const result = await recoverLatestFromPlaintextDocuments([root, extension], acknowledgedLatest);
 
   assert.deepEqual(
     result.files.map((file) => [file.path, new TextDecoder().decode(file.data)]),
@@ -202,7 +206,7 @@ test("browser plaintext recovery enforces its size caps before decoding", async 
     ["document bytes", tooLarge, /MAX_CIPHERTEXT_BYTES/],
   ]) {
     await assert.rejects(
-      () => recoverLatestFromPlaintextDocuments(documents, { verifySignature: verifiedSignature }),
+      () => recoverLatestFromPlaintextDocuments(documents, acknowledgedLatest),
       message,
       name,
     );
@@ -224,10 +228,7 @@ test("browser recovery authenticates extension documents before decoding their b
     ["unreadable body", unreadable],
   ]) {
     await assert.rejects(
-      () =>
-        recoverLatestFromPlaintextDocuments([root, update], {
-          verifySignature: verifiedSignature,
-        }),
+      () => recoverLatestFromPlaintextDocuments([root, update], acknowledgedLatest),
       /AUTH signing key does not match root signing key/,
       name,
     );
@@ -257,10 +258,7 @@ test("browser recovery rejects extension replay from sealed roots", async () => 
   });
 
   await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, extension], {
-        verifySignature: verifiedSignature,
-      }),
+    () => recoverLatestFromPlaintextDocuments([root, extension], acknowledgedLatest),
     /These updates need the original backup with its signing key/,
   );
 });
@@ -287,10 +285,7 @@ test("browser recovery rejects extension root_doc_hash mismatch", async () => {
   });
 
   await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, extension], {
-        verifySignature: verifiedSignature,
-      }),
+    () => recoverLatestFromPlaintextDocuments([root, extension], acknowledgedLatest),
     /extension root_doc_hash does not match root backup/,
   );
 });
@@ -328,10 +323,7 @@ test("browser recovery rejects extension parent_doc_hash mismatch", async () => 
   });
 
   await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, ext1, ext2], {
-        verifySignature: verifiedSignature,
-      }),
+    () => recoverLatestFromPlaintextDocuments([root, ext1, ext2], acknowledgedLatest),
     /extension parent_doc_hash does not match previous document/,
   );
 });
@@ -370,10 +362,7 @@ test("browser recovery rejects a later profile that differs from the locked chai
   });
 
   await assert.rejects(
-    () =>
-      recoverLatestFromPlaintextDocuments([root, ext1, ext2], {
-        verifySignature: verifiedSignature,
-      }),
+    () => recoverLatestFromPlaintextDocuments([root, ext1, ext2], acknowledgedLatest),
     /extension chunking profile must match the locked chain profile/,
   );
 });
