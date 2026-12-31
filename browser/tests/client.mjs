@@ -62,11 +62,23 @@ try {
       const screen = page.locator(".xterm-screen");
       const bounds = await screen.boundingBox();
       const rowHeight = bounds.height / size.height;
-      const wheelCount = () =>
+      async function waitForMessage(matches, expected) {
+        const signal = AbortSignal.timeout(5000);
+        try {
+          while (!matches()) await once(received, "message", { signal });
+        } catch (cause) {
+          throw new Error("Missing " + expected + " in " + JSON.stringify(messages), { cause });
+        }
+      }
+      const inputs = () =>
         messages
           .filter(([type]) => type === "stdin")
-          .flatMap(([, data]) => data.split("\x1b").filter((part) => /^\[<6[45];/.test(part)))
-          .length;
+          .map(([, data]) => data)
+          .join("");
+      const wheelCount = () =>
+        inputs()
+          .split("\x1b")
+          .filter((part) => /^\[<6[45];/.test(part)).length;
       const before = wheelCount();
       await screen.dispatchEvent("wheel", {
         deltaY: rowHeight * 20,
@@ -76,9 +88,7 @@ try {
         bubbles: true,
         cancelable: true,
       });
-      await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-      );
+      await waitForMessage(() => wheelCount() >= before + 20, "20 wheel reports");
       assert.equal(
         wheelCount() - before,
         20,
@@ -94,25 +104,10 @@ try {
           bubbles: true,
           cancelable: true,
         });
-      await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-      );
+      await waitForMessage(() => wheelCount() >= count + 4, "4 trackpad reports");
       assert.equal(wheelCount() - count, 4, "Small trackpad movements must accumulate");
-      const inputs = () =>
-        messages
-          .filter(([type]) => type === "stdin")
-          .map(([, data]) => data)
-          .join("");
-      async function expectInput(text) {
-        const signal = AbortSignal.timeout(5000);
-        try {
-          while (!inputs().includes(text)) await once(received, "message", { signal });
-        } catch (error) {
-          throw new Error(`Missing input ${JSON.stringify(text)} in ${JSON.stringify(inputs())}`, {
-            cause: error,
-          });
-        }
-      }
+      const expectInput = (text) =>
+        waitForMessage(() => inputs().includes(text), JSON.stringify(text));
       await page.mouse.click(bounds.x + 100, bounds.y + 100);
       await expectInput("\x1b[<0;");
       await page.keyboard.type("abc");
@@ -138,11 +133,12 @@ try {
         ["/download/file-key", "_blank", "noopener"],
       ]);
       await page.setViewportSize({ width: 800, height: 500 });
-      await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      const resized = () => messages.findLast(([type]) => type === "resize")[1];
+      await waitForMessage(
+        () => resized().width < size.width && resized().height < size.height,
+        "smaller terminal size",
       );
-      const resized = messages.filter(([type]) => type === "resize").at(-1)[1];
-      assert.ok(resized.width < size.width && resized.height < size.height);
+      assert.equal(wheelCount() - before, 24, "No extra scroll reports");
       await route.close();
       await page.locator("body.-closed").waitFor();
       assert.deepEqual(errors, []);
