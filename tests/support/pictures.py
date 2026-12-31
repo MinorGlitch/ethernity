@@ -39,7 +39,8 @@ from tests.support.new_place_tasks import RebuildDesk, RestoreDesk, open_rebuild
 from tests.support.opened_backup import with_files
 from tests.support.runs import NEW_FOLDER, OpenRun, backup_job, held_backup, open_run
 from tests.support.samples import ARCHIVE, CHOSEN, FILES, MANY_FILES, SECRET, UNREADABLE, Size
-from tests.support.screens import HeldBackupCount, NewBackup, made_up_backup_count, open_new_backup
+from tests.support.screens import NewBackup, made_up_backup_count, open_new_backup
+from tests.support.waiting import PATIENCE
 
 
 def assert_svg_snapshot(
@@ -148,23 +149,33 @@ async def photograph(desk: Desk, *, at_work: Sequence[str] = ()) -> str:
     ``at_work`` names the groups of workers that the test itself holds back.
     """
 
-    await _wait_until_drawn(desk, at_work)
-    return desk.app.export_screenshot(title="ethernity", simplify=True)
-
-
-async def _wait_until_drawn(desk: Desk, at_work: Sequence[str]) -> None:
     app = desk.app
     app.animation_level = "none"
     for field in app.screen.query(Input):
         field.cursor_blink = False
-    before = None
-    while (now := app.export_screenshot(title="ethernity", simplify=True)) != before:
-        before = now
-        await desk.until(
-            lambda: all(work.is_finished or work.group in at_work for work in app.workers),
-            "the desk to finish its work",
+
+    before = ""
+    now = ""
+    try:
+        async with asyncio.timeout(PATIENCE):
+            while True:
+                await desk.until(
+                    lambda: all(work.is_finished or work.group in at_work for work in app.workers),
+                    "the desk to finish its work",
+                )
+                await desk.settle()
+                before, now = now, app.export_screenshot(title="ethernity", simplify=True)
+                if now == before:
+                    return now
+    except TimeoutError:
+        busy = [w.group for w in app.workers if not w.is_finished]
+        at = next(
+            (i for i, (a, b) in enumerate(zip(before, now, strict=False)) if a != b),
+            min(len(before), len(now)),
         )
-        await desk.settle()
+        raise AssertionError(
+            f"Unstable screenshot after {PATIENCE}s, workers {busy}, first SVG difference at {at}"
+        ) from None
 
 
 # New backup, with real files in a home folder that has no other name than "~"
@@ -238,11 +249,7 @@ async def pictured_backup(
         options = {"count": count_pages} | options
         marked = [records / name for name in chosen]
         async with open_new_backup(records, marked=marked, size=size, **options) as backup:
-            try:
-                yield backup
-            finally:
-                if isinstance(options["count"], HeldBackupCount):
-                    options["count"].finish_all()
+            yield backup
 
 
 # The run, from its last look to its end

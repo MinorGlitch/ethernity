@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
-from unittest import mock
 
 import pytest
 from textual import on
@@ -19,6 +18,7 @@ from ethernity.app.desk.opening.backup_snapshot import (
     BackupSource,
     OpenBackupSnapshot,
     OpenProblem,
+    OpenStep,
     Way,
 )
 from ethernity.app.desk.opening.read_files import Began, Expected, FileCodes
@@ -666,28 +666,32 @@ async def test_the_focus_goes_along_when_another_panel_comes_in_front(tmp_path: 
 
 
 @on_the_desk
-async def test_what_was_found_comes_after_every_step_of_the_reading(tmp_path: Path) -> None:
-    steps = 40 * tuple(steps_of(photos()))
-    order: list[str] = []
+async def test_what_was_found_comes_after_every_step_of_the_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps = list(steps_of(photos()))
+    found = locked_snapshot()
+    host = Host()
+    backup = host.opened_backup
+    note = backup.note
+    seen: list[OpenStep] = []
 
     def read(reading: BackupReading) -> OpenBackupSnapshot:
         assert reading.tell is not None
         for step in steps:
             reading.tell(step)
-        return locked_snapshot()
+        return found
 
-    host = Host()
-    backup = host.opened_backup
-    note, store = backup.note, backup.store
-    with (
-        mock.patch.object(backup, "note", lambda step: (order.append("step"), note(step))),
-        mock.patch.object(
-            backup, "store", lambda *found: (order.append("found"), store(*found))[1]
-        ),
-    ):
-        async with open_backup(tmp_path, read=read, source=_source(tmp_path), host=host) as opened:
-            await opened.wait_to_see("signed, locked", "Backup 8 pages")
-            assert order == ["step"] * len(steps) + ["found"]
+    def observe(step: OpenStep) -> None:
+        assert backup.snapshot is None
+        note(step)
+        seen.append(step)
+
+    monkeypatch.setattr(backup, "note", observe)
+    async with open_backup(tmp_path, read=read, source=_source(tmp_path), host=host) as opened:
+        await opened.wait_to_see("signed, locked", "Backup 8 pages")
+        assert backup.snapshot == found
+        assert seen == steps
 
 
 @on_the_desk

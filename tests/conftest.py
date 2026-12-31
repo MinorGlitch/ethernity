@@ -10,7 +10,6 @@ import pytest
 
 from ethernity.core import app_paths
 from tests.support.commands import app_folders, home_environment
-from tests.support.waiting import WAITS, pause_until_calm, use_an_exact_process_clock
 
 # For the real app in other processes. The first setup and the question about new versions would
 # cover its Home.
@@ -24,40 +23,12 @@ _TEST_NUMBERS = itertools.count(1)
 os.environ.update(app_folders(_RUN_FOLDER))
 # On macOS no variable names the folder of the logs.
 app_paths.user_log_dir = lambda *_args, **_options: str(_RUN_FOLDER / "logs")
-# Before any test pauses: on Windows a pause would end while the app still works.
-_PROCESS_CLOCK = use_an_exact_process_clock()
-# A pause of a test ends when the app is calm, also where the machine is busy.
-pause_until_calm()
 
 pytest_plugins = ("tests.support.backups", "tests.support.documents")
 
 
-def pytest_report_header() -> list[str]:
-    return [_PROCESS_CLOCK] if _PROCESS_CLOCK else []
-
-
-def pytest_sessionfinish(session: pytest.Session) -> None:
-    """A worker of a split run hands its count of waits to the run."""
-    to_the_run = getattr(session.config, "workeroutput", None)
-    if to_the_run is not None:
-        to_the_run["waits"] = WAITS.counted
-
-
 def pytest_unconfigure() -> None:
     _RUN.cleanup()
-
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_testnodedown(node: object) -> None:
-    WAITS.add(tuple(getattr(node, "workeroutput", {}).get("waits", (0, 0))))
-
-
-def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    waits, given_up = WAITS.counted
-    if waits:
-        terminalreporter.write_line(
-            f"waits for a calm app: {waits}, of which {given_up} gave up at their longest time"
-        )
 
 
 @pytest.fixture(scope="session")

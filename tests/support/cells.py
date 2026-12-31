@@ -40,9 +40,8 @@ from ethernity.app.desk.widgets.controls import DocumentList, FileTree, ValueRow
 from ethernity.app.desk.widgets.dialogs import DeskScreen
 from ethernity.app.desk.widgets.key_row import KeyRow
 from ethernity.jobs.shared.documents import DocumentKind
-from tests.support.desk import Desk
+from tests.support.desk import Desk, open_desk
 from tests.support.samples import Size
-from tests.support.waiting import HANDLED, hear_every_message
 
 SAMPLE_PAGE = PageSketch(
     width_mm=210,
@@ -162,21 +161,13 @@ class OpenStand:
 @asynccontextmanager
 async def stand(*controls: Widget, size: tuple[int, int] = (120, 36)) -> AsyncIterator[OpenStand]:
     """Open the desk with only these controls on it."""
-    changed = asyncio.Event()
-
-    def note(message: Message) -> None:
-        HANDLED.note(message)
-        changed.set()
-
     app = DeskApp(TaskModels.fresh(SettingsTaskState()))
-    hear_every_message(note)
-    async with app.run_test(size=size, notifications=True, message_hook=note) as pilot:
-        desk = Desk(app, pilot, changed)
+    async with open_desk(app, size=size) as desk:
         screen = Stand(*controls)
         await desk.show(screen)
         # A test reads the stand at once, so all of it is drawn before, the keys too.
         await desk.settle()
-        yield OpenStand(screen, desk, pilot)
+        yield OpenStand(screen, desk, desk.pilot)
 
 
 PAPER, INK = "#fbf6ef", "#0b1a26"

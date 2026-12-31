@@ -18,6 +18,7 @@ from ethernity.app.desk.preferences import (
     read_settings_file,
     save_settings,
 )
+from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
 from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.desk import on_the_desk
 from tests.support.samples import SMALLEST_WINDOW
@@ -236,10 +237,14 @@ async def test_the_page_beside_them_is_of_the_chosen_design(tmp_path: Path) -> N
         await settings.wait_to_see("Sentinel A4", "Recovery guide", "Shards")
         await settings.press("tab", "left")
 
+        await settings.wait_until_saved("render_style", "maritime")
+        await settings.wait_to_see("Maritime A4")
+        preview = settings.desk.app.screen.query_one(PageView)
+        expected = page_sketch("maritime", "A4", PrintedDocument("backup"))
         await settings.desk.until(
-            lambda: settings.saved("render_style") != "sentinel", "another design"
+            lambda: preview.document is not None and preview.document.page == expected,
+            "the Maritime main document",
         )
-        await settings.wait_until_gone("Sentinel A4")
 
 
 @on_the_desk

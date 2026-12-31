@@ -275,15 +275,15 @@ async def test_a_count_that_fails_during_the_final_folder_check_stops_review(
 @on_the_desk
 async def test_the_design_and_the_paper_go_round_with_the_keys(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path) as desk:
-        await desk.wait_to_see("Sentinel A4", "about 9")
+        await desk.wait_to_see("Sentinel A4", "Recovery guide", "about 9")
         await desk.click("Recovery guide")
         await desk.wait_to_see("s paper size", "about 2")
         await desk.press("right")
-        await desk.wait_until_gone("Sentinel")
+        await desk.wait_to_see("‹ Archive › A4", "about 2")
+        assert desk.state.design == "archive"
         await desk.press("s")
-        await desk.wait_to_see("Letter")
+        await desk.wait_to_see("‹ Archive › Letter", "about 2")
         assert desk.state.paper_size == "LETTER"
-        assert desk.state.design != "sentinel"
 
 
 @on_the_desk

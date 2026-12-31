@@ -62,13 +62,12 @@ async def test_the_saved_pdfs_open_the_backup() -> None:
 async def test_each_sheet_gets_its_tick_when_it_was_read_and_the_files_come_last(
     check: Check,
 ) -> None:
-    check.answer.clear()
     async with open_check(papers=papers_of(1, 2, 3)) as dialog:
-        await dialog.test_the_pdfs()
-        await dialog.wait_to_see("✓ Shard 1", "✓ Shard 2", "Shard 3")
-        assert not dialog.sees("✓ Shard 3")
-        assert not dialog.sees("✓ Backup") and not dialog.sees("will.pdf")
-        check.answer.set()
+        with check.held():
+            await dialog.test_the_pdfs()
+            await dialog.wait_to_see("✓ Shard 1", "✓ Shard 2", "Shard 3")
+            assert not dialog.sees("✓ Shard 3")
+            assert not dialog.sees("✓ Backup") and not dialog.sees("will.pdf")
         await dialog.wait_to_see("The PDFs open the backup", "3 files came out, with 2 shards.")
         await dialog.wait_to_see(*(path.rpartition("/")[2] for path, _ in CAME_OUT))
 
@@ -99,12 +98,11 @@ async def test_what_a_test_has_shown_is_gone_when_the_next_one_starts(check: Che
         await dialog.test_the_pdfs()
         await dialog.wait_to_see("✓ Shard 2", "will.pdf")
         check.sheets = ()
-        check.answer.clear()
-        await dialog.press("enter")
-        await dialog.wait_to_see("Testing the PDFs")
-        await dialog.wait_until_gone("✓ Shard 1")
-        assert not dialog.sees("will.pdf")
-        check.answer.set()
+        with check.held():
+            await dialog.press("enter")
+            await dialog.wait_to_see("Testing the PDFs")
+            await dialog.wait_until_gone("✓ Shard 1")
+            assert not dialog.sees("will.pdf")
 
 
 @on_the_desk
@@ -128,27 +126,25 @@ async def test_one_test_runs_at_a_time(check: Check) -> None:
     async with open_check() as dialog:
         await dialog.test_the_pdfs()
         await dialog.wait_to_see("The test failed")
-        check.answer.clear()
-        await dialog.press("enter", "enter", "enter")
-        await dialog.wait_to_see("Testing the PDFs")
-        await dialog.desk.until(lambda: len(check.requests) == 2, "the second test")
-        check.error = None
-        check.answer.set()
+        with check.held():
+            await dialog.press("enter", "enter", "enter")
+            await dialog.wait_to_see("Testing the PDFs")
+            await dialog.desk.until(lambda: len(check.requests) == 2, "the second test")
+            check.error = None
         await dialog.wait_to_see("The PDFs open the backup")
         assert len(check.requests) == 2
 
 
 @on_the_desk
 async def test_escape_stops_the_test_and_closes_when_it_has_ended(check: Check) -> None:
-    check.answer.clear()
     async with open_check() as dialog:
-        await dialog.test_the_pdfs()
-        await dialog.desk.until(lambda: bool(check.requests), "the test")
-        await dialog.press("escape")
-        await dialog.wait_to_see("Stopping")
-        await dialog.press("escape", "enter")
-        assert not dialog.answers
-        check.answer.set()
+        with check.held():
+            await dialog.test_the_pdfs()
+            await dialog.desk.until(lambda: bool(check.requests), "the test")
+            await dialog.press("escape")
+            await dialog.wait_to_see("Stopping")
+            await dialog.press("escape", "enter")
+            assert not dialog.answers
         assert await dialog.answer() is False
         assert check.ended.is_set()
 
@@ -160,14 +156,13 @@ async def test_a_typed_passphrase_is_used_and_shown_nowhere(check: Check) -> Non
         await dialog.test_the_pdfs()
         await dialog.wait_to_see("The test needs the passphrase")
         check.error = ValueError(f"{PASSPHRASE} is wrong")
-        check.answer.clear()
-        await dialog.type_passphrase(PASSPHRASE)
-        await dialog.desk.until(lambda: len(check.requests) == 2, "the second test")
-        assert check.requests[-1].passphrase == PASSPHRASE
-        workers = [f"{worker.name} {worker.description}" for worker in dialog.host.workers]
-        assert "Test what was saved" in " ".join(workers)
-        assert PASSPHRASE not in " ".join(workers)
-        check.answer.set()
+        with check.held():
+            await dialog.type_passphrase(PASSPHRASE)
+            await dialog.desk.until(lambda: len(check.requests) == 2, "the second test")
+            assert check.requests[-1].passphrase == PASSPHRASE
+            workers = [f"{worker.name} {worker.description}" for worker in dialog.host.workers]
+            assert "Test what was saved" in " ".join(workers)
+            assert PASSPHRASE not in " ".join(workers)
         await dialog.wait_to_see("The test failed", "can't be opened with these PDFs")
         assert not dialog.sees(PASSPHRASE)
         assert "show the error" not in dialog.keys

@@ -261,11 +261,17 @@ async def test_the_keys_say_how_the_rest_of_a_full_result_is_reached(tmp_path: P
         await run.wait_to_see("pgdn read on")
         assert not run.sees("Keep the shards in different places")
         assert not run.sees("pgup")
+        seen: set[str] = set()
         while run.sees("pgdn read on"):
+            assert run.desk.text not in seen, "pagedown stopped making progress"
+            seen.add(run.desk.text)
             await run.press("pagedown")
             await run.desk.settle()
         assert run.sees("Keep the shards in different places", "pgup read back", "enter go")
+        seen.clear()
         while run.sees("pgup read back"):
+            assert run.desk.text not in seen, "pageup stopped making progress"
+            seen.add(run.desk.text)
             await run.press("pageup")
             await run.desk.settle()
         assert run.sees("Your backup is ready", "pgdn read on")

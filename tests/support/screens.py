@@ -105,27 +105,29 @@ class HeldBackupCount:
 
     def __init__(self, count: Callable[[BackupRequest], BackupCount] | None = None) -> None:
         self._count = count
-        self.states: list[BackupRequest] = []
-        self._ends: list[Event] = []
+        self._counts: list[tuple[BackupRequest, Event]] = []
         self._all = False
 
     def __call__(self, state: BackupRequest) -> BackupCount:
         end = Event()
-        self.states.append(state)
-        self._ends.append(end)
+        self._counts.append((state, end))
         if not self._all:
             wait_for_the_test(end, "the count of the pages")
         if self._count is not None:
             return self._count(state)
         return made_up_backup_count(state, pages=100 + len(state.marked))
 
+    @property
+    def states(self) -> list[BackupRequest]:
+        return [state for state, _ in self._counts]
+
     def finish(self, number: int) -> None:
-        self._ends[number].set()
+        self._counts[number][1].set()
 
     def finish_all(self) -> None:
         """Let all counts end, and later ones at once."""
         self._all = True
-        for end in self._ends:
+        for _, end in self._counts:
             end.set()
 
 
@@ -275,12 +277,18 @@ async def open_new_backup(
         mock.patch.object(design_preview, "open_documents", side_effect=open_pdfs),
     ):
         async with open_desk(host, size=size) as desk:
-            opened = NewBackup(desk, host)
-            screen = backup.Backup(host.tasks)
-            host.call_later(host.push_screen, screen, opened.answers.append)
-            await desk.until(lambda: host.screen is screen, "New backup")
-            await desk.until(lambda: opened.lit is not None, "the files")
-            yield opened
+            try:
+                opened = NewBackup(desk, host)
+                screen = backup.Backup(host.tasks)
+                host.call_later(host.push_screen, screen, opened.answers.append)
+                await desk.until(lambda: host.screen is screen, "New backup")
+                await desk.until(lambda: opened.lit is not None, "the files")
+                yield opened
+            finally:
+                if isinstance(count, HeldBackupCount):
+                    count.finish_all()
+                if isinstance(check_folder, HeldFolderCheck):
+                    check_folder.end.set()
 
 
 USUAL_NAME = "recovery_kit_qr.pdf"
@@ -375,14 +383,18 @@ async def open_kit(
         mock.patch.object(design_preview, "open_documents", side_effect=open_pdfs),
     ):
         async with open_desk(host, size=size) as desk:
-            opened = OpenKit(desk, host)
-            screen = Kit(host.tasks)
-            if shown_folder is not None:
-                screen.folder = shown_folder
-            host.call_later(host.push_screen, screen, opened.answers.append)
-            await desk.until(lambda: host.screen is screen, "Recovery kit")
-            await opened.wait_to_see("esc home")
-            yield opened
+            try:
+                opened = OpenKit(desk, host)
+                screen = Kit(host.tasks)
+                if shown_folder is not None:
+                    screen.folder = shown_folder
+                host.call_later(host.push_screen, screen, opened.answers.append)
+                await desk.until(lambda: host.screen is screen, "Recovery kit")
+                await opened.wait_to_see("esc home")
+                yield opened
+            finally:
+                if isinstance(count, HeldKitCount):
+                    count.end.set()
 
 
 BUILT_IN = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
@@ -622,6 +634,14 @@ class Check:
         self.answer = threading.Event()
         self.answer.set()
         self.ended = threading.Event()
+
+    @contextmanager
+    def held(self) -> Iterator[None]:
+        self.answer.clear()
+        try:
+            yield
+        finally:
+            self.answer.set()
 
     @classmethod
     @contextmanager

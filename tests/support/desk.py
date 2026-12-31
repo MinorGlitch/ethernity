@@ -22,6 +22,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, ParamSpec
 
 from textual import events
+from textual._context import message_hook
 from textual.keys import _character_to_key
 from textual.message import Message
 from textual.pilot import Pilot
@@ -42,7 +43,7 @@ from ethernity.app.desk.widgets.controls import FileTree
 from ethernity.app.desk.widgets.dialogs import DeskDialog
 from ethernity.app.desk.widgets.picker import Picker
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from tests.support.waiting import HANDLED, PATIENCE, hear_every_message
+from tests.support.waiting import PATIENCE, pilot_clock
 
 # The smallest window that shows the desk. Written out here, so that a change of it is noticed.
 _COLUMNS, _LINES = 116, 34
@@ -73,7 +74,7 @@ class Desk:
 
     def __init__(self, app: DeskApp, pilot: Pilot[Any], changed: asyncio.Event) -> None:
         self.app = app
-        self._pilot = pilot
+        self.pilot = pilot
         self._changed = changed
 
     # Moving about
@@ -83,7 +84,7 @@ class Desk:
         await self.until(lambda: self.closed, "the desk to close")
 
     async def resize(self, width: int, height: int) -> None:
-        await self._pilot.resize_terminal(width, height)
+        await self.pilot.resize_terminal(width, height)
         too_small = width < _COLUMNS or height < _LINES
         # A window that was too small before says so already: only its numbers are new.
         told = f"{width} x {height} now"
@@ -98,7 +99,7 @@ class Desk:
 
     async def shrink(self, width: int, height: int) -> None:
         """Make the window too small while a dialog is open that stays in one."""
-        await self._pilot.resize_terminal(width, height)
+        await self.pilot.resize_terminal(width, height)
         await self.until(lambda: self.app.size == (width, height), f"the window {width}x{height}")
 
     async def show(self, screen: Screen[Any], answer: Callable[[Any], None] | None = None) -> None:
@@ -145,7 +146,7 @@ class Desk:
         assert isinstance(button, Button)
         await self.press(key)
         screen.post_message(Button.Pressed(button))
-        await self._pilot.pause()
+        await self.pilot.pause()
 
     @property
     def _lit_file(self) -> str | None:
@@ -233,7 +234,7 @@ class Desk:
             async with asyncio.timeout(PATIENCE):
                 while (now := self.text) != before:
                     before = now
-                    await self._pilot.pause()
+                    await self.pilot.pause()
         except TimeoutError:
             raise AssertionError(
                 f"The screen still changes after {PATIENCE} seconds. Screen:\n{self.text}"
@@ -265,17 +266,17 @@ class Desk:
         with suppress(TimeoutError):
             async with asyncio.timeout(_LOOK_AGAIN):
                 await self._changed.wait()
-        await self._pilot.pause()
+        await self.pilot.pause()
 
     async def press(self, *keys: str) -> None:
         """Press keys. Only for tests about keys."""
-        await self._pilot.press(*keys)
+        await self.pilot.press(*keys)
 
     async def press_at_once(self, *keys: str) -> None:
         """Press keys so fast that all of them arrive before the first one has done anything."""
         for key in keys:
             self.app.post_message(events.Key(key, None))
-        await self._pilot.pause()
+        await self.pilot.pause()
 
     async def type(self, words: str) -> None:
         """Type into a field, as fast as it goes. Each letter is a key of its own.
@@ -292,7 +293,7 @@ class Desk:
 
     async def click(self, words: str) -> None:
         """Click on words. They must stand by themselves, in one style, exactly once."""
-        await self._pilot.click(offset=self._place(words))
+        await self.pilot.click(offset=self._place(words))
 
     async def click_at_once(self, *words: str) -> None:
         """Click so fast that all clicks arrive before the first one has done anything."""
@@ -305,7 +306,7 @@ class Desk:
                 self.app.post_message(
                     kind(None, column, line, 0, 0, button, False, False, False, column, line)
                 )
-        await self._pilot.pause()
+        await self.pilot.pause()
 
     def _place(self, words: str) -> tuple[int, int]:
         places = [
@@ -331,13 +332,17 @@ async def open_desk(
     changed = asyncio.Event()
 
     def note(message: Message) -> None:
-        HANDLED.note(message)
         watch(message)
         changed.set()
 
-    hear_every_message(note)
-    async with app.run_test(size=size, notifications=True, message_hook=note) as pilot:
-        yield Desk(app, pilot, changed)
+    # Screens pushed by the test inherit its context, not the app task's.
+    token = message_hook.set(note)
+    try:
+        with pilot_clock():
+            async with app.run_test(size=size, notifications=True, message_hook=note) as pilot:
+                yield Desk(app, pilot, changed)
+    finally:
+        message_hook.reset(token)
 
 
 @asynccontextmanager
