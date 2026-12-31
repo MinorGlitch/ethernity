@@ -134,14 +134,6 @@ def test_a_small_paper_is_drawn_small_around_the_middle_of_the_others() -> None:
     assert abs((small[0] + small[-1]) - (large[0] + large[-1])) <= 4
 
 
-def test_the_name_of_every_sheet_can_be_read() -> None:
-    cases = list(product((1, 2, 3, 5, 7), SIZES))
-    pictures = _drawn_together((_sheets(count, 1), size) for count, size in cases)
-    for (count, size), picture in zip(cases, pictures, strict=True):
-        names = [_words(picture).count(f"SHARD {number}") for number in range(1, count + 1)]
-        assert names == [1] * count, (count, size)
-
-
 # What the setup offers, on each paper that it offers.
 _COUNTS = [quorum.total for quorum in SUGGESTED_RECOVERY]
 _OFFERED = pytest.mark.parametrize("count", _COUNTS)
@@ -151,10 +143,17 @@ _ON_EACH_PAPER = pytest.mark.parametrize("paper", PAPER_NAMES)
 @_ON_EACH_PAPER
 def test_the_name_of_every_sheet_can_be_read_on_every_paper(paper: str) -> None:
     cases = list(product(_COUNTS, (*SIZES, *BETWEEN)))
+    if paper == "A4":
+        # Include single and unusually large sets outside the suggested quorums.
+        extra = (count for count in (1, 2, 3, 5, 7) if count not in _COUNTS)
+        cases.extend(product(extra, SIZES))
     pictures = _drawn_together((_sheets(count, 1, paper), size) for count, size in cases)
     for (count, size), picture in zip(cases, pictures, strict=True):
         words = _words(picture)
-        assert [n for n in range(1, count + 1) if f"SHARD {n}" not in words] == [], (count, size)
+        assert [words.count(f"SHARD {n}") for n in range(1, count + 1)] == [1] * count, (
+            count,
+            size,
+        )
 
 
 @_ON_EACH_PAPER

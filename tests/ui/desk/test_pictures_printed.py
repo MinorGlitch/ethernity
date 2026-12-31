@@ -99,7 +99,8 @@ def _draw(pages: Iterable[Asked]) -> list[Drawing]:
     asked = list(pages)
 
     async def run() -> list[Drawing]:
-        views = {(each.width, each.numbered): PageView() for each in asked}
+        sizes = dict.fromkeys((each.width, each.numbered) for each in asked)
+        views = {size: PageView() for size in sizes}
         for (width, numbered), view in views.items():
             # Behind a page without a number there are two more, each a column further.
             view.styles.width = width if numbered else width + 2
@@ -214,26 +215,27 @@ def _only_cards_of(asked: Asked) -> Asked:
 # The codes
 
 
-@pytest.mark.parametrize("numbered", [False, True])
+TWELVE_CODES = ("archive", "ledger", "maritime")
+
+
+def _assert_even_grid(codes: Sequence[Region], *, twelve: bool = False) -> None:
+    assert len({side for code in codes for side in code.size}) == 1
+    columns = sorted({code.x for code in codes})
+    rows = sorted({code.y for code in codes})
+    if twelve:
+        assert len(codes) == len(columns) * len(rows) == 12
+        assert len(columns) > 1 and len(rows) > 1
+    for positions in (columns, rows):
+        assert len({b - a for a, b in pairwise(positions)}) <= 1
+
+
 @pytest.mark.parametrize("paper", ["A4", "Letter"])
-@pytest.mark.parametrize("design", ["archive", "ledger", "maritime"])
-def test_twelve_codes_have_one_size_and_the_same_gaps_everywhere(
-    design: str, paper: str, numbered: bool
-) -> None:
+@pytest.mark.parametrize("design", TWELVE_CODES)
+def test_numbered_page_has_twelve_evenly_spaced_codes(design: str, paper: str) -> None:
     page = _sketch(design, paper=paper)
     assert len(page.codes) == 12
-    pictures = _draw(Asked(page, width, numbered=numbered) for width in WIDTHS)
-    uneven: dict[int, object] = {}
-    for width, picture in zip(WIDTHS, pictures, strict=True):
-        codes = _codes(picture, page)
-        columns, rows = (sorted({place[axis] for place in codes}) for axis in (0, 1))
-        sizes = {code.size for code in codes}
-        gaps = [{b - a for a, b in pairwise(line)} for line in (columns, rows)]
-        whole = len(codes) == len(columns) * len(rows) == 12
-        square = all(across == down for across, down in sizes)
-        if not (whole and square and len(sizes) == 1 and [len(each) for each in gaps] == [1, 1]):
-            uneven[width] = (len(codes), sizes, gaps)
-    assert not uneven
+    for picture in _draw(Asked(page, width, numbered=True) for width in WIDTHS):
+        _assert_even_grid(_codes(picture, page), twelve=True)
 
 
 def _have_rows_and_columns(page: PageSketch) -> bool:
@@ -243,24 +245,15 @@ def _have_rows_and_columns(page: PageSketch) -> bool:
     return len(columns) > 1 and len(rows) > 1 and len(sizes) == 1
 
 
-@pytest.mark.parametrize("paper", ["A4", "Letter"])
-@pytest.mark.parametrize("design", DESIGNS)
-def test_no_text_touches_the_codes_that_stand_in_rows_and_columns(design: str, paper: str) -> None:
-    sketches = [_sketch(design, kind, n, paper) for kind in ("backup", "kit") for n in (1, 2)]
-    pages = [page for page in sketches if page.codes and _have_rows_and_columns(page)]
-    assert pages
-    asked = [Asked(page, width) for page in pages for width in WIDTHS]
-    pictures, bare = _draw_apart(asked, map(_only_cards_of, asked))
-    touched = set()
-    for each, picture, cards in zip(asked, pictures, bare, strict=True):
-        of_codes = set(shades(each.page))
-        for code in _codes(picture, each.page):
-            for edge in _edges_around(code):
-                beside = _colours_in(picture, edge)
-                is_free = not {colour for row in beside for colour in row} & of_codes
-                if not is_free or beside != _colours_in(cards, edge):
-                    touched.add((each.page.title, each.page.page_number, each.width, edge))
-    assert not touched
+def _assert_clear_edges(
+    picture: Drawing, cards: Drawing, page: PageSketch, codes: Sequence[Region]
+) -> None:
+    inks = set(shades(page))
+    for code in codes:
+        for edge in _edges_around(code):
+            beside = _colours_in(picture, edge)
+            assert not {colour for row in beside for colour in row} & inks, edge
+            assert beside == _colours_in(cards, edge), edge
 
 
 def _edges_around(code: Region) -> list[Region]:
@@ -272,26 +265,6 @@ def _edges_around(code: Region) -> list[Region]:
         Region(x - 1, y, 1, height),
         Region(code.right, y, 1, height),
     ]
-
-
-@pytest.mark.parametrize("paper", PAPERS)
-@pytest.mark.parametrize("design", DESIGNS)
-def test_codes_that_are_printed_in_one_size_have_one_size_and_one_step(
-    design: str, paper: str
-) -> None:
-    sketches = [_sketch(design, kind, n, paper) for kind in ("backup", "kit") for n in (1, 2)]
-    asked = [Asked(page, width) for page in sketches if page.codes for width in (*WIDTHS, 80, 100)]
-    uneven = set()
-    for each, picture in zip(asked, _draw(asked), strict=True):
-        codes = _codes(picture, each.page)
-        assert len(codes) == len(each.page.codes)
-        for group in _by_printed_size(each.page, codes):
-            columns, rows = (sorted({code[axis] for code in group}) for axis in (0, 1))
-            steps = [{b - a for a, b in pairwise(places)} for places in (columns, rows)]
-            sides = {side for code in group for side in code.size}
-            if len(sides) > 1 or max(map(len, steps)) > 1:
-                uneven.add((each.page.page_number, each.width))
-    assert not uneven
 
 
 def _by_printed_size(page: PageSketch, codes: Sequence[Region]) -> list[list[Region]]:
@@ -1170,19 +1143,122 @@ def _off_the_paper(halves: Sequence[Sequence[str]]) -> set[Cell]:
     }
 
 
+# Draw each static page once per design and paper. Keep the cards-only reference
+# beside the original so text and code clearance can use the same pair.
+PAGE_WIDTHS = (22, 26, 40, 60)
+PRINT_WIDTHS = (*WIDTHS, 80, 100)
+
+
 @pytest.mark.parametrize("paper", PAPERS)
 @pytest.mark.parametrize("design", DESIGNS)
-def test_nothing_can_hardly_be_told_from_the_paper(design: str, paper: str) -> None:
-    sketches = {(_sketch(design, kind, n, paper), kind) for kind in KINDS for n in (1, 2, 3)}
-    # Of some documents no page of this number has marks.
-    pages = [(page, kind) for page, kind in sketches if page.marks]
-    asked = [Asked(page, width, kind) for page, kind in pages for width in (*WIDTHS, 80, 100)]
+def test_printed_pages(design: str, paper: str, subtests: pytest.Subtests) -> None:
+    pages = {(kind, n): _sketch(design, kind, n, paper) for kind in KINDS for n in (1, 2, 3)}
+    sizes = [Asked(page, w, kind) for (kind, _), page in pages.items() for w in PAGE_WIDTHS]
+    marked = [
+        Asked(page, w, kind)
+        for (kind, _), page in pages.items()
+        if page.marks
+        for w in PRINT_WIDTHS
+    ]
+    # Exercise the default document kind for both grids. The title checks use the actual kind.
+    codes = [
+        Asked(page, w)
+        for (kind, n), page in pages.items()
+        if kind in ("backup", "kit") and n <= 2 and page.codes
+        for w in PRINT_WIDTHS
+    ]
+    titles, grids = [], []
+    if paper != "A5":
+        titles = [
+            Asked(page, w, kind)
+            for (kind, n), page in pages.items()
+            if (n <= 2 and page.marks) or (kind, n) == ("kit", 3)
+            for w in WIDTHS
+        ]
+        grids = [
+            item for item in codes if item.width in WIDTHS and _have_rows_and_columns(item.page)
+        ]
+
+    references = {item: _only_cards_of(item) for item in (*titles, *grids)}
+    requests = dict.fromkeys(chain(sizes, marked, codes, references, references.values()))
+    drawings = dict(zip(requests, _draw(requests), strict=True))
+
+    with subtests.test("page size and title"):
+        _assert_page_sizes(sizes, drawings)
+    with subtests.test("contrast"):
+        _assert_visible_ink(marked, drawings)
+
+    tiles = {item: _codes(drawings[item], item.page) for item in codes}
+    with subtests.test("code sizes and spacing"):
+        for item, found in tiles.items():
+            assert len(found) == len(item.page.codes), (item.page.title, item.width)
+            for group in _by_printed_size(item.page, found):
+                _assert_even_grid(group)
+
+    if paper == "A5":
+        return
+    if design in TWELVE_CODES:
+        with subtests.test("complete grid of twelve"):
+            first = pages["backup", 1]
+            assert len(first.codes) == 12
+            for width in WIDTHS:
+                _assert_even_grid(tiles[Asked(first, width)], twelve=True)
+    with subtests.test("text beside codes"):
+        assert grids
+        for item in grids:
+            _assert_clear_edges(drawings[item], drawings[references[item]], item.page, tiles[item])
+
+    with subtests.test("title backgrounds"):
+        last = pages["kit", 3]
+        assert last.title == "RECOVERY KIT" and not last.codes
+        _assert_title_backgrounds(titles, drawings, references)
+    for kind in ("backup", "kit"):
+        with subtests.test("codes below the title", kind=kind):
+            _assert_codes_below_title(pages[kind, 1], kind, drawings, tiles)
+
+
+def _assert_page_sizes(sizes: Sequence[Asked], drawings: Mapping[Asked, Drawing]) -> None:
+    for item in dict.fromkeys(sizes):
+        picture = drawings[item]
+        where = item.kind, item.page.page_number, item.width
+        assert {len(row) for row in picture.halves} == {item.width}, where
+        assert len(picture.halves) == _rows_of(item.page, item.width), where
+        assert len(_titles(picture, item.page)) == 1, where
+
+
+def _assert_title_backgrounds(
+    titles: Sequence[Asked], drawings: Mapping[Asked, Drawing], references: Mapping[Asked, Asked]
+) -> None:
+    for item in titles:
+        picture, cards = drawings[item], drawings[references[item]]
+        (title,) = _titles(picture, item.page)
+        around = title.grow((0, 1, 0, 1))
+        where = item.kind, item.page.page_number, item.width
+        assert _colours_in(picture, around) == _colours_in(cards, around), where
+
+
+def _assert_codes_below_title(
+    page: PageSketch,
+    kind: DocumentKind,
+    drawings: Mapping[Asked, Drawing],
+    tiles: Mapping[Asked, list[Region]],
+) -> None:
+    for width in WIDTHS:
+        item = Asked(page, width, kind)
+        picture = drawings[item]
+        (title,) = _titles(picture, page)
+        found = tiles[item] if item in tiles else _codes(picture, page)
+        assert min(code.y for code in found) >= title.bottom, width
+
+
+def _assert_visible_ink(marked: Sequence[Asked], drawings: Mapping[Asked, Drawing]) -> None:
     pale = set()
-    for each, picture in zip(asked, _draw(asked), strict=True):
-        assert each.page.paper is not None
-        for colour in _beside_paper(picture, each.page.paper):
-            if _apart(colour, each.page.paper) < HARDLY_SEEN:
-                pale.add((each.kind, each.page.page_number, each.width, colour))
+    for each in dict.fromkeys(marked):
+        page = each.page
+        assert page.paper is not None
+        for colour in _beside_paper(drawings[each], page.paper):
+            if _apart(colour, page.paper) < HARDLY_SEEN:
+                pale.add((each.kind, page.page_number, each.width, colour))
     assert not pale
 
 
@@ -1202,56 +1278,6 @@ def _apart(one: str, other: str) -> int:
 
 
 # The title and the last line
-
-
-def _struck_through(asked: list[Asked]) -> set[tuple[DocumentKind, int, int]]:
-    """The pages with more than paper or a card behind the title or right beside it."""
-    pictures, bare = _draw_apart(asked, map(_only_cards_of, asked))
-    struck = set()
-    for each, picture, cards in zip(asked, pictures, bare, strict=True):
-        (title,) = _titles(picture, each.page)
-        around = title.grow((0, 1, 0, 1))
-        if _colours_in(picture, around) != _colours_in(cards, around):
-            struck.add((each.kind, each.page.page_number, each.width))
-    return struck
-
-
-@pytest.mark.parametrize("paper", ["A4", "Letter"])
-@pytest.mark.parametrize("design", DESIGNS)
-def test_nothing_goes_through_the_title(design: str, paper: str) -> None:
-    asked = [
-        Asked(page, width, kind)
-        for kind in KINDS
-        for number in (1, 2)
-        if (page := _sketch(design, kind, number, paper)).marks
-        for width in WIDTHS
-    ]
-    assert not _struck_through(asked)
-
-
-@pytest.mark.parametrize("paper", ["A4", "Letter"])
-@pytest.mark.parametrize("design", DESIGNS)
-def test_nothing_goes_through_the_title_of_the_last_page_of_a_kit(design: str, paper: str) -> None:
-    """It is a page of instructions, and its design prints no title where this one stands."""
-    page = _sketch(design, "kit", 3, paper)
-    assert page.title == "RECOVERY KIT" and not page.codes
-    assert not _struck_through([Asked(page, width, "kit") for width in WIDTHS])
-
-
-@pytest.mark.parametrize("paper", ["A4", "Letter"])
-@pytest.mark.parametrize("kind", ["backup", "kit"])
-@pytest.mark.parametrize("design", DESIGNS)
-def test_no_code_stands_in_the_line_of_the_title(
-    design: str, kind: DocumentKind, paper: str
-) -> None:
-    page = _sketch(design, kind, paper=paper)
-    pictures = _draw(Asked(page, width, kind) for width in WIDTHS)
-    too_high = set()
-    for width, picture in zip(WIDTHS, pictures, strict=True):
-        (title,) = _titles(picture, page)
-        if min(code.y for code in _codes(picture, page)) < title.bottom:
-            too_high.add(width)
-    assert not too_high
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -1477,21 +1503,6 @@ def test_a_printed_sheet_shows_the_place_of_the_passphrase_and_its_number(design
         assert block == list(range(2 * line, 2 * line + 8))
         assert block[-1] < len(picture.halves) - 2
         assert picture.letters[-1].strip() == "PAGE 1 / 1"
-
-
-@pytest.mark.parametrize("paper", ["A4", "Letter", "A5"])
-@pytest.mark.parametrize("design", DESIGNS)
-def test_every_page_of_every_document_can_be_drawn(design: str, paper: str) -> None:
-    asked = [
-        Asked(_sketch(design, kind, number, paper), width, kind)
-        for kind in KINDS
-        for number in (1, 2, 3)
-        for width in (22, 26, 40, 60)
-    ]
-    for each, picture in zip(asked, _draw(asked), strict=True):
-        assert {len(row) for row in picture.halves} == {each.width}
-        assert len(picture.halves) == _rows_of(each.page, each.width)
-        assert len(_titles(picture, each.page)) == 1
 
 
 # A page that is too narrow to be drawn as it is printed

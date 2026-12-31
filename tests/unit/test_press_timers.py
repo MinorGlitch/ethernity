@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 
 import pytest
 from textual.containers import Container
-from textual.widget import Widget
 
 from ethernity.app.desk.pictures.press import (
     KeyTestPicture,
@@ -24,37 +23,27 @@ from tests.support.samples import HIGH_WINDOW
 pytestmark = pytest.mark.slow
 
 
-class _Steps:
-    """How often each picture was stepped on."""
-
-    def __init__(self) -> None:
-        self.of: dict[Widget, int] = {}
-
-    def count(self, widget: Widget) -> None:
-        self.of[widget] = self.of.get(widget, 0) + 1
-
-
 class _Grid(PageGrid):
-    steps = _Steps()
+    steps = 0
 
     def step_on(self) -> None:
-        self.steps.count(self)
+        self.steps += 1
         super().step_on()
 
 
 class _Test(KeyTestPicture):
-    steps = _Steps()
+    steps = 0
 
     def step_on(self) -> None:
-        self.steps.count(self)
+        self.steps += 1
         super().step_on()
 
 
 class _Press(Press):
-    steps = _Steps()
+    steps = 0
 
     def step_on(self) -> None:
-        self.steps.count(self)
+        self.steps += 1
         super().step_on()
 
 
@@ -73,16 +62,16 @@ async def _beside_a_moving_one(
 
         async def runs() -> bool:
             await _steps(opened, metronome, 2)
-            before = picture.steps.of.get(picture, 0)
+            before = picture.steps
             await _steps(opened, metronome, 4)
-            return picture.steps.of.get(picture, 0) > before
+            return picture.steps > before
 
         yield runs
 
 
 async def _steps(opened: OpenStand, metronome: _Test, count: int) -> None:
-    last = metronome.steps.of.get(metronome, 0) + count
-    await opened.desk.until(lambda: metronome.steps.of.get(metronome, 0) >= last, "a few moments")
+    last = metronome.steps + count
+    await opened.desk.until(lambda: metronome.steps >= last, "a few moments")
 
 
 def _pdfs(checked: int) -> tuple[PdfPlaces, ...]:

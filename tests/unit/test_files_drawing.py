@@ -392,9 +392,12 @@ def test_a_path_that_is_cut_keeps_what_tells_it_from_the_others() -> None:
 
 def test_files_of_one_name_in_two_folders_keep_their_folders_apart() -> None:
     files = tuple((f"photos/{year}/cover.jpg", 9) for year in range(2015, 2025))
-    for size in EVERY_ROOM:
-        words = words_of(still(saved(files), size))
-        assert "cover" not in words or "2015/" in words, size
+    pictures = stills((saved(files), size) for size in EVERY_ROOM)
+    for size, cells in zip(EVERY_ROOM, pictures, strict=True):
+        words = words_of(cells)
+        assert re.findall(r"photos/(\d{4})/", words) == [str(y) for y in range(2015, 2025)], size
+        if size == LARGE_ROOM:
+            assert words.count("cover.jpg") == len(files)
 
 
 def test_a_name_with_wide_letters_or_signs_of_a_terminal_stays_in_its_place() -> None:
@@ -463,11 +466,11 @@ def test_too_many_folders_are_counted_and_a_dot_says_how_many_files_it_is() -> N
 
 
 @pytest.mark.parametrize("size", TINY, ids=size_id)
-@pytest.mark.parametrize("files", SETS.values(), ids=SETS)
-def test_it_draws_in_the_smallest_room(size: tuple[int, int], files: Files) -> None:
-    still(saved(files), size)
-    still(FilesFacts(files, 1, "running"), size)
-    still(FilesFacts(), size)
+def test_it_draws_in_the_smallest_room(size: tuple[int, int]) -> None:
+    facts = [FilesFacts()]
+    for files in SETS.values():
+        facts.extend((saved(files), FilesFacts(files, 1, "running")))
+    stills((state, size) for state in facts)
 
 
 # How far the run is

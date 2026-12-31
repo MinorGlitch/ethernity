@@ -860,11 +860,11 @@ def test_without_sketches_the_paper_is_a4() -> None:
 
 
 @pytest.mark.parametrize("size", [*ROOMS, (30, 6), (12, 5), (9, 3), (1, 1)], ids=size_id)
-def test_the_paperfills_its_room_exactly_whatever_it_shows(size: tuple[int, int]) -> None:
+def test_the_paper_fills_its_room_exactly_whatever_it_shows(size: tuple[int, int]) -> None:
     wrong = _shard(2, fault=FROM_ANOTHER)
     many = [_shard(number) for number in range(3, 40)]
     note = "Any 9 of shards 2-12"
-    for facts in (
+    cases = (
         PapersFacts(),
         PapersFacts(gathered=True),
         PapersFacts(_pages(300, without=4)),
@@ -872,10 +872,21 @@ def test_the_paperfills_its_room_exactly_whatever_it_shows(size: tuple[int, int]
         _gathered(_shard(1), wrong, *many, places=("any shard",) * 50, note=note),
         _gathered(*many, wrong, wrong, *map(_coming, range(1, 9)), places=("any shard",) * 2),
         PapersFacts((_page(1, ODD_NAMES[1], tone="asks"),) * 300),
-    ):
-        for sketches in (PaperSketches(), PaperSketches(first_page=SAMPLE_PAGE)):
-            letters = _drawn(facts, size, sketches=sketches).picture.letters
-            assert [cell_len(line) for line in letters] == [size[0]] * size[1]
+    )
+
+    async def draw_all() -> None:
+        papers = Papers()
+        window = (max(size[0], 116), max(size[1] + 1, 34))
+        async with stand(Container(papers), size=window) as opened:
+            opened.desk.app.animation_level = "none"
+            await _put_up(opened, papers, size)
+            for facts in cases:
+                for sketches in (PaperSketches(), PaperSketches(first_page=SAMPLE_PAGE)):
+                    papers.facts, papers.sketches = facts, sketches
+                    letters = [papers.render_line(y).text for y in range(papers.size.height)]
+                    assert [cell_len(line) for line in letters] == [size[0]] * size[1]
+
+    asyncio.run(draw_all())
 
 
 # What moves

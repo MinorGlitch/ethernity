@@ -92,12 +92,12 @@ def damaged() -> ShownPaper:
 
 
 ANOTHER = ShownPaper(Paper("backup", codes=4, fault="another"), None)
-FOUND = [
-    pytest.param((page(2, 3),), id="a good page"),
-    pytest.param((page(2, 3, [4]),), id="a page without a code"),
-    pytest.param((sheet(1), damaged(), ANOTHER), id="one of each kind"),
-    pytest.param(tuple(page(at, 120) for at in range(1, 121)), id="many"),
-]
+FOUND = {
+    "a good page": (page(2, 3),),
+    "a page without a code": (page(2, 3, [4]),),
+    "one of each kind": (sheet(1), damaged(), ANOTHER),
+    "many": tuple(page(at, 120) for at in range(1, 121)),
+}
 
 
 def found(*papers: ShownPaper) -> ScanFacts:
@@ -468,9 +468,9 @@ def test_a_shard_has_no_part_in_whether_the_pages_have_room_for_codes() -> None:
 def test_the_codes_of_the_last_page_are_in_the_columns_of_the_others(design: str) -> None:
     for size, count in ((SMALL_ROOM, 5), (USUAL_ROOM, 5), (USUAL_ROOM, 9), (LARGE_ROOM, 14)):
         usual = len(page(2, count, design=design).paper.read)
-        for last in range(1, usual):
-            papers = scan(count, design=design, last=last)
-            seen = still(found(*papers), size)
+        cases = [scan(count, design=design, last=last) for last in range(1, usual)]
+        pictures = stills((found(*papers), size) for papers in cases)
+        for last, (papers, seen) in enumerate(zip(cases, pictures, strict=True), start=1):
             if seen.sheets[0].width > 21:
                 continue
             codes, full = (seen.codes_on(paper) for paper in (seen.sheets[-1], seen.sheets[1]))
@@ -732,15 +732,15 @@ def test_a_page_grows_with_the_room() -> None:
 
 
 @pytest.mark.parametrize("size", TINY, ids=size_id)
-@pytest.mark.parametrize("papers", FOUND)
-def test_it_draws_in_the_smallest_room(size: tuple[int, int], papers: tuple[ShownPaper]) -> None:
-    for facts in (
-        found(*papers),
+def test_it_draws_in_the_smallest_room(size: tuple[int, int]) -> None:
+    examples = dict.fromkeys(papers[0].page for papers in FOUND.values())
+    states = (
+        *(found(*papers) for papers in FOUND.values()),
         ScanFacts(reading=True),
         ScanFacts(over=True, problem="No codes found"),
-        ScanFacts(example=papers[0].page),
-    ):
-        still(facts, size)
+        *(ScanFacts(example=page) for page in examples),
+    )
+    stills((facts, size) for facts in states)
 
 
 # What moves
@@ -768,9 +768,9 @@ def test_the_light_runs_over_a_blank_paper_while_the_scan_is_read() -> None:
     with_scan(look)
 
 
-@pytest.mark.parametrize("papers", FOUND)
+@pytest.mark.parametrize("papers", FOUND.values(), ids=FOUND)
 def test_the_codes_turn_one_after_the_other_and_then_nothing_moves(
-    papers: tuple[ShownPaper],
+    papers: tuple[ShownPaper, ...],
 ) -> None:
     async def look(picture: ScanPicture, clock: HeldClock) -> None:
         picture.facts = ScanFacts(reading=True)

@@ -1,6 +1,5 @@
 """The colours of the desk: the usual look, and the one that is made from a few colours."""
 
-from collections.abc import Mapping
 from itertools import product
 from pathlib import Path
 
@@ -11,7 +10,6 @@ from rich.style import Style
 from textual.color import Color
 from textual.constants import DIM_FACTOR
 from textual.strip import Strip
-from textual.theme import Theme
 
 from ethernity.app.desk import palettes
 from ethernity.app.desk.look import (
@@ -143,64 +141,57 @@ _WRITTEN = [
 ]
 
 
-def _colours(theme: Theme) -> Mapping[str, str]:
-    return theme.to_color_system().generate() | theme.variables
+PALETTES = READY_MADE | AWKWARD
 
 
-@pytest.mark.parametrize("name", [*READY_MADE, *AWKWARD])
-def test_everything_can_be_read_in_every_theme(name: str) -> None:
-    colours = _colours(theme_of({**READY_MADE, **AWKWARD}[name]))
+@pytest.mark.parametrize("name", PALETTES)
+def test_theme_colours_are_readable(name: str, subtests: pytest.Subtests) -> None:
+    palette = PALETTES[name]
+    theme = theme_of(palette)
+    with subtests.test("text contrast"):
+        colours = theme.to_color_system().generate() | theme.variables
+        faint = {
+            (words, ground): round(found, 1)
+            for words, ground, needed in _WRITTEN
+            if (found := contrast(Color.parse(colours[words]), Color.parse(colours[ground])))
+            < needed
+        }
+        assert faint == {}
 
-    faint = {
-        (words, ground): round(found, 1)
-        for words, ground, needed in _WRITTEN
-        if (found := contrast(Color.parse(colours[words]), Color.parse(colours[ground]))) < needed
-    }
-    assert faint == {}
+    with subtests.test("quiet words on a warning"):
+        muted, orange = Color.parse(theme.variables["muted"]), Color.parse(theme.warning or "")
 
+        # As in rebuild_panel.tcss and in run.tcss.
+        for ground, share in ((theme.background, 0.2), (theme.surface, 0.15)):
+            assert contrast(muted, Color.parse(ground or "").blend(orange, share)) >= 4.5
 
-@pytest.mark.parametrize("name", [*READY_MADE, *AWKWARD])
-def test_quiet_words_can_be_read_on_the_ground_of_a_warning(name: str) -> None:
-    theme = theme_of({**READY_MADE, **AWKWARD}[name])
-    muted, orange = Color.parse(theme.variables["muted"]), Color.parse(theme.warning or "")
+    if name not in READY_MADE:
+        return
+    with subtests.test("dim button keys"):
+        ink = Color.parse(theme.variables["ink"])
 
-    # As in rebuild_panel.tcss and in run.tcss.
-    for ground, share in ((theme.background, 0.2), (theme.surface, 0.15)):
-        assert contrast(muted, Color.parse(ground or "").blend(orange, share)) >= 4.5
+        for colour in (theme.accent, theme.success, theme.warning, theme.error):
+            fill = Color.parse(colour or "")
+            assert contrast(fill.blend(ink, DIM_FACTOR), fill) >= 3
 
+    with subtests.test("built-in palette"):
+        assert theme.background == palette.background.upper()
+        assert theme.dark == (name != "catppuccin-latte")
+        # Paper is paper on every desk.
+        assert (theme.variables["paper"], theme.variables["paper-ink"]) == ("#F2EFE8", "#1D1F27")
+        shared = {"none", "bold", "transparent", "#F2EFE8", "#1D1F27"}
+        usual = set(USUAL_VARIABLES.values()) - shared
+        assert not usual & set(theme.variables.values())
 
-@pytest.mark.parametrize("name", READY_MADE)
-def test_the_quiet_key_on_a_button_can_be_seen(name: str) -> None:
-    theme = theme_of(READY_MADE[name])
-    ink = Color.parse(theme.variables["ink"])
+    with subtests.test("distinct error, warning and success colours"):
+        red, orange, green = (
+            _hue(colour) for colour in (theme.error, theme.warning, theme.success)
+        )
 
-    for colour in (theme.accent, theme.success, theme.warning, theme.error):
-        fill = Color.parse(colour or "")
-        assert contrast(fill.blend(ink, DIM_FACTOR), fill) >= 3
-
-
-@pytest.mark.parametrize("name", READY_MADE)
-def test_a_ready_made_theme_keeps_its_own_colours(name: str) -> None:
-    palette, theme = READY_MADE[name], theme_of(READY_MADE[name])
-
-    assert theme.background == palette.background.upper()
-    assert theme.dark == (name != "catppuccin-latte")
-    # Paper is paper on every desk.
-    assert (theme.variables["paper"], theme.variables["paper-ink"]) == ("#F2EFE8", "#1D1F27")
-    shared = {"none", "bold", "transparent", "#F2EFE8", "#1D1F27"}
-    usual = set(USUAL_VARIABLES.values()) - shared
-    assert not usual & set(theme.variables.values())
-
-
-@pytest.mark.parametrize("name", READY_MADE)
-def test_red_orange_and_green_are_told_apart(name: str) -> None:
-    theme = theme_of(READY_MADE[name])
-    red, orange, green = (_hue(colour) for colour in (theme.error, theme.warning, theme.success))
-
-    # Red lies at 0 on the circle of colours, orange before yellow, and green after it.
-    assert -30 < red < 15
-    assert 18 < orange < 50 and orange - red > 17
-    assert green > 60
+        # Red lies at 0 on the circle of colours, orange before yellow, and green after it.
+        assert -30 < red < 15
+        assert 18 < orange < 50 and orange - red > 17
+        assert green > 60
 
 
 def _hue(colour: str | None) -> float:
