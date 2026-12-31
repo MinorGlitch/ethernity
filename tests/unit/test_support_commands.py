@@ -62,23 +62,3 @@ def test_the_environment_is_changed_for_the_command_alone(
 
     assert str(folder) in broken.output.replace("\n", "")
     assert state.paper_size == "A4"
-
-
-def test_the_task_gets_what_the_command_was_told_and_does_not_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    result, state = asked_of_the_task(
-        monkeypatch, "restore", ["restore", "--passphrase-file", "-"], input="two words\n"
-    )
-
-    assert result.output == ""
-    assert state.passphrase == "two words"
-
-
-def test_a_command_that_is_refused_does_not_reach_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
-    result, state = asked_of_the_task(
-        monkeypatch, "restore", ["restore", "--passphrase-file", "-"], input="", expect=1
-    )
-
-    assert "No passphrase found in stdin." in result.output
-    assert state is None

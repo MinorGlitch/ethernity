@@ -12,6 +12,7 @@ machine it ran on. ``tests/integration/test_run_output_real.py`` covers commands
 from __future__ import annotations
 
 import re
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -62,12 +63,15 @@ def _same_terminal_everywhere(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     monkeypatch.setattr(output, "console", terminal)
 
 
+@cache
 def _recorded_output() -> dict[str, str]:
     """Return the recorded output by command line, without the program name."""
 
     text = RECORDED_OUTPUT.read_text(encoding="utf-8")
     entries = re.split(r"^\$ ethernity run ", text, flags=re.MULTILINE)[1:]
-    return dict(entry.split("\n", 1) for entry in entries)
+    records = dict(entry.split("\n", 1) for entry in entries)
+    assert len(records) == len(entries), "Duplicate recorded command"
+    return records
 
 
 def _run(command: str) -> str:

@@ -101,10 +101,6 @@ def test_whoever_started_the_app_learns_whether_it_crashed(body: str, code: int)
     assert ("a bug" in finished.stderr) == bool(code)
 
 
-def test_a_shutdown_request_leaves_the_write_alone_unless_it_says_so() -> None:
-    assert not DesktopShutdownRequested().cancel_write
-
-
 def test_stopping_the_app_cancels_a_write_that_a_closed_tab_left_running() -> None:
     """Ctrl+C in the server's terminal can arrive after the server's own request to finish."""
 

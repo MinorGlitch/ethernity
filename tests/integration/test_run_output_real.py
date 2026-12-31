@@ -713,12 +713,15 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
     return Samples(folder, fingerprints)
 
 
+@cache
 def _recorded(record: Path) -> dict[str, str]:
     """Return the record of each run by its command, which is also its first line."""
 
     text = record.read_text(encoding="utf-8")
     entries = re.split(r"^(?=\$ ethernity run )", text, flags=re.MULTILINE)[1:]
-    return {entry.split("\n", 1)[0].removeprefix("$ ethernity run "): entry for entry in entries}
+    records = {entry.split("\n", 1)[0].removeprefix("$ ethernity run "): entry for entry in entries}
+    assert len(records) == len(entries), "Duplicate recorded command"
+    return records
 
 
 def _run_rebuild(command: str, source: ToRebuild, folder: Path) -> tuple[str, list[Path]]:

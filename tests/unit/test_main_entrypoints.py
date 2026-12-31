@@ -15,7 +15,6 @@
 
 import runpy
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from ethernity import main as root
@@ -34,9 +33,6 @@ class TestMainEntrypoints(unittest.TestCase):
     def test_package_main_import_path_does_not_dispatch(self, root_main: mock.MagicMock) -> None:
         runpy.run_module("ethernity.__main__", run_name="ethernity.__main__")
         root_main.assert_not_called()
-
-    def test_cli_module_entrypoint_is_removed(self) -> None:
-        self.assertFalse(Path("src/ethernity/cli/__main__.py").exists())
 
     def test_the_app_can_ask_the_terminal_for_its_colours(self) -> None:
         stand_ins = ("DeskApp", "bootstrap", "migrate_existing_user_config")

@@ -38,7 +38,8 @@ def test_passphrase_is_read_from_a_file(monkeypatch, tmp_path, module, command, 
 def test_passphrase_is_read_from_stdin(monkeypatch):
     args = ["restore", "--passphrase-file", "-"]
 
-    _, state = asked_of_the_task(monkeypatch, "restore", args, input=f"{SECRET}\n")
+    result, state = asked_of_the_task(monkeypatch, "restore", args, input=f"{SECRET}\n")
+    assert result.output == ""
 
     assert state.passphrase == SECRET
 

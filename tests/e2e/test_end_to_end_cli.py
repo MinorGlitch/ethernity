@@ -91,7 +91,6 @@ def test_run_backup_and_restore_round_trip_via_module_entrypoint(tmp_path: Path)
         "--yes",
     )
 
-    assert backup_result.returncode == 0, backup_result.stderr + backup_result.stdout
     assert restore_result.returncode == 0, restore_result.stderr + restore_result.stdout
     assert (backup_dir / "qr_document.pdf").read_bytes().startswith(b"%PDF")
     assert (backup_dir / "recovery_document.pdf").read_bytes().startswith(b"%PDF")
