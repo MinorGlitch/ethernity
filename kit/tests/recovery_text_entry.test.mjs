@@ -12,14 +12,25 @@ const cases = JSON.parse(
 );
 // The app shows the cleaned text; the kit reads the same characters without rewriting it.
 test("the kit reads text exactly as the app cleans it", () => {
-  const read = (text) => {
-    try {
-      return filterZBase32Lines(text).join("").replace(/[\s-]/g, "");
-    } catch (error) {
-      return error.message;
+  const accepted = new Map([
+    ["YBNR fghj kmnp\nqrst\n", ["YBNRfghjkmnp", "qrst"]],
+    [
+      "AUTH FRAME\nybnr-fghj\n\nMAIN FRAME\nkmnp\n",
+      ["AUTHFRAME", "ybnr-fghj", "MAINFRAME", "kmnp"],
+    ],
+    ["\n\n\n", []],
+    ["ybnr fghj\n\n", ["ybnrfghj"]],
+  ]);
+  for (const { input, expected } of cases) {
+    for (const text of [input, expected]) {
+      if (accepted.has(expected)) {
+        const lines = filterZBase32Lines(text).map((line) => line.replace(/\s/g, ""));
+        assert.deepEqual(lines, accepted.get(expected), text);
+      } else {
+        assert.throws(() => filterZBase32Lines(text), /outside the z-base-32 alphabet/, text);
+      }
     }
-  };
-  for (const { input, expected } of cases) assert.equal(read(input), read(expected), input);
+  }
   for (const invalid of ["01. 02. ybnr", "\u0661. ybnr", "01 ybnr", "01. \u212a"]) {
     assert.throws(() => filterZBase32Lines(invalid), /outside the z-base-32 alphabet/);
   }

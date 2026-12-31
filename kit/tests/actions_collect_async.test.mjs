@@ -4,6 +4,7 @@ import {
   buildFrame,
   toUnpaddedBase64,
   primaryDocumentRecord,
+  setTestCrypto,
 } from "./protocol_test_data.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -44,13 +45,11 @@ function deferred() {
   return { promise, resolve };
 }
 
-test("finishing a pre-reset collection cannot clear a newer collection's busy flag", async () => {
-  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
-  delete globalThis.crypto;
+test("finishing a pre-reset collection cannot clear a newer collection's busy flag", async (t) => {
   const gates = [deferred(), deferred()];
   const started = [deferred(), deferred()];
   let verification = 0;
-  globalThis.crypto = {
+  setTestCrypto(t, {
     subtle: {
       async importKey() {
         return {};
@@ -62,7 +61,7 @@ test("finishing a pre-reset collection cannot clear a newer collection's busy fl
         return true;
       },
     },
-  };
+  });
   try {
     const store = createStore();
     const ciphertext = Uint8Array.of(8, 9);
@@ -99,8 +98,6 @@ test("finishing a pre-reset collection cannot clear a newer collection's busy fl
     assert.equal(primaryDocumentRecord(store.getState()).authStatus, "verified");
   } finally {
     for (const gate of gates) gate.resolve();
-    if (original) Object.defineProperty(globalThis, "crypto", original);
-    else delete globalThis.crypto;
   }
 });
 
@@ -149,8 +146,7 @@ test("updateAuthStatus clears pending guard after ciphertext errors", async () =
   assert.notEqual(document.authStatus, "ciphertext error");
 });
 
-test("updateAuthStatus uses portable verification when WebCrypto is unavailable", async () => {
-  const original = globalThis.crypto;
+test("updateAuthStatus uses portable verification when WebCrypto is unavailable", async (t) => {
   const state = createInitialState();
   const document = createTestDocument(state);
   document.authPayload = {
@@ -161,14 +157,8 @@ test("updateAuthStatus uses portable verification when WebCrypto is unavailable"
   document.total = 1;
   document.mainFrames.set(0, { data: new Uint8Array([1, 2, 3]) });
 
-  try {
-    delete globalThis.crypto;
-    await updateAuthStatus(state);
-  } finally {
-    if (original) {
-      globalThis.crypto = original;
-    }
-  }
+  setTestCrypto(t, undefined);
+  await updateAuthStatus(state);
 
   assert.equal(document.authStatus, "invalid signature");
 });
@@ -194,19 +184,12 @@ test("async main followups do not overwrite reset state", async () => {
   assert.deepEqual(finalState.frameStatus.lines, []);
 });
 
-test("shard followups wait for pending AUTH before recovering a shard secret", async () => {
-  const originalCrypto = globalThis.crypto;
+test("shard followups wait for pending AUTH before recovering a shard secret", async (t) => {
   const authPrefix = textEncoder.encode(AUTH_DOMAIN);
   const shardPrefix = textEncoder.encode(SHARD_DOMAIN);
-  let releaseAuthVerify;
-  let resolveAuthVerifyStarted;
-  const authVerifyGate = new Promise((resolve) => {
-    releaseAuthVerify = resolve;
-  });
-  const authVerifyStarted = new Promise((resolve) => {
-    resolveAuthVerifyStarted = resolve;
-  });
-  globalThis.crypto = {
+  const started = deferred();
+  const release = deferred();
+  setTestCrypto(t, {
     subtle: {
       async importKey() {
         return {};
@@ -214,8 +197,8 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
       async verify(_algorithm, _key, _signature, message) {
         const bytes = message instanceof Uint8Array ? message : new Uint8Array(message);
         if (startsWithBytes(bytes, authPrefix)) {
-          resolveAuthVerifyStarted();
-          await authVerifyGate;
+          started.resolve();
+          await release.promise;
           return true;
         }
         if (startsWithBytes(bytes, shardPrefix)) {
@@ -224,7 +207,7 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
         return false;
       },
     },
-  };
+  });
 
   try {
     const store = createStore();
@@ -247,7 +230,7 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
         }),
       }),
     });
-    await authVerifyStarted;
+    await started.promise;
 
     const shardFrames = [
       [1, FIXTURE_SHARES.share1],
@@ -265,7 +248,7 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
       addPages(store.dispatch.bind(store), store.getState.bind(store), { text }),
     );
 
-    releaseAuthVerify();
+    release.resolve();
     await Promise.all([authPending, ...shardsPending]);
 
     const finalState = store.getState();
@@ -276,7 +259,7 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
       /use a different signing key from the backup/,
     );
   } finally {
-    globalThis.crypto = originalCrypto;
+    release.resolve();
   }
 });
 
@@ -396,22 +379,18 @@ test("repeated AUTH scans do not report a new backup part", async () => {
 });
 
 // Use deferred verification to exercise edits during real collection work, without sleeps.
-async function withVerificationGate(run) {
-  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+async function withVerificationGate(t, run) {
   const started = deferred();
   const release = deferred();
-  Object.defineProperty(globalThis, "crypto", {
-    configurable: true,
-    value: {
-      subtle: {
-        async importKey() {
-          return {};
-        },
-        async verify() {
-          started.resolve();
-          await release.promise;
-          return true;
-        },
+  setTestCrypto(t, {
+    subtle: {
+      async importKey() {
+        return {};
+      },
+      async verify() {
+        started.resolve();
+        await release.promise;
+        return true;
       },
     },
   });
@@ -419,13 +398,11 @@ async function withVerificationGate(run) {
     await run(started.promise, release.resolve);
   } finally {
     release.resolve();
-    if (original) Object.defineProperty(globalThis, "crypto", original);
-    else delete globalThis.crypto;
   }
 }
 
-test("editing inputs during AUTH verification keeps both edits and verified records", async () => {
-  await withVerificationGate(async (started, release) => {
+test("editing inputs during AUTH verification keeps both edits and verified records", async (t) => {
+  await withVerificationGate(t, async (started, release) => {
     const store = createStore();
     const data = Uint8Array.of(8, 9);
     const hash = blake2b256(data);
@@ -458,7 +435,7 @@ test("editing inputs during AUTH verification keeps both edits and verified reco
   });
 });
 
-test("sheet verification preserves edits and publishes the recovered secret", async () => {
+test("sheet verification preserves edits and publishes the recovered secret", async (t) => {
   const store = createStore();
   const data = Uint8Array.of(8, 7, 6);
   const hash = blake2b256(data);
@@ -480,7 +457,7 @@ test("sheet verification preserves edits and publishes the recovered secret", as
       ),
     )
     .join("\n");
-  await withVerificationGate(async (started, release) => {
+  await withVerificationGate(t, async (started, release) => {
     const pending = addPages(store.dispatch, store.getState);
     await started;
     updateField(store.dispatch, store.getState, "payloadText", "next sheet");
@@ -494,76 +471,67 @@ test("sheet verification preserves edits and publishes the recovered secret", as
   });
 });
 
-test("collection checks each unchanged AUTH and sheet once across additions and duplicate pastes", async () => {
-  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+test("collection checks each unchanged AUTH and sheet once across additions and duplicate pastes", async (t) => {
   let checks = 0;
-  Object.defineProperty(globalThis, "crypto", {
-    configurable: true,
-    value: {
-      subtle: {
-        async importKey() {
-          return {};
-        },
-        async verify() {
-          checks += 1;
-          return true;
-        },
+  setTestCrypto(t, {
+    subtle: {
+      async importKey() {
+        return {};
+      },
+      async verify() {
+        checks += 1;
+        return true;
       },
     },
   });
-  try {
-    const store = createStore();
-    const ciphertext = Uint8Array.of(8, 9);
-    const hash = blake2b256(ciphertext);
-    const docId = hash.slice(0, 8);
-    const sheets = [1, 2].map((index) =>
-      toUnpaddedBase64(
-        buildFrame({
-          frameType: FRAME_TYPE_KEY,
-          docId,
-          data: encodeCbor({
-            ...shardPayload({
-              shareIndex: index,
-              shareHex: FIXTURE_SHARES[`share${index}`],
-              docHash: hash,
-            }),
-            pub: AUTH_SIGN_PUB,
-          }),
-        }),
-      ),
-    );
-    for (const sheet of sheets) {
-      await addPages(store.dispatch, store.getState, sheet);
-    }
-    assert.equal(checks, 2);
-    const backup = [
-      buildFrame({ frameType: FRAME_TYPE_MAIN, docId, data: ciphertext }),
+  const store = createStore();
+  const ciphertext = Uint8Array.of(8, 9);
+  const hash = blake2b256(ciphertext);
+  const docId = hash.slice(0, 8);
+  const sheets = [1, 2].map((index) =>
+    toUnpaddedBase64(
       buildFrame({
-        frameType: FRAME_TYPE_AUTH,
+        frameType: FRAME_TYPE_KEY,
         docId,
         data: encodeCbor({
-          version: AUTH_VERSION,
-          hash,
+          ...shardPayload({
+            shareIndex: index,
+            shareHex: FIXTURE_SHARES[`share${index}`],
+            docHash: hash,
+          }),
           pub: AUTH_SIGN_PUB,
-          sig: new Uint8Array(64),
         }),
       }),
-    ]
-      .map(toUnpaddedBase64)
-      .join("\n");
-    for (let i = 0; i < 5; i += 1) {
-      store.getState().payloadText = backup;
-      await addPages(store.dispatch, store.getState);
-      await addPages(store.dispatch, store.getState, sheets[0]);
-    }
-    assert.equal(checks, 3);
-    assert.equal(primaryDocumentRecord(store.getState()).authStatus, "verified");
-    resetAll(store.dispatch);
+    ),
+  );
+  for (const sheet of sheets) {
+    await addPages(store.dispatch, store.getState, sheet);
+  }
+  assert.equal(checks, 2);
+  const backup = [
+    buildFrame({ frameType: FRAME_TYPE_MAIN, docId, data: ciphertext }),
+    buildFrame({
+      frameType: FRAME_TYPE_AUTH,
+      docId,
+      data: encodeCbor({
+        version: AUTH_VERSION,
+        hash,
+        pub: AUTH_SIGN_PUB,
+        sig: new Uint8Array(64),
+      }),
+    }),
+  ]
+    .map(toUnpaddedBase64)
+    .join("\n");
+  for (let i = 0; i < 5; i += 1) {
     store.getState().payloadText = backup;
     await addPages(store.dispatch, store.getState);
-    assert.equal(checks, 4);
-  } finally {
-    if (original) Object.defineProperty(globalThis, "crypto", original);
-    else delete globalThis.crypto;
+    await addPages(store.dispatch, store.getState, sheets[0]);
   }
+  assert.equal(checks, 3);
+  assert.equal(primaryDocumentRecord(store.getState()).authStatus, "verified");
+  resetAll(store.dispatch);
+  store.getState().payloadText = backup;
+  await addPages(store.dispatch, store.getState);
+  assert.equal(checks, 4);
 });

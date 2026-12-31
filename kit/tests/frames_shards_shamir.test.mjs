@@ -11,6 +11,7 @@ import {
   mutateFrameCrc,
   toUnpaddedBase64,
   primaryDocumentRecord,
+  setTestCrypto,
 } from "./protocol_test_data.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -468,24 +469,17 @@ test("verifyCollectedShardSignatures binds Python v2 signatures to set_id", asyn
   assert.equal(tamperedShards?.shardFrames.size ?? 0, 0);
 });
 
-test("verifyCollectedShardSignatures uses portable verification when WebCrypto is unavailable", async () => {
-  const original = globalThis.crypto;
+test("verifyCollectedShardSignatures uses portable verification when WebCrypto is unavailable", async (t) => {
   const payload = decodeShardPayload(bytesFromBase64(PYTHON_V2_SHARD_PAYLOAD_B64));
   const state = createInitialState();
   const shards = createTestShardSet(state);
   shards.shardFrames.set(payload.shareIndex, payload);
 
-  try {
-    delete globalThis.crypto;
-    const result = await verifyCollectedShardSignatures(state);
-    assert.equal(result.verified, 1);
-    assert.equal(result.invalid, 0);
-    assert.equal(shards.shardFrames.get(payload.shareIndex).signatureVerified, true);
-  } finally {
-    if (original) {
-      globalThis.crypto = original;
-    }
-  }
+  setTestCrypto(t, undefined);
+  const result = await verifyCollectedShardSignatures(state);
+  assert.equal(result.verified, 1);
+  assert.equal(result.invalid, 0);
+  assert.equal(shards.shardFrames.get(payload.shareIndex).signatureVerified, true);
 });
 
 test("parseScannedPage keeps same-share shards when signature differs", () => {

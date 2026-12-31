@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { TransformStream } from "node:stream/web";
 import test from "node:test";
 import vm from "node:vm";
-import { gunzipSync, gzipSync } from "node:zlib";
 
 import { unpackKitHtml } from "./unpack_kit_test_helpers.mjs";
 
@@ -12,66 +10,13 @@ import { buildCompressedLoaderHtml } from "../lib/loader_html.js";
 const BASE91_ALPHABET =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_`{|}~"';
 
-class TestDecompressionStream {
-  constructor(format) {
-    if (format !== "gzip") {
-      throw new TypeError(`Unsupported test decompression format: ${format}`);
-    }
-
-    const chunks = [];
-    const stream = new TransformStream({
-      transform(chunk) {
-        chunks.push(Buffer.from(chunk));
-      },
-      flush(controller) {
-        controller.enqueue(gunzipSync(Buffer.concat(chunks)));
-      },
-    });
-    this.readable = stream.readable;
-    this.writable = stream.writable;
-  }
-}
-
-function base91Encode(bytes) {
-  let buffer = 0;
-  let bits = 0;
-  let out = "";
-  for (const byte of bytes) {
-    buffer |= byte << bits;
-    bits += 8;
-    if (bits > 13) {
-      let value = buffer & 8191;
-      if (value > 88) {
-        buffer >>= 13;
-        bits -= 13;
-      } else {
-        value = buffer & 16383;
-        buffer >>= 14;
-        bits -= 14;
-      }
-      out += BASE91_ALPHABET[value % 91] + BASE91_ALPHABET[Math.floor(value / 91)];
-    }
-  }
-  if (bits) {
-    out += BASE91_ALPHABET[buffer % 91];
-    if (bits > 7 || buffer > 90) {
-      out += BASE91_ALPHABET[Math.floor(buffer / 91)];
-    }
-  }
-  return out;
-}
-
 function extractLoaderScript(html) {
   const match = html.match(/<script>([\s\S]*)<\/script>/);
   assert.ok(match);
   return match[1];
 }
 
-test("buildCompressedLoaderHtml renders fallback content when DecompressionStream is unavailable", async () => {
-  const html = buildCompressedLoaderHtml({
-    payloadBase91Safe: "abc123",
-    alphabet: "abc123",
-  });
+async function runLoader(html, window = { DecompressionStream }) {
   const written = [];
   const document = {
     open() {
@@ -88,11 +33,21 @@ test("buildCompressedLoaderHtml renders fallback content when DecompressionStrea
     Response,
     Uint8Array,
     document,
-    window: {},
+    window,
+    ...window,
   });
 
-  assert.match(written.join(""), /Recovery kit cannot open here/);
-  assert.match(written.join(""), /DecompressionStream is unavailable/);
+  return written.join("");
+}
+
+test("buildCompressedLoaderHtml renders fallback content when DecompressionStream is unavailable", async () => {
+  const html = buildCompressedLoaderHtml({
+    payloadBase91Safe: "abc123",
+    alphabet: "abc123",
+  });
+  const output = await runLoader(html, {});
+  assert.match(output, /Recovery kit cannot open here/);
+  assert.match(output, /DecompressionStream is unavailable/);
 });
 
 test("buildCompressedLoaderHtml rejects missing loader payload inputs", () => {
@@ -108,36 +63,14 @@ test("buildCompressedLoaderHtml rejects missing loader payload inputs", () => {
 
 test("buildCompressedLoaderHtml decodes and renders gzip payload", async () => {
   const sourceHtml = "<!doctype html><p>ok</p>";
-  const payloadBase91Safe = base91Encode(gzipSync(Buffer.from(sourceHtml))).replaceAll(
-    "</",
-    "<\\/",
-  );
+  // Fixed gzip + basE91 vector for sourceHtml, independent of the current encoder.
+  const payloadBase91Safe = 'af)AAAAAAAR*p5c0CO_5|B"d$YRoCj12~;TWaT:QiKv(ZK6<UEAAAA';
   const html = buildCompressedLoaderHtml({
     payloadBase91Safe,
     alphabet: BASE91_ALPHABET,
   });
   assert.match(html, /name="ethernity-kit-compression" content="gzip"/);
-  const written = [];
-  const document = {
-    open() {
-      written.length = 0;
-    },
-    write(value) {
-      written.push(value);
-    },
-    close() {},
-  };
-
-  await vm.runInNewContext(extractLoaderScript(html), {
-    Blob,
-    DecompressionStream: TestDecompressionStream,
-    Response,
-    Uint8Array,
-    document,
-    window: { DecompressionStream: TestDecompressionStream },
-  });
-
-  assert.equal(written.join(""), sourceHtml);
+  assert.equal(await runLoader(html), sourceHtml);
 });
 
 test("generated recovery kit bundles decode to extension-capable UI", async () => {
@@ -149,27 +82,7 @@ test("generated recovery kit bundles decode to extension-capable UI", async () =
   for (const bundlePath of bundlePaths) {
     const html = await readFile(new URL(bundlePath, import.meta.url), "utf8");
     assert.match(html, /name="ethernity-kit-compression" content="gzip"/);
-    const written = [];
-    const document = {
-      open() {
-        written.length = 0;
-      },
-      write(value) {
-        written.push(value);
-      },
-      close() {},
-    };
-
-    await vm.runInNewContext(extractLoaderScript(html), {
-      Blob,
-      DecompressionStream: TestDecompressionStream,
-      Response,
-      Uint8Array,
-      document,
-      window: { DecompressionStream: TestDecompressionStream },
-    });
-
-    const decoded = await unpackKitHtml(written.join(""));
+    const decoded = await unpackKitHtml(await runLoader(html));
     assert.match(decoded, /your backup pages and recovery sheets, in any order/);
     assert.match(decoded, /Version: latest, root \(the original\)/);
     assert.match(decoded, /Expected fingerprint/);

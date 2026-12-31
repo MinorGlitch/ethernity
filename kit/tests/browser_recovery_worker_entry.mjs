@@ -57,8 +57,9 @@ async function run() {
       if (sample.expectedHashes) {
         const result = await recover();
         check(
-          result.files.length === Object.keys(sample.expectedHashes).length,
-          "Frozen backup file count",
+          JSON.stringify(result.files.map((file) => file.path).sort()) ===
+            JSON.stringify(Object.keys(sample.expectedHashes).sort()),
+          "Frozen backup file paths",
         );
         for (const file of result.files) {
           check(

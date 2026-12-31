@@ -12,6 +12,16 @@ import { encodeUvarint } from "../lib/encoding.js";
 
 const ZBASE32_ALPHABET = "ybndrfg8ejkmcpqxot1uwisza345h769";
 
+// Node may expose WebCrypto through a getter. Keep the original descriptor even on failure.
+export function setTestCrypto(t, value) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { configurable: true, value });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "crypto", original);
+    else delete globalThis.crypto;
+  });
+}
+
 export function ensureAtob() {
   if (typeof globalThis.atob !== "function") {
     globalThis.atob = (value) => Buffer.from(value, "base64").toString("binary");
