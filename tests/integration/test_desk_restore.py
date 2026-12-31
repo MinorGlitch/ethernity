@@ -18,17 +18,12 @@ from ethernity.app.desk.opening.papers import Asked, PapersFacts
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from ethernity.run.cli import cli
-from tests.support.desk import on_the_desk
+from tests.support.desk import contents, on_the_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability
 
 PASSPHRASE = "Violet7 orchard Lantern42"
-
-
-def contents(folder: Path) -> dict[str, bytes]:
-    files = (path for path in folder.rglob("*") if path.is_file())
-    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in files}
 
 
 def back_up(tmp_path: Path, *options: str) -> dict[str, bytes]:
@@ -45,18 +40,12 @@ def back_up(tmp_path: Path, *options: str) -> dict[str, bytes]:
     return contents(records)
 
 
-async def wait_long_to_see(desk: OpenedBackup, *words: str) -> None:
-    """The pages are read, unlocked and written for real."""
-
-    await desk.desk.until(lambda: desk.sees(*words), " and ".join(words), timeout=120)
-
-
 async def restore(desk: OpenedBackup) -> None:
-    await wait_long_to_see(desk, "signed, unlocked", "Restore files  r")
+    await desk.wait_to_see("signed, unlocked", "Restore files  r", timeout=120)
     await desk.press("r")
-    await wait_long_to_see(desk, "Restore these files?", "Restore 2 files", "enter go")
+    await desk.wait_to_see("Restore these files?", "Restore 2 files", "enter go", timeout=120)
     await desk.press("enter")
-    await wait_long_to_see(desk, "Your files are back", "enter go")
+    await desk.wait_to_see("Your files are back", "enter go", timeout=120)
     assert not desk.sees("not verified")
     result = desk.desk.result
     assert isinstance(result, RestoreResult)
@@ -70,11 +59,11 @@ async def restore_with_sheets(backup: Path, names: tuple[str, str]) -> None:
 
     async with open_backup(backup) as desk:
         await desk.open("qr_document.pdf")
-        await wait_long_to_see(desk, "signed, locked", "No shards yet")
+        await desk.wait_to_see("signed, locked", "No shards yet", timeout=120)
         first, second = names
         await desk.press("a")
         await desk.pick("Load shards", first)
-        await wait_long_to_see(desk, "1 of 2 shards", "shard 2 or 3")
+        await desk.wait_to_see("1 of 2 shards", "shard 2 or 3", timeout=120)
         await desk.press("a")
         await desk.pick("Load shards", second)
         await restore(desk)
@@ -108,7 +97,7 @@ async def restore_with_passphrase(folder: Path, said: list[str]) -> None:
 
         [name] = (path.name for path in folder.glob("backup-*"))
         await desk.open(name)
-        await wait_long_to_see(desk, "signed, locked", "Unlock it first")
+        await desk.wait_to_see("signed, locked", "Unlock it first", timeout=120)
         await desk.press("p")
         await desk.wait_to_see("Type the passphrase", "enter go on")
         await desk.press(*("space" if letter == " " else letter for letter in PASSPHRASE))

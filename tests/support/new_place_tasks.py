@@ -5,11 +5,12 @@ The pages are made up, and the run waits for the test.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 from unittest import mock
 
 from textual import on
@@ -26,26 +27,20 @@ from ethernity.app.desk.panels.rebuild_facts import (
     check_rebuild_folder,
     documents_to_rebuild,
 )
-from ethernity.app.desk.panels.restore_facts import restore_folder_in
+from ethernity.app.desk.panels.restore_facts import chosen_version, restore_folder_in
 from ethernity.app.desk.pictures.files import FilesFacts, FilesPicture
 from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.app.desk.widgets.dialogs import TaskScreen
-from ethernity.core.execution_control import begin_final_write, cancellation_point
 from ethernity.jobs.rebuild import service as rebuild_job
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.restore import service as restore_job
-from ethernity.jobs.shared import events as job_events
+from ethernity.jobs.shared import events as job_events, outputs
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.events import Phase, report
 from ethernity.jobs.shared.issues import TaskIssue
 from ethernity.jobs.shared.recovery.service import RestoreResult
-from ethernity.publication import (
-    create_sibling_staging_dir,
-    discard_staging_directory,
-    promote_staged_directory,
-)
 from tests.support.desk import Host
 from tests.support.opened_backup import (
     Checker,
@@ -224,68 +219,45 @@ async def open_rebuild(
 
 
 class HeldFiles(HeldRun):
-    """A restore that writes real files, and goes on to a point only when the test lets it.
+    """Script the read and unlock phases, then pause the real writer at its progress reports."""
 
-    The points are "reading", "unlocking", "writing", then "written 1" and so on for each file,
-    then "saving" and "end". ``verified`` is whether the run could check the signatures.
-    """
-
-    def __init__(self) -> None:
+    def __init__(self, snapshot: OpenBackupSnapshot) -> None:
         super().__init__()
         self.verified = True
         self.restored: list[restore_job.RestoreRequest] = []
-        self._files: tuple[tuple[str, int], ...] = ()
-
-    def prepare_files(self, files: Iterable[tuple[str, int]]) -> None:
-        self._files = tuple(files)
-        total = len(self._files)
-        written = {
-            f"written {number}": [job_events.FilesWritten(number, total)]
-            for number in range(1, total + 1)
-        }
-        self._script = {
-            "reading": [Phase.SCAN],
-            "unlocking": [Phase.UNLOCK],
-            "writing": [Phase.WRITE, job_events.FilesWritten(0, total)],
-            **written,
-            "saving": [Phase.SAVE],
-            "end": [],
-        }
+        self.snapshot = snapshot
+        count = max((len(v.files) for v in snapshot.versions), default=0)
+        self.points = [*(f"written {i}" for i in range(count + 1)), "saving"]
         self.hold()
+
+    def _progress(self, event: job_events.Event) -> None:
+        if isinstance(event, job_events.FilesWritten):
+            self.wait_at(f"written {event.current}")
+        report(event)
+        if isinstance(event, job_events.FilesWritten) and event.current == event.total:
+            self.wait_at("saving")
+            for warning in self.warnings:
+                report(warning)
 
     def save(self, state: restore_job.RestoreRequest) -> RestoreResult:
         self.restored.append(state)
         assert state.output_path is not None
-        place = state.output_path
-        staging = create_sibling_staging_dir(place)
-        try:
-            for point, events in self._script.items():
-                self._reached[point].set()
-                wait_for_the_test(self._gates[point], f"the run to {point!r}")
-                if self.error is not None:
-                    raise self.error
-                cancellation_point()
-                if point == "saving":
-                    for warning in self.warnings:
-                        report(warning)
-                    begin_final_write()
-                    report(job_events.Destination(place))
-                for event in events:
-                    report(event)
-            for name, size in self._files:
-                path = staging / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(bytes(size))
-            promote_staged_directory(staging, place)
-        finally:
-            if staging.exists():
-                discard_staging_directory(staging)
-        paths = tuple(place / name for name, _ in self._files)
+        report(Phase.SCAN)
+        report(Phase.UNLOCK)
+        version = chosen_version(state, self.snapshot)
+        assert version is not None
+        report(Phase.WRITE)
+        with mock.patch.object(outputs, "report", self._progress):
+            paths = outputs.write_recovered_outputs(
+                str(state.output_path),
+                [(SimpleNamespace(path=name), bytes(size)) for name, size in version.files],
+                single_entry_output_is_directory=True,
+            )
         return self.afterwards(
             RestoreResult(
                 output_paths=paths,
                 trust_basis="internally_consistent" if self.verified else "unauthenticated",
-                files=self._files,
+                files=version.files,
             )
         )
 
@@ -296,9 +268,9 @@ class RestoreHost(Host):
     With ``save_in`` the files go there, whatever folder is on screen.
     """
 
-    def __init__(self, save_in: Path | None = None) -> None:
+    def __init__(self, snapshot: OpenBackupSnapshot, save_in: Path | None) -> None:
         self.pages = Pages()
-        self.run_of_files = HeldFiles()
+        self.run_of_files = HeldFiles(snapshot)
         self.save_in = save_in
         super().__init__()
 
@@ -388,11 +360,9 @@ async def open_restore(
     """Restore a made-up backup that lies in ``folder``. ``check`` looks at more pages for it."""
 
     snapshots = found or (open_snapshot(),)
-    host = RestoreHost(save_in)
+    host = RestoreHost(snapshots[-1], save_in)
     # A bar that moved once could still be on screen when a picture is taken.
     host.animation_level = "none"
-    versions = [version for version in snapshots[-1].versions if version.is_newest]
-    host.run_of_files.prepare_files(versions[0].files if versions else ())
     folder_check = (
         mock.patch.object(restore_panel, "check_restore_folder", check_folder)
         if check_folder is not None

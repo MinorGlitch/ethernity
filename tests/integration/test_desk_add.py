@@ -10,25 +10,14 @@ from pypdf import PdfReader
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from tests.support.commands import run_command
-from tests.support.desk import on_the_desk
-from tests.support.opened_backup import OpenedBackup, open_backup
+from tests.support.desk import contents, on_the_desk
+from tests.support.opened_backup import open_backup
 
 pytestmark = pytest.mark.portability
 
 
-def contents(folder: Path) -> dict[str, bytes]:
-    files = (path for path in folder.rglob("*") if path.is_file())
-    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in files}
-
-
 def pages(folder: Path) -> int:
     return sum(len(PdfReader(path).pages) for path in folder.glob("*.pdf"))
-
-
-async def wait_long_to_see(desk: OpenedBackup, *words: str) -> None:
-    """The pages are read and the update is made for real."""
-
-    await desk.desk.until(lambda: desk.sees(*words), " and ".join(words), timeout=120)
 
 
 @on_the_desk
@@ -37,16 +26,18 @@ async def add_files(folder: Path, backup: Path) -> None:
 
     async with open_backup(folder, task="add_files") as desk:
         await desk.open(backup.name)
-        await wait_long_to_see(desk, "signed, unlocked", "Did you ever print", "Choose files  r")
+        await desk.wait_to_see(
+            "signed, unlocked", "Did you ever print", "Choose files  r", timeout=120
+        )
         await desk.press("r")
         await desk.pick("Add to the backup", "insurance.txt", "photos")
-        await wait_long_to_see(desk, "insurance.txt", "photos/", "1 question left")
+        await desk.wait_to_see("insurance.txt", "photos/", "1 question left", timeout=120)
         await desk.press("n")
-        await wait_long_to_see(desk, "You said", "2 PDFs, ", " pages", "Review pages  r")
+        await desk.wait_to_see("You said", "2 PDFs, ", " pages", "Review pages  r", timeout=120)
         await desk.press("r")
-        await wait_long_to_see(desk, "Create update 01?", "enter go")
+        await desk.wait_to_see("Create update 01?", "enter go", timeout=120)
         await desk.press("enter")
-        await wait_long_to_see(desk, "Update 01 is ready", "enter go")
+        await desk.wait_to_see("Update 01 is ready", "enter go", timeout=120)
         screen = desk.host.screen
         assert isinstance(screen, RunScreen)
         result = desk.desk.result

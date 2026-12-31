@@ -427,8 +427,10 @@ class OpenDialog:
             for line in text.splitlines()
         ]
 
-    async def wait_to_see(self, *words: str) -> None:
-        await self.desk.until(lambda: self.sees(*words), " and ".join(map(repr, words)))
+    async def wait_to_see(self, *words: str, timeout: float = PATIENCE) -> None:
+        await self.desk.until(
+            lambda: self.sees(*words), " and ".join(map(repr, words)), timeout=timeout
+        )
 
     async def wait_for_picker(self, question: str) -> None:
         """Wait for a picker that takes keys.
@@ -503,6 +505,13 @@ async def open_dialog(
         host.call_later(host.push_screen, dialog, opened.answers.append)
         await desk.until(lambda: host.screen is dialog, "the dialog")
         yield opened
+
+
+def contents(folder: Path) -> dict[str, bytes]:
+    """The relative paths and complete bytes of a folder used in a real desk run."""
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()
+    }
 
 
 def some_records(folder: Path) -> Path:

@@ -9,17 +9,12 @@ from pypdf import PdfReader
 
 from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import run_command
-from tests.support.desk import on_the_desk
-from tests.support.opened_backup import OpenedBackup, open_backup
+from tests.support.desk import contents, on_the_desk
+from tests.support.opened_backup import open_backup
 
 pytestmark = pytest.mark.portability
 
 SIZE = "384"
-
-
-def contents(folder: Path) -> dict[str, bytes]:
-    files = (path for path in folder.rglob("*") if path.is_file())
-    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in files}
 
 
 def back_up_twice(tmp_path: Path, old: Path) -> dict[str, bytes]:
@@ -55,25 +50,19 @@ def _sheets(backup: Path) -> list[Path]:
     return sorted(backup.glob("shard-*.pdf"))
 
 
-async def wait_long_to_see(desk: OpenedBackup, *words: str) -> None:
-    """The pages are read, laid out and drawn for real."""
-
-    await desk.desk.until(lambda: desk.sees(*words), " and ".join(words), timeout=120)
-
-
 @on_the_desk
 async def rebuild(folder: Path) -> None:
     async with open_backup(folder, task="rebuild") as desk:
         await desk.open("old")
         # The sheets lie among the pages, so nobody has to type or load anything.
-        await wait_long_to_see(desk, "signed, unlocked", "deed.pdf", "1 question left")
+        await desk.wait_to_see("signed, unlocked", "deed.pdf", "1 question left", timeout=120)
         await desk.press("n")
-        await wait_long_to_see(desk, "pages and new shards", "Review pages  r")
+        await desk.wait_to_see("pages and new shards", "Review pages  r", timeout=120)
         await desk.press("r")
-        await wait_long_to_see(desk, "Create this new backup?", "enter go")
+        await desk.wait_to_see("Create this new backup?", "enter go", timeout=120)
         assert desk.sees("with everything up to update 01", "The passphrase stays the same")
         await desk.press("enter")
-        await wait_long_to_see(desk, "Your new backup is ready", "enter go")
+        await desk.wait_to_see("Your new backup is ready", "enter go", timeout=120)
         assert desk.sees("Keep the old shards safe or destroy them")
         ending = desk.host.screen.ending
         assert ending is not None and ending.kind == "done"

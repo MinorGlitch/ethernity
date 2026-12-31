@@ -16,16 +16,11 @@ from ethernity.app.desk.screens.run import RunScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import run_command
-from tests.support.desk import desk, on_the_desk, open_desk, quick_clock, some_records
+from tests.support.desk import contents, desk, on_the_desk, open_desk, quick_clock, some_records
 
 pytestmark = pytest.mark.portability
 
 PASSPHRASE = "Violet7 orchard Lantern42"
-
-
-def contents(folder: Path) -> dict[str, bytes]:
-    files = (path for path in folder.rglob("*") if path.is_file())
-    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in files}
 
 
 @on_the_desk

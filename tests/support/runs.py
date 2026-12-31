@@ -154,17 +154,20 @@ class HeldRun:
         """Make these PDFs. With ``needed`` sheets that open the backup, report every step."""
         self._documents = documents
         self._script = _script(documents, needed, self.loaded)
+        self.points = list(self._script)
         self.hold()
 
     def hold(self) -> None:
         """Wait at every point again, for another run."""
-        self._gates = {point: Event() for point in self._script}
-        self._reached = {point: Event() for point in self._script}
+        self._gates = {point: Event() for point in self.points}
+        self._reached = {point: Event() for point in self.points}
 
-    @property
-    def points(self) -> list[str]:
-        """Every point of this run, in order."""
-        return [*self._script]
+    def wait_at(self, point: str) -> None:
+        self._reached[point].set()
+        wait_for_the_test(self._gates[point], f"the run to {point!r}")
+        if self.error is not None:
+            raise self.error
+        cancellation_point()
 
     def go_on_to(self, point: str) -> None:
         for name, gate in self._gates.items():
@@ -199,11 +202,7 @@ class HeldRun:
         paths: dict[DocumentKind, list[Path]] = {}
         try:
             for point, events in self._script.items():
-                self._reached[point].set()
-                wait_for_the_test(self._gates[point], f"the run to {point!r}")
-                if self.error is not None:
-                    raise self.error
-                cancellation_point()
+                self.wait_at(point)
                 if point.startswith("drawn"):
                     made = next(documents)
                     path = place / f"{point}.pdf"
