@@ -1,58 +1,34 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import test from "node:test";
 
-import { defaultTestRoot, runTests } from "../scripts/run_tests.mjs";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-test("run_tests.mjs anchors discovery to kit/tests", () => {
-  assert.equal(defaultTestRoot(), resolve(__dirname));
-});
-
-test("run_tests.mjs forwards node --test CLI filters", async () => {
-  const tempRoot = await mkdtemp(resolve(tmpdir(), "ethernity-kit-tests-"));
-  const testsDir = resolve(tempRoot, "tests");
-  await mkdir(testsDir);
+test("the runner discovers nested kit tests from another directory and forwards filters", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ethernity-kit-tests-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const script = join(root, "scripts", "run_tests.mjs");
+  await mkdir(join(root, "scripts"));
+  await mkdir(join(root, "tests", "nested"), { recursive: true });
+  await copyFile(new URL("../scripts/run_tests.mjs", import.meta.url), script);
   await writeFile(
-    resolve(testsDir, "match.test.mjs"),
-    ["import test from 'node:test';", "test('forwarded only', () => {});", ""].join("\n"),
-    { encoding: "utf8", flag: "wx" },
+    join(root, "tests", "nested", "match.test.mjs"),
+    'import test from "node:test"; test("included", () => {});',
   );
   await writeFile(
-    resolve(testsDir, "filtered-out.test.mjs"),
-    [
-      "import test from 'node:test';",
-      "test('should stay filtered', () => { throw new Error('filter failed'); });",
-      "",
-    ].join("\n"),
-    { encoding: "utf8", flag: "wx" },
+    join(root, "tests", "other.test.mjs"),
+    'import test from "node:test"; test("excluded", () => { throw Error("filter ignored"); });',
   );
+  await writeFile(join(root, "outside.test.mjs"), 'throw Error("outside tests/");');
 
-  let spawnCall = null;
-  const result = await runTests({
-    testRoot: testsDir,
-    testArgs: ["--test-name-pattern=forwarded only"],
-    execPath: "node",
-    stdio: "pipe",
-    spawn(execPath, args, options) {
-      spawnCall = { execPath, args, options };
-      return { status: 0 };
-    },
-  });
-
-  assert.equal(result.status, 0);
-  assert.deepEqual(spawnCall, {
-    execPath: "node",
-    args: [
-      "--test",
-      "--test-name-pattern=forwarded only",
-      resolve(testsDir, "filtered-out.test.mjs"),
-      resolve(testsDir, "match.test.mjs"),
-    ],
-    options: { stdio: "pipe" },
-  });
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const result = spawnSync(
+    process.execPath,
+    [script, "--test-name-pattern=included", "--test-reporter=tap"],
+    { env, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /ok \d+ - included/);
 });
