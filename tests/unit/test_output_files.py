@@ -78,11 +78,15 @@ class TestOutputFiles(unittest.TestCase):
             out_dir = Path(tmpdir) / "secure"
             out_file = out_dir / "payload.bin"
             with mock.patch("ethernity.jobs.shared.outputs._is_posix", return_value=True):
-                with mock.patch("pathlib.Path.chmod", side_effect=OSError("denied")):
+                with mock.patch("pathlib.Path.chmod", side_effect=OSError("denied")) as chmod:
                     ensure_directory(out_dir, exist_ok=False)
-                    write_recovered_outputs(
+                    written = write_recovered_outputs(
                         str(out_file), [(types.SimpleNamespace(path="a.txt"), b"payload")]
                     )
+            chmod.assert_any_call(0o700)
+            chmod.assert_any_call(0o600)
+            self.assertEqual(written, (out_file,))
+            self.assertEqual(out_file.read_bytes(), b"payload")
 
     def test_prepare_backup_output_dir_does_not_harden_existing_parent_permissions(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

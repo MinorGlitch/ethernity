@@ -19,7 +19,11 @@ import unittest
 from unittest import mock
 
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
-from ethernity.render.checks import frame_digest, qr_payload_digest
+from ethernity.render.checks import (
+    frame_digest,
+    qr_payload_digest,
+    validate_rendered_document_summary,
+)
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import (
     DocumentOrigin,
@@ -84,7 +88,7 @@ class TestRenderValidation(unittest.TestCase):
                 frame_digests=(frame_digest(frame),),
                 encoded_payload_count=1,
                 page_count=1,
-                physical_qr_count=1,
+                physical_qr_count=0,
                 fallback_summary=fallback_summary,
             ),
             layout_report=LayoutReport(backend="direct", page_count=1, pages=()),
@@ -92,12 +96,16 @@ class TestRenderValidation(unittest.TestCase):
         reader = _Reader("Recovery Document")
         calls: list[str] = []
 
+        def check_summary(**kwargs):
+            calls.append("document")
+            validate_rendered_document_summary(**kwargs)
+
         with (
             mock.patch("ethernity.render.validation.validate_painted_content"),
             mock.patch("ethernity.render.validation.validate_pdf_appearance", return_value=()),
             mock.patch(
                 "ethernity.render.validation.validate_rendered_document_summary",
-                side_effect=lambda **_kwargs: calls.append("document"),
+                side_effect=check_summary,
             ),
             mock.patch(
                 "ethernity.render.validation.validate_pdf_has_pages",

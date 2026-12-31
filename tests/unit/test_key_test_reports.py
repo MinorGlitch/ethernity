@@ -245,16 +245,6 @@ def test_too_few_sheets_give_no_key(staged: Staged, heard: Heard) -> None:
     assert heard.reports == [SheetRead(1, 2, number=1)]
 
 
-def test_the_same_sheet_twice_gives_no_key(staged: Staged, heard: Heard) -> None:
-    first = staged.split(needed=2, sheets=3)[0]
-
-    with pytest.raises(ValueError):
-        staged.with_sheets([first, first]).test(heard)
-
-    assert KeyCheck.KEY not in heard.reports
-    assert KeyCheck.OPEN not in heard.reports
-
-
 def test_the_same_sheet_twice_is_told_once(staged: Staged, heard: Heard) -> None:
     first = staged.split(needed=2, sheets=3)[0]
 

@@ -59,7 +59,7 @@ from ethernity.jobs.shared.file_inputs import InputFile
 from ethernity.jobs.shared.recovery.frame_inputs import FrameInputResult
 from ethernity.jobs.shared.recovery.keys import RecoveryTrust
 from ethernity.render.errors import RenderValidationError
-from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL
+from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL, MAIN_FALLBACK_LABEL
 from ethernity.render.types import FallbackSummary
 from tests.support.backups import frame
 
@@ -140,7 +140,7 @@ def _fallback_summary(*frames: Frame) -> FallbackSummary:
         section_frame_digests=tuple(
             hashlib.sha256(encode_frame(frame)).hexdigest() for frame in frames
         ),
-        section_titles=(AUTH_FALLBACK_LABEL, "Main Frame"),
+        section_titles=(AUTH_FALLBACK_LABEL, MAIN_FALLBACK_LABEL),
         expected_section_count=len(frames),
         emitted_block_count=len(frames),
         emitted_line_count=len(frames),
@@ -346,6 +346,7 @@ def test_recovery_document_validates_the_fallback_summary() -> None:
     auth = frame(b"auth", frame_type=FrameType.AUTH, doc_id=doc_id)
     main = frame(ciphertext)
     reader = object()
+    summary = _fallback_summary(auth, main)
     with (
         mock.patch(
             "ethernity.jobs.add_files.document_validation._validate_recovery_document_pdf",
@@ -365,13 +366,19 @@ def test_recovery_document_validates_the_fallback_summary() -> None:
         validate_recovery_document(
             path=Path("recovery.pdf"),
             frames=(auth, main),
-            fallback_summary=_fallback_summary(auth, main),
+            fallback_summary=summary,
             expected_doc_id=doc_id,
             expected_doc_hash=doc_hash,
             expected_sign_pub=b"\x44" * 32,
             require_auth=True,
         )
-    assert validate_text.call_args.kwargs["reader"] is reader
+    args = validate_text.call_args.kwargs
+    assert args["reader"] is reader
+    assert args["fallback_summary"] is summary
+    assert [(s.label, s.frame) for s in args["fallback_sections"]] == [
+        (AUTH_FALLBACK_LABEL, auth),
+        (MAIN_FALLBACK_LABEL, main),
+    ]
 
 
 def test_recovery_document_requires_a_fallback_summary() -> None:

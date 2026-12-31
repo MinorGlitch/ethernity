@@ -57,20 +57,8 @@ def plain_backup(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Backup
 
 
 @pytest.fixture(scope="module")
-def sharded_backup(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[BackupResult, mock.MagicMock, mock.MagicMock]:
-    """One backup with sheets, and how both secrets were put together. Nothing changes it."""
-    with (
-        mock.patch.object(
-            sharding, "recover_passphrase", wraps=sharding.recover_passphrase
-        ) as passphrase,
-        mock.patch.object(
-            sharding, "recover_signing_seed", wraps=sharding.recover_signing_seed
-        ) as signing,
-    ):
-        result = _create_backup(tmp_path_factory.mktemp("sharded"), sharded=True)
-    return result, passphrase, signing
+def sharded_backup(tmp_path_factory: pytest.TempPathFactory) -> BackupResult:
+    return _create_backup(tmp_path_factory.mktemp("sharded"), sharded=True)
 
 
 def _backup_identity(result):
@@ -144,22 +132,18 @@ def test_create_and_rebuild_publish_only_backup_documents(
         assert first[1] == second[1]
 
 
-def test_sharded_create_reconstructs_both_secrets_from_staged_carriers(
-    sharded_backup: tuple[BackupResult, mock.MagicMock, mock.MagicMock],
-) -> None:
-    result, passphrase, signing = sharded_backup
-    assert passphrase.call_count == signing.call_count == 1
-    assert len(passphrase.call_args.args[0]) == len(signing.call_args.args[0]) == 2
-    assert len(result.shard_paths) == len(result.signing_key_shard_paths) == 3
+def test_both_sets_of_shards_are_published(sharded_backup: BackupResult) -> None:
+    assert len(sharded_backup.shard_paths) == len(sharded_backup.signing_key_shard_paths) == 3
+    assert all(path.is_file() for path in sharded_backup.recovery_check_paths)
 
 
 @pytest.mark.parametrize("sharded", (False, True))
 def test_kit_index_says_whether_the_recovery_document_prints_the_passphrase(
     plain_backup: tuple[Path, BackupResult],
-    sharded_backup: tuple[BackupResult, mock.MagicMock, mock.MagicMock],
+    sharded_backup: BackupResult,
     sharded: bool,
 ) -> None:
-    result = sharded_backup[0] if sharded else plain_backup[1]
+    result = sharded_backup if sharded else plain_backup[1]
     assert result.kit_index_path is not None
     index, recovery = (
         " ".join(_page_text(path).split()) for path in (result.kit_index_path, result.recovery_path)
@@ -175,23 +159,39 @@ def _page_text(path: Path) -> str:
         return document[0].get_textpage().get_text_range()
 
 
-@pytest.mark.parametrize("failure", ("document", "quorum"))
-def test_validation_failure_leaves_no_published_backup(tmp_path: Path, failure: str) -> None:
+@pytest.mark.parametrize(
+    ("operation", "wrong", "reason"),
+    [
+        ("scan_qr_payloads", [], "exactly one shard QR"),
+        ("recover_passphrase", "wrong secret", "does not recover the backup passphrase"),
+        ("recover_signing_seed", bytes(32), "does not recover the backup signing seed"),
+    ],
+)
+def test_staged_carrier_failure_prevents_publication(
+    tmp_path: Path, operation, wrong, reason
+) -> None:
     output = tmp_path / "failed"
-    if failure == "document":
-        validate = execution.validate_rendered_pdf_document
+    target = execution if operation == "scan_qr_payloads" else sharding
+    with (
+        mock.patch.object(target, operation, return_value=wrong),
+        pytest.raises(ValueError, match=reason),
+    ):
+        _create_backup(output, sharded=True)
+    assert list(output.iterdir()) == []
 
-        def reject_document(*args, **kwargs):
-            if kwargs["inputs"].doc_type == "recovery":
-                raise RenderValidationError("invalid recovery fallback")
-            return validate(*args, **kwargs)
 
-        patcher = mock.patch.object(execution, "validate_rendered_pdf_document", reject_document)
-    else:
-        patcher = mock.patch.object(sharding, "recover_passphrase", return_value="wrong secret")
-    with patcher, pytest.raises((ValueError, RenderValidationError)):
-        _create_backup(output, sharded=failure == "quorum")
-    assert output.is_dir()
+def test_invalid_recovery_document_prevents_publication(tmp_path: Path, monkeypatch) -> None:
+    output = tmp_path / "failed"
+    validate = execution.validate_rendered_pdf_document
+
+    def reject_document(*args, **kwargs):
+        if kwargs["inputs"].doc_type == "recovery":
+            raise RenderValidationError("invalid recovery fallback")
+        return validate(*args, **kwargs)
+
+    monkeypatch.setattr(execution, "validate_rendered_pdf_document", reject_document)
+    with pytest.raises(RenderValidationError, match="invalid recovery fallback"):
+        _create_backup(output)
     assert list(output.iterdir()) == []
 
 
