@@ -13,6 +13,7 @@ PDF is still checked. A test asks for a fixture by its name and does not import 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import cache, lru_cache
@@ -31,8 +32,10 @@ from ethernity.page_sizes import PaperSize, resolve_paper_size
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_design_style, load_page_template
 from ethernity.render.direct_pdf import document_inputs, engine
+from ethernity.render.direct_pdf.artwork import document_values
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan, build_document_surface
+from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.doc_types import DOC_TYPE_RECOVERY
@@ -290,6 +293,50 @@ def ink_outside(path: Path, regions) -> tuple[int, int, int, int] | None:
     return ink.point(lambda value: 255 if value >= 16 else 0).getbbox()
 
 
+# What a page paints and does not count among its elements: the rows of its document, the
+# ground that the engine rules behind a grid of codes, and lines.
+ROWS = re.compile(r"p\d+-(fallback|inventory)-")
+_GRID_GROUND = re.compile(r"p\d+-grid-(background|[xy]-\d+)$")
+
+
+def place(rect):
+    return pytest.approx((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm), abs=0.01)
+
+
+def parts_of_pages(layout):
+    """Return what each page of a printed document paints, by the name of the part."""
+    return [{part["component_id"]: part for part in page["components"]} for page in layout["pages"]]
+
+
+def words_of(inputs, design, size):
+    """Return the words that a document prints, by the names its design has for them."""
+    kind = inputs.doc_type
+    words = document_values(document_inputs.build_document_render_context(inputs, doc_type=kind))
+    if kind == "recovery":
+        layout = load_page_template(design, size).document(kind).recovery
+        single_line = layout.passphrase.single_line
+        words |= recovery_fields(inputs.recovery_meta, single_line_passphrase=single_line).values()
+        words["print_mode"] = inputs.recovery_meta.passphrase_print_mode
+    return words
+
+
+def has_no_element(key, part):
+    """Return whether a painted part is one that a page does not count among its elements."""
+    return bool(part["component_type"] == "line" or ROWS.match(key) or _GRID_GROUND.match(key))
+
+
+def sides(rect):
+    return tuple(rect[side] for side in ("x_mm", "y_mm", "width_mm", "height_mm"))
+
+
+def assert_printed_elements(page, parts):
+    places = {element.key: place(element.rect) for element in page.elements}
+    assert len(places) == len(page.elements)
+    assert places == {
+        key: sides(part["rect"]) for key, part in parts.items() if not has_no_element(key, part)
+    }
+
+
 def edges(rect) -> tuple[float, float, float, float]:
     return rect.x_mm, rect.y_mm, rect.right_mm, rect.bottom_mm
 
@@ -474,24 +521,31 @@ __all__ = [
     "PrintedSamples",
     "QR",
     "ROW_MM",
+    "ROWS",
     "STYLES",
     "SampleCopies",
+    "assert_printed_elements",
     "changed_design",
     "characters_in",
     "characters_of",
     "document",
     "edges",
+    "has_no_element",
     "ink_outside",
     "lay_out",
     "lay_out_document",
     "lines_of",
     "load_elements",
     "long_recovery",
+    "parts_of_pages",
+    "place",
     "plain",
     "plan_elements",
     "render_elements",
     "sample_document",
+    "sides",
     "width_for",
     "with_codes",
+    "words_of",
     "write_design",
 ]

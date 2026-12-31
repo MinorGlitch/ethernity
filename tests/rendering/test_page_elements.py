@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from itertools import pairwise
 from statistics import median
 
@@ -24,10 +22,21 @@ from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import document_inputs
 from ethernity.render.direct_pdf.artwork import document_values
 from ethernity.render.direct_pdf.document import build_surface
-from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
-from tests.support.documents import INK, QR, sample_document, with_codes, write_design
+from tests.support.documents import (
+    INK,
+    QR,
+    ROWS,
+    assert_printed_elements,
+    has_no_element,
+    parts_of_pages,
+    place,
+    sample_document,
+    sides,
+    words_of,
+    write_design,
+)
 from tests.support.samples import (
     A4,
     A5,
@@ -50,12 +59,8 @@ PAGES_WITH_ROOM_OF_THEIR_OWN = tuple(
     for kind in ("main", "kit", "recovery", "kit_index")
     if definition.supports_doc_type(kind)
 )
-# What a page paints and does not count among its elements: the rows of its document, the
-# ground that the engine rules behind a grid of codes, and lines.
-ROWS = re.compile(r"p\d+-(fallback|inventory)-")
 FALLBACK_TEXT = re.compile(r"p\d+-fallback-[\d-]+-(number|words)$")
 FALLBACK_WORDS = re.compile(r"p\d+-fallback-[\d-]+-words$")
-GRID_GROUND = re.compile(r"p\d+-grid-(background|[xy]-\d+)$")
 counts_open_files = pytest.mark.skipif(
     not hasattr(psutil.Process, "num_fds"), reason="open files are counted on Unix only"
 )
@@ -67,43 +72,6 @@ def open_files():
 
 def by_key(page):
     return {element.key.split("-", 1)[1]: element for element in page.elements}
-
-
-def place(rect):
-    return pytest.approx((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm), abs=0.01)
-
-
-def parts_of_pages(layout):
-    """Return what each page of a printed document paints, by the name of the part."""
-    return [{part["component_id"]: part for part in page["components"]} for page in layout["pages"]]
-
-
-def printed_pages(tmp_path, inputs):
-    """Print a document and return what each of its pages paints, by the name of the part."""
-    report = tmp_path / "layout.json"
-    render_frames_to_pdf(replace(inputs, layout_debug_json_path=report))
-    return parts_of_pages(json.loads(report.read_text()))
-
-
-def words_of(inputs, design, size):
-    """Return the words that a document prints, by the names its design has for them."""
-    kind = inputs.doc_type
-    words = document_values(document_inputs.build_document_render_context(inputs, doc_type=kind))
-    if kind == "recovery":
-        layout = load_page_template(design, size).document(kind).recovery
-        single_line = layout.passphrase.single_line
-        words |= recovery_fields(inputs.recovery_meta, single_line_passphrase=single_line).values()
-        words["print_mode"] = inputs.recovery_meta.passphrase_print_mode
-    return words
-
-
-def has_no_element(key, part):
-    """Return whether a painted part is one that a page does not count among its elements."""
-    return bool(part["component_type"] == "line" or ROWS.match(key) or GRID_GROUND.match(key))
-
-
-def sides(rect):
-    return tuple(rect[side] for side in ("x_mm", "y_mm", "width_mm", "height_mm"))
 
 
 def holds(outer, inner):
@@ -121,39 +89,6 @@ def repeats_the_shard(design, kind, size):
     """Tell whether a signing key shard is printed with the very layout of a passphrase shard."""
     template = load_page_template(design, size)
     return kind != "shard" and template.document(kind) is template.document("shard")
-
-
-@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
-@pytest.mark.parametrize(("design", "kind"), PAGES_WITH_ROOM_OF_THEIR_OWN)
-def test_elements_of_a_page_are_what_is_printed_and_where(
-    tmp_path, printed_sample, design, kind, size
-):
-    codes = None
-    if kind in ("main", "kit"):
-        codes = plan_qr_pages(design, size, kind).first.capacity + 1
-        inputs = with_codes(sample_document(tmp_path / "document.pdf", design, kind, size), codes)
-        printed = printed_pages(tmp_path, inputs)
-    else:
-        unchanged = printed_sample(design, kind, size)
-        inputs, printed = unchanged.inputs, parts_of_pages(unchanged.layout())
-    words = words_of(inputs, design, size)
-
-    roles = []
-    for number, parts in enumerate(printed, start=1):
-        page = plan_page_elements(
-            design, size, kind, words, page_number=number, page_count=len(printed), codes=codes
-        )
-        roles.append(page.role)
-
-        places = {element.key: place(element.rect) for element in page.elements}
-        assert len(places) == len(page.elements)
-        assert places == {
-            key: sides(part["rect"]) for key, part in parts.items() if not has_no_element(key, part)
-        }
-    assert roles[0] == "first" and set(roles[1:]) <= {"later", "trailing"}
-    if codes is not None:
-        assert roles[1] == "later"
-    assert (roles[-1] == "trailing") == (kind == "kit")
 
 
 @pytest.mark.parametrize(
@@ -214,9 +149,7 @@ def test_sheet_with_the_count_of_its_lines_is_what_is_printed(printed_sample, de
 
     page = plan_page_elements(design, size, kind, words_of(inputs, design, size), rows=lines)
 
-    assert {element.key: place(element.rect) for element in page.elements} == {
-        key: sides(part["rect"]) for key, part in parts.items() if not has_no_element(key, part)
-    }
+    assert_printed_elements(page, parts)
     assert_columns_hold_their_lines(page.columns, parts)
 
 
@@ -243,9 +176,7 @@ def test_guide_has_the_columns_of_its_text_below_its_recovery_details(printed_sa
             recovery_meta=inputs.recovery_meta,
         )
 
-        assert {element.key: place(element.rect) for element in page.elements} == {
-            key: sides(part["rect"]) for key, part in parts.items() if not has_no_element(key, part)
-        }
+        assert_printed_elements(page, parts)
         assert_columns_hold_their_lines(page.columns, parts)
         heads = {element.key.rsplit("-head-", 1)[-1] for element in page.rows}
         assert heads == {

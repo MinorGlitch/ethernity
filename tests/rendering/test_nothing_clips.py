@@ -21,6 +21,7 @@ from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_publ
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import (
     plan_document_summary,
+    plan_page_elements,
     plan_qr_pages,
     render_frames_to_pdf,
 )
@@ -29,8 +30,15 @@ from ethernity.render.recovery_kit_index import build_recovery_kit_index_invento
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import sample_document, with_codes
+from tests.support.documents import (
+    assert_printed_elements,
+    parts_of_pages,
+    sample_document,
+    with_codes,
+    words_of,
+)
 from tests.support.samples import (
+    A4,
     A5,
     PAPERS,
     SHARD_KINDS,
@@ -277,12 +285,35 @@ def test_long_values_are_printed_whole(tmp_path, design, kind, size):
         assert "you need no earlier update" in text
 
 
+def _assert_page_elements(inputs, layout, design, kind, size, codes=None):
+    """Check page roles and the position of each planned element on the same print."""
+    printed = parts_of_pages(layout)
+    words = words_of(inputs, design, size)
+
+    roles = []
+    for number, parts in enumerate(printed, start=1):
+        page = plan_page_elements(
+            design, size, kind, words, page_number=number, page_count=len(printed), codes=codes
+        )
+        roles.append(page.role)
+
+        assert_printed_elements(page, parts)
+    assert roles[0] == "first" and set(roles[1:]) <= {"later", "trailing"}
+    if codes is not None:
+        assert roles[1] == "later"
+    assert (roles[-1] == "trailing") == (kind == "kit")
+
+
 @pytest.mark.parametrize("design,kind,size", every_document(papers=PAPERS))
-def test_sample_is_printed_whole(printed_sample, design, kind, size):
+def test_sample_is_printed_whole(printed_sample, design, kind, size, subtests):
     """Make every check that holds for any document on one print of each."""
     sample = printed_sample(design, kind, size)
 
-    assert _faults(sample.layout()) == []
+    layout = sample.layout()
+    if kind in ("recovery", "kit_index") and size in (A4, A5):
+        with subtests.test("page elements and roles"):
+            _assert_page_elements(sample.inputs, layout, design, kind, size)
+    assert _faults(layout) == []
     _is_what_was_planned(sample.inputs, sample.result)
     _brings_its_fonts(sample.path)
 
@@ -294,7 +325,7 @@ def _corners(squares):
 
 @pytest.mark.parametrize("codes", CODES)
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("main", "kit"), papers=PAPERS))
-def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
+def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes, subtests):
     pages = plan_qr_pages(design, size, kind)
     page = pages.first.capacity
     count = {"one": 1, "a-page-and-one": page + 1, "120": 120}[codes]
@@ -303,6 +334,10 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes):
 
     inputs = with_codes(sample_document(tmp_path / "document.pdf", design, kind, size), count)
     result, layout = _printed(tmp_path, inputs)
+
+    if codes == "a-page-and-one" and size in (A4, A5):
+        with subtests.test("page elements and roles"):
+            _assert_page_elements(inputs, layout, design, kind, size, count)
 
     codes_of = [
         [part["rect"] for part in sheet["components"] if part["component_type"] == "image"]
