@@ -306,46 +306,24 @@ class TestBackupDocument(unittest.TestCase):
         encoded = manifest.to_cbor()
         self.assertEqual(encoded["path_encoding"], PATH_ENCODING_DIRECT)
 
-    def test_manifest_encoding_is_deterministic(self) -> None:
+    def test_deterministic_manifest_and_document_roundtrip(self) -> None:
         payload = b"hello world"
-        manifest = BackupManifest(
-            created_at=1234.0,
-            signing_seed=TEST_SIGNING_SEED,
-            files=(
-                ManifestFile(
-                    path="payload.bin",
-                    size=len(payload),
-                    sha256=bytes.fromhex(
-                        "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c"
-                    ),
-                    mtime=None,
-                ),
+        entry = ManifestFile(
+            path="payload.bin",
+            size=len(payload),
+            sha256=bytes.fromhex(
+                "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
             ),
+            mtime=None,
         )
+        manifest = BackupManifest(created_at=1234.0, signing_seed=TEST_SIGNING_SEED, files=(entry,))
         first = encode_manifest(manifest)
-        second = encode_manifest(manifest)
-        self.assertEqual(first, second)
-
-    def test_roundtrip(self) -> None:
-        payload = b"hello world"
-        manifest = BackupManifest(
-            created_at=1234.0,
-            signing_seed=TEST_SIGNING_SEED,
-            files=(
-                ManifestFile(
-                    path="payload.bin",
-                    size=len(payload),
-                    sha256=bytes.fromhex(
-                        "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c"
-                    ),
-                    mtime=None,
-                ),
-            ),
-        )
+        self.assertEqual(encode_manifest(manifest), first)
         encoded = encode_backup_document(payload, manifest)
-        decoded_manifest, decoded_payload = decode_backup_document(encoded)
-        self.assertEqual(decoded_payload, payload)
-        self.assertEqual(decoded_manifest.files[0].path, "payload.bin")
+        decoded, data = decode_backup_document(encoded)
+        self.assertEqual(decoded, manifest)
+        self.assertEqual(data, payload)
+        self.assertEqual(extract_payloads(decoded, data), [(entry, payload)])
 
     def test_invalid_magic(self) -> None:
         payload = b"data"

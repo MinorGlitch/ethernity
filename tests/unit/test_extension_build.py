@@ -309,89 +309,31 @@ class TestExtensionBuild(unittest.TestCase):
                 existing_file_sizes={"existing.bin": MAX_DECOMPRESSED_PAYLOAD_BYTES - 4},
             )
 
-    def test_build_extension_document_rejects_negative_existing_file_bytes(self) -> None:
-        with self.assertRaisesRegex(ValueError, "existing file bytes must be a non-negative int"):
-            _build_extension_document(
-                index=2,
-                parent_doc_hash=b"\x10" * 32,
-                root_doc_hash=b"\x20" * 32,
-                chunking=CHUNKING,
-                input_files=(
-                    InputFile(
-                        source_path=None,
-                        relative_path="updated.bin",
-                        data=b"updated",
-                        mtime=1,
+    def test_build_extension_document_rejects_invalid_existing_sizes(self) -> None:
+        cases: tuple[tuple[int, dict[str, int] | None, str], ...] = (
+            (-1, {}, "existing file bytes must be a non-negative int"),
+            (7, None, "existing file sizes are required"),
+            (0, {"updated.bin": -1}, "existing file size must be a non-negative int"),
+            (10, {"updated.bin": 2}, "existing file bytes must match existing file size total"),
+        )
+        for total, sizes, error in cases:
+            with self.subTest(total=total, sizes=sizes), self.assertRaisesRegex(ValueError, error):
+                _build_extension_document(
+                    index=2,
+                    parent_doc_hash=b"\x10" * 32,
+                    root_doc_hash=b"\x20" * 32,
+                    chunking=CHUNKING,
+                    input_files=(
+                        InputFile(
+                            source_path=None,
+                            relative_path="updated.bin",
+                            data=b"updated",
+                            mtime=1,
+                        ),
                     ),
-                ),
-                existing_file_sizes={},
-                existing_file_bytes=-1,
-            )
-
-    def test_build_extension_document_requires_existing_file_sizes(
-        self,
-    ) -> None:
-        with self.assertRaisesRegex(
-            ValueError,
-            "existing file sizes are required",
-        ):
-            _build_extension_document(
-                index=2,
-                parent_doc_hash=b"\x10" * 32,
-                root_doc_hash=b"\x20" * 32,
-                chunking=CHUNKING,
-                input_files=(
-                    InputFile(
-                        source_path=None,
-                        relative_path="updated.bin",
-                        data=b"updated",
-                        mtime=1,
-                    ),
-                ),
-                existing_file_bytes=7,
-                existing_file_sizes=None,
-            )
-
-    def test_build_extension_document_rejects_negative_existing_file_size(self) -> None:
-        with self.assertRaisesRegex(ValueError, "existing file size must be a non-negative int"):
-            _build_extension_document(
-                index=2,
-                parent_doc_hash=b"\x10" * 32,
-                root_doc_hash=b"\x20" * 32,
-                chunking=CHUNKING,
-                input_files=(
-                    InputFile(
-                        source_path=None,
-                        relative_path="updated.bin",
-                        data=b"updated",
-                        mtime=1,
-                    ),
-                ),
-                existing_file_bytes=0,
-                existing_file_sizes={"updated.bin": -1},
-            )
-
-    def test_build_extension_document_rejects_inconsistent_existing_state_total(self) -> None:
-        with self.assertRaisesRegex(
-            ValueError,
-            "existing file bytes must match existing file size total",
-        ):
-            _build_extension_document(
-                index=2,
-                parent_doc_hash=b"\x10" * 32,
-                root_doc_hash=b"\x20" * 32,
-                chunking=CHUNKING,
-                input_files=(
-                    InputFile(
-                        source_path=None,
-                        relative_path="updated.bin",
-                        data=b"updated",
-                        mtime=1,
-                    ),
-                ),
-                existing_file_bytes=10,
-                existing_file_sizes={"updated.bin": 2},
-            )
+                    existing_file_bytes=total,
+                    existing_file_sizes=sizes,
+                )
 
     def test_build_extension_document_checks_final_latest_state_size(self) -> None:
         with mock.patch("ethernity.extensions.build.MAX_DECOMPRESSED_PAYLOAD_BYTES", 25):

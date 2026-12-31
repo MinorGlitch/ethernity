@@ -517,87 +517,7 @@ class TestExtensionDocument(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown keys"):
             ExtensionDocument.decode(malformed)
 
-    def test_reconstruct_rejects_gzip_trailing_bytes(self) -> None:
-        chunk_bytes = b"gzip payload"
-        compressed = gzip.compress(chunk_bytes, compresslevel=9, mtime=0) + b"tail"
-        chunk_id = hashlib.sha256(chunk_bytes).digest()
-        header = build_extension_header(
-            index=1,
-            parent_doc_hash=TEST_DOC_HASH,
-            root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=CHUNKING,
-            created_at=123,
-        )
-        document = ExtensionDocument(
-            header=header,
-            files=(
-                ExtensionFile(
-                    path="payload.bin",
-                    size=len(chunk_bytes),
-                    sha256=chunk_id,
-                    mtime=None,
-                    chunk_refs=(
-                        ExtensionChunkRef(
-                            chunk_id=chunk_id,
-                            uncompressed_len=len(chunk_bytes),
-                        ),
-                    ),
-                ),
-            ),
-            chunks=(
-                ExtensionChunkRecord(
-                    chunk_id=chunk_id,
-                    codec=CHUNK_CODEC_GZIP,
-                    raw_len=len(chunk_bytes),
-                    data=compressed,
-                ),
-            ),
-        )
-
-        with self.assertRaisesRegex(ValueError, "trailing data|trailing"):
-            document.reconstruct_files()
-
-    def test_reconstruct_rejects_truncated_gzip_chunk(self) -> None:
-        chunk_bytes = b"gzip payload"
-        compressed = gzip.compress(chunk_bytes, compresslevel=9, mtime=0)[:-2]
-        chunk_id = hashlib.sha256(chunk_bytes).digest()
-        header = build_extension_header(
-            index=1,
-            parent_doc_hash=TEST_DOC_HASH,
-            root_doc_hash=TEST_ROOT_DOC_HASH,
-            chunking=CHUNKING,
-            created_at=123,
-        )
-        document = ExtensionDocument(
-            header=header,
-            files=(
-                ExtensionFile(
-                    path="payload.bin",
-                    size=len(chunk_bytes),
-                    sha256=chunk_id,
-                    mtime=None,
-                    chunk_refs=(
-                        ExtensionChunkRef(
-                            chunk_id=chunk_id,
-                            uncompressed_len=len(chunk_bytes),
-                        ),
-                    ),
-                ),
-            ),
-            chunks=(
-                ExtensionChunkRecord(
-                    chunk_id=chunk_id,
-                    codec=CHUNK_CODEC_GZIP,
-                    raw_len=len(chunk_bytes),
-                    data=compressed,
-                ),
-            ),
-        )
-
-        with self.assertRaisesRegex(ValueError, "invalid gzip chunk"):
-            document.reconstruct_files()
-
-    def test_reconstruct_rejects_gzip_chunk_short_of_raw_len(self) -> None:
+    def test_reconstruct_rejects_invalid_gzip_chunks(self) -> None:
         chunk_bytes = b"gzip payload"
         compressed = gzip.compress(chunk_bytes, compresslevel=9, mtime=0)
         chunk_id = hashlib.sha256(chunk_bytes).digest()
@@ -608,34 +528,40 @@ class TestExtensionDocument(unittest.TestCase):
             chunking=CHUNKING,
             created_at=123,
         )
-        document = ExtensionDocument(
-            header=header,
-            files=(
-                ExtensionFile(
-                    path="payload.bin",
-                    size=len(chunk_bytes),
-                    sha256=chunk_id,
-                    mtime=None,
-                    chunk_refs=(
-                        ExtensionChunkRef(
-                            chunk_id=chunk_id,
-                            uncompressed_len=len(chunk_bytes),
+        for data, length, error in (
+            (compressed + b"tail", len(chunk_bytes), "trailing"),
+            (compressed[:-2], len(chunk_bytes), "invalid gzip chunk"),
+            (compressed, len(chunk_bytes) + 1, "decoded chunk length does not match raw_len"),
+        ):
+            with self.subTest(error=error):
+                document = ExtensionDocument(
+                    header=header,
+                    files=(
+                        ExtensionFile(
+                            path="payload.bin",
+                            size=len(chunk_bytes),
+                            sha256=chunk_id,
+                            mtime=None,
+                            chunk_refs=(
+                                ExtensionChunkRef(
+                                    chunk_id=chunk_id,
+                                    uncompressed_len=len(chunk_bytes),
+                                ),
+                            ),
                         ),
                     ),
-                ),
-            ),
-            chunks=(
-                ExtensionChunkRecord(
-                    chunk_id=chunk_id,
-                    codec=CHUNK_CODEC_GZIP,
-                    raw_len=len(chunk_bytes) + 1,
-                    data=compressed,
-                ),
-            ),
-        )
+                    chunks=(
+                        ExtensionChunkRecord(
+                            chunk_id=chunk_id,
+                            codec=CHUNK_CODEC_GZIP,
+                            raw_len=length,
+                            data=data,
+                        ),
+                    ),
+                )
 
-        with self.assertRaisesRegex(ValueError, "decoded chunk length does not match raw_len"):
-            document.reconstruct_files()
+                with self.assertRaisesRegex(ValueError, error):
+                    document.reconstruct_files()
 
     def test_encode_rejects_raw_chunk_length_mismatch(self) -> None:
         chunk_bytes = b"payload"
