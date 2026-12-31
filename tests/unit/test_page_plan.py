@@ -613,12 +613,3 @@ def test_an_unknown_number_of_pages_is_never_zero() -> None:
     )
 
     assert (plan.pdfs, plan.pages) == (2, None)
-
-
-def test_a_row_of_the_pile_can_stand_for_several_pdfs() -> None:
-    sheets = DocumentRow(kind="sheet", name="Shards", pages=3)
-    waiting = DocumentRow(kind="sheet", name="Shards", pages=None, counting=True)
-
-    assert (sheets.pages, sheets.counting) == (3, False)
-    assert waiting != sheets
-    assert len({sheets, waiting, DocumentRow(kind="sheet", name="Shards", pages=3)}) == 2

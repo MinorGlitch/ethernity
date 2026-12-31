@@ -16,13 +16,14 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from ethernity.jobs.backup.request import BackupRequest
 
 
 @pytest.mark.parametrize("size", [0, -1])
 def test_nonpositive_qr_chunk_size_is_rejected(size: int) -> None:
-    with pytest.raises(ValueError, match="QR chunk size must be positive"):
+    with pytest.raises(ValidationError, match="QR chunk size must be positive"):
         BackupRequest(qr_chunk_size=size)
 
 

@@ -58,11 +58,6 @@ def test_a_count_below_the_threshold_is_accepted_only_for_passphrase_recovery() 
         BackupRequest(recovery_method="single_phrase", shard_count=-1)
 
 
-def test_backup_task_rejects_invalid_qr_chunk_size() -> None:
-    with pytest.raises(ValidationError):
-        BackupRequest(qr_chunk_size=0)
-
-
 def test_backup_task_exposes_and_validates_advanced_signing_key_options() -> None:
     state = BackupRequest(
         input_paths=[Path("secrets.txt")],

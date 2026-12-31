@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from pydantic import ValidationError
 
 from ethernity.app.desk.execution.review import ReviewedTask
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -169,17 +170,20 @@ def test_task_uses_saved_add_files_defaults_without_hardcoded_overrides(
     assert state.design is None
 
 
-def test_add_files_has_no_extension_specific_recovery_or_signing_policy() -> None:
-    removed_fields = {
-        "unlock_policy",
-        "recovery_document_count",
-        "recovery_document_threshold",
-        "signing_key_mode",
-        "signing_key_recovery_count",
-        "signing_key_recovery_threshold",
+def test_add_files_rejects_an_independent_recovery_or_signing_policy() -> None:
+    options = dict(
+        unlock_policy="custom",
+        recovery_document_count=3,
+        recovery_document_threshold=2,
+        signing_key_mode="embedded",
+        signing_key_recovery_count=3,
+        signing_key_recovery_threshold=2,
+    )
+    with pytest.raises(ValidationError) as refused:
+        AddFilesRequest.model_validate(options)
+    assert {(e["loc"], e["type"]) for e in refused.value.errors()} == {
+        ((name,), "extra_forbidden") for name in options
     }
-
-    assert removed_fields.isdisjoint(AddFilesRequest.model_fields)
 
 
 def test_optional_recovery_sheets_delegate_to_replacement_recovery(

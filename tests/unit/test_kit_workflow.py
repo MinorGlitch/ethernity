@@ -129,46 +129,32 @@ class TestKitFlowHelpers(unittest.TestCase):
                 kit_module._max_qr_payload_bytes(b"x", QrConfig())
 
     def test_load_kit_bundle_package_and_dev_fallback(self) -> None:
-        fake_package = mock.Mock()
-        fake_join = mock.Mock()
-        fake_join.read_bytes.return_value = b"pkg"
-        fake_package.joinpath.return_value = fake_join
-        with mock.patch("ethernity.jobs.kit.service.files", return_value=fake_package):
-            self.assertEqual(kit_module._load_kit_bundle(), b"pkg")
-            fake_package.joinpath.assert_called_with("kit", kit_module.DEFAULT_KIT_BUNDLE_NAME)
-
-        fake_package_scanner = mock.Mock()
-        fake_join_scanner = mock.Mock()
-        fake_join_scanner.read_bytes.return_value = b"scanner-pkg"
-        fake_package_scanner.joinpath.return_value = fake_join_scanner
-        with mock.patch("ethernity.jobs.kit.service.files", return_value=fake_package_scanner):
-            self.assertEqual(kit_module._load_kit_bundle(variant="scanner"), b"scanner-pkg")
-            fake_package_scanner.joinpath.assert_called_with(
-                "kit", kit_module.SCANNER_KIT_BUNDLE_NAME
-            )
-
         with tempfile.TemporaryDirectory() as tmp:
-            dev_dist_root = Path(tmp) / "kit" / "dist"
-            dev_dist_root.mkdir(parents=True)
-            candidate = dev_dist_root / kit_module.DEFAULT_KIT_BUNDLE_NAME
-            candidate.parent.mkdir(parents=True, exist_ok=True)
-            candidate.write_bytes(b"dev")
-            with mock.patch("ethernity.jobs.kit.service.files", side_effect=FileNotFoundError):
-                with mock.patch("ethernity.jobs.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root):
-                    self.assertEqual(kit_module._load_kit_bundle(), b"dev")
-
-            scanner_candidate = dev_dist_root / kit_module.SCANNER_KIT_BUNDLE_NAME
-            scanner_candidate.write_bytes(b"scanner-dev")
-            with mock.patch("ethernity.jobs.kit.service.files", side_effect=FileNotFoundError):
-                with mock.patch("ethernity.jobs.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root):
-                    self.assertEqual(kit_module._load_kit_bundle(variant="scanner"), b"scanner-dev")
-            scanner_candidate.unlink()
-
-            candidate.unlink()
-            with mock.patch("ethernity.jobs.kit.service.files", side_effect=ModuleNotFoundError):
-                with mock.patch("ethernity.jobs.kit.service._DEV_KIT_DIST_ROOT", dev_dist_root):
-                    with self.assertRaisesRegex(FileNotFoundError, "Recovery kit bundle not found"):
-                        kit_module._load_kit_bundle()
+            package = Path(tmp) / "kit"
+            dev = Path(tmp) / "dist"
+            package.mkdir()
+            dev.mkdir()
+            with (
+                mock.patch.object(kit_module, "files", return_value=Path(tmp)) as files,
+                mock.patch.object(kit_module, "_DEV_KIT_DIST_ROOT", dev),
+            ):
+                for variant, name in (
+                    ("lean", kit_module.DEFAULT_KIT_BUNDLE_NAME),
+                    ("scanner", kit_module.SCANNER_KIT_BUNDLE_NAME),
+                ):
+                    with self.subTest(variant=variant):
+                        installed = package / name
+                        installed.write_bytes(b"packaged")
+                        (dev / name).write_bytes(b"development")
+                        self.assertEqual(kit_module._load_kit_bundle(variant=variant), b"packaged")
+                        installed.unlink()
+                        self.assertEqual(
+                            kit_module._load_kit_bundle(variant=variant), b"development"
+                        )
+                        (dev / name).unlink()
+                files.side_effect = ModuleNotFoundError
+                with self.assertRaisesRegex(FileNotFoundError, "Recovery kit bundle not found"):
+                    kit_module._load_kit_bundle()
 
     def test_load_kit_bundle_rejects_invalid_variant(self) -> None:
         with self.assertRaisesRegex(ValueError, "variant must be 'lean' or 'scanner'"):
