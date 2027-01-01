@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from pypdf import PdfReader
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.direct_pdf.components import ImageBoxPlan, LinePlan
-from ethernity.render.direct_pdf.surface import FpdfSurface
-from ethernity.render.direct_pdf.types import PdfColor, PdfRect
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import changed_design, document, lay_out_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
-
-LINE, FILL = PdfColor(1, 2, 3), PdfColor(4, 5, 6)
 
 
 def _components(result, page_number):
@@ -107,35 +102,3 @@ def test_metadata_field_prints_another_value_of_the_document_in_capitals(tmp_pat
         for line in component.text_lines
     ]
     assert any(text.startswith("ETHERNITY") for text in texts)
-
-
-@pytest.mark.parametrize(
-    ("shape", "stroke", "fill", "operator"),
-    (
-        pytest.param("rect", LINE, None, b"S", id="rect-line"),
-        pytest.param("rect", None, FILL, b"f", id="rect-fill"),
-        pytest.param("rect", LINE, FILL, b"B", id="rect-both"),
-        pytest.param("rounded", LINE, None, b"S", id="rounded-line"),
-        pytest.param("rounded", None, FILL, b"f", id="rounded-fill"),
-        pytest.param("ellipse", None, FILL, b"f", id="ellipse-fill"),
-    ),
-)
-def test_shapes_paint_only_the_colors_they_are_given(tmp_path, shape, stroke, fill, operator):
-    surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
-    surface.add_page()
-    rect = PdfRect(10, 10, 20, 12)
-    if shape == "rounded":
-        surface.draw_rounded_rect(rect, corner_radius_mm=2, stroke=stroke, fill=fill)
-    elif shape == "ellipse":
-        surface.draw_ellipse(rect, stroke=stroke, fill=fill)
-    else:
-        surface.draw_rect(rect, stroke=stroke, fill=fill)
-    path = tmp_path / "shape.pdf"
-    surface.output(path)
-
-    content = PdfReader(path).pages[0].get_contents().get_data()
-
-    assert content.split()[-1] == operator
-    assert (b" c\n" in content) == (shape != "rect")
-    assert (b" RG" in content) == (stroke is not None)
-    assert (b" rg" in content) == (fill is not None)

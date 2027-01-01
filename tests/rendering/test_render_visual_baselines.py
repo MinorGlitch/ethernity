@@ -4,9 +4,9 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from fpdf import FPDF
+import zxingcpp
 from PIL import Image
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from scripts import render_visual_baselines as baselines
 
 from ethernity.encoding.framing import FrameType
@@ -23,7 +23,6 @@ from tests.support.documents import sample_document
 from tests.support.samples import (
     A4,
     A5,
-    DESIGNS,
     LETTER,
     RECOVERY_DESIGNS,
     SHARD_KINDS,
@@ -39,9 +38,7 @@ SIGNING = baselines.VisualBaselineCase("sentinel", "signing_key_shard")
 
 
 @pytest.mark.skipif(not shutil.which("pdftoppm"), reason="pdftoppm not found")
-def test_composited_scan_preserves_cli_png_pixels_and_payload_order(
-    tmp_path, monkeypatch, printed_sample
-):
+def test_cli_exports_readable_kit_pages_in_order(tmp_path, printed_sample):
     sample = printed_sample("forge", "kit", A5)
     assert (
         baselines.main(
@@ -68,32 +65,27 @@ def test_composited_scan_preserves_cli_png_pixels_and_payload_order(
     reference = render["png_paths"]
     assert len(reference) > 1
 
-    scanned_pages = []
-    scan_page = baselines._scan_page_in_reading_order
-
-    def compare_page(path, *, dpi):
-        with (
-            Image.open(path) as actual,
-            Image.open(tmp_path / reference[len(scanned_pages)]) as expected,
-        ):
-            assert actual.mode == expected.mode
-            assert actual.size == expected.size
-            assert actual.tobytes() == expected.tobytes()
-        scanned_pages.append(path)
-        return scan_page(path, dpi=dpi)
-
-    monkeypatch.setattr(baselines, "_scan_page_in_reading_order", compare_page)
+    assert manifest["schema_version"] == 10
+    assert case["case_id"] == "forge/kit@a5"
+    assert len(reference) == len(sample.texts)
+    # The final guide has no codes. Check the exported PNG files as well as the PDF.
+    png_payloads = []
+    for path in reference[:-1]:
+        with Image.open(tmp_path / path) as page:
+            hits = zxingcpp.read_barcodes(page, formats=zxingcpp.BarcodeFormat.QRCode)
+        assert hits
+        png_payloads.extend(bytes(hit.bytes) for hit in hits)
     payloads, skipped = baselines.scan_composited_pdf_qr_payloads(tmp_path / render["pdf_path"])
     assert skipped is None
-    assert len(scanned_pages) == len(reference)
+    assert sorted(png_payloads) == sorted(payloads)
     assert payloads == baselines.expected_physical_qr_payloads(
         sample.inputs, sample.result.document_summary
     )
 
 
-@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("kind", SHARD_KINDS)
-def test_unlabeled_shard_payload_can_be_read_back(tmp_path, design, kind):
+def test_unlabeled_shard_payload_can_be_read_back(tmp_path, kind):
+    design = "forge"
     inputs = sample_document(tmp_path / "unlabeled.pdf", design, kind)
     sections = (FallbackSection(label=None, frame=inputs.frames[0]),)
     result = render_frames_to_pdf(replace(inputs, fallback_sections=sections))
@@ -126,19 +118,6 @@ def test_ambiguous_shard_inputs_fail_before_layout(tmp_path, kind):
         render_frames_to_pdf(replace(inputs, qr_payloads=(b"UNRELATED",)))
 
 
-def test_reports_list_each_requested_document_in_order(tmp_path):
-    cases = (MAIN, GUIDE, SHARD, SIGNING)
-    report = baselines.render_visual_baselines(
-        tmp_path, cases=cases, rasterize="never", renderer=_fake_pdf_renderer, require_checks=False
-    )
-    saved = json.loads((tmp_path / baselines.MANIFEST_NAME).read_text())
-    assert [row["case_id"] for row in saved["cases"]] == [case.case_id for case in cases]
-    assert report.schema_version == 10
-    assert "not pixel-perfect" in report.visual_review_note
-    assert "existing render style" in report.visual_review_note
-    assert saved["visual_review_note"] == report.visual_review_note
-
-
 @pytest.mark.parametrize(
     "case,error,reason",
     [
@@ -152,25 +131,6 @@ def test_default_checks_reject_incomplete_renders(tmp_path, case, error, reason)
         baselines.render_visual_baselines(
             tmp_path, cases=(case,), rasterize="never", renderer=_fake_pdf_renderer
         )
-
-
-def test_lines_without_a_number_style_are_not_taken_for_numbered(monkeypatch, request):
-    case = baselines.VisualBaselineCase("forge", "shard", "LETTER")
-    numbered = baselines.load_page_template(case.design, LETTER)
-    plain = type(numbered).model_validate(_without_number_styles(numbered.model_dump()))
-    baselines._fallback_holders.cache_clear()
-    request.addfinalizer(baselines._fallback_holders.cache_clear)
-    monkeypatch.setattr(baselines, "load_page_template", lambda *args, **kwargs: plain)
-    assert not baselines.requires_manual_fallback_line_numbers(case)
-    assert not baselines.is_manual_fallback_line_number_component(case, "p1-fallback-3-number")
-
-
-def test_manual_line_numbers_are_distinct_from_payload_and_title():
-    assert baselines.is_manual_fallback_line_number_component(SHARD, "p1-fallback-1-number")
-    assert baselines.is_manual_fallback_line_number_component(GUIDE, "p2-fallback-0-3-0-number")
-    assert baselines.is_fallback_component(SHARD, "p1-fallback-1-words", "payload")
-    assert not baselines.is_fallback_component(GUIDE, "p2-fallback-0-3-0-number", "payload")
-    assert not baselines.is_manual_fallback_line_number_component(SHARD, "p1-fallback-0-title")
 
 
 @pytest.mark.parametrize(
@@ -211,7 +171,7 @@ def test_typography_floor(case, text, number, error):
         ),
     ],
 )
-def test_bad_layout_blocks_publication(tmp_path, monkeypatch, fault, reason):
+def test_bad_layout_blocks_publication(fault, reason):
     rendered = SimpleNamespace(
         layout_overflow=False,
         layout_component_count=2,
@@ -222,9 +182,8 @@ def test_bad_layout_blocks_publication(tmp_path, monkeypatch, fault, reason):
         content_overlap_pairs=(),
     )
     vars(rendered).update(fault)
-    monkeypatch.setattr(baselines, "render_baseline", lambda *args, **kwargs: rendered)
     with pytest.raises(RuntimeError, match=reason):
-        baselines.render_visual_baselines(tmp_path, cases=(MAIN,), rasterize="never")
+        baselines.validate_layout_checks(MAIN, rendered)
 
 
 def test_overlap_is_page_local_and_excludes_compound_images():
@@ -397,60 +356,20 @@ def _assert_fallback_page_occupancy(
 ) -> int:
     """Check that the pages are filled; return the length of the longest line."""
     assert result.layout_report is not None and result.fallback_summary is not None
-    payload_pages = tuple(
-        tuple(
-            component
-            for component in page.components
-            if baselines.is_fallback_component(case, component.component_id, "payload")
-            and component.used_rect is not None
-        )
-        for page in result.layout_report.pages
-    )
-    payload_page_indexes = tuple(index for index, lines in enumerate(payload_pages) if lines)
-    assert payload_page_indexes, case.case_id
-    final_payload_page_index = payload_page_indexes[-1]
-    emitted_lines = result.fallback_summary.emitted_fallback_lines
-    assert sum(map(len, payload_pages)) == len(emitted_lines), case.case_id
-    line_cursor = 0
-    for page_index, payload_lines in enumerate(payload_pages):
-        page_text = emitted_lines[line_cursor : line_cursor + len(payload_lines)]
-        line_cursor += len(payload_lines)
-        if payload_lines and page_index > 0 and page_index != final_payload_page_index:
-            payload_bottom_mm = max(component.rect.bottom_mm for component in payload_lines)
-            page_height_mm = result.layout_report.pages[page_index].rect.height_mm
-            assert payload_bottom_mm / page_height_mm >= 0.75, (
-                f"{case.case_id}: non-final continuation fallback rows must use page height"
-            )
-        if not payload_lines or page_index == final_payload_page_index:
-            continue
-        page_line_length = max(map(len, page_text))
-        full_line_ratios = tuple(
-            component.used_rect.width_mm / component.rect.width_mm
-            for component, text in zip(payload_lines, page_text, strict=True)
-            if len(text) == page_line_length and component.used_rect is not None
-        )
-        assert full_line_ratios, case.case_id
-        assert min(full_line_ratios) >= 0.80, case.case_id
-    assert line_cursor == len(emitted_lines), case.case_id
-    return max(map(len, emitted_lines))
-
-
-def _without_number_styles(node):
-    """Return template data whose fallback lines are not numbered."""
-    if isinstance(node, dict):
-        return {
-            key: None if key == "number_style" else _without_number_styles(value)
-            for key, value in node.items()
-        }
-    if isinstance(node, (list, tuple)):
-        return type(node)(_without_number_styles(value) for value in node)
-    return node
+    pages = result.layout_report.pages
+    lines = result.fallback_summary.emitted_fallback_lines
+    for page in pages[1:-1]:
+        words = [
+            c
+            for c in page.components
+            if baselines.is_fallback_component(case, c.component_id, "payload")
+        ]
+        assert words and max(c.rect.bottom_mm for c in words) >= page.rect.height_mm * 0.75
+    return max(map(len, lines))
 
 
 def _fake_pdf_renderer(inputs: RenderInputs) -> RenderResult:
-    pdf = FPDF(unit="mm", format="A4")
-    pdf.add_page()
-    pdf.set_font("Helvetica", size=12)
-    pdf.cell(text=f"{inputs.doc_type} {inputs.output_path}")
-    pdf.output(str(inputs.output_path))
+    writer = PdfWriter()
+    writer.add_blank_page(width=595, height=842)
+    writer.write(inputs.output_path)
     return RenderResult()

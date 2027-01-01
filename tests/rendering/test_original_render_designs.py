@@ -16,7 +16,7 @@ from scripts import render_visual_baselines as baselines
 
 from ethernity.encoding.fallback_text import split_fallback_line_label
 from tests.support.documents import assert_matches_plan, assert_page_roles, layout_faults
-from tests.support.samples import A4, A5, PAPERS, TYPED_KINDS, every_document
+from tests.support.samples import A4, A5, PAPERS, SHARD_KINDS, TYPED_KINDS, every_document
 
 SAMPLES = baselines.discover_design_cases()
 
@@ -73,22 +73,25 @@ def test_supported_document(tmp_path, printed_sample, case):
     if strict:
         assert rendered.poppler_clean and rendered.composited_qr_scan_succeeded
 
-    layout = sample.layout()
+    layout = sample.result.layout_report
+    assert layout is not None
     assert layout_faults(layout) == []
     assert_matches_plan(sample.inputs, sample.result)
     _brings_its_fonts(sample.path)
+    _assert_design_details(case, sample, rendered)
     if kind in ("recovery", "kit_index") and sample.inputs.page_size in (A4, A5):
         assert_page_roles(sample.inputs, layout)
     if kind == "recovery":
         assert not sample.inputs.render_qr and sample.inputs.render_fallback
         assert sample.inputs.recovery_meta is not None
         assert len(sample.inputs.fallback_sections) == 2
+    if kind == "kit":
+        _assert_kit_guide(sample)
     if kind == "kit_index":
         assert sample.inputs.frames == sample.inputs.qr_payloads == ()
         assert not sample.inputs.render_qr and not sample.inputs.render_fallback
         assert sample.inputs.context["kit_qr_chunk_count"] == 14
     if kind in TYPED_KINDS:
-        assert len(baselines._fallback_holders(case)) == (2 if kind == "recovery" else 1)
         assert baselines.requires_manual_fallback_line_numbers(case)
         if paper == "A4":
             _assert_copy_order(sample)
@@ -96,6 +99,74 @@ def test_supported_document(tmp_path, printed_sample, case):
     reference = f"{design}-{kind}-{paper}"
     if reference in CASES:
         _assert_artwork(tmp_path, sample.path, reference)
+
+
+def _assert_design_details(case, sample, rendered):
+    design, kind, paper = case.design, case.doc_type, case.paper_size
+    if (design, kind, paper) == ("sentinel", "main", "A4"):
+        # Four QR slots on page one, nine on each continuation.
+        labels = [re.findall(r"\bSEGMENT (\d+)\b", text.upper()) for text in sample.texts]
+        assert [len(page) for page in labels] == [4, 9, 7]
+        assert [int(label) for page in labels for label in page] == list(range(1, 21))
+    if design == "archive" and paper == "A5":
+        stamp = sample.inputs.context["created_timestamp_utc"]
+        assert all(text.count(stamp) == (kind != "kit") for text in sample.texts)
+    if design in ("ledger", "maritime"):
+        if kind in ("main", "kit"):
+            assert rendered.minimum_qr_image_size_mm >= (59 if paper == "A5" else 48)
+        if kind == "main":
+            assert "Scan every QR code" in sample.texts[0]
+            assert "type every line of the recovery document" in sample.texts[0]
+            assert all("Scan every QR code" not in text for text in sample.texts[1:])
+        if kind in SHARD_KINDS:
+            (text,) = sample.texts
+            assert text.count("PAGE 1 / 1") == 1
+            assert "1 / 3" in text and "SHARD PAYLOAD" in text
+        if paper == "A5" and kind != "kit":
+            for page in sample.result.layout_report.pages:
+                _assert_header_clearance(page)
+
+
+def _assert_kit_guide(sample):
+    """Read the reconstruction steps from the last page independently of the copy catalog."""
+    guide = " ".join(sample.texts[-1].split())
+    assert "REBUILD THE RECOVERY KIT" in guide
+    assert "START 01, then START 02" in guide
+    assert "one plain-text file." in guide
+    assert "Save as start.html and open it in a browser." in guide
+    assert "Paste the other codes into the page in any order." in guide
+    assert "Save recovery kit" in guide and "downloaded HTML" in guide
+    assert "One or two codes will not scan: leave them out. The spares replace them." in guide
+    assert not any(
+        c.component_type == "image" for c in sample.result.layout_report.pages[-1].components
+    )
+    if sample.inputs.page_size != A5:
+        assert "Disconnect before adding your backup and recovery secrets." in guide
+        assert "Startup fails: use the START COPY codes." in guide
+    if sample.inputs.design_name in ("archive", "ledger", "maritime"):
+        assert "Disconnect before entering recovery secrets." in guide
+        assert "Keep the printed kit in case the digital copy is lost." in guide
+        for text in sample.texts:
+            assert sample.inputs.context["doc_id"] not in text and "CREATED" not in text.upper()
+            assert len(re.findall(r"\bPAGE \d+ / \d+\b", text.upper())) == 1
+
+
+def _assert_header_clearance(page):
+    """A value touching its label or the border of its box looks cut off."""
+    parts = {part.component_id: part for part in page.components}
+    values = 0
+    for key, value in parts.items():
+        if "-meta-value-" not in key:
+            continue
+        box = parts.get(key.replace("-meta-value-", "-meta-rule-"))
+        if box is None:
+            continue
+        label = parts[key.replace("-meta-value-", "-meta-label-")]
+        assert box.rect.right_mm - value.used_rect.right_mm >= 0.75
+        assert value.used_rect.x_mm - label.used_rect.right_mm >= 0.75
+        assert value.font_size_pt >= 6.5
+        values += 1
+    assert values >= 2
 
 
 def _brings_its_fonts(path):

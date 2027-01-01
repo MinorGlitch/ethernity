@@ -3,8 +3,7 @@
 ``document`` gives the inputs of any document, a small one, and ``sample_document`` those of the
 larger samples of the baseline script. ``changed_design`` changes a built-in design for one test,
 and ``write_design`` makes a small design outside the package, for template settings that no
-built-in design uses. ``plain`` and ``lay_out`` make a recovery document that is only fallback
-lines, and ``long_recovery`` makes that of a built-in design with a main frame of any size.
+built-in design uses. ``plain`` and ``lay_out`` make recovery pages with only fallback lines.
 
 pytest loads this module as a plugin, for its fixtures. They reuse what never changes, and every
 PDF is still checked. A test asks for a fixture by its name and does not import it.
@@ -28,7 +27,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
+from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.page_sizes import PaperSize, resolve_paper_size
 from ethernity.render.backend_dispatch import (
     plan_document_summary,
@@ -43,12 +42,14 @@ from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan, build_do
 from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.page import PaintPlan
 from ethernity.render.direct_pdf.surface import PdfSurface
-from ethernity.render.doc_types import DOC_TYPE_RECOVERY
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import Template
 from ethernity.render.types import (
+    ComponentLayout,
     DocumentOrigin,
     FallbackSection,
+    LayoutReport,
+    PageLayout,
     RenderInputs,
     RenderResult,
     ShardPosition,
@@ -163,7 +164,6 @@ class PrintedSample:
 
     inputs: RenderInputs
     result: RenderResult
-    layout_path: Path
 
     @property
     def path(self) -> Path:
@@ -180,10 +180,6 @@ class PrintedSample:
     def texts(self) -> tuple[str, ...]:
         """Read the fixed sample once. Tests that edit a PDF read their own copy."""
         return tuple(page.extract_text() or "" for page in PdfReader(self.path).pages)
-
-    def layout(self) -> dict:
-        """Read the layout report that was written with the document."""
-        return json.loads(self.layout_path.read_text(encoding="utf-8"))
 
 
 PrintedSamples = Callable[[str, str, PaperSize | str], PrintedSample]
@@ -213,14 +209,13 @@ def printed_sample(tmp_path_factory, _qr_images) -> PrintedSamples:
     def render(design: str, kind: str, paper: PaperSize) -> PrintedSample:
         name = f"{design}-{kind}-{paper.name}"
         inputs = sample_document(root / f"{name}.pdf", design, kind, paper)
-        layout_path = root / f"{name}.json"
         # A shared print is independent of the calling test's QR patches.
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(document_inputs, "qr_image", _qr_images)
-            result = render_frames_to_pdf(replace(inputs, layout_debug_json_path=layout_path))
+            result = render_frames_to_pdf(inputs)
         # A test that prints over a shared document fails, and not the tests that read it later.
         Path(inputs.output_path).chmod(0o444)
-        return PrintedSample(inputs, result, layout_path)
+        return PrintedSample(inputs, result)
 
     def sample(design: str, kind: str, paper: str | PaperSize, /) -> PrintedSample:
         size = resolve_paper_size(paper) if isinstance(paper, str) else paper
@@ -349,34 +344,35 @@ SLACK_MM = 0.05
 
 def inside(inner, outer, slack=SLACK_MM):
     return (
-        inner["x_mm"] >= outer["x_mm"] - slack
-        and inner["y_mm"] >= outer["y_mm"] - slack
-        and inner["right_mm"] <= outer["right_mm"] + slack
-        and inner["bottom_mm"] <= outer["bottom_mm"] + slack
+        inner.x_mm >= outer.x_mm - slack
+        and inner.y_mm >= outer.y_mm - slack
+        and inner.right_mm <= outer.right_mm + slack
+        and inner.bottom_mm <= outer.bottom_mm + slack
     )
 
 
 def overlap(first, second):
-    width = min(first["right_mm"], second["right_mm"]) - max(first["x_mm"], second["x_mm"])
-    height = min(first["bottom_mm"], second["bottom_mm"]) - max(first["y_mm"], second["y_mm"])
+    width = min(first.right_mm, second.right_mm) - max(first.x_mm, second.x_mm)
+    height = min(first.bottom_mm, second.bottom_mm) - max(first.y_mm, second.y_mm)
     return width > SLACK_MM and height > SLACK_MM
 
 
-def _page_faults(page):
+def _page_faults(page: PageLayout):
     """Yield what one page cuts off or prints over something else."""
-    yield from (f"{name} overflows its box" for name in page["overflow_component_ids"])
-    yield from (f"{name} leaves the page" for name in page["out_of_bounds_component_ids"])
-    for check in page["separation_constraints"]:
-        if not check["satisfied"]:
-            yield f"{check['first_region_id']} is not apart from {check['second_region_id']}"
+    yield from (f"{name} overflows its box" for name in page.overflow_component_ids)
+    yield from (f"{name} leaves the page" for name in page.out_of_bounds_component_ids)
+    for check in page.separation_constraints:
+        if not check.satisfied:
+            yield f"{check.first_region_id} is not apart from {check.second_region_id}"
 
-    texts = [part for part in page["components"] if part.get("used_rect")]
-    for part in texts:
-        if not inside(part["used_rect"], part["rect"]):
-            yield f"{part['component_id']} prints outside its box"
-        if not inside(part["used_rect"], page["rect"], 0):
-            yield f"{part['component_id']} prints outside the page"
-    yield from _printed_over(page["components"])
+    for part in page.components:
+        if part.used_rect is None:
+            continue
+        if not inside(part.used_rect, part.rect):
+            yield f"{part.component_id} prints outside its box"
+        if not inside(part.used_rect, page.rect, 0):
+            yield f"{part.component_id} prints outside the page"
+    yield from _printed_over(page.components)
 
 
 def _printed_over(parts):
@@ -388,53 +384,45 @@ def _printed_over(parts):
     """
     printed, shapes = [], []
     for order, part in enumerate(parts):
-        name, kind = part["component_id"], part["component_type"]
-        if kind == "image" or part.get("used_rect"):
-            printed.append((name, kind == "image", part.get("used_rect", part["rect"]), order))
-        elif kind in SHAPES:
-            shapes.append((name, kind, part["rect"], order))
+        if part.component_type == "image" or part.used_rect is not None:
+            printed.append((order, part))
+        elif part.component_type in SHAPES:
+            shapes.append((order, part))
 
-    for index, (name, is_image, rect, order) in enumerate(printed):
-        for other, other_is_image, other_rect, _ in printed[index + 1 :]:
-            if not (is_image and other_is_image) and overlap(rect, other_rect):
-                yield f"{name} lies over {other}"
-        for shape in shapes:
-            if overlap(rect, shape[2]) and not _is_behind(shape, order):
-                yield from _over_shape(name, is_image, rect, order, shape)
-
-
-def _is_behind(shape, order):
-    """Return whether a shape is a pattern of its design, painted before what stands on it."""
-    name, _, _, painted = shape
-    return painted < order and any(mark in name for mark in BACKGROUNDS)
+    for index, (order, part) in enumerate(printed):
+        rect = part.used_rect or part.rect
+        for _, other in printed[index + 1 :]:
+            if part.component_type == other.component_type == "image":
+                continue
+            if overlap(rect, other.used_rect or other.rect):
+                yield f"{part.component_id} lies over {other.component_id}"
+        for painted, shape in shapes:
+            if overlap(rect, shape.rect):
+                yield from _over_shape(part, shape, painted > order)
 
 
-def _over_shape(name, is_image, rect, order, shape):
-    """Yield what is wrong with a text or a QR code that a shape reaches into."""
-    other, kind, place, painted = shape
-    if kind in ("rule", "line") and not is_image:
+def _over_shape(part: ComponentLayout, shape: ComponentLayout, painted_after: bool):
+    """Allow background patterns only when painted before the text or QR code."""
+    name, other = part.component_id, shape.component_id
+    if not painted_after and any(mark in other for mark in BACKGROUNDS):
+        return
+    if shape.component_type in ("rule", "line") and part.component_type != "image":
         yield f"{name} crosses {other}"
-    if kind == "panel" and not inside(rect, place):
+        return
+    if shape.component_type == "panel" and not inside(part.used_rect or part.rect, shape.rect):
         yield f"{name} crosses the border of {other}"
-    if painted > order and (is_image or kind not in ("rule", "line")):
+    if painted_after:
         yield f"{other} is painted over {name}"
 
 
-def layout_faults(layout):
+def layout_faults(layout: LayoutReport):
     return [
-        f"page {page['page_num']}: {fault}"
-        for page in layout["pages"]
-        for fault in _page_faults(page)
+        f"page {page.page_number}: {fault}" for page in layout.pages for fault in _page_faults(page)
     ]
 
 
 def place(rect):
-    return pytest.approx((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm), abs=0.01)
-
-
-def parts_of_pages(layout):
-    """Return what each page of a printed document paints, by the name of the part."""
-    return [{part["component_id"]: part for part in page["components"]} for page in layout["pages"]]
+    return pytest.approx(sides(rect), abs=0.01)
 
 
 def words_of(inputs, design, size):
@@ -449,13 +437,14 @@ def words_of(inputs, design, size):
     return words
 
 
-def has_no_element(key, part):
+def has_no_element(part: ComponentLayout):
     """Return whether a painted part is one that a page does not count among its elements."""
-    return bool(part["component_type"] == "line" or ROWS.match(key) or _GRID_GROUND.match(key))
+    key = part.component_id
+    return bool(part.component_type == "line" or ROWS.match(key) or _GRID_GROUND.match(key))
 
 
 def sides(rect):
-    return tuple(rect[side] for side in ("x_mm", "y_mm", "width_mm", "height_mm"))
+    return rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm
 
 
 def assert_matches_plan(inputs: RenderInputs, result: RenderResult) -> None:
@@ -469,32 +458,33 @@ def assert_matches_plan(inputs: RenderInputs, result: RenderResult) -> None:
     assert plan_document_summary(inputs) == result.document_summary
 
 
-def assert_page_roles(inputs: RenderInputs, layout: dict, codes: int | None = None) -> None:
+def assert_page_roles(inputs: RenderInputs, layout: LayoutReport, codes: int | None = None) -> None:
     """Check page roles and the position of each planned element on the same print."""
     design, kind, size = inputs.design_name, inputs.doc_type, inputs.page_size
     assert size is not None
-    printed = parts_of_pages(layout)
     words = words_of(inputs, design, size)
 
     roles = []
-    for number, parts in enumerate(printed, start=1):
+    for number, printed in enumerate(layout.pages, start=1):
         page = plan_page_elements(
-            design, size, kind, words, page_number=number, page_count=len(printed), codes=codes
+            design, size, kind, words, page_number=number, page_count=len(layout.pages), codes=codes
         )
         roles.append(page.role)
 
-        assert_printed_elements(page, parts)
+        assert_printed_elements(page, printed)
     assert roles[0] == "first" and set(roles[1:]) <= {"later", "trailing"}
     if codes is not None:
         assert roles[1] == "later"
     assert (roles[-1] == "trailing") == (kind == "kit")
 
 
-def assert_printed_elements(page, parts):
+def assert_printed_elements(page, printed: PageLayout):
     places = {element.key: place(element.rect) for element in page.elements}
     assert len(places) == len(page.elements)
     assert places == {
-        key: sides(part["rect"]) for key, part in parts.items() if not has_no_element(key, part)
+        part.component_id: sides(part.rect)
+        for part in printed.components
+        if not has_no_element(part)
     }
 
 
@@ -629,49 +619,6 @@ def lay_out(
     return lay_out_document(replace(inputs, frames=frames, fallback_sections=sections))
 
 
-def characters_of(byte_count: int) -> int:
-    """Return how many characters the fallback text of this many bytes has."""
-    return (byte_count * 8 + 4) // 5
-
-
-def characters_in(line: str) -> int:
-    """Return how many characters of the fallback text one printed line holds."""
-    return sum(character not in {" ", "-"} for character in line)
-
-
-def long_recovery(design: str, paper: str, *, main_bytes: int = 12_000) -> RenderInputs:
-    """Return a recovery document with a main frame of this size. It is laid out, not written."""
-    page_size = resolve_paper_size(paper)
-    doc_id = b"\x33" * DOC_ID_LEN
-    auth = Frame(VERSION, FrameType.AUTH, doc_id, 0, 1, b"a" * 500)
-    main = Frame(VERSION, FrameType.MAIN_DOCUMENT, doc_id, 0, 1, b"m" * main_bytes)
-    return RenderInputs(
-        frames=(auth, main),
-        output_path=Path("not-written.pdf"),
-        context={
-            "paper_size": page_size.name,
-            "doc_id": doc_id.hex(),
-            "created_timestamp_utc": "2026-07-13 12:00 UTC",
-        },
-        doc_type=DOC_TYPE_RECOVERY,
-        design_name=design,
-        origin=DocumentOrigin(kind="root_backup"),
-        render_qr=False,
-        render_fallback=True,
-        recovery_meta=build_recovery_meta(
-            passphrase="alpha bravo charlie delta echo foxtrot",
-            quorum_threshold=2,
-            quorum_shares=3,
-            signing_pub=b"\x31" * 32,
-        ),
-        fallback_sections=(
-            FallbackSection(label="AUTH FRAME", frame=auth),
-            FallbackSection(label="MAIN FRAME", frame=main),
-        ),
-        page_size=page_size,
-    )
-
-
 __all__ = [
     "GAP_MM",
     "INK",
@@ -689,8 +636,6 @@ __all__ = [
     "assert_page_roles",
     "assert_printed_elements",
     "changed_design",
-    "characters_in",
-    "characters_of",
     "document",
     "edges",
     "has_no_element",
@@ -701,9 +646,7 @@ __all__ = [
     "layout_faults",
     "lines_of",
     "load_elements",
-    "long_recovery",
     "overlap",
-    "parts_of_pages",
     "place",
     "plain",
     "plan_elements",

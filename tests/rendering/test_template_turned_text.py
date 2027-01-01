@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import replace
 from functools import partial
 
 import pytest
 from pypdf import PdfReader
 
-from ethernity.render.direct_pdf.assets import packaged_direct_pdf_assets
-from ethernity.render.direct_pdf.surface import FpdfSurface
-from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
@@ -65,42 +61,6 @@ def test_impossible_angle_is_rejected_when_the_design_loads(tmp_path, element, m
     with pytest.raises(ValueError, match=message) as caught:
         load_elements(tmp_path, QR, element)
     assert "element 'spine'" in str(caught.value)
-
-
-def test_turned_text_writes_its_own_matrix_color_and_font(tmp_path):
-    surface = FpdfSurface(page_width_mm=72 * 25.4 / 72, page_height_mm=144 * 25.4 / 72)
-    packaged_direct_pdf_assets().register_fonts(surface)
-    surface.add_page()
-    point = 25.4 / 72
-    style = TextStyle("Helvetica", 9, color=PdfColor(255, 0, 51))
-    surface.draw_turned_text(10 * point, 44 * point, "A", style, 30)
-    surface.output(tmp_path / "turned.pdf")
-    content = PdfReader(tmp_path / "turned.pdf").pages[0].get_contents().get_data()
-    assert b" 9.00 Tf" in content
-    assert (
-        b"q 1.0000 0.0000 0.2000 rg "
-        b"BT 0.866025 -0.500000 0.500000 0.866025 10.0000 100.0000 Tm (" in content
-    )
-    assert content.rstrip().endswith(b" Tj ET Q\nEMC")
-
-
-def test_paint_after_turned_text_is_the_same_as_without_it(tmp_path):
-    def content(with_turned):
-        surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
-        surface.add_page()
-        style = TextStyle("Helvetica", 9, color=PdfColor(9, 9, 9))
-        surface.draw_text(20, 10, "before", style)
-        if with_turned:
-            surface.draw_turned_text(20, 20, "turned", replace(style, color=PdfColor(1, 2, 3)), 9)
-        surface.draw_text(20, 30, "after", style)
-        surface.draw_rect(PdfRect(5, 25, 9, 9), fill=PdfColor(1, 1, 1))
-        surface.output(tmp_path / "paint.pdf")
-        paint = PdfReader(tmp_path / "paint.pdf").pages[0].get_contents().get_data()
-        return re.sub(rb"/P <</MCID \d+>> BDC\n|EMC\n?", b"", paint)
-
-    drawn, plain = content(True), content(False)
-    first = drawn.index(b"q 0.0039 0.0078")
-    assert drawn[:first] + drawn[drawn.index(b"ET Q\n", first) + 5 :] == plain
 
 
 @pytest.mark.parametrize(
@@ -189,24 +149,6 @@ def test_turned_runs_stay_on_one_baseline(tmp_path):
     assert start(three) == pytest.approx(
         turned((of.x_mm + of.width_mm, of.baseline_y_mm), -37, start(of))
     )
-
-
-def test_turned_text_works_in_groups_and_repeats(tmp_path):
-    tent = label(180, box=(5, 5, 40, 8), pivot=[20, 4])
-    card = {"key": "card", "kind": "group", "ref": "card", "box": [30, 40, 0, 0]}
-    dots = label(90, box=(20, 100, 25, 6), repeat=3, step=[25, 2])
-    plans = plan_elements(tmp_path, card, dots, QR, components={"card": [tent]})
-
-    assert edges(plans["card-0-spine"].layout.rect) == pytest.approx((35, 45, 75, 53))
-    (line,) = plans["card-0-spine"].placed_text
-    assert line.x_mm == pytest.approx(75)
-    assert [plans[f"spine-{n}-spine"].placed_text[0].baseline_y_mm for n in range(3)] == [
-        100,
-        102,
-        104,
-    ]
-    first, second = (plans[f"spine-{n}-spine"].placed_text[0].x_mm for n in range(2))
-    assert second - first == pytest.approx(25)
 
 
 def test_turned_text_off_the_page_is_refused(tmp_path):

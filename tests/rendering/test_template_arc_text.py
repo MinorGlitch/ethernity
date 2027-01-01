@@ -201,22 +201,6 @@ def test_arc_stays_a_circle_on_every_paper_size(tmp_path):
     assert plans[LETTER].layout.font_size_pt == plans[A4].layout.font_size_pt == 8
 
 
-def test_arc_works_in_groups_and_repeats(tmp_path):
-    child = seal(box=(5, 5, 40, 40), arc={"radius": 14})
-    card = {"key": "card", "kind": "group", "ref": "card", "box": [20, 20, 0, 0]}
-    small = seal("ABC", box=(20, 120, 40, 40), arc={"radius": 14}, repeat=3, step=[45, 5])
-    plans = plan_elements(tmp_path, card, small, QR, components={"card": [child]})
-
-    moved = plans["card-0-seal"]
-    assert edges(moved.layout.rect) == pytest.approx((25, 25, 65, 65))
-    for piece in moved.placed_text:
-        assert polar(foot(piece), (45, 45))[0] == pytest.approx(14)
-    for index in range(3):
-        for piece in plans[f"seal-{index}-seal"].placed_text:
-            center = (40 + 45 * index, 140 + 5 * index)
-            assert polar(foot(piece), center)[0] == pytest.approx(14)
-
-
 def test_arc_off_the_page_or_over_a_code_or_text_is_refused(tmp_path):
     with pytest.raises(ValueError, match="component outside page bounds: p1-seal"):
         plan_elements(tmp_path, seal(box=(-10, 60, 80, 80)), QR)

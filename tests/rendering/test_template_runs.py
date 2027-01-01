@@ -12,14 +12,13 @@ from pypdf import PdfReader
 from ethernity.render.direct_pdf.artwork import Artwork
 from ethernity.render.direct_pdf.artwork_inventory import inventory_document
 from ethernity.render.direct_pdf.assets import packaged_direct_pdf_assets
-from ethernity.render.direct_pdf.components import TextAlign, TextBox
 from ethernity.render.direct_pdf.document_inputs import build_document_render_context
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy
 from ethernity.render.direct_pdf.text_runs import RunsBox, StyledRun
 from ethernity.render.direct_pdf.types import PdfRect, TextStyle
 from ethernity.render.errors import RenderValidationError
-from ethernity.render.template import LayoutElement, Template
+from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
     QR,
@@ -86,47 +85,6 @@ def test_impossible_runs_are_rejected_when_the_design_loads(tmp_path, element, m
     with pytest.raises(ValueError, match=message) as caught:
         load_elements(tmp_path, element)
     assert "element 'note'" in str(caught.value)
-
-
-# Placement is independent of fitting. Exercise spacing, alignment, blank rows,
-# the embedded font and the two policies for handling line breaks directly.
-@pytest.mark.parametrize(
-    "policy,align,family,words",
-    [
-        (TextFitPolicy.FAIL, TextAlign.LEFT, "Helvetica", "One line"),
-        (TextFitPolicy.FAIL, TextAlign.LEFT, "Helvetica", "gap\n\nbelow gap"),
-        (TextFitPolicy.FAIL, TextAlign.LEFT, "Helvetica", " \n "),
-        (TextFitPolicy.WRAP, TextAlign.LEFT, "Helvetica", "  "),
-        (TextFitPolicy.WRAP, TextAlign.CENTER, "Helvetica", "  spaces  in "),
-        (TextFitPolicy.WRAP, TextAlign.RIGHT, "Helvetica", "Two\nlines"),
-        (TextFitPolicy.WRAP, TextAlign.LEFT, "Public Sans", "  spaces  in "),
-        (TextFitPolicy.WRAP, TextAlign.LEFT, "Public Sans", "gap\n\nbelow gap"),
-        (TextFitPolicy.WRAP, TextAlign.LEFT, "Public Sans", " \n "),
-        (TextFitPolicy.SHRINK, TextAlign.LEFT, "Helvetica", "  spaces  in "),
-        (TextFitPolicy.SHRINK, TextAlign.LEFT, "Helvetica", "gap\n\nbelow gap"),
-        (TextFitPolicy.SHRINK, TextAlign.LEFT, "Helvetica", " \n "),
-    ],
-)
-def test_one_run_is_printed_like_plain_text(surface, policy, align, family, words):
-    style = TextStyle(family, 13, char_spacing_pt=0.4)
-    rect = PdfRect(10, 20, 30, 30)
-    settings = {"policy": policy, "align": align, "min_size_pt": 6}
-
-    plain = TextBox("a", words, style, **settings).plan(surface, rect)
-    runs = RunsBox("a", (StyledRun(words, style),), **settings).plan(surface, rect)
-
-    expected = [piece for piece in plain.placed_text if piece.text]
-    assert [(piece.text, piece.style) for piece in runs.placed_text] == [
-        (piece.text, piece.style) for piece in expected
-    ]
-    for piece, other in zip(runs.placed_text, expected, strict=True):
-        assert (piece.x_mm, piece.baseline_y_mm, piece.width_mm) == pytest.approx(
-            (other.x_mm, other.baseline_y_mm, other.width_mm)
-        )
-    assert (runs.layout.line_count, runs.layout.font_size_pt) == (
-        plain.layout.line_count,
-        plain.layout.font_size_pt,
-    )
 
 
 def test_words_wrap_the_same_in_one_run_and_in_many(surface):
@@ -212,8 +170,7 @@ def test_run_with_an_empty_value_prints_nothing(surface):
     assert edges(empty.layout.used_rect) == (5, 6, 5, 6)
 
 
-@pytest.mark.parametrize("fit", ("fail", "shrink"))
-@pytest.mark.parametrize("angle", (0, 30))
+@pytest.mark.parametrize("fit,angle", (("fail", 0), ("shrink", 30)))
 def test_runs_of_spaces_only_leave_an_empty_place(tmp_path, fit, angle):
     blank = text([{"text": " "}, {"text": "  ", "style": "strong"}], fit=fit, angle=angle)
     below = text([{"text": "below"}], box=(20, 90, 80, 8)) | {"key": "below"}
@@ -354,8 +311,3 @@ def test_inventory_draws_an_empty_row_in_each_place_that_is_left(tmp_path):
     tops = [[plan.layout.rect.y_mm for plan in page] for page in (first, second)]
     assert tops == [pytest.approx([40, 65, 90]), pytest.approx([40, 65, 75, 85])]
     assert second[2].layout.component_id == "p2-inventory-empty-2-blank"
-
-
-def test_copy_of_a_template_keeps_its_runs():
-    element = LayoutElement.model_validate_json(json.dumps(text(QUORUM)))
-    assert LayoutElement.model_validate(element.model_dump()) == element

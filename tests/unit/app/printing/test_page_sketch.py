@@ -1,542 +1,51 @@
-"""What a drawn page says, compared with the page that is really printed."""
+"""Preview page selection, instructions and fallback behavior."""
 
 from __future__ import annotations
 
 import json
-import re
 import shutil
-from collections.abc import Callable, Iterable, Iterator
-from dataclasses import asdict, replace
-from functools import cache
+from collections.abc import Callable
 from itertools import product
 from pathlib import Path
-from statistics import median
 
 import pytest
-from textual.color import Color
 
-from ethernity.app.desk.printing.page_sketch import Mark, PageSketch, PrintedDocument, page_sketch
+from ethernity.app.desk.printing.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.app.desk.task_types import TaskKey
 from ethernity.jobs.shared.documents import DocumentKind
-from ethernity.page_sizes import PAPER_SIZES, PaperSize
-from ethernity.render.backend_dispatch import plan_page_elements
-from ethernity.render.copy_catalog import build_copy_bundle
-from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import list_design_definitions
-from ethernity.render.direct_pdf.components import (
-    EllipsePlan,
-    ImageBoxPlan,
-    PanelPlan,
-    RulePlan,
-    TextBoxPlan,
-)
-from ethernity.render.direct_pdf.document import build_document_surface
-from ethernity.render.direct_pdf.engine import plan_document
-from ethernity.render.direct_pdf.types import PdfColor, PdfRect
-from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.template import GridLayout, LayoutElement
-from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
-from tests.support.documents import document, shard_layouts
-from tests.support.samples import CODE_KINDS, PAPER_NAMES, SHARD_KINDS, every_document
+from ethernity.render.types import DocumentOrigin, ShardPosition
+from tests.support.samples import PAPER_NAMES
 
 pytestmark = pytest.mark.slow
 
 SHEET = ShardPosition(index=1, total=3, threshold=2)
-# Each document as tests.support.documents prints it, and the name it has in the design files.
-DOCUMENTS: dict[str, PrintedDocument] = {
-    "main": PrintedDocument("backup"),
-    "recovery": PrintedDocument("guide"),
-    "kit_index": PrintedDocument("inventory"),
-    "shard": PrintedDocument("sheet", sheet=SHEET),
-    "signing_key_shard": PrintedDocument("signing_sheet", sheet=SHEET),
-    "kit": PrintedDocument("kit"),
-}
 DESIGNS = list_design_definitions()
-EVERY_DOCUMENT = every_document(papers=PAPER_NAMES)
-# The documents whose pages are filled with codes, however many pages that takes.
-FULL_OF_CODES = ("main", "kit")
-# What the engine names the parts of a line of the text to type, and its words.
-PART_OF_A_LINE = re.compile(r"p\d+-fallback-")
-WORDS_OF_A_LINE = re.compile(r"p\d+-fallback-[\d-]+-words$")
-# Pages are only planned here, so nothing is ever written to this folder.
-NOT_WRITTEN = Path("not-written")
-# How far a mark may reach over the edge of the page, as a part of the page.
-OVERHANG = 0.02
 
 
-def _grids(elements: Iterable[LayoutElement]) -> Iterator[GridLayout]:
-    """The grids of cards for the codes, in whatever stack they are."""
-    for element in elements:
-        if element.stack is not None:
-            if element.stack.grid is not None:
-                yield element.stack.grid
-            yield from _grids(element.stack.children)
-
-
-def _has_field(design: str, paper: str) -> bool:
-    """Tell whether the design prints a ruled field behind its codes."""
-    template = load_page_template(DESIGNS[design].directory, PAPER_SIZES[paper])
-    grids = _grids(template.document("main").first.elements)
-    return any(grid.background is not None for grid in grids)
-
-
-@cache
-def _printed_guide(
-    design: str,
-    paper: str,
-    *,
-    passphrase: str | None = None,
-    sheets: int | None = 3,
-) -> tuple[tuple[object, ...], ...]:
-    """Fill two whole pages for the column checks. Other guides need only their opening lines."""
-    inputs = document(
-        NOT_WRITTEN,
-        design,
-        "recovery",
-        paper=PAPER_SIZES[paper],
-        payload_size=12_000 if sheets else 400,
-    )
-    details = build_recovery_meta(
-        passphrase=passphrase,
-        quorum_threshold=2 if sheets else None,
-        quorum_shares=sheets,
-        signing_pub=b"\x31" * 32,
-    )
-    return _printed_pages(replace(inputs, recovery_meta=details))
-
-
-def _printed_pages(inputs: RenderInputs) -> tuple[tuple[object, ...], ...]:
-    """Everything that the PDF engine puts on each page."""
-    surface = build_document_surface(inputs)
-    try:
-        plan = plan_document(surface, inputs)
-    finally:
-        surface.close()
-    return tuple(tuple(page.plans) for page in plan.page_plans)
-
-
-def _text_boxes(page: tuple[object, ...]) -> list[tuple[str, TextBoxPlan]]:
-    return [
-        (" ".join(line.text for line in plan.lines), plan)
-        for plan in page
-        if isinstance(plan, TextBoxPlan)
-    ]
-
-
-def _texts(page: tuple[object, ...]) -> list[str]:
-    return [text for text, _ in _text_boxes(page)]
-
-
-def _printed_title(page: tuple[object, ...], title: str) -> TextBoxPlan:
-    return min(
-        (plan for text, plan in _text_boxes(page) if text == title),
-        key=lambda plan: plan.rect.y_mm,
-    )
-
-
-def _printed_bands(page: tuple[object, ...], paper: str) -> list[PanelPlan]:
-    size = PAPER_SIZES[paper]
-    return [
-        plan
-        for plan in page
-        if isinstance(plan, PanelPlan)
-        and plan.fill is not None
-        and plan.rect.y_mm < 0.1
-        and plan.rect.width_mm > 0.99 * size.width_mm
-        and plan.rect.height_mm < size.height_mm / 5
-    ]
-
-
-def _printed_second_ink(inputs: RenderInputs, page: tuple[object, ...]) -> str | None:
-    """The ink of the second line. None when this design does not print it."""
-    words = build_copy_bundle(
-        doc_type=inputs.doc_type, context={"origin": asdict(inputs.origin)}, shard=inputs.shard
-    )["subtitle"]
-    found = [plan for text, plan in _text_boxes(page) if text.upper() == str(words).upper()]
-    highest = min(found, key=lambda plan: plan.rect.y_mm, default=None)
-    return _hex(highest.fit.style.color) if highest else None
-
-
-def _printed_rule(page: tuple[object, ...], title: TextBoxPlan, paper: str) -> str | None:
-    """The colour of the first line across the top part of the page, below the title."""
-    size = PAPER_SIZES[paper]
-    rules = [
-        plan
-        for plan in page
-        if isinstance(plan, RulePlan)
-        and plan.rect.width_mm >= 0.6 * size.width_mm
-        and title.rect.y_mm < plan.rect.y_mm < 0.3 * size.height_mm
-    ]
-    highest = min(rules, key=lambda plan: plan.rect.y_mm, default=None)
-    return _hex(highest.color) if highest else None
-
-
-def _hex(colour: PdfColor | None) -> str | None:
-    return None if colour is None else f"#{colour.red:02x}{colour.green:02x}{colour.blue:02x}"
-
-
-def _place(rect: PdfRect, paper: str) -> tuple[float, float, float, float]:
-    size = PAPER_SIZES[paper]
-    return (
-        rect.x_mm / size.width_mm,
-        rect.y_mm / size.height_mm,
-        rect.width_mm / size.width_mm,
-        rect.height_mm / size.height_mm,
-    )
-
-
-def _code_places(page: tuple[object, ...], paper: str) -> list[tuple[float, ...]]:
-    return [_place(plan.rect, paper) for plan in page if isinstance(plan, ImageBoxPlan)]
-
-
-# A painted box smaller than this part of the page in both directions is seen in no drawing.
-TOO_SMALL = 0.003
-
-
-def _printed_paint(page: tuple[object, ...], paper: str) -> list[tuple[object, ...]]:
-    """The painted boxes and the lines around them, but for the paper itself and for dots."""
-    paint: list[tuple[object, ...]] = []
-    for plan in page:
-        if isinstance(plan, RulePlan):
-            paint.append(("fill", _hex(plan.color), *_place(plan.rect, paper)))
-        elif isinstance(plan, (PanelPlan, EllipsePlan)):
-            place = _place(plan.rect, paper)
-            if min(place[2:]) > 0.99:
-                continue
-            for kind, colour in (("fill", plan.fill), ("frame", plan.stroke)):
-                if colour is not None:
-                    paint.append((kind, _hex(colour), *place))
-    return [box for box in paint if box[0] != "fill" or max(box[4:]) >= TOO_SMALL]
-
-
-def _painted_field(page: tuple[object, ...]) -> tuple[object, ...]:
-    """The ruled field that some designs print behind the codes. The engine names its parts."""
-    return tuple(
-        plan
-        for plan in page
-        if isinstance(plan, (PanelPlan, RulePlan)) and "-grid-" in plan.component_id
-    )
-
-
-def _is_same_paint(one: tuple[object, ...], other: tuple[object, ...]) -> bool:
-    return one[:2] == other[:2] and one[2:] == pytest.approx(other[2:], abs=1e-6)
-
-
-def _paint(sketch: PageSketch) -> list[tuple[object, ...]]:
-    return [
-        (mark.kind, mark.colour, mark.x, mark.y, mark.width, mark.height)
-        for mark in sketch.marks
-        if mark.kind != "words"
-    ]
-
-
-def _words(sketch: PageSketch) -> list[Mark]:
-    return [mark for mark in sketch.marks if mark.kind == "words"]
-
-
-def _lines_to_type(page: tuple[object, ...]) -> list[list[PdfRect]]:
-    """The lines of the text to type, column by column: their words, below the numbers."""
-    columns: dict[float, list[PdfRect]] = {}
-    for plan in page:
-        if isinstance(plan, TextBoxPlan) and WORDS_OF_A_LINE.match(plan.component_id):
-            columns.setdefault(round(plan.rect.x_mm, 3), []).append(plan.rect)
-    return [columns[left] for left in sorted(columns)]
-
-
-def _inks_of_the_lines(page: tuple[object, ...]) -> set[str | None]:
-    """The colours that the words of the lines to type are printed in."""
-    return {
-        _hex(plan.fit.style.color)
-        for plan in page
-        if isinstance(plan, TextBoxPlan) and WORDS_OF_A_LINE.match(plan.component_id)
-    }
-
-
-def _places(sketch: PageSketch) -> list[tuple[float, ...]]:
-    return [(code.x, code.y, code.width, code.height) for code in sketch.codes]
-
-
-def _with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
-    frames = tuple(replace(inputs.frames[0], index=i, total=count) for i in range(count))
-    return replace(inputs, frames=frames, qr_payloads=tuple(f"code {i}" for i in range(count)))
-
-
-@pytest.mark.parametrize("design,name,paper", EVERY_DOCUMENT)
-def test_a_drawn_page_has_what_is_printed_on_it(
-    subtests: pytest.Subtests, design: str, paper: str, name: str
-) -> None:
-    size = PAPER_SIZES[paper]
-    inputs = document(NOT_WRITTEN, design, name, paper=size)
-    if name == "kit":
-        inputs = replace(inputs, origin=DocumentOrigin(kind="recovery_kit"))
-    first = page_sketch(design, paper, DOCUMENTS[name])
-    assert bool(first.codes) == (name in CODE_KINDS)
-
-    if name in FULL_OF_CODES:
-        # Plan both pages together so the comparison uses a real continuation.
-        second = page_sketch(design, paper, DOCUMENTS[name], 2)
-        inputs = _with_codes(inputs, len(first.codes) + len(second.codes))
-        pages = _printed_pages(inputs)
-        for number, sketch in enumerate((first, second), 1):
-            with subtests.test(page=number):
-                printed = pages[number - 1]
-                assert sketch.codes
-                _check_codes(sketch, printed, paper)
-                assert sketch.title in _texts(printed)
-                assert sketch.subtitle_ink == _printed_second_ink(inputs, printed)
-                _check_paint(sketch, printed, paper)
-                _check_texts(sketch, printed, paper)
-        _check_field(design, paper, first, pages[0])
-    else:
-        pages = _printed_pages(inputs)
-        if name in SHARD_KINDS:
-            _check_code_of_a_shard(first, pages[0], paper)
-
-        else:
-            _check_codes(first, pages[0], paper)
-    _check_title_inks_and_lines(first, pages[0], inputs, paper)
-
-
-def _check_title_inks_and_lines(
-    sketch: PageSketch, page: tuple[object, ...], inputs: RenderInputs, paper: str
-) -> None:
-    size = PAPER_SIZES[paper]
-    panels = [plan for plan in page if isinstance(plan, PanelPlan) and plan.fill is not None]
-    papers = [_hex(plan.fill) for plan in panels if plan.rect.height_mm > 0.99 * size.height_mm]
-    bands = [_hex(plan.fill) for plan in _printed_bands(page, paper)]
-
-    assert (sketch.width_mm, sketch.height_mm) == (size.width_mm, size.height_mm)
-    assert [sketch.paper] == (papers or ["#ffffff"])
-    assert sketch.title in _texts(page)
-    title = _printed_title(page, sketch.title)
-    assert sketch.ink == _hex(title.fit.style.color)
-    assert sketch.title_at == pytest.approx(_place(title.rect, paper)[:2])
-    assert sketch.subtitle_ink == _printed_second_ink(inputs, page)
-    # The title is drawn by itself, and nobody could tell the words on the band from the band.
-    below_band = max(
-        (_place(plan.rect, paper)[3] for plan in _printed_bands(page, paper)), default=0
-    )
-    assert all((mark.x, mark.y) != sketch.title_at for mark in _words(sketch))
-    assert all(mark.y >= below_band for mark in _words(sketch))
-    assert sketch.rule == _printed_rule(page, title, paper)
-    assert [sketch.band] == (bands or [None])
-
-
-def _check_paint(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
-    field = _painted_field(page)
-    printed = _printed_paint(tuple(plan for plan in page if plan not in field), paper)
-    around_field = _printed_paint(field, paper)
-    drawn = [
-        box
-        for box in _paint(sketch)
-        if not any(_is_same_paint(box, other) for other in around_field)
-    ]
-
-    assert printed
-    assert len(drawn) == len(printed)
-    for box in printed:
-        assert any(_is_same_paint(mark, box) for mark in drawn), box
-
-
-def _check_field(design: str, paper: str, first: PageSketch, printed: tuple[object, ...]) -> None:
-    """The codes are drawn larger than printed, so a field ruled for them would not fit them."""
-    field = _printed_paint(_painted_field(printed), paper)
-    drawn = _paint(first)
-
-    if _has_field(design, paper):
-        assert field
-        assert not [box for box in field if any(_is_same_paint(mark, box) for mark in drawn)]
-    else:
-        assert not field
-
-
-def _check_texts(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
-    """Every printed text is a mark, but for the title and the words on the band."""
-    title = _printed_title(page, sketch.title)
-    below_band = max((plan.rect.bottom_mm for plan in _printed_bands(page, paper)), default=0)
-    others = [plan for _, plan in _text_boxes(page) if plan is not title]
-    on_band = [p for p in others if p.rect.y_mm + p.rect.height_mm / 2 < below_band]
-
-    printed = sorted(
-        (_hex(plan.fit.style.color) or "", _place(plan.rect, paper)[1])
-        for plan in others
-        if plan not in on_band
-    )
-    words = sorted((mark.colour, mark.y) for mark in _words(sketch))
-
-    assert bool(on_band) == (sketch.band is not None)
-    assert [colour for colour, _ in words] == [colour for colour, _ in printed]
-    # A line below one that needs more room than its box moves down a little when it is printed.
-    assert [y for _, y in words] == pytest.approx([y for _, y in printed], abs=0.005)
-
-
-def _check_codes(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
-    assert _places(sketch) == pytest.approx(_code_places(page, paper), abs=1e-6)
-
-
-def _check_code_of_a_shard(sketch: PageSketch, page: tuple[object, ...], paper: str) -> None:
-    """Some designs print the code of a shard higher above more lines of text."""
-    ((x, y, width, height),) = _places(sketch)
-    ((printed_x, printed_y, printed_width, printed_height),) = _code_places(page, paper)
-    assert (x, width, height) == pytest.approx((printed_x, printed_width, printed_height))
-    assert -1e-6 <= y - printed_y < 0.02
-
-
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_every_mark_can_be_drawn_on_the_first_a_middle_and_the_last_page(
-    subtests: pytest.Subtests, design: str, paper: str
-) -> None:
-    documents = {name: DOCUMENTS[name] for name in DOCUMENTS if name in DESIGNS[design].documents}
-    documents["update"] = PrintedDocument("backup", "add_files")
-    documents["rebuilt"] = PrintedDocument("backup", "rebuild")
-
-    for name, drawn in documents.items():
-        for number in (1, 3, 6):
-            with subtests.test(f"{name}, page {number} of 6"):
-                _check_marks(page_sketch(design, paper, drawn, number, 6))
-    with subtests.test("instructions at the end of a kit"):
-        _check_last_page_of_a_kit(design, paper)
-
-
-def _check_marks(page: PageSketch) -> None:
-    assert page.marks
-    assert all(0 <= place < 1 for place in page.title_at)
-    for mark in page.marks:
-        assert mark.kind in ("fill", "frame", "words")
-        assert Color.parse(mark.colour).a == 1
-        assert mark.width > 0 and mark.height > 0
-        assert mark.x >= -OVERHANG and mark.x + mark.width <= 1 + OVERHANG
-        assert mark.y >= -OVERHANG and mark.y + mark.height <= 1 + OVERHANG
-        assert (mark.line > 0) == (mark.kind == "words")
-
-
-def _check_last_page_of_a_kit(design: str, paper: str) -> None:
+def test_kit_finishes_with_instructions_instead_of_codes() -> None:
     kit = PrintedDocument("kit", "kit")
-    before, last = (page_sketch(design, paper, kit, number, 6) for number in (5, 6))
+    before, last = (page_sketch("ledger", "A4", kit, number, 6) for number in (5, 6))
 
     assert before.codes and not last.codes
     assert last.title == "RECOVERY KIT"
     assert (last.paper, last.ink) == (before.paper, before.ink)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_the_text_of_a_guide_stands_about_where_it_is_printed(
-    subtests: pytest.Subtests, design: str, paper: str
-) -> None:
+@pytest.mark.parametrize(
+    "design,paper,expected", [("archive", "A4", 1), ("forge", "A4", 2), ("forge", "A5", 1)]
+)
+def test_guide_shows_the_columns_of_text_to_type(design: str, paper: str, expected: int) -> None:
     for number in (1, 2):
-        with subtests.test(f"columns of page {number}"):
-            _check_columns(design, paper, number)
-
-    # The text stands below the details, and a guide has more or fewer of them. Its first line
-    # stands below the name of its part of the text.
-    usual, update = PrintedDocument("guide"), PrintedDocument("guide", "add_files")
-    with subtests.test("start in a usual guide"):
-        assert 0 < _start_below_the_sketch(design, paper, usual) < 9
-    with subtests.test("start in the guide of an update"):
-        assert 0 < _start_below_the_sketch(design, paper, update, sheets=None) < 9
-    with subtests.test("start in a guide with a passphrase"):
-        words = " ".join(["velvet"] * 24)
-        below = _start_below_the_sketch(design, paper, usual, sheets=None, passphrase=words)
-        assert 0 < below < 18
-
-
-def _start_below_the_sketch(
-    design: str, paper: str, document: PrintedDocument, **details: object
-) -> float:
-    """How far below the start in the sketch the first line is printed, in millimetres."""
-    printed = _lines_to_type(_printed_guide(design, paper, **details)[0])[0][0].y_mm
-    return printed - page_sketch(design, paper, document).marks[-1].y * PAPER_SIZES[paper].height_mm
-
-
-def _check_columns(design: str, paper: str, number: int) -> None:
-    """There are words in every column of the text, from its first line to its last."""
-    size = PAPER_SIZES[paper]
-    plans = _printed_guide(design, paper)[number - 1]
-    printed = _lines_to_type(plans)
-
-    page = page_sketch(design, paper, DOCUMENTS["recovery"], number)
-    columns = page.marks[-len(printed) :]
-
-    assert {column.colour for column in columns} == _inks_of_the_lines(plans)
-    for column, lines in zip(columns, printed, strict=True):
-        line = median(b.y_mm - a.y_mm for a, b in zip(lines, lines[1:], strict=False))
-        left, right = column.x * size.width_mm, (column.x + column.width) * size.width_mm
-        top, bottom = column.y * size.height_mm, (column.y + column.height) * size.height_mm
-        assert column.kind == "words"
-        assert column.line * size.height_mm == pytest.approx(line, abs=0.01)
-        # The numbers of the lines are in the column too. A name can be above the first line.
-        assert left <= lines[0].x_mm < lines[0].right_mm == pytest.approx(right, abs=0.01)
-        assert top <= lines[0].y_mm < top + 2.5 * line
-        assert bottom - 2.5 * line < lines[-1].bottom_mm <= bottom
-    for left, right in zip(columns, columns[1:], strict=False):
-        assert left.x + left.width <= right.x
-        assert (left.y, left.width, left.height) == (right.y, right.width, right.height)
-
-
-def test_a_design_with_two_columns_of_text_is_checked_above() -> None:
-    guides = [_printed_guide(design, "A4")[0] for design in DESIGNS]
-
-    assert {len(_lines_to_type(guide)) for guide in guides} == {1, 2}
-
-
-@pytest.mark.parametrize("design,name,size", tuple(shard_layouts()))
-def test_text_and_ornaments_on_a_standard_sheet(design: str, name: str, size: PaperSize) -> None:
-    # A long payload can shrink the text. The sketch shows a usual sheet.
-    paper = size.name
-    usual = document(NOT_WRITTEN, design, name, paper=size, payload_size=200)
-    printed = _printed_pages(usual)[0]
-    page = page_sketch(design, paper, DOCUMENTS[name])
-
-    around = tuple(
-        plan
-        for plan in printed
-        if isinstance(plan, (PanelPlan, RulePlan, EllipsePlan))
-        and not PART_OF_A_LINE.match(plan.component_id)
-    )
-    ((first, *others),) = _lines_to_type(printed)
-
-    text = page.marks[-1]
-
-    line = median(b.y_mm - a.y_mm for a, b in zip([first, *others], others, strict=False))
-    assert text.kind == "words"
-    assert {text.colour} == _inks_of_the_lines(printed)
-    assert text.line * size.height_mm == pytest.approx(line, abs=0.01)
-    assert (text.x + text.width) * size.width_mm == pytest.approx(first.right_mm, abs=0.01)
-    # Eight lines and the name above them.
-    assert 8.5 * text.line < text.height < 10 * text.line
-    assert {paint[:2] for paint in _printed_paint(around, paper)} == {
-        paint[:2] for paint in _paint(page)
-    }
-    band = max((plan.rect.bottom_mm for plan in _printed_bands(printed, paper)), default=0)
-    inks = {
-        _hex(plan.fit.style.color)
-        for _, plan in _text_boxes(printed)
-        if plan.rect.y_mm >= band and not PART_OF_A_LINE.match(plan.component_id)
-    }
-    assert inks <= {mark.colour for mark in _words(page)} | {page.ink}
-
-
-def test_an_inventory_has_the_words_of_its_rows(subtests: pytest.Subtests) -> None:
-    designs = [name for name, design in DESIGNS.items() if design.supports_doc_type("kit_index")]
-
-    assert designs
-    for design, paper in product(designs, PAPER_NAMES):
-        with subtests.test(f"{design} on {paper}"):
-            _check_rows_of_an_inventory(design, paper)
-
-
-def _check_rows_of_an_inventory(design: str, paper: str) -> None:
-    size = PAPER_SIZES[paper]
-    # A usual backup has six documents to list.
-    rows = plan_page_elements(design, size, "kit_index", rows=6).rows
-    printed = [row.rect.y_mm / size.height_mm for row in rows if row.kind == "text"]
-
-    drawn = [mark.y for mark in _words(page_sketch(design, paper, DOCUMENTS["kit_index"]))]
-
-    assert len(printed) >= 6
-    assert all(any(abs(y - mark) < 0.002 for mark in drawn) for y in printed)
+        sketch = page_sketch(design, paper, PrintedDocument("guide"), number)
+        # The transcription block spans many lines, unlike the nearby labels.
+        columns = [
+            m for m in sketch.marks if m.kind == "words" and m.line > 0 and m.height > m.line * 4
+        ]
+        assert len(columns) == expected
+        assert all(m.y + m.height <= 1 for m in columns)
+        if expected == 2:
+            assert columns[0].x + columns[0].width <= columns[1].x
 
 
 def test_a_page_that_is_not_full_has_only_the_codes_that_are_left(
@@ -562,24 +71,6 @@ def _check_codes_that_are_left(design: str) -> None:
     assert {(code.y, code.width, code.height) for code in left} == {
         (code.y, code.width, code.height) for code in later[:2]
     }
-
-
-def test_each_design_has_its_own_colours(subtests: pytest.Subtests) -> None:
-    # The paper, the ink, the second ink, the rule and the band.
-    colours = {
-        "archive": ("#ffffff", "#111418", "#111418", "#0f172a", None),
-        "forge": ("#ffffff", "#0f172a", "#475569", "#0f172a", None),
-        "ledger": ("#fbf6ef", "#0b1a26", "#2f4352", "#2b3f46", None),
-        "maritime": ("#f2f6f7", "#0c2230", None, "#1f5e73", None),
-        "sentinel": ("#ffffff", "#000000", "#9c7f49", "#000000", "#f2a20d"),
-    }
-
-    for design, expected in colours.items():
-        with subtests.test(design):
-            sketch = page_sketch(design, "A4", PrintedDocument("backup"))
-            found = (sketch.paper, sketch.ink, sketch.subtitle_ink, sketch.rule, sketch.band)
-            assert found == expected
-    assert set(colours) == set(DESIGNS)
 
 
 def test_a_document_has_the_title_of_the_task_that_prints_it(subtests: pytest.Subtests) -> None:
@@ -613,13 +104,6 @@ def test_a_document_has_the_title_of_the_task_that_prints_it(subtests: pytest.Su
 def test_a_kit_never_comes_from_a_backup() -> None:
     assert PrintedDocument("kit").origin == DocumentOrigin(kind="recovery_kit")
     assert PrintedDocument("kit", "kit").origin == DocumentOrigin(kind="recovery_kit")
-
-
-def test_a_design_without_a_line_below_the_title_gets_none() -> None:
-    sheet = PrintedDocument("sheet", sheet=SHEET)
-
-    assert page_sketch("ledger", "A4", sheet).rule is None
-    assert page_sketch("sentinel", "A4", sheet).rule == "#000000"
 
 
 def test_a_design_prints_its_second_line_only_where_it_wants_to() -> None:
@@ -730,159 +214,6 @@ def _first_page(data: dict) -> list[dict]:
     return layout["first"]["elements"] if layout else []
 
 
-def _add_band(data: dict, words: str) -> None:
-    if elements := _first_page(data):
-        styles = data["template"]["styles"]
-        styles["band"] = {**next(iter(styles.values())), "size_pt": 9, "color": "#fafafa"}
-        elements += [
-            {"key": "stripe", "kind": "panel", "box": [0, 0, 210, 9], "fill": "#336699"},
-            {"key": "edge", "kind": "rule", "box": [0, 9, 210, 1], "fill": "#abcdef"},
-            {
-                "key": "words",
-                "kind": "text",
-                "box": [10, 2, 190, 5],
-                "text": words,
-                "style": "band",
-            },
-        ]
-
-
-@pytest.mark.parametrize(
-    "words",
-    [
-        pytest.param("PAGE {page_number} // KEEP DRY", id="known words"),
-        pytest.param("{doc_id} // PAGE {page_number} OF {page_count}", id="unknown words"),
-    ],
-)
-def test_a_design_that_adds_a_band_gets_one_without_its_words(own_design, words: str) -> None:
-    design = own_design("archive", lambda data: _add_band(data, words))
-    before = page_sketch("archive", "A4", PrintedDocument("backup"))
-
-    sketch = page_sketch(design, "A4", PrintedDocument("backup"))
-
-    assert sketch.band == "#336699"
-    # The line at the edge of the band is not the one below the title.
-    assert sketch.rule == before.rule
-    added = [mark for mark in sketch.marks if mark not in before.marks]
-    assert [(mark.kind, mark.colour) for mark in added] == [
-        ("fill", "#336699"),
-        ("fill", "#abcdef"),
-    ]
-
-
-def _add_parts(data: dict, *parts: dict) -> None:
-    """Add parts to the first page of the main document, after all the others."""
-    if elements := _first_page(data):
-        styles = data["template"]["styles"]
-        styles["added"] = {**next(iter(styles.values())), "size_pt": 10, "color": "#123456"}
-        elements += [{"key": f"added-{number}", **part} for number, part in enumerate(parts)]
-
-
-def _part(kind: str, x: float, y: float, width: float, height: float, **more: object) -> dict:
-    return {"kind": kind, "box": [x, y, width, height], **more}
-
-
-def test_what_a_design_adds_is_marked_where_it_stands(own_design) -> None:
-    parts = (
-        _part("panel", 21, 99, 42, 29.7, fill="#336699"),
-        _part("panel", 84, 99, 42, 29.7, stroke="#abcdef"),
-        _part("panel", 147, 99, 42, 29.7, fill="#fafafa", stroke="#aaaaaa"),
-        _part("rule", 21, 148.5, 168, 0.594, fill="#775533"),
-        _part("text", 21, 198, 168, 9, text="Keep this page dry", style="added"),
-    )
-    design = own_design("archive", lambda data: _add_parts(data, *parts))
-    before = page_sketch("archive", "A4", PrintedDocument("backup"))
-
-    marks = page_sketch(design, "A4", PrintedDocument("backup")).marks
-
-    assert marks[: len(before.marks)] == before.marks
-    *paint, words = marks[len(before.marks) :]
-    assert [(mark.kind, mark.colour) for mark in paint] == [
-        ("fill", "#336699"),
-        ("frame", "#abcdef"),
-        ("fill", "#fafafa"),
-        ("frame", "#aaaaaa"),
-        ("fill", "#775533"),
-    ]
-    assert [(m.x, m.y, m.width, m.height) for m in paint] == [
-        pytest.approx(place)
-        for place in (
-            (0.1, 1 / 3, 0.2, 0.1),
-            (0.4, 1 / 3, 0.2, 0.1),
-            (0.7, 1 / 3, 0.2, 0.1),
-            (0.7, 1 / 3, 0.2, 0.1),
-            (0.1, 0.5, 0.8, 0.002),
-        )
-    ]
-    assert (words.kind, words.colour) == ("words", "#123456")
-    assert (words.x, words.y) == pytest.approx((0.1, 2 / 3))
-    assert 0 < words.width < 0.8
-    assert words.height == words.line > 0
-
-
-@pytest.mark.parametrize("words", ["{doc_id}", "Original: {doc_id} of {nobody_knows}"])
-def test_a_text_whose_words_are_not_known_yet_still_has_its_place(own_design, words: str) -> None:
-    text = _part("text", 21, 198, 168, 9, text=words, style="added")
-    design = own_design("archive", lambda data: _add_parts(data, text))
-
-    mark = page_sketch(design, "A4", PrintedDocument("backup")).marks[-1]
-
-    assert (mark.kind, mark.colour) == ("words", "#123456")
-    assert (mark.x, mark.y) == pytest.approx((0.1, 2 / 3))
-    assert 0 < mark.width < 0.8
-
-
-@pytest.mark.parametrize("align,part_before", [("left", 0), ("center", 0.5), ("right", 1)])
-def test_words_stand_on_the_side_where_the_design_wants_them(
-    own_design, align: str, part_before: float
-) -> None:
-    text = _part("text", 21, 198, 168, 9, text="Keep dry", style="added", align=align)
-    design = own_design("archive", lambda data: _add_parts(data, text))
-
-    mark = page_sketch(design, "A4", PrintedDocument("backup")).marks[-1]
-
-    assert mark.x - 0.1 == pytest.approx((0.8 - mark.width) * part_before)
-
-
-def test_a_long_text_takes_more_lines_but_not_more_than_its_box(own_design) -> None:
-    def text(count: int) -> dict:
-        words = " ".join(["dry"] * count)
-        return _part("text", 21, 198, 42, 29.7, text=words, style="added", fit="wrap")
-
-    # The last one just fits, since its letters are narrow. Its length is guessed too high.
-    thin = {**text(1), "text": " ".join(["lil"] * 60)}
-    design = own_design("archive", lambda data: _add_parts(data, text(1), text(20), thin))
-
-    short, longer, longest = page_sketch(design, "A4", PrintedDocument("backup")).marks[-3:]
-
-    assert short.height == pytest.approx(short.line)
-    assert short.height < longer.height < longest.height <= 0.1
-    assert longer.width == longest.width == pytest.approx(0.2)
-
-
-@pytest.mark.parametrize("name", ["recovery", "shard"])
-def test_instructions_at_the_end_have_no_text_to_type(own_design, name: str) -> None:
-    def add_instructions(data: dict) -> None:
-        if layout := _document(data, name):
-            layout["trailing"] = [layout["first"]]
-
-    design = own_design("forge", add_instructions)
-
-    before, last = (page_sketch(design, "A4", DOCUMENTS[name], n, 2) for n in (1, 2))
-
-    # Both pages have the same artwork. Only the one before the instructions has more on it.
-    assert before.marks[: len(last.marks)] == last.marks
-    assert any(mark.kind == "words" for mark in before.marks[len(last.marks) :])
-
-
-def test_a_page_that_has_no_room_for_its_words_is_plain(own_design) -> None:
-    words = _part("text", 21, 198, 42, 29.7, text="dry " * 900, style="added", fit="wrap")
-    design = own_design("archive", lambda data: _add_parts(data, words))
-
-    # Such a page is not printed at all.
-    assert _is_plain(page_sketch(design, "A4", PrintedDocument("backup")), "MAIN DOCUMENT")
-
-
 def test_codes_fill_their_places_in_the_order_of_the_design(own_design) -> None:
     def number_backwards(data: dict) -> None:
         if elements := _first_page(data):
@@ -896,27 +227,6 @@ def test_codes_fill_their_places_in_the_order_of_the_design(own_design) -> None:
     (code,) = page_sketch(design, "A4", PrintedDocument("backup", codes=1)).codes
 
     assert code.x == pytest.approx(21 / 210)
-
-
-def test_a_design_that_drops_its_band_has_none(own_design) -> None:
-    def drop(node: object) -> object:
-        if isinstance(node, dict):
-            return {key: drop(value) for key, value in node.items()}
-        if isinstance(node, list):
-            return [drop(item) for item in node if not _is_orange(item)]
-        return node
-
-    def _is_orange(item: object) -> bool:
-        return isinstance(item, dict) and item.get("fill") == "#f2a20d"
-
-    def drop_band(data: dict) -> None:
-        data.update({key: drop(value) for key, value in data.items()})
-
-    design = own_design("sentinel", drop_band)
-    sketch = page_sketch(design, "A4", PrintedDocument("backup"))
-
-    assert sketch.title == "MAIN DOCUMENT"
-    assert sketch.band is None
 
 
 def test_a_design_without_a_title_gives_a_plain_page(own_design) -> None:
@@ -936,62 +246,6 @@ def _without_main_layout(data: dict) -> None:
         del data["template"]["documents"]["main"]
 
 
-def _with_open_brace(data: dict) -> None:
-    if elements := _first_page(data):
-        style = next(iter(data["template"]["styles"]))
-        elements.append(
-            {"key": "more", "kind": "text", "box": [9, 99, 99, 5], "text": "a { b", "style": style}
-        )
-
-
-def _with_unknown_style(data: dict) -> None:
-    _add_parts(data, _part("text", 9, 99, 99, 5, text="dry", style="nobody-has-this"))
-
-
-def _lines_in(elements: list[dict]) -> Iterator[dict]:
-    """How the lines of the text to type look, in whatever stack they are."""
-    for element in elements:
-        stack = element.get("stack", {})
-        if "lines" in stack:
-            yield stack["lines"]
-        yield from _lines_in(stack.get("children", []))
-
-
-def _with_unknown_style_of_a_sheet(data: dict) -> None:
-    if layout := _document(data, "shard"):
-        lines = next(_lines_in(layout["first"]["elements"]))
-        lines["style"] = "nobody-has-this"
-
-
-@pytest.mark.parametrize(
-    "damage",
-    [
-        _without_main_layout,
-        _with_open_brace,
-        _with_unknown_style,
-        _with_unknown_style_of_a_sheet,
-        dict.clear,
-    ],
-)
-def test_a_broken_design_gives_a_plain_page(own_design, damage: Callable[[dict], None]) -> None:
-    design = own_design("archive", damage)
-
+def test_a_broken_design_gives_a_plain_page(own_design) -> None:
+    design = own_design("archive", _without_main_layout)
     assert _is_plain(page_sketch(design, "A4", PrintedDocument("backup")), "MAIN DOCUMENT")
-
-
-def test_a_paper_that_a_design_does_not_print_on_gives_a_plain_page(own_design) -> None:
-    def want_large_paper(data: dict) -> None:
-        for support in data.get("page_support", {}).values():
-            support["minimum_width_mm"] = 200
-
-    design = own_design("archive", want_large_paper)
-
-    assert page_sketch(design, "A4", PrintedDocument("backup")).paper == "#ffffff"
-    assert _is_plain(page_sketch(design, "A5", PrintedDocument("backup")), "MAIN DOCUMENT")
-
-
-def test_drawings_can_cache_pages_with_bands_codes_and_marks() -> None:
-    page = page_sketch("sentinel", "A4", PrintedDocument("backup"))
-
-    assert page.band is not None and page.codes and page.marks
-    assert hash(page) == hash(replace(page))

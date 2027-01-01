@@ -4,22 +4,23 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import closing
+from dataclasses import replace
 from itertools import groupby, pairwise
 
 import pytest
 from pypdf import PdfReader
 from scripts.render_visual_baselines import find_layout_content_overlaps
 
+from ethernity.core.bounds import MAX_FALLBACK_LINES, MAX_MAIN_FRAME_DATA_BYTES
 from ethernity.encoding.framing import encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.design_style import load_page_template
-from ethernity.render.direct_pdf import document_inputs
-from ethernity.render.direct_pdf.artwork import Artwork, document_values
+from ethernity.render.direct_pdf.artwork import Artwork
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.fallback_rows import LineRows
-from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.types import PdfRect
 from ethernity.render.recovery_meta import (
     PASSPHRASE_PRINT_MODE_JSON_PARTS,
@@ -37,6 +38,7 @@ from tests.support.documents import (
     lines_of,
     plain,
     width_for,
+    words_of,
 )
 from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPER_NAMES, paper_id
 
@@ -143,43 +145,39 @@ def _check_recovery_cards(page, design):
         )
 
 
-def _page_values(inputs, number):
-    """Return what a recovery page prints besides its fallback lines."""
-    context = document_inputs.build_document_render_context(inputs, doc_type="recovery")
-    fields = recovery_fields(inputs.recovery_meta, single_line_passphrase=False)
-    return {
-        **document_values(context),
-        **fields.values(),
-        "print_mode": inputs.recovery_meta.passphrase_print_mode,
-        "page_number": number,
-        "page_count": 9,
-    }
-
-
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
 def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, design, size):
     inputs = document(tmp_path, design, "recovery", paper=size)
     template = load_page_template(design, size)
-    surface = build_document_surface(inputs)
-    painter = Artwork(surface, template, PdfRect(0, 0, size.width_mm, size.height_mm))
-    values = _page_values(inputs, 2)
-    place = painter.rows_place(template.document("recovery").page(2), values, prefix="p2")
-    (first, *_) = place.element.stack.lines.sizes
-    short = LineRows(painter, place, first, values=values)
-    rows = short.with_numbers_to(50000)
-    row = rows.line("p2-fallback-0-0-0", "ybnd rfgh jkmn", 50000)
+    with closing(build_document_surface(inputs)) as surface:
+        painter = Artwork(surface, template, PdfRect(0, 0, size.width_mm, size.height_mm))
+        values = words_of(inputs, design, size) | {"page_number": 2, "page_count": 9}
+        place = painter.rows_place(template.document("recovery").page(2), values, prefix="p2")
+        (first, *_) = place.element.stack.lines.sizes
+        short = LineRows(painter, place, first, values=values)
+        rows = short.with_numbers_to(50000)
+        row = rows.line("p2-fallback-0-0-0", "ybnd rfgh jkmn", 50000)
 
-    (line,) = lines_of(row.place(PdfRect(0, 0, rows.cell_width_mm, rows.row_height_mm)))
+        (line,) = lines_of(row.place(PdfRect(0, 0, rows.cell_width_mm, rows.row_height_mm)))
 
-    assert line.text == "50000. ybnd rfgh jkmn"
-    assert not line.number.layout.overflow and not line.words.layout.overflow
-    assert line.number.rect.right_mm < line.words.rect.x_mm
-    label = surface.measure_text_width("50000.", line.number.fit.style)
-    assert line.number.rect.width_mm >= label
-    assert rows.row_height_mm == short.row_height_mm
-    assert rows.number_width_mm > short.number_width_mm
-    assert rows.line_length() <= short.line_length()
+        assert line.text == "50000. ybnd rfgh jkmn"
+        assert not line.number.layout.overflow and not line.words.layout.overflow
+        assert line.number.rect.right_mm < line.words.rect.x_mm
+        label = surface.measure_text_width("50000.", line.number.fit.style)
+        assert line.number.rect.width_mm >= label
+        assert rows.row_height_mm == short.row_height_mm
+        assert rows.number_width_mm > short.number_width_mm
+        line_length = rows.line_length()
+        assert line_length <= short.line_length()
+
+    # With the widest line numbers, the continuation rows still have to hold
+    # a maximum-size frame within the format's per-section line limit.
+    largest = replace(inputs.frames[0], data=b"x" * MAX_MAIN_FRAME_DATA_BYTES)
+    encoded_bits = len(encode_frame(largest)) * 8
+    # Four base32 symbols plus one separator per group, with no trailing space.
+    symbols_per_line = 4 * ((line_length + 1) // 5)
+    assert symbols_per_line * MAX_FALLBACK_LINES * 5 >= encoded_bits
 
 
 def _forge(change, change_template):

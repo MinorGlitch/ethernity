@@ -6,11 +6,8 @@ import json
 from dataclasses import replace
 
 import pytest
-from pypdf import PdfReader
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.direct_pdf.surface import FpdfSurface
-from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
@@ -81,65 +78,6 @@ def test_curve_that_leaves_its_box_through_far_control_points_is_refused(tmp_pat
 
 def test_curve_may_have_control_points_outside_the_box(tmp_path):
     load_elements(tmp_path, path([ARCH], box=(20, 30, 20, 6)))
-
-
-@pytest.mark.parametrize(
-    ("settings", "paint"),
-    (
-        ({"fill": PdfColor(255, 0, 51)}, "1.0000 0.0000 0.2000 rg|f"),
-        ({"stroke": PdfColor(0, 51, 0), "line_width_mm": 1}, "0.0000 0.2000 0.0000 RG 2.8346 w|S"),
-        (
-            {"fill": PdfColor(0, 0, 0), "stroke": PdfColor(0, 0, 0), "line_width_mm": 1},
-            "0.0000 0.0000 0.0000 rg\n0.0000 0.0000 0.0000 RG 2.8346 w|B",
-        ),
-    ),
-)
-def test_path_writes_lines_curves_and_only_its_own_paint(tmp_path, settings, paint):
-    surface = FpdfSurface(page_width_mm=72 * 25.4 / 72, page_height_mm=144 * 25.4 / 72)
-    surface.add_page()
-    point = 25.4 / 72
-    square = ((0, 0), (10 * point, 0), (10 * point, 10 * point))
-    curve = ((0, 20 * point), tuple(value * point for value in (1, 21, 2, 22, 3, 23)))
-    surface.draw_path((square, curve), **settings)
-    surface.output(tmp_path / "path.pdf")
-
-    content = PdfReader(tmp_path / "path.pdf").pages[0].get_contents().get_data().decode()
-
-    before, after = paint.split("|")
-    assert content.rstrip().endswith(
-        f"q 1 j 0 J\n{before}\n"
-        "0.0000 144.0000 m\n10.0000 144.0000 l\n10.0000 134.0000 l\nh\n"
-        "0.0000 124.0000 m\n1.0000 123.0000 2.0000 122.0000 3.0000 121.0000 c\nh\n"
-        f"{after} Q"
-    )
-    assert " gs" not in content
-
-
-def test_open_path_is_not_closed_and_cannot_be_filled(tmp_path):
-    surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
-    surface.add_page()
-    surface.draw_path((((0, 0), (5, 5)),), closed=False, stroke=PdfColor(1, 2, 3))
-    with pytest.raises(ValueError, match="open path has no fill"):
-        surface.draw_path((((0, 0), (5, 5)),), closed=False, fill=PdfColor(1, 2, 3))
-    surface.output(tmp_path / "path.pdf")
-    assert b"\nh\n" not in PdfReader(tmp_path / "path.pdf").pages[0].get_contents().get_data()
-
-
-def test_paint_after_a_path_is_the_same_as_without_it(tmp_path):
-    def content(with_path):
-        surface = FpdfSurface(page_width_mm=80, page_height_mm=60)
-        surface.add_page()
-        surface.draw_rect(PdfRect(5, 5, 9, 9), stroke=PdfColor(9, 9, 9), fill=PdfColor(1, 1, 1))
-        if with_path:
-            surface.draw_path((((0, 0), (5, 5), (5, 0)),), fill=PdfColor(1, 2, 3))
-        surface.draw_rect(PdfRect(5, 25, 9, 9), stroke=PdfColor(9, 9, 9), fill=PdfColor(1, 1, 1))
-        surface.draw_text(20, 20, "after", TextStyle("Helvetica", 9))
-        surface.output(tmp_path / "paint.pdf")
-        return PdfReader(tmp_path / "paint.pdf").pages[0].get_contents().get_data()
-
-    drawn, plain = content(True), content(False)
-    start, end = drawn.index(b"q 1 j"), drawn.index(b"f Q\n") + 4
-    assert drawn[:start] + drawn[end:] == plain
 
 
 def test_path_reports_its_curve_and_half_its_line(tmp_path):

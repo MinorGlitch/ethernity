@@ -20,7 +20,6 @@ from ethernity.render.backend_dispatch import (
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import document_inputs
 from ethernity.render.direct_pdf.artwork import document_values
-from ethernity.render.direct_pdf.document import build_surface
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin
 from tests.support.documents import (
@@ -29,7 +28,7 @@ from tests.support.documents import (
     ROWS,
     assert_printed_elements,
     has_no_element,
-    parts_of_pages,
+    inside,
     place,
     sample_document,
     shard_layouts,
@@ -71,57 +70,48 @@ def by_key(page):
     return {element.key.split("-", 1)[1]: element for element in page.elements}
 
 
-def holds(outer, inner):
-    left, top, width, height = outer
-    x, y, inner_width, inner_height = inner
-    return (
-        left <= x + 0.01
-        and top <= y + 0.01
-        and x + inner_width <= left + width + 0.01
-        and y + inner_height <= top + height + 0.01
-    )
-
-
 @pytest.mark.parametrize("design,kind,size", tuple(shard_layouts()))
 def test_sheet_elements_before_and_after_counting_its_lines(printed_sample, design, kind, size):
     printed = printed_sample(design, kind, size)
     inputs = printed.inputs
-    (parts,) = parts_of_pages(printed.layout())
-    rows = [sides(part["rect"]) for key, part in parts.items() if ROWS.match(key)]
+    (sheet,) = printed.result.layout_report.pages
+    rows = [part.rect for part in sheet.components if ROWS.match(part.component_id)]
 
     words = words_of(inputs, design, size)
     page = plan_page_elements(design, size, kind, words)
 
     panels = {element.key: element for element in page.elements if element.kind == "panel"}
-    around = [key for key in panels if all(holds(sides(parts[key]["rect"]), row) for row in rows)]
+    around = [
+        part.component_id
+        for part in sheet.components
+        if part.component_id in panels and all(inside(row, part.rect, 0.01) for row in rows)
+    ]
     assert rows and around
     for key in around:
-        rect = panels[key].rect
-        room = (rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm)
-        assert all(holds(room, row) for row in rows), key
+        assert all(inside(row, panels[key].rect, 0.01) for row in rows), key
     assert {element.key for element in page.elements} == {
-        key for key, part in parts.items() if not has_no_element(key, part)
+        part.component_id for part in sheet.components if not has_no_element(part)
     }
 
-    lines = sum(1 for key in parts if FALLBACK_WORDS.match(key))
+    lines = sum(1 for key in sheet.component_ids if FALLBACK_WORDS.match(key))
     counted = plan_page_elements(design, size, kind, words, rows=lines)
-    assert_printed_elements(counted, parts)
-    assert_columns_hold_their_lines(counted.columns, parts)
+    assert_printed_elements(counted, sheet)
+    assert_columns_hold_their_lines(counted.columns, sheet.components)
 
 
 def assert_columns_hold_their_lines(columns, parts):
     """Compare the columns of a fallback text with the lines that a page of a document prints."""
-    words = [sides(part["rect"]) for key, part in parts.items() if FALLBACK_WORDS.match(key)]
-    texts = [sides(part["rect"]) for key, part in parts.items() if FALLBACK_TEXT.match(key)]
-    lefts = sorted({round(x, 2) for x, *_ in words})
+    words = [part.rect for part in parts if FALLBACK_WORDS.match(part.component_id)]
+    texts = [part.rect for part in parts if FALLBACK_TEXT.match(part.component_id)]
+    lefts = sorted({round(word.x_mm, 2) for word in words})
     assert len(columns) == len(lefts)
     for column, left in zip(columns, lefts, strict=True):
         rect = column.rect
-        mine = [text for text in texts if rect.x_mm - 0.01 <= text[0] <= rect.right_mm]
-        lines = sorted(y for x, y, *_ in words if round(x, 2) == left)
-        assert min(x for x, *_ in mine) == pytest.approx(rect.x_mm, abs=0.01)
-        assert max(x + width for x, _, width, _ in mine) == pytest.approx(rect.right_mm, abs=0.01)
-        assert all(rect.y_mm <= y and y + height <= rect.bottom_mm for _, y, _, height in mine)
+        mine = [text for text in texts if rect.x_mm - 0.01 <= text.x_mm <= rect.right_mm]
+        lines = sorted(word.y_mm for word in words if round(word.x_mm, 2) == left)
+        assert min(text.x_mm for text in mine) == pytest.approx(rect.x_mm, abs=0.01)
+        assert max(text.right_mm for text in mine) == pytest.approx(rect.right_mm, abs=0.01)
+        assert all(rect.y_mm <= text.y_mm and text.bottom_mm <= rect.bottom_mm for text in mine)
         steps = [below - above for above, below in pairwise(lines)]
         assert median(steps) == pytest.approx(column.line_mm, abs=0.01)
 
@@ -135,10 +125,10 @@ def test_sheet_that_cannot_hold_its_lines_is_refused():
 @pytest.mark.parametrize("design", DESIGNS)
 def test_guide_has_the_columns_of_its_text_below_its_recovery_details(printed_sample, design, size):
     guide = printed_sample(design, "recovery", size)
-    inputs, printed = guide.inputs, parts_of_pages(guide.layout())
+    inputs, printed = guide.inputs, guide.result.layout_report.pages
     context = document_inputs.build_document_render_context(inputs, doc_type="recovery")
 
-    for number, parts in enumerate(printed[:2], start=1):
+    for number, sheet in enumerate(printed[:2], start=1):
         page = plan_page_elements(
             design,
             size,
@@ -149,11 +139,13 @@ def test_guide_has_the_columns_of_its_text_below_its_recovery_details(printed_sa
             recovery_meta=inputs.recovery_meta,
         )
 
-        assert_printed_elements(page, parts)
-        assert_columns_hold_their_lines(page.columns, parts)
+        assert_printed_elements(page, sheet)
+        assert_columns_hold_their_lines(page.columns, sheet.components)
         heads = {element.key.rsplit("-head-", 1)[-1] for element in page.rows}
         assert heads == {
-            key.rsplit("-head-", 1)[-1] for key in parts if ROWS.match(key) and "-head-" in key
+            key.rsplit("-head-", 1)[-1]
+            for key in sheet.component_ids
+            if ROWS.match(key) and "-head-" in key
         }
 
 
@@ -182,16 +174,16 @@ def test_guide_with_the_count_of_its_lines_has_columns_that_hold_them(design, si
 @pytest.mark.parametrize("design", ("forge", "sentinel"))
 def test_inventory_has_its_rows(printed_sample, design, size):
     index = printed_sample(design, "kit_index", size)
-    (parts, *_) = parts_of_pages(index.layout())
+    parts = index.result.layout_report.pages[0].components
     count = len(index.inputs.context["inventory_rows"])
 
     page = plan_page_elements(design, size, "kit_index", rows=count)
     full = plan_page_elements(design, size, "kit_index")
 
     assert {element.key: place(element.rect) for element in page.rows} == {
-        key: sides(part["rect"])
-        for key, part in parts.items()
-        if ROWS.match(key) and part["component_type"] != "line"
+        part.component_id: sides(part.rect)
+        for part in parts
+        if ROWS.match(part.component_id) and part.component_type != "line"
     }
     assert page.columns == () and len(full.rows) >= len(page.rows)
 
@@ -256,25 +248,6 @@ def test_sheet_has_its_one_code_and_its_title(size):
     assert titles and all(title.text in words.values() and title.ink for title in titles)
 
 
-@pytest.mark.parametrize("size", (A4, LETTER), ids=paper_id)
-@pytest.mark.parametrize("design", ("archive", "ledger", "maritime"))
-def test_guide_has_a_rule_across_the_page_below_its_title(design, size):
-    page = plan_page_elements(design, size, "recovery")
-
-    title = min(
-        (element for element in page.elements if "copy_title_upper" in element.fields),
-        key=lambda element: element.rect.y_mm,
-    )
-    rules = [
-        element
-        for element in page.elements
-        if element.kind == "rule"
-        and element.rect.width_mm >= size.width_mm * 0.6
-        and title.rect.y_mm < element.rect.y_mm < size.height_mm * 0.3
-    ]
-    assert rules and all(rule.fill for rule in rules)
-
-
 # An index says what to keep it apart from by the documents in its rows. Before it exists these
 # words are the ones of an index that lists shards.
 SAID_BY_THE_ROWS_OF_AN_INDEX = ("copy_header_guidance", "copy_footer_guidance", "copy_warning_body")
@@ -315,7 +288,7 @@ def test_guide_knows_the_name_of_its_count_of_shards_before_it_exists(shards, ha
 
 
 def test_pages_laid_out_by_several_threads_are_the_pages_laid_out_one_by_one():
-    """Each thread measures with a surface of its own, which it keeps for the next page."""
+    """Concurrent previews of different designs and paper sizes agree with serial previews."""
     cases = [
         (design, size, kind)
         for design, kind in PAGES_WITH_ROOM_OF_THEIR_OWN
@@ -331,27 +304,6 @@ def test_pages_laid_out_by_several_threads_are_the_pages_laid_out_one_by_one():
         together = list(threads.map(lay_out, cases * 2))
 
     assert together == one_by_one * 2
-
-
-def test_surface_that_measures_is_made_once_for_a_paper(monkeypatch):
-    made = []
-
-    def build(width, height):
-        made.append((width, height))
-        return build_surface(width, height)
-
-    # Other tests have measured this paper: here it has no surface yet.
-    kept = {}
-    monkeypatch.setattr("ethernity.render.backend_dispatch._MEASURING", kept)
-    monkeypatch.setattr("ethernity.render.backend_dispatch.document.build_surface", build)
-
-    pages = [plan_page_elements(DESIGNS[0], A5, "main") for _ in range(3)]
-    plan_qr_pages(DESIGNS[0], A5, "main")
-    for surface in kept.values():
-        surface.close()
-
-    assert made == [(148, 210)]
-    assert pages[0] == pages[1] == pages[2]
 
 
 @counts_open_files

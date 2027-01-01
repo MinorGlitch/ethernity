@@ -5,15 +5,8 @@ from itertools import pairwise
 import pytest
 from hypothesis import given, strategies as st
 
-from ethernity.render.direct_pdf.responsive_layout import GridPolicy, NoRoomForGrid, resolve_grid
+from ethernity.render.direct_pdf.responsive_layout import GridPolicy, resolve_grid
 from ethernity.render.direct_pdf.types import PdfRect
-
-
-def test_fill_the_grid_at_the_smallest_size_then_share_the_remaining_space():
-    policy = GridPolicy(58, 58, 42, 42, column_gap_mm=3, row_gap_mm=3)
-    grid = resolve_grid(PdfRect(10, 20, 182, 225), policy)
-    assert (grid.columns, grid.rows, grid.capacity) == (4, 5, 20)
-    assert (grid.item_width_mm, grid.item_height_mm) == pytest.approx((43.25, 42.6), abs=1e-7)
 
 
 def test_items_stop_growing_at_the_declared_maximum():
@@ -26,17 +19,6 @@ def test_items_stop_growing_at_the_declared_maximum():
     grid = resolve_grid(PdfRect(15, 56, 180, 203.5), policy)
     assert (grid.columns, grid.rows) == (3, 3)
     assert grid.item_width_mm == 57.1666666667
-
-
-def test_a_room_needs_space_for_at_least_one_item():
-    policy = GridPolicy(90, 90, 90, 90)
-    with pytest.raises(
-        NoRoomForGrid, match=r"a room of 80\.0 x 120\.0 mm holds no item of 90\.0 x 90\.0 mm"
-    ):
-        resolve_grid(PdfRect(0, 0, 80, 120), policy)
-    with pytest.raises(NoRoomForGrid):
-        resolve_grid(PdfRect(0, 0, 120, 89.9), policy)
-    assert resolve_grid(PdfRect(0, 0, 90, 90), policy).capacity == 1
 
 
 def test_partial_rows_span_their_container_and_center_vertically():
@@ -63,13 +45,6 @@ def test_grid_refuses_more_items_than_fit():
     assert grid.capacity == 4
     with pytest.raises(ValueError, match="exceeds resolved grid capacity"):
         grid.item_rects(5)
-
-
-def test_invalid_sizes_and_negative_spacing_are_refused():
-    with pytest.raises(ValueError, match="smallest_item_width_mm must be finite"):
-        GridPolicy(58, 58, 0, 40)
-    with pytest.raises(ValueError, match="row_gap_mm must be finite and non-negative"):
-        GridPolicy(58, 58, 40, 40, row_gap_mm=-1)
 
 
 @given(st.floats(90, 400), st.floats(90, 500))

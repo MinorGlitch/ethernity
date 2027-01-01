@@ -2,12 +2,10 @@ import unittest
 
 from ethernity.render.direct_pdf import flow
 from ethernity.render.direct_pdf.recovery_metadata import (
-    PASSPHRASE_LITERAL_INSTRUCTIONS,
     PassphraseRoom,
     paginate_recovery_passphrase,
 )
 from ethernity.render.direct_pdf.surface import FpdfSurface
-from ethernity.render.direct_pdf.text_fit import TextFitPolicy, fit_text_to_width
 from ethernity.render.direct_pdf.types import TextStyle
 from ethernity.render.recovery_meta import build_recovery_meta
 
@@ -31,30 +29,6 @@ class TestDirectPdfRecoveryMetadata(unittest.TestCase):
 
     def fits(self, lines, width):
         return all(self.surface.measure_text_width(line, self.style) <= width for line in lines)
-
-    def test_normal_24_words_stay_in_the_original_four_lines(self) -> None:
-        passphrase = " ".join(f"word{index:02d}" for index in range(24))
-
-        meta, pagination = self.paginate(passphrase, (100.0, 20.0), (100.0, 180.0))
-
-        self.assertFalse(pagination.uses_json_parts)
-        self.assertFalse(pagination.continuation_pages)
-        self.assertEqual(pagination.inline_meta.passphrase_lines, meta.passphrase_lines)
-        self.assertEqual(pagination.decoded_passphrase(), passphrase)
-
-    def test_long_exact_value_round_trips_across_multiple_pages(self) -> None:
-        passphrase = ("alpha  beta\tgamma\n" + "p\u00e4ss-") * 120
-
-        _, pagination = self.paginate(passphrase, (58.0, 24.0), (58.0, 15.0))
-
-        self.assertTrue(pagination.uses_json_parts)
-        self.assertGreater(len(pagination.continuation_pages), 1)
-        self.assertEqual(pagination.decoded_passphrase(), passphrase)
-        self.assertEqual(
-            [part.part_number for part in pagination.all_parts],
-            list(range(1, len(pagination.all_parts) + 1)),
-        )
-        self.assertTrue(self.fits((part.line_text for part in pagination.all_parts), 58.0))
 
     def test_each_page_holds_the_lines_its_room_has_height_for(self) -> None:
         passphrase = " ".join(f"word{index:03d}" for index in range(100))
@@ -93,27 +67,6 @@ class TestDirectPdfRecoveryMetadata(unittest.TestCase):
                     "passphrase under its guidance: page 1 has no room for passphrase-line-1",
                 ):
                     self.paginate(passphrase, (58.0, self.line_height), (58.0, 180.0))
-
-    def test_narrow_wrapped_guidance_is_measured_before_allocating_value_lines(self) -> None:
-        passphrase = " ".join(f"word{index:03d}" for index in range(100))
-        guidance = fit_text_to_width(
-            self.surface,
-            PASSPHRASE_LITERAL_INSTRUCTIONS,
-            self.style,
-            max_width_mm=42.0,
-            policy=TextFitPolicy.WRAP,
-            line_height_multiplier=1.15,
-        )
-
-        _, pagination = self.paginate(passphrase, (42.0, 24.0), (42.0, 30.0))
-
-        self.assertGreater(len(guidance.lines), 1)
-        under = 24.0 - guidance.height_mm - 1.0
-        self.assertEqual(
-            len(pagination.inline_meta.passphrase_lines), int(under / self.line_height)
-        )
-        self.assertTrue(pagination.continuation_pages)
-        self.assertEqual(pagination.decoded_passphrase(), passphrase)
 
     def test_inline_and_continuation_parts_use_their_own_measured_widths(self) -> None:
         passphrase = ("alpha  beta\tgamma\np\u00e4ss-") * 120

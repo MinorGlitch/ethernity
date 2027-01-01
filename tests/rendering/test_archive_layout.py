@@ -1,4 +1,4 @@
-"""Archive keeps QR positions stable and shares its header across paper sizes."""
+"""Archive QR positions and sizes on partial pages and sheets with varying payloads."""
 
 from dataclasses import replace
 
@@ -9,7 +9,6 @@ from ethernity.render.backend_dispatch import plan_document_summary, render_fram
 from ethernity.render.types import FallbackSection
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import sample_document
-from tests.support.samples import PAPER_NAMES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -66,25 +65,6 @@ def test_archive_partial_pages_keep_full_grid_positions(
         assert all("Scan every QR code" not in text for text in pages[1:])
 
 
-@pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard", "kit"))
-def test_archive_a5_metadata(printed_sample, kind):
-    sample = printed_sample("archive", kind, "A5")
-    for page in sample.result.layout_report.pages:
-        metadata = [
-            c
-            for c in page.components
-            if "-identity-" in c.component_id and c.component_id.endswith("meta-value-2")
-        ]
-        if kind == "kit":
-            assert not metadata
-        else:
-            assert len(metadata) == 1
-            assert metadata[0].rect.x_mm > 100
-            assert metadata[0].rect.bottom_mm < 28
-    for text in sample.texts:
-        assert text.count("2026-07-06 12:00 UTC") == (kind != "kit")
-
-
 @pytest.mark.parametrize("paper,min_qr_mm", (("A4", 60), ("LETTER", 56), ("A5", 50)))
 @pytest.mark.parametrize(
     "kind,payload_size", (("shard", 256), ("shard", 1024), ("signing_key_shard", 1024))
@@ -139,67 +119,3 @@ def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, ki
         assert qr[0].y_mm + qr[0].height_mm / 2 == pytest.approx(
             (instructions.bottom_mm + fallback.y_mm) / 2
         )
-
-
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_archive_recovery_reclaims_space_for_its_metadata(printed_sample, paper):
-    sample = printed_sample("archive", "recovery", paper)
-    assert all(
-        "FALLBACK BLOCKS" not in t and "SECURITY INSTRUCTIONS" not in t for t in sample.texts
-    )
-    assert all("Verified by:" not in t for t in sample.texts)
-    first = sample.result.layout_report.pages[0]
-    if paper != "A5":
-        phrase = next(
-            c
-            for c in first.components
-            if c.text_metadata and c.text_metadata.role == "recovery_passphrase"
-        )
-        assert len(phrase.text_lines) <= 4
-        assert phrase.rect.bottom_mm < 42
-    else:
-        cards = [c for c in first.components if "-meta-box-" in c.component_id]
-        fields = [c for c in first.components if c.text_metadata is not None]
-        assert len(cards) == len(fields) == 2
-        assert all(card.rect.y_mm > 40 for card in cards)
-        for field in fields:
-            assert any(
-                card.rect.x_mm < field.rect.x_mm
-                and card.rect.y_mm < field.rect.y_mm
-                and card.rect.right_mm > field.rect.right_mm
-                and card.rect.bottom_mm >= field.rect.bottom_mm
-                for card in cards
-            )
-
-
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_archive_instruction_cards_keep_consistent_text_insets(printed_sample, paper):
-    kinds = (
-        ("main", "recovery")
-        if paper == "A5"
-        else ("main", "recovery", "shard", "signing_key_shard")
-    )
-    insets = []
-    for kind in kinds:
-        page = printed_sample("archive", kind, paper).result.layout_report.pages[0]
-        card = next(
-            c
-            for c in page.components
-            if c.component_type == "panel" and "instructions" in c.component_id
-        )
-        body = next(
-            c
-            for c in page.components
-            if c.component_id.endswith(("-instructions", "-instruction-line-0"))
-        )
-        insets.append(
-            (
-                body.rect.x_mm - card.rect.x_mm,
-                body.rect.y_mm - card.rect.y_mm,
-                body.font_size_pt,
-            )
-        )
-        assert body.rect.bottom_mm <= card.rect.bottom_mm, kind
-        assert body.rect.right_mm <= card.rect.right_mm, kind
-    for actual in insets[1:]:
-        assert actual == pytest.approx(insets[0])

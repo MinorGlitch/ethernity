@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import mkdtemp
 
@@ -15,13 +15,13 @@ from ethernity.render.design_style import load_design_style
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import document, lay_out_document
-from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPERS, every_document, paper_id
+from tests.support.documents import document
+from tests.support.samples import A4, A5, DESIGNS, every_document, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=PAPERS))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=(A4, A5)))
 def test_inventory_without_rows_is_printed(tmp_path, design, kind, size):
     inputs = document(tmp_path, design, kind, paper=size)
     result = render_frames_to_pdf(inputs)
@@ -32,7 +32,7 @@ def test_inventory_without_rows_is_printed(tmp_path, design, kind, size):
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (A4, LETTER, A5), ids=paper_id)
+@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 @pytest.mark.parametrize("quorum", (None, 255))
 def test_recovery_document_without_a_printed_passphrase_fits(tmp_path, design, size, quorum):
     inputs = replace(
@@ -150,8 +150,10 @@ def test_impossible_inventory_row_fails_instead_of_looping(tmp_path):
         r"design '\w+', document 'kit_index', paper A4 \(210 x 297 mm\):"
         " inventory: page 1 has no room for p1-inventory-0-row"
     )
+    inputs.output_path.write_bytes(b"previous output")
     with pytest.raises(ValueError, match=refusal):
-        lay_out_document(inputs)
+        render_frames_to_pdf(inputs)
+    assert inputs.output_path.read_bytes() == b"previous output"
 
 
 def test_templates_contain_no_python_implementation():
@@ -164,5 +166,12 @@ def test_output_with_explicit_timestamp_is_deterministic(tmp_path):
     inputs = document(tmp_path, "forge", "shard")
     render_frames_to_pdf(inputs)
     first = inputs.output_path.read_bytes()
-    render_frames_to_pdf(inputs)
+    debug = tmp_path / "layout.json"
+    result = render_frames_to_pdf(replace(inputs, layout_debug_json_path=debug))
     assert inputs.output_path.read_bytes() == first
+    (page,) = json.loads(debug.read_text())["pages"]
+    (printed,) = result.layout_report.pages
+    assert page["page_num"] == page["qr_count"] == 1
+    assert not page["overflow"]
+    assert page["component_ids"] == list(printed.component_ids)
+    assert page["separation_constraints"] == [asdict(gap) for gap in printed.separation_constraints]

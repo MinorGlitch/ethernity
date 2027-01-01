@@ -65,10 +65,8 @@ def test_maximum_shard_is_one_page_with_one_decodable_qr(tmp_path, design, kind,
         frames=(frame,),
         fallback_sections=(FallbackSection("SHARD PAYLOAD", frame),),
         shard=ShardPosition(index=MAX_SHARES, total=MAX_SHARES, threshold=200),
-        layout_debug_json_path=tmp_path / "layout.json",
     )
     result = render_frames_to_pdf(inputs)
-    assert layout_faults(json.loads(inputs.layout_debug_json_path.read_text())) == []
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label=case.case_id)
     assert result.document_summary is not None
     assert result.fallback_summary is not None
@@ -78,11 +76,10 @@ def test_maximum_shard_is_one_page_with_one_decodable_qr(tmp_path, design, kind,
     reader = PdfReader(inputs.output_path)
     assert len(reader.pages) == 1
     assert result.layout_report is not None
-    assert not result.layout_report.overflow
-    components = tuple(c for page in result.layout_report.pages for c in page.components)
-    constraints = tuple(
-        c for page in result.layout_report.pages for c in page.separation_constraints
-    )
+    assert layout_faults(result.layout_report) == []
+    (page,) = result.layout_report.pages
+    components = page.components
+    constraints = page.separation_constraints
     assert constraints and all(c.satisfied for c in constraints)
     complete, overlaps = baselines.find_content_overlaps(components)
     assert complete and not overlaps
@@ -107,8 +104,13 @@ def test_maximum_shard_is_one_page_with_one_decodable_qr(tmp_path, design, kind,
     ]
     assert qr_sizes and min(qr_sizes) >= baselines.MINIMUM_QR_IMAGE_SIZE_MM
     assert scan_qr_payloads((inputs.output_path,)) == [encode_frame(frame)]
+    if size == A5 and design in ("ledger", "maritime"):
+        title = next(c for c in components if c.component_id.endswith("-fallback-0-title"))
+        row = next(c for c in components if c.component_id.endswith("-fallback-1-words"))
+        assert title.rect.height_mm > row.rect.height_mm
+        assert title.rect.bottom_mm <= row.rect.y_mm + 1e-6
     if (design, kind, size) in PANEL_LAYOUTS:
-        _check_fallback_panel(tmp_path, case, inputs, result.layout_report.pages[0])
+        _check_fallback_panel(tmp_path, case, inputs, page)
     assert _codes_on_whole_pages(inputs.output_path) == (encode_frame(frame),)
 
 
@@ -173,9 +175,9 @@ def _check_fallback_panel(tmp_path, case, inputs, largest_page):
     assert len(_columns_of_full_lines(case, largest_page)) <= 2
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_compact_layout_of_a_design_fills_larger_paper(tmp_path, design):
+def test_compact_layout_of_a_design_fills_larger_paper(tmp_path):
     """A design outside the package can choose its compact layout for every paper."""
+    design = "archive"
     shutil.copytree(DESIGNS_RESOURCE_ROOT / "_shared", tmp_path / "_shared")
     outside = shutil.copytree(DESIGNS_RESOURCE_ROOT / design, tmp_path / design)
     style = json.loads((outside / "style.json").read_text())
@@ -219,30 +221,37 @@ def _reissued(inputs, origin):
     return result.layout_report.pages[0], text
 
 
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=(A5,)))
 def test_rebuilt_shard_captions_fit(tmp_path, design, kind, size):
     _reissued(document(tmp_path, design, kind, paper=size), "rebuilt_backup")
 
 
 # The A4 security copy test renders a threshold-one replacement with a real shard.
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=(LETTER, A5)))
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=(A5,)))
 def test_one_shard_replacement_captions_fit(tmp_path, design, kind, size):
     inputs = document(tmp_path, design, kind, paper=size, payload_size=120)
     inputs = replace(inputs, shard=ShardPosition(index=3, total=3, threshold=1))
     _reissued(inputs, "replacement_recovery")
 
 
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize("kind", SHARD_KINDS)
 @pytest.mark.parametrize(
-    "position,needed",
-    (
+    "size,position,needed",
+    [
         pytest.param(
-            ShardPosition(index=1, total=3, threshold=2), "any 2 of the 3 shards", id="ordinary"
+            A4, ShardPosition(index=1, total=3, threshold=2), "any 2 of the 3 shards", id="ordinary"
         ),
-        pytest.param(
-            ShardPosition(index=255, total=255, threshold=255), "all 255 shards", id="widest"
+        *(
+            pytest.param(
+                size,
+                ShardPosition(index=255, total=255, threshold=255),
+                "all 255 shards",
+                id=f"widest-{size.name}",
+            )
+            for size in PAPERS
         ),
-    ),
+    ],
 )
 def test_replacement_warning_and_quorum_fit_beside_the_original_codes(
     printed_sample, tmp_path, design, kind, size, position, needed

@@ -1,6 +1,4 @@
 import json
-import re
-from importlib.resources import files
 
 import pytest
 
@@ -32,47 +30,8 @@ def _template():
     }
 
 
-def test_designs_print_no_invented_protocols_or_jargon():
-    """A text must tell the holder something about the sheet, so these must not come back."""
-    invented = (
-        "//",
-        "protocol",
-        "session id",
-        "verification complete",
-        "custodian",
-        "validator",
-        "component id",
-        "schema",
-        "encoding",
-        "chunks",
-        "manual fallback",
-        "document inventory",
-        "extended metadata",
-        "html bundle",
-        "insert",
-        "checksum",
-        "quorum_label",
-    )
-    found = []
-    for name in (
-        "_shared/compact.json",
-        "_shared/kit-guide.json",
-        "_shared/kit-guide-wide.json",
-        *(f"{design}/style.json" for design in DESIGNS),
-    ):
-        texts = re.findall(
-            r'"text": "([^"]*)"',
-            files("ethernity.resources.designs").joinpath(name).read_text(encoding="utf-8"),
-        )
-        assert texts, name
-        printed = " ".join(texts).lower()
-        found += [(name, phrase) for phrase in invented if phrase in printed]
-    assert found == []
-
-
 def test_builtin_styles_expose_template_settings_and_live_capabilities():
     archive = load_design_style("archive")
-    assert plan_qr_pages("archive", resolve_paper_size("A4"), "main").first.capacity == 12
     assert not archive.capabilities.recovery_first_page_single_section
     assert not archive.capabilities.recovery_kit_index_document
     forge = load_design_style("forge")

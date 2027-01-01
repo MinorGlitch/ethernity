@@ -16,17 +16,19 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
+
+from pypdf import PdfReader
 
 from ethernity.config import load_app_config
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.crypto.sharding import encode_shard_payload, split_passphrase
 from ethernity.crypto.signing import generate_signing_keypair
-from ethernity.encoding.framing import DOC_ID_LEN, FrameType, encode_frame
+from ethernity.encoding.framing import DOC_ID_LEN, FrameType, decode_frame
 from ethernity.encoding.qr_payloads import QR_PAYLOAD_CODEC_RAW
 from ethernity.jobs.shared import shard_rendering
+from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render.service import RenderService
-from ethernity.render.types import DocumentOrigin, ShardPosition
+from ethernity.render.types import DocumentOrigin
 
 
 def test_render_shard_document_builds_and_validates_its_pdf(tmp_path: Path) -> None:
@@ -36,29 +38,26 @@ def test_render_shard_document_builds_and_validates_its_pdf(tmp_path: Path) -> N
     )[0]
     doc_id = shard.doc_hash[:DOC_ID_LEN]
     origin = DocumentOrigin(kind="replacement_recovery")
-    with patch.object(
-        shard_rendering,
-        "validate_rendered_pdf_document",
-        wraps=shard_rendering.validate_rendered_pdf_document,
-    ) as validate:
-        output = shard_rendering.render_shard_document(
-            shard,
-            doc_id=doc_id,
-            output_dir=str(tmp_path),
-            render_service=RenderService(load_app_config(DEFAULT_CONFIG_PATH)),
-            qr_payload_codec=QR_PAYLOAD_CODEC_RAW,
-            origin=origin,
-        )
-
+    checked = []
+    service = RenderService(
+        load_app_config(DEFAULT_CONFIG_PATH), on_checked_page=lambda *event: checked.append(event)
+    )
+    output = shard_rendering.render_shard_document(
+        shard,
+        doc_id=doc_id,
+        output_dir=str(tmp_path),
+        render_service=service,
+        qr_payload_codec=QR_PAYLOAD_CODEC_RAW,
+        origin=origin,
+    )
+    assert checked == [("shard", 1, 1)]
     assert output == str(tmp_path / f"shard-{doc_id.hex()}-1-of-3.pdf")
-    validate.assert_called_once()
-    assert validate.call_args.kwargs["document_label"] == "rendered shard document"
-    inputs = validate.call_args.kwargs["inputs"]
-    assert inputs.output_path == output
-    assert inputs.origin == origin
-    assert inputs.shard == ShardPosition(index=1, total=3, threshold=2)
-    (frame,) = inputs.frames
+    (payload,) = scan_qr_payloads((output,))
+    frame = decode_frame(payload)
     assert frame.frame_type == FrameType.KEY_DOCUMENT
     assert frame.doc_id == doc_id
     assert frame.data == encode_shard_payload(shard)
-    assert tuple(inputs.qr_payloads) == (encode_frame(frame),)
+    (page,) = PdfReader(output).pages
+    text = " ".join(page.extract_text().lower().split())
+    assert "replacement" in text
+    assert "any 2 of the 3 shards" in text

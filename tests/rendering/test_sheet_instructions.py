@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import replace
 from itertools import pairwise
@@ -18,7 +17,7 @@ from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import document, layout_faults, sample_document
-from tests.support.samples import A5, DESIGNS, PAPERS, paper_id
+from tests.support.samples import A4, A5, DESIGNS, PAPERS, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -72,7 +71,7 @@ def _print(inputs):
     result = render_frames_to_pdf(inputs)
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label=inputs.doc_type)
     assert result.layout_report is not None
-    return result.layout_report.pages
+    return result.layout_report
 
 
 def _page_text(inputs):
@@ -95,38 +94,33 @@ def _check_update(inputs):
     return pages[0]
 
 
-REBUILT = pytest.param(DocumentOrigin("rebuilt_backup"), id="rebuilt")
-CUMULATIVE = pytest.param(
-    DocumentOrigin(
-        "extension", extension_index=2, update_mode=UpdateMode.CUMULATIVE, root_doc_id="11" * 8
-    ),
-    id="cumulative",
-)
-INCREMENTAL = pytest.param(
-    DocumentOrigin(
-        "extension", extension_index=2, update_mode=UpdateMode.INCREMENTAL, root_doc_id="11" * 8
-    ),
-    id="incremental",
-)
+def _origins(*modes):
+    for paper in (A4, A5):
+        yield pytest.param(paper, DocumentOrigin("rebuilt_backup"), id=f"rebuilt-{paper.name}")
+    for mode in modes:
+        origin = DocumentOrigin(
+            "extension", extension_index=2, update_mode=mode, root_doc_id="11" * 8
+        )
+        for paper in PAPERS:
+            yield pytest.param(paper, origin, id=f"{mode.value}-{paper.name}")
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", PAPERS, ids=paper_id)
-@pytest.mark.parametrize("origin", (REBUILT, CUMULATIVE, INCREMENTAL))
+@pytest.mark.parametrize("size,origin", tuple(_origins(*UpdateMode)))
 def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, origin):
     if origin.update_mode == UpdateMode.CUMULATIVE:
         # The longest dependency notice and a three-digit number must fit together.
         inputs = sample_document(tmp_path / "main.pdf", design, "main", size)
         origin = replace(origin, extension_index=127, root_doc_id="ab" * 8)
-        inputs = replace(inputs, layout_debug_json_path=tmp_path / "layout.json")
     else:
         inputs = document(tmp_path, design, "main", paper=size)
         frames = tuple(replace(inputs.frames[0], index=i, total=14) for i in range(14))
         inputs = replace(inputs, frames=frames)
     inputs = replace(inputs, origin=origin)
-    pages = _print(inputs)
-    if inputs.layout_debug_json_path is not None:
-        assert layout_faults(json.loads(inputs.layout_debug_json_path.read_text())) == []
+    layout = _print(inputs)
+    if origin.update_mode == UpdateMode.CUMULATIVE:
+        assert layout_faults(layout) == []
+    pages = layout.pages
     assert len(pages) > 1
     if origin.kind == "rebuilt_backup":
         for number, text in enumerate(_page_text(inputs), 1):
@@ -149,8 +143,7 @@ def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", PAPERS, ids=paper_id)
-@pytest.mark.parametrize("origin", (REBUILT, CUMULATIVE))
+@pytest.mark.parametrize("size,origin", tuple(_origins(UpdateMode.CUMULATIVE)))
 def test_recovery_title_fits_with_quorum_and_key(tmp_path, design, size, origin):
     inputs = replace(document(tmp_path, design, "recovery", paper=size, phrase=None), origin=origin)
     _print(inputs)
@@ -187,7 +180,7 @@ def test_update_recovery_prints_dependencies_with_just_the_key(tmp_path, design,
             FallbackSection(MAIN_FALLBACK_LABEL, frame),
         ),
     )
-    pages = _print(inputs)
+    pages = _print(inputs).pages
     first = _check_update(inputs)
     if design == "sentinel" and size != A5 and mode == UpdateMode.INCREMENTAL:
         _check_sentinel_lists(pages[0], first, update=True)

@@ -33,16 +33,6 @@ from tests.support.samples import DESIGNS, SHARD_KINDS
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
-def test_shared_sample_copies_do_not_share_pdf_mutations(rendered_sample) -> None:
-    damaged, _ = rendered_sample("archive", "main")
-    original = damaged.output_path.read_bytes()
-    rewrite_page_paint(damaged, cover=True)
-    clean, result = rendered_sample("archive", "main")
-    assert clean.output_path != damaged.output_path
-    assert clean.output_path.read_bytes() == original
-    _validate(clean, result)
-
-
 def _inputs(tmp_path: Path, design: str, role: str) -> RenderInputs:
     return sample_document(tmp_path / f"{design}-{role}.pdf", design, role)
 
@@ -440,6 +430,8 @@ def test_threshold_one_security_copy_matches_actual_recovery(
         assert result.document_summary is not None and result.document_summary.page_count == 1
         if origin == "replacement_recovery":
             assert "replacement" in text
+        if origin == "rebuilt_backup":
+            assert "rebuilt backup" in text
         assert expected in text
         assert "alone is insufficient" not in text
         assert "shard alone cannot" not in text

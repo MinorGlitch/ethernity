@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from pypdf import PdfReader, PdfWriter
-from pypdf.generic import StreamObject
 
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.errors import RenderValidationError
@@ -54,29 +52,16 @@ def test_sample_design_prints_checked_documents(tmp_path, kind, size):
     assert {"p1-margin-0-spine", "p1-emblem-0-name", "p1-emblem-0-identifier"} <= turned
 
 
-@pytest.mark.parametrize(
-    ("printed", "changed"),
-    (
-        (rb"0\.000000 1\.000000 -1\.000000 0\.000000 ", b"0.017452 0.999848 -0.999848 0.017452 "),
-        (rb"0\.978148 0\.207912 -0\.207912 0\.978148 ", b"0.880333 0.187121 -0.187121 0.880333 "),
-        (rb"0\.978148 0\.207912 -0\.207912 0\.978148 ", b"1 0 0 1 "),
-        (rb"(?<=-0\.207912 0\.978148 )\S+ (\S+) Tm ", rb"300.0000 \1 Tm "),
-        (rb"q 0\.5608 0\.1137 0\.1137 rg(?= BT 0\.978148)", b"q 0.9 0.9 0.9 rg"),
-        (rb"BT 0\.978148 0\.207912[^\n]*? ET", b""),
-    ),
-    ids=("angle", "size", "upright", "place", "color", "missing"),
-)
-def test_changed_turned_text_is_refused(tmp_path, printed, changed):
+def test_reprinted_sheet_with_a_different_stamp_fails_the_original_check(tmp_path):
     inputs, result = render(tmp_path, "shard", A4)
-    writer = PdfWriter(clone_from=PdfReader(inputs.output_path))
-    page = writer.pages[0]
-    content, count = re.subn(printed, changed, page.get_contents().get_data(), count=1)
-    assert count == 1
-    stream = StreamObject()
-    stream.set_data(content)
-    page.replace_contents(stream)
-    writer.write(inputs.output_path)
-    with pytest.raises(RenderValidationError):
+    design = shutil.copytree(SEAL, tmp_path / "changed")
+    style = design / "style.json"
+    data = json.loads(style.read_text())
+    stamp = next(c for c in data["template"]["components"]["introduction"] if c["key"] == "stamp")
+    stamp["angle"] += 1
+    style.write_text(json.dumps(data))
+    render_frames_to_pdf(replace(inputs, design_name=str(design)))
+    with pytest.raises(RenderValidationError, match="placement|painted text"):
         validate_rendered_pdf_document(inputs=inputs, result=result, document_label="shard")
 
 

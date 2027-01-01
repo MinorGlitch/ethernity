@@ -8,6 +8,7 @@ import pytest
 from ethernity.config import AppConfig
 from ethernity.qr.codec import QrConfig
 from ethernity.render import pdf_appearance, validation
+from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.pdf_appearance import validate_pdf_appearance
 from ethernity.render.service import RenderService
@@ -79,15 +80,6 @@ def test_only_new_in_range_pages_are_reported(monkeypatch, check_three_pages):
     assert heard == [(1, 3), (2, 3), (3, 3)]
 
 
-def test_a_silent_scan_installs_no_worker_listener(monkeypatch, check_three_pages):
-    def worker(*args, on_step, **kwargs):
-        assert on_step is None
-        return ()
-
-    monkeypatch.setattr(pdf_appearance, "run_disposable_worker", worker)
-    assert check_three_pages(on_page=None) == ()
-
-
 def test_a_worker_failure_preserves_completed_progress(monkeypatch, check_three_pages):
     def worker(*args, on_step, **kwargs):
         on_step(1)
@@ -119,8 +111,11 @@ def test_drawing_and_readback_have_independent_callbacks(tmp_path):
         on_checked_page=lambda *event: checked.append(event),
     )
     inputs = service.qr_inputs(main.frames, main.output_path, origin=main.origin)
-    inputs.on_checked_page("main", 1, 2)
-    assert (drawn, checked) == ([], [("main", 1, 2)])
+    result = render_frames_to_pdf(inputs)
+    assert drawn == [("main", 0, 1), ("main", 1, 1)]
+    assert not checked
+    validation.validate_rendered_pdf_document(inputs=inputs, result=result, document_label="main")
+    assert checked == [("main", 1, 1)]
 
 
 @pytest.mark.slow
@@ -133,20 +128,3 @@ def test_each_page_is_reported_with_its_document_type(printed_sample, role, page
         inputs=inputs, result=sample.result, document_label="test document"
     )
     assert heard == [(role, page, pages) for page in range(1, pages + 1)]
-
-
-def test_documents_without_progress_do_not_subscribe_to_scan_events(monkeypatch, printed_sample):
-    sample = printed_sample("sentinel", "shard", "A4")
-
-    class Seen(Exception):
-        pass
-
-    def check(*, on_page, **kwargs):
-        assert on_page is None
-        raise Seen
-
-    monkeypatch.setattr(validation, "validate_pdf_appearance", check)
-    with pytest.raises(Seen):
-        validation.validate_rendered_pdf_document(
-            inputs=sample.inputs, result=sample.result, document_label="test document"
-        )

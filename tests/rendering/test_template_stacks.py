@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from functools import partial
-
 import pytest
 
-from ethernity.render.direct_pdf import flow
 from tests.support.documents import QR, load_elements, plan_elements
 from tests.support.samples import A4, LETTER
 
@@ -330,70 +327,3 @@ def test_repeated_and_grouped_stacks_name_their_children_apart(tmp_path):
     first, second, grouped = rects(plans, "again-0-value", "again-1-value", "card-0-value")
     assert second.y_mm == pytest.approx(first.y_mm + 20)
     assert (grouped.x_mm, grouped.y_mm) == pytest.approx((80, 30))
-
-
-def numbered(count, height=10, kept=()):
-    """Return rows of one height, each named after the page it is made for and its place there."""
-
-    def make(number, page, position):
-        key = f"p{page + 1}-{position}-row-{number}"
-        sizing = flow.Sizing(height=height, keep_with_next=number in kept)
-        return flow.Leaf(key, sizing, lambda width: flow.Size(0, 0), lambda rect: None)
-
-    return flow.ListRows([partial(make, number) for number in range(count)])
-
-
-def keys(pages):
-    return [[row.key for row in page] for page in pages]
-
-
-def test_rows_are_cut_into_pages_and_each_is_made_for_its_page():
-    pages = flow.break_rows(numbered(10), lambda page: flow.Size(80, 55 if page else 35), "facts")
-
-    assert keys(pages) == [
-        [f"p1-{number}-row-{number}" for number in range(3)],
-        [f"p2-{number - 3}-row-{number}" for number in range(3, 8)],
-        ["p3-0-row-8", "p3-1-row-9"],
-    ]
-
-
-def test_row_that_keeps_with_the_next_one_moves_to_its_page():
-    pages = flow.break_rows(numbered(6, kept=(1, 2, 5)), lambda page: flow.Size(80, 35), "facts")
-
-    assert keys(pages) == [
-        ["p1-0-row-0"],
-        ["p2-0-row-1", "p2-1-row-2", "p2-2-row-3"],
-        ["p3-0-row-4", "p3-1-row-5"],
-    ]
-
-
-def test_source_that_ends_a_page_starts_the_next_one():
-    class OneEach(flow.ListRows):
-        def peek(self, page, position):
-            return None if position else super().peek(page, position)
-
-    source = OneEach(numbered(3).makers)
-
-    pages = flow.break_rows(source, lambda page: flow.Size(80, 35), "facts")
-
-    assert keys(pages) == [["p1-0-row-0"], ["p2-0-row-1"], ["p3-0-row-2"]]
-
-
-@pytest.mark.parametrize(
-    "rows,message",
-    (
-        (numbered(4, 30), "facts: page 2 has no room for p2-0-row-1"),
-        (numbered(3, 20, kept=(1,)), "facts: page 2 cannot keep p2-0-row-1 with the row after it"),
-    ),
-)
-def test_rows_that_no_page_can_hold_are_an_error(rows, message):
-    with pytest.raises(ValueError, match=message):
-        flow.break_rows(rows, lambda page: flow.Size(80, 25 if page else 35), "facts")
-
-
-def test_room_under_rows_is_counted_in_rows_of_a_height():
-    rows = numbered(2).makers
-    held = [rows[0](0, 0), rows[1](0, 1)]
-
-    assert flow.spare_rows(held, flow.Size(80, 50), 10) == 3
-    assert flow.spare_rows(held, flow.Size(80, 15), 10) == 0

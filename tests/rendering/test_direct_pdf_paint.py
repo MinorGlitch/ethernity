@@ -50,6 +50,18 @@ def test_painted_components_are_visible_and_qr_is_decodable(tmp_path) -> None:
     components.ImageBox(component_id="qr", image=qr_bytes("painted-qr")).plan(
         surface, PdfRect(30, 40, 30, 30)
     ).paint(surface)
+    # The open outline has no diagonal. Later ink must keep its own color.
+    surface.draw_path(
+        (((40, 80), (50, 80), (50, 90)),), closed=False, stroke=PdfColor(0, 0, 200), line_width_mm=1
+    )
+    surface.draw_path(
+        (((10, 80), (10, 70, 30, 70, 30, 80)),),
+        fill=PdfColor(200, 0, 0),
+        stroke=black,
+        line_width_mm=1,
+    )
+    surface.draw_turned_text(70, 30, "Turned", TextStyle("Helvetica", 10, color=black), 30)
+    surface.draw_rect(PdfRect(65, 50, 10, 10), fill=PdfColor(0, 150, 0))
     output = tmp_path / "components.pdf"
     surface.output(output)
 
@@ -65,4 +77,9 @@ def test_painted_components_are_visible_and_qr_is_decodable(tmp_path) -> None:
     assert bitmap.getpixel((15 * 4, 30 * 4)) == (0, 0, 0), "missing diagonal line"
     assert bitmap.crop((30 * 4, 20 * 4, 90 * 4, 30 * 4)).getextrema()[0][0] < 100
     assert bitmap.crop((60 * 4, 75 * 4, 90 * 4, 90 * 4)).getextrema()[0][0] < 100
+    assert bitmap.getpixel((45 * 4, 80 * 4)) == (0, 0, 200)
+    assert bitmap.getpixel((45 * 4, 85 * 4)) == (255, 255, 255)
+    assert bitmap.getpixel((20 * 4, 75 * 4)) == (200, 0, 0)
+    assert bitmap.getpixel((20 * 4, 80 * 4)) == (0, 0, 0)
+    assert bitmap.getpixel((70 * 4, 55 * 4)) == (0, 150, 0)
     assert [hit.text for hit in zxingcpp.read_barcodes(bitmap)] == ["painted-qr"]

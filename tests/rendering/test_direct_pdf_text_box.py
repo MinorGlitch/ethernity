@@ -82,6 +82,24 @@ def test_a_long_word_wraps_before_shrinking(surface):
         box.plan(surface, PdfRect(0, 0, 80, 5))
 
 
+def test_text_must_fit_even_at_the_exact_shrink_limit(surface):
+    text = "W" * 20
+    width = surface.measure_text_width(text, TextStyle("Helvetica", 6))
+    box = TextBox(
+        "label",
+        text,
+        TextStyle("Helvetica", 6.4),
+        policy=TextFitPolicy.SHRINK,
+        min_size_pt=6,
+        max_lines=1,
+    )
+    assert box.plan(surface, PdfRect(0, 0, width, 10)).layout.font_size_pt == 6
+    with pytest.raises(TextFitError, match="cannot shrink enough"):
+        box.plan(surface, PdfRect(0, 0, width - 0.1, 10))
+    with pytest.raises(TextFitError, match="single character"):
+        TextBox("tiny", "A", STYLE).plan(surface, PdfRect(0, 0, 0.1, 10))
+
+
 def test_descender_ink_is_contained_and_recorded_in_layout(surface):
     font_path = DESIGNS_RESOURCE_ROOT / "_shared/assets/fonts/RobotoMono-Regular.ttf"
     surface.register_ttf_font("Roboto Mono", font_path)

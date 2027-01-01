@@ -1,48 +1,37 @@
-"""Each design prints its fallback sections in lines that are long enough for the format."""
+"""Maximum-size text recovery for both first-page policies on compact paper."""
 
-import math
+from dataclasses import replace
 
 import pytest
 
 from ethernity.core.bounds import MAX_FALLBACK_LINES, MAX_MAIN_FRAME_DATA_BYTES
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
-from ethernity.render.direct_pdf.document import build_document_surface
-from ethernity.render.direct_pdf.engine import plan_document
-from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
-from tests.support.documents import characters_in, characters_of, long_recovery
-from tests.support.samples import PAPER_NAMES, RECOVERY_DESIGNS
-
-LARGEST_MAIN_FRAME = Frame(
-    version=VERSION,
-    frame_type=FrameType.MAIN_DOCUMENT,
-    doc_id=b"\x00" * DOC_ID_LEN,
-    index=0,
-    total=1,
-    data=b"\x00" * MAX_MAIN_FRAME_DATA_BYTES,
-)
+from ethernity.encoding.framing import encode_frame
+from ethernity.encoding.zbase32 import encode_zbase32
+from ethernity.render.backend_dispatch import plan_document_summary
+from tests.support.documents import sample_document
+from tests.support.samples import A5
 
 
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-@pytest.mark.parametrize("design", RECOVERY_DESIGNS)
-def test_every_recovery_design_prints_its_sections_in_lines_long_enough(design, paper):
-    shortest = math.ceil(characters_of(len(encode_frame(LARGEST_MAIN_FRAME))) / MAX_FALLBACK_LINES)
-    inputs = long_recovery(design, paper)
+@pytest.mark.parametrize("design", ("forge", "sentinel"))
+def test_largest_frame_fits_without_losing_fallback_text(tmp_path, design):
+    sample = sample_document(tmp_path / "guide.pdf", design, "recovery", A5)
+    auth, main = sample.fallback_sections
+    main = replace(main, frame=replace(main.frame, data=b"m" * MAX_MAIN_FRAME_DATA_BYTES))
+    inputs = replace(sample, frames=(auth.frame, main.frame), fallback_sections=(auth, main))
 
-    # This is the plan that the renderer paints and reports, without the painting.
-    surface = build_document_surface(inputs)
-    try:
-        plan = plan_document(surface, inputs)
-    finally:
-        surface.close()
-
-    assert not build_direct_layout_report(plan.page_plans).overflow
-    assert plan.fallback_summary is not None
-    lines = iter(plan.fallback_summary.emitted_fallback_lines)
-    for section in inputs.fallback_sections or ():
-        remaining = characters_of(len(encode_frame(section.frame)))
-        while remaining > 0:
-            held = characters_in(next(lines))
-            assert held <= remaining
-            remaining -= held
-            assert remaining == 0 or held >= shortest
+    summary = plan_document_summary(inputs).fallback_summary
+    assert summary.fully_consumed and summary.consumed_section_count == 2
+    lines = iter(summary.emitted_fallback_lines)
+    for section in (auth, main):
+        expected = encode_zbase32(encode_frame(section.frame))
+        offset = 0
+        count = 0
+        while offset < len(expected):
+            payload = next(lines).replace(" ", "").replace("-", "")
+            assert payload and expected.startswith(payload, offset)
+            offset += len(payload)
+            count += 1
+        assert count <= MAX_FALLBACK_LINES
+        if section is main:
+            assert count >= 10_000
     assert next(lines, None) is None

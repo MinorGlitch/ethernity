@@ -1,15 +1,12 @@
-"""Layers, page scale, QR codes, hatching and columns of rows in a stack."""
+"""Layers, page scale, QR codes and hatching in a stack."""
 
 from __future__ import annotations
 
 import pytest
 
-from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.design_style import load_page_template
-from ethernity.render.direct_pdf import engine, flow
 from ethernity.render.direct_pdf.components import LinePlan
-from tests.support.documents import QR, document, edges, plan_elements
-from tests.support.samples import A4, A5, LETTER
+from tests.support.documents import QR, edges, plan_elements
+from tests.support.samples import A4, LETTER
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -28,11 +25,6 @@ def stack(*children, key="card", box=(20, 30, 80, 40), stroke=None, **layout):
 
 def rects(plans, *keys):
     return [edges(plans[key].layout.rect) for key in keys]
-
-
-def row(key, height=10.0, after=0.0):
-    sizing = flow.Sizing(height=height, margin=(0, 0, after, 0))
-    return flow.Leaf(key, sizing, lambda width: flow.Size(0, 0), lambda rect: None)
 
 
 def test_layers_fill_their_stack_unless_they_have_a_size_or_a_box(tmp_path):
@@ -202,45 +194,3 @@ def test_stack_anchored_at_its_bottom_ends_where_its_box_ends(tmp_path):
     assert rects(plans, "card", "value") == pytest.approx([(20, 58, 100, 70)] * 2)
     with pytest.raises(ValueError, match="p1-card: its content is 41.00 mm high and its box 40"):
         laid_out(words("value", height=41))
-
-
-def test_room_of_a_nested_stack_is_what_its_siblings_leave():
-    rows = flow.Stack("rows", flow.Sizing(), (), padding=(1, 2, 1, 2))
-    card = flow.Stack("card", flow.Sizing(margin=(0, 5, 0, 5)), (row("panel", None), rows))
-    card = flow.Stack(card.key, card.sizing, card.children, "layers")
-    code = flow.Stack("code", flow.Sizing(height="fill", min_height_mm=30), ())
-    page = flow.Stack("page", flow.Sizing(), (code, row("note", 8), card), gap_mm=2)
-
-    assert page.room("rows", flow.Size(100, 120)) == flow.Size(90, 78)
-    assert page.room("card", flow.Size(100, 120)) == flow.Size(90, 78)
-    assert page.room("absent", flow.Size(100, 120)) is None
-
-
-def test_rows_fill_columns_in_order_or_in_balance():
-    rows = [row(f"row-{number}", after=1) for number in range(7)]
-
-    filled = flow.in_columns(rows, 2, flow.Size(40, 55), balanced=False)
-    balanced = flow.in_columns(rows, 2, flow.Size(40, 55), balanced=True)
-
-    assert [[node.key for node in column] for column in filled] == [
-        [f"row-{number}" for number in range(5)],
-        ["row-5", "row-6"],
-    ]
-    assert [len(column) for column in balanced] == [4, 3]
-    assert flow.in_columns(rows, 2, flow.Size(40, 43), balanced=False) == []
-    assert flow.in_columns(rows, 1, flow.Size(40, 77), balanced=True) == [rows]
-
-
-@pytest.mark.parametrize("design", ("archive", "ledger", "maritime"))
-def test_sheet_lines_are_as_long_as_their_text_has_room_for(tmp_path, monkeypatch, design):
-    # The room of a line follows the page like the text that prints it, also on a page
-    # that is much larger than the drawing.
-    drawn_for_a5 = load_page_template(design, A5)
-    monkeypatch.setattr(engine, "load_page_template", lambda *_: drawn_for_a5)
-    inputs = document(tmp_path, design, "shard", paper=A4, payload_size=900)
-
-    result = render_frames_to_pdf(inputs)
-
-    assert result.document_summary.page_count == 1
-    assert result.fallback_summary.fully_consumed
-    assert not result.layout_report.overflow

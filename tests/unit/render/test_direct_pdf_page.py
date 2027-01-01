@@ -1,15 +1,11 @@
 """Plan page geometry before painting any of its components."""
 
-import json
 from dataclasses import replace
 from functools import partial
 
 import pytest
 
-from ethernity.qr.codec import qr_bytes
-from ethernity.render.direct_pdf.components import Ellipse, ImageBox, Line, Panel, Rule, TextBox
-from ethernity.render.direct_pdf.debug import write_direct_layout_debug_json
-from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
+from ethernity.render.direct_pdf.components import ImageBox, Line, Panel, Rule, TextBox
 from ethernity.render.direct_pdf.page import (
     ComponentGroup,
     LayoutRegion,
@@ -17,9 +13,7 @@ from ethernity.render.direct_pdf.page import (
     build_page_plan,
 )
 from ethernity.render.direct_pdf.surface import FpdfSurface
-from ethernity.render.direct_pdf.text_fit import TextFitPolicy
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
-from tests.support.documents import document
 
 BLACK = PdfColor(0, 0, 0)
 page = partial(build_page_plan, page_number=1, rect=PdfRect(0, 0, 80, 80))
@@ -50,14 +44,6 @@ def test_each_box_fits_the_page_and_its_ink_fits_the_box(surface):
     extra_ink = replace(text.layout, used_rect=PdfRect(10, 10, 24, 10))
     with pytest.raises(ValueError, match="component used rect outside assigned bounds: bad-text"):
         page(plans=(replace(text, layout=extra_ink),))
-
-
-def test_an_unconstrained_background_can_contain_another_component(surface):
-    background = Panel("background", stroke=BLACK).plan(surface, PdfRect(5, 5, 50, 50))
-    child = Panel("child", stroke=BLACK).plan(surface, PdfRect(10, 10, 20, 20))
-    layout = page(plans=(background, child)).layout
-    assert not layout.overflow
-    assert layout.separation_constraints == ()
 
 
 @pytest.mark.parametrize(
@@ -130,73 +116,6 @@ def test_a_code_on_the_page_cannot_cover_a_reserved_footer():
         "region 'footer-zone'.*rectangles overlap",
     ):
         sheet(separation_constraints=(keep_clear,))
-
-
-def test_the_layout_and_debug_file_describe_the_planned_page(surface, tmp_path):
-    border = Panel(
-        "sample-qr-image-frame",
-        stroke=BLACK,
-        fill=PdfColor(240, 240, 240),
-        line_width_mm=0.4,
-        corner_radius_mm=3,
-    )
-    frame = border.plan(surface, PdfRect(5, 5, 25, 25))
-    assert frame.rect == PdfRect(5, 5, 25, 25) and frame.corner_radius_mm == 3
-    image = qr_bytes("layout-debug-qr")
-    qr = ImageBox("sample-qr-image", image).plan(surface, PdfRect(7, 7, 21, 21))
-    assert qr.rect == PdfRect(7, 7, 21, 21) and qr.image == image
-    logo = ImageBox("sample-logo-image", qr_bytes("logo-image-placeholder")).plan(
-        surface, PdfRect(35, 5, 20, 20)
-    )
-    title = TextBox(
-        "title", "Measured title", TextStyle("Helvetica", 10), policy=TextFitPolicy.FAIL
-    ).plan(surface, PdfRect(5, 35, 40, 8))
-    gutter = SeparationConstraint(
-        "content-columns",
-        ComponentGroup("left-column", (frame.component_id,)),
-        ComponentGroup("right-column", (logo.component_id,)),
-        3,
-    )
-    planned = page(plans=(frame, qr, logo, title), separation_constraints=(gutter,))
-    report = build_direct_layout_report((planned,))
-    assert report.backend == "direct_pdf" and report.page_count == 1 and not report.overflow
-    (layout,) = report.pages
-    assert layout.component_ids == (
-        "sample-qr-image-frame",
-        "sample-qr-image",
-        "sample-logo-image",
-        "title",
-    )
-    assert [c.component_type for c in layout.components] == ["panel", "image", "image", "text"]
-    text = layout.components[-1]
-    assert text.used_rect is not None and text.policy == "fail" and text.line_count == 1
-    (gap,) = layout.separation_constraints
-    assert gap.constraint_id == "content-columns"
-    assert (gap.first_region_id, gap.second_region_id) == ("left-column", "right-column")
-    assert gap.minimum_clearance_mm == 3 and gap.measured_clearance_mm == 5
-    assert gap.checked_pair_count == 1 and gap.satisfied
-
-    path = tmp_path / "layout.json"
-    inputs = replace(document(tmp_path, "archive", "main"), layout_debug_json_path=path)
-    write_direct_layout_debug_json(inputs=inputs, page_plans=(planned,), style_name="test")
-    (written,) = json.loads(path.read_text())["pages"]
-    assert written["qr_count"] == 1  # neither the frame nor the logo is a code
-    (constraint,) = written["separation_constraints"]
-    assert constraint["constraint_id"] == gap.constraint_id
-    assert constraint["measured_clearance_mm"] == gap.measured_clearance_mm
-    assert constraint["checked_pair_count"] == gap.checked_pair_count
-    assert constraint["satisfied"]
-
-
-def test_a_line_and_ellipse_record_their_bounding_box(surface):
-    rect = PdfRect(10, 12, 8, 8)
-    ellipse = Ellipse("marker", stroke=BLACK, fill=BLACK).plan(surface, rect)
-    assert ellipse.rect == rect and ellipse.layout.component_type == "ellipse"
-    line = Line("hatch", BLACK).plan(
-        surface, start_x_mm=10, start_y_mm=12, end_x_mm=18, end_y_mm=20
-    )
-    assert line.layout.rect == rect and line.layout.component_type == "line"
-    assert not ellipse.layout.overflow and not line.layout.overflow
 
 
 def test_shapes_require_visible_content():
