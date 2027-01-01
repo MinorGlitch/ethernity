@@ -258,19 +258,6 @@ async def test_quitting_waits_for_the_write_and_for_cancellation() -> None:
         assert opened.app.begin_run() is not None
 
 
-async def test_no_run_starts_once_the_launcher_was_asked_to_quit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The launcher ends its windows a moment later, while this one is still open."""
-    asked: list[object] = []
-    monkeypatch.setattr(desk_app, "request_desktop_quit", lambda app: asked.append(app) or True)
-    async with desk() as opened:
-        await opened.press("ctrl+q")
-        await opened.until(lambda: asked == [opened.app], "the request to the launcher")
-        assert not opened.closed
-        assert opened.app.begin_run() is None
-
-
 # The end
 
 
@@ -334,7 +321,7 @@ async def test_a_shutdown_request_stops_the_own_keys_of_a_screen(
         await opened.show(screen)
         await opened.press("f5")
         assert screen.count == 1
-        assert opened.sees("f5 count")
+        await opened.until(lambda: opened.sees("f5 count"), "the count key in the footer")
 
         assert opened.app.begin_run() is not None
         opened.app.post_message(DesktopShutdownRequested())

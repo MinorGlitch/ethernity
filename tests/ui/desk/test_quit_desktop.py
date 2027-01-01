@@ -73,6 +73,7 @@ async def test_the_desk_leaves_closing_to_the_launcher(requests: list[object], k
         await opened.press(key)
         await opened.until(lambda: requests == [opened.app], "the request to the launcher")
         assert not opened.closed
+        assert opened.app.begin_run() is None
 
 
 async def test_it_still_asks_first_when_something_would_be_lost(requests: list[object]) -> None:

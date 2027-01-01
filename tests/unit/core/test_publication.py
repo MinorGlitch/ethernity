@@ -137,28 +137,30 @@ class TestDirectoryPublication(unittest.TestCase):
             self.assertTrue((staging_dir / "qr_document.pdf").is_file())
             self.assertFalse(final_dir.exists())
 
-    def test_publish_staged_directory_rechecks_final_dir_under_lock(self) -> None:
+    def test_promote_rechecks_final_dir_under_lock_before_rename(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             final_dir = Path(tmpdir) / "backup-deadbeef"
             staging_dir = create_sibling_staging_dir(final_dir)
-
-            def _populate() -> None:
-                (staging_dir / "qr_document.pdf").write_bytes(b"qr")
+            (staging_dir / "qr_document.pdf").write_bytes(b"qr")
+            lock_dir = final_dir.parent / f".{final_dir.name}.lock"
+            competing_file = final_dir / "user.txt"
 
             def _create_final_after_lock(_path: Path) -> None:
+                self.assertTrue(lock_dir.is_dir())
                 final_dir.mkdir()
+                competing_file.write_bytes(b"keep this")
 
-            with self.assertRaisesRegex(ValueError, "already exists"):
-                publish_staged_directory(
+            with self.assertRaisesRegex(ValueError, "final directory already exists"):
+                promote_staged_directory(
                     staging_dir=staging_dir,
                     final_dir=final_dir,
-                    populate=_populate,
                     validate_staging=_create_final_after_lock,
                     durability="required",
                 )
 
-            self.assertFalse(staging_dir.exists())
-            self.assertTrue(final_dir.exists())
+            self.assertEqual(competing_file.read_bytes(), b"keep this")
+            self.assertEqual((staging_dir / "qr_document.pdf").read_bytes(), b"qr")
+            self.assertFalse(lock_dir.exists())
 
     def test_promote_rejects_reserved_output_destination(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

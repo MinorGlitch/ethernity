@@ -36,7 +36,8 @@ from ethernity.publication import (
     promote_staged_directory,
 )
 
-_LOOKS_AGAIN_AFTER, _LONGEST_WAIT = 0.02, 30.0
+# Outlast the parent's shutdown deadline, even when it waits for two signals.
+_LOOKS_AGAIN_AFTER, _LONGEST_WAIT = 0.02, 120.0
 
 
 def staged_backup(_request: BackupRequest) -> BackupResult:
@@ -73,6 +74,8 @@ def _wait_for_release() -> None:
         for phase in (Phase.RENDER, Phase.VERIFY):
             report(phase)
         never.wait(_LOOKS_AGAIN_AFTER)
+    # The desk handles task errors and can then exit normally.
+    (DIRECTORY / "write-timed-out").touch()
     raise TimeoutError("The test did not release the write")
 
 

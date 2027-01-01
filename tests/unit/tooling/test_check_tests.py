@@ -1,5 +1,6 @@
 """A partial or failed local test run must not masquerade as a complete CI check."""
 
+import asyncio
 import subprocess
 import sys
 from pathlib import Path
@@ -175,26 +176,33 @@ with check_tests.one_run_at_a_time("core"):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no lock")
-def test_a_second_run_waits_for_the_first_and_says_for_which(own_lock):
-    with check_tests.one_run_at_a_time("rendering"):
-        second = subprocess.Popen(
-            [sys.executable, "-c", _SECOND_RUN, str(own_lock)],
-            cwd=check_tests.ROOT,
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        assert second.stdout is not None
-        waiting = second.stdout.readline()
-        assert waiting.startswith("Waiting for another test run to end: rendering in ")
-        assert second.poll() is None
-    rest, _ = second.communicate(timeout=60)
-    assert rest == "started\n"
-    assert second.returncode == 0
+async def test_a_waiting_run_starts_when_the_first_run_fails(own_lock):
+    second = None
+    try:
+        with (
+            pytest.raises(RuntimeError, match="first run failed"),
+            check_tests.one_run_at_a_time("rendering"),
+        ):
+            second = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-c",
+                _SECOND_RUN,
+                str(own_lock),
+                cwd=check_tests.ROOT,
+                stdout=asyncio.subprocess.PIPE,
+            )
+            assert second.stdout is not None
+            waiting = await asyncio.wait_for(second.stdout.readline(), 15)
+            assert waiting.startswith(b"Waiting for another test run to end: rendering in ")
+            assert second.returncode is None
+            raise RuntimeError("first run failed")
 
-
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no lock")
-def test_a_failed_run_lets_the_next_one_start(own_lock):
-    with pytest.raises(RuntimeError), check_tests.one_run_at_a_time("rendering"):
-        raise RuntimeError
-    with check_tests.one_run_at_a_time("core"):
+        assert second is not None
+        rest, _ = await asyncio.wait_for(second.communicate(), 15)
+        assert rest == b"started\n"
+        assert second.returncode == 0
         assert own_lock.read_text(encoding="utf-8").startswith("core in ")
+    finally:
+        if second is not None and second.returncode is None:
+            second.kill()
+            await second.wait()

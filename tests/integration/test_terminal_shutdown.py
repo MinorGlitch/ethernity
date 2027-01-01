@@ -129,6 +129,7 @@ async def test_stopping_browser_mode_twice_does_not_wait_for_the_save(tmp_path) 
         await asyncio.wait_for(session.process.wait(), 30)
         _, alive = await asyncio.to_thread(psutil.wait_procs, sessions, 10)
         assert not alive
+        assert not (tmp_path / "write-timed-out").exists()
 
 
 async def test_nohup_keeps_browser_mode_running_after_its_terminal_closes(tmp_path) -> None:
