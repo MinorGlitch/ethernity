@@ -55,6 +55,6 @@ src/ethernity.zip
 
 # Local previews and recovery smoke-test output
 /tmp/
-/output/pdf/
+/output/
 /recovery_kit_qr.pdf
 /test-recovered
