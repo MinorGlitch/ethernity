@@ -41,7 +41,7 @@ from ethernity.app.desk.widgets.dialogs import DeskScreen
 from ethernity.app.desk.widgets.key_row import KeyRow
 from ethernity.jobs.shared.documents import DocumentKind
 from tests.support.desk import Desk, open_desk
-from tests.support.samples import Size
+from tests.support.samples import SMALLEST_WINDOW, Size
 
 SAMPLE_PAGE = PageSketch(
     width_mm=210,
@@ -74,14 +74,15 @@ def drawing(widget: Widget) -> Drawing:
     for y in range(widget.size.height):
         upper: list[str] = []
         lower: list[str] = []
-        for text, style, _ in widget.render_line(y):
+        strip = widget.render_line(y)
+        for text, style, _ in strip:
             assert style is not None
             ground = _hex(style.bgcolor)
             for letter in text:
                 upper.append(_hex(style.color) if letter == "▀" else ground)
                 lower.append(ground)
         halves += [upper, lower]
-        letters.append(widget.render_line(y).text.replace("▀", " "))
+        letters.append(strip.text.replace("▀", " "))
     return Drawing(halves, letters)
 
 
@@ -342,18 +343,35 @@ def draw(picture: DrawnWidget, size: tuple[int, int]) -> Cells:
     return cells
 
 
+class HeldClock:
+    """A clock that stands still until the test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+        self.looks = 0
+
+    def __call__(self) -> float:
+        self.looks += 1
+        return self.now
+
+
+_Picture = TypeVar("_Picture", bound=DrawnWidget)
+
+
 @asynccontextmanager
 async def on_screen(
-    picture: DrawnWidget, room: tuple[int, int] = USUAL_ROOM, *, animations: bool = True
-) -> AsyncIterator[OpenStand]:
-    """Put one picture into a room of this size."""
+    kind: type[_Picture], *, animations: bool = True
+) -> AsyncIterator[tuple[_Picture, HeldClock, OpenStand]]:
+    """Mount a fresh picture with its own clock in the usual room."""
 
+    clock = HeldClock()
+    picture = kind(clock)
     holder = Container(picture)
-    holder.styles.width, holder.styles.height = room
-    async with stand(holder, size=(max(room[0], 116), max(room[1] + 1, 34))) as opened:
+    holder.styles.width, holder.styles.height = USUAL_ROOM
+    async with stand(holder, size=SMALLEST_WINDOW) as opened:
         if not animations:
             opened.desk.app.animation_level = "none"
-        yield opened
+        yield picture, clock, opened
 
 
 # The drawings of papers, without the rest of the screen
@@ -405,6 +423,7 @@ __all__ = [
     "EVERY_ROOM",
     "FEW_CODES",
     "HIGH_ROOM",
+    "HeldClock",
     "INK",
     "KEY_BACK",
     "LARGE_ROOM",
