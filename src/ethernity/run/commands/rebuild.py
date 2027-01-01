@@ -8,8 +8,8 @@ from ethernity.jobs.rebuild import service
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.file_summary import display_path, format_count
 from ethernity.jobs.shared.output_checks import planned_backup_output
-from ethernity.page_sizes import paper_size_names
 from ethernity.run import output
+from ethernity.run.commands import flags
 from ethernity.run.commands.recovery_inputs import signature_source_summary, unlock_input_summary
 from ethernity.run.execution import command_errors, request_with_defaults
 from ethernity.run.passphrase import passphrase_options, resolve_passphrase
@@ -60,7 +60,7 @@ from ethernity.run.passphrase import passphrase_options, resolve_passphrase
     type=click.Path(dir_okay=False, path_type=Path),
     help="File containing authentication payloads.",
 )
-@click.option("--qr-chunk-size", type=click.IntRange(min=1), help="Payload bytes per QR chunk.")
+@flags.qr_chunk_size
 @click.option(
     "--expected-head",
     "expected_head_doc_hash",
@@ -71,15 +71,10 @@ from ethernity.run.passphrase import passphrase_options, resolve_passphrase
     is_flag=True,
     help="Accept that the loaded documents may omit a newer version.",
 )
-@click.option(
-    "--paper",
-    "paper_size",
-    type=click.Choice(paper_size_names()),
-    help="Paper size. Defaults to the saved setting.",
-)
-@click.option("--design", help="Built-in render style. Defaults to the saved setting.")
-@click.option("--preview", is_flag=True, help="Preview the task without writing files.")
-@click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@flags.paper
+@flags.design
+@flags.preview
+@flags.yes
 @click.pass_context
 def rebuild(
     ctx: click.Context,

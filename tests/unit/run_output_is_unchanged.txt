@@ -55,7 +55,7 @@ Options:
   --design TEXT                   Built-in render style. Defaults to the saved
                                   setting.
   --preview                       Preview the task without writing files.
-  --yes                           Run without interactive confirmation.
+  --yes                           Run the task after validation.
   --passphrase TEXT               Use this passphrase. Omit both passphrase
                                   options to generate one. The value is
                                   visible in shell history and the process
@@ -99,7 +99,7 @@ Options:
                                   including single-file backups. Defaults to
                                   the saved setting.
   --preview                       Preview the task without writing files.
-  --yes                           Run without interactive confirmation.
+  --yes                           Run the task after validation.
   -h, --help                      Show this message and exit.
 --- errors
 --- exit 0
@@ -154,11 +154,11 @@ Options:
   --recovery-count INTEGER RANGE  How many new shards to create.  [default: 3;
                                   1<=x<=255]
   --qr-chunk-size INTEGER RANGE   Payload bytes per QR chunk.  [x>=1]
-  --paper [A4|LETTER|A5]
-  --design TEXT                   Built-in render style; otherwise use the
-                                  saved style.
+  --paper [A4|LETTER|A5]          Paper size. Defaults to the saved setting.
+  --design TEXT                   Built-in render style. Defaults to the saved
+                                  setting.
   --preview                       Preview the task without writing files.
-  --yes                           Run without interactive confirmation.
+  --yes                           Run the task after validation.
   -h, --help                      Show this message and exit.
 --- errors
 --- exit 0
@@ -193,7 +193,7 @@ Options:
   --design TEXT                   Built-in render style. Defaults to the saved
                                   setting.
   --preview                       Preview the task without writing files.
-  --yes                           Run without interactive confirmation.
+  --yes                           Run the task after validation.
   -h, --help                      Show this message and exit.
 --- errors
 --- exit 0
@@ -249,7 +249,7 @@ Options:
   --design TEXT                   Built-in render style. Defaults to the saved
                                   setting.
   --preview                       Preview the task without writing files.
-  --yes                           Run without interactive confirmation.
+  --yes                           Run the task after validation.
   -h, --help                      Show this message and exit.
 --- errors
 --- exit 0
@@ -269,7 +269,7 @@ Options:
   --save-html                    Also save the kit as an HTML file next to the
                                  PDF.
   --preview                      Preview the task without writing files.
-  --yes                          Run without interactive confirmation.
+  --yes                          Run the task after validation.
   -h, --help                     Show this message and exit.
 --- errors
 --- exit 0

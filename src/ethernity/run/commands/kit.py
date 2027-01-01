@@ -6,8 +6,9 @@ import click
 
 from ethernity.jobs.kit import service
 from ethernity.jobs.shared.file_summary import format_count
-from ethernity.page_sizes import paper_size_display_name, paper_size_names
+from ethernity.page_sizes import paper_size_display_name
 from ethernity.run import output
+from ethernity.run.commands import flags
 from ethernity.run.execution import command_errors, request_with_defaults
 
 
@@ -25,13 +26,8 @@ from ethernity.run.execution import command_errors, request_with_defaults
     show_default=True,
     help="Offline recovery kit variant.",
 )
-@click.option(
-    "--paper",
-    "paper_size",
-    type=click.Choice(paper_size_names()),
-    help="Paper size. Defaults to the saved setting.",
-)
-@click.option("--design", help="Built-in render style. Defaults to the saved setting.")
+@flags.paper
+@flags.design
 @click.option(
     "--qr-chunk-size",
     "chunk_size",
@@ -43,8 +39,8 @@ from ethernity.run.execution import command_errors, request_with_defaults
     is_flag=True,
     help="Also save the kit as an HTML file next to the PDF.",
 )
-@click.option("--preview", is_flag=True, help="Preview the task without writing files.")
-@click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@flags.preview
+@flags.yes
 @click.pass_context
 def print_kit(
     ctx: click.Context,

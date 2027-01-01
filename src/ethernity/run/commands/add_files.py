@@ -11,8 +11,9 @@ from ethernity.jobs.add_files.execution import AssessedAddFilesRun
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.shared.file_summary import display_path
 from ethernity.jobs.shared.issues import TaskIssue
-from ethernity.page_sizes import paper_size_names, resolve_paper_size
+from ethernity.page_sizes import resolve_paper_size
 from ethernity.run import output
+from ethernity.run.commands import flags
 from ethernity.run.commands.recovery_inputs import (
     signature_source_summary,
     source_summary,
@@ -135,11 +136,11 @@ from ethernity.run.passphrase import passphrase_options, resolve_passphrase
     show_default=True,
     help="How many new shards to create.",
 )
-@click.option("--qr-chunk-size", type=click.IntRange(min=1), help="Payload bytes per QR chunk.")
-@click.option("--paper", "paper_size", type=click.Choice(paper_size_names()))
-@click.option("--design", help="Built-in render style; otherwise use the saved style.")
-@click.option("--preview", is_flag=True, help="Preview the task without writing files.")
-@click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@flags.qr_chunk_size
+@flags.paper
+@flags.design
+@flags.preview
+@flags.yes
 @click.pass_context
 def add_files(
     ctx: click.Context,

@@ -12,8 +12,9 @@ from ethernity.jobs.shared.backup_facts import BackupFacts
 from ethernity.jobs.shared.documents import CreatedDocument
 from ethernity.jobs.shared.file_summary import display_path, format_count
 from ethernity.jobs.shared.output_checks import planned_backup_output
-from ethernity.page_sizes import paper_size_display_name, paper_size_names
+from ethernity.page_sizes import paper_size_display_name
 from ethernity.run import output
+from ethernity.run.commands import flags
 from ethernity.run.execution import command_errors, request_with_defaults
 from ethernity.run.passphrase import passphrase_options, resolve_passphrase
 
@@ -75,16 +76,11 @@ PASSPHRASE_WORD_CHOICES = tuple(str(count) for count in MNEMONIC_WORD_COUNTS)
     type=click.IntRange(min=1, max=MAX_SHARES),
     help="How many signing-key recovery documents to create.",
 )
-@click.option("--qr-chunk-size", type=click.IntRange(min=1), help="Payload bytes per QR chunk.")
-@click.option(
-    "--paper",
-    "paper_size",
-    type=click.Choice(paper_size_names()),
-    help="Paper size. Defaults to the saved setting.",
-)
-@click.option("--design", help="Built-in render style. Defaults to the saved setting.")
-@click.option("--preview", is_flag=True, help="Preview the task without writing files.")
-@click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@flags.qr_chunk_size
+@flags.paper
+@flags.design
+@flags.preview
+@flags.yes
 @passphrase_options("Use this passphrase. Omit both passphrase options to generate one.")
 @click.option(
     "--passphrase-words",

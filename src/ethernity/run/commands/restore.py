@@ -9,6 +9,7 @@ from ethernity.jobs.shared import events, issue_codes
 from ethernity.jobs.shared.file_summary import display_path, format_count
 from ethernity.jobs.shared.notices import WorkflowNotice
 from ethernity.run import output
+from ethernity.run.commands import flags
 from ethernity.run.commands.recovery_inputs import (
     signature_source_summary,
     source_summary,
@@ -87,8 +88,8 @@ _TRUST_WORDS = {
         "Defaults to the saved setting."
     ),
 )
-@click.option("--preview", is_flag=True, help="Preview the task without writing files.")
-@click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@flags.preview
+@flags.yes
 @click.pass_context
 def restore(
     ctx: click.Context,
