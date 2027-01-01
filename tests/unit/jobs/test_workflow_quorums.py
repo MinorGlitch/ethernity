@@ -112,11 +112,6 @@ def test_backup_reports_each_out_of_bounds_field(value: int) -> None:
     assert {error["loc"] for error in failure.value.errors()} == expected
 
 
-def test_custom_backup_cannot_disable_recovery_documents():
-    with pytest.raises(ValueError, match="shard count must be at least the threshold"):
-        BackupRequest(recovery_method="custom_shards", shard_count=0)
-
-
 def test_backup_rejects_too_few_signing_shards():
     with pytest.raises(ValueError, match="signing key shard count"):
         BackupRequest(

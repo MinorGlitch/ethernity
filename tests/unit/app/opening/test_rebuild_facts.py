@@ -213,15 +213,16 @@ def test_a_real_rebuild_makes_what_was_counted(tmp_path: Path) -> None:
     result = rebuild(run).backup
 
     assert count.problem is None and count.plan is not None
-    made = {path.name: PdfReader(path) for path in result.output_paths}
-    assert len(made) == count.plan.pdfs
-    assert sorted(len(pdf.pages) for pdf in made.values()) == sorted(
-        document.pages or 0 for document in count.plan.documents
-    )
-    printed = "".join(page.extract_text() for pdf in made.values() for page in pdf.pages)
+    assert [(doc.kind, doc.pages) for doc in result.documents] == [
+        (doc.kind, doc.pages) for doc in count.plan.documents
+    ]
     assert snapshot.rebuild_sheets.passphrase_is_printed
-    assert "marmalade" in printed.lower()
-    assert PASSPHRASE not in repr((count, key, read_contents(run)))
+    for doc in result.documents:
+        pages = PdfReader(doc.path).pages
+        assert len(pages) == doc.pages
+        text = " ".join(page.extract_text() for page in pages)
+        assert (PASSPHRASE in " ".join(text.split())) == (doc.path == result.recovery_path)
+    assert PASSPHRASE not in repr((count, key, contents))
 
 
 @pytest.mark.slow

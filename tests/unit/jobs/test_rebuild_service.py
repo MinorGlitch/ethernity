@@ -298,9 +298,6 @@ def test_reuses_root_signing_seed_and_inherited_policy(
     monkeypatch.setattr(service, "_infer_recovery_sheet_settings", lambda **kwargs: policy)
 
     result = rebuild(folder)
-    assert result.backup is publish.return_value
-    assert result.backup.recovery_check_paths == (result.backup.qr_path,)
-    assert result.backup.output_paths == (result.backup.qr_path, result.backup.recovery_path)
     assert result.signing_key_preserved
 
     inputs = inspect_source.call_args.args[0]

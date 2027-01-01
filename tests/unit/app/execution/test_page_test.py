@@ -45,9 +45,10 @@ _GUIDE = _CHAIN / "recovery_document.pdf"
 _UPDATE = _CHAIN / "extensions/01/qr_document-01-67281d951145f2e5.pdf"
 _SIGNING = _GOLDEN / "sharded_signing_sharded/backup"
 _RAW_SIGNING = _FIXTURES / "v1_0/golden/raw/sharded_signing_sharded/backup"
-# The full fingerprint of the backup in each folder.
+# Full fingerprints from the released fixtures.
 _FINGERPRINTS = {
     _CHAIN: "9eddfa8d7936a0b4276ab8ef7b2f8834a45aac9a15e935d51a00df8c21ce43f5",
+    _UPDATE: "67281d951145f2e554829331add942e553a1d57d92bebda0d6e412cd86c8a813",
     _SMALL: "0522006797413275e7c272fdee459c211fc9dcf3468b7485ff2679c4c4c2d1aa",
     _SIGNING: "d7f460c1b2974b4e197c994e6545e4bde6a8148b0092d0910bc1cacf92b426f5",
 }
@@ -235,10 +236,9 @@ def test_without_a_fingerprint_the_saved_pdfs_tell_which_backup_it_is(tmp_path: 
 
 
 def test_an_update_has_its_own_pages_and_the_sheets_of_the_first_backup(tmp_path: Path) -> None:
-    (doc_id,) = {frame.doc_id.hex() for frame in frames_from_scan([str(_UPDATE)])}
     request = GeneratedRecoveryCheckRequest(
         (_UPDATE, *_sheets(_CHAIN)[:2]),
-        expected_head_doc_hash=doc_id + "0" * 48,
+        expected_head_doc_hash=_FINGERPRINTS[_UPDATE],
         base_inputs=RecoveryInputs(source_paths=(_LONG,)),
     )
     answer = check_page(_scan(tmp_path, (_UPDATE, 6), (_sheets(_CHAIN)[2], 1)), request)
@@ -422,17 +422,27 @@ def test_with_only_the_signature_read_a_new_pdf_without_codes_is_not_blamed_on_t
     writer = PdfWriter()
     writer.add_blank_page(width=595, height=842)
     writer.write(empty)
-    (doc_id,) = {frame.doc_id.hex() for frame in frames_from_scan([str(_LONG)])}
-    request = GeneratedRecoveryCheckRequest((empty,), expected_head_doc_hash=doc_id + "0" * 48)
+    request = replace(_request(), documents=(empty,))
     answer = check_page(_photo(tmp_path, 10, slice(3, 4)), request)
     assert (answer.passed, answer.title) == (False, "The page can't be compared")
 
 
 @pytest.mark.parametrize("source", [_LONG, _sheets(_CHAIN)[0]])
-def test_nothing_is_called_good_when_the_new_pdfs_are_gone(tmp_path: Path, source: Path) -> None:
+def test_without_a_fingerprint_both_pages_and_shards_need_the_saved_pdfs(
+    tmp_path: Path, source: Path
+) -> None:
     gone = GeneratedRecoveryCheckRequest((tmp_path / "gone.pdf", tmp_path / "gone-1.pdf"))
     answer = check_page(_scan(tmp_path, (source, 1)), gone)
     assert (answer.passed, answer.title) == (False, "The page can't be compared")
+
+
+def test_a_known_id_identifies_a_shard_but_cannot_supply_the_page_layout(tmp_path: Path) -> None:
+    gone = replace(_request(), documents=(tmp_path / "gone.pdf", tmp_path / "gone-1.pdf"))
+    shard = check_page(_scan(tmp_path, (_sheets(_CHAIN)[0], 1)), gone)
+    assert shard.passed and shard.detail == "It belongs to this backup."
+
+    page = check_page(_scan(tmp_path, (_LONG, 1)), gone)
+    assert (page.passed, page.title) == (False, "The page can't be compared")
 
 
 def test_new_pdfs_without_access_are_not_blamed_on_the_page(tmp_path: Path, closed: Path) -> None:

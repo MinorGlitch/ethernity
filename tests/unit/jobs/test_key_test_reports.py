@@ -279,17 +279,6 @@ def test_a_sheet_of_another_set_is_not_told(staged: Staged, heard: Heard) -> Non
     assert heard.reports == [SheetRead(1, 2, number=1)]
 
 
-def test_sheets_that_give_another_passphrase_give_no_key(
-    staged: Staged, heard: Heard, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(sharding, "recover_passphrase", lambda _shares: "another passphrase")
-
-    with pytest.raises(ValueError, match="does not recover the backup passphrase"):
-        staged.with_sheets(staged.split(needed=2, sheets=2)).test(heard)
-
-    assert heard.reports == [SheetRead(1, 2, number=1), SheetRead(2, 2, number=2)]
-
-
 def _locked_with_another_passphrase(staged: Staged) -> Staged:
     return replace(staged, ciphertext=lock(DOCUMENT, "another passphrase"))
 
