@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from contextlib import closing
 from dataclasses import dataclass, replace
 from functools import cache, cached_property, lru_cache
 from pathlib import Path
@@ -41,7 +42,6 @@ from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan, build_document_surface
 from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.page import PaintPlan
-from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import Template
 from ethernity.render.types import (
@@ -567,7 +567,7 @@ class Line:
         return words if self.number is None else f"{self.number.lines[0].text} {words}"
 
 
-def lines_of(plans: list[PaintPlan]) -> list[Line]:
+def lines_of(plans: Sequence[PaintPlan]) -> list[Line]:
     """Return the fallback lines among the plans of a page, in the order they are printed."""
     texts = {plan.component_id: plan for plan in plans if isinstance(plan, TextBoxPlan)}
     return [
@@ -579,10 +579,9 @@ def lines_of(plans: list[PaintPlan]) -> list[Line]:
 
 @dataclass(frozen=True)
 class LaidOut:
-    """A document laid out, with the surface that measured it."""
+    """A document's inputs and planned pages."""
 
     inputs: RenderInputs
-    surface: PdfSurface
     plan: DirectPdfDocumentPlan
 
     def page(self, number: int = 1) -> list[PaintPlan]:
@@ -596,8 +595,8 @@ class LaidOut:
 
 def lay_out_document(inputs: RenderInputs) -> LaidOut:
     """Lay out a document as it is printed, without painting it."""
-    surface = build_document_surface(inputs)
-    return LaidOut(inputs, surface, engine.plan_document(surface, inputs))
+    with closing(build_document_surface(inputs)) as surface:
+        return LaidOut(inputs, engine.plan_document(surface, inputs))
 
 
 def lay_out(

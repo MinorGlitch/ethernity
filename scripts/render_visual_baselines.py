@@ -16,10 +16,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
-from typing import Final, Literal, cast
+from typing import Final, Literal
 
 import zxingcpp
-from PIL import Image, ImageChops, ImageOps, ImageStat
+from PIL import Image
 from pypdf import PdfReader
 
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
@@ -68,15 +68,9 @@ MANIFEST_NAME: Final = "manifest.json"
 DIRECT_RENDERER_NAME: Final[RendererName] = "direct"
 _DOC_ID: Final = b"\x88" * DOC_ID_LEN
 _CREATED_TIMESTAMP_UTC: Final = "2026-07-06 12:00 UTC"
-_REGION_BANDS: Final = (
-    ("header", 0.0, 0.24),
-    ("body", 0.24, 0.87),
-    ("footer", 0.87, 1.0),
-)
 VISUAL_REVIEW_NOTE: Final = (
-    "Raster deltas are diagnostics for reviewing visual drift, not pixel-perfect pass/fail "
-    "criteria. Preserve the existing render style, layout intent, hierarchy, and tone; "
-    "document intentional bug-fix deviations."
+    "Review the rendered pages for changes to layout, typography and artwork. "
+    "Document intentional changes."
 )
 _PAGE_LABEL_PATTERN: Final = re.compile(
     r"(?<![A-Z])PAGE\s+\d+\s*/\s*\d+\b",
@@ -166,34 +160,6 @@ class RenderedBaseline:
 
 
 @dataclass(frozen=True)
-class ImageRegionDiagnostic:
-    """Pixel delta diagnostics for a named page region."""
-
-    name: str
-    bbox_px: tuple[int, int, int, int]
-    mean_abs_delta: float
-    rms_delta: float
-    max_abs_delta: int
-
-
-@dataclass(frozen=True)
-class ImageDeltaDiagnostic:
-    """Per-page raster diagnostic between a reference and candidate image."""
-
-    page_number: int
-    status: str
-    reference_png: str
-    candidate_png: str
-    diff_png: str | None = None
-    mean_abs_delta: float | None = None
-    rms_delta: float | None = None
-    max_abs_delta: int | None = None
-    width_px: int | None = None
-    height_px: int | None = None
-    regions: tuple[ImageRegionDiagnostic, ...] = ()
-
-
-@dataclass(frozen=True)
 class BaselineCaseReport:
     """Manifest entry for a rendered diagnostic case."""
 
@@ -203,7 +169,8 @@ class BaselineCaseReport:
     paper_size: str
     direct_supported: bool
     renders: tuple[RenderedBaseline, ...]
-    diagnostics: tuple[ImageDeltaDiagnostic, ...]
+    # Version 10 retains this empty field from the two-renderer comparison.
+    diagnostics: tuple[()] = ()
 
 
 @dataclass(frozen=True)
@@ -326,7 +293,6 @@ def render_visual_baselines(
                 paper_size=case.paper_size,
                 direct_supported=supports_direct_baseline(case),
                 renders=(rendered,),
-                diagnostics=(),
             )
         )
 
@@ -894,11 +860,11 @@ def scan_composited_pdf_qr_payloads(
         # PPM preserves the same RGB pixels without compressing and decoding temporary PNG images.
         page_paths = sorted(Path(tmp).glob("page-*.ppm"), key=lambda path: int(path.stem[5:]))
         for page_path in page_paths:
-            payloads.extend(_scan_page_in_reading_order(page_path, dpi=dpi))
+            payloads.extend(scan_page_in_reading_order(page_path, dpi=dpi))
         return tuple(payloads), None
 
 
-def _scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
+def scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
     """Read generated page images by physical rows rather than decoder discovery order."""
 
     with Image.open(path) as page:
@@ -1086,129 +1052,6 @@ def rasterize_pdf_pages(
     return RasterResult(
         paths=tuple(sorted(output_prefix.parent.glob(f"{output_prefix.name}-*.png"))),
         rasterizer="pdftoppm",
-    )
-
-
-def build_image_pair_diagnostics(
-    output_dir: Path,
-    reference: RenderedBaseline,
-    candidate: RenderedBaseline,
-) -> tuple[ImageDeltaDiagnostic, ...]:
-    """Build paired raster diagnostics when both renders were rasterized."""
-
-    reference_paths = tuple(output_dir / path for path in reference.png_paths)
-    candidate_paths = tuple(output_dir / path for path in candidate.png_paths)
-    diagnostics: list[ImageDeltaDiagnostic] = []
-    for index, (reference_path, candidate_path) in enumerate(
-        zip(reference_paths, candidate_paths, strict=False),
-        start=1,
-    ):
-        diagnostics.append(
-            measure_png_pair_diagnostic(
-                output_dir,
-                reference_path,
-                candidate_path,
-                page_number=index,
-            )
-        )
-    if len(reference_paths) != len(candidate_paths):
-        diagnostics.append(
-            ImageDeltaDiagnostic(
-                page_number=min(len(reference_paths), len(candidate_paths)) + 1,
-                status="page-count-mismatch",
-                reference_png="",
-                candidate_png="",
-            )
-        )
-    return tuple(diagnostics)
-
-
-def measure_png_pair_diagnostic(
-    output_dir: Path,
-    reference_path: Path,
-    candidate_path: Path,
-    *,
-    page_number: int,
-) -> ImageDeltaDiagnostic:
-    """Measure diagnostic pixel deltas for one pair of rendered page images."""
-
-    with (
-        Image.open(reference_path) as reference_image,
-        Image.open(candidate_path) as candidate_image,
-    ):
-        reference_rgb = reference_image.convert("RGB")
-        candidate_rgb = candidate_image.convert("RGB")
-        status = "measured"
-        if reference_rgb.size != candidate_rgb.size:
-            reference_width, reference_height = reference_rgb.size
-            candidate_width, candidate_height = candidate_rgb.size
-            if (
-                abs(reference_width - candidate_width) <= 2
-                and abs(reference_height - candidate_height) <= 2
-            ):
-                width = min(reference_width, candidate_width)
-                height = min(reference_height, candidate_height)
-                reference_rgb = reference_rgb.crop((0, 0, width, height))
-                candidate_rgb = candidate_rgb.crop((0, 0, width, height))
-                status = "measured-normalized-size"
-            else:
-                return ImageDeltaDiagnostic(
-                    page_number=page_number,
-                    status="size-mismatch",
-                    reference_png=_relative_path(output_dir, reference_path),
-                    candidate_png=_relative_path(output_dir, candidate_path),
-                    width_px=candidate_rgb.size[0],
-                    height_px=candidate_rgb.size[1],
-                )
-
-        diff = ImageChops.difference(reference_rgb, candidate_rgb)
-        diff_path = candidate_path.with_name(f"diff-{page_number}.png")
-        ImageOps.autocontrast(diff).save(diff_path)
-        mean_delta, rms_delta, max_delta = _image_delta_stats(diff)
-        return ImageDeltaDiagnostic(
-            page_number=page_number,
-            status=status,
-            reference_png=_relative_path(output_dir, reference_path),
-            candidate_png=_relative_path(output_dir, candidate_path),
-            diff_png=_relative_path(output_dir, diff_path),
-            mean_abs_delta=mean_delta,
-            rms_delta=rms_delta,
-            max_abs_delta=max_delta,
-            width_px=reference_rgb.size[0],
-            height_px=reference_rgb.size[1],
-            regions=_region_diagnostics(diff),
-        )
-
-
-def _region_diagnostics(diff: Image.Image) -> tuple[ImageRegionDiagnostic, ...]:
-    width, height = diff.size
-    regions: list[ImageRegionDiagnostic] = []
-    for name, start_fraction, end_fraction in _REGION_BANDS:
-        top = max(0, min(height - 1, int(round(height * start_fraction))))
-        bottom = height if end_fraction >= 1.0 else int(round(height * end_fraction))
-        bottom = max(top + 1, min(height, bottom))
-        bbox = (0, top, width, bottom)
-        mean_delta, rms_delta, max_delta = _image_delta_stats(diff.crop(bbox))
-        regions.append(
-            ImageRegionDiagnostic(
-                name=name,
-                bbox_px=bbox,
-                mean_abs_delta=mean_delta,
-                rms_delta=rms_delta,
-                max_abs_delta=max_delta,
-            )
-        )
-    return tuple(regions)
-
-
-def _image_delta_stats(diff: Image.Image) -> tuple[float, float, int]:
-    stat = ImageStat.Stat(diff)
-    extrema = cast(tuple[tuple[int, int], ...], diff.getextrema())
-    max_delta = max(channel_max for _, channel_max in extrema)
-    return (
-        sum(stat.mean) / len(stat.mean),
-        sum(stat.rms) / len(stat.rms),
-        max_delta,
     )
 
 

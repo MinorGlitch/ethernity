@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import closing
 from dataclasses import replace
-from functools import cache
 from itertools import groupby, pairwise
 from pathlib import Path
 
@@ -13,6 +13,7 @@ import pytest
 
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
 from ethernity.render.direct_pdf import fallback_layout
+from ethernity.render.direct_pdf.document import build_surface
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
 from tests.support.documents import (
@@ -46,23 +47,25 @@ NEAR_MM = 1e-6
 TYPED_LAYOUTS = (*every_document(kinds=("recovery",), papers=PAPERS), *shard_layouts())
 
 
-@cache
+@pytest.fixture(scope="module")
+def surface():
+    """Measure the planned text independently using the bundled fonts."""
+    with closing(build_surface(A4.width_mm, A4.height_mm)) as surface:
+        yield surface
+
+
 def _sample(design, kind, size):
-    """Return the surface and the pages of a sample document, as lists of plans."""
     inputs = sample_document(Path("not-written.pdf"), design, kind, size)
-    made = lay_out_document(inputs)
-    return made.surface, [list(page.plans) for page in made.plan.page_plans]
+    return [page.plans for page in lay_out_document(inputs).plan.page_plans]
 
 
-@cache
 def _long(design, size):
-    """Return the same for a recovery document whose line numbers get longer page by page."""
+    """Plan a recovery document whose line numbers get longer page by page."""
     inputs = sample_document(Path("not-written.pdf"), design, "recovery", size)
     frame = replace(inputs.frames[1], data=b"q" * 30_000)
     sections = (inputs.fallback_sections[0], FallbackSection("MAIN FRAME", frame))
     inputs = replace(inputs, frames=(inputs.frames[0], frame), fallback_sections=sections)
-    made = lay_out_document(inputs)
-    return made.surface, [list(page.plans) for page in made.plan.page_plans]
+    return [page.plans for page in lay_out_document(inputs).plan.page_plans]
 
 
 def _columns(lines):
@@ -115,8 +118,10 @@ def _check_that_numbers_have_one_column_before_the_words(surface, pages):
 
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("recovery",), papers=(A4, A5)))
-def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, kind, size):
-    surface, pages = _long(design, size)
+def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(
+    design, kind, size, surface
+):
+    pages = _long(design, size)
 
     digits = [
         max((len(line.number.lines[0].text) - 1 for line in lines_of(page)), default=0)
@@ -133,7 +138,7 @@ FORGE_GROUPS = {A4: {2: 10, 3: 9}, LETTER: {2: 10, 3: 10}}
 @pytest.mark.parametrize("size", FORGE_GROUPS, ids=paper_id)
 def test_forge_columns_hold_their_groups_beside_short_and_long_numbers(size):
     """The gap between the columns is as wide as leaves a tenth group its room on A4."""
-    _, pages = _sample("forge", "recovery", size)
+    pages = _sample("forge", "recovery", size)
 
     groups = {}
     for page in pages:
@@ -191,8 +196,10 @@ def _check_that_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(page
 
 
 @pytest.mark.parametrize("design,kind,size", TYPED_LAYOUTS)
-def test_lines_of_a_document_keep_their_columns_their_length_and_their_pitch(design, kind, size):
-    surface, pages = _sample(design, kind, size)
+def test_lines_of_a_document_keep_their_columns_their_length_and_their_pitch(
+    design, kind, size, surface
+):
+    pages = _sample(design, kind, size)
 
     _check_that_numbers_have_one_column_before_the_words(surface, pages)
     assert _pages_with_full_lines(surface, pages)
@@ -206,8 +213,8 @@ RULED = (A4, LETTER)
 @pytest.mark.parametrize(
     "design,kind,size", every_document(designs=("sentinel",), kinds=("recovery",), papers=RULED)
 )
-def test_line_stands_in_the_middle_between_the_rules_of_its_row(design, kind, size):
-    surface, pages = _sample(design, kind, size)
+def test_line_stands_in_the_middle_between_the_rules_of_its_row(design, kind, size, surface):
+    pages = _sample(design, kind, size)
 
     rules = {
         plan.component_id.removesuffix("-rule"): plan.rect
@@ -230,7 +237,7 @@ BOX = (10, 40, 120, 60)
 ROBOTO = {"family": "Roboto Mono", "size_pt": 7, "color": "#000000"}
 
 
-def test_number_starts_its_row_and_the_words_take_the_rest(tmp_path, monkeypatch):
+def test_number_starts_its_row_and_the_words_take_the_rest(tmp_path, monkeypatch, surface):
     template = plain(BOX, lines={"padding": [1, 3, 1, 5], "gap": 2})
 
     made = lay_out(tmp_path, monkeypatch, template, b"x" * 300)
@@ -238,7 +245,7 @@ def test_number_starts_its_row_and_the_words_take_the_rest(tmp_path, monkeypatch
     lines = lines_of(made.page())
     assert len(lines) > 3
     for line in lines:
-        label = made.surface.measure_text_width("00.", line.number.fit.style)
+        label = surface.measure_text_width("00.", line.number.fit.style)
         assert line.number.rect.x_mm == pytest.approx(10 + 5)
         assert line.number.rect.width_mm == pytest.approx(label)
         assert line.words.rect.x_mm == pytest.approx(10 + 5 + label + 2)
@@ -247,7 +254,7 @@ def test_number_starts_its_row_and_the_words_take_the_rest(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("mono", (MONO, ROBOTO), ids=("core-font", "font-file"))
 def test_line_stands_in_the_middle_of_its_padded_row_whatever_its_letters(
-    tmp_path, monkeypatch, mono
+    tmp_path, monkeypatch, mono, surface
 ):
     above, below = 0.5, 2.5
     template = plain(BOX, mono=mono, lines={"padding": [above, 0, below, 0]})
@@ -267,7 +274,7 @@ def test_line_stands_in_the_middle_of_its_padded_row_whatever_its_letters(
     assert frozenset("y") in letters
     assert any(len(found) == 1 and found <= set("enor") for found in letters)
     row_mm = falls[0]
-    ink = made.surface.text_ink_metrics(ZBASE32_ALPHABET, lines[0].words.fit.style)
+    ink = surface.text_ink_metrics(ZBASE32_ALPHABET, lines[0].words.fit.style)
     for line in lines:
         top = 40 + _place(line)[1] * row_mm
         middle = line.words.lines[0].baseline_y_mm - (ink.ascent_mm - ink.descent_mm) / 2
@@ -286,7 +293,9 @@ def _scaled_with_the_page(template, **settings):
 
 
 @pytest.mark.parametrize("scaled", (True, False), ids=("scale_height", "one-height"))
-def test_rows_are_lower_on_lower_paper_only_if_the_design_says_so(tmp_path, monkeypatch, scaled):
+def test_rows_are_lower_on_lower_paper_only_if_the_design_says_so(
+    tmp_path, monkeypatch, scaled, surface
+):
     lower = LETTER.height_mm / A4.height_mm
     plan = plain(BOX, lines={"padding": [1, 0, 1, 0], "scale_height": scaled})
     template = _scaled_with_the_page(plan)
@@ -294,7 +303,7 @@ def test_rows_are_lower_on_lower_paper_only_if_the_design_says_so(tmp_path, monk
     def pitch_and_line(size):
         made = lay_out(tmp_path, monkeypatch, template, b"x" * 200, size=size)
         first, second, *_ = lines_of(made.page())
-        ink = made.surface.text_ink_metrics(ZBASE32_ALPHABET, first.words.fit.style)
+        ink = surface.text_ink_metrics(ZBASE32_ALPHABET, first.words.fit.style)
         fall = second.words.lines[0].baseline_y_mm - first.words.lines[0].baseline_y_mm
         top = BOX[1] * size.height_mm / A4.height_mm + _place(first)[1] * fall
         middle = first.words.lines[0].baseline_y_mm - (ink.ascent_mm - ink.descent_mm) / 2
@@ -324,16 +333,14 @@ def test_rows_are_wider_and_no_higher_on_paper_larger_than_the_drawing(tmp_path,
         assert wider > width * 1.4
 
 
-def test_number_column_is_as_wide_as_the_longest_number_of_its_page(tmp_path, monkeypatch):
+def test_number_column_is_as_wide_as_the_longest_number_of_its_page(tmp_path, monkeypatch, surface):
     made = lay_out(tmp_path, monkeypatch, plain((10, 40, 150, 80)), b"x" * 12_000)
 
     digits = []
     for page in made.plan.page_plans:
         lines = lines_of(page.plans)
         longest = max(len(line.number.lines[0].text) for line in lines)
-        label = made.surface.measure_text_width(
-            "0" * (longest - 1) + ".", lines[0].number.fit.style
-        )
+        label = surface.measure_text_width("0" * (longest - 1) + ".", lines[0].number.fit.style)
         for line in lines:
             assert line.number.rect.x_mm == pytest.approx(10)
             assert line.number.rect.width_mm == pytest.approx(label)
@@ -445,7 +452,9 @@ def test_lines_without_a_number_style_start_their_rows_with_the_words(tmp_path, 
     assert not [plan for plan in made.page() if plan.component_id.endswith("-number")]
 
 
-def test_head_names_the_columns_over_them_and_takes_its_room_from_the_rows(tmp_path, monkeypatch):
+def test_head_names_the_columns_over_them_and_takes_its_room_from_the_rows(
+    tmp_path, monkeypatch, surface
+):
     head = {"style": "mono", "number": "NUMBER", "words": "WORDS", "padding": [0, 0, 1, 0]}
     bare = lay_out(tmp_path, monkeypatch, plain(BOX), b"x" * 4000)
 
@@ -457,7 +466,7 @@ def test_head_names_the_columns_over_them_and_takes_its_room_from_the_rows(tmp_p
     assert (number.lines[0].text, words.lines[0].text) == ("NUMBER", "WORDS")
     assert number.rect.x_mm == pytest.approx(lines[0].number.rect.x_mm)
     assert number.rect.width_mm == pytest.approx(lines[0].number.rect.width_mm)
-    assert number.rect.width_mm >= made.surface.measure_text_width("NUMBER", number.fit.style)
+    assert number.rect.width_mm >= surface.measure_text_width("NUMBER", number.fit.style)
     assert words.rect.x_mm == pytest.approx(lines[0].words.rect.x_mm)
     assert words.rect.bottom_mm + 1 <= min(line.words.rect.y_mm for line in lines)
     assert len(lines) == len(lines_of(bare.page())) - 1

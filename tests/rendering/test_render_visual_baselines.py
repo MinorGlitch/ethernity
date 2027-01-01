@@ -4,8 +4,6 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-import zxingcpp
-from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from scripts import render_visual_baselines as baselines
 
@@ -38,8 +36,7 @@ SIGNING = baselines.VisualBaselineCase("sentinel", "signing_key_shard")
 
 
 @pytest.mark.skipif(not shutil.which("pdftoppm"), reason="pdftoppm not found")
-def test_cli_exports_readable_kit_pages_in_order(tmp_path, printed_sample):
-    sample = printed_sample("forge", "kit", A5)
+def test_cli_exports_readable_kit_pages_in_order(tmp_path):
     assert (
         baselines.main(
             [
@@ -67,20 +64,15 @@ def test_cli_exports_readable_kit_pages_in_order(tmp_path, printed_sample):
 
     assert manifest["schema_version"] == 10
     assert case["case_id"] == "forge/kit@a5"
-    assert len(reference) == len(sample.texts)
-    # The final guide has no codes. Check the exported PNG files as well as the PDF.
-    png_payloads = []
-    for path in reference[:-1]:
-        with Image.open(tmp_path / path) as page:
-            hits = zxingcpp.read_barcodes(page, formats=zxingcpp.BarcodeFormat.QRCode)
-        assert hits
-        png_payloads.extend(bytes(hit.bytes) for hit in hits)
-    payloads, skipped = baselines.scan_composited_pdf_qr_payloads(tmp_path / render["pdf_path"])
-    assert skipped is None
-    assert sorted(png_payloads) == sorted(payloads)
-    assert payloads == baselines.expected_physical_qr_payloads(
-        sample.inputs, sample.result.document_summary
-    )
+    assert case["diagnostics"] == []
+    pdf_path = tmp_path / render["pdf_path"]
+    assert len(reference) == len(PdfReader(pdf_path).pages)
+    assert render["composited_qr_scan_succeeded"]
+    # Read each exported PNG in manifest order. Only the final guide has no codes.
+    pages = [baselines.scan_page_in_reading_order(tmp_path / path, dpi=200) for path in reference]
+    expected = sample_document(pdf_path, "forge", "kit", A5).qr_payloads
+    # This Forge A5 sample fits four codes per page, followed by the guide.
+    assert pages == [expected[i : i + 4] for i in range(0, len(expected), 4)] + [()]
 
 
 @pytest.mark.parametrize("kind", SHARD_KINDS)
@@ -300,26 +292,6 @@ def test_guide_summary_must_account_for_every_line_and_section(printed_sample, s
             pytest.raises(RuntimeError, match="fallback summary failed"),
         ):
             baselines.validate_fallback_output(GUIDE, sample.inputs, broken)
-
-
-def test_png_diagnostics_measure_deltas_and_normalize_tiny_size_drift(tmp_path):
-    reference, direct = tmp_path / "reference.png", tmp_path / "direct.png"
-    Image.new("RGB", (2, 2), "white").save(reference)
-    Image.new("RGB", (2, 2), "cyan").save(direct)
-    delta = baselines.measure_png_pair_diagnostic(tmp_path, reference, direct, page_number=1)
-    assert delta.status == "measured"
-    assert delta.diff_png == "diff-1.png"
-    assert (tmp_path / delta.diff_png).is_file()
-    assert delta.max_abs_delta == 255 and delta.mean_abs_delta > 0
-    assert [region.name for region in delta.regions] == ["header", "body", "footer"]
-    assert delta.regions[0].bbox_px == (0, 0, 2, 1)
-
-    Image.new("RGB", (3, 2), "white").save(direct)
-    normalized = baselines.measure_png_pair_diagnostic(tmp_path, reference, direct, page_number=1)
-    assert normalized.status == "measured-normalized-size"
-    assert normalized.width_px == normalized.height_px == 2
-    assert normalized.max_abs_delta == 0
-    assert normalized.regions[-1].bbox_px == (0, 1, 2, 2)
 
 
 # The most pages that the sample recovery document of a design may take.

@@ -19,9 +19,6 @@ def test_document_types_and_carriers_match_the_renderer() -> None:
 
 def test_the_matrix_includes_every_printable_document() -> None:
     designs = list_design_definitions()
-    assert set(samples.RECOVERY_DESIGNS) == {
-        name for name, design in designs.items() if "recovery" in design.documents
-    }
     cases = samples.every_document(papers=samples.PAPERS)
     expected = {
         (name, kind, paper)

@@ -8,7 +8,6 @@ names and paths of this matrix are inventory rows that another caller could pass
 from __future__ import annotations
 
 import re
-from contextlib import closing
 from dataclasses import replace
 from functools import cache
 from itertools import combinations
@@ -22,9 +21,7 @@ from ethernity.render.backend_dispatch import (
     plan_qr_pages,
     render_frames_to_pdf,
 )
-from ethernity.render.checks import validate_fallback_text_in_pdf
-from ethernity.render.direct_pdf.document import build_document_surface
-from ethernity.render.direct_pdf.engine import plan_document
+from ethernity.render.checks import extract_pdf_text
 from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
@@ -38,10 +35,12 @@ from ethernity.render.types import (
     RenderRect,
     SeparationCheck,
 )
+from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
     assert_matches_plan,
     assert_page_roles,
     inside,
+    lay_out_document,
     layout_faults,
     overlap,
     sample_document,
@@ -61,7 +60,6 @@ FREE_TEXT = {
         {
             "component_id": f"{LONG_NAME} {index:02d}",
             "detail": f"{LONG_PATH * 3}volume {index:02d}",
-            "status": "Generated and checked",
         }
         for index in range(6)
     ),
@@ -69,13 +67,12 @@ FREE_TEXT = {
         {
             "component_id": f"SHARD-{index:02d}",
             "detail": f"{LONG_NAME}, kept in {LONG_PATH * 3}volume {index:02d}",
-            "status": "Generated and checked",
         }
         for index in range(1, 7)
     ),
-    "no-break": ({"component_id": "K" * 60, "detail": "x" * 400, "status": "S" * 40},),
+    "no-break": ({"component_id": "K" * 60, "detail": "x" * 400},),
 }
-# Rows with a name or a status too long for its one line in the table of A4 and Letter:
+# Rows with a name too long for its one line in the table of A4 and Letter:
 # they are refused there. The compact layout, which only A5 has, prints every row.
 ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
 
@@ -123,8 +120,7 @@ def _long_values(tmp_path, design, kind, size):
 
 
 def _planned_layout(inputs: RenderInputs) -> LayoutReport:
-    with closing(build_document_surface(inputs)) as surface:
-        return build_direct_layout_report(plan_document(surface, inputs).page_plans)
+    return build_direct_layout_report(lay_out_document(inputs).plan.page_plans)
 
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=LONG, papers=PAPERS))
@@ -133,12 +129,7 @@ def test_long_values_are_printed_whole(tmp_path, design, kind, size):
     result = render_frames_to_pdf(inputs)
     assert layout_faults(result.layout_report) == []
     if kind == "recovery":
-        validate_fallback_text_in_pdf(
-            document_label=kind,
-            reader=PdfReader(inputs.output_path),
-            fallback_sections=inputs.fallback_sections,
-            fallback_summary=result.fallback_summary,
-        )
+        validate_rendered_pdf_document(inputs=inputs, result=result, document_label=kind)
     else:
         ids = [
             line
@@ -213,11 +204,19 @@ def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, s
     made = sample_document(tmp_path / "document.pdf", design, kind, size)
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
     if rows in ONE_LINE_NAMES and size != A5:
-        with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-(component|status)-0"):
+        with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-component-0"):
             _planned_layout(inputs)
         return
 
-    assert layout_faults(_planned_layout(inputs)) == []
+    result = render_frames_to_pdf(inputs)
+    assert layout_faults(result.layout_report) == []
+    # Wrapping can insert line breaks even inside a single long word.
+    printed = "".join(extract_pdf_text(PdfReader(inputs.output_path)).split())
+    for row in FREE_TEXT[rows]:
+        for field in ("component_id", "detail"):
+            expected = "".join(row[field].split())
+            _, found, printed = printed.partition(expected)
+            assert found, expected
 
 
 def test_faults_are_found_in_a_layout_report():

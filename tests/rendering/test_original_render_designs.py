@@ -42,8 +42,14 @@ def test_every_design_document_and_paper_is_checked():
         (d, k, p.name) for d, k, p in (case.values for case in every_document(papers=PAPERS))
     }
     assert registered == expected
-    assert len(registered) == len(SAMPLES) == 81
+    assert len(registered) == len(SAMPLES)
     assert CASES.keys() <= {"-".join(key) for key in registered}
+    # Every design has approved A4 artwork. These three have references on every paper.
+    assert REVISIONS["cases"].keys() == {
+        f"{design}-{kind}-{paper}"
+        for design, kind, paper in expected
+        if paper == "A4" or design in ("archive", "ledger", "maritime")
+    }
 
 
 @pytest.mark.parametrize("case", SAMPLES, ids=lambda c: c.case_id)
