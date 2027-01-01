@@ -74,6 +74,39 @@ def room_for(opened: Desk) -> int:
     return len(line(opened)) + 1
 
 
+async def test_a_key_that_becomes_available_can_be_clicked_without_changing_its_label() -> None:
+    class Choice(DeskScreen[None]):
+        BINDINGS = [FOLDER]
+        available: bool | None = None
+        chosen = False
+
+        def compose(self) -> ComposeResult:
+            yield KeyRow()
+
+        def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+            return self.available if action == "note" else super().check_action(action, parameters)
+
+        def action_note(self, _key: str) -> None:
+            self.chosen = True
+
+    async with desk() as opened:
+        screen = Choice()
+        await opened.show(screen)
+        await wait_for(opened, ["w change folder"])
+        await opened.click("change folder")
+        assert not screen.chosen
+
+        screen.available = True
+        screen.refresh_bindings()
+        await opened.settle()
+        await opened.click("change folder")
+        await opened.until(lambda: screen.chosen, "the newly enabled key to work")
+
+        screen.available = False
+        screen.refresh_bindings()
+        await wait_for(opened, [])
+
+
 async def test_all_keys_are_told_where_they_fit_to_the_last_column() -> None:
     async with desk(size=(200, 36)) as opened:
         await opened.show(screen_with(KEYS))

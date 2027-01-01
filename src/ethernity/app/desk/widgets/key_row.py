@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from textual import events
+from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.widget import Widget
 from textual.widgets import Footer
 
@@ -21,6 +23,7 @@ _EARLY = frozenset({"w"})
 
 # A key with its words, or the keys of a group with theirs.
 _Key = tuple[Widget, ...]
+_Visible = tuple[tuple[Binding, bool, str], ...]
 
 
 class KeyRow(Footer):
@@ -28,8 +31,26 @@ class KeyRow(Footer):
 
     def __init__(self) -> None:
         super().__init__(show_command_palette=False)
+        self._displayed: _Visible = ()
+
+    def _visible_keys(self) -> _Visible:
+        # Retaining the binding owners would keep old widgets alive.
+        return tuple(
+            (binding, enabled, tooltip)
+            for _, binding, enabled, tooltip in self.screen.active_bindings.values()
+            if binding.show
+        )
+
+    def compose(self) -> ComposeResult:
+        # Bindings can change while Textual awaits removal of the old keys.
+        yield from super().compose()
+        # On the first mount the rest of the screen may not exist yet.
+        if self.is_mounted:
+            self._displayed = self._visible_keys()
 
     async def recompose(self) -> None:
+        if not self.is_attached or (self.children and self._visible_keys() == self._displayed):
+            return
         with self.app.batch_update():
             await super().recompose()
             self._fit()
