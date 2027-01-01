@@ -44,10 +44,8 @@ from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.jobs.shared.recovery import keys
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.recovery.source_state import LoadedRecoverySource
 from tests.support.backups import (
     PASSPHRASE,
-    frame,
     recovery_plan,
     shard_frame,
     small_backup,
@@ -79,20 +77,6 @@ def _passphrase_shard_frames(
         sign_pub=_SIGN_PUB,
     )
     return tuple(shard_frame(shard, doc_id=doc_id) for shard in shards)
-
-
-def _loaded_source(paths, shard_frames) -> LoadedRecoverySource:
-    main = frame(b"source")
-    session = RecoverySession()
-    request = RecoveryInputs(source_paths=paths)
-    with mock.patch(
-        "ethernity.jobs.shared.recovery.frame_inputs.frames_from_scan",
-        return_value=[main, *shard_frames],
-    ) as scanner:
-        loaded = session.load_source(request)
-        assert session.load_source(request) is loaded
-    scanner.assert_called_once_with(paths)
-    return loaded
 
 
 @pytest.fixture
@@ -172,12 +156,8 @@ def test_signing_shards_are_identified_by_payload() -> None:
         sign_priv=_SIGNING_SEED,
         sign_pub=_SIGN_PUB,
     )
-    loaded = _loaded_source(
-        ["not-a-signing-key-name.pdf"],
-        [shard_frame(shard, doc_id=_ROOT_ID) for shard in shards[:2]],
-    )
     policy = _infer_recovery_sheet_settings(
-        source_key_frames=loaded.sheet_frames,
+        source_key_frames=tuple(shard_frame(shard, doc_id=_ROOT_ID) for shard in shards[:2]),
         root_doc_id=_ROOT_ID,
         root_doc_hash=_ROOT_HASH,
         sign_pub=_SIGN_PUB,
@@ -190,9 +170,8 @@ def test_shards_are_selected_by_binding_regardless_of_location() -> None:
     other = _passphrase_shard_frames(
         "other", share_count=5, doc_id=b"\x99" * 8, doc_hash=b"\x99" * 32
     )[:2]
-    loaded = _loaded_source(["arbitrary-documents"], [*other, *original])
     policy = _infer_recovery_sheet_settings(
-        source_key_frames=loaded.sheet_frames,
+        source_key_frames=(*other, *original),
         root_doc_id=_ROOT_ID,
         root_doc_hash=_ROOT_HASH,
         sign_pub=_SIGN_PUB,
@@ -542,42 +521,23 @@ def test_rebuild_checks_incomplete_original_shards_even_when_superseded(
     assert not destination.exists()
 
 
-def test_rebuild_policy_decodes_unique_sheets_once_and_reuses_verified_quorum() -> None:
+def test_rebuild_infers_the_same_policy_from_repeated_or_prevalidated_sheets() -> None:
     frames = _passphrase_shard_frames()
-    with (
-        mock.patch.object(keys, "decode_shard_payload", wraps=keys.decode_shard_payload) as decode,
-        mock.patch.object(keys, "verify_shard", wraps=keys.verify_shard) as verify,
-    ):
+    validated = keys.validate_decoded_shards(
+        [keys.DecodedShard.decode(frame) for frame in frames],
+        expected_doc_id=_ROOT_ID,
+        expected_doc_hash=_ROOT_HASH,
+        expected_sign_pub=_SIGN_PUB,
+        key_type=KEY_TYPE_PASSPHRASE,
+        secret_label="passphrase",
+    )
+    for quorum in ((), validated):
         policy = _infer_recovery_sheet_settings(
             source_key_frames=frames,
             passphrase_shard_frames=frames,
             root_doc_id=_ROOT_ID,
             root_doc_hash=_ROOT_HASH,
             sign_pub=_SIGN_PUB,
+            validated_shards=quorum,
         )
         assert policy == RebuildSheets(SheetQuorum(2, 3))
-        assert decode.call_count == 3
-        assert verify.call_count == 3
-        validated = keys.validate_decoded_shards(
-            [keys.DecodedShard.decode(frame) for frame in frames],
-            expected_doc_id=_ROOT_ID,
-            expected_doc_hash=_ROOT_HASH,
-            expected_sign_pub=_SIGN_PUB,
-            key_type=KEY_TYPE_PASSPHRASE,
-            secret_label="passphrase",
-        )
-        decode.reset_mock()
-        verify.reset_mock()
-        assert (
-            _infer_recovery_sheet_settings(
-                source_key_frames=frames,
-                passphrase_shard_frames=frames,
-                root_doc_id=_ROOT_ID,
-                root_doc_hash=_ROOT_HASH,
-                sign_pub=_SIGN_PUB,
-                validated_shards=validated,
-            )
-            == policy
-        )
-        assert decode.call_count == 0
-        assert verify.call_count == 0

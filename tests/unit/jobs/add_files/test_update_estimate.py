@@ -4,54 +4,45 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Iterable
-from dataclasses import replace
 from pathlib import Path
 from random import Random
 from unittest.mock import patch
 
 import pytest
 
-from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
 from ethernity.app.desk.opening.open_backup import OpenBackup, read_backup
-from ethernity.app.desk.panels.add_facts import edit_update_files
+from ethernity.app.desk.panels.add_facts import (
+    UpdateCount,
+    count_update,
+    edit_update_files,
+    measure_update,
+    update_base,
+)
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.crypto import age_runtime
-from ethernity.extensions.staging import StagedExtensionPaths
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files import estimate as update_estimate
 from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.estimate import (
-    MadeUpdate,
-    UpdatePages,
     lay_out_update,
     make_update,
     update_settings,
 )
-from ethernity.jobs.add_files.models import (
-    EncryptedExtension,
-    ExtensionPublication,
-    PreparedAddFilesRun,
-)
-from ethernity.jobs.add_files.output_settings import resolve_add_files_output_settings
-from ethernity.jobs.add_files.prepare import (
-    encrypt_prepared_extension_document,
-    prepare_add_files_run,
-)
-from ethernity.jobs.add_files.rendering import extension_inputs
 from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.service import add_files
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.jobs.shared.source_files import source_files_version
-from ethernity.render.backend_dispatch import plan_document_summary
-from tests.support.backups import PASSPHRASE, encrypt_quickly, small_backup, write_codes
+from ethernity.qr.scan import scan_qr_payloads
+from tests.support.backups import FILES, PASSPHRASE, encrypt_quickly, small_backup, write_codes
 from tests.support.counting import CountedWork, Work, count_work, edit_in_place
-from tests.support.samples import DESIGNS, PAPER_NAMES
 
 pytestmark = pytest.mark.slow
 
 
 def _request(
     folder: Path, new: bytes, *, updates: int = 1, mode: UpdateMode = UpdateMode.CUMULATIVE
-) -> AddFilesRequest:
+) -> tuple[AddFilesRequest, OpenBackupSnapshot]:
     """Ask for an update of an opened backup that has this many updates already."""
 
     codes = folder / "codes.txt"
@@ -60,66 +51,47 @@ def _request(
     backup.load(BackupSource("export", (codes,)))
     backup.use_passphrase(PASSPHRASE)
     reading = backup.reading()
-    assert backup.store(reading, read_backup(reading))
+    snapshot = read_backup(reading)
+    assert backup.store(reading, snapshot)
     backup.say_newest_is_last()
     file = folder / "photo.bin"
     file.write_bytes(new)
     state = AddFilesRequest(config_path=DEFAULT_CONFIG_PATH, use_saved_base_dir=False)
     backup.activate("add_files", state)
     assert edit_update_files(state, (file,), True) is None
-    return state
+    return state, snapshot
 
 
-def _real_pages(prepared: PreparedAddFilesRun, encrypted: EncryptedExtension) -> UpdatePages:
-    """Lay out the documents as the run does, with their real contents and keys."""
-
-    output = resolve_add_files_output_settings(prepared)
-    nowhere = Path("unused.pdf")
-    paths = StagedExtensionPaths(nowhere, nowhere, (0, 0), (0, 0), nowhere, nowhere)
-    update = ExtensionPublication(prepared=prepared, encrypted=encrypted, paths=paths)
-    main, guide = extension_inputs(update, output_settings=output)
-    assert main.qr_payloads is not None
-    return UpdatePages(
-        update=plan_document_summary(main).page_count,
-        guide=plan_document_summary(guide).page_count,
-        codes=len(main.qr_payloads),
-    )
-
-
-@pytest.fixture(scope="module", params=PAPER_NAMES)
-def prepared_update(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> tuple[PreparedAddFilesRun, EncryptedExtension]:
-    # Reuse the same encrypted update across designs. Cover a different file size on each paper.
-    paper = request.param
-    size = {"A4": 40, "LETTER": 9_000, "A5": 60_000}[paper]
-    asked = _request(tmp_path_factory.mktemp("update"), Random(1).randbytes(size))
-    asked.paper_size = paper
-    prepared = prepare_add_files_run(asked)
-    return prepared, encrypt_prepared_extension_document(prepared)
-
-
-# Reuse identical QR images across designs, but plan every layout with the real payloads.
-@pytest.mark.usefixtures("reuse_qr_images")
-@pytest.mark.parametrize("design,density", [*((name, None) for name in DESIGNS), ("sentinel", 200)])
-def test_the_pages_are_those_of_the_real_documents(
-    prepared_update: tuple[PreparedAddFilesRun, EncryptedExtension],
-    design: str,
-    density: int | None,
+@pytest.mark.parametrize(
+    "design,paper,size,density,mode",
+    [
+        ("archive", "A4", 40, None, UpdateMode.CUMULATIVE),
+        ("sentinel", "LETTER", 3000, 200, UpdateMode.INCREMENTAL),
+        ("forge", "A5", 9000, None, UpdateMode.CUMULATIVE),
+    ],
+)
+def test_estimate_matches_the_published_update_and_guide(
+    tmp_path: Path, design: str, paper: str, size: int, density: int | None, mode: UpdateMode
 ) -> None:
-    prepared, encrypted = prepared_update
-    asked = prepared.request.model_copy(update={"design": design, "qr_chunk_size": density})
-    made = MadeUpdate(
-        encrypted_bytes=len(encrypted.ciphertext),
-        index=prepared.next_index,
-        root_doc_hash=prepared.source.chain.root_doc_hash,
-        update_mode=prepared.source.update_mode,
-        passphrase=prepared.source.passphrase,
-    )
+    request, _ = _request(tmp_path, Random(1).randbytes(size), mode=mode)
+    request.output_dir = tmp_path / "published"
+    request.design, request.paper_size, request.qr_chunk_size = design, paper, density
+    request.update_mode = None
+    kept = KeptSize()
+    made = make_update(request, kept)
+    assert make_update(request, kept) == made
+    assert made.passphrase == PASSPHRASE
+    assert made.update_mode == mode
+    assert made.root_doc_hash == small_backup(updates=1, mode=mode).original.doc_hash
+    estimate = lay_out_update(made, update_settings(request))
+    assert not request.output_dir.exists()
 
-    assert lay_out_update(made, update_settings(asked)) == _real_pages(
-        replace(prepared, request=asked), encrypted
-    )
+    result = add_files(request)
+    main, guide = result.documents
+    assert made.index == result.executed.index == 2
+    assert main.pages == estimate.update
+    assert guide.pages == estimate.guide
+    assert len(scan_qr_payloads([main.path])) == estimate.codes
 
 
 # With a size that was kept
@@ -131,13 +103,25 @@ def work(asked, monkeypatch: pytest.MonkeyPatch) -> CountedWork:
 
 
 @pytest.fixture
-def asked(tmp_path: Path, monkeypatch, remember_decryption) -> AddFilesRequest:
-    # Cache checks need a real, correctly sized update. The layout comparisons above
-    # exercise the production encryptor on all three document sizes.
+def opened(
+    tmp_path: Path, monkeypatch, remember_decryption
+) -> tuple[AddFilesRequest, OpenBackupSnapshot]:
+    # Only the cache tests use the faster encryptor.
     monkeypatch.setattr(age_runtime, "_encrypt_with_pyrage", encrypt_quickly)
     folder = tmp_path / ("m" * 90)
     folder.mkdir()
     return _request(folder, Random(2).randbytes(3_000), updates=0)
+
+
+@pytest.fixture
+def asked(opened: tuple[AddFilesRequest, OpenBackupSnapshot]) -> AddFilesRequest:
+    return opened[0]
+
+
+def _count(
+    request: AddFilesRequest, snapshot: OpenBackupSnapshot, kept: KeptSize | None = None
+) -> UpdateCount:
+    return count_update(request, snapshot, measure_update(request), kept=kept)
 
 
 def test_an_update_that_is_still_the_same_is_made_once(
@@ -199,13 +183,16 @@ _NOT_ON_WINDOWS = pytest.mark.skipif(sys.platform == "win32", reason="ctime is w
     ],
 )
 def test_a_kept_size_is_not_used_for_another_update(
-    asked: AddFilesRequest, change: Callable[[AddFilesRequest], AddFilesRequest]
+    asked: AddFilesRequest, change: Callable[[AddFilesRequest], AddFilesRequest], work: CountedWork
 ) -> None:
     kept = KeptSize()
     first = make_update(asked, kept)
+    assert work.take() == Work({"photo.bin": 1}, packs=1, keys=1)
     other = change(asked)
 
-    assert make_update(other, kept) == make_update(other) != first
+    made = make_update(other, kept)
+    assert work.take() == Work({path.name: 1 for path in other.input_paths}, packs=1, keys=1)
+    assert made == make_update(other) != first
 
 
 def test_a_kept_size_is_not_used_for_another_backup(asked: AddFilesRequest, tmp_path: Path) -> None:
@@ -214,7 +201,7 @@ def test_a_kept_size_is_not_used_for_another_backup(asked: AddFilesRequest, tmp_
     kept = KeptSize()
     first = make_update(asked, kept)
     (tmp_path / "later").mkdir()
-    later = _request(tmp_path / "later", b"", updates=1)
+    later, _ = _request(tmp_path / "later", b"", updates=1)
     # Only the backup is another one.
     later.input_paths = asked.input_paths
     later.base_dir = asked.base_dir
@@ -233,10 +220,9 @@ def test_a_kept_size_is_not_used_for_another_backup(asked: AddFilesRequest, tmp_
     "wrong",
     [
         {"passphrase": "another one 4471"},
-        {"expected_head_doc_hash": "ab" * 32, "allow_stale_head": False},
         {"expected_head_doc_hash": None, "allow_stale_head": False},
     ],
-    ids=["passphrase", "answer", "no answer"],
+    ids=["passphrase", "no answer"],
 )
 def test_a_kept_size_does_not_hide_that_the_update_can_not_be_made(
     asked: AddFilesRequest, wrong: dict[str, object]
@@ -255,24 +241,86 @@ def test_a_kept_size_does_not_hide_that_the_update_can_not_be_made(
     assert found.value.code == told.value.code
 
 
-@pytest.mark.parametrize("mode", UpdateMode, ids=str)
-def test_what_is_told_of_an_update_is_what_the_run_makes(tmp_path: Path, mode: UpdateMode) -> None:
-    """The first count makes the update, and the second one uses the kept size."""
-
+def test_changed_files_are_read_again(
+    opened: tuple[AddFilesRequest, OpenBackupSnapshot],
+    folder_change: tuple[Path, Callable[[], object]],
+    work: CountedWork,
+) -> None:
+    asked, snapshot = opened
+    folder, change = folder_change
+    asked.input_paths, asked.input_dirs = [], [folder]
     kept = KeptSize()
-    request = _request(tmp_path, Random(4).randbytes(3_000), mode=mode)
-    request.update_mode = None
-    real = prepare_add_files_run(request)
+    first = _count(asked, snapshot, kept)
+    assert first.plan is not None
+    assert work.take() == Work({"a.bin": 1, "b.bin": 1}, packs=1, keys=1)
 
-    made = make_update(request, kept)
-    assert make_update(request, kept) == made
-    assert (made.index, made.root_doc_hash, made.update_mode, made.passphrase) == (
-        real.next_index,
-        real.source.chain.root_doc_hash,
-        mode,
-        real.source.passphrase,
-    )
-    assert real.source.update_mode == mode
+    change()
+    asked.paper_size = "LETTER"
+    other = _count(asked, snapshot, kept)
+    assert work.take() == Work({path.name: 1 for path in folder.iterdir()}, packs=1, keys=1)
+    assert other.key != first.key
+    assert other == _count(asked, snapshot)
+    assert other.plan is not None
+    assert other.plan.documents[0].pages != first.plan.documents[0].pages
+
+
+def test_a_folder_that_becomes_the_original_changes_the_base(
+    opened: tuple[AddFilesRequest, OpenBackupSnapshot], tmp_path: Path
+) -> None:
+    asked, snapshot = opened
+    folder = tmp_path / "new"
+    folder.mkdir()
+    (folder / "new.bin").write_bytes(b"new")
+    asked.input_paths, asked.input_dirs = [], [folder]
+    kept = KeptSize()
+    first = _count(asked, snapshot, kept)
+    assert first.plan is not None and update_base(asked, snapshot) == tmp_path
+
+    (folder / "legal").mkdir()
+    for name in ("legal/will.txt", "legal/deed.txt"):
+        (folder / name).write_bytes(FILES[name])
+    asked.design = "ledger"
+    other = _count(asked, snapshot, kept)
+    assert other.key != first.key
+    assert update_base(asked, snapshot) == folder
+    assert other == _count(asked, snapshot)
+    assert other.plan is None and other.problem is not None
+    assert other.problem.code == "DELETE_NOT_SUPPORTED"
+
+
+@pytest.mark.parametrize("wrong", ["answer", "base dir", "mode"])
+def test_a_kept_count_reports_invalid_choices_and_recovers(
+    tmp_path: Path, wrong: str, monkeypatch: pytest.MonkeyPatch, remember_decryption
+) -> None:
+    monkeypatch.setattr(age_runtime, "_encrypt_with_pyrage", encrypt_quickly)
+    asked, snapshot = _request(tmp_path, b"another file", mode=UpdateMode.CUMULATIVE)
+    kept = KeptSize()
+    first = _count(asked, snapshot, kept)
+    assert first.plan is not None
+
+    changed = asked.model_copy()
+    if wrong == "answer":
+        changed.expected_head_doc_hash, changed.allow_stale_head = "ab" * 32, False
+        changed.design = "ledger"
+    elif wrong == "base dir":
+        changed.base_dir = tmp_path / "elsewhere"
+        changed.base_dir.mkdir()
+    else:
+        # The first update has already fixed this series to cumulative.
+        changed.update_mode = UpdateMode.INCREMENTAL
+
+    failed = _count(changed, snapshot, kept)
+    assert failed.key != first.key
+    assert failed.plan is None and failed.problem is not None
+    with pytest.raises(AddFilesError) as told:
+        make_update(changed)
+    assert failed.problem.code == told.value.code
+    if wrong == "mode":
+        assert failed.problem.code == "CHAIN_INVALID"
+    asked.update_mode = UpdateMode.CUMULATIVE
+    retry = _count(asked, snapshot, kept)
+    assert retry.key != failed.key and retry.plan == first.plan
+    assert retry == _count(asked, snapshot)
 
 
 def test_a_file_that_changes_while_the_update_is_made_is_read_again(

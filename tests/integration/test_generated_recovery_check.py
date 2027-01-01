@@ -19,68 +19,24 @@ from ethernity.app.desk.execution.recovery_check import (
     check_generated_recovery,
 )
 from ethernity.core.execution_control import OperationCancelled
-from ethernity.crypto import encrypt_bytes_with_passphrase
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.sharding import (
-    decode_shard_payload,
-    encode_shard_payload,
-    split_passphrase,
-    split_signing_seed,
-)
-from ethernity.crypto.signing import (
-    decode_auth_payload,
-    derive_public_key,
-    encode_auth_payload,
-)
-from ethernity.encoding.chunking import chunk_payload
-from ethernity.encoding.framing import Frame, FrameType
-from ethernity.formats.document_codec import build_single_file_manifest, encode_backup_document
+from ethernity.crypto.sharding import decode_shard_payload, encode_shard_payload
+from ethernity.crypto.signing import decode_auth_payload, encode_auth_payload
+from ethernity.encoding.framing import Frame
 from ethernity.jobs.shared.recovery import frame_inputs, keys, root_selection
 from ethernity.jobs.shared.recovery.frame_inputs import frames_from_payloads
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.planning import RecoveryPlan
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from tests.support.backups import auth_frame, shard_frame
+from tests.support.backups import FILES, PASSPHRASE, small_backup
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
-_PASSPHRASE = "generated-document-check-passphrase"
-_PAYLOAD = b"Recovered solely to check document data."
 
 
 @pytest.fixture(scope="module")
 def signed_frames() -> tuple[tuple[Frame, ...], tuple[Frame, ...], Frame]:
-    seed = b"\x33" * 32
-    public_key = derive_public_key(seed)
-    manifest = build_single_file_manifest("message.txt", _PAYLOAD, signing_seed=seed)
-    document = encode_backup_document(_PAYLOAD, manifest)
-    ciphertext, _ = encrypt_bytes_with_passphrase(document, passphrase=_PASSPHRASE)
-    doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    main = chunk_payload(
-        ciphertext,
-        doc_id=doc_id,
-        frame_type=FrameType.MAIN_DOCUMENT,
-        chunk_size=len(ciphertext),
-    )
-    auth = auth_frame(doc_hash, signing_seed=seed)
-    shares = split_passphrase(
-        _PASSPHRASE,
-        threshold=2,
-        shares=3,
-        doc_hash=doc_hash,
-        sign_priv=seed,
-        sign_pub=public_key,
-    )
-    sheets = tuple(shard_frame(share) for share in shares)
-    signing_share = split_signing_seed(
-        seed,
-        threshold=2,
-        shares=3,
-        doc_hash=doc_hash,
-        sign_priv=seed,
-        sign_pub=public_key,
-    )[0]
-    return (*main, auth), sheets, shard_frame(signing_share)
+    backup = small_backup()
+    return backup.signed, backup.sheets(), backup.signing_sheets(total=3)[0]
 
 
 @pytest.fixture
@@ -120,14 +76,14 @@ def test_generated_check_recovers_using_only_minimum_quorum_and_removes_plaintex
         )
     )
 
-    assert result.files == (("message.txt", len(_PAYLOAD)),)
-    assert result.file_count == 1
-    assert result.total_bytes == len(_PAYLOAD)
+    assert dict(result.files) == {name: len(data) for name, data in FILES.items()}
+    assert result.file_count == len(FILES)
+    assert result.total_bytes == sum(map(len, FILES.values()))
     assert result.recovery_sheet_count == 2
     recover.assert_called_once()
     plan = recover.call_args.args[0]
     assert plan.shard_frames == sheets[:2]
-    assert plan.passphrase == _PASSPHRASE
+    assert plan.passphrase == PASSPHRASE
     assert (*plan.main_frames, *plan.auth_frames) == main
     assert temporary_checks
 
@@ -142,8 +98,8 @@ def test_generated_check_requires_deliberate_passphrase_when_no_sheets_are_suppl
         check_generated_recovery(document)
 
     assert not temporary_checks
-    result = check_generated_recovery(replace(document, passphrase=_PASSPHRASE))
-    assert result.file_count == 1
+    result = check_generated_recovery(replace(document, passphrase=PASSPHRASE))
+    assert result.file_count == len(FILES)
     assert result.recovery_sheet_count == 0
 
 
@@ -154,7 +110,7 @@ def test_generated_check_rejects_under_quorum_even_when_a_cached_phrase_is_avail
     _scan_frames(monkeypatch, (*main, sheets[0]))
 
     with pytest.raises(ValueError, match="at least 2"):
-        check_generated_recovery(replace(document, passphrase=_PASSPHRASE))
+        check_generated_recovery(replace(document, passphrase=PASSPHRASE))
 
     assert not temporary_checks
 
@@ -305,14 +261,14 @@ def test_generated_check_rejects_empty_recovery_results_and_removes_temporary_st
 
 
 def test_prompt_retry_reuses_scanning_and_authentication_with_a_fresh_check_session(
-    signed_frames,
-    temporary_checks,
-    document,
+    temporary_checks, document
 ) -> None:
-    main, _, _ = signed_frames
+    fixture = _FIXTURES / "v1_0/golden/raw/file_no_shard"
+    main = frames_from_payloads(str(fixture / "main_payloads.txt"))
+    snapshot = json.loads((fixture / "snapshot.json").read_text(encoding="utf-8"))
     session = RecoverySession()
     with (
-        mock.patch.object(frame_inputs, "frames_from_scan", return_value=list(main)) as scan,
+        mock.patch.object(frame_inputs, "frames_from_scan", return_value=main) as scan,
         mock.patch.object(
             root_selection,
             "import_recovery_documents",
@@ -323,9 +279,12 @@ def test_prompt_retry_reuses_scanning_and_authentication_with_a_fresh_check_sess
         with pytest.raises(GeneratedRecoveryPassphraseRequired):
             check_generated_recovery(document, session=session)
         result = check_generated_recovery(
-            replace(document, passphrase=_PASSPHRASE), session=session
+            replace(document, passphrase=snapshot["passphrase"]), session=session
         )
+        [file] = snapshot["manifest_projection"]["files"]
+        assert result.files == ((file["path"], file["size"]),)
         assert result.file_count == 1
+        assert result.total_bytes == file["size"]
         assert scan.call_count == 1
         assert imports.call_count == 1
         assert auth.call_count == 1

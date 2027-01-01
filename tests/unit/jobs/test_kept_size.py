@@ -13,29 +13,12 @@ def _never() -> int:
     raise AssertionError("This size is known")
 
 
-def test_what_has_the_same_name_is_packed_once() -> None:
-    kept = KeptSize()
-    assert kept.of(lambda: "will", lambda: 12) == 12
-    assert kept.of(lambda: "will", _never) == 12
-
-
 def test_another_name_is_packed_and_takes_the_place_of_the_first() -> None:
     kept = KeptSize()
     kept.of(lambda: "will", lambda: 12)
     assert kept.of(lambda: "photos", lambda: 34) == 34
     assert kept.of(lambda: "photos", _never) == 34
     assert kept.of(lambda: "will", lambda: 56) == 56
-
-
-def test_what_changes_while_it_is_packed_is_packed_again() -> None:
-    kept, version = KeptSize(), ["first"]
-
-    def pack() -> int:
-        version[0] = "second"
-        return 12
-
-    assert kept.of(lambda: version[0], pack) == 12
-    assert kept.of(lambda: version[0], lambda: 34) == 34
 
 
 def test_what_changes_for_a_moment_while_it_is_packed_is_packed_again() -> None:

@@ -8,25 +8,20 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.config import AppConfig
 from ethernity.core.execution_control import (
     ExecutionControl,
     OperationCancelled,
     execution_session,
 )
-from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
 from ethernity.crypto import sharding, signing
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.sharding import ShardPayload
 from ethernity.encoding.framing import Frame, encode_frame
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.backup.service import create_backup
 from ethernity.jobs.shared import backup as execution, events
-from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.events import KeyCheck, Phase, SheetRead
-from ethernity.jobs.shared.file_inputs import InputFile
-from ethernity.qr.codec import QrConfig
-from ethernity.render.service import RenderService
-from ethernity.render.types import DocumentOrigin
-from tests.support.backups import shard_frame
+from tests.support.backups import SETTINGS, shard_frame
 
 PASSPHRASE = "test passphrase"
 DOCUMENT = b"the files of the backup"
@@ -143,25 +138,17 @@ def staged(tmp_path: Path) -> Staged:
     return Staged(tmp_path, ciphertext, doc_id, doc_hash, auth_frame)
 
 
-def test_each_sheet_that_was_needed_is_told_then_the_key_then_the_backup(
-    staged: Staged, heard: Heard
-) -> None:
-    staged.with_sheets(staged.split(needed=2, sheets=3)).test(heard)
+def test_a_sheet_is_told_by_its_own_number(staged: Staged, heard: Heard) -> None:
+    first, second, third = staged.split(needed=2, sheets=3)
+
+    staged.with_sheets([third, first, second]).test(heard)
 
     assert heard.reports == [
-        SheetRead(1, 2, number=1),
-        SheetRead(2, 2, number=2),
+        SheetRead(1, 2, number=3),
+        SheetRead(2, 2, number=1),
         KeyCheck.KEY,
         KeyCheck.OPEN,
     ]
-
-
-def test_a_sheet_is_told_by_its_own_number(staged: Staged, heard: Heard) -> None:
-    first, _, third = staged.split(needed=2, sheets=3)
-
-    staged.with_sheets([third, first]).test(heard)
-
-    assert heard.reports[:2] == [SheetRead(1, 2, number=3), SheetRead(2, 2, number=1)]
 
 
 def test_a_backup_without_sheets_tells_only_that_it_is_open(staged: Staged, heard: Heard) -> None:
@@ -357,71 +344,6 @@ def test_a_backup_that_does_not_open_or_is_not_signed_is_not_told(
     assert heard.reports == ([SheetRead(1, 1, number=1), KeyCheck.KEY] if with_sheets else [])
 
 
-def test_a_quorum_that_nobody_asked_to_hear_of_is_silent(staged: Staged, heard: Heard) -> None:
-    paths = staged.with_sheets(staged.split(needed=2, sheets=3)).shard_paths
-
-    with events.event_session(heard):
-        shares = execution._read_staged_shard_quorum(
-            list(paths),
-            doc_id=staged.doc_id,
-            doc_hash=staged.doc_hash,
-            sign_pub=SIGN_PUB,
-            qr_payload_codec="raw",
-        )
-
-    assert [share.share_index for share in shares] == [1, 2]
-    assert heard.reports == []
-
-
-# The whole backup, without its drawing
-
-
-@dataclass
-class Backup:
-    """Runs a whole backup, with files that hold only the codes in place of its PDFs."""
-
-    folder: Path
-    heard: Heard
-    control: ExecutionControl
-    service: object = None
-
-    def render(self, **arguments: object) -> tuple[list[str], list[str]]:
-        self.service = arguments["render_service"]
-        folder = Path(str(arguments["output_dir"]))
-        (folder / "qr_document.pdf").write_bytes(b"pdf")
-        shards = arguments["shard_payloads"]
-        doc_id = arguments["doc_id"]
-        assert isinstance(shards, list) and isinstance(doc_id, bytes)
-        return write_sheets(folder, shards, doc_id), []
-
-    def run(self) -> BackupResult:
-        with execution_session(self.control), events.event_session(self.heard):
-            return execution.run_backup(
-                input_files=[InputFile(None, "hello.txt", b"hello", 0)],
-                output_dir=str(self.folder),
-                plan=DocumentPlan(
-                    sealed=False,
-                    sharding=ShardingConfig(2, 3),
-                    signing_seed_mode=SigningSeedMode.EMBEDDED,
-                ),
-                passphrase=PASSPHRASE,
-                config=AppConfig(
-                    design_name="sentinel",
-                    paper_size="A4",
-                    qr_config=QrConfig(),
-                    qr_chunk_size=1024,
-                ),
-                render_origin=DocumentOrigin(kind="root_backup"),
-            )
-
-
-@pytest.fixture
-def backup(tmp_path: Path, heard: Heard, monkeypatch: pytest.MonkeyPatch) -> Backup:
-    backup = Backup(tmp_path / "saved", heard, ExecutionControl())
-    monkeypatch.setattr(execution, "_render_all_documents", backup.render)
-    return backup
-
-
 ALL_REPORTS = [
     SheetRead(1, 2, number=1),
     SheetRead(2, 2, number=2),
@@ -430,68 +352,58 @@ ALL_REPORTS = [
 ]
 
 
-def test_a_backup_that_nobody_stops_is_saved_after_its_test(backup: Backup) -> None:
-    result = backup.run()
+@pytest.fixture
+def backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BackupRequest:
+    """Keep the staged carriers and credential checks, omitting only the PDF drawing."""
 
-    assert backup.heard.reports == ALL_REPORTS
-    assert backup.heard.phases[-2:] == [Phase.VERIFY, Phase.SAVE]
-    assert [folder.name for folder in backup.folder.iterdir()] == [f"backup-{result.doc_id.hex()}"]
+    def render(*, output_dir, shard_payloads, doc_id, **_kwargs):
+        return write_sheets(Path(output_dir), shard_payloads, doc_id), []
+
+    monkeypatch.setattr(execution, "_render_all_documents", render)
+    note = tmp_path / "note.txt"
+    note.write_text("hello", encoding="utf-8")
+    return BackupRequest(
+        input_paths=[note],
+        output_dir=tmp_path / "saved",
+        config_path=SETTINGS,
+        passphrase=PASSPHRASE,
+    )
 
 
-@pytest.mark.parametrize("report", (0, 1, 2, 3), ids=("shard 1", "shard 2", "key", "backup"))
-def test_a_stop_at_any_report_of_the_test_saves_nothing(
-    backup: Backup, monkeypatch: pytest.MonkeyPatch, report: int
+@pytest.mark.parametrize("stop", [Phase.VERIFY, ALL_REPORTS[0], KeyCheck.KEY, KeyCheck.OPEN])
+def test_stop_during_key_check_saves_nothing(
+    backup: BackupRequest, heard: Heard, stop: events.Event
 ) -> None:
-    tell = events.report
+    control = ExecutionControl()
 
-    def stop_then_tell(event: events.Event) -> None:
-        if event == ALL_REPORTS[report]:
-            assert backup.control.request_cancel()
-        tell(event)
+    def cancel(event: events.Event) -> None:
+        heard(event)
+        if event == stop:
+            assert control.request_cancel()
 
-    monkeypatch.setattr(events, "report", stop_then_tell)
+    with (
+        execution_session(control),
+        events.event_session(cancel),
+        pytest.raises(OperationCancelled),
+    ):
+        create_backup(backup)
 
-    with pytest.raises(OperationCancelled):
-        backup.run()
-
-    assert backup.heard.reports == ALL_REPORTS[:report]
-    assert Phase.SAVE not in backup.heard.phases
-    assert list(backup.folder.iterdir()) == []
+    count = 0 if stop == Phase.VERIFY else ALL_REPORTS.index(stop) + 1
+    assert heard.reports == ALL_REPORTS[:count]
+    assert Phase.SAVE not in heard.phases
+    assert backup.output_dir is not None and not list(backup.output_dir.iterdir())
 
 
-def test_a_stop_after_the_backup_was_opened_still_saves_nothing(
-    backup: Backup, monkeypatch: pytest.MonkeyPatch
+def test_a_failed_test_saves_nothing(
+    backup: BackupRequest, heard: Heard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tell = events.report
-
-    def tell_then_stop(event: events.Event) -> None:
-        tell(event)
-        if event is KeyCheck.OPEN:
-            assert backup.control.request_cancel()
-
-    monkeypatch.setattr(events, "report", tell_then_stop)
-
-    with pytest.raises(OperationCancelled):
-        backup.run()
-
-    assert backup.heard.reports == ALL_REPORTS
-    assert Phase.SAVE not in backup.heard.phases
-    assert list(backup.folder.iterdir()) == []
-
-
-def test_a_failed_test_saves_nothing(backup: Backup, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sharding, "recover_passphrase", lambda _shares: "another passphrase")
 
-    with pytest.raises(ValueError, match="does not recover the backup passphrase"):
-        backup.run()
+    with (
+        events.event_session(heard),
+        pytest.raises(ValueError, match="does not recover the backup passphrase"),
+    ):
+        create_backup(backup)
 
-    assert backup.heard.reports == ALL_REPORTS[:2]
-    assert list(backup.folder.iterdir()) == []
-
-
-def test_the_pages_of_a_backup_are_reported_when_drawn_and_when_checked(backup: Backup) -> None:
-    backup.run()
-
-    assert isinstance(backup.service, RenderService)
-    assert backup.service.on_page is events.report_render_page
-    assert backup.service.on_checked_page is events.report_checked_page
+    assert heard.reports == ALL_REPORTS[:2]
+    assert backup.output_dir is not None and not list(backup.output_dir.iterdir())

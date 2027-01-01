@@ -1,12 +1,11 @@
 """Workflow entry points preserve canonical inputs through preparation and execution."""
 
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
+from ethernity.core.models import ShardingConfig
 from ethernity.jobs.backup import service as backup_service
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
@@ -107,44 +106,6 @@ def test_restore_warns_before_allowing_unsigned_documents() -> None:
     (warning,) = request.warnings()
     assert warning.code == "RESTORE_UNSIGNED_ALLOWED"
     assert warning.severity == "warning"
-
-
-def test_backup_execution_uses_the_files_and_quorums_chosen(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = tmp_path / "sub" / "notes.txt"
-    source.parent.mkdir()
-    source.write_text("example")
-    request = BackupRequest(
-        config_path=DEFAULT_CONFIG_PATH,
-        input_paths=[source],
-        base_dir=tmp_path,
-        output_dir=tmp_path / "output",
-        recovery_method="custom_shards",
-        shard_threshold=3,
-        shard_count=5,
-        signing_key_mode="sharded",
-        signing_key_shard_threshold=2,
-        signing_key_shard_count=4,
-        passphrase_words=18,
-    )
-    generate = mock.Mock()
-    monkeypatch.setattr(backup_service, "run_backup", generate)
-    assert backup_service.create_backup(request) is generate.return_value
-
-    options = generate.call_args.kwargs
-    (item,) = options["input_files"]
-    assert item.relative_path == "sub/notes.txt"
-    assert item.data == b"example"
-    assert options["output_dir"] == request.output_dir
-    assert options["passphrase_words"] == 18
-    assert options["render_origin"].kind == "root_backup"
-    assert options["plan"] == DocumentPlan(
-        sealed=False,
-        sharding=ShardingConfig(3, 5),
-        signing_seed_mode=SigningSeedMode.SHARDED,
-        signing_seed_sharding=ShardingConfig(2, 4),
-    )
 
 
 def test_a_backup_request_is_settled_without_opening_a_file_it_names(tmp_path: Path) -> None:

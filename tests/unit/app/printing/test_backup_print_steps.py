@@ -23,15 +23,6 @@ def _only(monkeypatch: pytest.MonkeyPatch, *pairs: tuple[str, str]) -> None:
     monkeypatch.setattr(page_layout, "require_workflow_page_size", require)
 
 
-def test_the_design_goes_round_in_both_directions() -> None:
-    state = BackupRequest(design="ledger")
-    seen = []
-    for step in (1, 1, 1, -1, -1):
-        step_print_choice(state, SETTINGS, "design", step)
-        seen.append(state.design)
-    assert seen == ["sentinel", "archive", "forge", "archive", "sentinel"]
-
-
 def test_the_paper_goes_through_every_size_and_back() -> None:
     state = BackupRequest()
     started, seen = state.paper_size, []

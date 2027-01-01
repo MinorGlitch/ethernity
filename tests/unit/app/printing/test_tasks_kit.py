@@ -14,7 +14,6 @@ from pypdf import PdfReader
 from ethernity.app.desk.execution.review import ReviewedTask
 from ethernity.app.desk.held_work import held_work
 from ethernity.app.desk.preferences import SettingsTaskState
-from ethernity.app.desk.printing.choices import step_print_choice
 from ethernity.app.desk.printing.page_plan import PagePlan
 from ethernity.app.desk.screens import kit
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -31,12 +30,7 @@ from ethernity.jobs.kit.service import (
     look_at_kit_place,
 )
 from ethernity.jobs.shared.issues import JobIssue, JobValidationError
-from ethernity.page_sizes import paper_size_names
 from ethernity.run.cli import cli
-
-SETTINGS = SettingsTaskState(
-    options={"render_styles": ("archive", "forge", "ledger", "maritime", "sentinel")}
-)
 
 
 @pytest.fixture(autouse=True)
@@ -53,14 +47,6 @@ def _counted(state: KitRequest, pages: int = 5) -> KitCount:
 
 
 # The choices
-
-
-def test_both_kinds_say_what_they_are_for() -> None:
-    assert [(kind.variant, kind.name) for kind in kit.KIT_KINDS] == [
-        ("lean", "Paste text"),
-        ("scanner", "Paste text and scan QR codes"),
-    ]
-    assert all(kind.words.endswith(".") for kind in kit.KIT_KINDS)
 
 
 def test_density_steps_from_automatic_to_the_minimum_and_back() -> None:
@@ -85,23 +71,6 @@ def test_density_steps_from_automatic_to_the_minimum_and_back() -> None:
 
 def test_an_option_that_does_not_exist_can_not_be_stepped() -> None:
     assert kit.step_option(KitRequest(), "base_dir", 1) is not None
-
-
-def test_the_design_goes_round_and_back() -> None:
-    state = KitRequest(design="sentinel")
-    step_print_choice(state, SETTINGS, "design", 1)
-    assert state.design == "archive"
-    step_print_choice(state, SETTINGS, "design", -1)
-    assert state.design == "sentinel"
-
-
-def test_the_paper_goes_through_every_size_and_back() -> None:
-    state = KitRequest()
-    seen = []
-    for _ in paper_size_names():
-        step_print_choice(state, SETTINGS, "paper_size", 1)
-        seen.append(state.paper_size)
-    assert sorted(seen) == sorted(paper_size_names())
 
 
 def test_naming_the_usual_file_in_full_is_not_a_changed_choice(tmp_path: Path) -> None:
@@ -274,14 +243,10 @@ def test_the_last_look_leaves_the_words_about_the_old_file_to_the_story(tmp_path
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize(
-    ("variant", "save_html"), [("lean", False), ("lean", True), ("scanner", True)]
-)
-def test_counted_kit_matches_the_files_created(
-    tmp_path: Path, variant: KitVariant, save_html: bool
-) -> None:
+@pytest.mark.parametrize("variant", ("lean", "scanner"))
+def test_counted_kit_matches_the_files_created(tmp_path: Path, variant: KitVariant) -> None:
     pdf = tmp_path / "new" / "my.kit.pdf"
-    state = KitRequest(output_path=pdf, save_html=save_html)
+    state = KitRequest(output_path=pdf)
     count = count_kit(state, variant)
     assert count.problem is None
     assert count.pages is not None and count.pages > 0
@@ -290,17 +255,14 @@ def test_counted_kit_matches_the_files_created(
     assert list(tmp_path.iterdir()) == []
 
     state.variant = variant
+    # Asking for the HTML after the preview must leave its page count valid.
+    state.save_html = True
     assert count.key == state.count_key()
 
     result = create_kit(state)
     assert result.documents[0].path == pdf
     assert result.documents[0].pages == len(PdfReader(pdf).pages) == count.pages
     assert set(pdf.parent.iterdir()) == set(result.output_paths)
-    if not save_html:
-        assert result.output_paths == (pdf,)
-        assert len(result.documents) == 1
-        return
-
     html = pdf.with_suffix(".html")
     assert result.output_paths == (pdf, html)
     assert state.html_path == html

@@ -21,10 +21,11 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from pypdf import PdfWriter
 
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.signing import AuthPayload
-from ethernity.encoding.framing import Frame, FrameType, encode_frame
+from ethernity.encoding.framing import Frame, encode_frame
+from ethernity.extensions import resources
 from ethernity.extensions.staging import extension_output_directory_name
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files import prepare
@@ -35,16 +36,13 @@ from ethernity.jobs.add_files.document_validation import (
 from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.execution import assess_prepared_add_files
 from ethernity.jobs.add_files.prepare import (
-    encrypt_prepared_extension_document,
     prepare_add_files_run,
 )
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.shared import issue_codes
-from ethernity.jobs.shared.recovery.frame_inputs import FrameInputResult
-from ethernity.render.errors import RenderValidationError
 from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL, MAIN_FALLBACK_LABEL
 from ethernity.render.types import FallbackSummary
-from tests.support.backups import FILES, frame, small_backup
+from tests.support.backups import FILES, frame, small_backup, write_scans
 
 
 def _fallback_summary(*frames: Frame) -> FallbackSummary:
@@ -123,23 +121,29 @@ def test_update_directory_name_rejects_short_root_fingerprint() -> None:
         extension_output_directory_name(b"r" * 8, 1)
 
 
-def test_assessment_encrypts_the_selected_file_for_the_authenticated_chain(addition):
+def test_assessment_applies_limits_to_the_new_document_and_combined_bytes(addition, monkeypatch):
     prepared = prepare_add_files_run(addition)
-    with mock.patch.object(
-        prepare, "require_chain_resource_limits", wraps=prepare.require_chain_resource_limits
-    ) as limits:
-        encrypted = encrypt_prepared_extension_document(prepared)
-    before, after = limits.call_args_list
     source = prepared.source
-    assert (
-        before.kwargs["document_count"]
-        == after.kwargs["document_count"]
-        == source.document_count + 1
-    )
-    assert before.kwargs["total_ciphertext_bytes"] == source.ciphertext_bytes
-    assert after.kwargs["total_ciphertext_bytes"] == source.ciphertext_bytes + len(
-        encrypted.ciphertext
-    )
+    monkeypatch.setattr(resources, "MAX_RECOVERY_DOCUMENTS", source.document_count)
+    with monkeypatch.context() as before:
+        before.setattr(
+            prepare, "encrypt_bytes_with_passphrase", lambda *a, **k: pytest.fail("over limit")
+        )
+        with pytest.raises(ValueError, match=f"{source.document_count + 1} recovery documents"):
+            assess_prepared_add_files(prepared)
+
+    monkeypatch.setattr(resources, "MAX_RECOVERY_DOCUMENTS", source.document_count + 1)
+    monkeypatch.setattr(resources, "MAX_RECOVERY_CIPHERTEXT_BYTES", source.ciphertext_bytes)
+    with pytest.raises(ValueError, match="aggregate ciphertext bytes"):
+        assess_prepared_add_files(prepared)
+
+
+def test_assessment_encrypts_the_selected_file_without_creating_output(addition, tmp_path):
+    addition.output_dir = tmp_path / "new-parent" / "chosen-output"
+    prepared = prepare_add_files_run(addition)
+    source = prepared.source
+    encrypted = assess_prepared_add_files(prepared).encrypted
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["carrier.txt", "source.txt"]
     document = encrypted.built.document
     assert document.header.parent_doc_hash == source.chain.head_doc_hash
     assert document.header.index == prepared.next_index
@@ -151,105 +155,51 @@ def test_assessment_encrypts_the_selected_file_for_the_authenticated_chain(addit
     )
 
 
-def test_main_carrier_rejects_missing_auth() -> None:
-    ciphertext = b"enc:extension"
-    doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    main = frame(ciphertext)
-    with mock.patch(
-        "ethernity.jobs.add_files.document_validation.recovery_frames_from_scan",
-        return_value=FrameInputResult(frames=(main,)),
-    ):
-        with pytest.raises(AddFilesError) as caught:
-            validate_main_document(
-                path=Path("recovery.pdf"),
-                expected_doc_id=doc_id,
-                expected_doc_hash=doc_hash,
-                expected_sign_pub=b"\x44" * 32,
-                require_auth=True,
-            )
-    assert caught.value.code == issue_codes.EXTENSION_MAIN_CARRIER_INVALID
-    assert "missing auth payload" in str(caught.value)
-
-
-def test_recovery_document_validates_the_fallback_summary() -> None:
-    ciphertext = b"enc:extension"
-    doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    auth = frame(b"auth", frame_type=FrameType.AUTH, doc_id=doc_id)
-    main = frame(ciphertext)
-    reader = object()
-    summary = _fallback_summary(auth, main)
-    with (
-        mock.patch(
-            "ethernity.jobs.add_files.document_validation._validate_recovery_document_pdf",
-            return_value=reader,
-        ),
-        mock.patch(
-            "ethernity.jobs.add_files.document_validation.validate_fallback_text_in_pdf"
-        ) as validate_text,
-        mock.patch(
-            "ethernity.jobs.add_files.document_validation.resolve_required_auth_payload",
-            return_value=(
-                AuthPayload(1, doc_hash, b"\x44" * 32, b"\x55" * 64),
-                "verified",
-            ),
-        ),
-    ):
-        validate_recovery_document(
-            path=Path("recovery.pdf"),
-            frames=(auth, main),
-            fallback_summary=summary,
-            expected_doc_id=doc_id,
-            expected_doc_hash=doc_hash,
-            expected_sign_pub=b"\x44" * 32,
-            require_auth=True,
-        )
-    args = validate_text.call_args.kwargs
-    assert args["reader"] is reader
-    assert args["fallback_summary"] is summary
-    assert [(s.label, s.frame) for s in args["fallback_sections"]] == [
-        (AUTH_FALLBACK_LABEL, auth),
-        (MAIN_FALLBACK_LABEL, main),
-    ]
-
-
-def test_recovery_document_requires_a_fallback_summary() -> None:
-    ciphertext = b"enc:extension"
-    doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
-    main = frame(ciphertext)
-    with mock.patch(
-        "ethernity.jobs.add_files.document_validation._validate_recovery_document_pdf",
-        return_value=object(),
-    ):
-        with pytest.raises(AddFilesError) as caught:
-            validate_recovery_document(
-                path=Path("recovery.pdf"),
-                frames=(main,),
-                fallback_summary=None,
-                expected_doc_id=doc_id,
-                expected_doc_hash=doc_hash,
-                expected_sign_pub=b"\x44" * 32,
-                require_auth=True,
-            )
-    assert caught.value.code == issue_codes.EXTENSION_MAIN_CARRIER_INVALID
-    assert "missing fallback render summary" in str(caught.value)
-
-
-def test_recovery_document_wraps_pdf_validation_errors() -> None:
-    with (
-        mock.patch(
-            "ethernity.jobs.add_files.document_validation.validate_pdf_has_pages",
-            side_effect=RenderValidationError("invalid PDF"),
-        ),
-        pytest.raises(AddFilesError) as caught,
-    ):
-        validate_recovery_document(
-            path=Path("recovery.pdf"),
-            frames=(),
-            fallback_summary=None,
-            expected_doc_id=b"d" * 8,
-            expected_doc_hash=b"h" * 32,
-            expected_sign_pub=b"p" * 32,
+def test_main_carrier_rejects_missing_auth(tmp_path: Path) -> None:
+    document = small_backup().original
+    source = write_scans(tmp_path / "scans", pages=document.pages)
+    with pytest.raises(AddFilesError, match="missing auth payload") as caught:
+        validate_main_document(
+            path=source,
+            expected_doc_id=document.signature.doc_id,
+            expected_doc_hash=document.doc_hash,
+            expected_sign_pub=document.signer,
             require_auth=True,
         )
     assert caught.value.code == issue_codes.EXTENSION_MAIN_CARRIER_INVALID
-    assert "invalid PDF" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "failure,message",
+    [
+        ("unreadable", "recovery.pdf is invalid"),
+        ("no summary", "missing fallback render summary"),
+        ("blank page", "missing the .* fallback section label"),
+    ],
+)
+def test_invalid_recovery_pdf_is_a_carrier_failure(
+    tmp_path: Path, failure: str, message: str
+) -> None:
+    document = small_backup().original
+    frames = (document.signature, frame(document.ciphertext))
+    path = tmp_path / "recovery.pdf"
+    if failure == "unreadable":
+        path.write_bytes(b"damaged PDF")
+    else:
+        writer = PdfWriter()
+        writer.add_blank_page(width=400, height=600)
+        writer.write(path)
+
+    with pytest.raises(AddFilesError, match=message) as caught:
+        validate_recovery_document(
+            path=path,
+            frames=frames,
+            fallback_summary=None if failure == "no summary" else _fallback_summary(*frames),
+            expected_doc_id=document.signature.doc_id,
+            expected_doc_hash=document.doc_hash,
+            expected_sign_pub=document.signer,
+            require_auth=True,
+        )
+    assert caught.value.code == issue_codes.EXTENSION_MAIN_CARRIER_INVALID
+    if failure == "unreadable":
+        assert caught.value.details["path"] == str(path)

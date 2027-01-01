@@ -1,27 +1,28 @@
 """Backup documents validate in order and report only completed work."""
 
+from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock
+from random import Random
 
 import pytest
 
+from ethernity.app.desk.printing.page_plan import count_backup
 from ethernity.config import AppConfig
 from ethernity.core.execution_control import (
     ExecutionControl,
     OperationCancelled,
     execution_session,
 )
-from ethernity.crypto import sharding
-from ethernity.jobs.shared import backup as execution, events, shard_rendering
+from ethernity.crypto import age_runtime, sharding
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.backup.service import create_backup
+from ethernity.jobs.shared import backup as execution, events
+from ethernity.jobs.shared.recovery.inputs import load_shard_frames
 from ethernity.qr.codec import QrConfig
+from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render.errors import RenderValidationError
-from ethernity.render.types import (
-    DocumentOrigin,
-    RenderedDocumentSummary,
-    RenderInputs,
-    RenderResult,
-)
+from ethernity.render.types import RenderInputs, RenderResult
+from tests.support.backups import SETTINGS, encrypt_quickly
 
 
 @pytest.mark.parametrize("requested", (1024, 2048))
@@ -45,173 +46,129 @@ def test_qr_reduction_reports_the_effective_size_only_when_needed(requested: int
 
 
 @pytest.fixture
-def render_sequence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    origin = DocumentOrigin(kind="root_backup")
-
-    def inputs(doc_type: str, **context: object) -> RenderInputs:
-        return RenderInputs(
-            frames=(),
-            output_path=tmp_path / f"{doc_type}.pdf",
-            context=context,
-            doc_type=doc_type,
-            origin=origin,
-            render_qr=False,
-            render_fallback=False,
-        )
-
-    qr = inputs("main")
-    recovery = inputs("recovery")
-    kit = inputs("kit_index", inventory_rows=[{"component_id": "root-123"}])
-
-    def render_document(document: RenderInputs) -> RenderResult:
-        if document is kit:
-            assert document.context["kit_qr_page_count"] == 4
-        return RenderResult(
-            document_summary=RenderedDocumentSummary(
-                output_path=str(document.output_path),
-                doc_type=document.doc_type,
-                frame_digests=(),
-                encoded_payload_count=0,
-                physical_qr_count=0,
-                page_count=4,
-            )
-        )
-
-    renderer = Mock(side_effect=render_document)
-    validator = Mock()
-    shard_renderer = Mock(
-        side_effect=lambda shard, **_kwargs: str(
-            tmp_path / f"{shard.key_type}-{shard.share_index}.pdf"
-        )
-    )
-    monkeypatch.setattr(execution.backend_dispatch, "render_frames_to_pdf", renderer)
-    monkeypatch.setattr(execution, "validate_rendered_pdf_document", validator)
-    monkeypatch.setattr(shard_rendering, "render_shard_document", shard_renderer)
-    return SimpleNamespace(
-        args={
-            "qr_inputs": qr,
-            "recovery_inputs": recovery,
-            "kit_index_inputs": kit,
-            "shard_payloads": [],
-            "signing_key_shard_payloads": [],
-            "doc_id": b"d" * 8,
-            "output_dir": str(tmp_path),
-            "render_service": Mock(),
-            "qr_payload_codec": "raw",
-            "origin": origin,
-        },
-        renderer=renderer,
-        validator=validator,
-        shard_renderer=shard_renderer,
-        heard=[],
+def backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BackupRequest:
+    # Exercise the actual PDFs and staged credential checks without paying for key derivation.
+    monkeypatch.setattr(age_runtime, "_encrypt_with_pyrage", encrypt_quickly)
+    note = tmp_path / "sub" / "note.bin"
+    note.parent.mkdir()
+    note.write_bytes(Random(7).randbytes(1800))
+    return BackupRequest(
+        input_paths=[note],
+        base_dir=tmp_path,
+        config_path=SETTINGS,
+        output_dir=tmp_path / "saved",
+        qr_chunk_size=200,
+        recovery_method="custom_shards",
+        shard_threshold=3,
+        signing_key_mode="sharded",
+        signing_key_shard_threshold=1,
+        signing_key_shard_count=2,
+        passphrase_words=18,
     )
 
 
-@pytest.mark.parametrize("include_index", (False, True))
-def test_render_sequence_validates_documents_and_orders_both_shard_groups(
-    render_sequence, include_index: bool
+@pytest.mark.slow
+def test_backup_reports_checked_pages_and_publishes_the_chosen_quorums(
+    backup: BackupRequest,
 ) -> None:
-    sequence = render_sequence
-    args = sequence.args
-    seed, public_key = execution.signing_module.generate_signing_keypair()
-    for field, split, secret in (
-        ("shard_payloads", sharding.split_passphrase, "test passphrase"),
-        ("signing_key_shard_payloads", sharding.split_signing_seed, seed),
+    plan = count_backup(backup).plan
+    assert plan is not None
+    heard: list[events.Event] = []
+    with events.event_session(heard.append):
+        result = create_backup(backup)
+
+    assert events.LoadedFiles((("sub/note.bin", 1800),)) in heard
+    assert result.qr_path.parent.parent == backup.output_dir
+    assert [doc.kind for doc in result.documents] == [
+        "backup",
+        "guide",
+        "inventory",
+        "sheet",
+        "sheet",
+        "sheet",
+        "signing_sheet",
+        "signing_sheet",
+    ]
+    assert [(item.kind, item.pages) for item in result.documents] == [
+        (doc.kind, doc.pages) for doc in plan.documents
+    ]
+    assert len(scan_qr_payloads([result.qr_path])) == plan.documents[0].codes
+    sheets = [
+        sharding.decode_shard_payload(frame.data)
+        for frame in load_shard_frames([], result.shard_paths)
+    ]
+    assert len(sharding.recover_passphrase(sheets).split()) == 18
+    assert [sheet.threshold for sheet in sheets] == [3, 3, 3]
+    signing = load_shard_frames([], result.signing_key_shard_paths)
+    assert [sharding.decode_shard_payload(frame.data).threshold for frame in signing] == [1, 1]
+
+    total = len(result.documents)
+    assert events.Documents(total) in heard
+    completed = [event for event in heard if isinstance(event, events.DocumentDone)]
+    assert [(e.kind, e.current, e.total, e.number, e.share_count) for e in completed] == [
+        (doc.kind, index, total, doc.number, doc.total)
+        for index, doc in enumerate(plan.documents, 1)
+    ]
+    pages = [event for event in heard if isinstance(event, events.PageDrawn | events.PageChecked)]
+    expected = []
+    for doc in result.documents:
+        assert doc.pages is not None
+        expected.extend(events.PageDrawn(doc.kind, n, doc.pages) for n in range(doc.pages + 1))
+        expected.extend(events.PageChecked(doc.kind, n, doc.pages) for n in range(1, doc.pages + 1))
+    assert pages == expected
+    assert [event for event in heard if isinstance(event, events.SheetRead | events.KeyCheck)] == [
+        events.SheetRead(1, 3, 1),
+        events.SheetRead(2, 3, 2),
+        events.SheetRead(3, 3, 3),
+        events.KeyCheck.KEY,
+        events.KeyCheck.OPEN,
+    ]
+    assert heard[-1] is events.Phase.SAVE
+
+
+@pytest.mark.slow
+def test_inventory_missing_a_component_prevents_publication(
+    backup: BackupRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draw = execution.backend_dispatch.render_frames_to_pdf
+
+    def omit_row(inputs: RenderInputs) -> RenderResult:
+        if inputs.doc_type == "kit_index":
+            rows = inputs.context["inventory_rows"]
+            assert isinstance(rows, list)
+            inputs = replace(inputs, context={**inputs.context, "inventory_rows": rows[:-1]})
+        return draw(inputs)
+
+    monkeypatch.setattr(execution.backend_dispatch, "render_frames_to_pdf", omit_row)
+    heard: list[events.Event] = []
+    with (
+        events.event_session(heard.append),
+        pytest.raises(RenderValidationError, match="SIGNING-SHARD-02"),
     ):
-        args[field] = list(
-            reversed(
-                split(
-                    secret,
-                    threshold=2,
-                    shares=3,
-                    doc_hash=b"h" * 32,
-                    sign_priv=seed,
-                    sign_pub=public_key,
-                )
-            )
-        )
-    if not include_index:
-        args["kit_index_inputs"] = None
-
-    with events.event_session(sequence.heard.append):
-        passphrase_paths, signing_paths = execution._render_all_documents(**args)
-
-    documents = [args["qr_inputs"], args["recovery_inputs"]]
-    if include_index:
-        documents.append(args["kit_index_inputs"])
-    assert [call.args[0] for call in sequence.renderer.call_args_list] == documents
-    assert [call.kwargs["inputs"] for call in sequence.validator.call_args_list] == documents
-    if include_index:
-        assert sequence.validator.call_args.kwargs["expected_text"] == ("root-123",)
-    assert [call.args[0].share_index for call in sequence.shard_renderer.call_args_list] == (
-        [1, 2, 3] * 2
-    )
-    assert passphrase_paths == [
-        str(Path(args["output_dir"]) / f"passphrase-{i}.pdf") for i in (1, 2, 3)
-    ]
-    assert signing_paths == [
-        str(Path(args["output_dir"]) / f"signing-seed-{i}.pdf") for i in (1, 2, 3)
-    ]
-    total = len(documents) + 6
-    assert sequence.heard == [
-        events.Documents(total),
-        events.DocumentDone("backup", 1, total),
-        events.DocumentDone("guide", 2, total),
-        *([events.DocumentDone("inventory", 3, total)] if include_index else []),
-        *(events.DocumentDone("sheet", len(documents) + i, total, i, 3) for i in (1, 2, 3)),
-        *(
-            events.DocumentDone("signing_sheet", len(documents) + 3 + i, total, i, 3)
-            for i in (1, 2, 3)
-        ),
-    ]
+        create_backup(backup)
+    assert [e.kind for e in heard if isinstance(e, events.DocumentDone)] == ["backup", "guide"]
+    assert backup.output_dir is not None and not list(backup.output_dir.iterdir())
 
 
-def test_failed_validation_stops_rendering_before_reporting_completion(render_sequence) -> None:
-    sequence = render_sequence
-    sequence.validator.side_effect = [None, RenderValidationError("invalid recovery document")]
-    with events.event_session(sequence.heard.append), pytest.raises(RenderValidationError):
-        execution._render_all_documents(**sequence.args)
-    assert sequence.renderer.call_count == 2
-    sequence.shard_renderer.assert_not_called()
-    assert sequence.heard == [
-        events.Documents(3),
-        events.DocumentDone("backup", 1, 3),
-    ]
-
-
-def test_pending_cancellation_stops_before_rendering(render_sequence) -> None:
-    sequence = render_sequence
+@pytest.mark.slow
+@pytest.mark.parametrize("stop", [events.Phase.RENDER, events.PageChecked("backup", 1, 2)])
+def test_stop_before_or_during_rendering_discards_staging(
+    backup: BackupRequest, stop: events.Event
+) -> None:
     control = ExecutionControl()
-    assert control.request_cancel()
+    heard: list[events.Event] = []
+
+    def cancel(event: events.Event) -> None:
+        heard.append(event)
+        if event == stop:
+            assert control.request_cancel()
+
     with (
         execution_session(control),
-        events.event_session(sequence.heard.append),
+        events.event_session(cancel),
         pytest.raises(OperationCancelled),
     ):
-        execution._render_all_documents(**sequence.args)
-    sequence.renderer.assert_not_called()
-    sequence.shard_renderer.assert_not_called()
-    assert sequence.heard == []
-
-
-def test_a_stop_at_a_checked_page_ends_the_sequence_before_its_document_is_done(
-    render_sequence,
-) -> None:
-    sequence = render_sequence
-    control = ExecutionControl()
-
-    def check_two_pages(*, inputs: RenderInputs, **_options: object) -> None:
-        events.report_checked_page(inputs.doc_type, 1, 2)
-        control.request_cancel()
-        events.report_checked_page(inputs.doc_type, 2, 2)
-
-    sequence.validator.side_effect = check_two_pages
-    with (
-        execution_session(control),
-        events.event_session(sequence.heard.append),
-        pytest.raises(OperationCancelled),
-    ):
-        execution._render_all_documents(**sequence.args)
-
-    assert sequence.renderer.call_count == 1
-    assert sequence.heard == [events.Documents(3), events.PageChecked("backup", 1, 2)]
+        create_backup(backup)
+    assert heard[-1] == stop
+    assert not any(isinstance(event, events.DocumentDone) for event in heard)
+    assert backup.output_dir is not None and not list(backup.output_dir.iterdir())

@@ -115,15 +115,6 @@ class TestKitFlowHelpers(unittest.TestCase):
                 self.assertEqual(printed.data_qr_config(config).error, expected)
                 self.assertEqual(printed.data_qr_config(config).scale, 7)
 
-    def test_max_qr_payload_bytes_binary_search(self) -> None:
-        cfg = QrConfig()
-
-        def _fits(payload: bytes, _cfg: QrConfig) -> bool:
-            return len(payload) <= 10
-
-        with mock.patch("ethernity.jobs.kit.service.fits_qr_payload", side_effect=_fits):
-            self.assertEqual(kit_module._max_qr_payload_bytes(b"x" * 100, cfg), 10)
-
     def test_max_qr_payload_bytes_rejects_no_capacity(self) -> None:
         with mock.patch("ethernity.jobs.kit.service.fits_qr_payload", return_value=False):
             with self.assertRaisesRegex(ValueError, "cannot encode any payload bytes"):

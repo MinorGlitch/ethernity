@@ -10,7 +10,9 @@ import pytest
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
+from ethernity.app.desk.backup_edits import BackupEdits
 from ethernity.app.desk.execution.recovery_check import GeneratedRecoveryCheckRequest
+from ethernity.app.desk.printing.page_plan import count_backup
 from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
 from ethernity.app.desk.printing.page_test import PageTest, check_page
 from ethernity.jobs.backup.request import BackupRequest
@@ -36,13 +38,41 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     records = tmp_path / "records.bin"
-    records.write_bytes(random.Random(4471).randbytes(9000))
+    records.write_bytes(random.Random(4471).randbytes(6000 if design == "maritime" else 9000))
     backup = request_from_saved_defaults(BackupRequest, {}, {}, None)
     backup.design = design
     backup.input_paths = [records]
     backup.output_dir = tmp_path / "backup"
+    edits = BackupEdits()
+    assert edits.set_sheet_count(backup, 2) is None
+    assert edits.set_signing_key(backup, "sharded") is None
+    if design == "sentinel":
+        assert edits.set_signing_sheet_count(backup, 3) is None
+    if design == "maritime":
+        backup.qr_chunk_size = 256
+
+    count = count_backup(backup)
+    assert count.problem is None
+    assert count.plan is not None
+    planned = [(doc.kind, doc.pages) for doc in count.plan.documents]
+    if design == "sentinel":
+        assert planned.count(("inventory", 3)) == 1
+    if design == "maritime":
+        assert planned.count(("backup", 3)) == 1
+
     result = create_backup(backup)
     saved = result.documents
+    assert count.plan.pdfs == len(result.output_paths)
+    assert [(doc.kind, doc.pages) for doc in saved] == planned
+    prefixes = {
+        "backup": "qr_document",
+        "guide": "recovery_document",
+        "inventory": "recovery_kit_index",
+        "sheet": "shard",
+        "signing_sheet": "signing-key-shard",
+    }
+    for document in saved:
+        assert document.path.name.startswith(prefixes[document.kind])
     (pdf,) = (document.path for document in saved if document.kind == "backup")
     sheet, *_ = (document.path for document in saved if document.kind == "sheet")
     # The app knows the fingerprint after a backup too, so the PDFs need no reading again.

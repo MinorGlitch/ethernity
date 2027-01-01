@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import os
-from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 from random import Random
 from unittest.mock import patch
 
 import pytest
-from pypdf import PdfReader
 
 from ethernity.app.desk.backup_edits import (
     BackupEdits,
@@ -47,22 +45,13 @@ from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.backup.service import create_backup, settled_backup_request
 from ethernity.jobs.shared.backup import backup_config
 from ethernity.jobs.shared.backup_facts import SheetQuorum
-from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin
 from tests.support.commands import locked_folder
-from tests.support.samples import DESIGNS
 
 SECRET = "zulu-marmalade-4471"
-FILE_KINDS: dict[str, DocumentKind] = {
-    "qr_document": "backup",
-    "recovery_document": "guide",
-    "recovery_kit_index": "inventory",
-    "shard": "sheet",
-    "signing-key-shard": "signing_sheet",
-}
 
 
 @pytest.fixture
@@ -95,44 +84,6 @@ def _planned(count: BackupCount) -> PagePlan:
     return count.plan
 
 
-def _made(paths: tuple[Path, ...]) -> Counter[tuple[DocumentKind, int]]:
-    made: Counter[tuple[DocumentKind, int]] = Counter()
-    for path in paths:
-        prefix = max((name for name in FILE_KINDS if path.name.startswith(name)), key=len)
-        made[FILE_KINDS[prefix], len(PdfReader(path).pages)] += 1
-    return made
-
-
-def _expected(plan: PagePlan) -> Counter[tuple[DocumentKind, int | None]]:
-    return Counter((document.kind, document.pages) for document in plan.documents)
-
-
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.slow
-def test_a_real_backup_has_exactly_the_planned_pages(state: BackupRequest, design: str) -> None:
-    edits = BackupEdits()
-    state.design = design
-    edits.set_sheet_count(state, 2)
-    edits.set_signing_key(state, "sharded")
-    if design == "sentinel":
-        # Enough of them to give its inventory a third page.
-        assert edits.set_signing_sheet_count(state, 3) is None
-    if design == "maritime":
-        # Enough codes for several pages of its backup.
-        state.input_paths[0].write_bytes(Random(11).randbytes(6000))
-        state.qr_chunk_size = 256
-    plan = _planned(count_backup(state))
-    if design == "sentinel":
-        assert _expected(plan)["inventory", 3] == 1
-    if design == "maritime":
-        assert _expected(plan)["backup", 3] == 1
-
-    result = create_backup(state)
-
-    assert _made(result.output_paths) == _expected(plan)
-    assert plan.pdfs == len(result.output_paths)
-
-
 @pytest.mark.slow
 def test_a_real_backup_that_prints_a_long_passphrase_has_the_planned_pages(
     state: BackupRequest,
@@ -143,7 +94,9 @@ def test_a_real_backup_that_prints_a_long_passphrase_has_the_planned_pages(
 
     result = create_backup(state)
 
-    assert _made(result.output_paths) == _expected(plan)
+    assert [(doc.kind, doc.pages) for doc in result.documents] == [
+        (doc.kind, doc.pages) for doc in plan.documents
+    ]
 
 
 def test_the_guide_grows_with_a_passphrase_that_it_prints(state: BackupRequest) -> None:

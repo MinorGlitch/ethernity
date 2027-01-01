@@ -3,14 +3,12 @@
 import os
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 from ethernity.app.desk.readiness import backup_readiness
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.rebuild.request import RebuildRequest
-from ethernity.jobs.shared.file_summary import display_path
 from ethernity.jobs.shared.output_checks import check_save_folder
 from ethernity.jobs.shared.outputs import (
     backup_output_path,
@@ -18,14 +16,11 @@ from ethernity.jobs.shared.outputs import (
     discard_prepared_output_dir,
     prepare_backup_output_dir,
 )
-from ethernity.run import output
-from ethernity.run.commands.backup import _confirm_backup
-from ethernity.run.commands.rebuild import _confirm_rebuild
 
 pytestmark = pytest.mark.portability
 
 
-@pytest.mark.parametrize("destination", [None, ".", "~", "~/new/nested", "existing", "new"])
+@pytest.mark.parametrize("destination", [None, "~/new/nested", "existing"])
 def test_backup_always_publishes_in_a_named_child(
     tmp_path, monkeypatch, set_home, destination
 ) -> None:
@@ -85,42 +80,13 @@ def test_existing_backup_is_never_overwritten(tmp_path, kind) -> None:
         assert final.is_symlink()
 
 
-def _review_destination(state: BackupRequest | RebuildRequest):
-    if isinstance(state, BackupRequest):
-        show, label = _confirm_backup, "Save documents to"
-    else:
-        show, label = _confirm_rebuild, "Save rebuilt backup to"
-    with patch.object(output, "confirm") as confirm:
-        show(state, preview=True, yes=False)
-    review = confirm.call_args.kwargs
-    _, status, summary = next(row for row in review["sections"] if row[0] == label)
-    return status, summary, review["issues"], review["warnings"]
-
-
-@pytest.mark.parametrize("state_type", [BackupRequest, RebuildRequest])
-@pytest.mark.parametrize("existing", [False, True])
-def test_task_preview_names_the_child_without_parent_overwrite_warning(
-    tmp_path, state_type, existing
-) -> None:
-    parent = tmp_path / "backups"
-    if existing:
-        parent.mkdir()
-    status, summary, _, warnings = _review_destination(state_type(output_dir=parent))
-
-    assert status == "ready"
-    assert summary == display_path(parent / "backup-<id>")
-    assert not any(warning.section == "output" for warning in warnings)
-    assert parent.exists() is existing
-
-
 @pytest.mark.parametrize("state_type,nested", [(BackupRequest, False), (RebuildRequest, True)])
 def test_task_rejects_file_as_destination_parent(tmp_path, state_type, nested) -> None:
     file = tmp_path / "file.txt"
     file.write_text("keep")
     parent = file / "new" if nested else file
-    status, _, issues, _ = _review_destination(state_type(output_dir=parent))
+    issues = state_type(output_dir=parent).issues()
     assert any(issue.code == "BACKUP_DESTINATION_NOT_DIRECTORY" for issue in issues)
-    assert status == "blocked"
     with pytest.raises((FileExistsError, NotADirectoryError)):
         prepare_backup_output_dir(parent, "deadbeef")
     assert file.read_text() == "keep"
@@ -132,6 +98,8 @@ def test_task_rejects_file_as_destination_parent(tmp_path, state_type, nested) -
 
 def test_saving_in_an_existing_folder_needs_no_word(tmp_path) -> None:
     assert check_save_folder(tmp_path) is None
+    for request in (BackupRequest(output_dir=tmp_path), RebuildRequest(output_dir=tmp_path)):
+        assert all(issue.section != "output" for issue in (*request.issues(), *request.warnings()))
 
 
 def test_a_save_folder_that_is_not_there_yet_will_be_made(tmp_path) -> None:

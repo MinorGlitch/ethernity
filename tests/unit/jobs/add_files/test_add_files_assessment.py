@@ -11,7 +11,6 @@ from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import add_files, prepare_review
 from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
-from tests.support.backups import PASSPHRASE, small_backup
 
 
 @pytest.mark.parametrize(
@@ -67,18 +66,14 @@ def test_invalid_request_never_opens_backup_or_creates_output(
 
 @pytest.mark.slow
 @pytest.mark.parametrize("change", ["input selection", "reviewed destination", "settings"])
-def test_changed_review_stops_publication(tmp_path: Path, change: str) -> None:
+def test_changed_review_stops_publication(
+    tmp_path: Path, change: str, addition: AddFilesRequest
+) -> None:
     config = tmp_path / "settings.toml"
     config.write_bytes(DEFAULT_CONFIG_PATH.read_bytes())
-    selected = tmp_path / "new.txt"
-    selected.write_bytes(b"new")
-    request = AddFilesRequest(
-        inputs=RecoveryInputs(recovery_text=small_backup().original.text, passphrase=PASSPHRASE),
-        config_path=config,
-        allow_stale_head=True,
-        input_paths=[selected],
-        output_dir=tmp_path / "reviewed",
-    )
+    request = addition
+    request.config_path = config
+    request.output_dir = tmp_path / "reviewed"
     assert not prepare_review(request)
     review = request.assessment
     assert review is not None and review.assessed is not None

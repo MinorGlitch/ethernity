@@ -27,7 +27,7 @@ from ethernity.crypto.document_identity import (
 )
 from ethernity.crypto.sharding import split_passphrase
 from ethernity.crypto.signing import derive_public_key
-from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
+from ethernity.encoding.framing import Frame, FrameType
 from ethernity.extensions import recovery as chain_module
 from ethernity.extensions.recovery import recover_chain_entries
 from ethernity.jobs.add_files.planning import open_update_source
@@ -35,11 +35,9 @@ from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.replace import service as replacement_service
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.shared.events import Event, Phase, event_session
-from ethernity.jobs.shared.recovery import inputs, inspection, root_selection
+from ethernity.jobs.shared.recovery import inputs
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs, load_shard_frames
-from ethernity.jobs.shared.recovery.models import RecoveryInspection
 from ethernity.jobs.shared.recovery.planning import (
-    RecoveryPlan,
     inspect_from_request,
     plan_from_request,
 )
@@ -125,6 +123,8 @@ def test_extension_sheets_unlock_the_root_and_replay_the_imported_chain(
     monkeypatch.setattr(chain_module, "decrypt_bytes", lambda data, **kwargs: data)
 
     checked = inspect_from_request(request)
+    assert checked.decoded_import_session is not None
+    assert checked.decoded_import_session.root_document.doc_id == root_id
     assert (checked.doc_id, checked.doc_hash) == (root_id, root_hash)
     assert checked.auth_status == "verified"
     assert checked.shard_frames == tuple(sheets)
@@ -157,29 +157,20 @@ def test_both_shard_file_readers_report_invalid_qr_payloads(tmp_path: Path) -> N
         )
 
 
-def test_build_recovery_plan_requires_auth_even_with_shards_in_strict_mode(tmp_path: Path) -> None:
-    main = backups.frame(b"ciphertext")
-    shard = backups.frame(b"shard", frame_type=FrameType.KEY_DOCUMENT, doc_id=b"\x11" * DOC_ID_LEN)
+def test_missing_auth_blocks_inspection_and_execution_even_with_valid_shards(
+    tmp_path: Path,
+) -> None:
+    backup = small_backup()
     request = RecoveryInputs(
-        payloads_file=write_codes(tmp_path / "pages.txt", [main]),
-        recovery_payload_files=[write_codes(tmp_path / "sheets.txt", [shard])],
+        payloads_file=write_codes(tmp_path / "pages.txt", backup.original.pages),
+        recovery_payload_files=[write_codes(tmp_path / "sheets.txt", backup.sheets()[:2])],
     )
-    with pytest.raises(ValueError, match="missing auth"):
-        plan_from_request(request)
-
-
-def test_inspection_requires_auth_even_with_shards(tmp_path: Path) -> None:
-    main = backups.frame(b"ciphertext")
-    shard = backups.frame(b"invalid shard", frame_type=FrameType.KEY_DOCUMENT, doc_id=main.doc_id)
-    result = inspect_from_request(
-        RecoveryInputs(
-            payloads_file=write_codes(tmp_path / "pages.txt", [main]),
-            recovery_payload_files=[write_codes(tmp_path / "sheets.txt", [shard])],
-        )
-    )
+    result = inspect_from_request(request)
     assert "AUTH_PAYLOAD_MISSING" in [issue.code for issue in result.blocking_issues]
     assert not result.unlock.satisfied
     assert result.unlock.resolved_passphrase is None
+    with pytest.raises(ValueError, match="missing auth"):
+        plan_from_request(request)
 
 
 @dataclass
@@ -221,42 +212,6 @@ def _add_extension_shards(chain: ImportedChainInputs) -> None:
     extension = chain.frames[0]
     _, doc_hash = doc_id_and_hash_from_ciphertext(extension.data)
     chain.shard_frames.extend(_passphrase_shard_frames(doc_id=extension.doc_id, doc_hash=doc_hash))
-
-
-@pytest.mark.parametrize("inspect_only", [False, True], ids=["execution", "inspection"])
-@pytest.mark.parametrize("use_shards", [False, True], ids=["passphrase", "extension-shards"])
-def test_root_selection_preserves_sources_and_decoded_session(
-    imported_chain: ImportedChainInputs, inspect_only: bool, use_shards: bool
-) -> None:
-    if use_shards:
-        _add_extension_shards(imported_chain)
-    request = RecoveryInputs(passphrase=None if use_shards else "secret")
-    result = inspect_from_request(request) if inspect_only else plan_from_request(request)
-    root = imported_chain.frames[1]
-    assert (result.doc_id, result.doc_hash) == doc_id_and_hash_from_ciphertext(root.data)
-    assert result.auth_status == "verified"
-    assert result.main_frames == (root,)
-    assert result.auth_frames == (imported_chain.auth_frames[1],)
-    assert result.shard_frames == tuple(imported_chain.shard_frames)
-    session = result.decoded_import_session
-    assert session is not None
-    assert session.root_document.doc_id == root.doc_id
-    assert imported_chain.decrypt.call_count == 2
-    if isinstance(result, RecoveryPlan):
-        recovered = recover_chain_entries(result)
-        assert [(entry.path, data) for entry, data in recovered.extracted] == [("a.txt", b"root!")]
-        assert result.passphrase == "secret"
-        assert {document.doc_id for document in result.import_documents} == {
-            frame.doc_id for frame in imported_chain.frames
-        }
-    else:
-        assert isinstance(result, RecoveryInspection)
-        assert result.loaded_source.recovery_frames == tuple(imported_chain.frames)
-        assert result.loaded_source.extra_auth_frames == tuple(imported_chain.auth_frames)
-        assert result.unlock.satisfied
-        assert result.unlock.mode == ("shards" if use_shards else "passphrase")
-        assert result.unlock.resolved_passphrase == "secret"
-    assert imported_chain.decrypt.call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -317,58 +272,39 @@ def test_root_selection_never_swallows_resource_limits(
     assert raised.value is error
 
 
-def test_shared_session_reuses_import_authentication_and_replay(
-    imported_chain, monkeypatch
-) -> None:
-
-    load = mock.Mock(wraps=inputs.load_recovery_frames)
-    import_docs = mock.Mock(wraps=root_selection.import_recovery_documents)
-    authenticate = mock.Mock(wraps=inspection.resolve_auth_payload)
-    parse_root = mock.Mock(wraps=chain_module._decode_root_plaintext)
-    replay = mock.Mock(wraps=chain_module.recover_chain_entries)
-    monkeypatch.setattr(inputs, "load_recovery_frames", load)
-    monkeypatch.setattr(root_selection, "import_recovery_documents", import_docs)
-    monkeypatch.setattr(inspection, "resolve_auth_payload", authenticate)
-    monkeypatch.setattr(chain_module, "_decode_root_plaintext", parse_root)
-    monkeypatch.setattr(chain_module, "recover_chain_entries", replay)
+def test_session_keeps_verified_root_and_rechecks_a_changed_head_pin(imported_chain) -> None:
     session = RecoverySession()
     request = RecoveryInputs(passphrase="secret")
     inspected = inspect_from_request(request, session=session)
+    root = imported_chain.frames[1]
+    assert inspected.main_frames == (root,)
+    assert inspected.auth_frames == (imported_chain.auth_frames[1],)
+    assert inspected.auth_status == "verified"
+    assert inspected.unlock.mode == "passphrase"
+    assert inspected.decoded_import_session is not None
+    assert inspected.decoded_import_session.root_document.doc_id == root.doc_id
+
     plan = plan_from_request(request, output_path=Path("first"), session=session)
-    assert plan.unlock is inspected.unlock
     first = session.recover_chain(plan)
     second_plan = plan_from_request(request, output_path=Path("second"), session=session)
     assert session.recover_chain(second_plan) is first
     assert [(entry.path, data) for entry, data in first.extracted] == [("a.txt", b"root!")]
-    assert load.call_count == import_docs.call_count == authenticate.call_count == 1
-    assert parse_root.call_count == replay.call_count == 1
     assert imported_chain.decrypt.call_count == 2
 
     with pytest.raises(ValueError):
         session.recover_chain(replace(plan, expected_head_doc_hash="00" * 32))
-    assert replay.call_count == 2
 
 
-def test_source_authentication_survives_adding_passphrase_but_not_policy_change(
-    imported_chain, monkeypatch
-) -> None:
-
-    imported_chain.frames[:] = imported_chain.frames[1:]
-    imported_chain.auth_frames[:] = imported_chain.auth_frames[1:]
-    authenticate = mock.Mock(wraps=inspection.resolve_auth_payload)
-    monkeypatch.setattr(inspection, "resolve_auth_payload", authenticate)
+def test_strict_session_rejects_an_earlier_unsigned_plan(tmp_path: Path) -> None:
     session = RecoverySession()
-    request = RecoveryInputs()
-    initial = inspect_from_request(request, session=session)
-    assert initial.auth_status == "verified"
-    assert not initial.unlock.satisfied
-    plan = plan_from_request(request.model_copy(update={"passphrase": "secret"}), session=session)
-    assert plan.auth_payload is initial.auth_payload
-    assert authenticate.call_count == 1
-    plan_from_request(
-        request.model_copy(update={"passphrase": "secret"}), allow_unsigned=True, session=session
+    request = RecoveryInputs(
+        payloads_file=write_codes(tmp_path / "pages.txt", small_backup().original.pages),
+        passphrase=backups.PASSPHRASE,
     )
-    assert authenticate.call_count == 2
+    allowed = plan_from_request(request, allow_unsigned=True, session=session)
+    assert allowed.auth_status == "skipped"
+    with pytest.raises(ValueError, match="missing auth"):
+        plan_from_request(request, session=session)
 
 
 def test_shared_session_does_not_reuse_decryption_for_changed_passphrase(imported_chain) -> None:
@@ -383,30 +319,28 @@ def test_shared_session_does_not_reuse_decryption_for_changed_passphrase(importe
     assert imported_chain.decrypt.call_count == 4
 
 
-def test_shared_session_rescans_changed_carrier_and_rejects_changed_during_read(
-    imported_chain, monkeypatch, tmp_path
+def test_session_reloads_changed_carriers_and_rejects_a_change_during_import(
+    tmp_path: Path,
 ) -> None:
-
-    path = tmp_path / "backup.pdf"
-    path.write_bytes(b"original")
+    root = small_backup().original
+    source = write_codes(tmp_path / "pages.txt", root.signed)
     session = RecoverySession()
-    request = RecoveryInputs(source_paths=[path], passphrase="secret")
-    load = mock.Mock(wraps=inputs.load_recovery_frames)
-    monkeypatch.setattr(inputs, "load_recovery_frames", load)
-    plan_from_request(request, session=session)
-    plan_from_request(request, session=session)
-    assert load.call_count == 1
-    path.write_bytes(b"changed")
-    plan_from_request(request, session=session)
-    assert load.call_count == 2
+    request = RecoveryInputs(payloads_file=source, passphrase=backups.PASSPHRASE)
+    assert plan_from_request(request, session=session).doc_hash == root.doc_hash
 
-    def change_while_reading(*args, **kwargs):
-        path.write_bytes(b"changed during decode")
-        return imported_chain.frames, "Scan", str(path)
+    other = small_backup(seed=b"t" * 32).original
+    write_codes(source, other.signed)
+    assert plan_from_request(request, session=session).doc_hash == other.doc_hash
 
-    path.write_bytes(b"third input")
-    load.side_effect = change_while_reading
-    with pytest.raises(ValueError, match="changed while they were being read"):
+    def change_after_read(event: Event) -> None:
+        if event is Phase.AUTHENTICATION:
+            source.unlink()
+
+    write_codes(source, root.signed)
+    with (
+        event_session(change_after_read),
+        pytest.raises(ValueError, match="changed while they were being read"),
+    ):
         plan_from_request(request, session=session)
 
 
@@ -416,10 +350,6 @@ def test_restore_add_files_and_replacement_share_matching_preparation(
     session = RecoverySession()
     source = ("complete-backup.pdf",)
     request = RecoveryInputs(source_paths=source, passphrase="secret")
-    scan = mock.Mock(wraps=inputs.load_recovery_frames)
-    replay = mock.Mock(wraps=chain_module.recover_chain_entries)
-    monkeypatch.setattr(inputs, "load_recovery_frames", scan)
-    monkeypatch.setattr(chain_module, "recover_chain_entries", replay)
     plan = plan_from_request(request, session=session)
     restored = session.recover_chain(plan)
     update = AddFilesRequest(
@@ -444,7 +374,6 @@ def test_restore_add_files_and_replacement_share_matching_preparation(
     shards, signing_shards = generate.call_args.args
     assert not signing_shards
     assert all(shard.sign_pub == added.trust.sign_pub for shard in shards)
-    assert scan.call_count == replay.call_count == 1
     assert imported_chain.decrypt.call_count == 2
 
 
@@ -519,24 +448,6 @@ def test_frames_that_can_not_be_read_are_not_kept(frame_loads: mock.Mock, tmp_pa
             session.source_frames(request)
 
     assert frame_loads.call_count == 2
-
-
-def test_a_source_reports_the_same_phases_in_the_same_order(tmp_path: Path) -> None:
-    signed = small_backup().signed
-    request = RecoveryInputs(
-        payloads_file=write_codes(tmp_path / "pages.txt", signed[:-1]),
-        auth_payloads_file=write_codes(tmp_path / "signature.txt", signed[-1:]),
-    )
-    apart: list[Event] = []
-    whole: list[Event] = []
-
-    with event_session(whole.append):
-        inputs.load_recovery_frames(request, allow_unsigned=False, include_recovery_sheets=True)
-        inputs.load_extra_auth_frames(request, allow_unsigned=False)
-    with event_session(apart.append):
-        RecoverySession().load_source(request)
-
-    assert apart == whole == [Phase.SOURCE, Phase.AUTHENTICATION]
 
 
 def test_a_signature_that_can_not_be_read_leaves_the_frames(

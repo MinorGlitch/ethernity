@@ -33,7 +33,7 @@ def test_generated_update_check_keeps_ancestry_and_pins_new_head(tmp_path: Path)
         ),
         expected_head_doc_hash=parent_hash,
     )
-    reviewed = _reviewed(state)
+    reviewed = ReviewedTask.capture(state)
     result = AddFilesExecutionResult(
         PublishedExtensionResult(
             index=1,
@@ -130,8 +130,3 @@ def test_an_update_is_checked_with_the_passphrase_when_no_sheet_opened_it(
 ) -> None:
     state = AddFilesRequest(inputs=RecoveryInputs(passphrase="plum orbit"))
     assert older_sheets_of(state, _opened(*(() if sheet is None else (sheet,)))) is None
-
-
-def _reviewed(state: AddFilesRequest) -> ReviewedTask:
-    # Only the task snapshot is consumed by the request mapper.
-    return ReviewedTask.capture(state)

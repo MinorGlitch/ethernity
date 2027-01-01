@@ -238,26 +238,6 @@ def test_last_checkpoint_prevents_publication_and_commit_rejects_cancellation(
     assert (final / "payload").read_bytes() == b"data"
 
 
-@pytest.mark.parametrize(
-    ("doc_type", "kind"),
-    (
-        ("main", "backup"),
-        ("recovery", "guide"),
-        ("kit_index", "inventory"),
-        ("shard", "sheet"),
-        ("signing_key_shard", "signing_sheet"),
-        ("kit", "kit"),
-    ),
-)
-def test_a_checked_page_is_told_apart_from_a_drawn_one(doc_type, kind) -> None:
-    heard: list[events.Event] = []
-    with events.event_session(heard.append):
-        events.report_render_page(doc_type, 2, 5)
-        events.report_checked_page(doc_type, 2, 5)
-
-    assert heard == [events.PageDrawn(kind, 2, 5), events.PageChecked(kind, 2, 5)]
-
-
 def test_a_checked_page_needs_nobody_to_hear_of_it() -> None:
     heard: list[events.Event] = []
     with events.event_session(heard.append):

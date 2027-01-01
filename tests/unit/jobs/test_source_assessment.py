@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -14,73 +13,18 @@ from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.restore.service import RestoreRequest
-from ethernity.jobs.shared.inspection import BlockingIssue
 from ethernity.jobs.shared.recovery import source_assessment
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
-from ethernity.jobs.shared.recovery.models import RecoveryUnlockStatus
-from ethernity.jobs.shared.recovery.source_state import LoadedRecoverySource
-from tests.support.backups import frame
+from tests.support.backups import frame, small_backup, write_codes
 
 FRAME = frame(doc_id=b"\x12" * 8)
 
 
-def _inspection(*issues: BlockingIssue) -> SimpleNamespace:
-    """One backup document that is still locked, with these problems."""
-
-    return SimpleNamespace(
-        loaded_source=LoadedRecoverySource((FRAME,), (), (), None, None),
-        auth_frames=(),
-        doc_id=FRAME.doc_id,
-        doc_hash=b"\x12" * 32,
-        decoded_import_session=None,
-        unlock=RecoveryUnlockStatus(
-            mode="missing",
-            passphrase_provided=False,
-            validated_shard_count=0,
-            required_shard_threshold=None,
-            satisfied=False,
-        ),
-        blocking_issues=issues,
-    )
-
-
-def test_a_locked_backup_is_identified_and_is_no_problem(monkeypatch: pytest.MonkeyPatch) -> None:
-    inspection = _inspection(BlockingIssue("PASSPHRASE_REQUIRED", "unlock later"))
-    monkeypatch.setattr(source_assessment, "inspect_recovery", lambda *_, **__: inspection)
-    assessment = RestoreRequest(
-        inputs=RecoveryInputs(source_paths=[Path("backup.pdf")])
-    ).assess_source()
-
-    assert assessment is not None
-    assert assessment.issue is None
-
-
-def test_every_kind_of_source_is_read_together(monkeypatch: pytest.MonkeyPatch) -> None:
-    requests: list[RecoveryInputs] = []
-
-    def inspect(request: RecoveryInputs, **_options: object) -> SimpleNamespace:
-        requests.append(request)
-        return _inspection()
-
-    monkeypatch.setattr(source_assessment, "inspect_recovery", inspect)
-    state = RestoreRequest(
-        inputs=RecoveryInputs(
-            source_paths=[Path("renamed.pdf")],
-            recovery_text=encode_zbase32(encode_frame(FRAME)),
-            recovery_text_file=Path("transcribed.txt"),
-            payloads_file=Path("payloads.txt"),
-        ),
-    )
-
+def test_a_locked_backup_is_identified_and_is_no_problem() -> None:
+    state = RestoreRequest(inputs=RecoveryInputs(recovery_text=small_backup().original.text))
     assessment = state.assess_source()
-
-    assert assessment is not None
-    assert assessment.issue is None
-    (request,) = requests
-    assert request.source_paths == [Path("renamed.pdf")]
-    assert request.parsed_recovery_text().require_frames() == (FRAME,)
-    assert request.recovery_text_file == Path("transcribed.txt")
-    assert request.payloads_file == Path("payloads.txt")
+    assert assessment is not None and assessment.issue is None
+    assert not assessment.unlock_ready
 
 
 def test_replacement_source_tracks_the_signature_file_and_its_role(tmp_path: Path) -> None:
@@ -121,85 +65,25 @@ def test_a_stricter_policy_rejects_reuse_of_previously_parsed_unsigned_text() ->
     assert "policy" in assessment.issue.message
 
 
-def test_a_problem_of_the_source_stops_the_task_until_the_source_changes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    inspection = _inspection(
-        BlockingIssue("MAIN_DOCUMENTS_INVALID", "The supplied documents are incomplete.")
-    )
-    monkeypatch.setattr(source_assessment, "inspect_recovery", lambda *_, **__: inspection)
+def test_a_problem_of_the_source_stops_the_task_until_the_source_changes(tmp_path: Path) -> None:
+    original = small_backup().original
+    source = write_codes(tmp_path / "incomplete.txt", original.pages)
     state = AddFilesRequest(
-        inputs=RecoveryInputs(source_paths=[Path("renamed-root.pdf")], passphrase="secret"),
-        output_dir=Path("update-out"),
+        inputs=RecoveryInputs(payloads_file=source, passphrase="secret"),
+        output_dir=tmp_path / "update-out",
         allow_stale_head=True,
-        input_paths=[Path("new.txt")],
+        input_paths=[tmp_path / "new.txt"],
     )
     assert state.issues() == ()
 
     state.assess_source()
     assert [(issue.code, issue.section) for issue in state.issues()] == [
-        ("MAIN_DOCUMENTS_INVALID", "source")
+        ("AUTH_PAYLOAD_MISSING", "source")
     ]
 
-    state.inputs.source_paths = [Path("different-scan.png")]
+    write_codes(source, original.signed)
     assert state.current_source_assessment() is None
     assert state.issues() == ()
-
-
-@pytest.fixture
-def looks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path | None, ...]]:
-    """Every time the files of a source are looked at to tell whether they changed."""
-
-    seen: list[tuple[Path | None, ...]] = []
-    look = source_assessment.source_files_version
-
-    def noted(paths):
-        paths = tuple(paths)
-        seen.append(paths)
-        return look(paths)
-
-    monkeypatch.setattr(source_assessment, "source_files_version", noted)
-    return seen
-
-
-def test_a_source_that_was_never_assessed_is_not_looked_at_to_check_a_task(
-    looks: list[tuple[Path | None, ...]],
-) -> None:
-    update = AddFilesRequest(
-        inputs=RecoveryInputs(source_paths=[Path("backup.pdf")], passphrase="secret"),
-        output_dir=Path("update-out"),
-        allow_stale_head=True,
-        input_paths=[Path("new.txt")],
-    )
-    restore = RestoreRequest(
-        inputs=RecoveryInputs(source_paths=[Path("backup.pdf")], passphrase="secret"),
-        output_path=Path("restored"),
-    )
-
-    for state in (update, restore):
-        assert state.current_source_assessment() is None
-        state.issues()
-
-    assert looks == []
-
-
-def test_an_assessed_source_is_still_looked_at_each_time_it_is_asked_for(
-    monkeypatch: pytest.MonkeyPatch, looks: list[tuple[Path | None, ...]], tmp_path: Path
-) -> None:
-    monkeypatch.setattr(source_assessment, "inspect_recovery", lambda *_, **__: _inspection())
-    page = tmp_path / "backup.png"
-    page.write_bytes(b"first")
-    state = RestoreRequest(
-        inputs=RecoveryInputs(source_paths=[page]), output_path=tmp_path / "restored"
-    )
-    state.assess_source()
-    assert state.current_source_assessment() is not None
-
-    before = len(looks)
-    page.write_bytes(b"changed and longer")
-
-    assert state.current_source_assessment() is None
-    assert len(looks) == before + 1
 
 
 def test_a_source_that_takes_too_much_work_to_unlock_stops_restore(

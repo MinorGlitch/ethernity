@@ -13,77 +13,53 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
+
 import os
-import tempfile
-import unittest
-from pathlib import Path
-from unittest import mock
 
-from ethernity.config import AppConfig
+import pytest
+
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
-from ethernity.core.models import DocumentPlan
 from ethernity.crypto import decrypt_bytes
-from ethernity.crypto.signing import generate_signing_keypair
-from ethernity.formats.document_codec import decode_backup_document, extract_payloads
-from ethernity.jobs.shared import backup as execution
-from ethernity.jobs.shared.backup import _prepare_backup_document
-from ethernity.jobs.shared.file_inputs import InputFile
-from ethernity.qr.codec import QrConfig
-from ethernity.render.types import DocumentOrigin
-from tests.support.backups import encrypt_quickly
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.backup.service import create_backup
+from ethernity.jobs.restore.service import RestoreRequest, restore
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
+
+PHRASE = "test passphrase"
 
 
-class TestCompressedBackupSizeLimits(unittest.TestCase):
-    def test_large_compressible_payload_recovers_when_ciphertext_fits(self) -> None:
-        sign_priv, _ = generate_signing_keypair()
-        raw_payload = b"A" * (MAX_CIPHERTEXT_BYTES + 200_000)
-        input_files = [InputFile(None, "large.txt", raw_payload, None)]
-        plan = DocumentPlan(sealed=False, sharding=None, signing_seed_sharding=None)
-
-        backup_document, _ = _prepare_backup_document(input_files, plan, sign_priv, "file", [])
-        ciphertext = encrypt_quickly(backup_document, "test passphrase")
-        self.assertLessEqual(len(ciphertext), MAX_CIPHERTEXT_BYTES)
-
-        plaintext = decrypt_bytes(ciphertext, passphrase="test passphrase")
-        manifest, encoded_payload = decode_backup_document(plaintext)
-        extracted = extract_payloads(manifest, encoded_payload)
-        self.assertEqual(len(extracted), 1)
-        self.assertEqual(extracted[0][1], raw_payload)
-
-    def test_incompressible_payload_that_exceeds_the_limit_is_neither_saved_nor_read(self) -> None:
-        raw_payload = os.urandom(MAX_CIPHERTEXT_BYTES + 50_000)
-        encrypted: list[bytes] = []
-
-        def encrypt(data: bytes, *, passphrase: str, passphrase_words: int | None):
-            encrypted.append(encrypt_quickly(data, passphrase))
-            return encrypted[-1], passphrase
-
-        with (
-            tempfile.TemporaryDirectory() as folder,
-            mock.patch.object(execution, "encrypt_bytes_with_passphrase", encrypt),
-        ):
-            output_dir = Path(folder) / "backup"
-            with self.assertRaisesRegex(ValueError, "^ciphertext exceeds MAX_CIPHERTEXT_BYTES "):
-                execution.run_backup(
-                    input_files=[InputFile(None, "large.bin", raw_payload, 0)],
-                    output_dir=output_dir,
-                    plan=DocumentPlan(sealed=False, sharding=None, signing_seed_sharding=None),
-                    passphrase="test passphrase",
-                    config=AppConfig(
-                        design_name="sentinel",
-                        paper_size="A4",
-                        qr_config=QrConfig(),
-                        qr_chunk_size=1024,
-                    ),
-                    render_origin=DocumentOrigin(kind="root_backup"),
-                )
-            self.assertFalse(output_dir.exists())
-
-        [ciphertext] = encrypted
-        self.assertGreater(len(ciphertext), MAX_CIPHERTEXT_BYTES)
-        with self.assertRaisesRegex(ValueError, "^ciphertext exceeds the hard limit "):
-            decrypt_bytes(ciphertext, passphrase="test passphrase")
+def test_large_compressible_file_restores_from_the_printed_backup(tmp_path):
+    original = tmp_path / "large.txt"
+    original.write_bytes(b"A" * (MAX_CIPHERTEXT_BYTES + 200_000))
+    backup = create_backup(
+        BackupRequest(
+            input_paths=[original],
+            design="archive",
+            output_dir=tmp_path / "backup",
+            recovery_method="single_phrase",
+            passphrase=PHRASE,
+        )
+    )
+    # Archive has no inventory. The printed backup alone must be sufficient.
+    assert backup.kit_index_path is None
+    assert set(backup.qr_path.parent.iterdir()) == {backup.qr_path, backup.recovery_path}
+    restored = tmp_path / "restored"
+    restore(
+        RestoreRequest(
+            inputs=RecoveryInputs(source_paths=[backup.qr_path], passphrase=PHRASE),
+            output_path=restored,
+        )
+    )
+    assert (restored / original.name).read_bytes() == original.read_bytes()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_oversize_ciphertext_is_neither_published_nor_read(tmp_path):
+    original = tmp_path / "large.bin"
+    original.write_bytes(os.urandom(MAX_CIPHERTEXT_BYTES + 50_000))
+    with pytest.raises(ValueError, match="^ciphertext exceeds MAX_CIPHERTEXT_BYTES "):
+        create_backup(
+            BackupRequest(input_paths=[original], output_dir=tmp_path / "backup", passphrase=PHRASE)
+        )
+    assert list(tmp_path.iterdir()) == [original]
+    with pytest.raises(ValueError, match="^ciphertext exceeds the hard limit "):
+        decrypt_bytes(bytes(MAX_CIPHERTEXT_BYTES + 1), passphrase=PHRASE)
