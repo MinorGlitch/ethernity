@@ -47,6 +47,35 @@ The [repository guidance](AGENTS.md) describes the structure and the rules for c
 What a job accepts and does belongs in the job, so the app and the commands use the same rules.
 The words and the layout belong to the app or the command that shows them.
 
+## Choose what to test
+
+Start with the failure someone would notice. Put the check where it can distinguish a
+correct result from that failure. For example, restore the bytes from a printed backup
+to prove a large compressible file fits. A test of the size estimate alone cannot do that.
+
+| Area | Evidence to keep |
+| --- | --- |
+| Cryptography and released formats | Independent vectors, frozen fixtures from released versions, malformed input and compatibility refusals |
+| Recovery | Restored files and trust decisions with real documents, wrong credentials, damaged pages and incomplete histories |
+| Jobs | Public request checks and execution, including direct calls that bypass frontend validation |
+| Publication | Files left on disk after success, races, injected failures and cancellation on either side of the final save |
+| Desk and widgets | Representative keyboard and mouse journeys, focus, accessible input, stale work, retries and blocked actions |
+| Drawings | Geometry, readable text, secrecy, reduced motion and approved terminal snapshots |
+| Printing | Finished PDFs, scannable codes, capacity limits, layout bounds and critical recovery instructions |
+| Commands | Recorded output, exit status, consent, argument handling and representative subprocess runs |
+| Browser kit | Frozen backups, real generated bundles, scanned pages, worker failures and downloaded file contents |
+
+Use the cheapest test that can catch the regression. Keep a second check when it proves
+something different, such as a command prompting for consent and the job independently
+refusing an unsafe request. Share expensive read-only inputs. Give writes their own destinations.
+Exercise each distinct refusal, boundary and supported format. Add a matrix only when the
+interaction between its dimensions can change the result.
+
+Avoid rebuilding a renderer in the test, replaying private callback sequences, or repeating
+snapshot text in widget assertions. Keep an independent expected result for safety messages,
+published formats and recorded commands. When retiring a test, identify where its important
+failure would still be caught.
+
 ## Check your change
 
 Run the relevant tests while working. Before opening a pull request, run the Python checks:

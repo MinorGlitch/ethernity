@@ -207,6 +207,9 @@ app/desk/ (Textual)         run/ (Click)
 
 ## Verification matrix
 
+Follow [the testing strategy](CONTRIBUTING.md#choose-what-to-test) when adding or retiring
+checks. Keep each risk covered at the boundary that can detect the failure.
+
 Choose the smallest verification set that proves the change. Prefer targeted tests during
 iteration. Before pushing Python changes, run the full local Python check below. A targeted
 selection or passing commit hook is not evidence that the full suite passed. Report the suites
