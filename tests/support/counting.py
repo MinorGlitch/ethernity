@@ -6,7 +6,6 @@ does not depend on which function of ``tasks`` asks for it.
 
 from __future__ import annotations
 
-import asyncio
 import gc
 import io
 import os
@@ -24,7 +23,6 @@ from ethernity.formats import document_codec
 from ethernity.jobs.shared import file_inputs
 from ethernity.qr import scan as qr_scan
 from ethernity.qr.codec import qr_bytes
-from tests.support.desk import OpenDialog
 
 
 class CountedScans:
@@ -220,19 +218,6 @@ def edit_in_place(path: Path, data: bytes) -> None:
     )
 
 
-async def on_the_ui(opened: OpenDialog, act: Callable[[], object]) -> None:
-    """Do this as the app would, and wait until it is done."""
-
-    done = asyncio.Event()
-
-    def then_tell() -> None:
-        act()
-        done.set()
-
-    opened.host.call_later(then_tell)
-    await opened.desk.until(done.is_set, "the change")
-
-
 __all__ = [
     "CountedScans",
     "CountedWork",
@@ -240,7 +225,6 @@ __all__ = [
     "count_scans",
     "count_work",
     "edit_in_place",
-    "on_the_ui",
     "still_there",
     "write_pdf",
     "write_picture",
