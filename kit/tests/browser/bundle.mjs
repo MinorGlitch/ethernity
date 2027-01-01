@@ -80,7 +80,16 @@ async function checkBundleInteractions(backups) {
   const [first] = backups;
   await setInput(input, first.payload);
   await click("Add");
-  document.getElementById("freshness").click();
+  const consent = document.getElementById("freshness");
+  check(
+    !consent.checked && consent.labels[0].textContent.includes("may not include the newest update"),
+    "Missing explicit warning about stale pages",
+  );
+  check(
+    document.getElementById("fingerprint").labels[0].textContent.includes("separately"),
+    "Missing instruction to check the fingerprint against a separate record",
+  );
+  consent.click();
   for (const [passphrase, fingerprint, expected] of [
     ["wrong", "", "The passphrase did not unlock this backup."],
     [first.passphrase, "0".repeat(64), "does not match your expected fingerprint."],
@@ -161,7 +170,9 @@ export async function smokeBundle(browser, bundlePath, backups, isPrintedKit = f
       await page.exposeFunction("checkDownloadedZip", (hashes) => checkDownloadedZip(page, hashes));
       const result = await page.evaluate(checkBundleInteractions, backups);
       if (result !== "ui-ok") throw new Error(`Kit interaction check failed: ${result}`);
-      if (bundlePath.includes(".scanner.")) await checkScannerImages(page);
+      const scanner = bundlePath.includes(".scanner.");
+      assert.equal(await page.locator("#scanner").count(), scanner ? 1 : 0);
+      if (scanner) await checkScannerImages(page);
       await checkLayout(page);
       await checkOfflineTransitions(page);
     },

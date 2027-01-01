@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-
-import { unpackKitHtml } from "./unpack_kit_test_helpers.mjs";
 
 import { buildCompressedLoaderHtml } from "../lib/loader_html.js";
 
@@ -71,21 +68,4 @@ test("buildCompressedLoaderHtml decodes and renders gzip payload", async () => {
   });
   assert.match(html, /name="ethernity-kit-compression" content="gzip"/);
   assert.equal(await runLoader(html), sourceHtml);
-});
-
-test("generated recovery kit bundles decode to extension-capable UI", async () => {
-  const bundlePaths = [
-    "../../src/ethernity/resources/kit/recovery_kit.bundle.html",
-    "../../src/ethernity/resources/kit/recovery_kit.scanner.bundle.html",
-  ];
-
-  for (const bundlePath of bundlePaths) {
-    const html = await readFile(new URL(bundlePath, import.meta.url), "utf8");
-    assert.match(html, /name="ethernity-kit-compression" content="gzip"/);
-    const decoded = await unpackKitHtml(await runLoader(html));
-    assert.match(decoded, /your backup pages and recovery sheets, in any order/);
-    assert.match(decoded, /Version: latest, root \(the original\)/);
-    assert.match(decoded, /Expected fingerprint/);
-    assert.match(decoded, /I understand these pages may not include the newest update./);
-  }
 });

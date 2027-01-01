@@ -51,6 +51,18 @@ export async function checkScannerImages(page) {
         image = new Image();
         image.src = frame.image;
         await image.decode();
+        // An inverted code at the edge cannot be read from just the center crop.
+        if (frame.name === "v1-text") {
+          const wide = document.createElement("canvas");
+          wide.width = image.width * 3;
+          wide.height = image.height;
+          const ctx = wide.getContext("2d");
+          ctx.drawImage(image, 0, 0);
+          ctx.globalCompositeOperation = "difference";
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, image.width, image.height);
+          image = wide;
+        }
         const panel = document.getElementById("scanner");
         const video = panel.querySelector("video");
         panel.querySelector("button").click();
