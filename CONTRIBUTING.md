@@ -63,11 +63,12 @@ uv run --locked --extra dev python -m tooling.check_tests
 ```
 
 The last command runs every Python test, including integration, E2E and terminal visuals, and
-enforces the application (85%), terminal app (85%) and document-inspector (45%) branch coverage
-thresholds. It needs the generated kit bundles and npm dependencies from setup, Node.js, and
-Poppler's `pdftoppm` and
-`pdfinfo` commands. Install Poppler with `brew install poppler` on macOS or your system package
-manager. Missing prerequisites fail the full check instead of silently skipping those tests.
+checks both branch coverage and combined line and branch coverage. The minimum for each
+measure is 85% for the package, 85% for the terminal app and 45% for the document inspector.
+The runner ignores `PYTEST_ADDOPTS` so local filters cannot silently narrow these checks.
+The full check needs the generated kit bundles and npm dependencies from setup, Node.js, and
+Poppler's `pdftoppm` and `pdfinfo` commands. Install Poppler with `brew install poppler` on
+macOS or your system package manager. Missing prerequisites fail the full check instead of silently skipping those tests.
 
 [tooling/check_tests.py](tooling/check_tests.py) owns the test selections, worker limits and
 coverage gates used by both the local command and CI. The default runs all Python suites;
@@ -75,7 +76,7 @@ passing a suite name runs only that group and prints a reminder that the check i
 
 ```sh
 uv run --locked --extra dev python -m tooling.check_tests core
-uv run --locked --extra dev python -m tooling.check_tests ui-1
+uv run --locked --extra dev python -m tooling.check_tests ui
 ```
 
 On macOS and Linux only one run of this command is at work at a time, across all checkouts and
@@ -90,16 +91,17 @@ instructions, update the expected text and retain the checks for output, state a
 Do not import production messages into test expectations, which would make both change together.
 
 The [CI workflow](.github/workflows/ci.yml) selects short documentation checks when a pull request
-or push changes only root Markdown files, Markdown under `docs/`, the README media under
+changes only root Markdown files, Markdown under `docs/`, the README media under
 `images/readme/`, or the named README logos and media guides in
 [`ci_plan.py`](tooling/release/ci_plan.py). It checks spelling and that the repository and package
 README files are present and nonempty, without installing the app or building packages.
 Demo scripts, application icons, source code, tests, dependencies, CI files
 and any unrecognized paths run the full checks. Mixed changes also run the full checks.
 `docs/format_rationale.md` also keeps full CI because a test validates its recovery phrase example.
-Scheduled and manually dispatched runs always use full CI; missing or empty change comparisons
-do too. The required `ci-gate` runs in both cases and rejects failed, cancelled, missing or
-unexpectedly skipped jobs.
+Release notes under `docs/releases/` run the checks that validate published release text.
+Every push to `master` requires full CI because a release depends on its successful push run.
+Scheduled and manually dispatched runs and unknown or empty comparisons also use full CI.
+The required `ci-gate` rejects failed, cancelled, missing or unexpectedly skipped jobs.
 
 Full CI retains separate platform runs, the PDF review matrix, JavaScript/browser tests,
 packaging checks and dependency audits. The local Python command does not replace those gates
@@ -107,8 +109,9 @@ or reproduce another operating system.
 Dependency audits cover the locked runtime, development, and build packages and fail on any known
 vulnerability. The Python audit reads a fully resolved, hashed uv export without installing it
 again. Dependabot updates `uv.lock` and groups security fixes separately from routine updates.
-The full unit, UI, rendering and integration suites run on macOS and Windows with Python 3.11,
-and on Linux with Python 3.14. The Linux run collects application and document-inspector coverage
+Code pull requests run every unit, integration, UI and rendering test on Linux with Python 3.14.
+Pushes to master, scheduled runs and manual runs also exercise these suites on macOS and Windows
+with Python 3.11. The Linux run collects application and document-inspector coverage
 together, then checks the application, the terminal app and the document inspector separately
 against their thresholds (85%, 85% and 45%). Python 3.14 lets coverage
 use `sys.monitoring` for both lines and branches. Reporting does not rerun tests.
@@ -120,8 +123,9 @@ and teardown and are summed across workers, so they can exceed elapsed time. To 
 JUnit report locally, run `uv run python scripts/summarize_test_timings.py <report-directory>`.
 
 For a quick unit pass, run `uv run --locked --extra dev python -m tooling.check_tests fast`.
-It skips cases marked `slow` that mount the desk or do expensive document work. The full
-`core` selection still runs every unit and integration test, including these cases.
+It skips cases marked `slow`, including expensive desk, document, scanning and encryption tests.
+Use a targeted selection when editing those paths. The `core` group runs every unit and integration
+test, including all slow cases.
 
 Choose the smallest suite that exercises the change:
 
@@ -145,34 +149,25 @@ Released-backup fixtures must remain unchanged.
 For a quick check of native paths, file publication, worker limits, and UI event handling, run:
 
 ```sh
-uv run pytest tests/unit tests/ui tests/rendering tests/integration -m portability -q
+uv run --locked --extra dev python -m tooling.check_tests portability
 ```
 
-CI runs this selection separately on Linux with Python 3.11 to check the minimum supported Python
-version there. Windows and macOS run these tests as part of their full Python 3.11 suites.
-Mark a test `portability` when it covers a platform boundary or an asynchronous UI regression and
-is fast enough for this check.
+Code pull requests run this selection on Linux, macOS and Windows with Python 3.11. Other full
+runs use the selection on Linux to check the minimum supported Python version. On macOS and
+Windows the full groups already exercise these tests on 3.11. Mark a test `portability` when it
+covers a platform boundary or an asynchronous UI regression and is fast enough for this check.
 
-UI tests use the driver in `tests/support/desk.py`. Do not replace its waits with fixed sleeps.
+Place unit tests under the package they exercise, for example `tests/unit/jobs/add_files/`.
+Desk unit tests live in `tests/unit/app/`. Use `tests/ui/desk/` for interactions with mounted
+screens and widgets. A focused pass can combine directories from both groups.
 
-CI divides the UI suite into two jobs per platform using `pytest-split`. Every test runs
-once per platform. Both Linux jobs contribute to the coverage gates. An empty
-`tests/ui/durations.json` gives each case equal weight. With recorded timings, new cases
-receive the average weight. The weights affect scheduling only.
+Use ordinary `async def test_...` functions for async tests. pytest-asyncio manages each test's
+event loop. Keep actions and assertions together in the test. Use a fixture or an async context
+manager for setup and cleanup that multiple tests share. Keep helpers independent of the suites
+that use them. Avoid circular imports.
 
-To reproduce one group locally, use `ui-1` or `ui-2`:
-
-```sh
-uv run --locked --extra dev python -m tooling.check_tests ui-1
-```
-
-Refresh the scheduling weights with a successful full UI run:
-
-```sh
-uv run pytest tests/ui --store-durations --clean-durations \
-  --durations-path tests/ui/durations.json
-```
-
+Run all desk tests with the `ui` group. Use the driver in `tests/support/desk.py` and wait for
+observable events instead of sleeping for a fixed time.
 For background workers, use the bounded wait `Desk.until` in `tests/support/desk.py`.
 Wait for the state change the test needs, such as a completed worker. Use the `set_home` fixture
 for home-directory overrides; unittest-based tests use `tests.support.commands.home_environment`.
@@ -203,9 +198,9 @@ To run the full Python check automatically before each push, install the optiona
 uv run pre-commit install --hook-type pre-push
 ```
 
-The full check writes separate JUnit reports and coverage data under `test-results/`. A failed
-suite or coverage gate makes the command fail. Other suites still run so one failure does not
-hide the remaining results.
+The full check writes separate JUnit reports, coverage inputs and a JSON report for each coverage
+gate under `test-results/`. A failed suite or coverage gate makes the command fail. Other suites
+still run so one failure does not hide the remaining results.
 
 ### Python readability
 
@@ -250,14 +245,14 @@ For PDF layout changes, run:
 
 ```sh
 uv run python scripts/render_visual_baselines.py --output-dir ./tmp/render-review --rasterize never
-uv run pytest tests/rendering/test_render_visual_baselines.py -n 2 -v
+uv run pytest tests/rendering/test_original_render_designs.py tests/rendering/test_render_visual_baselines.py -n 2 -v
 ```
 
 Inspect the generated PDFs. For terminal layout changes, run `uv run pytest tests/visual -n 2 -v` and
 follow the [visual review workflow](tests/visual/README.md#review-workflow). Update visual baselines
-only after reviewing the intended change. The `render-visual` CI job checks the PDF review matrix
-and terminal snapshots against the reviewed baselines. PDF rendering tests run in the platform suites;
-the Linux job installs Poppler so tests that scan composited PDF pages cannot skip for its absence.
+only after reviewing the intended change. The `render-visual` CI job checks terminal snapshots.
+The rendering suite checks the PDF matrix and compares approved artwork on the same prints.
+The Linux job installs Poppler and requires scans of the composited pages.
 Python/browser interoperability tests also run in the platform suites. The `kit-verify` job runs
 the JavaScript tests and generated-bundle browser checks.
 

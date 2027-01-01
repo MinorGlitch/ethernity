@@ -23,6 +23,8 @@ from tooling.release import (
 )
 from tooling.release.publish import digest
 
+from tests import PROJECT_ROOT
+
 
 def test_windows_archive_preserves_tiny_files_without_dangerous_expansion(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -218,7 +220,7 @@ def test_pypi_stops_on_bad_signature(tmp_path, monkeypatch, python_release):
     assert not list(tmp_path.iterdir())
 
 
-INSTALL_SH = Path(__file__).parents[2] / "install.sh"
+INSTALL_SH = PROJECT_ROOT / "install.sh"
 unix_only = pytest.mark.skipif(sys.platform == "win32", reason="install.sh is not for Windows")
 
 

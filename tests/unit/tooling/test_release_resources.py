@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 from tooling import release_resources as _MODULE
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+from tests import PROJECT_ROOT
 
 
 class TestReleaseResources(unittest.TestCase):
     def test_package_configuration_only_includes_required_kit_bundles(self) -> None:
-        with (_PROJECT_ROOT / "pyproject.toml").open("rb") as handle:
+        with (PROJECT_ROOT / "pyproject.toml").open("rb") as handle:
             pyproject = tomllib.load(handle)
 
         setuptools_config = pyproject["tool"]["setuptools"]
@@ -36,7 +36,7 @@ class TestReleaseResources(unittest.TestCase):
 
     def test_source_manifest_includes_build_sources_and_release_fixture(self) -> None:
         self.assertEqual(
-            (_PROJECT_ROOT / "MANIFEST.in").read_text(encoding="utf-8").splitlines(),
+            (PROJECT_ROOT / "MANIFEST.in").read_text(encoding="utf-8").splitlines(),
             [
                 "include tooling/__init__.py",
                 "include tooling/release_resources.py",
@@ -278,7 +278,7 @@ def test_directory_cli_works_without_installed_package(
         [
             sys.executable,
             "-I",
-            str(_PROJECT_ROOT / "tooling" / "release_resources.py"),
+            str(PROJECT_ROOT / "tooling" / "release_resources.py"),
             "--kit-directory",
             str(bundle_directory),
         ],

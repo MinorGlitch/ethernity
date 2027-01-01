@@ -28,7 +28,6 @@ jobs:
     outputs:
       full: ${{ steps.select.outputs.full }}
       tag: ${{ steps.select.outputs.tag }}
-      native: ${{ steps.select.outputs.native }}
       homebrew: ${{ steps.select.outputs.homebrew }}
     steps:
       - name: Checkout
@@ -38,7 +37,7 @@ jobs:
       - name: Select checks
         id: select
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           if [[ -n "$BASE_SHA" && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]] &&
@@ -137,36 +136,22 @@ jobs:
   render-visual:
     needs: plan
     if: needs.plan.outputs.full == 'true'
-    name: render-visual (${{ matrix.suite }})
+    name: Terminal snapshots
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [pdf, terminal]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Python
         uses: ./.github/actions/setup-python
-      - name: Install Poppler
-        if: matrix.suite == 'pdf'
-        run: sudo apt-get update && sudo apt-get install --yes poppler-utils
-      - name: Verify responsive PDF matrix
-        if: matrix.suite == 'pdf'
-        run: |
-          uv run python scripts/render_visual_baselines.py \
-            --output-dir "${RUNNER_TEMP}/render-visual-baselines" \
-            --rasterize never
       - name: Verify terminal snapshots
-        if: matrix.suite == 'terminal'
         run: uv run python -m tooling.check_tests visual
       - name: Summarize test timings
-        if: always() && matrix.suite == 'terminal'
+        if: always()
         shell: bash
         run: uv run python scripts/summarize_test_timings.py test-results >> "$GITHUB_STEP_SUMMARY"
       - name: Upload snapshot results
-        if: always() && matrix.suite == 'terminal'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: terminal-snapshot-results
@@ -178,8 +163,13 @@ jobs:
   portability:
     needs: plan
     if: needs.plan.outputs.full == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Minimum Python on Linux, plus native smoke checks on pull requests.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -187,7 +177,7 @@ jobs:
         uses: ./.github/actions/setup-python
         with:
           python-version: "3.11"
-      - name: Check Linux portability on minimum Python
+      - name: Check portability on minimum Python
         run: uv run python -m tooling.check_tests portability
       - name: Summarize test timings
         if: always()
@@ -195,23 +185,17 @@ jobs:
         run: uv run python scripts/summarize_test_timings.py test-results >> "$GITHUB_STEP_SUMMARY"
 
   test:
-    name: test (${{ matrix.os }}, ${{ matrix.python-version }}, ${{ matrix.suite }})
+    name: test (${{ matrix.os }}, ${{ matrix.suite }})
     needs: [plan, kit-bundles]
     if: needs.plan.outputs.full == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-        suite: [core, rendering, ui-1, ui-2]
-        include:
-          - os: macos-latest
-            python-version: "3.11"
-          - os: windows-latest
-            python-version: "3.11"
-          - os: ubuntu-latest
-            python-version: "3.14"
+        # Full cross-platform runs on master, release candidates and scheduled checks.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        suite: [core, rendering, ui]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,7 +213,7 @@ jobs:
       - name: Setup Python
         uses: ./.github/actions/setup-python
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ matrix.os == 'ubuntu-latest' && '3.14' || '3.11' }}
       - name: Install Poppler for composited QR tests
         if: matrix.os == 'ubuntu-latest' && matrix.suite == 'rendering'
         run: sudo apt-get update && sudo apt-get install --yes poppler-utils
@@ -262,7 +246,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: python-tests-${{ matrix.os }}-${{ matrix.python-version }}-${{ matrix.suite }}
+          name: python-tests-${{ matrix.os }}-${{ matrix.suite }}
           path: test-results/${{ matrix.suite }}.xml
           retention-days: 7
 
@@ -283,22 +267,17 @@ jobs:
         with:
           name: python-coverage-core
           path: coverage-data
-      - name: Download first UI group coverage
+      - name: Download UI coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: python-coverage-ui-1
-          path: coverage-data
-      - name: Download second UI group coverage
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: python-coverage-ui-2
+          name: python-coverage-ui
           path: coverage-data
       - name: Download rendering coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-coverage-rendering
           path: coverage-data
-      - name: Combine coverage and enforce both gates without rerunning tests
+      - name: Combine coverage and enforce all coverage gates without rerunning tests
         run: uv run python -m tooling.check_tests coverage --results-dir coverage-data
 
   e2e:
@@ -372,7 +351,7 @@ jobs:
           retention-days: 30
 
   native-packages:
-    if: needs.plan.outputs.native == 'true'
+    if: needs.plan.outputs.full == 'true'
     # Let Homebrew request its runners after the source archive, before native builds
     # compete with the test matrix for the total and macOS runner limits.
     needs: [plan, kit-bundles, package]

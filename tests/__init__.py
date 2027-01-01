@@ -13,8 +13,15 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
+from pathlib import Path
+
 import pytest
+
+TEST_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = TEST_ROOT.parent
 
 # A failed assert in a helper then tells its values, as one in a test does. pytest has to know
 # before anything imports the helpers.
-pytest.register_assert_rewrite("tests.support", "tests.ui.desk.press_screen")
+pytest.register_assert_rewrite(
+    "tests.support", "tests.ui.desk.execution.press_screen", "tests.visual.scenes"
+)

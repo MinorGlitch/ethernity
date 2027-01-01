@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-_SCRIPT_PATH = (
-    Path(__file__).resolve().parents[2] / "scripts" / "generate_homebrew_source_formula.py"
-)
+from tests import PROJECT_ROOT
+
+_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "generate_homebrew_source_formula.py"
 _SPEC = importlib.util.spec_from_file_location("generate_homebrew_source_formula", _SCRIPT_PATH)
 assert _SPEC is not None and _SPEC.loader is not None
 _MODULE = importlib.util.module_from_spec(_SPEC)
@@ -319,7 +319,7 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
         self.assertIn('depends_on "rust" => :build', rendered)
 
     def test_local_source_archive_replaces_the_release_url(self) -> None:
-        root = Path(__file__).resolve().parents[2]
+        root = PROJECT_ROOT
         with tempfile.TemporaryDirectory() as temporary:
             archive = Path(temporary) / "ethernity-source-v1.2.3.tar.gz"
             archive.write_bytes(b"source")
@@ -340,7 +340,7 @@ class TestGenerateHomebrewSourceFormula(unittest.TestCase):
             self.assertIn(f'  sha256 "{hashlib.sha256(b"source").hexdigest()}"\n', formula)
 
     def test_real_formula_matches_real_lockfile(self) -> None:
-        root = Path(__file__).resolve().parents[2]
+        root = PROJECT_ROOT
         formula = (root / "scripts" / "homebrew_ethernity_tap.rb").read_text(encoding="utf-8")
         lock_packages = _MODULE._load_lock_packages(root / "uv.lock")
 

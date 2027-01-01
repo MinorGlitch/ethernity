@@ -7,7 +7,9 @@ def test_timings_combine_workers_and_report_failures_and_skips(tmp_path):
     first = tmp_path / "one.xml"
     first.write_text("""<testsuites><testsuite>
       <testcase classname="tests.ui.desk.test_home" name="focus" time="4.5"/>
-      <testcase classname="tests.unit.test_frames" name="invalid" time="0.5"><failure/></testcase>
+      <testcase classname="tests.unit.encoding.test_frames" name="invalid" time="0.5">
+        <failure/>
+      </testcase>
     </testsuite></testsuites>""")
     second = tmp_path / "two.xml"
     second.write_text("""<testsuite>

@@ -188,17 +188,18 @@ install on newer versions.
 
 ## CI and packaging rehearsal
 
-Linux, macOS, and Windows each run the unit, integration, rendering, and UI suites in four
-concurrent jobs: two balanced UI groups, PDF rendering tests, and unit/integration tests. The
-groups do not overlap. Linux collects branch coverage in all four jobs; a separate job combines
-the results and enforces the application (85%), terminal app (85%) and document inspector (45%)
-gates without rerunning tests. Browser, visual, portability, compatibility, and audit gates remain
-separate.
+Each platform runs three independent groups. One runs unit and integration tests, one checks
+PDF rendering and one checks the UI. Pull requests run these groups on Linux. Full platform
+runs also include macOS and Windows. A separate job combines the three Linux coverage reports
+and enforces the application (85%), terminal app (85%) and document inspector (45%) gates
+without rerunning tests.
+
 Local runs and CI use `tooling/check_tests.py` for Python test selections and coverage thresholds.
-Run `uv run --locked --extra dev python -m tooling.check_tests` before pushing Python changes;
-the default includes integration, E2E and terminal visuals as well as the coverage gates.
-The responsive PDF matrix and terminal snapshot suite run concurrently. Only rendering jobs
-install Poppler, and only core jobs install Node dependencies and download printed-kit references.
+Run `uv run --locked --extra dev python -m tooling.check_tests` before pushing Python changes.
+The default includes integration, E2E and terminal visuals as well as the coverage gates.
+The rendering group checks layout, readability and approved artwork on the same PDF samples.
+The Linux rendering job installs Poppler and requires composited page scans. Terminal snapshots
+run in a separate job.
 The minimum-Python Linux portability check keeps its full selection and uses two pytest workers.
 
 The kit verification job uses the official Playwright container, pinned by version and digest,

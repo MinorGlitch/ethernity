@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from tooling.release import ci_plan, github
 
-EVERY_CHECK = {"full": "true", "native": "true", "homebrew": "true"}
+EVERY_CHECK = {"full": "true", "homebrew": "true"}
 
 
 @pytest.mark.parametrize(
@@ -17,7 +17,6 @@ EVERY_CHECK = {"full": "true", "native": "true", "homebrew": "true"}
     (
         "README.md",
         "docs/format.md",
-        "docs/releases/1.2.0.md",
         "images/readme/backup_flow.gif",
         "images/readme/terminal_app_preview.svg",
         "images/ethernity-animated.png",
@@ -26,12 +25,10 @@ EVERY_CHECK = {"full": "true", "native": "true", "homebrew": "true"}
     ),
 )
 def test_documentation_and_readme_media_need_only_light_checks(path):
-    for event in ("push", "pull_request"):
-        assert ci_plan.selection([path], event=event) == {
-            "full": "false",
-            "native": "false",
-            "homebrew": "false",
-        }
+    assert ci_plan.selection([path]) == {
+        "full": "false",
+        "homebrew": "false",
+    }
 
 
 @pytest.mark.parametrize(
@@ -44,12 +41,12 @@ def test_documentation_and_readme_media_need_only_light_checks(path):
         "tooling/demos/record_backup.py",
         "docs/build.py",
         "docs/format_rationale.md",
+        "docs/releases/1.2.0.md",
         "images/readme/build.sh",
     ),
 )
 def test_unknown_or_executable_inputs_keep_full_checks_even_with_docs(path):
     assert ci_plan.selection(["README.md", path])["full"] == "true"
-    assert ci_plan.selection([path])["native"] == "true"
 
 
 @pytest.mark.parametrize(
@@ -63,13 +60,7 @@ def test_packaging_inputs_keep_both_rehearsals(path):
 def test_source_changes_preserve_existing_homebrew_selection():
     assert ci_plan.selection(["src/ethernity/formats/document.py"]) == {
         "full": "true",
-        "native": "true",
         "homebrew": "false",
-    }
-    assert ci_plan.selection(["src/ethernity/formats/document.py"], event="push") == {
-        "full": "true",
-        "native": "true",
-        "homebrew": "true",
     }
 
 
@@ -97,18 +88,15 @@ def repository(tmp_path, monkeypatch):
 
 
 def test_diff_includes_all_commits_and_both_sides_of_renames(repository):
-    events = ("pull_request", "push")
     Path("README.md").write_text("Updated documentation\n", encoding="utf-8")
     commit()
-    for event in events:
-        assert ci_plan.changed_paths(event, repository) == ["README.md"], event
+    assert ci_plan.changed_paths("pull_request", repository) == ["README.md"]
     Path("docs").mkdir()
     Path("code.py").rename("docs/code.md")
     commit()
-    for event in events:
-        paths = ci_plan.changed_paths(event, repository)
-        assert set(paths or []) == {"README.md", "code.py", "docs/code.md"}, event
-        assert ci_plan.selection(paths)["full"] == "true", event
+    paths = ci_plan.changed_paths("pull_request", repository)
+    assert set(paths or []) == {"README.md", "code.py", "docs/code.md"}
+    assert ci_plan.selection(paths)["full"] == "true"
 
 
 def test_diff_does_not_quote_or_truncate_filenames(repository):
@@ -118,7 +106,7 @@ def test_diff_does_not_quote_or_truncate_filenames(repository):
         Path(f"docs/page {number}.md").touch()
     Path("z-runtime.py").touch()
     commit()
-    paths = ci_plan.changed_paths("push", repository)
+    paths = ci_plan.changed_paths("pull_request", repository)
     assert len(paths or []) == 311
     assert "docs/page 0.md" in (paths or [])
     assert ci_plan.selection(paths)["full"] == "true"
@@ -129,9 +117,9 @@ def test_forced_runs_and_unavailable_bases_do_not_skip_checks():
     for event, base in (
         ("schedule", "HEAD"),
         ("workflow_dispatch", "HEAD"),
-        ("push", ""),
-        ("push", "0" * 40),
-        ("push", "f" * 40),
+        ("pull_request", ""),
+        ("pull_request", "0" * 40),
+        ("pull_request", "f" * 40),
     ):
         selected = ci_plan.selection(ci_plan.changed_paths(event, base))
         assert selected == EVERY_CHECK, (event, base)
@@ -166,27 +154,25 @@ def test_full_gate_requires_every_test_coverage_and_audit_job():
         assert ci_plan.failures({**needs, name: {"result": "skipped"}}) == [name]
 
 
-@pytest.mark.parametrize(
-    ("job", "flag"), (("native-packages", "native"), ("homebrew-rehearsal", "homebrew"))
-)
-def test_only_explicitly_unselected_packaging_can_be_skipped_in_full_ci(job, flag):
+def test_only_unselected_homebrew_can_be_skipped_in_full_ci():
     needs = needs_context(True)
-    needs[job]["result"] = "skipped"
-    assert ci_plan.failures(needs) == [job]
-    needs["plan"]["outputs"][flag] = "false"
+    needs["plan"]["outputs"]["homebrew"] = "false"
+    needs["homebrew-rehearsal"]["result"] = "skipped"
     assert ci_plan.failures(needs) == []
+    needs["native-packages"]["result"] = "skipped"
+    assert ci_plan.failures(needs) == ["native-packages"]
 
 
 @pytest.mark.parametrize("full", (True, False))
 def test_missing_invalid_or_inconsistent_plan_outputs_fail_closed(full):
     needs = needs_context(full)
-    for flag in ("full", "native", "homebrew"):
+    for flag in ("full", "homebrew"):
         value = needs["plan"]["outputs"].pop(flag)
         assert "plan" in ci_plan.failures(needs)
         needs["plan"]["outputs"][flag] = "invalid"
         assert "plan" in ci_plan.failures(needs)
         needs["plan"]["outputs"][flag] = value
-    needs["plan"]["outputs"].update(full="false", native="true")
+    needs["plan"]["outputs"].update(full="false", homebrew="true")
     assert "plan" in ci_plan.failures(needs)
 
 
@@ -207,13 +193,16 @@ def test_workflow_entry_points_emit_plan_and_enforce_gate(repository, tmp_path, 
     ci_plan.main()
     assert dict(line.split("=", 1) for line in outputs.read_text().splitlines()) == {
         "tag": "v1.2.0",
-        "full": "false",
-        "native": "false",
-        "homebrew": "false",
+        **EVERY_CHECK,
     }
-    needs = needs_context(False)
     monkeypatch.setattr(sys, "argv", ["ci_plan", "gate"])
+    monkeypatch.setenv("NEEDS_CONTEXT", json.dumps(needs_context(True)))
+    ci_plan.main()
+    needs = needs_context(False)
     monkeypatch.setenv("NEEDS_CONTEXT", json.dumps(needs))
+    with pytest.raises(SystemExit, match="requires full CI"):
+        ci_plan.main()
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     ci_plan.main()
     needs["documentation-checks"]["result"] = "failure"
     monkeypatch.setenv("NEEDS_CONTEXT", json.dumps(needs))

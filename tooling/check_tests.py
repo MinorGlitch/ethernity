@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+
+from coverage import Coverage
 
 from tooling.release_resources import REQUIRED_KIT_ENTRIES
 
@@ -21,18 +25,11 @@ ROOT = Path(__file__).resolve().parents[1]
 # One file for all checkouts and worktrees of a user. Not in the temporary folder, which can
 # differ from one shell to the next.
 LOCK = Path.home() / ".cache/ethernity/check-tests.lock"
-UI_SPLIT = (
-    "tests/ui",
-    "--splits=2",
-    "--splitting-algorithm=least_duration",
-    "--durations-path=tests/ui/durations.json",
-)
 SUITES = {
     "fast": ("tests/unit", "-m", "not slow"),
     "core": ("tests/unit", "tests/integration"),
     "rendering": ("tests/rendering",),
-    "ui-1": (*UI_SPLIT, "--group=1"),
-    "ui-2": (*UI_SPLIT, "--group=2"),
+    "ui": ("tests/ui",),
     "visual": ("tests/visual",),
     "e2e": ("tests/e2e",),
     "portability": (
@@ -44,10 +41,10 @@ SUITES = {
         "portability",
     ),
 }
-# Most suites keep a file on one worker. A few rendering files take many minutes, so there an idle
-# worker takes over tests that wait on another one. Plain "load" never takes a test back.
-DISTRIBUTION = {"rendering": "worksteal", "visual": "load"}
-COVERAGE_SUITES = ("core", "rendering", "ui-1", "ui-2")
+# Idle workers can take pending cases from long CLI and PDF modules. Keep UI files
+# together to reuse their setups. Snapshot cases share one runner and can run independently.
+DISTRIBUTION = {"core": "worksteal", "rendering": "worksteal", "visual": "load"}
+COVERAGE_SUITES = ("core", "rendering", "ui")
 COVERAGE_GATES = {
     "src/ethernity/*": 85,
     "src/ethernity/app/desk/*": 85,
@@ -88,7 +85,7 @@ def run_module(module: str, *args: str, env: dict[str, str] | None = None) -> in
 
 
 def run_suite(suite: str, results: Path, *, coverage: bool = False) -> int:
-    workers = 4 if suite in COVERAGE_SUITES else 2
+    workers = 2 if suite in ("e2e", "visual", "portability") else 4
     args = [
         *SUITES[suite],
         "-n",
@@ -100,6 +97,7 @@ def run_suite(suite: str, results: Path, *, coverage: bool = False) -> int:
     ]
     env = os.environ.copy()
     env.pop("COVERAGE_FILE", None)
+    env.pop("PYTEST_ADDOPTS", None)
     if suite == "e2e":
         env.setdefault("ETHERNITY_TEST_CLI_TIMEOUT_SECONDS", "300")
     if coverage:
@@ -114,14 +112,31 @@ def check_coverage(results: Path) -> int:
     if missing:
         print(f"Coverage incomplete: missing {', '.join(missing)}.", file=sys.stderr)
         return 1
-    data_file = f"--data-file={results / '.coverage'}"
-    if run_module("coverage", "combine", data_file, "--keep", *(str(path) for path in files)):
-        return 1
-    statuses = [
-        run_module("coverage", "report", data_file, f"--include={path}", f"--fail-under={minimum}")
-        for path, minimum in COVERAGE_GATES.items()
-    ]
-    return int(any(statuses))
+    # Keep the aggregate separate so reporting never sweeps in sibling data files.
+    with tempfile.TemporaryDirectory(dir=results) as folder:
+        combined = Coverage(data_file=str(Path(folder) / ".coverage"))
+        combined.combine([str(path) for path in files], strict=True, keep=True)
+        return check_gates(combined, results)
+
+
+def check_gates(combined: Coverage, results: Path) -> int:
+    failed = False
+    for pattern, minimum in COVERAGE_GATES.items():
+        name = Path(pattern).parent.name
+        report = results / f"coverage-{name}.json"
+        combined.json_report(include=[pattern], outfile=str(report))
+        totals = json.loads(report.read_text(encoding="utf-8"))["totals"]
+        covered, total = totals["covered_branches"], totals["num_branches"]
+        overall = totals["percent_covered"]
+        passed = total > 0 and covered * 100 >= minimum * total and overall >= minimum
+        print(
+            f"{pattern} branches {covered}/{total} ({totals['percent_branches_covered']:.2f}%), "
+            f"overall {overall:.2f}%, minimum {minimum}%: {'passed' if passed else 'FAILED'}"
+        )
+        if not passed:
+            combined.report(include=[pattern])
+            failed = True
+    return int(failed)
 
 
 def check_setup() -> bool:
@@ -163,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--results-dir", type=Path, default=ROOT / "test-results")
     args = parser.parse_args(argv)
     if args.coverage and args.suite not in COVERAGE_SUITES:
-        parser.error("--coverage is only for core, rendering, ui-1 and ui-2; all includes it")
+        parser.error("--coverage is only for core, rendering and ui; all includes it")
     results = args.results_dir.resolve()
     results.mkdir(parents=True, exist_ok=True)
     if args.suite == "coverage":

@@ -40,8 +40,8 @@ FULL_JOBS = {
 
 
 def documentation_only(path: str) -> bool:
-    # test_passphrases.py validates the recovery phrase example in this document.
-    if path == "docs/format_rationale.md":
+    # Tests validate the example passphrase and the release notes used for publication.
+    if path == "docs/format_rationale.md" or path.startswith("docs/releases/"):
         return False
     file = PurePosixPath(path)
     if file.suffix == ".md":
@@ -56,8 +56,8 @@ def documentation_only(path: str) -> bool:
 
 
 def changed_paths(event: str, base: str) -> list[str] | None:
-    """Compare the checked-out merge/push with its base; unknown changes require full CI."""
-    if event not in {"pull_request", "push"} or not base or set(base) == {"0"}:
+    """Only a pull request with a known base can qualify for lighter checks."""
+    if event != "pull_request" or not base or set(base) == {"0"}:
         return None
     try:
         changed = subprocess.check_output(
@@ -71,43 +71,29 @@ def changed_paths(event: str, base: str) -> list[str] | None:
     return [path for path in changed.split("\0") if path]
 
 
-def packaging_changes(paths: list[str]) -> tuple[bool, bool]:
-    native = any(not documentation_only(path) for path in paths)
-    homebrew = any(path in PACKAGE_FILES or path.startswith(HOMEBREW_INPUTS) for path in paths)
-    return native, homebrew
-
-
-def selection(paths: list[str] | None, *, event: str = "pull_request") -> dict[str, str]:
-    if not paths:
-        full, native, homebrew = True, True, True
-    else:
-        native, homebrew = packaging_changes(paths)
-        full = native
-        # Master pushes retain both packaging rehearsals for non-documentation changes.
-        homebrew = homebrew or (full and event == "push")
-    return {
-        "full": json.dumps(full),
-        "native": json.dumps(native),
-        "homebrew": json.dumps(homebrew),
-    }
+def selection(paths: list[str] | None) -> dict[str, str]:
+    full = not paths or any(not documentation_only(path) for path in paths)
+    homebrew = not paths or any(
+        path in PACKAGE_FILES or path.startswith(HOMEBREW_INPUTS) for path in paths
+    )
+    return {"full": json.dumps(full), "homebrew": json.dumps(homebrew)}
 
 
 def failures(needs: dict[str, Any]) -> list[str]:
     plan = needs.get("plan", {})
     flags = plan.get("outputs", {})
     valid = plan.get("result") == "success" and all(
-        flags.get(flag) in {"true", "false"} for flag in ("full", "native", "homebrew")
+        flags.get(flag) in {"true", "false"} for flag in ("full", "homebrew")
     )
     allowed_skips: set[str] = set()
     if valid and flags["full"] == "false":
-        valid = flags["native"] == flags["homebrew"] == "false"
+        valid = flags["homebrew"] == "false"
         if valid:
             allowed_skips = FULL_JOBS
     elif valid:
         allowed_skips = {"documentation-checks"}
-        for job, flag in (("native-packages", "native"), ("homebrew-rehearsal", "homebrew")):
-            if flags[flag] == "false":
-                allowed_skips.add(job)
+        if flags["homebrew"] == "false":
+            allowed_skips.add("homebrew-rehearsal")
     failed = {
         name
         for name, job in needs.items()
@@ -122,14 +108,19 @@ def failures(needs: dict[str, Any]) -> list[str]:
 
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "gate":
-        failed = failures(json.loads(os.environ["NEEDS_CONTEXT"]))
+        needs = json.loads(os.environ["NEEDS_CONTEXT"])
+        failed = failures(needs)
+        if os.environ["GITHUB_EVENT_NAME"] == "push" and not failed:
+            # Release precheck relies on successful master pushes having run every job.
+            if any(needs[job]["result"] != "success" for job in FULL_JOBS):
+                raise SystemExit("A master push requires full CI.")
         if failed:
             raise SystemExit(f"Required CI jobs did not succeed: {', '.join(failed)}")
         print("All required CI jobs succeeded.")
         return
     event = os.environ["GITHUB_EVENT_NAME"]
     paths = changed_paths(event, os.environ.get("BASE_SHA", ""))
-    flags = selection(paths, event=event)
+    flags = selection(paths)
     version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]

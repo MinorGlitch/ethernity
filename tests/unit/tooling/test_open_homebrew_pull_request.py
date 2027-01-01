@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts/open_homebrew_pull_request.sh"
+from tests import PROJECT_ROOT
+
+SCRIPT = PROJECT_ROOT / "scripts/open_homebrew_pull_request.sh"
 FAKE_GH = """#!/bin/sh
 echo "$1 $2" >> "$GH_LOG"
 [ "$2" = list ] && cat "$GH_OPEN"

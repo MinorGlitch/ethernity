@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from coverage import CoverageData
 from tooling import check_tests
 
 
@@ -17,13 +18,18 @@ def own_lock(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture
-def commands(monkeypatch):
+def commands(monkeypatch, tmp_path):
     calls = []
+    example = tmp_path / "example.py"
+    example.write_text("if condition:\n    value = 1\nvalue = 2\n", encoding="utf-8")
+    monkeypatch.setattr(check_tests, "COVERAGE_GATES", {str(example): 85})
 
     def run(command, *, cwd, env, check):
         calls.append((command, env))
         if env and "COVERAGE_FILE" in env:
-            Path(env["COVERAGE_FILE"]).touch()
+            data = CoverageData(basename=env["COVERAGE_FILE"])
+            data.add_arcs({str(example): [(-1, 1), (1, 2), (1, 3), (2, 3), (3, -1)]})
+            data.write()
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(check_tests.subprocess, "run", run)
@@ -31,7 +37,10 @@ def commands(monkeypatch):
     return calls
 
 
-def test_default_includes_every_suite_and_enforces_every_coverage_gate(commands, tmp_path, capsys):
+def test_default_includes_every_suite_and_ignores_shell_filters(
+    commands, tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-m 'not slow'")
     assert check_tests.main(["--results-dir", str(tmp_path)]) == 0
     pytest_runs = [(cmd, env) for cmd, env in commands if cmd[2] == "pytest"]
     paths = {arg for cmd, _ in pytest_runs for arg in cmd if arg.startswith("tests/")}
@@ -43,22 +52,14 @@ def test_default_includes_every_suite_and_enforces_every_coverage_gate(commands,
         "tests/e2e",
         "tests/visual",
     }
-    ui = [cmd for cmd, _ in pytest_runs if "tests/ui" in cmd]
-    assert len(ui) == 2
-    assert {arg for cmd in ui for arg in cmd if arg.startswith("--group=")} == {
-        "--group=1",
-        "--group=2",
-    }
-    assert all("--splits=2" in cmd for cmd in ui)
-    coverage_paths = [env["COVERAGE_FILE"] for _, env in pytest_runs if "COVERAGE_FILE" in env]
-    assert len(set(coverage_paths)) == 4
-    reports = [cmd for cmd, _ in commands if cmd[2:4] == ["coverage", "report"]]
-    assert [report[-2:] for report in reports] == [
-        ["--include=src/ethernity/*", "--fail-under=85"],
-        ["--include=src/ethernity/app/desk/*", "--fail-under=85"],
-        ["--include=tooling/document_inspector_app/*", "--fail-under=45"],
-    ]
-    assert "Full local Python check:" in capsys.readouterr().out
+    assert sum("tests/ui" in cmd for cmd, _ in pytest_runs) == 1
+    assert {
+        Path(env["COVERAGE_FILE"]).name for _, env in pytest_runs if "COVERAGE_FILE" in env
+    } == {".coverage.core", ".coverage.rendering", ".coverage.ui"}
+    assert all("PYTEST_ADDOPTS" not in env for _, env in pytest_runs)
+    output = capsys.readouterr().out
+    assert "branches 2/2" in output
+    assert "Full local Python check:" in output
 
 
 def test_core_selection_includes_integration_and_identifies_partial_run(commands, tmp_path, capsys):
@@ -70,6 +71,7 @@ def test_core_selection_includes_integration_and_identifies_partial_run(commands
 
 
 def test_failed_core_does_not_run_coverage_or_hide_other_suites(commands, monkeypatch, tmp_path):
+    monkeypatch.setattr(check_tests, "check_coverage", lambda _: pytest.fail("partial data"))
     successful_run = check_tests.subprocess.run
 
     def fail_core(command, **kwargs):
@@ -81,34 +83,56 @@ def test_failed_core_does_not_run_coverage_or_hide_other_suites(commands, monkey
     assert check_tests.main(["--results-dir", str(tmp_path)]) == 1
     assert any("tests/visual" in cmd for cmd, _ in commands)
     assert any("tests/e2e" in cmd for cmd, _ in commands)
-    assert not any(cmd[2] == "coverage" for cmd, _ in commands)
 
 
-def test_any_coverage_failure_fails_full_run(commands, monkeypatch, tmp_path):
-    successful_run = check_tests.subprocess.run
+def test_each_branch_gate_ignores_stale_data_and_preserves_its_inputs(
+    monkeypatch, tmp_path, capsys
+):
+    assert check_tests.COVERAGE_GATES == {
+        "src/ethernity/*": 85,
+        "src/ethernity/app/desk/*": 85,
+        "tooling/document_inspector_app/*": 45,
+    }
+    # All lines execute, but only one branch is taken. Combined coverage is 87.5%.
+    example = tmp_path / "branch.py"
+    example.write_text("x = 1\n" * 3 + "if x:\n    x = 2\nx = 3\n", encoding="utf-8")
+    monkeypatch.setattr(check_tests, "COVERAGE_GATES", {str(example): 85})
+    for suite in (*check_tests.COVERAGE_SUITES, "stale"):
+        data = CoverageData(basename=str(tmp_path / f".coverage.{suite}"))
+        arcs = (
+            [(4, 6)]
+            if suite == "stale"
+            else [(-1, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, -1)]
+        )
+        data.add_arcs({str(example): arcs})
+        data.write()
 
-    for number, path in enumerate(
-        ("src/ethernity/*", "src/ethernity/app/desk/*", "tooling/document_inspector_app/*")
-    ):
+    def inputs():
+        return {path.name: path.read_bytes() for path in tmp_path.glob(".coverage.*")}
 
-        def fail_gate(command, *, gate=f"--include={path}", **kwargs):
-            result = successful_run(command, **kwargs)
-            result.returncode = 2 if gate in command else 0
-            return result
+    original = inputs()
+    for _ in range(2):
+        assert check_tests.check_coverage(tmp_path) == 1
+        assert "branches 1/2 (50.00%), overall 87.50%" in capsys.readouterr().out
+        assert inputs() == original
+    (tmp_path / ".coverage.stale").replace(tmp_path / ".coverage.ui")
+    assert check_tests.check_coverage(tmp_path) == 0
+    assert "branches 2/2" in capsys.readouterr().out
 
-        monkeypatch.setattr(check_tests.subprocess, "run", fail_gate)
-        commands.clear()
-        assert check_tests.main(["--results-dir", str(tmp_path / str(number))]) == 1, path
-        assert sum(cmd[2:4] == ["coverage", "report"] for cmd, _ in commands) == 3, path
+
+def test_failed_gate_fails_the_whole_run(commands, monkeypatch, tmp_path):
+    monkeypatch.setattr(check_tests, "check_coverage", lambda _results: 1)
+    assert check_tests.main(["--results-dir", str(tmp_path)]) == 1
+    assert any("tests/visual" in cmd for cmd, _ in commands)
 
 
 def test_incomplete_coverage_cannot_pass_using_previous_combined_data(commands, tmp_path, capsys):
     (tmp_path / ".coverage").touch()
-    for suite in ("core", "rendering", "ui-1"):
+    for suite in ("core", "rendering"):
         (tmp_path / f".coverage.{suite}").touch()
     assert check_tests.main(["coverage", "--results-dir", str(tmp_path)]) == 1
     assert not commands
-    assert "missing .coverage.ui-2" in capsys.readouterr().err
+    assert "missing .coverage.ui" in capsys.readouterr().err
 
 
 def test_full_check_stops_if_prerequisites_are_missing(commands, monkeypatch, tmp_path):
@@ -138,24 +162,6 @@ def test_snapshot_tests_cannot_contribute_to_coverage(commands, tmp_path):
         check_tests.main(["visual", "--coverage", "--results-dir", str(tmp_path)])
     assert error.value.code == 2
     assert not commands
-
-
-def test_only_slow_files_are_shared_between_workers(commands, tmp_path):
-    assert check_tests.main(["--results-dir", str(tmp_path)]) == 0
-    distribution = {
-        next(arg for arg in cmd if arg.startswith("tests/")): next(
-            arg for arg in cmd if arg.startswith("--dist=")
-        )
-        for cmd, _ in commands
-        if cmd[2] == "pytest"
-    }
-    assert distribution == {
-        "tests/unit": "--dist=loadfile",
-        "tests/ui": "--dist=loadfile",
-        "tests/rendering": "--dist=worksteal",
-        "tests/e2e": "--dist=loadfile",
-        "tests/visual": "--dist=load",
-    }
 
 
 _SECOND_RUN = """
