@@ -215,7 +215,7 @@ class AddDesk(TaskDesk):
     async def choose(self, question: str, name: str, *, several: bool = False) -> None:
         """Type the name of a file into the picker that is on screen. One for several marks it."""
 
-        await self.wait_for_picker(question)
+        await self.desk.wait_for_picker(question)
         await self.press("slash")
         await self.type(name)
         await self.press("enter")

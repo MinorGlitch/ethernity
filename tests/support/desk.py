@@ -220,6 +220,20 @@ class Desk:
         """The papers on Home. None until they are drawn."""
         return self.app.screen.query_one(PageFan).fan
 
+    async def wait_for_picker(self, question: str) -> None:
+        """Wait for a picker that takes keys.
+
+        Its key for a path is drawn at once, but works only when the picker knows its folder.
+        """
+
+        def listed() -> bool:
+            screen = self.app.screen
+            if not isinstance(screen, Picker):
+                return False
+            return screen.refusal is not None or any(tree.listed for tree in screen.query(FileTree))
+
+        await self.until(lambda: self.sees(question) and listed(), f"the picker for {question!r}")
+
     async def settle(self) -> None:
         """Wait until the screen stops changing. Only for pictures: a test waits for an outcome."""
         before = None
@@ -435,22 +449,6 @@ class OpenDialog:
     async def wait_to_see(self, *words: str, timeout: float = PATIENCE) -> None:
         await self.desk.until(
             lambda: self.sees(*words), " and ".join(map(repr, words)), timeout=timeout
-        )
-
-    async def wait_for_picker(self, question: str) -> None:
-        """Wait for a picker that takes keys.
-
-        Its key for a path is drawn at once, but works only when the picker knows its folder.
-        """
-
-        def listed() -> bool:
-            screen = self.host.screen
-            if not isinstance(screen, Picker):
-                return False
-            return screen.refusal is not None or any(tree.listed for tree in screen.query(FileTree))
-
-        await self.desk.until(
-            lambda: self.sees(question) and listed(), f"the picker for {question!r}"
         )
 
     async def wait_until_gone(self, words: str) -> None:

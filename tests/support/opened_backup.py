@@ -78,7 +78,6 @@ FILES = (("legal/will-2026.pdf", 4_900), ("accounts.kdbx", 11_300), ("recovery-c
 WRONG_PASSPHRASE = OpenProblem(
     "PASSPHRASE_DID_NOT_OPEN",
     "This didn't open the backup",
-    "You typed 23 words. Ethernity makes 12, 15, 18, 21 or 24. "
     "Check the passphrase for a typo or a missing word. "
     "If it is right, the original backup may be missing from what you loaded.",
     (Way("change_passphrase", "Change the passphrase"), Way("add_files", "Add the pages")),
@@ -290,8 +289,9 @@ class OpenedBackup(OpenDialog):
     async def read_from_text(self, text: str) -> None:
         """Open typed text instead, from the options that are on screen with that row lit."""
         await self.press("enter")
-        await self.wait_to_see("Read the backup from", "Type its text")
-        await self.click("Type its text")
+        await self.desk.wait_for_picker("Read the backup from")
+        await self.wait_to_see("x Type its text")
+        await self.press("x")
         await self.wait_to_see("Type or paste the text", "ctrl+s open it")
         await self.type(text)
         await self.press("ctrl+s")

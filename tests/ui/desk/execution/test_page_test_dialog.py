@@ -16,8 +16,8 @@ from ethernity.app.desk.pictures.wall import Pile
 from ethernity.app.desk.printing.page_plan import DocumentPages
 from ethernity.app.desk.printing.page_test import PageTest
 from ethernity.app.desk.screens import check_dialog
-from ethernity.core.execution_control import cancellation_point
 from ethernity.jobs.shared.backup_facts import BackupResult
+from tests.support.counting import count_scans
 from tests.support.desk import some_records
 from tests.support.runs import backup_job, held_backup, open_run
 from tests.support.samples import SMALLEST_WINDOW
@@ -140,27 +140,28 @@ async def test_one_page_test_runs_at_a_time_and_can_be_stopped(
     scans: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     started, go_on = threading.Event(), threading.Event()
-    tested: list[str] = []
+    tested = count_scans(monkeypatch)
 
-    def held(scan: Path, _request: GeneratedRecoveryCheckRequest) -> PageTest:
-        tested.append(scan.name)
+    def held() -> None:
         started.set()
         wait_for_the_test(go_on, "the test of the page")
-        cancellation_point()
-        raise AssertionError("The test went on")
 
-    monkeypatch.setattr(check_dialog, "check_page", held)
-    scan_of(scans / "scan.pdf", (SHEET, 1))
+    scan = scans.resolve() / "scan.pdf"
+    scan_of(scan, (SHEET, 1))
+    tested.after_the_next(scan, held)
     async with open_check() as dialog:
-        await dialog.test_a_page("scan.pdf")
-        await dialog.wait_to_see("Testing the page", "scan.pdf")
-        await dialog.desk.until(started.is_set, "the test")
-        assert dialog.keys == "esc stop"
-        await dialog.press("enter", "enter", "escape")
-        await dialog.wait_to_see("Stopping")
-        go_on.set()
+        try:
+            await dialog.test_a_page("scan.pdf")
+            await dialog.wait_to_see("Testing the page", "scan.pdf")
+            await dialog.desk.until(started.is_set, "the test")
+            assert dialog.keys == "esc stop"
+            await dialog.press("enter", "enter", "escape")
+            await dialog.wait_to_see("Stopping")
+        finally:
+            go_on.set()
         assert await dialog.answer() is False
-        assert tested == ["scan.pdf"]
+        # A second test would read the scan again. A comparison would read a saved shard.
+        assert tested.files == [scan]
 
 
 async def test_an_error_nobody_expects_fails_the_page_and_not_the_app(scans: Path) -> None:
@@ -201,7 +202,7 @@ async def test_from_the_result_a_scanned_page_of_the_new_backup_is_tested(
         await run.press("t")
         await run.wait_to_see("What do you want to test?")
         await run.press("enter")
-        await run.wait_for_picker("Which scan?")
+        await run.desk.wait_for_picker("Which scan?")
         await run.press("slash")
         await run.type("p [red].pdf")
         await run.press("enter")

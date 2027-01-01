@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from ethernity.app.desk.opening.backup_reader import read_backup
 from ethernity.app.desk.opening.backup_snapshot import (
     BackupReading,
     BackupSource,
@@ -17,10 +18,10 @@ from ethernity.app.desk.opening.backup_snapshot import (
     Way,
 )
 from ethernity.app.desk.opening.sheets import CheckedSheet
+from tests.support.backups import small_backup
 from tests.support.desk import Host
 from tests.support.opened_backup import (
     PAGES_MISSING,
-    WRONG_PASSPHRASE,
     MadeUp,
     OpenedBackup,
     fingerprint_of,
@@ -148,11 +149,18 @@ def _pages_missing(steps: Sequence[OpenStep], *words: str) -> Take:
 
 
 async def _wrong_passphrase(size: Size) -> str:
-    wrong = locked_snapshot(problem=WRONG_PASSPHRASE)
-    async with _pictured(size, locked_snapshot(), wrong) as opened:
+    def read(reading: BackupReading) -> OpenBackupSnapshot:
+        if reading.passphrase is None:
+            return locked_snapshot()
+        # Keep the pictured pages stable, but let the reader diagnose what was typed.
+        source = BackupSource("text", text=small_backup().original.text)
+        found = read_backup(BackupReading(source, reading.passphrase))
+        return locked_snapshot(problem=found.problem)
+
+    async with _pictured(size, read=read) as opened:
         await opened.wait_to_see("signed, locked")
-        await opened.type_passphrase(SECRET)
-        await opened.wait_to_see("This didn't open the backup", "esc close")
+        await opened.type_passphrase("a " * 22 + SECRET)
+        await opened.wait_to_see("You typed 23 words", "esc close")
         return await photograph(opened.desk)
 
 

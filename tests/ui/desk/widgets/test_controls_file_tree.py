@@ -514,7 +514,7 @@ def names(tree: FileTree) -> list[str]:
 
 async def test_a_folder_opened_after_scrolling_stays_where_it_is_when_its_files_come() -> None:
     async with open_tree(long_list()) as (opened, tree):
-        await opened.wheel(tree, 15)
+        tree.scroll_to(y=40, animate=False)
         before = names(tree)
         assert "row-000" not in before
         folder = place(tree, "row-045/")
@@ -531,7 +531,7 @@ async def test_a_folder_opened_after_scrolling_stays_where_it_is_when_its_files_
 
 async def test_a_row_that_goes_away_does_not_move_what_the_user_looks_at() -> None:
     async with open_tree(long_list()) as (opened, tree):
-        await opened.wheel(tree, 15)
+        tree.scroll_to(y=40, animate=False)
         before = names(tree)
         # Below what is shown, above it, and with the row under the cursor.
         for rows in (LONG[:-1], LONG[:10] + LONG[11:], LONG[1:]):
@@ -543,7 +543,7 @@ async def test_a_row_that_goes_away_does_not_move_what_the_user_looks_at() -> No
 async def test_files_that_come_above_do_not_move_what_the_user_looks_at() -> None:
     async with open_tree(long_list()) as (opened, tree):
         await opened.press("down", "down", "down", "down", "down", "right")
-        await opened.wheel(tree, 15)
+        tree.scroll_to(y=40, animate=False)
         before = names(tree)
         tree.listed = {"": tree.rows, "/l/005": listed("/l/005", 30)}
         await opened.pilot.pause()
@@ -556,7 +556,7 @@ async def test_files_that_come_above_do_not_move_what_the_user_looks_at() -> Non
 
 async def test_the_first_row_seen_takes_over_when_the_one_at_the_top_is_gone() -> None:
     async with open_tree(long_list()) as (opened, tree):
-        await opened.wheel(tree, 15)
+        tree.scroll_to(y=40, animate=False)
         top = int(names(tree)[0].removeprefix("row-").removesuffix("/"))
         line = place(tree, f"row-{top + 2:03}")[1]
         tree.listed = {**tree.listed, "": LONG[: top - 5] + LONG[top + 2 :]}

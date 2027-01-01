@@ -329,6 +329,27 @@ async def test_the_home_folder_can_be_typed_and_tab_completes(
         await opened.wait_to_see("will.pdf")
 
 
+async def _cancel_typed_path(
+    opened: OpenDialog, release: threading.Event, finished: threading.Event
+) -> None:
+    try:
+        await opened.press("escape")
+        await opened.wait_to_see("enter choose")
+    finally:
+        release.set()
+    # Cancelling the worker can finish before the filesystem call returns.
+    await opened.desk.until(
+        lambda: finished.is_set() and all(worker.is_finished for worker in opened.host.workers),
+        "the end of the typed path lookup",
+    )
+    await opened.press("down")
+    assert opened.answers == []
+    assert opened.sees("notes.txt", "enter choose")
+    assert opened.lit == "letters"
+    assert isinstance(opened.host.screen, Picker)
+    assert opened.host.screen.refusal is None
+
+
 @pytest.mark.parametrize("typed", ["notes.txt", "legal", "not-there"])
 async def test_escape_stops_the_look_at_a_typed_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, typed: str
@@ -339,8 +360,10 @@ async def test_escape_stops_the_look_at_a_typed_path(
     def slow_look(value: str, folder: Path) -> Path:
         looking.set()
         wait_for_the_test(release, "the look at the typed path")
-        looked.set()
-        return resolve_picker_path(value, folder)
+        try:
+            return resolve_picker_path(value, folder)
+        finally:
+            looked.set()
 
     monkeypatch.setattr(picker, "resolve_picker_path", slow_look)
 
@@ -349,14 +372,7 @@ async def test_escape_stops_the_look_at_a_typed_path(
         await opened.type(typed)
         await opened.press("enter")
         await opened.desk.until(looking.is_set, "the look")
-        await opened.press("escape")
-        await opened.wait_to_see("enter choose")
-        before = opened.desk.text
-        release.set()
-        await opened.desk.until(looked.is_set, "the end of the look")
-        await opened.desk.settle()
-        assert opened.answers == []
-        assert opened.desk.text == before
+        await _cancel_typed_path(opened, release, looked)
 
 
 async def test_a_path_that_is_typed_while_the_first_list_comes_is_not_cut_off(
@@ -388,11 +404,14 @@ async def test_escape_stops_the_reading_of_a_typed_folder(records: Path) -> None
     release, reading, was_read = threading.Event(), threading.Event(), threading.Event()
 
     def read_folder(folder: Path) -> FolderListing:
-        if folder == records / "legal":
-            reading.set()
-            wait_for_the_test(release, "the typed folder")
+        if folder != records / "legal":
+            return list_folder(folder)
+        reading.set()
+        wait_for_the_test(release, "the typed folder")
+        try:
+            return list_folder(folder)
+        finally:
             was_read.set()
-        return list_folder(folder)
 
     async with open_picker(
         lambda: Picker("Open", start=records, read_folder=read_folder)
@@ -401,12 +420,7 @@ async def test_escape_stops_the_reading_of_a_typed_folder(records: Path) -> None
         await opened.type("legal")
         await opened.press("enter")
         await opened.desk.until(reading.is_set, "the folder to be read")
-        await opened.press("escape")
-        await opened.wait_to_see("enter choose")
-        release.set()
-        await opened.desk.until(was_read.is_set, "the end of the reading")
-        await opened.desk.settle()
-        assert opened.sees("notes.txt")
+        await _cancel_typed_path(opened, release, was_read)
 
 
 async def test_escape_from_the_path_line_does_not_stop_the_folder_above(records: Path) -> None:

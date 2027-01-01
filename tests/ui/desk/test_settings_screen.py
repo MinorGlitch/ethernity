@@ -89,17 +89,18 @@ async def test_a_folder_is_picked_and_taken_away_again(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("Save in")
         await settings.press("enter")
-        await settings.wait_to_see("Save new backups in")
+        await settings.desk.wait_for_picker("Save new backups in")
         await settings.press("slash")
         await settings.press("ctrl+u")
         await settings.desk.type(str(tmp_path))
         await settings.press("enter")
-        await settings.wait_to_see("config.toml")
+        # The settings header already contains config.toml before the folder opens.
+        await settings.wait_to_see("config.toml", "not a folder", "This folder")
         await settings.press("full_stop")
         await settings.wait_until_saved("backup_output_dir", str(tmp_path))
 
         await settings.press("enter")
-        await settings.wait_to_see("Save new backups in")
+        await settings.desk.wait_for_picker("Save new backups in")
         await settings.press("x")
 
         await settings.wait_until_saved("backup_output_dir", None)
@@ -124,9 +125,14 @@ async def test_every_row_is_reached_with_the_keyboard_and_is_whole_in_view(tmp_p
         assert {"Largest chunk", "Colour"} < set(names)
         assert names[-1] == "Put everything back"
         for name in names:
-            assert settings.lit == name
-            assert settings.lit_is_whole_in_view
-            assert settings.row(name)
+            await settings.desk.until(
+                lambda name=name: (
+                    settings.lit == name
+                    and settings.lit_is_whole_in_view
+                    and bool(settings.row(name))
+                ),
+                f"the whole row for {name} to come into view",
+            )
             await settings.press("down")
 
 
