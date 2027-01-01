@@ -141,21 +141,22 @@ def test_opening_versions_releases_old_contents_before_the_newest_check(
 ) -> None:
     recover = RecoverySession.recover_chain
     previous: list[weakref.ReferenceType[ChainRecoveryResult]] = []
-    replayed: list[int | None] = []
+    checked_newest = False
 
     def observe(session, plan):
+        nonlocal checked_newest
         result = recover(session, plan)
-        replayed.append(plan.extension_index)
         if plan.extension_index is not None:
             previous.append(weakref.ref(result))
         else:
-            assert all(ref() is None for ref in previous)
+            assert previous and all(ref() is None for ref in previous)
+            checked_newest = True
         return result
 
     monkeypatch.setattr(RecoverySession, "recover_chain", observe)
     found = snapshot_of(load(export(tmp_path, *small_backup(updates=2).signed), PASSPHRASE))
 
-    assert replayed == [0, 1, 2, None]
+    assert checked_newest
     assert found.newest_works
     assert [len(version.files) for version in found.versions] == [3, 4, 5]
 

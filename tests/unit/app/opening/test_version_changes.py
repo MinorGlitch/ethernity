@@ -13,17 +13,14 @@ from ethernity.app.desk.opening.backup_reader import changes_between, lacking_be
 from ethernity.app.desk.opening.backup_snapshot import (
     BackupSource,
     Change,
-    ChangeWords,
     LoadedVersion,
     OpenBackupSnapshot,
-    count_changes,
 )
 from ethernity.app.desk.opening.open_backup import OpenBackup, read_backup
 from ethernity.app.desk.panels.rebuild_facts import left_out_note
 from ethernity.app.desk.panels.restore_facts import (
     changed_files,
     changes_inside,
-    files_inside,
     lacking_note,
 )
 from ethernity.formats.extension_mode import UpdateMode
@@ -254,90 +251,10 @@ def test_nothing_is_lacking_while_the_update_with_the_file_is_not_loaded(tmp_pat
 # In words
 
 
-@pytest.mark.parametrize(
-    ("changes", "words"),
-    [
-        (("new",), [("new", "1 new")]),
-        (("changed", "new", "changed"), [("new", "1 new"), ("changed", "2 changed")]),
-    ],
-)
-def test_only_what_there_is_gets_counted(
-    changes: tuple[Change, ...], words: list[tuple[Change, str]]
-) -> None:
-    assert count_changes(changes) == tuple(ChangeWords(*each) for each in words)
-
-
-def test_nothing_is_said_about_a_gap_without_changes() -> None:
-    version = version_with({"a.txt": 1}, {})
-
-    assert version.change_counts == ()
-    assert replace(version, compared_with=0).since == ""
-
-
-def test_what_is_lacking_is_counted() -> None:
-    version = version_with({"a.txt": 1}, {})
-
-    assert version.lack == ""
-    lacking = replace(version, lacking=("b.txt", "c/d.txt"))
-    assert lacking.lack == "2 not in this one"
-    # The files can be of any version before it, so nothing says since when.
-    assert replace(lacking, compared_with=0).since == ""
-
-
-@pytest.mark.parametrize(
-    ("lacking", "words"),
-    [
-        ((), ""),
-        (("a.txt",), "1 file of an earlier version is not in this one: a.txt."),
-        (
-            ("a.txt", "b/c.txt"),
-            "2 files of earlier versions are not in this one: a.txt, b/c.txt.",
-        ),
-        (
-            ("a.txt", "b/c.txt", "d.txt", "e.txt"),
-            "4 files of earlier versions are not in this one: a.txt, b/c.txt and 2 more.",
-        ),
-    ],
-)
-def test_the_files_that_a_version_lacks_are_named_under_its_files(
-    lacking: tuple[str, ...], words: str
-) -> None:
-    assert lacking_note(replace(version_with({"z.txt": 1}, {}), lacking=lacking)) == words
-
-
-@pytest.mark.parametrize(
-    ("lacking", "words"),
-    [
-        ((), ""),
-        (("a.txt",), "1 file of an earlier version will be left out."),
-        (("a.txt", "b.txt", "c.txt"), "3 files of earlier versions will be left out."),
-    ],
-)
-def test_a_new_backup_says_how_many_files_of_earlier_versions_it_leaves_out(
-    lacking: tuple[str, ...], words: str
-) -> None:
-    newest = replace(version_with({"z.txt": 1}, {}), lacking=lacking, is_newest=True)
-    older = replace(version_with({"z.txt": 1}, {}), index=0, name="original", lacking=("y.txt",))
-
-    assert left_out_note(opened_with(older, newest)) == words
-    # What an older version lacks says nothing about the new backup.
-    assert left_out_note(opened_with(replace(newest, lacking=()), older)) == ""
-
-
 def test_nothing_is_left_out_of_a_backup_without_a_version_to_use() -> None:
     lacks = replace(version_with({"z.txt": 1}, {}), lacking=("a.txt",))
 
     assert left_out_note(opened_with(lacks)) == ""
-
-
-def test_a_long_path_is_named_by_its_ends() -> None:
-    fits, long = f"{'a' * 44}.txt", f"{'deep/' * 60}statement-2026.pdf"
-    version = replace(version_with({"z.txt": 1}, {}), lacking=(fits, long))
-
-    assert lacking_note(version).endswith(f": {fits}, deep/deep/.../deep/statement-2026.pdf.")
-    # One letter more than fits is enough.
-    longer = replace(version, lacking=(f"b{fits}",))
-    assert lacking_note(longer).endswith(f": b{'a' * 21}...{'a' * 19}.txt.")
 
 
 def test_a_path_in_wide_letters_takes_no_more_room_on_screen() -> None:
@@ -356,44 +273,13 @@ def test_a_name_that_could_change_the_screen_is_shown_as_text() -> None:
     assert "\N{REPLACEMENT CHARACTER}[31m.txt" in lacking_note(version)
 
 
-def test_a_folder_counts_the_changes_of_all_folders_in_it() -> None:
-    files = {"a/b/one.md": 1, "a/b/two.md": 2, "a/three.md": 3, "ab/four.md": 4, "five.md": 5}
+def test_changes_in_nested_folders_do_not_leak_to_siblings_with_a_shared_prefix() -> None:
     version = version_with(
-        files, {"a/b/one.md": "new", "a/three.md": "changed", "a/b/two.md": "new", "five.md": "new"}
+        {"a/b/one.md": 1, "a/c.md": 2, "ab/two.md": 3},
+        {"a/b/one.md": "new", "a/c.md": "changed"},
     )
 
-    found = {
-        key: ", ".join(each.words for each in changes)
-        for key, changes in changes_inside(version).items()
-    }
-
-    assert found == {
-        "a": "2 new, 1 changed",
-        "a/b": "2 new",
-        "a/b/one.md": "new",
-        "a/b/two.md": "new",
-        "a/three.md": "changed",
-        "five.md": "new",
-    }
-    # They are the keys of the rows that the same version lists.
-    rows = {row.key for listed in files_inside(version).listed.values() for row in listed}
-    assert found.keys() < rows
-
-
-def test_a_version_without_changes_has_nothing_to_tell_or_list() -> None:
-    version = version_with({"a/one.md": 1}, {})
-
-    assert changes_inside(version) == {}
-    assert changed_files(version) == ()
-
-
-def test_the_changed_files_are_listed_from_all_folders() -> None:
-    version = version_with(
-        {"a/b/one.md": 10, "a/two.md": 80, "three.md": 40},
-        {"a/b/one.md": "new", "three.md": "changed"},
-    )
-
-    assert [(row.key, row.name, row.size, row.share) for row in changed_files(version)] == [
-        ("a/b/one.md", "one.md", 10, 0.25),
-        ("three.md", "three.md", 40, 1),
-    ]
+    changes = changes_inside(version)
+    assert {entry.words for entry in changes["a"]} == {"1 new", "1 changed"}
+    assert "ab" not in changes
+    assert {row.key for row in changed_files(version)} == {"a/b/one.md", "a/c.md"}

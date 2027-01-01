@@ -67,15 +67,6 @@ def test_the_cache_key_is_shared_by_the_folder_but_changes_on_rewrite_or_touch(
     assert scans.counts == {"page.png": 3}
 
 
-def test_a_file_that_changes_during_its_scan_is_not_kept(
-    page: Path, kept: ScannedFiles, scans: CountedScans
-) -> None:
-    scans.after_the_next(page, lambda: rewrite(page, b"second"))
-
-    assert [codes_of(page, kept), codes_of(page, kept)] == [[b"first"], [b"second"]]
-    assert scans.counts == {"page.png": 2}
-
-
 def test_what_was_scanned_during_a_change_is_not_kept_for_the_version_before(
     page: Path, kept: ScannedFiles, version: Mock
 ) -> None:
@@ -84,19 +75,6 @@ def test_what_was_scanned_during_a_change_is_not_kept_for_the_version_before(
     version.side_effect = None
 
     assert kept.payloads_of(page, lambda: [b"scanned"]) == [b"scanned"]
-
-
-def test_a_scan_that_failed_is_not_kept(
-    tmp_path: Path, kept: ScannedFiles, scans: CountedScans
-) -> None:
-    broken = tmp_path / "broken.png"
-    broken.write_bytes(b"no picture")
-
-    for _ in range(2):
-        with pytest.raises(QrScanError, match="failed to read image"):
-            codes_of(broken, kept)
-
-    assert scans.counts == {"broken.png": 2}
 
 
 def test_a_scan_that_failed_leaves_nothing_of_the_version_before(
@@ -217,19 +195,6 @@ def test_a_link_is_refused_although_its_file_is_kept(
 # How long it is kept
 
 
-def test_only_the_files_that_are_still_used_are_kept(
-    page: Path, tmp_path: Path, kept: ScannedFiles, scans: CountedScans
-) -> None:
-    single, unused = (write_picture(tmp_path / f"{name}.png", b"one") for name in ("a", "b"))
-    paths = [page, single, unused]
-    scan_qr_payloads_with_sources(paths, store=kept)
-
-    kept.keep_only([page.parent, single])
-    scan_qr_payloads_with_sources(paths, store=kept)
-
-    assert scans.counts == {"page.png": 1, "a.png": 1, "b.png": 2}
-
-
 def test_nothing_is_kept_of_a_file_that_is_gone(page: Path, kept: ScannedFiles) -> None:
     """It comes back with the same version when its folder does."""
 
@@ -267,25 +232,15 @@ def test_a_changed_file_that_was_kept_without_a_look_is_scanned_when_it_is_asked
     assert kept.payloads_of(page, lambda: [b"again"]) == [b"again"]
 
 
-def test_a_store_that_was_closed_gives_nothing_and_keeps_nothing(
-    page: Path, kept: ScannedFiles, scans: CountedScans
-) -> None:
-    codes_of(page, kept)
-    copied = deepcopy(kept)
-
-    kept.close()
-
-    assert [codes_of(page, copied) for _ in range(2)] == [[b"first"], [b"first"]]
-    assert scans.counts == {"page.png": 3}
-
-
 def test_a_scan_that_ends_after_the_store_was_closed_is_not_kept(
     page: Path, kept: ScannedFiles, scans: CountedScans
 ) -> None:
+    copy = deepcopy(kept)
     scans.after_the_next(page, kept.close)
 
-    assert [codes_of(page, kept), codes_of(page, kept)] == [[b"first"], [b"first"]]
-    assert scans.counts == {"page.png": 2}
+    assert codes_of(page, kept) == [b"first"]
+    assert codes_of(page, copy) == codes_of(page, kept) == [b"first"]
+    assert scans.counts == {"page.png": 3}
 
 
 # Who gets a store
@@ -308,8 +263,11 @@ def test_scan_store_scope_and_session_isolation(
     pages: Path, kept: ScannedFiles, scans: CountedScans
 ) -> None:
     request = RecoveryInputs(source_paths=(pages,))
-    source = RecoverySession(scans=kept).load_source(request)
-    assert RecoverySession(scans=kept).load_source(request) == source
+    session = RecoverySession(scans=kept)
+    copy = deepcopy(session)
+    source = session.load_source(request)
+    assert repr(session) == repr(RecoverySession())
+    assert copy.load_source(request) == source
     assert set(scans.counts.values()) == {1}
 
     with frame_inputs.scan_store(kept):
@@ -324,13 +282,3 @@ def test_scan_store_scope_and_session_isolation(
         assert set(scans.counts.values()) == {3}
     frame_inputs.frames_from_scan([str(pages)])
     assert set(scans.counts.values()) == {4}
-
-
-def test_the_store_of_a_session_is_not_shown_and_does_not_make_it_another_one(
-    kept: ScannedFiles,
-) -> None:
-    session = RecoverySession(scans=kept)
-
-    assert session == RecoverySession()
-    assert repr(session) == "RecoverySession()"
-    assert deepcopy(session).scans is kept

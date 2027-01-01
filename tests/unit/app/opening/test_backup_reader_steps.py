@@ -1,77 +1,19 @@
-"""What the reader tells while it reads a backup, and which files it does not read again."""
+"""Which pages and shards the reader accepts, retries or names as a problem."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
-from PIL import Image
 
 from ethernity.app.desk.opening.backup_reader import read_backup
-from ethernity.app.desk.opening.backup_snapshot import (
-    BackupSource,
-    OpenBackupSnapshot,
-    OpenStep,
-    Unlocks,
-)
+from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.app.desk.opening.open_backup import OpenBackup
-from ethernity.app.desk.opening.read_files import Began, Expected, FileCodes, PagesRead
-from ethernity.app.desk.opening.sheets import SheetFault
-from ethernity.encoding.framing import Frame
-from ethernity.qr import scan as qr_scan
-from ethernity.qr.codec import qr_bytes
-from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
-from tests.support.counting import CountedScans
-
-
-@dataclass
-class Told:
-    """A backup that is read as a screen does it, and the steps that its last reading told."""
-
-    backup: OpenBackup = field(default_factory=OpenBackup)
-    steps: list[OpenStep] = field(default_factory=list)
-
-    def read(self) -> OpenBackupSnapshot:
-        self.steps = []
-        reading = self.backup.reading()
-        found = read_backup(replace(reading, tell=self._hear))
-        assert self.backup.store(reading, found)
-        return found
-
-    def _hear(self, step: OpenStep) -> None:
-        self.steps.append(step)
-        self.backup.note(step)
-
-    @property
-    def order(self) -> list[str]:
-        """The steps in a few words each."""
-
-        return [_words_of(step) for step in self.steps]
-
-    @property
-    def read_files(self) -> dict[Path, FileCodes]:
-        return {step.file: step for step in self.steps if isinstance(step, FileCodes)}
-
-
-def _words_of(step: OpenStep) -> str:
-    if isinstance(step, Expected):
-        names = " ".join(file.name for file in step.files) or "nothing"
-        return f"expects {names}{' as shards' if step.as_shards else ''}"
-    if isinstance(step, PagesRead):
-        return "has all pages"
-    if isinstance(step, Unlocks):
-        return "unlocks"
-    return f"{'begins' if isinstance(step, Began) else 'has read'} {step.file.name}"
-
-
-def told(source: BackupSource, *shards: Path) -> Told:
-    opened = Told()
-    opened.backup.load(source)
-    opened.backup.add_sheets(shards)
-    opened.read()
-    return opened
+from ethernity.encoding.framing import encode_frame
+from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes
+from tests.support.counting import CountedScans, write_picture
+from tests.unit.app.opening.backups import load, read, snapshot_of
 
 
 @pytest.fixture(scope="module")
@@ -80,353 +22,208 @@ def backup() -> SmallBackup:
 
 
 @pytest.fixture
-def pages(backup: SmallBackup, tmp_path: Path) -> BackupSource:
-    """The whole backup as an export, for tests that are only about its shards."""
-
+def exported(backup: SmallBackup, tmp_path: Path) -> BackupSource:
     return BackupSource("export", (write_codes(tmp_path / "pages.txt", backup.signed),))
 
 
-def shard_file(folder: Path, name: str, *frames: Frame) -> Path:
-    return write_codes(folder / name, frames)
-
-
-def files_at_the_end(opened: Told) -> list[tuple[Path, str]]:
-    """The files that the next reading starts from, each with its state."""
-
-    return [(item.file, item.state) for item in opened.backup.reading().read_before.files]
-
-
-def test_every_photo_is_told_before_and_after_it_is_read(
-    backup: SmallBackup, pictures: tuple[Path, ...], scans: CountedScans
-) -> None:
-    opened = told(BackupSource("files", pictures))
-
-    assert opened.order == [
-        "expects page-1.png page-2.png page-3.png page-4.png",
-        *(f"{step} page-{n}.png" for n in (1, 2, 3, 4) for step in ("begins", "has read")),
-        "has all pages",
-        "expects nothing as shards",
-    ]
-    found = [opened.read_files[picture] for picture in pictures]
-    assert [item.frames for item in found] == [(frame,) for frame in backup.signed]
-    assert [sorted(places.places) for item in found for places in item.documents] == [[0], [1], [2]]
-    assert scans.files == list(pictures)
-    assert files_at_the_end(opened) == [(picture, "read") for picture in pictures]
-
-
-@pytest.mark.usefixtures("scans")
-def test_the_files_of_a_folder_are_told_as_they_come(pictures: tuple[Path, ...]) -> None:
-    opened = told(BackupSource("folder", (pictures[0].parent,)))
-
-    assert opened.order[:3] == ["expects nothing", "begins page-1.png", "has read page-1.png"]
-    assert tuple(opened.read_files) == pictures
-    assert files_at_the_end(opened) == [(picture, "read") for picture in pictures]
-
-
-def test_a_backup_is_read_the_same_when_nobody_listens(pages: BackupSource) -> None:
-    opened = OpenBackup()
-    opened.load(pages)
-
-    assert read_backup(opened.reading()) == told(pages).backup.snapshot
-
-
-def test_a_missing_page_is_counted_without_a_second_scan_and_can_be_added(
+def test_a_missing_page_can_be_added_without_rescanning_the_others(
     pictures: tuple[Path, ...], scans: CountedScans
 ) -> None:
-    opened = told(BackupSource("files", pictures[1:]))
+    opened = load(BackupSource("files", pictures[1:]))
+    problem = snapshot_of(opened).problem
+    assert problem is not None
+    assert problem.words == "Some pages are missing"
+    assert problem.detail == "2 of 3 codes found. The backup needs every page."
+    # No design prints one code per page, so the missing page number is unknown.
+    asked = opened.papers("problem").asked
+    assert asked is not None and asked.button == "Add the missing pages"
 
-    problem = opened.backup.papers("problem").asked
-    snapshot = opened.backup.snapshot
-    assert snapshot is not None and snapshot.problem is not None
-    assert snapshot.problem.words == "Some pages are missing"
-    assert snapshot.problem.detail == "2 of 3 codes found. The backup needs every page."
-    # No design prints one code on each page, so nobody knows which page it is.
-    assert problem is not None and problem.button == "Add the missing pages"
-    assert scans.files == list(pictures[1:])
-
-    opened.backup.add_pages(pictures[:1])
-
-    assert opened.read().phase == "locked"
-    papers = opened.backup.papers("locked").papers
-    # The signature has a page of its own here.
-    assert [paper.words[0] for paper in papers] == [*["1 code"] * 3, "signature"]
-    assert all(paper.kind != "gap" for paper in papers)
-
-
-def test_shards_are_told_as_shards(
-    backup: SmallBackup, pages: BackupSource, tmp_path: Path
-) -> None:
-    one = shard_file(tmp_path, "one.txt", backup.sheets()[0])
-
-    opened = told(pages, one)
-
-    assert opened.order == ["expects one.txt as shards", "begins one.txt", "has read one.txt"]
-    (sheet,) = opened.read_files[one].sheets
-    assert (sheet.kind, sheet.number, sheet.needed, sheet.total) == ("passphrase", 1, 2, 3)
-
-    opened.backup.load(pages)
-    opened.backup.add_sheets([one])
-    opened.read()
-    assert "begins one.txt" in opened.order
+    opened.add_pages(pictures[:1])
+    assert read(opened).phase == "locked"
+    assert scans.counts == {path.name: 1 for path in pictures}
+    assert {paper.file for paper in opened.papers("locked").papers} == set(pictures)
 
 
 def test_only_unchanged_shards_are_reused(
-    backup: SmallBackup, pages: BackupSource, tmp_path: Path
+    backup: SmallBackup, exported: BackupSource, tmp_path: Path
 ) -> None:
     sheets = backup.sheets(needed=3, total=3)
-    one, two = (shard_file(tmp_path, f"{n}.txt", sheets[n - 1]) for n in (1, 2))
-    opened = told(pages, one)
+    one, two = (write_codes(tmp_path / f"{n}.txt", [sheets[n - 1]]) for n in (1, 2))
+    opened = load(exported, None, one)
+    original = opened.reading().read_before.found_in(one)
+    assert original is not None
 
-    opened.backup.add_sheets([two])
-    found = opened.read()
-
-    assert opened.order == ["expects 1.txt 2.txt as shards", "begins 2.txt", "has read 2.txt"]
+    opened.add_sheets([two])
+    found = read(opened)
+    assert opened.reading().read_before.found_in(one) is original
     assert [(sheet.file, sheet.fits) for sheet in found.sheets] == [(one, True), (two, True)]
     assert found.needs == "1 more shard needed: 3"
 
-    changed, gone = one, two
-
-    shard_file(tmp_path, changed.name, sheets[2])
-    gone.unlink()
-
-    opened.backup.use_passphrase("not the right one")
-    opened.backup.add_sheets([changed, gone])
-    found = opened.read()
-
-    assert "begins 1.txt" in opened.order and "begins 2.txt" in opened.order
-    assert [(sheet.file, sheet.number, sheet.fault) for sheet in found.sheets] == [
-        (changed, 3, None),
-        (gone, None, "not_opened"),
+    write_codes(one, sheets[2:])
+    two.unlink()
+    assert [(sheet.file, sheet.number, sheet.fault) for sheet in read(opened).sheets] == [
+        (one, 3, None),
+        (two, None, "not_opened"),
     ]
 
 
-def test_a_shard_that_could_not_be_read_is_tried_again(
-    backup: SmallBackup, pages: BackupSource, tmp_path: Path
+def test_a_repaired_shard_can_complete_the_quorum(
+    backup: SmallBackup, exported: BackupSource, tmp_path: Path
 ) -> None:
-    file, two = tmp_path / "one.txt", shard_file(tmp_path, "two.txt", backup.sheets()[1])
-    file.write_text("to be or not to be\n", encoding="utf-8")
-    opened = told(pages, file)
+    sheets = backup.sheets()
+    first = tmp_path / "one.txt"
+    first.write_text("to be or not to be\n", encoding="utf-8")
+    opened = load(exported, None, first)
+    assert snapshot_of(opened).sheets[0].fault == "not_read"
 
-    opened.backup.add_sheets([two])
-    opened.read()
+    write_codes(first, sheets[:1])
+    opened.add_sheets([write_codes(tmp_path / "two.txt", sheets[1:2])])
+    assert read(opened).phase == "open"
 
-    assert "begins one.txt" in opened.order
 
-
-@pytest.fixture
-def unusable(backup: SmallBackup, tmp_path: Path) -> dict[str, Path]:
-    """Files that were loaded as shards by mistake."""
-
-    blank, broken = tmp_path / "blank.png", tmp_path / "broken.png"
-    Image.new("L", (200, 200), 255).save(blank)
+@pytest.mark.usefixtures("scans")
+def test_unusable_shards_name_their_files_and_leave_the_backup_locked(
+    exported: BackupSource, blank: Path, tmp_path: Path
+) -> None:
+    gone, broken = tmp_path / "gone.png", tmp_path / "broken.png"
     broken.write_bytes(b"not a picture")
-    text = tmp_path / "text.txt"
-    text.write_text("to be or not to be\n", encoding="utf-8")
-    return {
-        "blank": blank,
-        "broken": broken,
-        "gone": tmp_path / "gone.png",
-        "page": shard_file(tmp_path, "page.txt", backup.original.pages[0]),
-        "text": text,
+    found = snapshot_of(load(exported, None, gone, blank, broken))
+
+    assert found.phase == "locked"
+    assert found.sheet_count("passphrase") is None
+    assert {sheet.file: (sheet.fault, sheet.words) for sheet in found.sheets} == {
+        gone: ("not_opened", "This file can't be opened"),
+        blank: ("no_sheet", "No shard in it"),
+        broken: ("not_read", "This shard can't be read"),
     }
 
 
-@pytest.mark.parametrize(
-    ("name", "fault", "words"),
-    [
-        ("gone", "not_opened", "This file can't be opened"),
-        ("blank", "no_sheet", "No shard in it"),
-        ("page", "no_sheet", "No shard in it"),
-        ("broken", "not_read", "This shard can't be read"),
-        ("text", "not_read", "This shard can't be read"),
-    ],
-)
-def test_a_file_that_is_no_shard_says_why(
-    pages: BackupSource, unusable: dict[str, Path], name: str, fault: SheetFault, words: str
+def test_rejected_shards_do_not_hide_the_usable_set(
+    backup: SmallBackup, exported: BackupSource, tmp_path: Path
 ) -> None:
-    file = unusable[name]
+    right = write_codes(tmp_path / "right.txt", backup.sheets(needed=3, total=5)[:2])
+    old = write_codes(tmp_path / "old.txt", backup.sheets()[:1])
+    wrong = write_codes(tmp_path / "wrong.txt", small_backup(seed=b"o" * 32).sheets()[:1])
+    changed = write_codes(tmp_path / "changed.txt", [backup.changed_sheet()])
 
-    opened = told(pages, file)
-
-    assert opened.order[1:] == [f"begins {file.name}", f"has read {file.name}"]
-    assert opened.read_files[file].sheets == ()
-    snapshot = opened.backup.snapshot
-    assert snapshot is not None and snapshot.phase == "locked"
-    assert [(sheet.file, sheet.fault, sheet.words, sheet.fits) for sheet in snapshot.sheets] == [
-        (file, fault, words, False)
-    ]
-
-
-def test_a_shard_of_another_backup_has_that_fault(pages: BackupSource, tmp_path: Path) -> None:
-    wrong = shard_file(tmp_path, "wrong.txt", small_backup(seed=b"o" * 32).sheets()[0])
-
-    snapshot = told(pages, wrong).backup.snapshot
-
-    assert snapshot is not None
-    assert [sheet.fault for sheet in snapshot.sheets] == ["another_backup"]
+    found = snapshot_of(load(exported, None, right, old, wrong, changed))
+    assert found.phase == "locked"
+    count = found.sheet_count("passphrase")
+    assert count is not None and count.loaded == (1, 2) and count.missing == 1
+    assert {sheet.file: sheet.fault for sheet in found.sheets if not sheet.fits} == {
+        old: "another_set",
+        wrong: "another_backup",
+        changed: "not_verified",
+    }
 
 
-def test_a_shard_that_was_changed_has_that_fault(
-    backup: SmallBackup, pages: BackupSource, tmp_path: Path
+@pytest.mark.parametrize("by_passphrase", [True, False], ids=["passphrase", "shards"])
+def test_unlocking_begins_only_with_a_passphrase_or_checked_quorum(
+    backup: SmallBackup, exported: BackupSource, tmp_path: Path, by_passphrase: bool
 ) -> None:
-    changed = shard_file(tmp_path, "changed.txt", backup.changed_sheet())
-
-    snapshot = told(pages, changed).backup.snapshot
-
-    assert snapshot is not None
-    assert [sheet.fault for sheet in snapshot.sheets] == ["not_verified"]
-
-
-def test_a_shard_of_another_set_has_that_fault(
-    backup: SmallBackup, pages: BackupSource, tmp_path: Path
-) -> None:
-    right = shard_file(tmp_path, "right.txt", *backup.sheets(needed=3, total=5)[:2])
-    old = shard_file(tmp_path, "old.txt", backup.sheets()[0])
-
-    snapshot = told(pages, right, old).backup.snapshot
-
-    assert snapshot is not None
-    assert [(sheet.file, sheet.fault) for sheet in snapshot.sheets] == [
-        (right, None),
-        (right, None),
-        (old, "another_set"),
-    ]
-
-
-@pytest.mark.parametrize("way", ["shards", "the passphrase"])
-def test_the_unlocking_is_told_with_the_shards_that_were_checked(
-    backup: SmallBackup, pages: BackupSource, tmp_path: Path, way: str
-) -> None:
-    opened = Told()
-    opened.backup.load(pages)
-    if way == "shards":
-        opened.backup.add_sheets([shard_file(tmp_path, "both.txt", *backup.sheets()[:2])])
+    opened = OpenBackup()
+    opened.load(exported)
+    if by_passphrase:
+        opened.use_passphrase(PASSPHRASE)
     else:
-        opened.backup.use_passphrase(PASSPHRASE)
+        first, second, _ = backup.sheets()
+        opened.add_sheets([write_codes(tmp_path / "first.txt", [first])])
+        assert read(opened).phase == "locked"
+        assert not opened.papers("reading").unlocking
+        opened.add_sheets([write_codes(tmp_path / "second.txt", [second])])
 
-    assert opened.read().phase == "open"
-
-    (step,) = [step for step in opened.steps if isinstance(step, Unlocks)]
-    assert opened.steps[-1] is step
-    assert (step.found.phase, step.found.problem) == ("locked", None)
-    assert [sheet.fits for sheet in step.found.sheets] == [True] * (2 if way == "shards" else 0)
-
-
-# Files that are no pages. What is wrong is told from what the core read.
-
-
-@pytest.fixture
-def cut_off(pictures: tuple[Path, ...], tmp_path: Path) -> Path:
-    """A photo whose copy was not finished."""
-
-    file = tmp_path / "cut-off.png"
-    file.write_bytes(pictures[0].read_bytes()[:60])
-    return file
+    # The worker has finished but the screen has not taken its result yet.
+    result = read_backup(replace(opened.reading(), tell=opened.note))
+    papers = opened.papers("reading")
+    assert papers.unlocking
+    if not by_passphrase:
+        assert [paper.tone for paper in papers.papers] == ["good", "good"]
+    assert result.phase == "open"
 
 
-def problem_of(opened: Told) -> tuple[str, str]:
-    snapshot = opened.backup.snapshot
-    assert snapshot is not None and snapshot.problem is not None
-    return snapshot.problem.code, snapshot.problem.detail
+def problem_of(source: BackupSource) -> tuple[str, str]:
+    problem = snapshot_of(load(source)).problem
+    assert problem is not None
+    return problem.code, problem.detail
 
 
-def test_a_file_that_was_cut_off_is_named(pictures: tuple[Path, ...], cut_off: Path) -> None:
-    # Truncated images can fail inside the decoder. Keep this one in the real worker.
-    with patch.object(
-        qr_scan, "_scan_one_path_disposable", wraps=qr_scan._scan_one_path_disposable
-    ) as scan:
-        opened = told(BackupSource("files", (pictures[1], cut_off, pictures[2])))
-
-    assert problem_of(opened) == (
-        "SOURCE_UNREADABLE",
-        "cut-off.png can't be read. It may be damaged, or not be a scan at all.",
-    )
-    assert opened.read_files[cut_off].fault == "not_read"
-    assert opened.order[-4:] == [
-        "begins page-2.png",
-        "has read page-2.png",
-        "begins cut-off.png",
-        "has read cut-off.png",
-    ]
-    assert opened.read_files[pictures[1]].frames == (small_backup().signed[1],)
-    assert [call.args[0] for call in scan.call_args_list] == [pictures[1], cut_off]
-
-
-def test_a_photo_without_codes_is_no_page_of_a_backup(
-    pictures: tuple[Path, ...], tmp_path: Path, scans: CountedScans
+def test_a_file_that_was_cut_off_stops_the_real_worker(
+    pictures: tuple[Path, ...], tmp_path: Path
 ) -> None:
-    blank = tmp_path / "blank.png"
-    Image.new("L", (200, 200), 255).save(blank)
+    cut_off = tmp_path / "cut-off.png"
+    cut_off.write_bytes(pictures[0].read_bytes()[:60])
+    opened = load(BackupSource("files", (pictures[1], cut_off, pictures[2])))
 
-    opened = told(BackupSource("files", (*pictures[1:], blank)))
+    problem = snapshot_of(opened).problem
+    assert problem is not None and problem.code == "SOURCE_UNREADABLE"
+    assert (
+        problem.detail == "cut-off.png can't be read. It may be damaged, or not be a scan at all."
+    )
+    read_before = opened.reading().read_before
+    assert read_before.found_in(pictures[1]) is not None
+    assert read_before.found_in(pictures[2]) is None
 
-    assert problem_of(opened) == (
+
+@pytest.mark.usefixtures("scans")
+def test_a_photo_without_codes_is_no_page_of_a_backup(
+    pictures: tuple[Path, ...], blank: Path
+) -> None:
+    assert problem_of(BackupSource("files", (*pictures[1:], blank))) == (
         "SOURCE_WITHOUT_CODES",
         "No codes were found in blank.png. "
         "Open the pages without it, or with a sharper photo of it.",
     )
-    assert opened.read_files[blank].fault is None
-    assert scans.files == [*pictures[1:], blank]
 
 
-def test_a_broken_file_in_a_folder_is_named_without_the_folder(
-    backup: SmallBackup, tmp_path: Path, scans: CountedScans
-) -> None:
-    folder = write_scans(tmp_path / "will", page=backup.signed[1:])
-    (folder / "zz-notes.pdf").write_bytes(b"%PDF-1.4 and nothing else")
+@pytest.mark.usefixtures("scans")
+def test_a_broken_file_in_a_folder_is_named_without_the_folder(pages: Path) -> None:
+    (pages / "zz-notes.pdf").write_bytes(b"%PDF-1.4 and nothing else")
 
-    opened = told(BackupSource("folder", (folder,)))
-
-    code, detail = problem_of(opened)
+    code, detail = problem_of(BackupSource("folder", (pages,)))
     assert code == "SOURCE_UNREADABLE"
     assert detail.startswith("zz-notes.pdf can't be read.")
-    assert str(folder) not in detail
-    assert scans.files == sorted(folder.iterdir())
+    assert str(pages) not in detail
 
 
-def test_a_code_of_something_else_is_not_told_as_a_missing_page(
-    pictures: tuple[Path, ...], tmp_path: Path, scans: CountedScans
+@pytest.mark.usefixtures("scans")
+def test_a_foreign_code_is_ignored_in_a_folder_but_refused_in_an_explicit_file(
+    backup: SmallBackup, pages: Path
 ) -> None:
-    ticket = tmp_path / "ticket.png"
-    ticket.write_bytes(qr_bytes("https://example.org", scale=4))
-
-    opened = told(BackupSource("files", (*pictures[1:], ticket)))
-
-    assert problem_of(opened) == (
-        "SOURCE_UNREADABLE",
-        "ticket.png has a code that is not from a backup. Open the pages without it.",
+    ticket = write_picture(
+        pages / "ticket.png", "https://example.org", encode_frame(backup.signed[0])
     )
-    assert scans.files == [*pictures[1:], ticket]
+    assert load(BackupSource("folder", (pages,))).phase == "locked"
+    assert problem_of(BackupSource("files", tuple(pages.iterdir()))) == (
+        "SOURCE_UNREADABLE",
+        f"{ticket.name} has a code that is not from a backup. Open the pages without it.",
+    )
 
 
-def test_a_single_photo_without_codes_can_be_a_recovery_guide(tmp_path: Path) -> None:
-    blank = tmp_path / "blank.png"
-    Image.new("L", (200, 200), 255).save(blank)
-
-    code, detail = problem_of(told(BackupSource("files", (blank,))))
-
+@pytest.mark.usefixtures("scans")
+def test_a_single_photo_without_codes_can_be_a_recovery_guide(blank: Path) -> None:
+    code, detail = problem_of(BackupSource("files", (blank,)))
     assert code == "SOURCE_WITHOUT_CODES"
     assert detail.startswith("A recovery guide has no codes to scan.")
 
 
 def test_missing_pages_with_the_signature_apart_are_scanned_once(
-    backup: SmallBackup, pictures: tuple[Path, ...], tmp_path: Path, scans: CountedScans
+    pictures: tuple[Path, ...], tmp_path: Path, scans: CountedScans
 ) -> None:
     signature = tmp_path / "signature.txt"
     signature.write_text("no signature\n", encoding="utf-8")
     source = BackupSource("files", pictures[1:3], signature_text=signature)
 
-    assert problem_of(told(source))[0] == "SOURCE_PAGES_MISSING"
+    assert problem_of(source)[0] == "SOURCE_PAGES_MISSING"
     assert scans.files == list(pictures[1:3])
 
 
 @pytest.mark.usefixtures("scans")
-def test_a_photo_that_left_the_folder_is_forgotten(backup: SmallBackup, tmp_path: Path) -> None:
-    folder = write_scans(tmp_path / "will", page=backup.signed)
-    opened = told(BackupSource("folder", (folder,)))
-    stray = folder / "page-4.png"
+def test_a_photo_that_left_the_folder_is_forgotten(pages: Path, tmp_path: Path) -> None:
+    opened = load(BackupSource("folder", (pages,)))
+    stray = pages / "page-4.png"
     stray.rename(tmp_path / "elsewhere.png")
 
-    opened.read()
+    found = read(opened)
 
-    assert stray not in [item.file for item in opened.backup.reading().read_before.files]
+    assert found.signatures == "missing"
+    assert stray not in {paper.file for paper in opened.papers("locked").papers}

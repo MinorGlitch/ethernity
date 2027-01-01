@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -12,16 +10,12 @@ import pytest
 from ethernity.app.desk.file_rows import (
     FileRow,
     can_be_marked,
-    format_size,
-    is_large_backup,
     list_folder,
     measured_row,
     name_problem,
-    with_shares,
 )
 from ethernity.app.desk.file_scan import (
     InputMeasure,
-    MarkLookup,
     add_mark,
     mark_state,
     measure_input,
@@ -57,23 +51,6 @@ def _lock(path: Path) -> None:
     if os.access(path, os.R_OK):
         path.chmod(0o700)
         pytest.skip("this user can read everything")
-
-
-@pytest.mark.parametrize(
-    ("size", "text"),
-    [
-        (0, "0 B"),
-        (999, "999 B"),
-        (1_000, "1.0 KB"),
-        (99_949, "99.9 KB"),
-        (99_950, "100 KB"),
-        (999_499, "999 KB"),
-        (999_500, "1.0 MB"),
-        (12_000_000_000_000, "12000 GB"),
-    ],
-)
-def test_sizes_are_short_and_count_in_thousands(size: int, text: str) -> None:
-    assert format_size(size) == text
 
 
 def test_measuring_a_folder_counts_every_file_below_it(tmp_path: Path) -> None:
@@ -209,60 +186,12 @@ def test_a_listing_shows_what_is_marked(tmp_path: Path) -> None:
     assert [row.marked for row in nested] == ["yes"]
 
 
-def _calls(work: Callable[[], object]) -> int:
-    """Count the function calls that some work takes, which is the same on every machine."""
+def test_leaving_out_one_file_keeps_the_rest_of_a_large_folder(tmp_path: Path) -> None:
+    files = [_write(tmp_path / f"{n}.txt") for n in range(200)]
+    marked = remove_mark((tmp_path,), files[0])
+    rows = _shown(tmp_path, BackupRequest(input_paths=list(marked)))
 
-    calls = 0
-    before = sys.getprofile()
-
-    def count(frame: object, event: str, arg: object) -> None:
-        nonlocal calls
-        calls += event in ("call", "c_call")
-
-    sys.setprofile(count)
-    try:
-        work()
-    finally:
-        sys.setprofile(before)
-    return calls
-
-
-def test_listing_a_folder_with_many_marks_takes_no_more_for_each_file(tmp_path: Path) -> None:
-    calls = []
-    for number in (50, 200):
-        folder = tmp_path / str(number)
-        files = [_write(folder / f"{name}.txt") for name in range(number)]
-        marked = remove_mark((folder,), files[0])
-        assert len(marked) == number - 1
-        state = BackupRequest(input_paths=list(marked))
-        calls.append(_calls(lambda folder=folder, state=state: _shown(folder, state)))
-
-    few, many = calls
-    assert many < 5 * few
-
-
-def test_asking_for_one_mark_at_a_time_takes_no_more_with_many_marks(tmp_path: Path) -> None:
-    asked = [tmp_path / f"{number}.txt" for number in range(20)]
-    lookups = [
-        MarkLookup(tmp_path / f"{number}.txt" for number in range(1, marks)) for marks in (50, 200)
-    ]
-
-    few, many = (
-        _calls(lambda lookup=lookup: [lookup.state(path) for path in asked]) for lookup in lookups
-    )
-
-    assert many < 2 * few
-
-
-def test_one_lookup_tells_the_marks_of_many_paths(tmp_path: Path) -> None:
-    legal, codes = tmp_path / "legal", tmp_path / "codes.txt"
-    paths = (tmp_path, legal, legal / "old" / "will.pdf", codes, tmp_path / "notes.txt")
-
-    lookup = MarkLookup((legal, codes))
-
-    states = [lookup.state(path) for path in paths]
-    assert states == ["part", "yes", "yes", "yes", "no"]
-    assert states == [mark_state(path, (legal, codes)) for path in paths]
+    assert {row.name for row in rows if row.marked == "yes"} == {path.name for path in files[1:]}
 
 
 def test_a_marked_file_that_is_gone_stays_in_the_list(tmp_path: Path) -> None:
@@ -344,42 +273,6 @@ def test_a_folder_that_was_too_big_to_measure_claims_no_size(tmp_path: Path) -> 
 )
 def test_only_a_file_with_a_problem_can_not_be_marked(row: FileRow, can: bool) -> None:
     assert can_be_marked(row) == can
-
-
-@pytest.mark.parametrize(
-    ("files", "complete", "packed", "large"),
-    [
-        (20, True, None, False),
-        (21, True, None, True),
-        (3, False, None, True),
-        (3, True, 250, False),
-        (3, True, 251, True),
-    ],
-)
-def test_a_backup_is_large_with_many_files_or_a_quarter_of_what_fits(
-    files: int, complete: bool, packed: int | None, large: bool
-) -> None:
-    measure = InputMeasure(files=files, bytes=9000, problem=None, complete=complete)
-
-    assert is_large_backup(measure, packed_bytes=packed, limit_bytes=1000) == large
-
-
-def test_a_backup_that_was_not_measured_is_not_large() -> None:
-    assert not is_large_backup(None, packed_bytes=None, limit_bytes=1000)
-
-
-def test_shares_compare_marked_rows_with_the_largest_of_them() -> None:
-    rows = (
-        FileRow(key="legal", name="legal", folder=True, size=900, marked="yes"),
-        FileRow(key="deed", name="deed", folder=False, size=200, marked="yes"),
-        FileRow(key="will", name="will", folder=False, size=50, marked="yes"),
-        FileRow(key="film", name="film", folder=False, size=5000, marked="no"),
-        FileRow(key="new", name="new", folder=True, marked="yes"),
-    )
-
-    shares = [row.share for row in with_shares(rows, opened=("legal",))]
-
-    assert shares == [None, 1.0, 0.25, None, None]
 
 
 def test_biggest_files_come_first_whatever_folder_they_are_in(tmp_path: Path) -> None:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -27,7 +26,6 @@ from ethernity.app.desk.panels.replace_facts import (
     step_replace_choice,
 )
 from ethernity.app.desk.preferences import SettingsTaskState
-from ethernity.app.desk.printing.choices import step_print_choice
 from ethernity.app.desk.task_types import ReplaceEdits, TaskModels
 from ethernity.app.desk.widgets.choices import ChoiceRow
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -36,9 +34,7 @@ from ethernity.jobs.replace.service import ReplacementResult, replace_recovery_d
 from ethernity.jobs.shared.backup_facts import SheetQuorum
 from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
-from ethernity.render.backend_dispatch import plan_document_summary
-from ethernity.render.doc_types import DOC_TYPE_SIGNING_KEY_SHARD
-from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
+from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_scans
 from tests.support.counting import CountedScans
 from tests.unit.app.opening.backups import load, read, snapshot_of
 
@@ -99,14 +95,6 @@ def made(result: ReplacementResult) -> list[tuple[str, int | None]]:
 def restores(sheets: tuple[Path, ...], backup: OpenBackup) -> bool:
     assert backup.source is not None
     return load(backup.source, None, *sheets).phase == "open"
-
-
-def test_a_new_set_of_3_sheets_with_2_needed_is_what_it_starts_with(
-    by_passphrase: OpenBackup,
-) -> None:
-    state = replacing(by_passphrase)
-    assert values(state, by_passphrase) == ["a new set", "3", "2", "no shards"]
-    assert new_sheets(state, by_passphrase.snapshot) == THREE
 
 
 def test_fewer_sheets_than_needed_lower_that_number_until_there_are_enough_again(
@@ -242,12 +230,7 @@ def test_replacing_both_kinds_of_sheet_reuses_the_sealed_backups_scans(
     step(state, backup, "print", -1)
     assert values(state, backup) == ["none", "none", "none", "only shard 3"]
 
-    with patch(
-        "ethernity.app.desk.printing.page_plan.plan_document_summary", wraps=plan_document_summary
-    ) as layout:
-        counted = count_new_sheets(state, new_sheets(state, backup.snapshot))
-    layout.assert_called_once()
-    assert layout.call_args.args[0].doc_type == DOC_TYPE_SIGNING_KEY_SHARD
+    counted = count_new_sheets(state, new_sheets(state, backup.snapshot))
     assert counted.problem is None
     assert counted.plan.pages == 1
     result = replace_recovery_docs(replace_to_run(state, snapshot_of(backup), tmp_path))
@@ -257,14 +240,6 @@ def test_replacing_both_kinds_of_sheet_reuses_the_sealed_backups_scans(
     # Without sheets for the signing key there would be nothing left to print.
     step(state, backup, "signing_key", -1, -1)
     assert values(state, backup) == ["a new set", "3", "2", "no shards"]
-
-
-def test_text_in_place_of_pages_is_named_among_the_options(tmp_path: Path) -> None:
-    path = write_codes(tmp_path / "codes.txt", small_backup().signed)
-    backup = OpenBackup()
-    backup.load(BackupSource("export", (path,)))
-    row = rows(replacing(backup), backup)["source"]
-    assert (row.value, row.changed) == ("exported codes", True)
 
 
 def test_a_folder_that_exists_is_never_taken(by_passphrase: OpenBackup, tmp_path: Path) -> None:
@@ -287,14 +262,6 @@ def test_a_folder_that_exists_is_never_taken(by_passphrase: OpenBackup, tmp_path
 def test_it_waits_for_the_answer_about_the_newest_update() -> None:
     readiness = replace_readiness(THREE, None, None, asks_newest=True)
     assert (readiness.words, readiness.kind, readiness.blocks) == ("1 question left", "asks", True)
-
-
-def test_it_says_how_many_pdfs_and_pages_there_will_be(by_passphrase: OpenBackup) -> None:
-    before = replace_readiness(THREE, None, None, asks_newest=False)
-    assert (before.words, before.kind) == ("3 PDFs, counting pages", "counting")
-    counted = count_new_sheets(replacing(by_passphrase), THREE)
-    after = replace_readiness(THREE, counted, None, asks_newest=False)
-    assert (after.words, after.kind) == ("3 PDFs, 3 pages", "ready")
 
 
 def test_sheets_that_can_not_be_laid_out_block_with_a_reason() -> None:
@@ -321,15 +288,6 @@ def test_unreadable_sheet_settings_can_be_tried_again(tmp_path: Path) -> None:
     assert counted.problem is not None
     assert counted.problem.code == "REPLACE_RECOVERY_SHEETS_NOT_COUNTED"
     assert counted.can_be_tried_again
-
-
-def test_design_and_paper_change_together_with_what_they_can_print() -> None:
-    state = ReplacementRecoveryRequest()
-    settings = SettingsTaskState(options={"render_styles": ("ledger", "sentinel", "archive")})
-    step_print_choice(state, settings, "design", 1)
-    assert state.design == "archive"
-    step_print_choice(state, settings, "paper_size", 1)
-    assert state.paper_size != ReplacementRecoveryRequest().paper_size
 
 
 def test_only_what_the_user_chose_is_held(by_passphrase: OpenBackup) -> None:

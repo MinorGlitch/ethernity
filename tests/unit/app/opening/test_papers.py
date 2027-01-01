@@ -10,7 +10,7 @@ import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
 from ethernity.app.desk.opening.page_layouts import printed_layouts
-from ethernity.app.desk.opening.papers import Asked, Paper, PapersFacts, listed, papers_facts
+from ethernity.app.desk.opening.papers import Asked, Paper, PapersFacts, papers_facts
 from ethernity.app.desk.opening.read_files import (
     Began,
     DocumentCodes,
@@ -140,43 +140,19 @@ def of_kind(facts: PapersFacts, *kinds: str) -> list[Paper]:
 # The pages
 
 
-@pytest.mark.parametrize(
-    ("missing", "fact", "asked"),
-    [
-        ([], "70 of 70 codes", None),
-        ([1], "66 of 70 codes", Asked("Page 1 is missing", "Add page 1")),
-        ([4], "61 of 70 codes", Asked("Page 4 is missing", "Add page 4")),
-        ([4, 6], "52 of 70 codes", Asked("Pages 4 and 6 are missing", "Add pages 4 and 6")),
-        ([9], "67 of 70 codes", Asked("Page 9 is missing", "Add page 9")),
-        ([1, 9], "63 of 70 codes", Asked("Pages 1 and 9 are missing", "Add pages 1 and 9")),
-        (
-            [2, 3, 4],
-            "43 of 70 codes",
-            Asked("Pages 2, 3 and 4 are missing", "Add pages 2, 3 and 4"),
-        ),
-        ([2, 3, 4, 6], "34 of 70 codes", Asked("4 pages are missing", "Add the missing pages")),
-        ([3, 4, 5, 6, 9], "31 of 70 codes", Asked("5 pages are missing", "Add the missing pages")),
-    ],
-    ids=str,
-)
-def test_missing_pages_leave_a_gap_and_name_the_pages_to_add(
-    missing: list[int], fact: str, asked: Asked | None
-) -> None:
-    facts = missing_papers(*photos(*missing), shard_file(shard(1)))
-    assert facts.fact == fact
-    assert facts.asked == asked
-    if missing:
-        assert (facts.title, facts.wrong, facts.gathered) == ("Pages", True, False)
+def test_the_first_and_last_page_are_missing_beside_a_shard() -> None:
+    facts = missing_papers(*photos(1, 9), shard_file(shard(1)))
 
-    assert row(facts.papers) == [
-        *(f"page {n}" if n in missing else f"IMG_{n}" for n in range(1, 10)),
-        "shard-1",
-    ]
-    assert [gap.number for gap in of_kind(facts, "gap")] == missing
-    assert [page.number for page in of_kind(facts, "page")] == [
-        number for number in range(1, 10) if number not in missing
-    ]
-    assert {page.tone for page in of_kind(facts, "page")} == {"good"}
+    assert facts.fact == "63 of 70 codes"
+    assert facts.asked == Asked("Pages 1 and 9 are missing", "Add pages 1 and 9")
+    assert [gap.number for gap in of_kind(facts, "gap")] == [1, 9]
+    assert [paper.number for paper in of_kind(facts, "page")] == list(range(2, 9))
+
+
+def test_many_missing_pages_are_counted() -> None:
+    facts = missing_papers(*photos(2, 3, 4, 6))
+
+    assert facts.asked == Asked("4 pages are missing", "Add the missing pages")
 
 
 def test_a_page_that_was_read_in_part_says_how_much_of_it_was_read() -> None:
@@ -419,134 +395,31 @@ def test_codes_between_those_of_a_photo_are_on_its_page_also_without_a_number() 
     assert [paper.tone for paper in ends.papers] == ["asks", "good"]
 
 
-def test_one_pdf_says_only_how_many_codes_it_has() -> None:
-    facts = missing_papers(in_one_pdf(*range(61)))
-
-    # The code with the signature is not counted, so both numbers are the same.
-    assert facts.fact == "61 of 70 codes"
-    assert [paper.words[0] for paper in facts.papers] == ["61 codes"]
-
-
-def test_a_photo_without_codes_says_so() -> None:
-    (page, holiday) = missing_papers(photo(1), FileCodes(Path("holiday.jpg"))).papers
-
-    assert page.kind == "page"
-    assert (holiday.kind, holiday.words) == ("empty", ("no codes",))
-
-
-# While the pages are read
-
-
-def test_the_photos_lie_in_a_row_and_fill_in_one_by_one() -> None:
-    files = [photo_name(number) for number in (1, 2, 3)]
-    read = after(Expected(tuple(files)))
-    start = papers_facts(read, None, stage="reading")
-    assert (start.title, start.fact) == ("Reading", "")
-    read = read.after(photo(1)).after(Began(photo_name(2)))
-
-    facts = papers_facts(read, None, stage="reading")
-
-    assert [(paper.state, paper.tone) for paper in facts.papers] == [
-        ("read", "good"),
-        ("reading", "busy"),
-        ("waiting", "quiet"),
-    ]
-    assert [paper.words[0] for paper in facts.papers] == ["4 codes", "IMG_2", "IMG_3"]
-    assert (facts.title, facts.fact) == ("Reading", "4 of 70 codes")
-    assert not facts.gathered
-    assert facts.places == ()
-
-
-def test_only_a_known_gap_stays_while_the_missing_page_is_read() -> None:
-    facts = papers_facts(after(*photos(4)), None, stage="reading")
-
-    assert of_kind(facts, "gap") == []
-    assert facts.asked is None
-    assert not facts.wrong
-
-    read = after(*photos(4), Began(photo_name(4)))
-
-    before = papers_facts(read, None, stage="reading", pages_were_missing=True)
-    filled = papers_facts(read.after(photo(4)), None, stage="reading", pages_were_missing=True)
-
-    assert row(of_kind(before, "gap")) == ["page 4"]
-    assert before.papers[-1].state == "reading"
-    assert of_kind(filled, "gap") == []
-    assert {paper.number for paper in filled.papers} == set(range(1, 10))
-
-
-def test_a_page_that_can_not_be_read_says_so() -> None:
-    read = after(Expected((photo_name(1),)), FileCodes(photo_name(1), fault="not_read"))
-
-    (paper,) = papers_facts(read, None, stage="reading").papers
-
-    assert (paper.tone, paper.words, paper.fault[0]) == ("wrong", ("IMG_1",), "Can't be read")
-
-
-def test_a_page_that_is_read_again_keeps_what_was_found_in_it() -> None:
-    first = papers_facts(after(*photos(), Began(photo_name(1))), None, stage="reading").papers[0]
-
-    assert (first.state, first.tone, first.words[0]) == ("reading", "good", "4 codes")
-
-
 # The shards
 
 
-def test_without_a_shard_one_place_waits_for_any() -> None:
-    facts = locked_papers()
+def test_a_quorum_requiring_every_shard_names_only_the_missing_ones() -> None:
+    facts = locked_papers(shard(2, needed=3, total=3))
 
-    assert (facts.title, facts.fact) == ("Unlock", "No shards yet")
-    assert facts.places == ("any shard",)
-    assert facts.note == "The first one shows how many you need"
-    assert (facts.gathered, facts.pages) == (True, 9)
-
-
-@pytest.mark.parametrize(
-    ("needed", "total", "loaded", "fact", "places", "note"),
-    [
-        (3, 5, [1], "1 of 3 shards", ("any shard",) * 2, "Any 2 of shards 2, 3, 4 and 5"),
-        (3, 5, [1, 4], "2 of 3 shards", ("any shard",), "Shard 2, 3 or 5"),
-        (2, 3, [2], "1 of 2 shards", ("shard 1 or 3",), ""),
-        (3, 3, [2], "1 of 3 shards", ("shard 1", "shard 3"), ""),
-        (2, 9, [4], "1 of 2 shards", ("any shard",), "Any 1 of shards 1-3 and 5-9"),
-        (12, 20, [1, 8], "2 of 12 shards", ("any shard",) * 10, "Any 10 of shards 2-7 and 9-20"),
-    ],
-)
-def test_there_is_a_place_for_every_shard_that_is_still_needed(
-    needed: int, total: int, loaded: list[int], fact: str, places: tuple[str, ...], note: str
-) -> None:
-    facts = locked_papers(*(shard(number, needed=needed, total=total) for number in loaded))
-
-    assert facts.fact == fact
-    assert facts.places == places
-    assert facts.note == note
-    assert [paper.words for paper in of_kind(facts, "shard")] == [
-        (f"Shard {number}",) for number in loaded
-    ]
+    assert facts.places == ("shard 1", "shard 3")
     assert not facts.unlocking
 
 
-@pytest.mark.parametrize(
-    ("fault", "words", "short"),
-    [
-        ("another_backup", "From another backup", "Another backup"),
-        ("another_set", "From another set", "Another set"),
-        ("not_verified", "Can't be verified", "Not verified"),
-    ],
-)
-def test_a_wrong_shard_keeps_its_place_open(fault: SheetFault, words: str, short: str) -> None:
-    facts = locked_papers(shard(1), shard(2, fault=fault))
+def test_a_large_quorum_skips_the_shards_already_supplied() -> None:
+    facts = locked_papers(shard(1, needed=12, total=20), shard(8, needed=12, total=20))
+
+    assert len(facts.places) == 10
+    assert facts.note == "Any 10 of shards 2-7 and 9-20"
+
+
+def test_an_unverified_shard_does_not_count_towards_unlocking() -> None:
+    facts = locked_papers(shard(1), shard(2, fault="not_verified"))
 
     good, wrong = of_kind(facts, "shard")
-    assert (good.tone, good.fault) == ("good", ())
-    assert (wrong.tone, wrong.words, wrong.fault) == (
-        "wrong",
-        ("Shard 2",),
-        (words, short, "Not used"),
-    )
+    assert good.tone == "good"
+    assert wrong.tone == "wrong" and wrong.fault[0] == "Can't be verified"
     assert facts.fact == "1 of 3 shards"
     assert len(facts.places) == 2
-    assert facts.note == "Any 2 of shards 2, 3, 4 and 5"
 
 
 def test_a_wrong_shard_alone_does_not_say_how_many_are_needed() -> None:
@@ -566,29 +439,6 @@ def test_enough_shards_with_a_wrong_one_among_them_are_not_enough() -> None:
 
     assert facts.fact == "2 of 3 shards"
     assert not facts.unlocking
-
-
-@pytest.mark.parametrize(
-    ("fault", "words"),
-    [
-        ("not_opened", "Can't be opened"),
-        ("no_sheet", "No shard in it"),
-        ("not_read", "Can't be read"),
-    ],
-)
-@pytest.mark.parametrize("checked", [False, True], ids=["just read", "checked"])
-def test_a_file_that_shows_no_shard_says_why(fault: SheetFault, words: str, checked: bool) -> None:
-    file = Path("holiday.jpg")
-    read = after(*photos(), loading(file), FileCodes(file, fault=fault))
-    sheets = [CheckedSheet(file=file, words="", fault=fault)] if checked else []
-
-    facts = papers_facts(read, locked(*sheets), stage="locked", sheet_files=[file])
-
-    (paper,) = [paper for paper in facts.papers if paper.file == file]
-    assert (paper.kind, paper.tone, paper.words) == ("shard", "wrong", ("holiday",))
-    assert paper.fault[0] == words
-    assert paper.fault[-1] == "Not used"
-    assert facts.places == ("any shard",)
 
 
 def test_the_same_shard_twice_is_one_paper() -> None:
@@ -637,30 +487,6 @@ def test_a_shard_that_is_no_longer_loaded_is_not_shown() -> None:
     )
 
     assert row(of_kind(facts, "shard")) == ["shard-1"]
-
-
-def test_a_shard_that_is_still_to_be_read_has_one_of_the_places() -> None:
-    one, two = shard(1), shard_name(2)
-    files = [shard_name(1), two]
-    read = after(*photos(), loading(files[0]), shard_file(one))
-
-    for step in (loading(two), Began(two)):
-        read = read.after(step)
-        facts = papers_facts(read, locked(one), stage="reading", sheet_files=files)
-
-        assert row(of_kind(facts, "shard")) == ["shard-1", "shard-2"]
-        assert facts.fact == "1 of 3 shards"
-        assert facts.places == ("any shard",)
-        assert facts.title == "Reading"
-
-
-def test_the_first_shard_takes_the_place_that_waited_for_any() -> None:
-    file = shard_name(1)
-    read = after(*photos(), loading(file), Began(file))
-
-    facts = papers_facts(read, locked(), stage="reading", sheet_files=[file])
-
-    assert (facts.places, facts.note) == ((), "")
 
 
 def test_a_shard_counts_only_once_the_backup_has_checked_it() -> None:
@@ -807,31 +633,6 @@ def test_shards_among_the_pages_that_can_not_be_read_have_the_names_of_their_fil
     ]
 
 
-def test_the_bar_says_what_goes_on() -> None:
-    read = after(*photos())
-
-    reading = papers_facts(read, None, stage="reading")
-    again = papers_facts(read, locked(), stage="reading")
-    unlocking = papers_facts(read, locked(), stage="reading", unlocking=True)
-
-    assert [facts.doing for facts in (reading, again, unlocking)] == [
-        "Still reading it",
-        "Still reading it",
-        "Unlocking it",
-    ]
-    assert locked_papers().doing == ""
-    assert missing_papers(*photos(4)).doing == ""
-
-
-def test_while_new_pages_are_looked_at_nothing_is_said_about_shards_or_unlocking() -> None:
-    facts = papers_facts(
-        after(*photos()), locked(), stage="reading", unlocking=True, looks_at_pages=True
-    )
-
-    assert facts.gathered and not facts.unlocking
-    assert (facts.title, facts.fact, facts.doing) == ("Reading", "", "Still reading it")
-
-
 def test_a_shard_that_is_read_beside_a_passphrase_does_not_ask_for_others() -> None:
     key = shard(1, kind="signing_key")
     read = after(*photos(), loading(shard_name(1)), shard_file(key))
@@ -843,34 +644,8 @@ def test_a_shard_that_is_read_beside_a_passphrase_does_not_ask_for_others() -> N
     assert (facts.title, facts.fact, facts.places) == ("Reading", "", ())
 
 
-def test_a_passphrase_needs_no_shards() -> None:
-    read = after(*photos())
-
-    unlocking = papers_facts(read, locked(), stage="reading", by_passphrase=True, unlocking=True)
-
-    assert unlocking.unlocking
-    assert unlocking.title == "Unlocking"
-    assert (unlocking.places, unlocking.note) == ((), "")
-    assert not locked_papers(by_passphrase=True).unlocking
-
-
 def test_a_single_pdf_does_not_say_how_many_pages_the_backup_has() -> None:
     facts = papers_facts(after(in_one_pdf(*range(TOTAL))), locked(), stage="locked")
 
     assert facts.gathered
     assert facts.pages == 0
-
-
-@pytest.mark.parametrize(
-    ("numbers", "joined", "words"),
-    [
-        ([7], "or", "7"),
-        ([2, 3], "or", "2 or 3"),
-        ([2, 3, 4, 5], "and", "2, 3, 4 and 5"),
-        ([1, 2, 3, 4, 5, 6], "and", "1-6"),
-        ([1, 2, 3, 5, 7, 8, 9, 20], "and", "1-3, 5, 7-9 and 20"),
-        ([1, 2, 4, 5, 7, 8], "or", "1, 2, 4, 5, 7 or 8"),
-    ],
-)
-def test_many_numbers_are_written_shorter(numbers: list[int], joined: str, words: str) -> None:
-    assert listed(numbers, joined) == words

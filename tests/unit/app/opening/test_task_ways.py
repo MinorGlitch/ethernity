@@ -7,29 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.opening.backup_reader import read_backup
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenTask
 from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.formats.extension_mode import UpdateMode
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
+from tests.unit.app.opening.backups import load, read
 
-pytestmark = pytest.mark.slow
+pytestmark = [pytest.mark.slow, pytest.mark.usefixtures("scans")]
 
 Pages = dict[str, tuple]
 
 
-def _read(opened: OpenBackup) -> None:
-    if opened.needs_reading:
-        reading = opened.reading()
-        assert opened.store(reading, read_backup(reading))
-
-
 def _open(folder: Path, **pages: tuple) -> OpenBackup:
-    opened = OpenBackup()
-    opened.load(BackupSource.from_paths([write_scans(folder / "will", **pages)]))
-    opened.use_passphrase(PASSPHRASE)
-    _read(opened)
-    return opened
+    return load(BackupSource.from_paths([write_scans(folder / "will", **pages)]), PASSPHRASE)
 
 
 def _keys(opened: OpenBackup, task: OpenTask) -> list[str]:
@@ -84,7 +74,8 @@ def test_loading_what_is_offered_makes_the_task_possible(
         opened.add_sheets(files, keep_passphrase=True)
     else:
         opened.add_sheets(files)
-    _read(opened)
+    assert opened.needs_reading
+    read(opened)
     if key == "add_sheets":
         assert opened.phase == "open"
     assert opened.why_not(task) is None
@@ -98,17 +89,15 @@ def test_a_missing_update_can_be_loaded(tmp_path: Path) -> None:
     assert "Load that one too" in (opened.why_not("add_files") or "")
     assert _keys(opened, "add_files") == ["add_files"]
     opened.add_pages(sorted(write_scans(tmp_path / "more", more=first.signed).iterdir()))
-    _read(opened)
+    assert opened.needs_reading
+    read(opened)
     assert opened.why_not("add_files") is None
 
 
 def test_typed_text_offers_no_more_pages(tmp_path: Path) -> None:
     original, _, second = small_backup(updates=2, mode=UpdateMode.INCREMENTAL).documents
     codes = write_codes(tmp_path / "codes.txt", (*original.signed, *second.signed))
-    opened = OpenBackup()
-    opened.load(BackupSource("export", (codes,)))
-    opened.use_passphrase(PASSPHRASE)
-    _read(opened)
+    opened = load(BackupSource("export", (codes,)), PASSPHRASE)
     assert "Load that one too" in (opened.why_not("add_files") or "")
     assert _keys(opened, "add_files") == []
 

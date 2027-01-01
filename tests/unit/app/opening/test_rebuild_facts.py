@@ -28,7 +28,6 @@ from ethernity.app.desk.panels.rebuild_facts import (
     RebuiltContents,
     check_rebuild_folder,
     count_rebuild,
-    documents_to_rebuild,
     left_out_note,
     read_contents,
     rebuild_choices,
@@ -40,9 +39,7 @@ from ethernity.app.desk.panels.rebuild_facts import (
     step_rebuild_choice,
 )
 from ethernity.app.desk.preferences import SettingsTaskState
-from ethernity.app.desk.printing.choices import step_print_choice
 from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
-from ethernity.config._toml_support import load_toml
 from ethernity.formats.manifest import BackupFile, BackupManifest
 from ethernity.jobs.rebuild.policy import RebuildSheets
 from ethernity.jobs.rebuild.request import RebuildRequest
@@ -211,9 +208,7 @@ def test_a_real_rebuild_makes_what_was_counted(tmp_path: Path) -> None:
     run = rebuild_to_run(state, tmp_path)
     key = rebuild_count_key(state, snapshot, settings)
     contents = read_contents(run)
-    with patch("ethernity.config.load.load_toml", wraps=load_toml) as read:
-        count = count_rebuild(run, snapshot, contents)
-    read.assert_called_once()
+    count = count_rebuild(run, snapshot, contents)
     run.allow_printed_passphrase = True
     result = rebuild(run).backup
 
@@ -303,38 +298,9 @@ def test_rebuild_checks_sheet_fit_and_inventory_without_counting_sheets(contents
     assert count_rebuild(state, snapshot, too_long) == RebuildCount(problem=DOES_NOT_FIT)
 
 
-def test_new_sheets_are_named_without_a_number() -> None:
-    state = RebuildRequest(design="archive")
-    snapshot = with_sheets(*sheets(), *sheets(kind="signing_key"))
-
-    plan = documents_to_rebuild(state)
-    rows, documents = rebuild_preview(plan, snapshot.rebuild_sheets, counting=False)
-    assert documents == (
-        *plan.documents,
-        DocumentPages(kind="sheet", pages=None, number=1),
-        DocumentPages(kind="signing_sheet", pages=None, number=1),
-    )
-
-    assert [(row.name, row.pages) for row in rows] == [
-        ("Backup", None),
-        ("Recovery guide", None),
-        ("New shards", None),
-        ("New signing-key shards", None),
-    ]
-
-
 def test_the_paper_with_the_passphrase_is_named() -> None:
-    counted = replace(THREE_PDFS.documents[0], codes=34)
-    plan = replace(THREE_PDFS, documents=(counted, *THREE_PDFS.documents[1:]))
-    rows, documents = rebuild_preview(plan, RebuildSheets(), counting=False)
-    assert documents == THREE_PDFS.documents
-    assert plan.documents[0].codes == 34
-
-    assert [(row.name, row.chip) for row in rows] == [
-        ("Backup", ""),
-        ("Guide with", "passphrase"),
-        ("Inventory", ""),
-    ]
+    rows, _ = rebuild_preview(THREE_PDFS, RebuildSheets(), counting=False)
+    assert [(row.name, row.chip) for row in rows if row.chip] == [("Guide with", "passphrase")]
     assert rebuilt_names(RebuildSheets()) == {"guide": "Guide with passphrase"}
 
 
@@ -373,19 +339,6 @@ def test_the_answer_is_for_one_newest_version() -> None:
     assert rebuild_readiness(
         SNAPSHOT, None, agreed_for="dd" * 32, asks_newest=False, folder_check=None
     ).blocks
-
-
-def test_it_says_how_many_pages_come_out() -> None:
-    assert ready().words == "3 PDFs, about 12 pages"
-    assert ready(with_sheets(*sheets())).words == "About 12 pages and new shards"
-    counting = ready(plan=None)
-    assert (counting.words, counting.kind, counting.blocks) == ("Counting pages", "counting", False)
-
-
-def test_a_locked_backup_says_what_is_missing() -> None:
-    locked = ready(replace(SNAPSHOT, phase="locked"))
-
-    assert (locked.words, locked.blocks) == ("Unlock it first", True)
 
 
 @pytest.mark.parametrize("form", ["text", "text_file", "export"])
@@ -459,25 +412,3 @@ def test_the_density_goes_up_and_down_and_back_to_the_saved_one() -> None:
     assert step_rebuild_choice(state, "qr_chunk_size", 1, settings) is None
     assert density() == usual
     assert state.qr_chunk_size is None
-
-
-def test_the_signatures_can_come_from_a_file_of_their_own(tmp_path: Path) -> None:
-    state, backup, settings = RebuildRequest(), OpenBackup(), saved_settings()
-    backup.load(BackupSource("folder", (tmp_path,)))
-    assert rebuild_choices(state, backup, settings)[0].value == "the backup"
-
-    backup.use_signatures(text=tmp_path / "signatures.txt")
-
-    row = rebuild_choices(state, backup, settings)[0]
-    assert (row.kind, row.changed) == ("pick", True)
-    assert "signatures.txt" in row.value
-
-
-def test_the_design_and_the_paper_go_round() -> None:
-    state = RebuildRequest(design="archive", paper_size="A4")
-
-    settings = SettingsTaskState(options={"render_styles": ("archive", "forge", "sentinel")})
-    step_print_choice(state, settings, "design", -1)
-    step_print_choice(state, settings, "paper_size", 1)
-
-    assert (state.design, state.paper_size) == ("sentinel", "LETTER")

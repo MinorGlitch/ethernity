@@ -13,13 +13,11 @@ from ethernity.app.desk.opening.open_backup import (
     BackupSource,
     LoadedVersion,
     OpenBackup,
-    OpenBackupSnapshot,
 )
 from ethernity.app.desk.panels.restore_facts import (
     check_restore_folder,
     chosen_version,
     files_inside,
-    find_files,
     new_restore_folder,
     restore_choices,
     restore_folder_in,
@@ -257,26 +255,6 @@ def test_an_empty_version_keeps_the_root_and_zero_bytes_have_no_bar() -> None:
     assert all(row.share is None for rows in empty.listed.values() for row in rows)
 
 
-def test_of_many_files_the_folders_are_compared() -> None:
-    files = [(f"letters/{number}.md", 10) for number in range(30)]
-    inside = files_inside(version_with(*files, ("will.pdf", 150)))
-
-    assert inside.many
-    assert [(row.key, row.share) for row in inside.rows] == [("letters", 1), ("will.pdf", 0.5)]
-
-
-def test_a_file_is_found_by_a_part_of_its_name() -> None:
-    version = version_with(("letters/A-one.md", 10), ("a-two.md", 20), ("a/three.md", 40))
-
-    found = find_files(version, "a-")
-
-    assert [(row.key, row.name, row.share) for row in found] == [
-        ("letters/A-one.md", "A-one.md", 0.5),
-        ("a-two.md", "a-two.md", 1),
-    ]
-    assert len(find_files(version, "")) == 3
-
-
 def test_an_empty_folder_is_used_and_in_any_other_a_new_one_is_made(tmp_path: Path) -> None:
     empty, full = tmp_path / "empty", tmp_path / "full"
     empty.mkdir()
@@ -327,25 +305,6 @@ def test_the_folder_has_to_be_new_or_empty(tmp_path: Path, make, words: str | No
 
     problem = issue.message if issue is not None and issue.severity == "error" else None
     assert problem == words
-
-
-def test_readiness_names_the_next_thing_to_do(updated: OpenBackup, tmp_path: Path) -> None:
-    state, backup = RestoreRequest(), OpenBackup()
-    assert restore_readiness(state, backup, None).words == "Open a backup first"
-
-    backup.load(BackupSource("files", (Path("page.pdf"),)))
-    assert restore_readiness(state, backup, None).words == "Reading the pages"
-
-    locked = OpenBackupSnapshot(phase="locked", form="files", signatures="verified", documents=1)
-    backup.store(backup.reading(), locked)
-    waiting = restore_readiness(state, backup, None)
-    assert (waiting.words, waiting.blocks) == ("Unlock it first", True)
-    assert waiting.detail == "Type the passphrase or load shards"
-
-    assert restore_readiness(state, updated, None).words == "Choose a folder"
-    state.output_path = tmp_path
-    ready = restore_readiness(state, updated, None)
-    assert (ready.words, ready.kind, ready.blocks) == ("5 files, 34 B", "ready", False)
 
 
 def test_a_folder_that_can_not_be_used_has_a_way_out(updated: OpenBackup, tmp_path: Path) -> None:

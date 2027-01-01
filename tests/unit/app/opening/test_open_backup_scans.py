@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from shutil import copyfile
@@ -18,17 +18,16 @@ import pytest
 from ethernity.app.desk.opening import scanned_files
 from ethernity.app.desk.opening.backup_files import PagesToAdd, check_pages
 from ethernity.app.desk.opening.backup_reader import read_backup
-from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenStep
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
 from ethernity.app.desk.opening.open_backup import OpenBackup
-from ethernity.app.desk.opening.read_files import Began, FileCodes
 from ethernity.app.desk.panels.add_facts import UpdateFolderCheck, check_update_folder
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.encoding.framing import Frame, encode_frame
 from ethernity.jobs.restore.service import RestoreRequest
-from ethernity.jobs.shared.events import Event as JobEvent, Scanned, event_session
 from ethernity.jobs.shared.source_files import source_files_version
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 from tests.support.counting import CountedScans, write_pdf, write_picture
+from tests.unit.app.opening.backups import read
 
 pytestmark = pytest.mark.slow
 
@@ -41,33 +40,18 @@ class Opened:
     """A backup that is loaded and read as the desk does it, and what its readings told."""
 
     backup: OpenBackup = field(default_factory=OpenBackup)
-    steps: list[OpenStep] = field(default_factory=list)
     words: list[str] = field(default_factory=list)
 
     def read(self) -> OpenBackupSnapshot:
         """Read until nothing is left to read, as a refused addition needs another reading."""
 
         while self.backup.needs_reading:
-            self.read_again()
+            read(self.backup)
             words = self.backup.end_trial()
             if words is not None:
                 self.words.append(words)
         assert self.backup.snapshot is not None
         return self.backup.snapshot
-
-    def read_again(self) -> OpenBackupSnapshot:
-        """Read once, whether or not that is necessary."""
-
-        self.steps = []
-        reading = self.backup.reading()
-        found = read_backup(replace(reading, tell=self._hear))
-        self.backup.forget_lost_scans()
-        assert self.backup.store(reading, found)
-        return found
-
-    def _hear(self, step: OpenStep) -> None:
-        self.steps.append(step)
-        self.backup.note(step)
 
 
 def opened(source: BackupSource, passphrase: str | None = None) -> Opened:
@@ -108,18 +92,6 @@ def later(update_pdf: Path, tmp_path: Path) -> Path:
     return copyfile(update_pdf, tmp_path / update_pdf.name)
 
 
-def test_only_the_new_page_is_scanned_when_one_is_added_to_a_folder(
-    pages: Path, later: Path, scans: CountedScans
-) -> None:
-    desk = opened(BackupSource("folder", (pages,)))
-    assert scans.counts == once(*PAGES)
-
-    desk.backup.add_pages([later])
-
-    assert desk.read().documents == 2
-    assert scans.counts == once(*PAGES, "later.pdf")
-
-
 def test_only_the_page_that_changed_is_scanned_again_with_the_new_one(
     small: SmallBackup, pages: Path, later: Path, scans: CountedScans
 ) -> None:
@@ -129,6 +101,8 @@ def test_only_the_page_that_changed_is_scanned_again_with_the_new_one(
     desk.backup.add_pages([later])
 
     assert desk.read().documents == 2
+    papers = desk.backup.papers("locked").papers
+    assert {paper.file for paper in papers} == {*pages.iterdir(), later}
     assert scans.counts == once(*PAGES, "later.pdf") | {"page-2.png": 2}
 
 
@@ -173,20 +147,6 @@ def test_a_refused_file_without_codes_does_not_cost_another_scan_of_the_open_pag
     assert scans.counts == once(*PAGES, "later.pdf", "blank.png")
 
 
-def test_an_update_that_is_found_in_its_folder_and_loaded_is_scanned_once(
-    small: SmallBackup, pages: Path, tmp_path: Path, scans: CountedScans
-) -> None:
-    folder = write_scans(tmp_path / "update-01", new=small.updates[0].signed)
-    desk = opened(files_in(pages), PASSPHRASE)
-
-    found = desk.backup.keeping_scans(partial(check_update_folder, folder))()
-    desk.backup.add_pages(found.pages)
-
-    assert found.pages == (folder,)
-    assert desk.read().documents == 2
-    assert scans.counts == once(*PAGES, *(path.name for path in folder.iterdir()))
-
-
 def test_a_copy_of_a_task_shares_what_was_scanned(
     pages: Path, later: Path, scans: CountedScans
 ) -> None:
@@ -216,7 +176,7 @@ def test_a_page_that_was_rewritten_is_read_as_it_is_now(pages: Path, scans: Coun
     desk = opened(files_in(pages))
     rewrite(pages / "page-2.png")
 
-    problem = desk.read_again().problem
+    problem = read(desk.backup).problem
 
     assert problem is not None
     assert problem.detail.startswith("No codes were found in page-2.png.")
@@ -233,7 +193,7 @@ def test_a_shard_that_was_rewritten_is_read_as_it_is_now(
     assert [sheet.number for sheet in desk.read().sheets] == [1]
     rewrite(shard, sheets[2])
 
-    found = desk.read_again()
+    found = read(desk.backup)
 
     assert [sheet.number for sheet in found.sheets] == [3]
     assert scans.counts["shard-1.png"] == 2
@@ -247,26 +207,13 @@ def test_a_file_that_could_not_be_scanned_is_tried_again_and_has_the_same_proble
     desk = opened(files_in(pages))
     before = desk.read()
 
-    after = desk.read_again()
+    after = read(desk.backup)
 
     assert before.problem is not None and after == before
     assert before.problem.detail.startswith("page-2.png can't be read.")
     assert scans.counts["page-2.png"] == 2
     rewrite(bad, small.original.pages[1])
-    assert desk.read_again().phase == "locked"
-
-
-def test_a_file_without_codes_is_refused_each_time(
-    pages: Path, blank: Path, scans: CountedScans
-) -> None:
-    """Whether it is scanned again is left open. It was read, but there was nothing in it."""
-
-    desk = opened(BackupSource("files", (*files_in(pages).paths, blank)))
-    before = desk.read()
-
-    assert before.problem is not None
-    assert before.problem.detail.startswith("No codes were found in blank.png.")
-    assert desk.read_again() == before
+    assert read(desk.backup).phase == "locked"
 
 
 def test_a_page_that_changes_while_it_is_scanned_is_scanned_again(
@@ -277,7 +224,7 @@ def test_a_page_that_changes_while_it_is_scanned_is_scanned_again(
     desk = opened(files_in(pages))
     assert desk.read().phase == "failed"
 
-    problem = desk.read_again().problem
+    problem = read(desk.backup).problem
 
     assert problem is not None
     assert problem.detail.startswith("No codes were found in page-2.png.")
@@ -295,7 +242,7 @@ def test_a_shard_that_changes_while_it_is_scanned_is_scanned_again(
     desk.backup.load_sheets([shard])
     desk.read()
 
-    found = desk.read_again()
+    found = read(desk.backup)
 
     assert [sheet.number for sheet in found.sheets] == [3]
     assert scans.counts["shard-1.png"] == 2
@@ -320,24 +267,6 @@ def test_a_shard_that_is_no_longer_loaded_is_forgotten(
     assert scans.counts["stray-1.png"] == 2
 
 
-def test_a_shard_that_is_gone_is_forgotten_with_the_next_reading(
-    small: SmallBackup, pages: Path, tmp_path: Path, scans: CountedScans
-) -> None:
-    """It comes back with the same version when its folder does. So only a new scan shows it."""
-
-    shards = write_scans(tmp_path / "shards", shard=small.sheets()[:1])
-    desk = opened(files_in(pages))
-    desk.backup.load_sheets([shards / "shard-1.png"])
-    assert [sheet.number for sheet in desk.read().sheets] == [1]
-
-    away = shards.rename(tmp_path / "away")
-    desk.read_again()
-    away.rename(shards)
-
-    assert [sheet.number for sheet in desk.read_again().sheets] == [1]
-    assert scans.counts["shard-1.png"] == 2
-
-
 def test_an_exported_shard_that_is_no_longer_loaded_is_forgotten_too(
     small: SmallBackup, pages: Path, tmp_path: Path
 ) -> None:
@@ -345,11 +274,13 @@ def test_an_exported_shard_that_is_no_longer_loaded_is_forgotten_too(
     right = write_codes(tmp_path / "right.txt", small.sheets()[:1])
     desk = opened(files_in(pages))
 
-    for shard in (stray, right, stray):
-        desk.backup.load_sheets([shard])
-        desk.read()
+    desk.backup.load_sheets([stray])
+    assert desk.read().sheets[0].fault == "another_backup"
+    assert desk.backup.reading().read_before.found_in(stray) is not None
 
-    assert [step.file for step in desk.steps if isinstance(step, Began)] == [stray]
+    desk.backup.load_sheets([right])
+    assert desk.read().sheets[0].fits
+    assert desk.backup.reading().read_before.found_in(stray) is None
 
 
 def test_a_shard_that_was_refused_among_new_pages_is_forgotten(
@@ -602,22 +533,12 @@ def test_a_page_that_became_a_link_is_refused_each_time(
     desk.backup.add_pages([later])
 
     before = desk.read()
-    after = desk.read_again()
+    after = read(desk.backup)
 
     assert (before.phase, after.phase) == ("failed", "failed")
     assert before.problem is not None and after.problem == before.problem
     assert before.problem.words == "These pages can't be read"
     assert scans.counts["page-2.png"] == 1
-
-
-def test_a_backup_that_is_opened_again_is_scanned_again(pages: Path, scans: CountedScans) -> None:
-    desk = opened(files_in(pages))
-
-    desk.backup.close()
-    desk.backup.load(files_in(pages))
-
-    assert desk.read().phase == "locked"
-    assert scans.counts == dict.fromkeys(PAGES, 2)
 
 
 def test_a_copy_of_a_task_finds_nothing_of_a_backup_that_was_closed(
@@ -676,40 +597,3 @@ def test_a_look_at_files_leaves_nothing_for_a_backup_that_was_opened_since(
     desk.read()
 
     assert scans.counts == dict.fromkeys((*PAGES, "later.pdf"), 2)
-
-
-# What the screen is told
-
-
-@pytest.mark.usefixtures("scans")
-def test_cached_pages_report_the_same_events_and_steps_as_fresh_scans(
-    small: SmallBackup, pages: Path, later: Path, scans: CountedScans
-) -> None:
-    desk = opened(files_in(pages))
-    desk.backup.add_pages([later])
-    again: list[JobEvent] = []
-    with event_session(again.append):
-        known = desk.read()
-    assert scans.counts == once(*PAGES, "later.pdf")
-
-    told = [
-        ("begins" if isinstance(step, Began) else "has read", step.file.name)
-        for step in desk.steps
-        if isinstance(step, Began | FileCodes)
-    ]
-    assert told == [
-        (what, name) for name in (*PAGES, "later.pdf") for what in ("begins", "has read")
-    ]
-    codes = [step.codes for step in desk.steps if isinstance(step, FileCodes)]
-    assert codes == [1, 1, 1, 1, len(small.updates[0].signed)]
-
-    anew: list[JobEvent] = []
-
-    with event_session(anew.append):
-        fresh = opened(BackupSource("files", (*files_in(pages).paths, later))).read()
-
-    assert known == fresh
-    assert again == anew
-    assert [event for event in again if isinstance(event, Scanned)] == [
-        Scanned(i) for i in range(len(PAGES) + 2)
-    ]

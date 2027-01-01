@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from ethernity.app.desk.opening.backup_reader import read_backup
@@ -15,8 +16,11 @@ def snapshot_of(backup: OpenBackup) -> OpenBackupSnapshot:
 
 
 def read(backup: OpenBackup) -> OpenBackupSnapshot:
+    """Apply progress to the open backup as the desk does during a reading."""
     reading = backup.reading()
-    assert backup.store(reading, read_backup(reading))
+    found = read_backup(replace(reading, tell=backup.note))
+    backup.forget_lost_scans()
+    assert backup.store(reading, found)
     return snapshot_of(backup)
 
 

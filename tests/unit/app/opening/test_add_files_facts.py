@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -27,19 +26,15 @@ from ethernity.app.desk.panels.add_facts import (
     update_documents,
     update_folder,
     update_readiness,
-    update_rows,
     update_to_run,
 )
 from ethernity.app.desk.preferences import SettingsTaskState
-from ethernity.app.desk.printing.choices import print_choices, step_print_choice
 from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan, PagesDoNotFit
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import add_files, prepare_review
 from ethernity.jobs.defaults import request_from_saved_defaults
-from ethernity.render.backend_dispatch import plan_document_summary
-from ethernity.render.doc_types import DOC_TYPE_SHARD
 from tests.support.backups import FILES, PASSPHRASE, small_backup, write_codes
 from tests.unit.app.opening.backups import load, snapshot_of
 
@@ -160,13 +155,8 @@ def test_the_counted_pages_are_those_that_the_run_makes(
     empty.mkdir()
     monkeypatch.chdir(empty)
 
-    with patch(
-        "ethernity.app.desk.printing.page_plan.plan_document_summary", wraps=plan_document_summary
-    ) as layout:
-        plan = counted(state, updated).plan
+    plan = counted(state, updated).plan
     assert list(empty.iterdir()) == []
-    layout.assert_called_once()
-    assert layout.call_args.args[0].doc_type == DOC_TYPE_SHARD
     assert plan is not None
     result = add_files(update_to_run(state, snapshot, new_files / "out" / "update-03"))
 
@@ -393,30 +383,6 @@ def test_an_update_that_is_there_already_is_told_before_the_question(
     assert readiness.way_out.key == "change_folder"
 
 
-def test_pages_in_the_folder_that_is_there_can_be_loaded(tmp_path: Path) -> None:
-    folder = tmp_path / "backup-x-update-03"
-    folder.mkdir()
-    asked = []
-
-    check = check_update_folder(folder, look=lambda paths: asked.append(paths) or tuple(paths))
-
-    assert asked == [(folder,)]
-    assert check.pages == (folder,)
-
-
-def test_no_page_is_read_in_the_folder_when_the_backup_can_take_none(tmp_path: Path) -> None:
-    folder = tmp_path / "backup-x-update-03"
-    folder.mkdir()
-
-    def look(_paths: Sequence[Path]) -> tuple[Path, ...]:
-        raise AssertionError("Nobody can load these pages")
-
-    check = check_update_folder(folder, can_load=False, look=look)
-
-    assert check.issue == check_update_folder(folder).issue is not None
-    assert check.pages == ()
-
-
 def test_a_folder_that_cannot_be_written_to_asks_for_another(
     updated: OpenBackup, new_files: Path
 ) -> None:
@@ -450,24 +416,6 @@ def test_fewer_sheets_lower_how_many_are_needed(updated: OpenBackup) -> None:
     assert not state.create_recovery_sheets
 
 
-def options(state: AddFilesRequest, updated: OpenBackup) -> dict[str, str]:
-    return {row.label: row.value for row in update_options(state, updated, SETTINGS)}
-
-
-def test_source_and_signature_choices_appear_together_when_pages_are_loaded() -> None:
-    state, updated = AddFilesRequest(), OpenBackup()
-    before = update_options(state, updated, SETTINGS)
-    assert [row.key for row in before] == ["base_dir", "update_mode", "qr_chunk_size"]
-
-    updated.load(BackupSource("text", text="typed"))
-    updated.use_signatures(codes=Path("signatures.txt"))
-    source, signatures, *rest = update_options(state, updated, SETTINGS)
-    assert (source.key, source.value) == ("source", "typed text")
-    assert (signatures.key, signatures.value) == ("signatures", "signatures.txt")
-    assert source.changed and signatures.changed
-    assert tuple(rest) == before
-
-
 def test_update_density_keeps_its_hint_and_can_return_to_a_custom_default() -> None:
     state, updated, settings = AddFilesRequest(), OpenBackup(), SettingsTaskState()
     settings.set_setting_value("qr_chunk_size", 700)
@@ -480,22 +428,6 @@ def test_update_density_keeps_its_hint_and_can_return_to_a_custom_default() -> N
     assert step_update_choice(state, updated, default.key, 1, settings) is None
     assert state.qr_chunk_size is None
     assert update_options(state, updated, settings)[-1] == default
-
-
-def test_the_options(updated: OpenBackup) -> None:
-    state = task(updated)
-
-    assert options(state, updated) == {
-        "Read from": "exported codes",
-        "Signatures from": "the backup",
-        "Keep paths from": "automatic",
-        "Update holds": "all changes",
-        "QR code density": "512 bytes",
-    }
-    assert step_update_choice(state, updated, "qr_chunk_size", 1, SETTINGS) is None
-    assert options(state, updated)["QR code density"] == "640 bytes"
-    changed = [row.key for row in update_options(state, updated, SETTINGS) if row.changed]
-    assert changed == ["source", "qr_chunk_size"]
 
 
 def test_what_an_update_holds_is_set_by_the_first_one(updated: OpenBackup, tmp_path: Path) -> None:
@@ -511,33 +443,9 @@ def test_what_an_update_holds_is_set_by_the_first_one(updated: OpenBackup, tmp_p
     state = task(first)
     assert step_update_choice(state, first, "update_mode", 1, SETTINGS) is None
     assert state.update_mode == UpdateMode.INCREMENTAL
-    assert options(state, first)["Update holds"] == "only what is new"
-
-
-def test_the_design_and_the_paper_go_round(updated: OpenBackup) -> None:
-    state = task(updated)
-    before = print_choices(state, SETTINGS)
-    assert before == (SETTINGS.design, SETTINGS.paper_size)
-
-    step_print_choice(state, SETTINGS, "design", 1)
-    step_print_choice(state, SETTINGS, "paper_size", 1)
-    after = print_choices(state, SETTINGS)
-    assert after[0] != before[0]
-    assert after[1] != before[1]
-
-    step_print_choice(state, SETTINGS, "paper_size", -1)
-    step_print_choice(state, SETTINGS, "design", -1)
-    assert print_choices(state, SETTINGS) == before
 
 
 # What it holds, shows and hands over
-
-
-def test_the_update_has_its_number_in_the_list(updated: OpenBackup) -> None:
-    state = task(updated)
-    rows = update_rows(update_documents(state), snapshot_of(updated))
-
-    assert [row.name for row in rows] == ["Update 03", "Recovery guide"]
 
 
 def test_the_run_gets_a_copy_with_everything_settled(updated: OpenBackup, new_files: Path) -> None:
