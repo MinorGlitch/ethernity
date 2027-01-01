@@ -1,9 +1,29 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { waitForPageState } from "./support.mjs";
 import { checkScannerImages } from "./scanner.mjs";
 import { checkOfflineTransitions } from "./network.mjs";
 import { checkLayout } from "./layout.mjs";
+
+async function checkDownloadedZip(page, expectedHashes) {
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 10000 }),
+    page.getByRole("button", { name: "Download all as ZIP", exact: true }).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), "recovered_files.zip");
+  // Use an independent ZIP reader. Keep duplicate entries visible in the comparison.
+  const entries = execFileSync(process.platform === "win32" ? "python" : "python3", [
+    "-c",
+    `import hashlib, json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    print(json.dumps([[item.filename, hashlib.sha256(archive.read(item)).hexdigest()]
+                      for item in archive.infolist()]))`,
+    await download.path(),
+  ]);
+  assert.deepEqual(JSON.parse(entries).sort(), Object.entries(expectedHashes).sort());
+}
 
 async function checkBundleInteractions(backups) {
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -114,6 +134,7 @@ async function checkBundleInteractions(backups) {
         "Wrong update selected",
       );
     }
+    if (backup.expectedHashes) await window.checkDownloadedZip(backup.expectedHashes);
     await click("Start over");
     check(
       !document.querySelector("#files ul").textContent.includes(backup.path),
@@ -137,6 +158,7 @@ export async function smokeBundle(browser, bundlePath, backups, isPrintedKit = f
         : null,
     timeoutMessage: `${bundlePath} did not boot the recovery app`,
     async onReady(page) {
+      await page.exposeFunction("checkDownloadedZip", (hashes) => checkDownloadedZip(page, hashes));
       const result = await page.evaluate(checkBundleInteractions, backups);
       if (result !== "ui-ok") throw new Error(`Kit interaction check failed: ${result}`);
       if (bundlePath.includes(".scanner.")) await checkScannerImages(page);

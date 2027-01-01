@@ -32,7 +32,7 @@ const FIXTURES_ROOT = path.resolve(
 
 const decrypted = new Map();
 
-// The two tests share documents, so each one is decrypted once.
+// The full-chain and prefix tests share documents, so each one is decrypted once.
 async function decryptOnce(ciphertext, passphrase, options) {
   const key = `${bytesToHex(ciphertext)}:${passphrase}`;
   if (!decrypted.has(key)) {
@@ -91,7 +91,7 @@ async function recoverPassphraseFromShardFixture(snapshotPath, { payloadName, sh
   return state.agePassphrase;
 }
 
-async function restoreScenarioWithPassphrase(snapshotPath, passphrase) {
+async function checkLatestRestore(snapshotPath, passphrase) {
   const scenarioDir = path.dirname(snapshotPath);
   const snapshot = readJson(snapshotPath);
   const state = createInitialState();
@@ -101,13 +101,19 @@ async function restoreScenarioWithPassphrase(snapshotPath, passphrase) {
   );
   assert.equal(parsePages(state, payloadText), snapshot.payload_fixtures.chain.frame_count);
   const documents = collectedRecoveryDocuments(state);
-  const result = await recoverLatestFromEncryptedDocuments(documents, passphrase, decryptOnce, {
-    freshnessUnknownAcknowledged: true,
-  });
+  const result = await recoverLatestFromEncryptedDocuments(
+    documents,
+    passphrase ?? snapshot.passphrase,
+    decryptOnce,
+    { freshnessUnknownAcknowledged: true },
+  );
   const extension = snapshot.document_projection.find((document) => document.kind === "extension");
   assert.equal(extension.schema_version, undefined);
   assert.equal(result.updateMode, extension.update_mode);
-  return { result, snapshot };
+  const latestKey = latestStateKey(snapshot);
+  assert.equal(result.selectedExtensionIndex, expectedExtensionIndex(latestKey));
+  assert.equal(result.selectedExtensionDocHash, snapshot.extension_doc_hashes[latestKey]);
+  assert.deepEqual(recoveredFileHashes(result.files), snapshot.states[latestKey]);
 }
 
 test("frozen v1.2 root shards unlock and restore an extension chain in the kit", async () => {
@@ -118,10 +124,13 @@ test("frozen v1.2 root shards unlock and restore an extension chain in the kit",
   };
   const snapshotPath = path.join(FIXTURES_ROOT, item.name, "snapshot.json");
   const passphrase = await recoverPassphraseFromShardFixture(snapshotPath, item);
-  const { result, snapshot } = await restoreScenarioWithPassphrase(snapshotPath, passphrase);
-  const latestKey = latestStateKey(snapshot);
-  assert.equal(result.selectedExtensionIndex, expectedExtensionIndex(latestKey));
-  assert.deepEqual(recoveredFileHashes(result.files), snapshot.states[latestKey]);
+  await checkLatestRestore(snapshotPath, passphrase);
+});
+
+test("the kit restores a v1.2 update over a frozen v1.0 backup", async () => {
+  await checkLatestRestore(
+    path.join(FIXTURES_ROOT, "base64/v1_0_root_plus_v1_2_extension/snapshot.json"),
+  );
 });
 
 test("frozen root-bound quorum restores root and an intact prefix when the latest head is absent", async () => {
