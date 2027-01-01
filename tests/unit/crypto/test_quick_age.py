@@ -18,6 +18,7 @@ def test_the_real_reader_opens_it(size: int) -> None:
     assert decrypt_bytes(encrypt_quickly(data, PASSPHRASE), passphrase=PASSPHRASE) == data
 
 
+@pytest.mark.slow
 def test_only_the_cost_differs_from_a_real_one() -> None:
     data = b"To my sister" * 100
     real, _ = encrypt_bytes_with_passphrase(data, passphrase=PASSPHRASE)

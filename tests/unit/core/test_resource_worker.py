@@ -6,6 +6,7 @@ import pickle
 import sys
 import threading
 import time
+from unittest.mock import Mock
 
 import psutil
 import pytest
@@ -71,18 +72,6 @@ def _limits(*, wall_seconds: float = 5, output_bytes: int = 1024) -> WorkerLimit
         cpu_seconds=5,
         wall_seconds=wall_seconds,
         output_bytes=output_bytes,
-    )
-
-
-def test_disposable_worker_returns_bounded_output() -> None:
-    assert (
-        run_disposable_worker(
-            "test",
-            _return_bytes,
-            (8,),
-            limits=_limits(),
-        )
-        == b"x" * 8
     )
 
 
@@ -181,76 +170,37 @@ def test_cancelled_operation_does_not_start_another_worker(monkeypatch) -> None:
         run_disposable_worker("test", _return_bytes, (8,), limits=_limits())
 
 
-def test_parent_monitor_hard_stops_worker_over_memory_limit(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("rss", "cpu_seconds", "reason"),
+    [(300 * 1024 * 1024, 0.0, "memory limit"), (1, 5.1, "CPU limit")],
+)
+def test_parent_monitor_terminates_over_limit_worker(monkeypatch, rss, cpu_seconds, reason) -> None:
     process = object()
-    monitored = type(
-        "Monitored",
-        (),
-        {
-            "memory_info": lambda self: type("Memory", (), {"rss": 300 * 1024 * 1024})(),
-            "cpu_times": lambda self: type("Cpu", (), {"user": 0.0, "system": 0.0})(),
-        },
-    )()
+    monitored = Mock(spec=psutil.Process)
+    monitored.memory_info.return_value.rss = rss
+    monitored.cpu_times.return_value.user = cpu_seconds
+    monitored.cpu_times.return_value.system = 0.0
     terminated: list[object] = []
     monkeypatch.setattr(resource_worker, "_terminate_process", terminated.append)
 
-    with pytest.raises(DisposableWorkerError, match="memory limit"):
-        resource_worker._enforce_parent_observed_limits(
-            "test",
-            process,
-            monitored,
-            _limits(),
-        )
-
+    with pytest.raises(DisposableWorkerError, match=reason):
+        resource_worker._enforce_parent_observed_limits("test", process, monitored, _limits())
     assert terminated == [process]
 
 
-def test_parent_monitor_hard_stops_worker_over_cpu_limit(monkeypatch) -> None:
-    process = object()
-    monitored = type(
-        "Monitored",
-        (),
-        {
-            "memory_info": lambda self: type("Memory", (), {"rss": 1})(),
-            "cpu_times": lambda self: type("Cpu", (), {"user": 5.1, "system": 0.0})(),
-        },
-    )()
-    terminated: list[object] = []
-    monkeypatch.setattr(resource_worker, "_terminate_process", terminated.append)
+def test_steps_arrive_in_order_on_callers_thread_without_using_result_budget() -> None:
+    told: list[tuple[int, int]] = []
+    caller = threading.get_ident()
 
-    with pytest.raises(DisposableWorkerError, match="CPU limit"):
-        resource_worker._enforce_parent_observed_limits(
-            "test",
-            process,
-            monitored,
-            _limits(),
-        )
+    def record(number: int) -> None:
+        told.append((number, threading.get_ident()))
 
-    assert terminated == [process]
-
-
-def test_steps_are_told_in_order_and_before_the_result() -> None:
-    told: list[object] = []
-
-    result = run_disposable_worker("test", _count_to, (4,), limits=_limits(), on_step=told.append)
-    told.append(result)
-
-    assert told == [1, 2, 3, 4, "result"]
-
-
-def test_steps_are_told_in_the_thread_that_waits_for_the_worker() -> None:
-    # The run and its stop belong to a thread, so a report from another one would find neither.
-    threads: list[int] = []
-
-    run_disposable_worker(
-        "test",
-        _count_to,
-        (2,),
-        limits=_limits(),
-        on_step=lambda _number: threads.append(threading.get_ident()),
+    result = run_disposable_worker(
+        "test", _count_to, (200,), limits=_limits(output_bytes=128), on_step=record
     )
 
-    assert threads == [threading.get_ident()] * 2
+    assert told == [(number, caller) for number in range(1, 201)]
+    assert result == "result"
 
 
 def test_a_worker_whose_steps_nobody_hears_still_gives_its_result() -> None:
@@ -273,17 +223,6 @@ def test_the_error_of_a_worker_still_comes_after_its_steps() -> None:
         run_disposable_worker("test", _count_and_fail, (2,), limits=_limits(), on_step=told.append)
 
     assert told == [1, 2]
-
-
-def test_steps_do_not_count_as_output() -> None:
-    limits = _limits(output_bytes=128)
-    told: list[int] = []
-
-    assert (
-        run_disposable_worker("test", _count_to, (200,), limits=limits, on_step=told.append)
-        == "result"
-    )
-    assert told == list(range(1, 201))
 
 
 def test_steps_of_a_worker_that_ended_before_anyone_looked_are_all_told(

@@ -169,7 +169,6 @@ CHANGES = (
 )
 # The file of the last of ``updates_on_another``.
 LATER = "letters/later.txt"
-_CHUNKING = ExtensionChunkingProfile(1, 16384, 4096, 65536)
 _ONE_CODE = 200
 
 
@@ -355,7 +354,7 @@ def _made_on(
         root_auth_payload=_auth(original.doc_hash, seed),
         expected_sign_pub=derive_public_key(seed),
         extensions=links,
-        root_chunking=_CHUNKING,
+        root_chunking=CHUNKING,
     )
     plain = build_extension(chain, _scope(added), update_mode=mode).document
     document = _document(encode_extension_document(plain), seed, one_code)

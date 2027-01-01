@@ -30,6 +30,8 @@ from ethernity.extensions.staging import (
     validate_staged_extension_dir,
 )
 
+pytestmark = pytest.mark.portability
+
 
 def _paths(output_dir: Path, *, index: int = 6) -> StagedExtensionPaths:
     return create_extension_staging_paths(
