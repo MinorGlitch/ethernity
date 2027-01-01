@@ -551,7 +551,7 @@ class SettingsTaskState(BaseModel):
 
     def _row_hint(self, key: str) -> str | None:
         if key == "qr_error" and self.setting_value(key) in ("Q", "H"):
-            return "Recovery kits can't be printed with this setting"
+            return "Kit startup codes may use less correction"
         if key == "qr_chunk_size" and self._number(key) > DEFAULT_CHUNK_SIZE:
             return "Harder to scan. Test a printed page"
         like_terminal = self.theme == palettes.TERMINAL

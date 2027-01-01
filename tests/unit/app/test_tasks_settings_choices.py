@@ -190,11 +190,14 @@ def test_a_folder_is_saved_and_taken_away_again(tmp_path: Path) -> None:
     ].changed
 
 
-def test_high_correction_says_that_no_kit_can_be_printed() -> None:
-    high = _changed(_built_in().stepped("qr_error", 1))
+def test_high_correction_explains_the_exception_for_kit_startup_codes() -> None:
+    settings = _built_in()
+    assert "startup" not in (_rows(settings)["qr_error"].hint or "")
 
-    assert "kits can't be printed" in (_rows(high)["qr_error"].hint or "")
-    assert "kits" not in (_rows(_built_in())["qr_error"].hint or "")
+    for level in ("Q", "H"):
+        settings = _changed(settings.stepped("qr_error", 1))
+        assert settings.setting_value("qr_error") == level
+        assert _rows(settings)["qr_error"].hint == "Kit startup codes may use less correction"
 
 
 def test_one_group_goes_back_and_the_others_stay() -> None:
