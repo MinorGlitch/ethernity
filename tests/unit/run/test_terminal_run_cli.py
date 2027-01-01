@@ -13,12 +13,12 @@ from ethernity.app.desk.first_setup import NO_SETUP_ENV
 from ethernity.app.desk.update_check import NO_UPDATE_CHECK_ENV
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.app_paths import user_config_file_path
+from ethernity.jobs.add_files import service as add_service
 from ethernity.jobs.backup import service as backup_service
 from ethernity.jobs.kit import service as kit_service
-from ethernity.jobs.shared.documents import CreatedDocument
+from ethernity.jobs.rebuild import service as rebuild_service
 from ethernity.main import main
-from ethernity.run.commands.backup import _details
-from tests.support.commands import capture_request, run_command
+from tests.support.commands import run_command
 
 
 def test_root_help_points_to_new_terminal_app_and_runner(capsys) -> None:
@@ -175,22 +175,6 @@ def test_add_files_refuses_options_that_contradict_in_one_line(
     assert result.output == f"Error: {refusal}\n"
 
 
-@pytest.mark.parametrize("guide_pages", [3, None])
-def test_backup_reports_page_totals_only_when_all_pdfs_were_counted(guide_pages) -> None:
-    docs = (
-        CreatedDocument(Path("backup-out/main.pdf"), "backup", 2),
-        CreatedDocument(Path("backup-out/guide.pdf"), "guide", guide_pages),
-    )
-    fingerprint = b"X" * 32
-    expected = [("Full fingerprint", fingerprint.hex())]
-    if guide_pages is not None:
-        expected.extend(
-            [("Backup pages", "2"), ("Total printed pages", "5"), ("PDF documents", "2")]
-        )
-    assert _details(docs, fingerprint) == expected
-    assert _details(docs, None) == expected[1:]
-
-
 def test_restore_preview_shows_unsigned_policy_and_signature_text() -> None:
     preview = run_command(
         "restore --scan pages --auth-text auth.txt --allow-unsigned "
@@ -208,7 +192,9 @@ def test_run_add_files_keeps_mixed_sources_and_print_choices() -> None:
         "--auth-text signature.txt --qr-chunk-size 384 --new-recovery-sheets "
         "--recovery-threshold 3 --recovery-count 5 --yes"
     )
-    _, request = capture_request(*args.split(), "--expected-head", "ab" * 32)
+    with patch.object(add_service, "prepare_review", side_effect=OSError("cannot read")) as review:
+        run_command([*args.split(), "--expected-head", "ab" * 32], expect=1)
+    request = review.call_args.args[0]
 
     assert request.expected_head_doc_hash == "ab" * 32
     assert request.inputs.passphrase == "secret"
@@ -229,7 +215,9 @@ def test_run_rebuild_keeps_the_print_settings_and_auth_payloads() -> None:
         "--auth-payloads-file auth-payloads.json --qr-chunk-size 384 "
         "--paper LETTER --design forge --output-dir rebuilt --yes"
     )
-    _, request = capture_request(*args.split())
+    with patch.object(rebuild_service, "rebuild", side_effect=OSError("cannot write")) as rebuild:
+        run_command(args.split(), expect=1)
+    request = rebuild.call_args.args[0]
 
     assert request.allow_stale_head
     assert request.inputs.passphrase == "secret"

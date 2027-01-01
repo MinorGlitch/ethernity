@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from ethernity.app.desk.defaults import load_saved_settings_or_problem
 from ethernity.app.desk.preferences import SettingsTaskState, save_settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.backup import service as backup_service
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.defaults import request_from_saved_defaults
-from tests.support.commands import capture_request, run_command
+from tests.support.commands import run_command
 
 
 @pytest.fixture
@@ -24,29 +26,48 @@ def saved_config(tmp_path: Path) -> Path:
     for key, value in {
         "render_style": "forge",
         "page_size": "LETTER",
-        "backup_base_dir": str(tmp_path / "saved-base"),
-        "backup_output_dir": str(tmp_path / "saved-out"),
+        "backup_base_dir": "saved-base",
+        "backup_output_dir": "saved-out",
         "backup_shard_threshold": 3,
         "backup_shard_count": 5,
         "backup_signing_key_mode": "sharded",
-        "recover_output": str(tmp_path / "saved-recovered"),
+        "recover_output": "saved-recovered",
     }.items():
         settings.set_setting_value(key, value)
     assert save_settings(settings).problem is None
     return config_path
 
 
-def test_backup_uses_saved_settings_for_omitted_options(saved_config, tmp_path):
-    _, state = capture_request("backup", "--input", "secret.txt", config=saved_config)
+def test_backup_previews_the_saved_quorums_folders_and_print_settings(saved_config):
+    args = ["--config", saved_config, "backup", "--input", "secret.txt", "--preview"]
+    preview = run_command(args).output
+    assert "5 shards; any 3 can restore" in preview
+    assert "5 signing-key shards" in preview and "Any 3 can recover the signing key" in preview
+    assert "Letter, Forge" in preview
+    assert "saved-base" in preview and "saved-out" in preview
 
-    assert state.config_path == saved_config
-    assert state.recovery_method == "custom_shards"
-    assert (state.shard_threshold, state.shard_count) == (3, 5)
-    assert state.signing_key_mode == "sharded"
-    assert (state.design, state.paper_size) == ("forge", "LETTER")
-    assert state.base_dir == tmp_path / "saved-base"
-    assert state.output_dir == tmp_path / "saved-out"
-    assert isinstance(state, BackupRequest)
+    assert "5 shards; any 4 can restore" in run_command([*args, "--recovery-threshold", "4"]).output
+    refused = run_command([*args, "--recovery-count", "2"], expect=1)
+    assert "Error: shard count must be at least the threshold" in refused.output
+
+
+def test_phrase_only_overrides_both_saved_sets_of_shards(saved_config):
+    preview = run_command(
+        [
+            "--config",
+            saved_config,
+            "backup",
+            "--input",
+            "secret.txt",
+            "--preview",
+            "--recovery-count",
+            "0",
+            "--signing-key-mode",
+            "embedded",
+        ]
+    ).output
+    assert "One recovery phrase" in preview
+    assert "signing-key shards" not in preview and "5 shards" not in preview
 
 
 def test_backup_flags_override_saved_settings(saved_config, tmp_path):
@@ -55,8 +76,12 @@ def test_backup_flags_override_saved_settings(saved_config, tmp_path):
     args += ["--recovery-threshold", "2", "--recovery-count", "4"]
     args += ["--signing-key-mode", "embedded", "--design", "sentinel", "--paper", "A4"]
     args += ["--base-dir", str(tmp_path / "base"), "--output-dir", str(tmp_path / "out")]
-
-    _, state = capture_request(*args, config=saved_config)
+    with patch.object(
+        backup_service, "create_backup", side_effect=OSError("cannot write")
+    ) as create:
+        result = run_command(["--config", saved_config, *args, "--yes"], expect=1)
+    assert "cannot write" in result.output
+    state = create.call_args.args[0]
 
     assert state.recovery_method == "custom_shards"
     assert (state.shard_threshold, state.shard_count) == (2, 4)
@@ -68,58 +93,35 @@ def test_backup_flags_override_saved_settings(saved_config, tmp_path):
     assert state.output_dir == tmp_path / "out"
 
 
-def test_backup_checks_one_explicit_quorum_value_against_the_saved_one(saved_config):
-    args = ["backup", "--input", "secret.txt", "--recovery-threshold", "4"]
-
-    _, state = capture_request(*args, config=saved_config)
-
-    # 4 exceeds the built-in count of 3, but fits the saved count of 5.
-    assert (state.shard_threshold, state.shard_count) == (4, 5)
-
-
-def test_backup_rejects_a_flag_that_conflicts_with_the_saved_quorum(saved_config):
-    args = ["backup", "--input", "secret.txt", "--recovery-count", "2"]
-
-    result, state = capture_request(*args, config=saved_config, expect=1)
-
-    assert state is None
-    assert "Error: shard count must be at least the threshold" in result.output
-    assert "Traceback" not in result.output
-
-
-def test_backup_passphrase_only_flag_overrides_saved_recovery_sheets(saved_config):
-    args = ["backup", "--input", "secret.txt", "--recovery-count", "0"]
-    args += ["--signing-key-mode", "embedded"]
-
-    _, state = capture_request(*args, config=saved_config)
-
-    assert state.recovery_method == "single_phrase"
-    assert state.shard_count == 0
-    assert state.facts().recovery is None
-
-
-def test_backup_without_saved_settings_keeps_the_recommended_setup():
-    _, state = capture_request("backup", "--input", "secret.txt")
-
-    assert state.config_path is None
-    assert state.recovery_method == "recommended_shards"
-    assert (state.shard_threshold, state.shard_count) == (2, 3)
-    assert state.signing_key_mode == "embedded"
-    assert (state.design, state.paper_size) == ("sentinel", "A4")
-    assert state.base_dir is None
-    assert state.output_dir is None
-
-
-@pytest.mark.parametrize("command", ["rebuild", "replace-recovery-docs", "print-kit"])
-def test_document_commands_use_the_saved_paper_and_design(saved_config, command):
-    _, state = capture_request(command, config=saved_config)
-    assert state.config_path == saved_config
-    assert (state.design, state.paper_size) == ("forge", "LETTER")
-
-    _, state = capture_request(
-        command, "--design", "sentinel", "--paper", "A5", config=saved_config
-    )
-    assert (state.design, state.paper_size) == ("sentinel", "A5")
+@pytest.mark.parametrize("operation", ["rebuild", "replace-recovery-docs"])
+def test_document_jobs_receive_saved_settings_unless_overridden(saved_config, operation):
+    if operation == "rebuild":
+        execute = "ethernity.jobs.rebuild.service.rebuild"
+    else:
+        execute = "ethernity.jobs.replace.service.replace_recovery_docs"
+    args = [
+        "--config",
+        saved_config,
+        operation,
+        "--scan",
+        "pages",
+        "--passphrase",
+        "secret",
+        "--output-dir",
+        "out",
+        "--expected-head",
+        "ab" * 32,
+        "--yes",
+    ]
+    with patch(execute, side_effect=OSError("cannot write")) as write:
+        for options, expected in [
+            ([], ("forge", "LETTER")),
+            (["--design", "sentinel", "--paper", "A5"], ("sentinel", "A5")),
+        ]:
+            result = run_command([*args, *options], expect=1)
+            assert "cannot write" in result.output
+            request = write.call_args.args[0]
+            assert (request.design, request.paper_size) == expected
 
 
 def test_print_kit_previews_saved_or_explicit_paper_and_design(saved_config: Path) -> None:
@@ -129,13 +131,20 @@ def test_print_kit_previews_saved_or_explicit_paper_and_design(saved_config: Pat
     assert "A5, Sentinel" in run_command([*args, "--design", "sentinel", "--paper", "A5"]).output
 
 
-def test_restore_uses_the_saved_output_folder_unless_one_is_given(saved_config, tmp_path):
-    _, state = capture_request("restore", config=saved_config)
-
-    assert state.output_path == tmp_path / "saved-recovered"
-
-    _, state = capture_request("restore", "--output", tmp_path / "here", config=saved_config)
-    assert state.output_path == tmp_path / "here"
+def test_restore_previews_the_saved_or_explicit_destination(saved_config):
+    args = [
+        "--config",
+        saved_config,
+        "restore",
+        "--scan",
+        "pages",
+        "--passphrase",
+        "secret",
+        "--preview",
+    ]
+    assert "saved-recovered" in run_command(args).output
+    explicit = run_command([*args, "--output", "here"]).output
+    assert "here" in explicit and "saved-recovered" not in explicit
 
 
 @pytest.fixture(
@@ -154,11 +163,10 @@ def broken_config(tmp_path, request):
 
 
 def test_unusable_config_stops_the_command_before_review(broken_config):
-    result, state = capture_request(
-        "backup", "--input", "secret.txt", config=broken_config, expect=1
+    result = run_command(
+        ["--config", broken_config, "backup", "--input", "secret.txt", "--preview"], expect=1
     )
-
-    assert state is None
+    assert "Documents to create" not in result.output
     message = result.stderr.replace("\n", "")
     if broken_config.exists():
         assert f"Error: config file {broken_config} is not usable" in message

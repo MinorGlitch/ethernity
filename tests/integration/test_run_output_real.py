@@ -33,6 +33,7 @@ from rich.console import Console
 from ethernity.crypto.sharding import ShardPayload, decode_shard_payload, recover_passphrase
 from ethernity.encoding.framing import Frame, FrameType, decode_frame
 from ethernity.formats.extension_mode import UpdateMode
+from ethernity.qr import scan as qr_scan
 from ethernity.run import output
 from ethernity.run.cli import cli
 from tests.support.backups import FILES, PASSPHRASE, small_backup, write_codes, write_scans
@@ -69,6 +70,7 @@ def _recorded(filename: str) -> dict[str, str]:
 
 
 MORE_RUNS = _recorded("run_output_more_runs.txt")
+THREE_OF_FIVE = [cmd for cmd in MORE_RUNS if "--recovery-threshold 3 --recovery-count 5" in cmd]
 REBUILDS_AND_KITS = _recorded("run_output_rebuild_and_kit.txt")
 KITS = [cmd for cmd in REBUILDS_AND_KITS if "print-kit" in cmd.split()]
 REBUILDS = [
@@ -127,12 +129,20 @@ def _run(command: str) -> str:
         f"$ ethernity run {command}\n{result.stdout}"
         f"--- errors\n{result.stderr}--- exit {result.exit_code}\n"
     )
-    if "print-kit" in args:
-        # The bundle changes with each build. Match its actual byte count before normalizing.
+    if "print-kit" in args and result.exit_code == 0:
         kit = "recovery_kit.scanner" if "scanner" in args else "recovery_kit"
         built = files("ethernity.resources").joinpath("kit", f"{kit}.bundle.html").read_bytes()
-        numbers = rf"\b\d+ QR codes from {len(built)} bytes"
-        printed = re.sub(numbers, "N QR codes from SIZE bytes", printed)
+        pdf = Path(
+            args[args.index("--output") + 1] if "--output" in args else "recovery_kit_qr.pdf"
+        )
+        if "--save-html" in args:
+            assert pdf.with_suffix(".html").read_bytes() == built
+        # Counts vary between builds. Check them against the printed codes before normalizing.
+        count = sum(1 for _ in _codes_in(PdfReader(pdf).pages))
+        assert count > 0
+        numbers = f"{count} QR codes from {len(built)} bytes"
+        assert numbers in printed
+        printed = printed.replace(numbers, "N QR codes from SIZE bytes")
     return printed
 
 
@@ -169,11 +179,16 @@ def working_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def folder_with_a_long_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+def transcript_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Run in a new folder whose path is as long as ``FOLDER``. It is the home of the user too.
 
     A path in the home of the user is shown from there, so the place of the home must not change.
     """
+
+    if sys.platform == "win32":
+        # Only the shard round trips run here, without the POSIX transcript comparison.
+        _work_in(tmp_path, monkeypatch)
+        return tmp_path
 
     short = tmp_path.resolve()
     folder = short / "w".ljust(len(FOLDER) - len(f"{short}/"), "w")
@@ -209,13 +224,17 @@ def to_rebuild(tmp_path_factory: pytest.TempPathFactory) -> ToRebuild:
     # Under one name for every run, so that a command is the key of its record.
     backup.rename(folder / "old")
 
+    _unsigned_pages(folder)
+    return ToRebuild(folder, fingerprint, printed)
+
+
+def _unsigned_pages(folder: Path) -> None:
     unsigned = small_backup().original
     write_scans(folder / "pages", page=unsigned.pages)
     write_codes(folder / "signature-codes.txt", [unsigned.signature])
     signature_text = unsigned.text[unsigned.text.index("=== AUTH FRAME") :]
     (folder / "signature-text.txt").write_text(signature_text, encoding="utf-8")
     (folder / "passphrase.txt").write_text(PASSPHRASE, encoding="utf-8")
-    return ToRebuild(folder, fingerprint, printed)
 
 
 class Samples(NamedTuple):
@@ -224,7 +243,7 @@ class Samples(NamedTuple):
     folder: Path
     fingerprints: Mapping[str, str]
 
-    def copy_inputs(self, command: str, folder: Path) -> None:
+    def copy_inputs(self, command: str, folder: Path) -> set[str]:
         """Isolate a run with just its inputs and existing output conflicts."""
         names = {word.partition("/")[0] for word in command.split()}
         # Sidecars can block a write even when only the primary output was named.
@@ -239,14 +258,16 @@ class Samples(NamedTuple):
                     shutil.copytree(source, folder / source.name)
                 else:
                     shutil.copy2(source, folder)
+        return names
 
 
 @pytest.fixture(scope="module")
-def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> Samples:
-    """Add small backups to the real one, with their shards and codes, and files to back up."""
+def samples(tmp_path_factory: pytest.TempPathFactory) -> Samples:
+    """The small scan and text inputs do not need a real backup or an update."""
 
     folder = tmp_path_factory.mktemp("samples")
-    shutil.copytree(to_rebuild.folder, folder, dirs_exist_ok=True)
+    (folder / "secret.txt").write_bytes(CONTENT)
+    _unsigned_pages(folder)
     signed, sealed = small_backup(), small_backup(sealed=True)
     updated, other = small_backup(updates=2), small_backup(seed=b"o" * 32)
     with_gap = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
@@ -306,24 +327,12 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
         (folder / name).write_bytes(text.encode())
     (folder / "not-utf-8.txt").write_bytes(b"\xff\xfe")
     Image.new("RGB", (200, 200), "white").save(folder / "blank.png")
-    shutil.copytree(folder / "old", folder / "kept" / f"backup-{to_rebuild.fingerprint[:16]}")
-    with pytest.MonkeyPatch.context() as patch:
-        _work_in(folder, patch)
-        printed = _run(
-            "add-files --scan old --passphrase tiny-test-passphrase --input added.txt "
-            "--output-dir old-update --allow-stale-head --yes"
-        )
-    assert printed.endswith("--- exit 0\n"), printed
-    [old_update] = set(re.findall(r"\b[0-9a-f]{64}\b", printed)) - {to_rebuild.fingerprint}
-
     # A file is only the same as in the backup when it is as old as well.
     os.utime(folder / "same" / "notes.txt", (1, 1))
     for name in ("empty", "kit-folder.pdf", "web.html"):
         (folder / name).mkdir()
 
     fingerprints = {
-        "backup": to_rebuild.fingerprint,
-        "old-update": old_update,
         "small": signed.original.fingerprint,
         "update-1": updated.updates[0].fingerprint,
         "update-2": updated.updates[1].fingerprint,
@@ -334,6 +343,26 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
         "update": "0" * 64,
     }
     return Samples(folder, fingerprints)
+
+
+@pytest.fixture(scope="module")
+def printed_update(
+    samples: Samples, to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory
+) -> Samples:
+    folder = tmp_path_factory.mktemp("printed-update")
+    shutil.copytree(to_rebuild.folder / "old", folder / "old")
+    # An unchanged file must have the recorded timestamp as well as the same contents.
+    shutil.copy2(samples.folder / "added.txt", folder)
+    with pytest.MonkeyPatch.context() as patch:
+        _work_in(folder, patch)
+        printed = _run(
+            "add-files --scan old --passphrase tiny-test-passphrase --input added.txt "
+            "--output-dir old-update --allow-stale-head --yes"
+        )
+    assert printed.endswith("--- exit 0\n"), printed
+    [old_update] = set(re.findall(r"\b[0-9a-f]{64}\b", printed)) - {to_rebuild.fingerprint}
+
+    return Samples(folder, {"old-update": old_update})
 
 
 def _run_rebuild(command: str, source: ToRebuild, folder: Path) -> tuple[str, list[Path]]:
@@ -450,16 +479,16 @@ def _colors_of_designs() -> dict[str, set[str]]:
     return colors
 
 
-def _frames_in(pages: Iterable[PageObject]) -> list[Frame]:
-    """Return what the codes on these pages hold."""
-
+def _codes_in(pages: Iterable[PageObject]) -> Iterable[bytes]:
     qr = zxingcpp.BarcodeFormats(zxingcpp.BarcodeFormat.QRCode)
-    return [
-        decode_frame(code.bytes)
-        for page in pages
-        for image in page.images
-        for code in zxingcpp.read_barcodes(image.image, qr)
-    ]
+    for page in pages:
+        for image in page.images:
+            for code in zxingcpp.read_barcodes(image.image, qr):
+                yield code.bytes
+
+
+def _frames_in(pages: Iterable[PageObject]) -> list[Frame]:
+    return [decode_frame(data) for data in _codes_in(pages)]
 
 
 def _shards_in(frames: Iterable[Frame]) -> list[ShardPayload]:
@@ -564,27 +593,73 @@ def test_every_recorded_rebuild_and_kit_is_run() -> None:
     )
 
 
-# Not on Windows: some of the recorded words are those of the system, which has others there, making
-# a link needs a right of its own, and the paths are longer than Windows takes by default.
-@pytest.mark.skipif(sys.platform == "win32", reason="the record holds words and paths of POSIX")
+@pytest.fixture
+def run_inputs(
+    command: str, samples: Samples, transcript_folder: Path, request: pytest.FixtureRequest
+) -> dict[str, str]:
+    """Only print a real backup or update if this command reads it."""
+    folder = transcript_folder
+    names = samples.copy_inputs(command, folder)
+    fingerprints = dict(samples.fingerprints)
+    if names & {"old", "kept", "old-update"}:
+        backup: ToRebuild = request.getfixturevalue("to_rebuild")
+        fingerprints["backup"] = backup.fingerprint
+        if "old" in names:
+            shutil.copytree(backup.folder / "old", folder / "old")
+        if "kept" in names:
+            shutil.copytree(
+                backup.folder / "old", folder / "kept" / f"backup-{backup.fingerprint[:16]}"
+            )
+        if "old-update" in names:
+            update: Samples = request.getfixturevalue("printed_update")
+            shutil.copytree(update.folder / "old-update", folder / "old-update")
+            fingerprints.update(update.fingerprints)
+    return fingerprints
+
+
+def _scan_sample_pages(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decode generated PNG files here. PDFs and bad inputs still use workers."""
+    pages = set(folder.glob("*/page-*.png")) | set(folder.glob("*/shard-*.png"))
+    worker = qr_scan._scan_one_path_disposable
+
+    def scan(path: Path, *, wall_seconds: float) -> list[bytes]:
+        if path.absolute() in pages:
+            return qr_scan._scan_one_path_worker(str(path))
+        return worker(path, wall_seconds=wall_seconds)
+
+    monkeypatch.setattr(qr_scan, "_scan_one_path_disposable", scan)
+
+
 # Reopen the same frozen inputs across CLI variations. Invalid credentials still run
 # through the real decryptor, as do the independent end-to-end recovery checks.
 @pytest.mark.usefixtures("remember_decryption")
-@pytest.mark.parametrize("command", tuple(MORE_RUNS))
+@pytest.mark.parametrize("command", THREE_OF_FIVE if sys.platform == "win32" else tuple(MORE_RUNS))
 def test_a_run_prints_and_writes_what_was_recorded(
-    command: str, samples: Samples, folder_with_a_long_path: Path
+    command: str,
+    run_inputs: dict[str, str],
+    transcript_folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    folder = folder_with_a_long_path
-    samples.copy_inputs(command, folder)
+    _scan_sample_pages(transcript_folder, monkeypatch)
+    if sys.platform == "win32":
+        printed = _run(command)
+        assert printed.endswith("--- exit 0\n"), printed
+    else:
+        _check_transcript(command, run_inputs, transcript_folder)
+    if command in THREE_OF_FIVE:
+        _check_shards(command, transcript_folder)
+
+
+def _check_transcript(command: str, run_inputs: dict[str, str], folder: Path) -> None:
     before = _files_in(folder)
     typed = command
-    for name, fingerprint in samples.fingerprints.items():
+    for name, fingerprint in run_inputs.items():
         typed = typed.replace(_fingerprint_words(name), fingerprint)
     printed = _run(typed)
 
     text = f"{printed}--- files\n{_file_changes(before, _files_in(folder))}"
     text = text.replace(folder.as_posix(), FOLDER)
-    for name, fingerprint in samples.fingerprints.items():
+    for name, fingerprint in run_inputs.items():
         text = _name_sample(text, name, fingerprint)
     made = set(re.findall(r"\b[0-9a-f]{64}\b", text))
     assert len(made) <= 1, f"More than one unknown fingerprint in {text}"
@@ -595,6 +670,11 @@ def test_a_run_prints_and_writes_what_was_recorded(
 
 
 def test_recorded_commands_cover_each_operation() -> None:
+    assert [cmd.split()[0] for cmd in THREE_OF_FIVE] == [
+        "backup",
+        "add-files",
+        "replace-recovery-docs",
+    ]
     # The counts identify a truncated group. Pin the ordered command lines too so that
     # a different command cannot silently replace a case. Output-only edits leave this intact.
     expected = {
@@ -613,43 +693,20 @@ def test_recorded_commands_cover_each_operation() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("command", "passphrase", "backup", "restored"),
-    [
-        (
-            "backup --input secret.txt --passphrase tiny-test-passphrase --output-dir made",
-            "tiny-test-passphrase",
-            "made/*/qr_document.pdf",
-            {"secret.txt": CONTENT},
-        ),
-        (
-            "add-files --scan signed --passphrase-file passphrase.txt --input added.txt "
-            "--output-dir update --new-recovery-sheets --allow-stale-head",
-            PASSPHRASE,
-            "signed",
-            FILES,
-        ),
-        (
-            "replace-recovery-docs --scan signed --passphrase-file passphrase.txt "
-            "--output-dir new-shards --allow-stale-head",
-            PASSPHRASE,
-            "signed",
-            FILES,
-        ),
-    ],
-)
-def test_the_shards_of_a_run_restore_with_the_number_that_was_asked_for(
-    command: str,
-    passphrase: str,
-    backup: str,
-    restored: Mapping[str, bytes],
-    samples: Samples,
-    working_folder: Path,
-) -> None:
-    samples.copy_inputs(command, working_folder)
-    made = _run(f"{command} --recovery-threshold 3 --recovery-count 5 --yes")
-    assert made.endswith("--- exit 0\n"), made
-    [scan] = working_folder.glob(backup)
+def _check_shards(command: str, working_folder: Path) -> None:
+    """Try the five printed sheets against their original backup, below and at threshold."""
+    if command.startswith("backup "):
+        [scan] = working_folder.glob("made/*/qr_document.pdf")
+        passphrase = "tiny-test-passphrase"
+        restored = {
+            "secret.txt": CONTENT,
+            "papers/deed.txt": b"A house by the sea",
+            "papers/letters/will.txt": b"To everyone",
+        }
+    else:
+        scan = working_folder / "signed"
+        passphrase, restored = PASSPHRASE, FILES
+
     shards = sorted(working_folder.rglob("shard-*-of-5.pdf"))
     options = [f"--recovery-document {shard.relative_to(working_folder)}" for shard in shards]
     assert len(options) == 5

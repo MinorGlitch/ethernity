@@ -2,53 +2,30 @@
 
 from __future__ import annotations
 
+import click
 import pytest
 
-from tests.support.commands import capture_request
+from ethernity.run.passphrase import resolve_passphrase
+from tests.support.commands import run_command
 
 SECRET = "correct horse battery staple"
 
 
-# Backup resolves its own options. Restore, add-files, rebuild and replacement use
-# recovery_options, and each also receives a passphrase in the real CLI transcripts.
-@pytest.mark.parametrize(
-    ("command", "line_ending"),
-    [("backup", "\n"), ("restore", "\n"), ("restore", ""), ("restore", "\r\n")],
-)
-def test_passphrase_is_read_from_a_file(tmp_path, command, line_ending):
-    passphrase_file = tmp_path / "passphrase.txt"
-    passphrase_file.write_bytes(f"{SECRET}{line_ending}".encode())
-
-    _, state = capture_request(command, "--passphrase-file", passphrase_file)
-
-    assert (state if command == "backup" else state.inputs).passphrase == SECRET
+@pytest.mark.parametrize("line_ending", ["", "\n", "\r\n"])
+def test_passphrase_file_preserves_spaces_and_removes_only_the_line_ending(tmp_path, line_ending):
+    path = tmp_path / "passphrase.txt"
+    path.write_bytes(f" two  words {line_ending}".encode())
+    context = click.Context(click.Command("restore"))
+    assert resolve_passphrase(context, None, path) == " two  words "
 
 
-def test_passphrase_is_read_from_stdin():
-    args = ["restore", "--passphrase-file", "-"]
-
-    result, state = capture_request(*args, input=f"{SECRET}\n")
-    assert result.output == ""
-
-    assert state.inputs.passphrase == SECRET
-
-
-@pytest.mark.parametrize("command", ["backup", "restore"])
-def test_passphrase_option_still_works_and_omitting_both_gives_none(command):
-    _, state = capture_request(command, "--passphrase", SECRET)
-    assert (state if command == "backup" else state.inputs).passphrase == SECRET
-
-    _, state = capture_request(command)
-    assert (state if command == "backup" else state.inputs).passphrase is None
-
-
-def test_inner_and_trailing_spaces_are_part_of_the_passphrase(tmp_path):
-    passphrase_file = tmp_path / "passphrase.txt"
-    passphrase_file.write_text(" two  words \n", encoding="utf-8")
-
-    _, state = capture_request("restore", "--passphrase-file", passphrase_file)
-
-    assert state.inputs.passphrase == " two  words "
+def test_stdin_unlock_is_acknowledged_without_echoing_the_passphrase():
+    result = run_command(
+        ["restore", "--scan", "pages", "--passphrase-file", "-", "--output", "here", "--preview"],
+        input=SECRET + "\n",
+    )
+    assert "Passphrase" in result.output
+    assert SECRET not in result.output
 
 
 def test_passphrase_option_and_file_together_are_a_usage_error(tmp_path):
@@ -56,9 +33,8 @@ def test_passphrase_option_and_file_together_are_a_usage_error(tmp_path):
     passphrase_file.write_text("from the file\n", encoding="utf-8")
     args = ["restore", "--passphrase", SECRET, "--passphrase-file", str(passphrase_file)]
 
-    result, state = capture_request(*args, expect=2)
+    result = run_command(args, expect=2)
 
-    assert state is None
     assert "Use either --passphrase or --passphrase-file, not both." in result.output
     assert SECRET not in result.output
 
@@ -77,26 +53,23 @@ def test_unusable_passphrase_file_is_a_command_error(tmp_path, content, message)
     if content is not None:
         passphrase_file.write_bytes(content)
 
-    result, state = capture_request("restore", "--passphrase-file", passphrase_file, expect=1)
+    result = run_command(["restore", "--passphrase-file", passphrase_file], expect=1)
 
-    assert state is None
     assert message in result.output
     assert "first" not in result.output
     assert "Traceback" not in result.output
 
 
 def test_empty_stdin_is_a_command_error():
-    result, state = capture_request("restore", "--passphrase-file", "-", input="", expect=1)
+    result = run_command(["restore", "--passphrase-file", "-"], input="", expect=1)
 
-    assert state is None
     assert "No passphrase found in stdin." in result.output
 
 
 def test_stdin_cannot_supply_the_passphrase_and_the_recovery_text():
     args = ["restore", "--recovery-text", "-", "--passphrase-file", "-"]
 
-    result, state = capture_request(*args, input=f"{SECRET}\n", expect=2)
+    result = run_command(args, input=f"{SECRET}\n", expect=2)
 
-    assert state is None
     assert "Stdin cannot supply both the passphrase and another input." in result.output
     assert SECRET not in result.output

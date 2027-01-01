@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ethernity.core.app_paths import XDG_CONFIG_ENV
-from tests.support.commands import capture_request, run_command
+from tests.support.commands import run_command
 
 BACKUP = ["backup", "--input", "secret.txt"]
 
@@ -21,7 +21,7 @@ def test_the_environment_is_changed_for_the_command_alone(tmp_path) -> None:
     (folder / "config.toml").write_text("[page\nsize = ", encoding="utf-8")
 
     broken = run_command(BACKUP, env={XDG_CONFIG_ENV: str(tmp_path)}, expect=1)
-    _, state = capture_request(*BACKUP)
+    clean = run_command([*BACKUP, "--preview"])
 
     assert str(folder) in broken.output.replace("\n", "")
-    assert state.paper_size == "A4"
+    assert "A4" in clean.output

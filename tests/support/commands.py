@@ -28,8 +28,6 @@ import sys
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
-from unittest import mock
 
 import pytest
 from click.testing import CliRunner, Result
@@ -120,29 +118,6 @@ def backup_folder(records: Path, destination: Path, *options: str) -> Path:
     return backup
 
 
-def capture_request(
-    command: str,
-    *options: str | Path,
-    config: Path | None = None,
-    input: str | None = None,
-    expect: int = 0,
-) -> tuple[Result, Any]:
-    """Stop at review and return the CLI result and request, or None for a refusal before review."""
-    __tracebackhide__ = True
-    module = "kit" if command == "print-kit" else command.replace("-", "_")
-    args = [command, *options]
-    if config is not None:
-        args = ["--config", config, *args]
-    with mock.patch(
-        f"ethernity.run.commands.{module}._confirm_{module}", return_value=None
-    ) as review:
-        result = run_command(args, input=input, expect=expect)
-    if not review.called:
-        return result, None
-    review.assert_called_once()
-    return result, review.call_args.args[0]
-
-
 # For a test that closes a folder with its rights. Windows keeps such a folder open, and so does
 # a user who may do everything.
 needs_folder_rights = pytest.mark.skipif(
@@ -167,7 +142,6 @@ def locked_folder(parent: Path) -> Iterator[Path]:
 
 __all__ = [
     "app_folders",
-    "capture_request",
     "cli_subprocess_timeout_seconds",
     "home_environment",
     "locked_folder",
