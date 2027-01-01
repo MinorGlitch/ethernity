@@ -32,11 +32,9 @@ from tests.support.cells import (
     cells_of,
     draw,
     drawing,
-    halves_in,
     hex_of,
     key_test,
     pile,
-    places_of,
     stand,
 )
 from tests.support.desk import Desk, open_desk
@@ -177,14 +175,18 @@ def _assert_scan_ticks(picture: ScanPicture) -> None:
     papers = (*(_green(number, page) for number in range(2, 10)), _green(1))
     picture.facts = ScanFacts(papers=papers, over=True)
     cells = draw(picture, USUAL_ROOM)
-    look = picture.wall_look().page
-    ground, ink = hex_of(look.ground), hex_of(look.ink)
-    paper = places_of(cells, ground.__ne__)[-1]
-    assert paper.width % 2 == 0
-    colours = Counter(halves_in(cells, paper))
-    assert colours[ink] == 4
-    (green, _), *_ = colours.most_common(1)
-    assert _contrast(ink, green) >= 4.5
+    ink = hex_of(picture.wall_look().page.ink)
+    # A drawn tick must contrast with the tinted paper beside it, whatever its shape.
+    neighbours = {
+        adjacent
+        for line in cells
+        for index, cell in enumerate(line)
+        for half in ("upper", "lower")
+        if getattr(cell, half) == ink
+        for near in line[max(0, index - 1) : index + 2]
+        if (adjacent := getattr(near, half)) != ink
+    }
+    assert neighbours and all(_contrast(ink, colour) >= 4.5 for colour in neighbours)
 
 
 # The spare sheets, which are paler than the others
@@ -203,22 +205,28 @@ def _spare(desk: Desk) -> tuple[str, str]:
     return paper, behind
 
 
-@pytest.mark.parametrize("name", EVERY_LOOK)
-async def test_a_spare_sheet_of_a_new_backup_can_be_seen(tmp_path: Path, name: str) -> None:
+async def test_a_spare_sheet_of_a_new_backup_can_be_seen(
+    tmp_path: Path, subtests: pytest.Subtests
+) -> None:
     (tmp_path / "will.txt").write_text("the house goes to Ada")
     async with open_desk(DeskApp(settings_file=DEFAULT_CONFIG_PATH)) as desk:
         edit_files(desk.tasks.backup, (tmp_path / "will.txt",), True)
-        await _wear(desk, name)
         await desk.open_new_backup()
-        await desk.settle()
-        assert _contrast(*_spare(desk)) >= 1.3
+        await _check_spare(desk, subtests)
 
 
-@pytest.mark.parametrize("name", EVERY_LOOK)
-async def test_a_spare_sheet_to_replace_can_be_seen(tmp_path: Path, name: str) -> None:
+async def test_a_spare_sheet_to_replace_can_be_seen(
+    tmp_path: Path, subtests: pytest.Subtests
+) -> None:
     async with open_replace(tmp_path) as replacing:
-        await _wear(replacing.desk, name)
-        assert _contrast(*_spare(replacing.desk)) >= 1.3
+        await _check_spare(replacing.desk, subtests)
+
+
+async def _check_spare(desk: Desk, subtests: pytest.Subtests) -> None:
+    for name in EVERY_LOOK:
+        with subtests.test(theme=name):
+            await _wear(desk, name)
+            assert _contrast(*_spare(desk)) >= 1.3
 
 
 # Words

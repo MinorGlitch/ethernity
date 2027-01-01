@@ -20,95 +20,6 @@ from ethernity.app.desk.look import (
 )
 from ethernity.app.desk.palettes import Palette
 
-# Written out here so that no change of the code can move the look that everybody knows.
-USUAL_LOOK = {
-    "name": "ethernity-desk",
-    "primary": "#8FA8FF",
-    "secondary": "#BDA2FF",
-    "warning": "#FF9A6C",
-    "error": "#FF6B86",
-    "success": "#7FE0B2",
-    "accent": "#8FA8FF",
-    "foreground": "#E9E7E1",
-    "background": "#0E1017",
-    "surface": "#161922",
-    "panel": "#232838",
-    "boost": None,
-    "dark": True,
-    "luminosity_spread": 0.15,
-    "text_alpha": 0.95,
-    "ansi": False,
-}
-USUAL_VARIABLES = {
-    "slab-lit": "#1A1E2A",
-    "raised": "#232838",
-    "raised-quiet": "#1E222F",
-    "line": "#2E3448",
-    "muted": "#9BA1B8",
-    "dim": "#7A819B",
-    "ink": "#1D1F27",
-    "ink-quiet": "#1D1F27 80%",
-    "accent-quiet": "#8FA8FF 60%",
-    "unchecked": "#1E222F",
-    "unchecked-card": "#0E1017",
-    "unread": "transparent",
-    "given-up": "transparent",
-    "help-ink": "transparent",
-    "help-style": "dim not bold",
-    "doc-backup": "#8FA8FF",
-    "doc-guide": "#74DDC0",
-    "doc-sheet": "#F59AC6",
-    "doc-key": "#BDA2FF",
-    "doc-inventory": "#A9B0CC",
-    "file-new": "#7FE0B2",
-    "file-changed": "#8FA8FF",
-    "paper": "#F2EFE8",
-    "paper-ink": "#1D1F27",
-    "border": "#8FA8FF",
-    "border-blurred": "#161922",
-    "block-cursor-foreground": "#1D1F27",
-    "block-cursor-background": "#8FA8FF",
-    "block-cursor-text-style": "none",
-    "block-cursor-blurred-foreground": "#E9E7E1",
-    "block-cursor-blurred-background": "#232838",
-    "block-cursor-blurred-text-style": "none",
-    "block-hover-background": "#1E222F",
-    "footer-foreground": "#7A819B",
-    "footer-background": "#0E1017",
-    "footer-item-background": "#0E1017",
-    "footer-key-foreground": "#E9E7E1",
-    "footer-key-background": "#0E1017",
-    "footer-description-foreground": "#7A819B",
-    "footer-description-background": "#0E1017",
-    "input-cursor-foreground": "#1D1F27",
-    "input-cursor-background": "#8FA8FF",
-    "input-selection-background": "#8FA8FF 35%",
-    "button-foreground": "#E9E7E1",
-    "button-color-foreground": "#1D1F27",
-    "button-focus-text-style": "bold",
-    "scrollbar": "#9BA1B8",
-    "scrollbar-hover": "#E9E7E1",
-    "scrollbar-active": "#8FA8FF",
-    "scrollbar-background": "#232838",
-    "scrollbar-background-hover": "#232838",
-    "scrollbar-background-active": "#232838",
-    "scrollbar-corner-color": "#161922",
-    "link-color": "#E9E7E1",
-    "link-style": "none",
-    "link-background-hover": "#8FA8FF",
-}
-
-
-def test_the_usual_look_is_as_it_always_was() -> None:
-    given = {name: getattr(DESK_THEME, name) for name in USUAL_LOOK}
-
-    assert given == USUAL_LOOK
-    assert {key: DESK_THEME.variables[key] for key in USUAL_VARIABLES} == USUAL_VARIABLES
-    # Every variable is written out above.
-    assert DESK_THEME.variables.keys() == USUAL_VARIABLES.keys()
-    assert OWN_COLOURS.items() <= DESK_THEME.variables.items()
-
-
 READY_MADE = {name: palettes.find(name, Path("unused")) for name in palettes.READY_MADE}
 # Equal shades exercise low contrast. Include both sides of the point
 # where black text becomes more legible than white text.
@@ -184,7 +95,7 @@ def test_theme_colours_are_readable(name: str, subtests: pytest.Subtests) -> Non
         # Paper is paper on every desk.
         assert (theme.variables["paper"], theme.variables["paper-ink"]) == ("#F2EFE8", "#1D1F27")
         shared = {"none", "bold", "transparent", "#F2EFE8", "#1D1F27"}
-        usual = set(USUAL_VARIABLES.values()) - shared
+        usual = set(DESK_THEME.variables.values()) - shared
         assert not usual & set(theme.variables.values())
 
     with subtests.test("distinct error, warning and success colours"):

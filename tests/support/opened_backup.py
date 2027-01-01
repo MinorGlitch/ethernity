@@ -22,14 +22,12 @@ from collections.abc import (
 )
 from contextlib import AbstractContextManager, asynccontextmanager, chdir, contextmanager
 from dataclasses import replace
-from itertools import groupby
 from pathlib import Path
 from threading import Event
 from typing import Any, Generic, TypeVar
 from unittest import mock
 
 from textual import events
-from textual.geometry import Region
 from textual.message import Message
 from textual.widgets import OptionList
 
@@ -54,7 +52,6 @@ from ethernity.app.desk.opening.backup_snapshot import (
     Way,
 )
 from ethernity.app.desk.opening.page_layouts import PageLayout
-from ethernity.app.desk.opening.papers import PapersFacts
 from ethernity.app.desk.opening.read_files import (
     Began,
     DocumentCodes,
@@ -67,14 +64,12 @@ from ethernity.app.desk.opening.sheets import CheckedSheet, SheetFault
 from ethernity.app.desk.panels import task as task_panel
 from ethernity.app.desk.panels.restore_facts import chosen_version
 from ethernity.app.desk.panels.versions import VersionItem, VersionList
-from ethernity.app.desk.pictures.papers import Papers, PaperSketches, SeenDesign, sketch_papers
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.screens import opened as open_screen
 from ethernity.app.desk.screens.opened import OpenDesk
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.backups import PASSPHRASE
-from tests.support.cells import Drawing, drawing
 from tests.support.desk import Host, OpenDialog, open_desk
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
@@ -259,8 +254,6 @@ class OpenedBackup(OpenDialog):
 
     screen: OpenDesk
     _queued: list[str]
-    # What the papers showed, from before the first picture of the screen on.
-    papers_so_far: list[PapersFacts]
 
     @property
     def tasks(self) -> TaskModels:
@@ -331,25 +324,6 @@ class OpenedBackup(OpenDialog):
     def panel(self) -> str:
         """What is at the right of the slab "Backup"."""
         return self.screen.panel
-
-    @property
-    def papers(self) -> Drawing:
-        """The picture of the papers, also when it shows what a backup needs."""
-        return drawing(self.screen.query_one(Papers))
-
-    @property
-    def room_for_papers(self) -> Region:
-        """Where on the screen the papers are drawn."""
-        return self.screen.query_one(Papers).region
-
-    def papers_from_now_on(self) -> list[PapersFacts]:
-        """Everything the papers show from now on, also what is there for a moment only."""
-        shown: list[PapersFacts] = []
-
-        self.screen.watch(
-            self.screen.query_one(Papers), "facts", lambda facts: shown.append(facts), init=False
-        )
-        return shown
 
     async def go_home(self) -> None:
         """Leave the backup for Home, where it stays open."""
@@ -443,8 +417,6 @@ async def open_backup(
     read_folder: Callable[[Path], FolderListing] = list_folder,
     size: tuple[int, int] = (120, 36),
     host: Host | None = None,
-    seen: SeenDesign | None = None,
-    sketch: Callable[[str, str], PaperSketches] = sketch_papers,
 ) -> AsyncIterator[_View]:
     """Start the desk in ``folder`` and go to a task on an opened backup.
 
@@ -474,18 +446,15 @@ async def open_backup(
             open_screen,
             read_backup=read,
             check_pages=check or made_up,
-            sketch_papers=sketch,
         ),
         mock.patch.object(task_panel, "list_folder", read_folder),
     ):
         async with open_desk(host, size=size, watch=during_reload) as desk:
             opened = view(desk, host)
             opened._queued = queued
-            opened.screen = OpenDesk(host.tasks, host.opened_backup, task, seen=seen)
-            shown = opened.papers_so_far = [opened.screen.papers]
-            host.watch(opened.screen, "papers", lambda facts: shown.append(facts), init=False)
+            opened.screen = OpenDesk(host.tasks, host.opened_backup, task)
             try:
-                host.call_later(host.push_screen, opened.screen, opened.answers.append)
+                await desk.show(opened.screen, opened.answers.append)
                 # A dialog can lie over it at once, when what is open has a problem.
                 await opened.wait_to_see("›", "Replace shards", "Backup")
                 yield opened
@@ -549,12 +518,6 @@ def photos(
     ]
 
 
-def one_pdf(codes: int = CODES) -> FileCodes:
-    """A PDF with all pages. ``codes`` are those that could be read."""
-    found = DocumentCodes(BACKUP, CODES, frozenset(range(codes)))
-    return FileCodes(Path("/photos/backup.pdf"), codes, (found,), one_page=False)
-
-
 def shard_in(file: Path, number: int, *, backup: bytes = BACKUP) -> FileCodes:
     """A file with one shard, as the shard names itself. It is for the backup it names."""
     named = CheckedSheet(
@@ -580,28 +543,6 @@ def steps_of(files: Sequence[FileCodes], *, as_shards: bool = False) -> Iterator
         yield PagesRead((PageLayout(_ON_A_PAGE, _ON_A_PAGE),))
 
 
-def things_in(picture: Drawing) -> list[Region]:
-    """What lies beside each other in a picture of gathered papers, from left to right.
-
-    A paper counts with the edges of those behind it. A free place is only a line, and does not
-    count. Above and below, a place is given in half lines.
-    """
-    ground = picture.halves[-1][0]
-    columns = [
-        {y for y, row in enumerate(picture.halves) if row[x] != ground}
-        | {2 * y for y, line in enumerate(picture.letters) if line[x] in "▌▐"}
-        for x in range(len(picture.halves[0]))
-    ]
-    things = []
-    for drawn, group in groupby(enumerate(columns), key=lambda column: bool(column[1])):
-        if drawn:
-            beside, lines = zip(*group, strict=True)
-            rows = set().union(*lines)
-            corners = (beside[0], min(rows), beside[-1] + 1, max(rows) + 1)
-            things.append(Region.from_corners(*corners))
-    return things
-
-
 __all__ = [
     "BACKUP",
     "CODES",
@@ -621,7 +562,6 @@ __all__ = [
     "held_signatures",
     "held_sources",
     "locked_snapshot",
-    "one_pdf",
     "open_backup",
     "open_snapshot",
     "photo",
@@ -629,7 +569,6 @@ __all__ = [
     "shard_in",
     "sheet",
     "steps_of",
-    "things_in",
     "with_files",
     "with_their_changes",
     "with_versions",
