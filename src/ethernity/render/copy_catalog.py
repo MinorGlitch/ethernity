@@ -373,6 +373,7 @@ def _recovery_document_copy(
         }
     elif origin_kind == "rebuilt_backup":
         copy |= {
+            "subtitle": "Rebuilt backup as ciphertext",
             "warning_body": f"This is the rebuilt backup. {copy['warning_body']}",
             "origin_badge": "Rebuilt Backup",
         }

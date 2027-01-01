@@ -75,12 +75,16 @@ def _print(inputs):
     return result.layout_report.pages
 
 
-def _check_update(inputs):
-    """The first page explains what to keep. Every page identifies both documents."""
-    pages = [
+def _page_text(inputs):
+    return [
         " ".join(page.extract_text().lower().split())
         for page in PdfReader(inputs.output_path).pages
     ]
+
+
+def _check_update(inputs):
+    """The first page explains what to keep. Every page identifies both documents."""
+    pages = _page_text(inputs)
     origin = inputs.origin
     assert UPDATES_TO_KEEP[origin.update_mode] in pages[0]
     for number, text in enumerate(pages, 1):
@@ -124,7 +128,10 @@ def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
     if inputs.layout_debug_json_path is not None:
         assert layout_faults(json.loads(inputs.layout_debug_json_path.read_text())) == []
     assert len(pages) > 1
-    if origin.kind == "extension":
+    if origin.kind == "rebuilt_backup":
+        for number, text in enumerate(_page_text(inputs), 1):
+            assert "rebuilt backup" in text, number
+    else:
         text = _check_update(inputs)
         if design == "archive" and origin.update_mode == UpdateMode.CUMULATIVE:
             instructions = next(
@@ -147,7 +154,9 @@ def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
 def test_recovery_title_fits_with_quorum_and_key(tmp_path, design, size, origin):
     inputs = replace(document(tmp_path, design, "recovery", paper=size, phrase=None), origin=origin)
     _print(inputs)
-    if origin.kind == "extension":
+    if origin.kind == "rebuilt_backup":
+        assert "rebuilt backup" in _page_text(inputs)[0]
+    else:
         _check_update(inputs)
 
 
