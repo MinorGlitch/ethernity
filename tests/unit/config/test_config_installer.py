@@ -24,6 +24,7 @@ from unittest import mock
 
 import pytest
 
+from ethernity import resources
 from ethernity.config import install as installer, paths as config_paths
 from ethernity.core import app_paths
 from tests.support.commands import home_environment
@@ -177,6 +178,10 @@ def test_resolve_render_style_path_variants(monkeypatch) -> None:
 
 
 def test_only_the_user_config_is_required_for_initialization(config) -> None:
+    assert (
+        installer.DEFAULT_CONFIG_PATH
+        == Path(resources.__file__).resolve().parent / "config" / "config.toml"
+    )
     paths = config_paths.build_config_paths()
     assert paths == config_paths.ConfigPaths(config.parent, config, (config,))
     assert installer.user_config_needs_init()

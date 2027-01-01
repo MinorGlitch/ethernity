@@ -25,10 +25,14 @@ from ethernity.config.editing.validation import (
 )
 from ethernity.config.install import resolve_config_snapshot_path, resolve_writable_config_path
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.core.app_paths import user_config_file_path
 
 
 def get_config_snapshot(path: str | Path | None = None) -> ConfigSnapshot:
-    target_path, source = _resolve_config_target(path, for_write=False)
+    target_path = resolve_config_snapshot_path(path)
+    source: ConfigTargetSource = "explicit" if path else "user"
+    if not path and target_path == DEFAULT_CONFIG_PATH:
+        source = "default"
     return snapshot_from_path(target_path, source=source)
 
 
@@ -36,14 +40,21 @@ def apply_config_patch(
     path: str | Path | None,
     patch: dict[str, object],
 ) -> ConfigSnapshot:
-    target_path, source = _resolve_config_target(path, for_write=True)
     validate_patch_shape(patch)
+    source: ConfigTargetSource = "explicit" if path else "user"
     onboarding_plan = build_onboarding_patch_plan(patch.get("onboarding"), source=source)
 
-    original_text = target_path.read_text(encoding="utf-8") if target_path.exists() else None
-    current = snapshot_from_path(target_path, source=source)
+    current = get_config_snapshot(path)
     replace_invalid_toml = current.status == "invalid_toml"
     validated_values = validate_config_values(_patched_values(current, patch))
+    # Writable resolution can migrate an existing file. On first save let _ConfigWrite
+    # create the file itself so a failed onboarding update can undo it.
+    if current.source == "default":
+        target_path = user_config_file_path()
+        original_text = None
+    else:
+        target_path = resolve_writable_config_path(path)
+        original_text = target_path.read_text(encoding="utf-8")
     updated = _prepare_config_text(
         original_text, validated_values, replace_invalid_toml=replace_invalid_toml
     )
@@ -152,20 +163,6 @@ def _prepare_config_text(
             details={"field": "values"},
         ) from exc
     return updated
-
-
-def _resolve_config_target(
-    path: str | Path | None,
-    *,
-    for_write: bool,
-) -> tuple[Path, ConfigTargetSource]:
-    source: ConfigTargetSource = "explicit" if path else "user"
-    if for_write:
-        return resolve_writable_config_path(path), source
-    target_path = resolve_config_snapshot_path(path)
-    if not path and target_path == DEFAULT_CONFIG_PATH:
-        source = "default"
-    return target_path, source
 
 
 __all__ = ["apply_config_patch", "get_config_snapshot"]

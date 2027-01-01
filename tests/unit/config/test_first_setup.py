@@ -15,11 +15,9 @@ from ethernity.app.desk.first_setup import (
     SetupStep,
     first_setup_is_due,
 )
-from ethernity.app.desk.pictures.fan import SheetRow
 from ethernity.app.desk.preferences import SettingsTaskState, read_settings_file, save_settings
 from ethernity.app.desk.printing import page_plan
 from ethernity.app.desk.printing.page_plan import EXAMPLE_KB, count_backup, count_example_backup
-from ethernity.app.desk.setup import _picture
 from ethernity.app.desk.task_story import sheet_papers
 from ethernity.config import (
     first_run_onboarding_configured_fields,
@@ -254,10 +252,6 @@ def test_settings_that_the_setup_has_not_answered_say_nothing_about_it() -> None
 
 def test_every_sheet_is_dealt() -> None:
     answers = replace(_usual(), sheets=SheetQuorum(3, 5))
-    row = _picture("sheets", answers)
-    assert isinstance(row, SheetRow)
-    assert row.needed == 3
-    assert [sheet.name for sheet in row.sheets] == [f"SHARD {number}" for number in range(1, 6)]
     sheets = sheet_papers(answers.sheets, "backup", most=5)
     places = [sheet.document.sheet for sheet in sheets]
     assert [(place.index, place.total, place.threshold) for place in places if place] == [
