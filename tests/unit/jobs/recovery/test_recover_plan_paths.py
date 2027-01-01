@@ -18,8 +18,6 @@ from unittest import mock
 
 import pytest
 
-from ethernity.encoding.framing import encode_frame
-from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.jobs.restore.service import RestoreRequest
 from ethernity.jobs.shared.recovery import inputs as recover_inputs, planning as recover_plan
 from ethernity.jobs.shared.recovery.frame_inputs import NoQrFramesError
@@ -112,16 +110,11 @@ def test_recovery_plan_expands_output_path(home: Path) -> None:
 
 
 def test_the_signature_and_shards_of_a_backup_are_read_from_the_home_folder(home: Path) -> None:
-    """Put the guide of the small backup, and a shard of each kind of file, in the home folder."""
-
     backup = backups.small_backup()
     shards = backup.sheets()
-    typed, listed, scanned = shards
-    guide = backup.original.text
-    (home / "guide.txt").write_text(guide, encoding="utf-8")
-    (home / "typed.txt").write_text(encode_zbase32(encode_frame(typed)), encoding="utf-8")
-    backups.write_codes(home / "codes.txt", [listed])
-    backups.write_scans(home / "scans", shard=[scanned])
+    (home / "guide.txt").write_text(backup.original.text, encoding="utf-8")
+    backups.write_codes(home / "codes.txt", shards[:2])
+    backups.write_scans(home / "scans", shard=shards[2:])
     request = RecoveryInputs(
         auth_text_file="~/guide.txt",
         recovery_payload_files=["~/codes.txt"],
@@ -129,10 +122,16 @@ def test_the_signature_and_shards_of_a_backup_are_read_from_the_home_folder(home
     )
 
     signatures = recover_inputs.load_extra_auth_frames(request, allow_unsigned=False)
-    typed = recover_inputs.frame_inputs.frame_from_fallback(str(home / "typed.txt"))
     frames = recover_inputs.load_shard_frames(
         request.recovery_payload_files, request.recovery_documents
     )
 
     assert signatures == [backup.original.signature]
-    assert [typed, *frames] == list(shards)
+    assert frames == list(shards)
+
+
+def test_empty_shard_export_is_refused(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.txt"
+    empty.write_text("\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no shard text lines"):
+        recover_inputs.load_shard_frames([empty], [])

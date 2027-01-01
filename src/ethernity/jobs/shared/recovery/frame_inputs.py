@@ -611,20 +611,6 @@ def auth_frames_from_payloads(path: str) -> list[Frame]:
     return frames
 
 
-def _frames_from_shard_inputs(
-    fallback_files: list[str],
-    frame_files: list[str],
-) -> list[Frame]:
-    """Load shard frames from fallback files and payload files."""
-
-    frames: list[Frame] = []
-    for path in fallback_files:
-        frames.append(frame_from_fallback(path))
-    for path in frame_files:
-        frames.extend(frames_from_payloads(path, label="shard QR payloads"))
-    return frames
-
-
 def frames_from_scan(
     paths: list[str],
 ) -> list[Frame]:

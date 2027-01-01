@@ -41,7 +41,6 @@ from ethernity.formats.payload_codec import encode_payload_for_manifest
 from ethernity.jobs.restore.service import RestoreRequest, restore
 from ethernity.jobs.shared import outputs
 from ethernity.jobs.shared.issues import JobValidationError
-from ethernity.jobs.shared.recovery.frame_inputs import frame_from_fallback
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.planning import plan_from_request
 from ethernity.jobs.shared.recovery.service import execute_recover_plan
@@ -204,16 +203,14 @@ def test_restore_warns_when_the_previous_folder_cannot_be_removed(
         assert (destination / name).read_bytes() == data
 
 
-@pytest.mark.parametrize("as_text", [False, True], ids=["extra-shard-codes", "quorum-from-text"])
-def test_recover_from_sheets(tmp_path: Path, as_text: bool) -> None:
+@pytest.mark.parametrize("count", [2, 3], ids=["quorum", "extra-shard"])
+def test_recover_from_exported_shard_codes(tmp_path: Path, count: int) -> None:
     phrase = generate_passphrase()
     payload = b"shard recovery"
     ciphertext = encrypt_quickly(_single_file(payload), phrase)
     digest = doc_hash_from_ciphertext(ciphertext)
     signature = auth_frame(digest, signing_seed=TEST_SIGNING_SEED)
-    codes = write_codes(
-        tmp_path / "frames.txt", [*_codes(ciphertext, 10 if as_text else 12), signature]
-    )
+    codes = write_codes(tmp_path / "frames.txt", [*_codes(ciphertext, 12), signature])
     shares = split_passphrase(
         phrase,
         threshold=2,
@@ -222,13 +219,7 @@ def test_recover_from_sheets(tmp_path: Path, as_text: bool) -> None:
         sign_priv=TEST_SIGNING_SEED,
         sign_pub=derive_public_key(TEST_SIGNING_SEED),
     )
-    sheets = [shard_frame(share) for share in shares]
-    if as_text:
-        sheets = [
-            frame_from_fallback(str(_fallback(tmp_path / f"shard_{n}.txt", sheet)))
-            for n, sheet in enumerate(sheets[:2], 1)
-        ]
-    recovery = write_codes(tmp_path / "shards.txt", sheets)
+    recovery = write_codes(tmp_path / "shards.txt", [shard_frame(s) for s in shares[:count]])
     output = tmp_path / "recovered.bin"
     _recover(output, RecoveryInputs(payloads_file=codes, recovery_payload_files=[recovery]))
     assert output.read_bytes() == payload

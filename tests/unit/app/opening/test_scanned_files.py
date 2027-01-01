@@ -246,19 +246,6 @@ def test_a_scan_that_ends_after_the_store_was_closed_is_not_kept(
 # Who gets a store
 
 
-def test_empty_scanner_output_reports_what_to_check(
-    page: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        frame_inputs, "scan_qr_payloads_with_sources", lambda paths, *, on_progress: []
-    )
-    with pytest.raises(
-        frame_inputs.NoQrFramesError,
-        match="no QR payloads found; check the scan path and image quality",
-    ):
-        frame_inputs.frames_from_scan([str(page)])
-
-
 def test_scan_store_scope_and_session_isolation(
     pages: Path, kept: ScannedFiles, scans: CountedScans
 ) -> None:

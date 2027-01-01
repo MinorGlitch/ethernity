@@ -83,13 +83,10 @@ def test_read_text_lines_reads_stdin(monkeypatch) -> None:
     assert inputs._read_text_lines("-") == ["a", "b"]
 
 
-def test_shards_from_fallback_and_payload_files_keep_input_order(write) -> None:
-    second = replace(SHARD, doc_id=b"\x35" * DOC_ID_LEN)
-    fallback = write(f"SHARD FRAME\n{encode_zbase32(encode_frame(SHARD))}", "fallback.txt")
-    payloads = write(encode_qr_payload(encode_frame(second)), "payloads.txt")
-    assert inputs._frames_from_shard_inputs([fallback], [payloads]) == [SHARD, second]
-    with pytest.raises(ValueError, match="no shard QR payloads"):
-        inputs._frames_from_shard_inputs([], [write("\n")])
+@pytest.mark.parametrize("marker", ["", "SHARD FRAME\n"])
+def test_read_transcribed_shard(write, marker) -> None:
+    fallback = write(marker + encode_zbase32(encode_frame(SHARD)))
+    assert inputs.frame_from_fallback(fallback) == SHARD
 
 
 @pytest.mark.parametrize(("marker", "label"), [("", "fallback"), ("SHARD FRAME\n", "key")])
@@ -202,7 +199,11 @@ def scanner(monkeypatch):
     ("failure", "error", "reason"),
     [
         (QrScanError("boom"), ValueError, "scan failed"),
-        (None, inputs.NoQrFramesError, "no QR payloads found"),
+        (
+            None,
+            inputs.NoQrFramesError,
+            "no QR payloads found; check the scan path and image quality",
+        ),
         (
             NoQrPayloadsError("no QR codes found in scan inputs"),
             inputs.NoQrFramesError,
