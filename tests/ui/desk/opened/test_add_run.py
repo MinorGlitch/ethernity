@@ -13,9 +13,6 @@ import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
 from ethernity.app.desk.panels.add_facts import UpdateFolderCheck
-from ethernity.app.desk.pictures.press import KeyTestPicture
-from ethernity.app.desk.printing.page_plan import DocumentPages
-from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from tests.support.opened_backup import HeldChecks, sheet
@@ -240,77 +237,37 @@ async def test_sheets_that_were_not_made_are_made_alone(tmp_path: Path) -> None:
         assert not desk.state.new_files
 
 
-async def all_pdfs(desk: AddDesk) -> None:
-    """Open the test of the result, on all the new PDFs."""
-
-    await desk.press("t")
-    await desk.wait_to_see("What do you want to test?")
-    await desk.press("down")
-
-
-def parts(desk: AddDesk) -> tuple[str, ...]:
-    """What the test does with each of the sheets that the picture shows."""
-
-    return desk.host.screen.query_one(KeyTestPicture).facts.parts
-
-
-async def test_the_test_of_an_update_with_new_sheets_shows_how_many_it_takes(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "opening,save,expected,absent",
+    [
+        (
+            backup_with_updates(sheets=_OPENED_WITH),
+            update_saved_at_once,
+            ("Shard 1", "Shard 2", "Shard 3"),
+            "Passphrase",
+        ),
+        (
+            backup_with_updates(sheets=_OPENED_WITH),
+            partial(saved_without_sheets, drawn=3),
+            ("Shard 1", "Shard 3"),
+            "Shard 2",
+        ),
+        (backup_with_updates(by_passphrase=True), update_saved_at_once, ("Passphrase",), "Shard 1"),
+    ],
+    ids=["new shards", "drawn but unsaved shards", "passphrase"],
+)
+async def test_pdf_test_offers_only_the_keys_of_the_saved_update(
+    tmp_path: Path, opening: OpenBackupSnapshot, save, expected: tuple[str, ...], absent: str
 ) -> None:
-    async with open_ready(files_to_add(tmp_path), WITH_SHEETS, animated=False) as desk:
-        await desk.press("tab", "tab", "right", "down", "right")
-        await desk.wait_to_see("5 PDFs, 10 pages")
-        await desk.run("Update 03 is ready")
-        await all_pdfs(desk)
-        await desk.wait_to_see("Shard 1", "Shard 2", "Shard 3")
-        assert parts(desk) == ("awaited", "awaited", "awaited")
-
-
-@pytest.mark.parametrize("without", ["not wanted", "drawn but not saved"])
-async def test_the_test_of_an_update_without_sheets_shows_those_that_open_the_original(
-    tmp_path: Path, without: str
-) -> None:
-    opened = backup_with_updates(sheets=_OPENED_WITH)
-    run = (
-        partial(saved_without_sheets, drawn=3) if without != "not wanted" else update_saved_at_once
-    )
-    async with open_ready(files_to_add(tmp_path), opened, run=run, animated=False) as desk:
-        if without != "not wanted":
+    async with open_ready(files_to_add(tmp_path), opening, run=save, animated=False) as desk:
+        if not opening.by_passphrase:
             await desk.press("tab", "tab", "right", "down", "right")
             await desk.wait_to_see("5 PDFs, 10 pages")
-        await desk.run("Update 03 is")
-        await all_pdfs(desk)
-        await desk.wait_to_see("Shard 1", "Shard 3")
-        assert not desk.sees("Shard 2")
-        assert parts(desk) == ("awaited", "awaited")
-
-
-async def test_the_test_of_an_update_shows_the_passphrase_when_that_opened_it(
-    tmp_path: Path,
-) -> None:
-    async with open_ready(files_to_add(tmp_path), animated=False) as desk:
-        await desk.run("Update 03 is ready")
-        await all_pdfs(desk)
-        await desk.wait_to_see("Passphrase")
-        assert parts(desk) == ()
-
-
-@pytest.mark.parametrize("with_sheets", [True, False], ids=["sheets", "a passphrase"])
-async def test_every_sheet_that_can_be_in_a_scan_is_drawn_whatever_the_update_made(
-    tmp_path: Path, with_sheets: bool
-) -> None:
-    # A backup that a passphrase opened has no sheets. Its scan can have one all the same.
-    opened = (backup_with_updates(sheets=_OPENED_WITH),) if with_sheets else ()
-    async with open_ready(files_to_add(tmp_path), *opened, animated=False) as desk:
-        await desk.last_look()
-        screen = desk.host.screen
-        assert isinstance(screen, RunScreen) and screen.job.draw is not None
-        for kind, name in (("sheet", "SHARD 5"), ("signing_sheet", "KEY SHARD 5")):
-            # More sheets than this update knows of.
-            drawn = screen.job.draw(DocumentPages(kind=kind, pages=1, number=5, total=6))
-            assert (drawn.kind, drawn.name) == (kind, name), kind
-            assert drawn.page.codes, kind
-            # The only one, and one of which nobody knows how many there are.
-            for number, total in ((1, 1), (1, None)):
-                alone = DocumentPages(kind=kind, pages=1, number=number, total=total)
-                assert screen.job.draw(alone).page.codes, kind
+        await desk.run(
+            "Update 03 is saved" if save is not update_saved_at_once else "Update 03 is ready"
+        )
+        await desk.press("t")
+        await desk.wait_to_see("What do you want to test?")
+        await desk.press("down")
+        await desk.wait_to_see(*expected)
+        assert not desk.sees(absent)

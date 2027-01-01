@@ -13,10 +13,11 @@ import pytest
 from ethernity.app.desk.defaults import load_saved_settings
 from ethernity.app.desk.printing.page_plan import documents_to_make
 from ethernity.app.desk.task_types import TaskModels
+from ethernity.app.desk.widgets.dialogs import TaskScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.render.errors import RenderValidationError
 from tests.support.desk import Desk, desk, some_records
-from tests.support.runs import HeldRun
+from tests.support.runs import HeldRun, backup_job
 from tests.support.samples import USUAL_WINDOW
 
 pytestmark = pytest.mark.portability
@@ -200,8 +201,15 @@ async def test_a_review_that_was_left_at_once_opens_nothing_later(tmp_path: Path
     async with desk_in(some_records(tmp_path)) as opened:
         await opened.open_new_backup()
         await opened.mark(FILES)
+        screen = opened.app.screen
+        assert isinstance(screen, TaskScreen)
+        request = TaskScreen.RunAsked(screen, backup_job(opened.tasks.backup))
         await opened.press_at_once("r", "escape")
         await is_home(opened)
+        # Even a completed request arriving after escape must not reopen the review.
+        opened.app.post_message(request)
+        await opened.settle()
+        assert opened.sees(CLAIM)
         await opened.open_new_backup()
         assert opened.sees(FILES, "1 file,")
 

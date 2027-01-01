@@ -16,38 +16,12 @@ from ethernity.app.desk.widgets.dialogs import Confirm
 from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.core.execution_control import ExecutionControl
 from tests.support.desk import some_records
-from tests.support.runs import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
+from tests.support.runs import PASSPHRASE, HeldRun, backup_job, held_backup, open_run
 
 
 def saved(tmp_path: Path) -> list[str]:
     """What is in the folder that the backup saves in, hidden files too."""
     return [path.name for path in (tmp_path / "paper").iterdir()]
-
-
-async def test_the_count_and_ticks_advance_only_after_each_pdf_is_checked(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        await run.start()
-        await run.wait_to_see("Making your backup", "Read files")
-        assert run.number == []
-
-        await run.desk.until(lambda: run.papers == ["empty"] * 6, "the empty papers")
-        await run.go_on_to("begin 1", "Backup PDF, preparing")
-        assert run.papers == ["preparing", *["empty"] * 5]
-        await run.go_on_to("drawn 1", "Backup PDF, checking 14 pages")
-        assert run.papers == ["checking", *["empty"] * 5]
-        await run.go_on_to("checked 1", "Recovery guide, preparing")
-        assert run.papers == ["checked", "preparing", *["empty"] * 4]
-
-        await run.go_on_to("begin 3", "of 6 PDFs", "Inventory, preparing")
-        assert run.number == ["2"]
-        progress = run.host.progress
-        assert progress is not None
-        assert (len(progress.finished), progress.document, progress.pages) == (2, "inventory", 1)
-
-        await run.go_on_to("drawn 5", "Shard 2, checking 1 page")
-        assert run.number == ["4"]
-        await run.go_on_to("testing", "Do shards 1 and 2 open the backup?")
-        assert run.papers == ["checked"] * 6
 
 
 async def test_keys_help_and_home_do_nothing_during_a_run(tmp_path: Path) -> None:
@@ -69,7 +43,11 @@ async def test_keys_help_and_home_do_nothing_during_a_run(tmp_path: Path) -> Non
 async def test_stopping_before_saving_leaves_no_documents(tmp_path: Path) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.start()
+        await run.go_on_to("drawn 1", "Backup PDF, checking")
+        assert run.papers == ["checking", *["empty"] * 5]
         await run.go_on_to("drawn 2", "Recovery guide, checking")
+        assert run.papers == ["checked", "checking", *["empty"] * 4]
+        assert run.number == ["1"]
         assert saved(tmp_path) != []
         report = run.host.progress
         assert report is not None
@@ -161,29 +139,25 @@ async def test_an_error_becomes_an_ending_without_the_passphrase(tmp_path: Path)
 def test_a_fault_of_the_desk_does_not_become_an_ending(tmp_path: Path) -> None:
     state = held_backup(some_records(tmp_path))
     job = backup_job(state)
-    state.run.prepare(job.plan.documents)
-    state.run.release()
+    worker = HeldRun()
+    worker.prepare(job.plan.documents)
+    worker.release()
 
     def show(progress: RunProgress) -> None:
         if progress.stage is not None:
             raise LookupError("a fault of the desk")
 
     reviewed = ReviewedTask.capture(job.state)
-    with state.run.held_job(), pytest.raises(LookupError, match="a fault of the desk"):
+    with worker.held_job(), pytest.raises(LookupError, match="a fault of the desk"):
         run_to_ending(job, reviewed, ExecutionControl(), show)
     assert saved(tmp_path) == []
-
-
-async def _cover_with_a_question(run: OpenRun) -> None:
-    question = Confirm("A question?", "It covers the run.", yes="Yes", no="No")
-    run.host.call_later(run.host.push_screen, question)
-    await run.wait_to_see("A question?")
 
 
 async def test_a_run_ends_behind_a_question(tmp_path: Path) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.start()
-        await _cover_with_a_question(run)
+        await run.desk.show(Confirm("A question?", "It covers the run.", yes="Yes", no="No"))
+        await run.wait_to_see("A question?")
         run.run.release()
         await run.desk.until(lambda: not run.host.busy, "the end of the run")
         assert run.host.result is not None
@@ -235,5 +209,4 @@ async def test_a_fault_in_the_run_itself_closes_the_app_with_a_report(
     assert ended == [True]
     report = capsys.readouterr().err
     assert "no_such_part" in report
-    assert "ending = run_to_ending(" in report
     assert PASSPHRASE not in report

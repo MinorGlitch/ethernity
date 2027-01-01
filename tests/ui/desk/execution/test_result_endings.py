@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import errno
-import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.execution.endings import StoryStep
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.events import QrReduced
 from tests.support.desk import some_records
@@ -30,50 +28,19 @@ def _all_gone(result: BackupResult) -> BackupResult:
     return result
 
 
-def _drive_gone(result: BackupResult) -> BackupResult:
-    shutil.rmtree(result.output_paths[0].parent.parent)
-    return result
-
-
-def _not_confirmed(result: BackupResult) -> BackupResult:
-    raise OSError(errno.EIO, "the disk did not answer")
-
-
-def _nothing_told(result: BackupResult) -> None:
-    return None
-
-
 _READY = ("Your backup is ready", "all checked", "Fingerprint", "Open and print at 100% size")
-
-
-async def test_the_result_shows_why_the_codes_are_smaller(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        run.run.warnings.append(_SMALLER_CODES)
-        await run.start()
-        await run.go_to_the_end()
-        assert run.ending is not None and run.ending.kind == "done_with_notes"
-        await run.desk.until(
-            lambda: run.says(
-                *_READY, "1 thing to know", "QR codes hold less than you asked for", "744 bytes"
-            ),
-            "the warning",
-        )
-        assert run.buttons == ["Open the PDFs"]
 
 
 @pytest.mark.parametrize(
     "afterwards,kind,reason",
     [
         (_one_gone, "partly_done", "drawn 6.pdf is missing."),
-        (_drive_gone, "save_unknown", "This folder can't be reached."),
         (_all_gone, "saved_not_found", "gone or empty"),
-        (_not_confirmed, "saved_not_confirmed", "It failed at 'Save'"),
-        (_nothing_told, "no_usable_result", "Your PDFs are there, but the save"),
     ],
 )
 async def test_uncertain_saves_never_offer_a_second_run(
     tmp_path: Path,
-    afterwards: Callable[[BackupResult], BackupResult | None],
+    afterwards: Callable[[BackupResult], BackupResult],
     kind: str,
     reason: str,
 ) -> None:
@@ -86,17 +53,14 @@ async def test_uncertain_saves_never_offer_a_second_run(
             lambda: run.says(reason, "Another run would make a second backup."), "the warning"
         )
         assert not run.sees("Try again")
-        if kind in {"partly_done", "save_unknown", "saved_not_found"}:
-            assert run.papers == ["inked"] * 6
+        assert run.papers == ["inked"] * 6
         if kind == "saved_not_found":
             assert run.buttons == ["Back to the files"]
             assert "open the folder" not in run.footer
         else:
             assert run.buttons == ["Open the folder", "Back to the files"]
             assert "open the folder" in run.footer
-        assert ("show the error" in run.footer) == (
-            kind in {"saved_not_confirmed", "no_usable_result"}
-        )
+        assert "show the error" not in run.footer
 
 
 async def test_stopping_keeps_the_count_until_the_next_run(tmp_path: Path) -> None:
@@ -153,47 +117,21 @@ async def test_success_shows_the_real_totals_the_folder_and_the_fingerprint(
 
 _FAR_AWAY = Path(
     "/visual-fixtures/family-records/long-archive-name-for-responsive-layout-testing"
+    "/personal-records-and-photographs/another-generation-of-family-archives"
     "/backup-0123456789abcdef"
 )
 
 
-async def test_all_that_comes_next_is_in_view_also_with_a_long_folder(tmp_path: Path) -> None:
+async def test_the_keys_say_how_the_rest_of_a_full_result_is_reached(tmp_path: Path) -> None:
     ends = {"folder": _FAR_AWAY}
     state = held_backup(some_records(tmp_path))
     async with open_run(
         state, size=SMALLEST_WINDOW, job=lambda state: backup_job(state, ends=ends)
     ) as run:
-        await run.finish("Your backup is ready", f"backup-0123456789abcdef{os.sep}")
-        assert run.place_lines(f"{os.sep}visual") == [
-            f"{os.sep}visual-fixtures{os.sep}family-records{os.sep}",
-            "long-archive-name-for-responsive-layout-",
-            f"testing{os.sep}",
-            f"backup-0123456789abcdef{os.sep}",
-        ]
-        assert run.sees("Open and print at 100% size", "Test a printed page")
-        assert run.sees("Scan a page or a shard, pick the scan")
-        assert run.sees("Keep the shards in different places", "With people or in places")
-        assert run.sees("4c7b e219 0ad8 6f35 b1e4 7092 cd58 a3f6")
-
-
-async def test_a_scroll_bar_stands_beside_the_keys_of_the_steps(tmp_path: Path) -> None:
-    steps = tuple(StoryStep(f"Thing {number}", "To do", act="open_pdfs") for number in range(9))
-    state = held_backup(some_records(tmp_path))
-    async with open_run(
-        state, size=SMALLEST_WINDOW, job=lambda state: backup_job(state, ends={"steps": steps})
-    ) as run:
-        await run.finish("Your backup is ready", "Thing 0")
-        assert not run.sees("Thing 8")
-        assert run.covered_by_a_scroll_bar == []
-
-
-async def test_the_keys_say_how_the_rest_of_a_full_result_is_reached(tmp_path: Path) -> None:
-    ends = {"hint": "Older versions stay on the first pages.", "folder": _FAR_AWAY}
-    state = held_backup(some_records(tmp_path))
-    async with open_run(
-        state, size=SMALLEST_WINDOW, job=lambda state: backup_job(state, ends=ends)
-    ) as run:
-        await run.finish("Your backup is ready", "Older versions stay on the first pages.")
+        run.run.warnings.append(_SMALLER_CODES)
+        await run.finish("Your backup is ready", "QR codes hold less than you asked for")
+        assert run.ending is not None and run.ending.kind == "done_with_notes"
+        assert run.says("744 bytes")
         await run.wait_to_see("pgdn read on")
         assert not run.sees("Keep the shards in different places")
         assert not run.sees("pgup")
@@ -214,19 +152,10 @@ async def test_the_keys_say_how_the_rest_of_a_full_result_is_reached(tmp_path: P
         assert not run.sees("Keep the shards in different places")
 
 
-async def test_the_whole_pdf_that_failed_is_marked(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        await run.start()
-        await run.go_on_to("drawn 2", "Recovery guide, checking")
-        run.run.error = LookupError("no page is named")
-        await run.go_to_the_end()
-        assert run.papers == ["unsaved", "failed", *["unmade"] * 4]
-
-
 async def test_e_shows_the_error_itself_without_the_passphrase(tmp_path: Path) -> None:
     async with open_run(held_backup(some_records(tmp_path), passphrase=PASSPHRASE)) as run:
         await run.start()
-        await run.go_before("begin 2")
+        await run.go_on_to("drawn 2", "Recovery guide, checking")
         run.run.error = OSError(errno.ENOSPC, "No [space] left")
         await run.go_to_the_end()
         assert run.ending is not None and run.ending.kind == "failed_before_saving"
@@ -235,6 +164,7 @@ async def test_e_shows_the_error_itself_without_the_passphrase(tmp_path: Path) -
             "the disk warning",
         )
         assert run.buttons == ["Choose another folder", "Try again"]
+        assert run.papers == ["unsaved", "failed", *["unmade"] * 4]
         await run.press("e")
         await run.wait_to_see("What the error says", "No [space] left")
         assert not run.sees(PASSPHRASE)

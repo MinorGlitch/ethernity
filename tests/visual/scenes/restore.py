@@ -147,7 +147,9 @@ PICTURES = [
     Picture(
         "large-restore-find",
         USUAL_WINDOW,
-        _shows("esc close find", found=MANY, keys=("slash", *"policy-1", "enter", "down")),
+        _shows(
+            "6 found", "esc close find", found=MANY, keys=("slash", *"policy-1", "enter", "end")
+        ),
     ),
     Picture("options-restore", USUAL_WINDOW, _options),
     *(Picture("restore-confirm", size, _look) for size in (USUAL_WINDOW, SMALLEST_WINDOW)),

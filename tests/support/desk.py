@@ -3,14 +3,12 @@
 A test names what the user does. It never needs the name of a widget. Each verb returns when its
 own outcome can be seen, so tests only wait themselves when waiting is what they are about.
 
-``open_dialog`` opens one dialog over an empty Home.
+``open_dialog`` opens one dialog over Home.
 """
 
 from __future__ import annotations
 
 import asyncio
-import html
-import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from itertools import count
@@ -19,12 +17,15 @@ from shutil import copyfile
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from rich.color import blend_rgb
 from textual import events, on
+from textual._compositor import InlineUpdate
 from textual._context import message_hook
 from textual.keys import _character_to_key
 from textual.message import Message
 from textual.pilot import Pilot
 from textual.screen import Screen
+from textual.strip import Strip
 from textual.widgets import Button, Footer, Input, Label
 
 from ethernity.app.desk.app import DeskApp
@@ -48,18 +49,6 @@ from tests.support.waiting import PATIENCE, pilot_clock
 _COLUMNS, _LINES = 116, 34
 _TOO_SMALL = "Make the window larger"
 
-_CELL_WIDTH, _CELL_HEIGHT = 12.2, 24.4
-_SVG_TEXT = re.compile(
-    r'<text class="[\w-]+-r\d+" x="(?P<x>[\d.]+)" y="(?P<y>[\d.]+)"[^>]*>(?P<words>[^<]*)</text>'
-)
-_SVG_WORDS = re.compile(
-    r'<text class="(?P<look>[\w-]+)" x="(?P<x>[\d.]+)" y="(?P<y>[\d.]+)"[^>]*>'
-    r"(?P<words>[^<]*)</text>"
-)
-_SVG_GROUND = re.compile(
-    r'<rect fill="(#[0-9a-f]{6})" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="24.65"'
-)
-_SVG_COLOUR = re.compile(r"fill(?:=\"|: )(#[0-9a-f]{6})")
 _LOOK_AGAIN = 0.2  # seconds a waiting test trusts "nothing changed" before it looks again
 
 
@@ -161,42 +150,41 @@ class Desk:
 
     # What the user can see, and the typed facts the app offers
 
+    def rows(self) -> list[Strip]:
+        """Read the composited terminal rows, including dialogs over earlier screens."""
+        update = self.app.screen._compositor.render_inline(
+            self.app.size, self.app._background_screens
+        )
+        assert isinstance(update, InlineUpdate)
+        return update.strips
+
     @property
     def text(self) -> str:
-        """Everything on screen, notices included, with every word in its own column."""
-        rows: dict[float, str] = {}
-        for part in _SVG_TEXT.finditer(self.app.export_screenshot()):
-            row, column = float(part["y"]), round(float(part["x"]) / _CELL_WIDTH)
-            words = html.unescape(part["words"]).replace("\xa0", " ")
-            rows[row] = rows.get(row, "").ljust(column) + words
-        return "\n".join(rows[row].rstrip() for row in sorted(rows))
+        return "\n".join(row.text.rstrip() for row in self.rows())
 
     @property
     def colours(self) -> set[str]:
-        """Every colour on screen, of letters and of what is behind them."""
-        return set(_SVG_COLOUR.findall(self.app.export_screenshot().lower()))
+        return {
+            colour.get_truecolor().hex
+            for row in self.rows()
+            for _, style, _ in row
+            if style
+            for colour in (style.color, style.bgcolor)
+            if colour is not None and not colour.is_default
+        }
 
     def colours_of(self, words: str) -> tuple[str, str]:
-        """The colour of these words, and the one behind the first of them.
-
-        They must stand in one colour, and only once on screen.
-        """
-        picture = self.app.export_screenshot().lower()
-        ((look, x, y),) = {
-            (part["look"], float(part["x"]), float(part["y"]))
-            for part in _SVG_WORDS.finditer(picture)
-            if words.lower() in html.unescape(part["words"]).replace("\xa0", " ")
-        }
-        ink = re.search(rf"\.{look} {{ fill: (#[0-9a-f]{{6}})", picture)
-        # The letters stand on the lower part of their line.
-        (behind,) = {
-            colour
-            for colour, left, top, width in _SVG_GROUND.findall(picture)
-            if float(left) <= x < float(left) + float(width)
-            and float(top) < y < float(top) + _CELL_HEIGHT
-        }
-        assert ink is not None
-        return ink[1], behind
+        """The foreground and background of a phrase in a single styled run."""
+        (style,) = [
+            style for row in self.rows() for text, style, _ in row if words.lower() in text.lower()
+        ]
+        assert style and style.color and style.bgcolor
+        ink, ground = style.color.get_truecolor(), style.bgcolor.get_truecolor()
+        if style.reverse:
+            ink, ground = ground, ink
+        if style.dim:
+            ink = blend_rgb(ink, ground, 0.4)
+        return ink.hex, ground.hex
 
     def sees(self, *words: str) -> bool:
         text = self.text
@@ -314,16 +302,17 @@ class Desk:
         await self.pilot.pause()
 
     def _place(self, words: str) -> tuple[int, int]:
-        places = [
-            (float(part["x"]) / _CELL_WIDTH + len(part_words) - len(part_words.lstrip()), part["y"])
-            for part in _SVG_TEXT.finditer(self.app.export_screenshot())
-            for part_words in [html.unescape(part["words"]).replace("\xa0", " ")]
-            if part_words.strip() == words
-        ]
+        places = []
+        for y, row in enumerate(self.rows()):
+            x = 0
+            for segment in row:
+                text = segment.text
+                if text.strip() == words:
+                    places.append((x + len(text) - len(text.lstrip()), y))
+                x += segment.cell_length
         if len(places) != 1:
             raise AssertionError(f"{words!r} is there {len(places)} times. Screen:\n{self.text}")
-        ((column, y),) = places
-        return round(column), int(float(y) / _CELL_HEIGHT)
+        return places[0]
 
 
 @asynccontextmanager
@@ -384,6 +373,13 @@ class Host(DeskApp):
         self.overheard.append(event)
 
 
+class ScreenHost(Host):
+    """For isolated screens. Dialogs and navigation tests keep Home underneath."""
+
+    def get_default_screen(self) -> Screen[None]:
+        return Screen()
+
+
 class OpenDialog:
     """The dialog on screen, and what it answered."""
 
@@ -408,8 +404,11 @@ class OpenDialog:
 
     def place_of(self, words: str) -> tuple[int, int]:
         """The column and the line where these words begin."""
-        lines = enumerate(self.desk.text.splitlines())
-        return next((line.index(words), at) for at, line in lines if words in line)
+        return next(
+            (row.index_to_cell_position(row.text.index(words)), y)
+            for y, row in enumerate(self.desk.rows())
+            if words in row.text
+        )
 
     def click_place(self, place: tuple[int, int]) -> None:
         """Click there now, whatever is there by the time the app takes the click."""
@@ -421,17 +420,16 @@ class OpenDialog:
 
     def says(self, *words: str) -> bool:
         """Whether the screen shows these words, also when the panel breaks them into lines."""
-        text = self.desk.text
-        panel = " ".join(" ".join(self.panel_lines(text)).split())
+        rows = self.desk.rows()
+        text = "\n".join(row.text.rstrip() for row in rows)
+        panel = " ".join(" ".join(self.panel_lines(rows)).split())
         return all(word in panel or word in text for word in words)
 
-    def panel_lines(self, text: str) -> list[str]:
+    def panel_lines(self, rows: list[Strip]) -> list[str]:
         """What the panel on the right has of each line of the screen. Empty without a panel."""
         regions = [panel.region for panel in self.host.screen.query(".panel")]
         return [
-            line[region.x + 1 : region.right].strip()
-            for region in regions
-            for line in text.splitlines()
+            row.crop(region.x + 1, region.right).text.strip() for region in regions for row in rows
         ]
 
     async def wait_to_see(self, *words: str, timeout: float = PATIENCE) -> None:
@@ -506,10 +504,7 @@ async def open_dialog(
     host = Host()
     async with open_desk(host, size=size, watch=watch) as desk:
         opened = OpenDialog(desk, host)
-        dialog = make()
-        # The app opens it. Opened from here, its messages would not wake up a waiting test.
-        host.call_later(host.push_screen, dialog, opened.answers.append)
-        await desk.until(lambda: host.screen is dialog, "the dialog")
+        await desk.show(make(), opened.answers.append)
         yield opened
 
 
@@ -534,6 +529,7 @@ def some_records(folder: Path) -> Path:
 __all__ = [
     "Desk",
     "Host",
+    "ScreenHost",
     "OpenDialog",
     "desk",
     "open_desk",

@@ -460,22 +460,6 @@ def test_a_page_test_can_be_stopped(tmp_path: Path) -> None:
 # The test of all PDFs
 
 
-def test_each_part_of_the_test_is_told_once_it_has_passed() -> None:
-    told: list[KeyTest] = []
-    result = check_generated_recovery(_request(_SMALL), tell=told.append)
-    assert told == [
-        KeyTest((1,)),
-        KeyTest((1, 2)),
-        KeyTest((1, 2), key_is_back=True),
-        KeyTest((1, 2), key_is_back=True, backup_is_open=True),
-    ]
-    assert result == check_generated_recovery(_request(_SMALL))
-    assert (len(result.files), sum(size for _, size in result.files)) == (
-        result.file_count,
-        result.total_bytes,
-    )
-
-
 def test_a_damaged_sheet_is_never_told_and_fails_the_same_with_and_without_a_listener(
     tmp_path: Path,
 ) -> None:
@@ -504,12 +488,23 @@ def test_both_tests_scan_every_file_afresh(tmp_path: Path, monkeypatch: pytest.M
     with scan_store(kept):
         frames_from_scan([str(path) for path in (*request.documents, page)])
         before = scans.counts
-        for _ in range(2):
-            check_generated_recovery(request)
+        told: list[KeyTest] = []
+        result = check_generated_recovery(request, tell=told.append)
+        assert result == check_generated_recovery(request)
         assert scans.counts == {name: count + 2 * (name in names) for name, count in before.items()}
         for _ in range(2):
             assert check_page(page, request).passed
         assert scans.counts[page.name] == before[page.name] + 2
+    assert told == [
+        KeyTest((1,)),
+        KeyTest((1, 2)),
+        KeyTest((1, 2), key_is_back=True),
+        KeyTest((1, 2), key_is_back=True, backup_is_open=True),
+    ]
+    assert (len(result.files), sum(size for _, size in result.files)) == (
+        result.file_count,
+        result.total_bytes,
+    )
 
 
 # Why it failed

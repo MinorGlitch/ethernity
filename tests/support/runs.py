@@ -1,4 +1,4 @@
-"""Open the last look and the run over an empty Home, with a run that waits for the test."""
+"""Open the last look and the run over a blank screen, with a run that waits for the test."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ from threading import Event
 from typing import Any, Self
 from unittest import mock
 
-from pydantic import PrivateAttr
 from pypdf import PdfWriter
 from textual import events, on
+from textual.screen import Screen
 from textual.widget import Widget
-from textual.widgets import Button, Digits, Label
+from textual.widgets import Button, Digits
 
 from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.execution.backup_ending import BackupStories
@@ -29,7 +29,7 @@ from ethernity.app.desk.pictures.wall import PageWall
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.printing.page_plan import DocumentPages
 from ethernity.app.desk.screens import backup as new_backup
-from ethernity.app.desk.screens.run import Answer, NextStep, RunScreen, StoryPanel
+from ethernity.app.desk.screens.run import Answer, NextStep, RunScreen
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.execution_control import ExecutionControl, cancellation_point
@@ -46,7 +46,7 @@ from ethernity.publication import (
     discard_staging_directory,
     promote_staged_directory,
 )
-from tests.support.cells import HeldClock, drawing
+from tests.support.cells import HeldClock
 from tests.support.desk import Desk, OpenDialog, open_desk
 from tests.support.samples import ARCHIVE
 from tests.support.screens import made_up_backup_count
@@ -59,11 +59,6 @@ FINGERPRINT = "5ad07c13e96b4f2288c1d0b7f3a6915e4c7be2190ad86f35b1e47092cd58a3f6"
 def button_actions(story: RunStory) -> list[str]:
     """The actions in display order, excluding links in the story text."""
     return [button.act for button in story.buttons]
-
-
-def progress_at(stages: tuple[str, ...], stage: str | None, **facts: Any) -> RunProgress:
-    index = -1 if stage is None else stages.index(stage)
-    return RunProgress(stages=stages, stage_index=index, **facts)
 
 
 def _script(
@@ -132,21 +127,20 @@ class HeldRun:
         self.error: BaseException | None = None
         self.warnings: list[job_events.Event] = []
         self.afterwards: Callable[[RunResult], Any] = lambda result: result
-        # The name and the size of each file that the run says it has loaded, set before
-        # ``prepare``.
-        self.loaded: tuple[tuple[str, int], ...] = ()
         self._documents: tuple[DocumentPages, ...] = ()
         self._gates: dict[str, Event] = {}
         self._reached: dict[str, Event] = {}
 
-    def __deepcopy__(self, memo: object) -> HeldRun:
-        # The state is copied for the snapshot and for the run. All copies wait for this test.
-        return self
-
-    def prepare(self, documents: tuple[DocumentPages, ...], *, needed: int | None = None) -> None:
+    def prepare(
+        self,
+        documents: tuple[DocumentPages, ...],
+        *,
+        needed: int | None = None,
+        loaded: tuple[tuple[str, int], ...] = (),
+    ) -> None:
         """Make these PDFs. With ``needed`` sheets that open the backup, report every step."""
         self._documents = documents
-        self._script = _script(documents, needed, self.loaded)
+        self._script = _script(documents, needed, loaded)
         self.hold()
 
     @property
@@ -249,16 +243,6 @@ class HeldRun:
             yield
 
 
-class HeldBackup(BackupRequest):
-    """What the user entered for a backup, which then runs as ``run`` says."""
-
-    _run: HeldRun = PrivateAttr(default_factory=HeldRun)
-
-    @property
-    def run(self) -> HeldRun:
-        return self._run
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OtherStories(BackupStories):
     """The words of a backup, with overrides for the review and the result."""
@@ -303,6 +287,9 @@ class RunHost(DeskApp):
         # How many messages of the run the desk had handled when the user stopped it.
         self.said_when_stopped: int | None = None
 
+    def get_default_screen(self) -> Screen[None]:
+        return Screen()
+
     def begin_run(self) -> ExecutionControl | None:
         control = super().begin_run()
         if control is not None:
@@ -334,30 +321,28 @@ class OpenRun(OpenDialog):
     @classmethod
     @asynccontextmanager
     async def show(
-        cls, state: HeldBackup, job: RunJob, size: tuple[int, int]
+        cls, state: BackupRequest, job: RunJob, size: tuple[int, int], run: HeldRun
     ) -> AsyncIterator[Self]:
         """Mount a prepared run and release its worker even if a screen assertion fails."""
         host = RunHost()
         host.tasks.backup = state
-        with state.run.held_job():
+        with run.held_job():
             async with open_desk(host, size=size) as desk:
-                opened = cls(desk, host, state)
+                opened = cls(desk, host, run)
                 screen = RunScreen(job, host, clock=opened.clock)
-                host.call_later(host.push_screen, screen, opened.answers.append)
                 try:
-                    await desk.until(lambda: host.screen is screen, "the last look")
+                    await desk.show(screen, opened.answers.append)
                     yield opened
                 finally:
-                    state.run.release()
+                    run.release()
                     if not desk.closed:
                         await desk.until(
-                            lambda: not host.busy or not state.run.states, "the end of the run"
+                            lambda: not host.busy or not run.states, "the end of the run"
                         )
 
-    def __init__(self, desk: Desk, host: RunHost, state: HeldBackup) -> None:
+    def __init__(self, desk: Desk, host: RunHost, run: HeldRun) -> None:
         super().__init__(desk, host)
-        self.state = state
-        self.run = state.run
+        self.run = run
         self.clock = HeldClock()
         self.enters = 0
 
@@ -374,17 +359,6 @@ class OpenRun(OpenDialog):
         ]
 
     @property
-    def free_beside_the_papers(self) -> tuple[int, int]:
-        """How many columns are empty at the left and at the right of all papers on the wall."""
-        wall = self.host.screen.query_one(".pages PageWall", PageWall)
-        around = wall.screen.query_one(".left")
-        rows = drawing(wall).halves
-        ground = rows[0][0]
-        used = [at for at in range(wall.size.width) if any(row[at] != ground for row in rows)]
-        left = wall.content_region.x - around.region.x + used[0]
-        return left, around.region.width - left - (used[-1] - used[0] + 1)
-
-    @property
     def buttons(self) -> list[str]:
         """What the buttons say, the first one first."""
         return [str(button.label) for button in self.host.screen.query(Answer)]
@@ -394,27 +368,15 @@ class OpenRun(OpenDialog):
         """The next steps that have a tick."""
         return [item.step.text for item in self.host.screen.query(NextStep) if item.done]
 
-    @property
-    def covered_by_a_scroll_bar(self) -> list[str]:
-        """The words in the panel that touch a scroll bar or lie below one."""
-        panel = self.host.screen.query_one(StoryPanel)
-        bars = [part.vertical_scrollbar for part in panel.query() if part.show_vertical_scrollbar]
-        assert bars, "There is no scroll bar in the panel"
-        return [
-            str(label.content)
-            for label in panel.query(Label)
-            for bar in bars
-            if label.region.grow((0, 1, 0, 0)).overlaps(bar.region)
-        ]
-
     def place_lines(self, start: str) -> list[str]:
         """The lines of the panel from the one that begins with ``start`` to the next empty one."""
-        text = self.desk.text
-        lines = self.panel_lines(text)
+        lines = self.panel_lines(self.desk.rows())
         for at, line in enumerate(lines):
             if line.startswith(start):
                 return [*takewhile(bool, lines[at:])]
-        raise AssertionError(f"No line of the panel begins with {start!r}. Screen:\n{text}")
+        raise AssertionError(
+            f"No line of the panel begins with {start!r}. Screen:\n{self.desk.text}"
+        )
 
     @property
     def footer(self) -> list[str]:
@@ -502,26 +464,30 @@ class OpenRun(OpenDialog):
         await self.wait_to_see(*words)
 
 
-def held_backup(records: Path, **choices: Any) -> HeldBackup:
+def held_backup(records: Path, **choices: Any) -> BackupRequest:
     """A backup of one file, that saves in its own folder beside it."""
     save_in = records.parent / "paper"
     save_in.mkdir(exist_ok=True)
     choices.setdefault("output_dir", save_in)
     choices.setdefault("config_path", DEFAULT_CONFIG_PATH)
-    return HeldBackup(input_paths=[records / "notes.txt"], **choices)
+    return BackupRequest(input_paths=[records / "notes.txt"], **choices)
 
 
 @asynccontextmanager
 async def open_run(
-    state: HeldBackup,
+    state: BackupRequest,
     *,
     size: tuple[int, int] = (120, 36),
-    job: Callable[[HeldBackup], RunJob] = backup_job,
+    job: Callable[[BackupRequest], RunJob] = backup_job,
+    hold_review: bool = False,
 ) -> AsyncIterator[OpenRun]:
     """Open the last look at a backup. At the end a run that still waits goes on to its end."""
     run_job = job(state)
-    state.run.prepare(run_job.plan.documents)
-    async with OpenRun.show(state, run_job, size) as opened:
+    run = HeldRun()
+    if hold_review:
+        run.look.clear()
+    run.prepare(run_job.plan.documents)
+    async with OpenRun.show(state, run_job, size, run) as opened:
         yield opened
 
 
@@ -530,7 +496,6 @@ NEW_FOLDER = ARCHIVE / f"backup-{FINGERPRINT[:16]}"
 
 __all__ = [
     "FINGERPRINT",
-    "HeldBackup",
     "HeldRun",
     "OpenRun",
     "PASSPHRASE",
@@ -539,5 +504,4 @@ __all__ = [
     "button_actions",
     "held_backup",
     "open_run",
-    "progress_at",
 ]

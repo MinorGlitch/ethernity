@@ -22,6 +22,4 @@ PROJECT_ROOT = TEST_ROOT.parent
 
 # A failed assert in a helper then tells its values, as one in a test does. pytest has to know
 # before anything imports the helpers.
-pytest.register_assert_rewrite(
-    "tests.support", "tests.ui.desk.execution.press_screen", "tests.visual.scenes"
-)
+pytest.register_assert_rewrite("tests.support", "tests.visual.scenes")

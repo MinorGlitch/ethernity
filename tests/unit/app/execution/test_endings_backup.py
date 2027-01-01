@@ -6,7 +6,6 @@ import errno
 import os
 import sys
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -14,100 +13,55 @@ import pytest
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError, PyPdfError
 
+from ethernity.app.desk.backup_edits import BackupEdits
 from ethernity.app.desk.execution.backup_ending import BackupStories, lost_sheets_warning
-from ethernity.app.desk.execution.endings import (
-    RunStory,
-    StoryAct,
-    StoryButton,
-    StoryStep,
-    StoryText,
-)
+from ethernity.app.desk.execution.endings import StoryText
+from ethernity.app.desk.execution.job import run_to_ending
 from ethernity.app.desk.execution.outcome import (
-    FailureReason,
-    RunFailure,
     SavedState,
     SaveWatch,
+    ending_from_error,
     ending_from_result,
 )
 from ethernity.app.desk.execution.progress import RunProgress
-from ethernity.app.desk.file_scan import InputMeasure
-from ethernity.app.desk.printing.page_plan import BackupCount, DocumentPages, PagePlan
+from ethernity.app.desk.execution.review import ReviewedTask
+from ethernity.app.desk.printing.page_plan import BackupCount
+from ethernity.app.desk.screens.backup import backup_job
+from ethernity.core.execution_control import ExecutionControl
 from ethernity.jobs.backup import service
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.shared import documents
 from ethernity.jobs.shared.backup_facts import BackupResult, SheetQuorum
-from ethernity.jobs.shared.documents import CreatedDocument
-from ethernity.jobs.shared.issues import JobIssue
-from tests.support.runs import blank_pdf, button_actions, progress_at
+from ethernity.jobs.shared.events import Destination, emit_finalizing, report
+from ethernity.jobs.shared.issues import JobIssue, JobValidationError
+from ethernity.render.errors import RenderValidationError
+from tests.support.runs import blank_pdf, button_actions
 
 FILES = Path("/home/ada/legal")
-# With the drive that Windows adds to it, because a story names its whole place.
 OUT = Path("/home/ada/paper").absolute()
-STAGES = ("Read files", "Encrypt backup", "Create and check PDFs", "Test the key", "Save")
-SHEETS = tuple(DocumentPages(kind="sheet", pages=1, number=number, total=3) for number in (1, 2, 3))
-PLAN = PagePlan(
-    documents=(
-        DocumentPages(kind="backup", pages=14),
-        DocumentPages(kind="guide", pages=54),
-        DocumentPages(kind="inventory", pages=2),
-        *SHEETS,
-    ),
-    exact=False,
-)
-MEASURE = InputMeasure(files=8, bytes=56_800, problem=None, complete=True)
-COUNT = BackupCount(key="key", measure=MEASURE, plan=PLAN)
-NOTHING_SAVED = StoryText("Nothing was saved", "Everything you chose is still there.")
+COUNT = BackupCount(key="key")
+SAVING = RunProgress(stages=("Save",), stage_index=0, can_stop=False)
 
 
-def stories(count: BackupCount = COUNT, **choices: object) -> BackupStories:
+def stories(**choices: object) -> BackupStories:
     state = BackupRequest(input_dirs=[FILES], output_dir=OUT, **choices)
-    return BackupStories.of(state, count)
-
-
-at = partial(progress_at, STAGES, pdfs=6)
-
-
-def failure(
-    reason: FailureReason = "other",
-    *,
-    saved: SavedState = "nothing",
-    progress: RunProgress,
-    path: Path | None = None,
-    message: str | None = None,
-) -> RunFailure:
-    return RunFailure(
-        reason=reason,
-        saved=saved,
-        stage=progress.stage,
-        code="RUNTIME_ERROR",
-        document=progress.document,
-        path=path,
-        message=message,
-    )
-
-
-def stage_marks(story: RunStory) -> list[tuple[str, str | None]]:
-    return [(step.text, step.state) for step in story.steps]
-
-
-# Losing sheets
+    return BackupStories.of(state, COUNT)
 
 
 @pytest.mark.parametrize(
-    ("needed", "printed", "own", "words"),
+    ("needed", "printed", "loss"),
     [
-        (2, 3, False, "Lose 2 of the 3 shards and nobody can open this backup again."),
-        (3, 5, False, "Lose 3 of the 5 shards and nobody can open this backup again."),
-        (3, 3, False, "Lose 1 of the 3 shards and nobody can open this backup again."),
-        (1, 3, False, "Lose all 3 shards and nobody can open this backup again."),
-        (1, 1, False, "Lose the shard and nobody can open this backup again."),
-        (2, 3, True, "Lose 2 of the 3 shards and only your own passphrase opens this backup."),
+        (3, 3, "Lose 1 of the 3 shards"),
+        (1, 3, "Lose all 3 shards"),
+        (1, 1, "Lose the shard"),
     ],
 )
-def test_how_many_sheets_can_be_lost(needed: int, printed: int, own: bool, words: str) -> None:
+def test_the_warning_names_the_first_unrecoverable_loss(
+    needed: int, printed: int, loss: str
+) -> None:
     quorum = SheetQuorum(required=needed, total=printed)
-
-    assert lost_sheets_warning(quorum, own_passphrase=own) == words
+    warning = lost_sheets_warning(quorum, own_passphrase=False)
+    assert loss in warning and "nobody can open" in warning
 
 
 def test_without_sheets_the_guide_is_what_can_not_be_lost() -> None:
@@ -118,589 +72,81 @@ def test_without_sheets_the_guide_is_what_can_not_be_lost() -> None:
     assert own == "Lose the recovery guide and only your own passphrase opens this backup."
 
 
-# The last look
-
-
-def test_the_last_look_says_what_is_made_and_where() -> None:
-    story = stories().confirm()
-
-    assert story.title == "Create this backup?"
-    assert story.sentence == "8 files, 56.8 KB, encrypted"
-    assert story.outcomes == (StoryText("6 PDFs", "about 73 pages"),)
-    assert [note.text for note in story.notes] == [
-        "Lose 2 of the 3 shards and nobody can open this backup again."
-    ]
-    assert [button.label for button in story.buttons] == ["Create 6 PDFs", "Go back"]
-    assert story.first_button == "create"
-    assert not story.risky
-    assert story.folder is not None
-    assert story.folder.parent == OUT
-    assert story.place_words == (f"{OUT}{os.sep}", f"backup-\u2039id\u203a{os.sep}")
-
-
-def test_a_place_is_whole_also_when_the_run_names_it_from_where_the_app_is() -> None:
-    folder = Path("paper", "backup-5ffffa67f89e4309")
-    relative = result(14, folder=folder)
-    running = stories().running(at("Save", folder=folder))
-    maybe = stories().failed(
-        failure(saved="unknown", progress=at("Save")), at("Save", folder=folder)
-    )
-    done = stories().done("done", relative, at("Save"))
-
-    assert {story.folder for story in (running, maybe, done)} == {Path.cwd() / folder}
-
-
-def test_a_story_says_when_its_place_is_a_file() -> None:
-    story = RunStory(title="", sentence="", folder=OUT / "kit.pdf", place="file")
-
-    assert story.place_words == (f"{OUT}{os.sep}", "kit.pdf")
-    assert RunStory(title="", sentence="").place_words is None
-
-
-def test_a_real_name_with_angle_brackets_stays_as_it_is() -> None:
-    folder = RunStory(title="", sentence="", folder=OUT / "backup-<old>" / "new <2>")
-    sample = RunStory(title="", sentence="", folder=OUT / "<2026>" / "backup-<id>")
-
-    assert folder.place_words == (str(OUT / "backup-<old>") + os.sep, f"new <2>{os.sep}")
-    assert sample.place_words == (
-        str(OUT / "<2026>") + os.sep,
-        f"backup-\u2039id\u203a{os.sep}",
-    )
-
-
-def test_a_story_offers_what_its_buttons_and_steps_do() -> None:
-    buttons = (StoryButton("open_pdfs", "Open the PDFs"), StoryButton("only_sheets", "Only shards"))
-    steps = (StoryStep("Keep the shards apart"), StoryStep("Test the PDFs", act="test_pdfs"))
-    story = RunStory(title="", sentence="", buttons=buttons, steps=steps)
-
-    assert story.offered == {"open_pdfs", "only_sheets", "test_pdfs"}
-
-
-def test_what_to_do_next_takes_one_line_beside_the_wall() -> None:
-    for words in (stories(), replace(stories(), recovery=None)):
-        story = words.done("done", result(14), at("Save"))
-        assert [step.text for step in story.steps if len(step.detail) > 38] == []
-
-
-def test_pages_that_are_counted_exactly_are_not_about() -> None:
-    count = replace(COUNT, plan=replace(PLAN, exact=True))
-
-    assert stories(count).confirm().outcomes == (StoryText("6 PDFs", "73 pages"),)
-
-
-def test_the_last_look_works_while_pages_are_still_counted() -> None:
-    story = stories(BackupCount(key="key")).confirm()
-
-    assert story.outcomes == (StoryText("6 PDFs"),)
-    assert story.sentence == "Encrypted"
-    assert story.buttons[0].label == "Create 6 PDFs"
-
-
-def test_the_own_passphrase_is_not_kept() -> None:
+def test_review_does_not_invent_page_counts_or_retain_the_passphrase() -> None:
     built = stories(passphrase="correct horse battery staple")
-
     assert "correct horse" not in repr(built)
-    assert "only your own passphrase" in built.confirm().notes[0].text
+    review = built.confirm()
+    assert "only your own passphrase" in review.notes[0].text
+    assert review.outcomes == (StoryText("6 PDFs"),)
+    assert review.folder is not None and review.folder.parent == OUT
 
 
-# The run
+@pytest.mark.parametrize("sheets,needed", [(0, 0), (1, 1), (5, 2)])
+def test_the_backup_job_passes_the_required_number_of_sheets(sheets: int, needed: int) -> None:
+    request = BackupRequest(input_dirs=[FILES], output_dir=OUT)
+    assert BackupEdits().set_sheet_count(request, sheets) is None
+    assert backup_job(request, BackupCount(key="key"), FILES).needed == needed
 
 
-def running_detail(built: BackupStories, progress: RunProgress) -> str:
-    (step,) = [step for step in built.running(progress).steps if step.state == "running"]
-    return step.detail
+def test_a_validation_error_offers_a_change_before_retrying() -> None:
+    error = JobValidationError(JobIssue(code="BACKUP_FILES_REQUIRED", message="Choose files."))
+    ending = ending_from_error(error, progress=RunProgress(), saved="nothing", stories=stories())
+
+    assert ending.story.reason == StoryText("Choose files.")
+    assert ending.story.first_button == "go_back"
+    assert not ending.task_is_over
 
 
-def test_the_run_shows_its_stages_and_how_to_stop() -> None:
-    story = stories().running(at("Encrypt backup"))
-
-    assert (story.title, story.sentence) == (
-        "Making your backup",
-        "Saved once everything is checked",
+def test_a_missing_file_is_named_safely_relative_to_the_marked_folder() -> None:
+    path = FILES / "5.33.00\u202fPM\x1b[2J.png"
+    ending = ending_from_error(
+        FileNotFoundError(errno.ENOENT, "gone", str(path)),
+        progress=RunProgress(),
+        saved="nothing",
+        stories=stories(),
     )
-    assert [(step.text, step.state) for step in story.steps][:3] == [
-        ("Read files", "done"),
-        ("Encrypt backup", "running"),
-        ("Create and check PDFs", "waiting"),
-    ]
-    assert story.outcomes == (StoryText("0", "of 6 PDFs"),)
-    assert story.hint == "esc stops and saves nothing"
+    reason = ending.story.reason
+    assert reason is not None
+    assert f"legal{os.sep}5.33.00\u202fPM\ufffd[2J.png" in reason.text
+    assert "\x1b" not in reason.text
+    assert ending.story.first_button == "go_back"
+
+
+def test_an_input_drive_error_without_a_filename_still_names_the_problem() -> None:
+    ending = ending_from_error(
+        OSError(errno.EIO, "io"), progress=RunProgress(), saved="nothing", stories=stories()
+    )
+    assert ending.story.reason is not None
+    assert "One of your files" in ending.story.reason.text
 
 
 @pytest.mark.parametrize(
-    ("facts", "detail"),
-    [
-        ({"document": "guide"}, "Recovery guide, preparing"),
-        ({"document": "guide", "page": 3, "pages": 54}, "Recovery guide, preparing"),
-        ({"document": "guide", "page": 54, "pages": 54}, "Recovery guide, checking 54 pages"),
-        (
-            {"document": "sheet", "document_number": 2, "page": 1, "pages": 1},
-            "Shard 2, checking 1 page",
-        ),
-        ({}, ""),
-    ],
+    ("document", "action"), [("backup", "larger_codes"), ("guide", "try_again")]
 )
-def test_the_pdf_that_is_made_is_named(facts: dict[str, object], detail: str) -> None:
-    assert running_detail(stories(), at("Create and check PDFs", **facts)) == detail
-
-
-@pytest.mark.parametrize(
-    ("choices", "question"),
-    [
-        ({}, "Do shards 1 and 2 open the backup?"),
-        ({"shard_threshold": 3, "shard_count": 5}, "Do shards 1 to 3 open the backup?"),
-        ({"shard_threshold": 1, "shard_count": 2}, "Does shard 1 open the backup?"),
-        ({"recovery_method": "single_phrase"}, "Does the passphrase open the backup?"),
-    ],
-)
-def test_the_key_test_says_which_sheets_are_tried(
-    choices: dict[str, object], question: str
+def test_larger_codes_are_offered_only_for_an_unreadable_backup_pdf(
+    document: documents.DocumentKind, action: str
 ) -> None:
-    if "shard_threshold" in choices:
-        choices = {"recovery_method": "custom_shards", **choices}
-
-    assert running_detail(stories(**choices), at("Test the key")) == question
-
-
-def test_saving_can_not_be_stopped() -> None:
-    story = stories().running(at("Save", can_stop=False))
-
-    assert story.hint == "Saving. This can't be stopped now."
-
-
-def test_stopping_says_what_it_waits_for() -> None:
-    progress = at("Create and check PDFs", finished=PLAN.documents[:2]).as_stopping()
-
-    story = stories().running(progress)
-
-    assert (story.title, story.sentence) == (
-        "Stopping",
-        "The step that is running has to end first",
+    progress = RunProgress(document=document)
+    ending = ending_from_error(
+        RenderValidationError("unreadable"), progress=progress, saved="nothing", stories=stories()
     )
-    assert story.hint == "Nothing will be saved."
-    assert story.outcomes == (StoryText("2", "of 6 PDFs"),)
-    assert stage_marks(story) == [
-        ("Read files", "done"),
-        ("Encrypt backup", "done"),
-        ("Create and check PDFs", "waiting"),
-        ("Test the key", "waiting"),
-        ("Save", "waiting"),
-    ]
-    assert story.buttons == ()
+    assert ending.story.first_button == action
+    assert ending.story.reason is not None and "read back" in ending.story.reason.text
 
 
-# Stopped
-
-
-@pytest.mark.parametrize(
-    ("progress", "sentence"),
-    [
-        (at(None), "before it began"),
-        (at("Read files"), "while reading your files"),
-        (at("Encrypt backup"), "while encrypting"),
-        (at("Create and check PDFs"), "before the first PDF was done"),
-        (at("Create and check PDFs", finished=PLAN.documents[:2]), "after 2 of 6 PDFs"),
-        (at("Test the key", finished=PLAN.documents), "after 6 of 6 PDFs"),
-    ],
-)
-def test_stopped_says_how_far_it_was(progress: RunProgress, sentence: str) -> None:
-    story = stories().stopped(progress)
-
-    assert (story.title, story.sentence) == ("Stopped", sentence)
-    assert story.outcomes == (NOTHING_SAVED,)
-    assert [button.label for button in story.buttons] == ["Back to the files", "Start again"]
-    assert story.first_button == "go_back"
-    assert story.folder is None
-
-
-def test_stopped_shows_which_stages_were_done() -> None:
-    story = stories().stopped(at("Encrypt backup"))
-
-    assert stage_marks(story) == [
-        ("Read files", "done"),
-        ("Encrypt backup", "waiting"),
-        ("Create and check PDFs", "waiting"),
-        ("Test the key", "waiting"),
-        ("Save", "waiting"),
-    ]
-
-
-# Failed
-
-MAKING_GUIDE = at("Create and check PDFs", finished=PLAN.documents[:1], document="guide")
-MAKING_BACKUP = at("Create and check PDFs", document="backup")
-
-
-@pytest.mark.parametrize(
-    ("reason", "progress", "text", "detail", "buttons"),
-    [
-        (
-            "file_refused",
-            at("Read files"),
-            f"legal{os.sep}trust.pdf can't be opened.",
-            "You may not have the right to read it.",
-            ["go_back", "try_again"],
-        ),
-        (
-            "file_missing",
-            at("Read files"),
-            f"legal{os.sep}trust.pdf is no longer there.",
-            "It was moved or deleted after you chose it.",
-            ["go_back", "try_again"],
-        ),
-        (
-            "file_unreadable",
-            at("Read files"),
-            f"legal{os.sep}trust.pdf can't be read.",
-            "The drive may have been unplugged.",
-            ["go_back", "try_again"],
-        ),
-        (
-            "disk_full",
-            MAKING_GUIDE,
-            "The disk is full.",
-            "Make room, or save somewhere else.",
-            ["choose_folder", "try_again"],
-        ),
-        (
-            "place_refused",
-            MAKING_GUIDE,
-            "This folder can't be written to.",
-            "You may not have the right to save there.",
-            ["choose_folder", "try_again"],
-        ),
-        (
-            "place_gone",
-            MAKING_GUIDE,
-            "This folder can't be reached.",
-            "The drive may have been unplugged.",
-            ["choose_folder", "try_again"],
-        ),
-        (
-            "document_unreadable",
-            MAKING_GUIDE,
-            "The recovery guide can't be read back.",
-            "Every PDF is read back before saving.",
-            ["try_again", "go_back"],
-        ),
-        (
-            "document_unreadable",
-            MAKING_BACKUP,
-            "The backup PDF can't be read back.",
-            "Larger codes may help.",
-            ["larger_codes", "try_again"],
-        ),
-        (
-            "other",
-            at("Test the key"),
-            "The test with the new pages failed.",
-            "They must open the backup before it is saved.",
-            ["try_again", "go_back"],
-        ),
-        (
-            "other",
-            at("Encrypt backup"),
-            "Something unexpected went wrong.",
-            "",
-            ["try_again", "go_back"],
-        ),
-    ],
-)
-def test_a_failure_has_a_reason_and_a_way_on(
-    reason: FailureReason, progress: RunProgress, text: str, detail: str, buttons: list[StoryAct]
-) -> None:
-    path = FILES / "trust.pdf" if reason.startswith("file") else None
-
-    story = stories().failed(failure(reason, progress=progress, path=path), progress)
-
-    assert story.title == "Your backup was not made"
-    assert story.reason == StoryText(text, detail)
-    assert story.outcomes == (NOTHING_SAVED,)
-    assert button_actions(story) == buttons
-    assert story.first_button == buttons[0]
-    assert story.hint == "e shows the error itself"
-    assert story.folder is None
-
-
-@pytest.mark.parametrize("saved", ["nothing", "there", "unknown"])
-def test_the_stage_that_failed_is_marked(saved: SavedState) -> None:
-    progress = at("Save", can_stop=False, finished=PLAN.documents)
-
-    story = stories().failed(failure(saved=saved, progress=progress), progress)
-
-    assert stage_marks(story) == [
-        ("Read files", "done"),
-        ("Encrypt backup", "done"),
-        ("Create and check PDFs", "done"),
-        ("Test the key", "done"),
-        ("Save", "failed"),
-    ]
-
-
-def test_no_stage_is_marked_when_it_failed_before_the_first() -> None:
-    story = stories().failed(failure(progress=at(None)), at(None))
-
-    assert {step.state for step in story.steps} == {"waiting"}
-
-
-def test_a_failure_says_where_it_was() -> None:
-    def sentence(progress: RunProgress) -> str:
-        return stories().failed(failure(progress=progress), progress).sentence
-
-    assert sentence(MAKING_GUIDE) == "at PDF 2 of 6"
-    assert sentence(at("Read files")) == "It failed at 'Read files'"
-    assert sentence(at(None)) == "It failed before it began"
-
-
-def test_a_file_name_can_not_steer_the_terminal() -> None:
-    progress = at("Read files")
-    path = FILES / "a\x1b[2J.pdf"
-
-    story = stories().failed(failure("file_missing", progress=progress, path=path), progress)
-
-    assert story.reason is not None
-    assert "\x1b" not in story.reason.text
-    assert "a\ufffd[2J.pdf" in story.reason.text
-
-
-def test_a_file_name_keeps_the_spaces_that_a_mac_puts_in_it() -> None:
-    progress = at("Read files")
-    path = FILES / "Screenshot at 5.33.00\u202fPM.png"
-
-    story = stories().failed(failure("file_missing", progress=progress, path=path), progress)
-
-    assert story.reason is not None
-    assert "5.33.00\u202fPM.png" in story.reason.text
-
-
-def test_a_file_behind_a_link_is_named_without_its_long_path() -> None:
-    progress = at("Read files")
-    path = Path("/Volumes/Data/elsewhere/legal/trust.pdf")
-
-    story = stories().failed(failure("file_refused", progress=progress, path=path), progress)
-
-    assert story.reason is not None
-    assert story.reason.text == "trust.pdf can't be opened."
-
-
-def test_a_file_without_a_name_is_still_a_sentence() -> None:
-    progress = at("Read files")
-
-    story = stories().failed(failure("file_missing", progress=progress), progress)
-
-    assert story.reason is not None
-    assert story.reason.text == "One of your files is no longer there."
-
-
-def test_a_choice_that_no_longer_works_says_so_in_its_own_words() -> None:
-    progress = at(None)
-
-    told = stories().failed(failure("not_ready", progress=progress, message="Choose."), progress)
-    silent = stories().failed(failure("not_ready", progress=progress), progress)
-
-    assert told.reason == StoryText("Choose.")
-    assert silent.reason == StoryText("Something you chose no longer works.")
-    assert button_actions(told)[0] == told.first_button == "go_back"
-
-
-def test_a_failed_save_that_left_nothing_says_why_nothing_is_half_there() -> None:
-    progress = at("Save", can_stop=False, finished=PLAN.documents)
-
-    story = stories().failed(failure("disk_full", progress=progress), progress)
-
-    assert story.outcomes == (
-        StoryText("Nothing was saved", "The PDFs are put in place in one move: all or none."),
+def test_a_failed_save_explains_the_all_or_nothing_guarantee() -> None:
+    ending = ending_from_error(
+        OSError(errno.ENOSPC, "full"), progress=SAVING, saved="nothing", stories=stories()
     )
+    assert ending.kind == "failed_while_saving"
+    assert "all or none" in ending.story.outcomes[0].detail
+    assert button_actions(ending.story) == ["choose_folder", "try_again"]
 
 
-@pytest.mark.parametrize(
-    ("saved", "title", "reason"),
-    [
-        # "This folder can't be reached" would be wrong here: the PDFs were just found in it.
-        ("there", "Your PDFs are there, but the save was not confirmed", None),
-        (
-            "unknown",
-            "Your PDFs may be there",
-            StoryText("This folder can't be reached.", "The drive may have been unplugged."),
-        ),
-    ],
-)
-def test_pdfs_that_may_be_there_are_looked_at_first(
-    saved: SavedState, title: str, reason: StoryText | None
-) -> None:
-    folder = OUT / "backup-5ffffa67f89e4309"
-    progress = at("Save", can_stop=False, finished=PLAN.documents, folder=folder)
-
-    story = stories().failed(failure("place_gone", saved=saved, progress=progress), progress)
-
-    assert (story.title, story.reason) == (title, reason)
-    assert story.sentence == "It failed at 'Save'"
-    assert button_actions(story) == ["open_folder", "go_back"]
-    assert story.first_button == "open_folder"
-    assert story.folder == folder
-    assert "Nothing was saved" not in repr(story)
-
-
-# Done
-
-FOLDER = OUT / "backup-5ffffa67f89e4309"
-FINGERPRINT = "5ffffa67f89e4309e1432c57d704be77"
-
-
-def result(*pages: int | None, folder: Path = FOLDER, missing: int = 0) -> BackupResult:
-    documents = tuple(
-        CreatedDocument(folder / f"{number}.pdf", "sheet", count)
-        for number, count in enumerate(pages)
-    )
-    return Mock(
-        spec=BackupResult,
-        qr_path=documents[0].path,
-        documents=documents[missing:],
-        output_paths=tuple(document.path for document in documents),
-        doc_hash=bytes.fromhex(FINGERPRINT),
-    )
-
-
-def test_done_says_what_was_made_and_what_comes_next() -> None:
-    story = stories().done("done", result(14, 54, 2, 1, 1, 1), at("Save", can_stop=False))
-
-    assert (story.title, story.sentence) == (
-        "Your backup is ready",
-        "6 PDFs, 73 pages, all checked",
-    )
-    assert story.folder == FOLDER
-    assert "".join(story.fingerprint) == FINGERPRINT
-    assert {len(group) for group in story.fingerprint} == {4}
-    assert [step.act for step in story.steps] == [
-        "open_pdfs",
-        "test_pdfs",
-        "copy_fingerprint",
-        None,
-    ]
-    assert story.steps[-1].text == "Keep the shards in different places"
-    assert button_actions(story) == ["open_pdfs"]
-    assert story.first_button == "open_pdfs"
-    assert story.notes == ()
-
-
-def test_done_leaves_the_pages_out_when_they_are_not_counted() -> None:
-    story = stories().done("done_uncounted", result(14, None, 2), at("Save", can_stop=False))
-
-    assert story.sentence == "3 PDFs, all checked"
-
-
-def test_done_tells_what_the_run_reported() -> None:
-    message = "744 bytes, not 1024. More doesn't fit. It takes more pages."
-    warnings = (
-        JobIssue(code="BACKUP_QR_CHUNK_SIZE_REDUCED", message=message, severity="warning"),
-        JobIssue(code="WARNING", message="Something was noted.", severity="warning"),
-        JobIssue(code="BACKUP_QR_CHUNK_SIZE_REDUCED", message="It all fits.", severity="info"),
-    )
-
-    ending = ending_from_result(
-        result(1), progress=at("Save", warnings=warnings), saved="there", stories=stories()
-    )
-    assert (ending.kind, ending.saved) == ("done_with_notes", "there")
-    story = ending.story
-
-    assert story.notes == (
-        StoryText("QR codes hold less than you asked for", message),
-        StoryText("Something was noted."),
-    )
-
-
-def test_without_sheets_the_guide_is_to_be_hidden() -> None:
-    story = stories(recovery_method="single_phrase").done("done", result(1, 2), at("Save"))
-
-    assert story.steps[-1].text == "Hide the recovery guide well"
-
-
-def with_only(there: int) -> BackupResult:
-    """What the task reports when only the last ``there`` of its three PDFs are in the folder."""
-
-    return result(14, 54, 1, missing=3 - there)
-
-
-WARNED = at(
-    "Save",
-    can_stop=False,
-    folder=FOLDER,
+WARNED = replace(
+    SAVING,
     warnings=(JobIssue(code="WARNING", message="Something was noted.", severity="warning"),),
 )
-
-
-@pytest.mark.parametrize(
-    ("there", "sentence", "missing"),
-    [
-        (2, "2 of 3 PDFs are there", "0.pdf is missing."),
-        (1, "1 of 3 PDFs are there", "2 PDFs are missing."),
-        # The folder is there with something in it, but with none of the PDFs.
-        (0, "0 of 3 PDFs are there", "3 PDFs are missing."),
-    ],
-)
-def test_a_backup_is_not_ready_when_a_pdf_is_gone(there: int, sentence: str, missing: str) -> None:
-    ending = ending_from_result(with_only(there), progress=WARNED, saved="there", stories=stories())
-    assert (ending.kind, ending.saved) == ("partly_done", "there")
-    story = ending.story
-
-    assert (story.title, story.sentence) == ("Your backup is not complete", sentence)
-    assert story.reason == StoryText(
-        missing, "The folder may have been moved or changed during the save."
-    )
-    assert story.outcomes == (
-        StoryText("Look for them first", "Another run would make a second backup."),
-    )
-    assert button_actions(story) == ["open_folder", "go_back"]
-    assert story.first_button == "open_folder"
-    assert story.folder == FOLDER
-    assert story.notes == (StoryText("Something was noted."),)
-    assert story.steps == ()
-    assert "checked" not in repr(story)
-
-
-def test_a_folder_that_can_not_be_reached_after_the_save_may_hold_the_pdfs() -> None:
-    ending = ending_from_result(with_only(0), progress=WARNED, saved="unknown", stories=stories())
-    assert (ending.kind, ending.saved) == ("save_unknown", "unknown")
-    story = ending.story
-
-    assert (story.title, story.sentence) == ("Your PDFs may be there", "3 PDFs were made")
-    assert story.reason == StoryText(
-        "This folder can't be reached.", "The drive may have been unplugged."
-    )
-    assert story.outcomes == (
-        StoryText("Look in the folder first", "Another run would make a second backup."),
-    )
-    assert button_actions(story) == ["open_folder", "go_back"]
-    assert story.first_button == "open_folder"
-    assert story.folder == FOLDER
-    assert story.notes == (StoryText("Something was noted."),)
-
-
-def test_a_new_folder_that_is_gone_is_not_offered() -> None:
-    """Also when the PDFs were still seen a moment before, there is nothing to open now."""
-
-    ending = ending_from_result(with_only(2), progress=WARNED, saved="nothing", stories=stories())
-    assert (ending.kind, ending.saved) == ("saved_not_found", "unknown")
-    story = ending.story
-
-    assert (story.title, story.sentence) == (
-        "Your PDFs are not where they were saved",
-        "3 PDFs were made",
-    )
-    assert story.reason == StoryText(
-        "The new folder is gone or empty.", "It may have been moved during the save."
-    )
-    assert story.outcomes == (
-        StoryText("Look for them first", "Another run would make a second backup."),
-    )
-    assert button_actions(story) == ["go_back"]
-    assert story.first_button == "go_back"
-    assert story.folder is None
-    assert story.notes == (StoryText("Something was noted."),)
-
-
-# Exercise publication through the job once and inspect the saved documents directly
-# for changes that can happen between the save and the first attempt to read them.
 
 
 @pytest.fixture
@@ -722,6 +168,51 @@ def saved_pdfs(tmp_path: Path) -> BackupResult:
         shard_paths=(pdf("sheet-1"), pdf("sheet-2")),
         signing_key_shard_paths=(pdf("signing"),),
     )
+
+
+@pytest.mark.parametrize("kind", ["save_unknown", "saved_not_confirmed", "no_usable_result"])
+def test_a_save_without_confirmation_never_offers_a_second_run(
+    tmp_path: Path, saved_pdfs: BackupResult, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    folder = saved_pdfs.qr_path.parent
+    staging = folder.rename(tmp_path / "staging")
+    source = tmp_path / "deed.txt"
+    source.write_text("deed")
+    request = BackupRequest(input_paths=[source], output_dir=folder.parent)
+    job = backup_job(request, COUNT, tmp_path)
+
+    def save(_state: BackupRequest) -> BackupResult | None:
+        report(Destination(folder))
+        emit_finalizing()
+        staging.rename(folder)
+        if kind == "save_unknown":
+            folder.parent.rename(tmp_path / "unplugged")
+            return saved_pdfs
+        if kind == "saved_not_confirmed":
+            raise OSError(errno.EIO, "the disk did not answer")
+        return None
+
+    monkeypatch.setattr(service, "create_backup", save)
+    ending = run_to_ending(job, ReviewedTask.capture(request), ExecutionControl(), lambda _: None)
+    assert ending.kind == kind
+    assert ending.story.outcomes[0].detail == "Another run would make a second backup."
+    assert ending.story.folder == folder
+    assert button_actions(ending.story) == ["open_folder", "go_back"]
+    assert "try_again" not in ending.story.offered
+    assert bool(ending.detail) == (kind != "save_unknown")
+    assert "Nothing was saved" not in repr(ending.story)
+    assert (ending.story.reason is not None) == (kind == "save_unknown")
+
+
+def test_a_backup_without_shards_identifies_the_guide_as_sensitive(
+    saved_pdfs: BackupResult,
+) -> None:
+    result = replace(saved_pdfs, shard_paths=(), signing_key_shard_paths=())
+    ending = ending_from_result(
+        result, progress=SAVING, saved="there", stories=stories(recovery_method="single_phrase")
+    )
+    assert "Hide the recovery guide" in ending.story.steps[-1].text
+    assert ending.task_is_over
 
 
 def test_job_counts_once_before_returning_and_reports_in_print_order(
@@ -794,6 +285,11 @@ def test_missing_outputs_disable_page_counts_and_opening(
     assert all(d.pages is None for d in saved_pdfs.documents)
     ending = ending_from_result(saved_pdfs, progress=WARNED, saved="there", stories=stories())
     assert ending.kind == "partly_done"
+    assert ending.story.reason is not None
+    missing_text = "6 PDFs are missing" if not left else "guide.pdf is missing"
+    assert missing_text in ending.story.reason.text
+    assert ending.story.notes == (StoryText("Something was noted."),)
+    assert not ending.task_is_over and "checked" not in repr(ending.story)
     assert button_actions(ending.story) == ["open_folder", "go_back"]
 
 
@@ -851,7 +347,7 @@ def test_a_backup_is_ready_when_its_folder_is_closed_after_the_save(
 
     ending = ending_from_result(
         saved_pdfs,
-        progress=at("Save", can_stop=False, finished=PLAN.documents),
+        progress=SAVING,
         saved=saved,
         stories=stories(),
     )

@@ -43,21 +43,10 @@ def scans(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
-async def test_a_good_page_says_which_one_it_is_and_the_dialog_answers_yes(scans: Path) -> None:
-    scan_of(scans / "p [red].pdf", (BACKUP, 3))
-    async with open_check() as dialog:
-        await dialog.test_a_page("p [red].pdf")
-        await dialog.wait_to_see(
-            "This page is good", "It belongs to this backup", "Backup, page 3 of 10", "All 9 codes"
-        )
-        await dialog.press("escape")
-        assert await dialog.answer() is True
-
-
 async def test_another_page_can_follow_and_the_last_one_counts(scans: Path) -> None:
     scan_of(scans / "sheet.pdf", (SHEET, 1))
     scan_of(scans / "guide.pdf", (BACKUP.with_name("recovery_document.pdf"), 1))
-    async with open_check() as dialog:
+    async with open_check(papers=papers_of(1, 2, 3)) as dialog:
         await dialog.test_a_page("sheet.pdf")
         await dialog.wait_to_see("This shard is good", "Shard 1 of 3")
         await dialog.press("enter")
@@ -67,7 +56,9 @@ async def test_another_page_can_follow_and_the_last_one_counts(scans: Path) -> N
         await dialog.wait_until_gone("Which scan?")
         assert dialog.sees("This shard is good")
         await dialog.test_a_page("guide.pdf")
-        await dialog.wait_to_see("No codes found")
+        await dialog.desk.until(
+            lambda: dialog.desk.text.count("× No codes found") == 2, "result and paper caption"
+        )
         assert not dialog.sees("Shard 1 of 3")
         await dialog.press("escape")
         assert await dialog.answer() is False
@@ -89,16 +80,6 @@ async def test_the_picture_shows_each_page_of_the_scan_with_what_was_found(scans
         (last,) = (shown for shown in papers if shown.full is not None)
         assert last.paper.number == 10 and last.page is not None and last.full is not None
         assert 0 < len(last.page.codes) < len(last.full.codes)
-
-
-async def test_a_scan_without_codes_is_a_plain_paper_that_says_so(scans: Path) -> None:
-    scan_of(scans / "guide.pdf", (BACKUP.with_name("recovery_document.pdf"), 1))
-    async with open_check(papers=papers_of(1, 2, 3)) as dialog:
-        await dialog.test_a_page("guide.pdf")
-        # Once in the words and once below the paper.
-        await dialog.desk.until(
-            lambda: dialog.desk.text.count("× No codes found") == 2, "the words below the paper"
-        )
 
 
 async def test_a_design_that_can_not_be_read_changes_nothing_about_the_test(scans: Path) -> None:
@@ -213,7 +194,7 @@ async def test_from_the_result_a_scanned_page_of_the_new_backup_is_tested(
     def real_pdfs(result: BackupResult) -> BackupResult:
         return replace(result, qr_path=BACKUP, shard_paths=SAVED.documents[1:], doc_hash=None)
 
-    scan_of(scans / "page.pdf", (BACKUP, 10))
+    scan_of(scans / "p [red].pdf", (BACKUP, 10))
     async with open_run(held_backup(some_records(tmp_path))) as run:
         run.run.afterwards = real_pdfs
         await run.finish("Your backup is ready")
@@ -222,9 +203,14 @@ async def test_from_the_result_a_scanned_page_of_the_new_backup_is_tested(
         await run.press("enter")
         await run.wait_for_picker("Which scan?")
         await run.press("slash")
-        await run.type("page.pdf")
+        await run.type("p [red].pdf")
         await run.press("enter")
-        await run.wait_to_see("This page is good", "Backup, page 10 of 10", "All 4 codes read")
+        await run.wait_to_see(
+            "This page is good",
+            "It belongs to this backup",
+            "Backup, page 10 of 10",
+            "All 4 codes read",
+        )
         assert run.ticks == []
         await run.press("escape")
         await run.desk.until(lambda: len(run.ticks) == 1, "the tick")

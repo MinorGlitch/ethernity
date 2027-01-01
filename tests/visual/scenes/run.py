@@ -97,7 +97,7 @@ def _failed(before: str, error: Callable[[Path], Exception]) -> Callable[[Size],
         async with pictured_run(size) as run:
             await run.start()
             await run.go_before(before)
-            run.run.error = error(run.state.input_paths[0].parent)
+            run.run.error = error(run.host.tasks.backup.input_paths[0].parent)
             await run.go_to_the_end()
             return await photograph(run.desk)
 

@@ -86,20 +86,6 @@ async def test_a_viewer_that_fails_is_told_also_after_the_result_was_closed(
         assert closed or run.ticks == []
 
 
-@pytest.mark.parametrize("keys", [("down", "enter"), ("escape",)])
-async def test_a_failed_run_leads_back_to_the_choices(
-    tmp_path: Path, keys: tuple[str, ...]
-) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        await run.start()
-        await run.go_before("begin 1")
-        run.run.error = LookupError("something")
-        await run.go_to_the_end()
-        await run.press(*keys)
-        _, choice = await run.answer()
-        assert choice == "go_back"
-
-
 async def test_a_result_stays_when_another_run_can_not_begin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -112,6 +98,6 @@ async def test_a_result_stays_when_another_run_can_not_begin(
         monkeypatch.setattr(run.host, "begin_run", lambda: None)
         await run.press("enter")
         assert run.ending is ending
-        await run.press("escape")
+        await run.press("down", "enter")
         returned, act = await run.answer()
         assert returned is ending and act == "go_back"

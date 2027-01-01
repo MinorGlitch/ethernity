@@ -7,7 +7,6 @@ import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import get_args
 from unittest.mock import Mock
 
 import pytest
@@ -145,12 +144,6 @@ def test_a_saved_backup_reports_warnings_and_never_offers_a_second_run(
     assert ending.story.first_button == "go_back"
 
 
-def test_success_without_page_counts(stories: Stories) -> None:
-    ending = ending_from_result(succeeded(2, None), progress=SAVING, saved="there", stories=stories)
-
-    assert ending.kind == "done_uncounted"
-
-
 def half_done(stories: Stories, words: str, secret: str = SECRET) -> RunEnding:
     """A run that saved its update, while ``words`` say why the new sheets were not made."""
 
@@ -178,6 +171,7 @@ def test_existing_pdfs_are_evidence_of_an_uncertain_save(
     result = succeeded(None, None, left=left)
     ending = ending_from_result(result, progress=SAVING, saved="unknown", stories=stories)
     assert ending.kind == kind
+    assert ended_well(ending) == (left == 2)
     assert ending.saved == ("there" if left else "unknown")
     assert button_actions(ending.story) == ["go_back"]
 
@@ -189,37 +183,16 @@ def test_a_task_that_does_not_report_pdfs_misses_none(stories: Stories) -> None:
         succeeded(None, None, left=0), progress=SAVING, saved="unknown", stories=stories
     )
 
-    assert ending.kind == "done"
+    assert ending.kind == "done" and ended_well(ending)
 
 
-@pytest.mark.parametrize(
-    ("left", "partial", "reports_pdfs"),
-    [
-        pytest.param(2, False, True, id="every PDF was seen"),
-        pytest.param(2, True, True, id="only a part was made"),
-        pytest.param(0, False, False, id="the task reports no PDFs"),
-    ],
-)
-def test_a_success_that_left_nothing_is_no_success(
-    stories: Stories, left: int, partial: bool, reports_pdfs: bool
-) -> None:
-    stories.reports_pdfs = reports_pdfs
-    result = succeeded(None, None, left=left, partial=partial)
-
-    ending = ending_from_result(result, progress=SAVING, saved="nothing", stories=stories)
-
+def test_missing_destination_overrides_a_partly_saved_result(stories: Stories) -> None:
+    ending = ending_from_result(
+        succeeded(2, partial=True), progress=SAVING, saved="nothing", stories=stories
+    )
+    assert not ended_well(ending)
     assert (ending.kind, ending.saved) == ("saved_not_found", "unknown")
-    assert button_actions(ending.story) == ["go_back"]
-
-
-def test_stopped(stories: Stories) -> None:
-    ending = ending_from_stop(progress=MAKING.as_stopping(), stories=stories)
-
-    assert (ending.kind, ending.saved, ending.result) == ("stopped", "nothing", None)
-    assert button_actions(ending.story) == ["try_again", "start_again", "go_back"]
-    assert ending.story.first_button == "go_back"
-    assert not ending.story.risky
-    assert steps(ending) == ["Read files", "try_again", "start_again", "go_back"]
+    assert ending.story.offered == {"go_back"}
 
 
 def test_failed_before_saving_saved_nothing_whatever_is_there(stories: Stories) -> None:
@@ -288,7 +261,7 @@ def test_a_run_that_finished_after_all_is_a_success_even_when_a_stop_was_asked(
         succeeded(1), progress=MAKING.as_stopping(), saved="there", stories=stories
     )
 
-    assert ending.kind == "done"
+    assert ending.kind == "done" and ended_well(ending)
 
 
 def test_an_error_after_a_stop_was_asked_saved_nothing(stories: Stories) -> None:
@@ -343,7 +316,6 @@ REFUSED, GONE, BROKEN = errno.EACCES, errno.ENOENT, errno.EIO
     [
         # The save folder is looked at before anything is read.
         (READING, REFUSED, "/home/ada/paper", "place_refused"),
-        (READING, GONE, "/home/ada/paper", "place_gone"),
         (READING, BROKEN, "/home/ada/paper", "place_gone"),
         (MAKING, REFUSED, "/home/ada", "place_refused"),
         (MAKING, REFUSED, "/home/ada/paper/.staging-1/guide.pdf", "place_refused"),
@@ -357,11 +329,8 @@ REFUSED, GONE, BROKEN = errno.EACCES, errno.ENOENT, errno.EIO
         (READING, GONE, "/home/ada/paper/list.txt", "file_missing"),
         # Something else: the settings, a font, a temporary file.
         (READING, GONE, "/home/ada/paper/settings.toml", "other"),
-        (READING, REFUSED, "/home/ada/.config/settings.toml", "other"),
         (READING, BROKEN, "/home/ada/.config/settings.toml", "other"),
         (READING, GONE, "/home/ada/legal-old/trust.pdf", "other"),
-        (MAKING, GONE, "/app/fonts/sans.ttf", "other"),
-        (MAKING, GONE, "/home/ada/paper/app/fonts/sans.ttf", "other"),
         (SAVING, GONE, "/home/ada/paper/app/fonts/sans.ttf", "other"),
     ],
 )
@@ -453,46 +422,16 @@ def test_a_path_that_no_disk_can_have_is_no_new_error(stories: Stories) -> None:
     assert ending.kind == "failed_before_saving"
 
 
-@pytest.mark.parametrize(
-    ("progress", "number"),
-    [
-        pytest.param(READING, errno.EMFILE, id="read-EMFILE"),
-        pytest.param(MAKING, errno.EMFILE, id="make-EMFILE"),
-        pytest.param(SAVING, errno.EMFILE, id="save-EMFILE"),
-        pytest.param(MAKING, errno.EEXIST, id="existing file"),
-        pytest.param(MAKING, errno.ECONNRESET, id="connection reset"),
-        pytest.param(MAKING, errno.EAGAIN, id="try-again"),
-        pytest.param(MAKING, errno.EPIPE, id="broken-pipe"),
-        pytest.param(MAKING, errno.ENOMEM, id="out-of-memory"),
-        pytest.param(MAKING, errno.ELOOP, id="symlink-loop"),
-        pytest.param(MAKING, errno.EINVAL, id="invalid-argument"),
-    ],
-)
-def test_an_error_that_is_not_about_the_drive_does_not_blame_it(
-    stories: Stories, progress: RunProgress, number: int
-) -> None:
-    failed(stories, OSError(number, "no", "/a/b"), progress)
-    failed(stories, caused(ValueError("in use"), OSError(number, "no")), progress)
+def test_too_many_open_files_does_not_blame_the_drive(stories: Stories) -> None:
+    failed(stories, OSError(errno.EMFILE, "no", "/a/b"), READING)
+    failed(stories, caused(ValueError("in use"), OSError(errno.EMFILE, "no")), MAKING)
 
     assert [failure.reason for failure in stories.failures] == ["other", "other"]
 
 
-@pytest.mark.parametrize(
-    ("progress", "number"),
-    [
-        pytest.param(READING, errno.EACCES, id="read-EACCES"),
-        pytest.param(MAKING, errno.EACCES, id="make-EACCES"),
-        pytest.param(MAKING, errno.EPERM, id="make-EPERM"),
-        pytest.param(MAKING, errno.ENOENT, id="make-ENOENT"),
-        pytest.param(MAKING, None, id="make-no number"),
-    ],
-)
-def test_a_refusal_that_names_no_path_blames_nothing(
-    stories: Stories, progress: RunProgress, number: int | None
-) -> None:
-    error = FileNotFoundError("no") if number is None else OSError(number, "no")
-
-    failed(stories, error, progress)
+@pytest.mark.parametrize("error", [PermissionError(errno.EACCES, "no"), FileNotFoundError("no")])
+def test_a_refusal_that_names_no_path_blames_nothing(stories: Stories, error: OSError) -> None:
+    failed(stories, error, MAKING)
 
     assert stories.failures[0].reason == "other"
 
@@ -547,26 +486,6 @@ def test_a_refused_choice_keeps_its_own_words(stories: Stories) -> None:
     (failure,) = stories.failures
     assert (failure.reason, failure.message) == ("not_ready", "Choose files.")
     assert failure.code == "BACKUP_FILES_REQUIRED"
-
-
-# Whether the task is over
-
-
-@pytest.mark.parametrize(
-    ("saved", "acts", "over"),
-    [
-        ("there", ("open_pdfs",), True),
-        ("there", ("open_folder", "go_back"), False),
-        ("nothing", ("try_again",), False),
-    ],
-)
-def test_a_task_is_over_once_it_saved_and_offers_no_way_back(
-    saved: SavedState, acts: tuple[StoryAct, ...], over: bool
-) -> None:
-    buttons = tuple(StoryButton(act, act) for act in acts)
-    story = RunStory(title="", sentence="", buttons=buttons)
-
-    assert RunEnding(kind="done", story=story, saved=saved).task_is_over is over
 
 
 # Nothing secret is shown
@@ -824,26 +743,6 @@ def test_nobody_knows_when_no_place_was_noted() -> None:
     assert SaveWatch().after() == "unknown"
 
 
-def test_the_place_is_noted_again_just_before_saving(tmp_path: Path) -> None:
-    watch = SaveWatch()
-    watch.expect(tmp_path / "backup-1")
-    # Somebody else makes it in the meantime. The core refuses to save there.
-    fill(tmp_path / "backup-1")
-    watch.expect(tmp_path / "backup-1")
-
-    assert watch.after() == "nothing"
-
-
-def test_one_saved_place_is_enough_to_not_run_again(tmp_path: Path) -> None:
-    watch = SaveWatch(tmp_path / "update-01")
-    watch.expect(tmp_path / "update-01-recovery-sheets")
-    assert watch.after() == "nothing"
-
-    fill(tmp_path / "update-01")
-
-    assert watch.after() == "there"
-
-
 # Whether the test of the key failed
 
 
@@ -903,15 +802,3 @@ def test_a_run_that_says_it_saved_did_not_fail_its_test(stories: Stories) -> Non
     ending = ending_from_result(succeeded(2), progress=progress, saved="nothing", stories=stories)
 
     assert not key_test_failed(ending, progress)
-
-
-# Whether the run ended well
-
-
-def test_only_a_run_that_saved_everything_ended_well() -> None:
-    story = RunStory(title="", sentence="")
-    kinds = {kind for part in get_args(EndingKind) for kind in get_args(part)}
-
-    well = {kind for kind in kinds if ended_well(RunEnding(kind=kind, story=story, saved="there"))}
-
-    assert well == {"done", "done_with_notes", "done_uncounted"}

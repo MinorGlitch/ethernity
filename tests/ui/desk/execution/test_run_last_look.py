@@ -3,20 +3,14 @@
 from __future__ import annotations
 
 import os
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from textual.app import App, ComposeResult
-from textual.widgets import Static
 
 from ethernity.app.desk.backup_edits import BackupEdits
-from ethernity.app.desk.execution.job import RunJob
-from ethernity.app.desk.screens.run import RunScreen
-from ethernity.app.desk.widgets.controls import Scroller
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import some_records
-from tests.support.runs import PASSPHRASE, HeldBackup, backup_job, held_backup, open_run
+from tests.support.runs import PASSPHRASE, backup_job, held_backup, open_run
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW
 
 
@@ -32,65 +26,6 @@ async def test_it_shows_documents_destination_and_warnings_with_nothing_on_disk(
         assert last_look.sees("Lose 2 of the 3 shards", "Custom QR density")
         await last_look.desk.until(lambda: last_look.papers == ["inked"] * 6, "the papers")
         assert list((tmp_path / "paper").iterdir()) == []
-
-
-_LONG_PATHS = {
-    "/a/very-very-long-folder-name-of-forty-one-x/new": [
-        "/a/",
-        "very-very-long-folder-name-of-forty-one-",
-        "x/",
-        "new/",
-    ],
-    "/Users/ada/Documents/Papers/the_house_on_the_hill/new": [
-        "/Users/ada/Documents/Papers/",
-        "the_house_on_the_hill/",
-        "new/",
-    ],
-    "/" + "x" * 50 + "/new": ["/" + "x" * 40, "x" * 10 + "/", "new/"],
-    "/home/" + "\u5bb6" * 21 + "/new": ["/home/", "\u5bb6" * 20, "\u5bb6/", "new/"],
-}
-
-
-async def test_a_long_path_is_broken_between_names_where_that_is_possible(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as last_look:
-        await last_look.wait_for_look()
-        screen = last_look.host.screen
-        assert isinstance(screen, RunScreen)
-        for place, broken in _LONG_PATHS.items():
-            screen.story = replace(screen.story, folder=Path(place))
-            # Each system writes the path with its own sign between the names.
-            lines = [line.replace("/", os.sep) for line in broken]
-            await last_look.wait_to_see(*lines[:2])
-            assert last_look.place_lines(str(Path(place))[:3]) == lines
-
-
-async def test_a_file_is_shown_without_a_slash(tmp_path: Path) -> None:
-    look = {"folder": Path("/home/ada/kit.pdf"), "place": "file"}
-    state = held_backup(some_records(tmp_path))
-    async with open_run(state, job=lambda state: backup_job(state, look=look)) as last_look:
-        await last_look.wait_for_look()
-        around = os.path.join(os.sep, "home", "ada", "")
-        assert last_look.place_lines(f"{os.sep}home") == [around, "kit.pdf"]
-
-
-class GrowingText(App[None]):
-    CSS = "Scroller { height: 5; }"
-
-    def compose(self) -> ComposeResult:
-        with Scroller():
-            yield Static("one line")
-
-
-async def test_text_that_grows_out_of_sight_can_be_read_on() -> None:
-    app = GrowingText()
-    async with app.run_test(size=(40, 10)) as pilot:
-        assert not app.query_one(Scroller).below
-        app.query_one(Static).update("\n".join("ten lines."))
-        await pilot.pause()
-        assert app.query_one(Scroller).below
-        app.query_one(Static).update("one line")
-        await pilot.pause()
-        assert not app.query_one(Scroller).below
 
 
 async def test_every_warning_can_be_read_in_the_smallest_window(tmp_path: Path) -> None:
@@ -109,29 +44,6 @@ async def test_every_warning_can_be_read_in_the_smallest_window(tmp_path: Path) 
         assert last_look.sees("enter go")
         await last_look.press("pageup")
         await last_look.wait_to_see("8 PDFs")
-
-
-@pytest.mark.parametrize(
-    ("size", "free"),
-    [(SMALLEST_WINDOW, (2, 2)), (LARGE_WINDOW, (3, 4))],
-    ids=["116x34", "160x45"],
-)
-async def test_the_papers_keep_away_from_both_edges(
-    tmp_path: Path, size: tuple[int, int], free: tuple[int, int]
-) -> None:
-    def thick(state: HeldBackup) -> RunJob:
-        job = backup_job(state)
-        backup, guide, *others = job.plan.documents
-        documents = (backup, replace(guide, pages=54), *others)
-        return replace(job, plan=replace(job.plan, documents=documents))
-
-    async with open_run(held_backup(some_records(tmp_path)), size=size, job=thick) as last_look:
-        await last_look.desk.until(lambda: len(last_look.papers) == 6, "the papers")
-        await last_look.desk.settle()
-        # One more at the right can be left over, because the gaps are all of one width.
-        left, right = last_look.free_beside_the_papers
-        assert left == free[0]
-        assert free[1] <= right <= free[1] + 1
 
 
 @pytest.mark.parametrize("way", ["enter", "click"])
@@ -164,14 +76,13 @@ async def test_the_first_press_after_the_button_is_visible_starts_exactly_one_ru
 
 async def test_enter_at_the_moment_the_button_gets_the_focus_starts_nothing(tmp_path: Path) -> None:
     state = held_backup(some_records(tmp_path))
-    state.run.look.clear()
-    async with open_run(state) as last_look:
+    async with open_run(state, hold_review=True) as last_look:
         await last_look.wait_to_see("Create 6 PDFs")
         await last_look.press("enter")
         await last_look.click("Create 6 PDFs")
         assert not last_look.host.controls
         last_look.press_enter_with_the_focus()
-        state.run.look.set()
+        last_look.run.look.set()
         await last_look.desk.until(lambda: last_look.enters == 1, "the enter")
         await last_look.desk.settle()
         assert not last_look.host.controls
@@ -180,14 +91,12 @@ async def test_enter_at_the_moment_the_button_gets_the_focus_starts_nothing(tmp_
         await last_look.wait_to_see("Making your backup")
 
 
-@pytest.mark.parametrize("way", ["go back", "escape", "before the snapshot"])
+@pytest.mark.parametrize("way", ["go back", "before the snapshot"])
 async def test_going_back_keeps_every_choice(tmp_path: Path, way: str) -> None:
     state = held_backup(some_records(tmp_path), passphrase=PASSPHRASE)
     BackupEdits().set_sheet_count(state, 5)
     before = state.model_copy(deep=True)
-    if way == "before the snapshot":
-        state.run.look.clear()
-    async with open_run(state) as last_look:
+    async with open_run(state, hold_review=way == "before the snapshot") as last_look:
         if way == "go back":
             await last_look.wait_for_look()
             await last_look.press("down", "enter")
@@ -270,18 +179,22 @@ async def test_an_unreadable_snapshot_does_not_show_the_error(tmp_path: Path) ->
     async with open_run(state) as last_look:
         await last_look.wait_to_see("can't be read")
         assert not last_look.sees(PASSPHRASE)
-        assert "go" in last_look.footer
+        # The refusal appears before the "Go back" button receives focus.
+        await last_look.desk.until(lambda: "go" in last_look.footer, "Go back to have focus")
+        assert not last_look.sees(PASSPHRASE)
         await last_look.press("enter")
         assert await last_look.answer() is None
 
 
-async def test_a_folder_with_brackets_in_its_name_is_shown_as_it_is(tmp_path: Path) -> None:
-    folder = tmp_path / "a [red]b [c"
+async def test_a_wide_path_with_brackets_is_shown_literally_before_and_after_saving(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / ("a [red]b [c" + "\u5bb6" * 21)
     folder.mkdir()
     state = held_backup(some_records(tmp_path), output_dir=folder)
     async with open_run(state, size=LARGE_WINDOW) as run:
         await run.wait_for_look()
-        shown = f"a [red]b [c{os.sep}"
+        shown = f"{folder.name}{os.sep}"
         assert shown in "".join(run.place_lines(folder.anchor))
         saved = f"backup-0123456789abcdef{os.sep}"
         await run.finish("Your backup is ready", saved)

@@ -127,11 +127,11 @@ async def photograph(desk: Desk, *, at_work: Sequence[str] = ()) -> str:
     try:
         async with asyncio.timeout(PATIENCE):
             while True:
+                await desk.pilot.pause()
                 await desk.until(
                     lambda: all(work.is_finished or work.group in at_work for work in app.workers),
                     "the desk to finish its work",
                 )
-                await desk.settle()
                 before, now = now, app.export_screenshot(title="ethernity", simplify=True)
                 if now == before:
                     return now
