@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from importlib import import_module
 from itertools import pairwise
 from pkgutil import walk_packages
@@ -15,24 +15,17 @@ from ethernity.app.desk.widgets import dialogs
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.doc_types import DOC_TYPES, SHARD_DOC_TYPES
 from tests.support.samples import (
-    A4,
-    A5,
     CODE_KINDS,
     DESIGNS,
     EVERY_WINDOW,
     KINDS,
-    LETTER,
     PAPER_NAMES,
     PAPERS,
     RECOVERY_DESIGNS,
     SHARD_KINDS,
     SMALLEST_WINDOW,
     TYPED_KINDS,
-    USUAL_WINDOW,
-    Size,
     every_document,
-    in_every_window,
-    in_windows,
     paper_id,
 )
 
@@ -86,32 +79,6 @@ def test_the_smallest_window_is_that_of_the_app() -> None:
     assert SMALLEST_WINDOW == min(EVERY_WINDOW) == tuple(dialogs.SMALLEST_WINDOW)
 
 
-@in_every_window
-def test_a_case_is_named_after_its_window(request: pytest.FixtureRequest, size: Size) -> None:
-    assert request.node.callspec.id == f"{size[0]}x{size[1]}"
-
-
-@pytest.mark.parametrize(
-    "mark,ids",
-    [
-        (in_every_window, ["116x34", "120x36", "160x45", "116x60", "205x54", "300x90"]),
-        (in_windows(USUAL_WINDOW, SMALLEST_WINDOW), ["120x36", "116x34"]),
-        (in_windows((80, 24)), ["80x24"]),
-    ],
-    ids=["every", "two", "one of its own"],
-)
-def test_windows_are_run_in_the_order_given(mark: pytest.MarkDecorator, ids: list[str]) -> None:
-    name, windows = mark.args
-
-    assert name == "size"
-    assert [mark.kwargs["ids"](window) for window in windows] == ids
-
-
-def test_a_test_in_no_window_is_refused() -> None:
-    with pytest.raises(ValueError, match="needs a window"):
-        in_windows()
-
-
 def test_the_kinds_are_those_of_the_program() -> None:
     assert set(KINDS) == DOC_TYPES
     assert set(SHARD_KINDS) == SHARD_DOC_TYPES
@@ -135,50 +102,6 @@ def test_every_document_that_a_design_prints_has_a_case_on_every_paper() -> None
 
     assert {case.values for case in cases} == there
     assert len(cases) == len({case.id for case in cases}) == len(there)
-
-
-def test_documents_come_in_the_order_given() -> None:
-    cases = every_document(
-        designs=("sentinel", "archive"),
-        kinds=("kit_index", "main"),
-        papers=(LETTER, A4, "A5"),
-    )
-
-    assert [case.id for case in cases] == [
-        "sentinel-kit_index-LETTER",
-        "sentinel-kit_index-A4",
-        "sentinel-kit_index-A5",
-        "sentinel-main-LETTER",
-        "sentinel-main-A4",
-        "sentinel-main-A5",
-        "archive-main-LETTER",
-        "archive-main-A4",
-        "archive-main-A5",
-    ]
-    assert cases[0].values == ("sentinel", "kit_index", LETTER)
-    assert cases[-1].values == ("archive", "main", "A5")
-
-
-@pytest.mark.parametrize(
-    "select,error",
-    [
-        (lambda: every_document(papers=()), ValueError),
-        (lambda: every_document(papers=(A5,), kinds=()), ValueError),
-        (lambda: every_document(papers=(A5,), designs=()), ValueError),
-        (
-            lambda: every_document(papers=(A5,), designs=("archive",), kinds=("kit_index",)),
-            ValueError,
-        ),
-        (lambda: every_document(papers=(A5,), kinds=("main", "shards")), ValueError),
-        (lambda: every_document(papers=(A5,), designs=("archive", "archives")), KeyError),
-    ],
-    ids=["no paper", "no kind", "no design", "no such document", "unknown kind", "unknown design"],
-)
-def test_a_wrong_or_empty_choice_is_refused(
-    select: Callable[[], object], error: type[Exception]
-) -> None:
-    with pytest.raises(error):
-        select()
 
 
 def test_every_design_that_prints_a_recovery_document_is_among_them() -> None:

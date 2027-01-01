@@ -15,281 +15,239 @@
 
 import io
 import os
+import sys
 import tempfile
-import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
+import pytest
+
 from ethernity.jobs.shared import file_inputs
-from ethernity.jobs.shared.events import Event, FilesRead, event_session
+from ethernity.jobs.shared.events import FilesRead, event_session
 from ethernity.jobs.shared.file_inputs import directory_root_label, load_input_files
 
-
-def _changed(**names: object):
-    """Give names of the loader, such as its limits, other values for a while."""
-
-    return mock.patch.multiple(file_inputs, **names)
+pytestmark = pytest.mark.portability
 
 
-def _never_read(_plan: object) -> bytes:
-    raise AssertionError("should not read")
+@pytest.fixture
+def folder():
+    # Keep macOS's symlinked temporary ancestor. A load must accept it.
+    with tempfile.TemporaryDirectory() as name:
+        yield Path(name)
 
 
-def _typed(text: str):
-    """Put ``text`` on the standard input."""
+def _file(path: Path, data: bytes = b"data") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
 
-    return mock.patch("sys.stdin", new=io.StringIO(text))
+
+def _link(path: Path, target: Path) -> Path:
+    try:
+        path.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+    return path
 
 
-class TestInputFiles(unittest.TestCase):
-    def setUp(self) -> None:
-        # Not tmp_path: on macOS a folder above this one is a link, and a load must accept that.
-        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+def test_directory_root_label_accepts_filesystem_root():
+    label = directory_root_label(Path(Path.cwd().anchor or "/"))
+    assert label and "/" not in label and "\\" not in label
 
-    def _file(self, name: str, data: bytes = b"data") -> Path:
-        path = self.folder / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        return path
 
-    def _link(self, name: str, target: Path) -> Path:
-        link = self.folder / name
-        try:
-            link.symlink_to(target, target_is_directory=target.is_dir())
-        except OSError as exc:
-            self.skipTest(f"symlinks unavailable: {exc}")
-        return link
+def test_directory_root_label_windows_drive_fallback():
+    with mock.patch.object(Path, "resolve", return_value=PureWindowsPath("C:\\")):
+        assert directory_root_label(Path()) == "drive-c"
 
-    def test_directory_root_label_accepts_filesystem_root(self) -> None:
-        root_anchor = Path.cwd().anchor or "/"
-        label = directory_root_label(Path(root_anchor))
-        self.assertTrue(label)
-        self.assertNotIn("/", label)
-        self.assertNotIn("\\", label)
 
-    def test_directory_root_label_windows_drive_fallback(self) -> None:
-        path = mock.MagicMock()
-        path.expanduser.return_value = path
-        resolved = mock.MagicMock()
-        resolved.name = ""
-        resolved.anchor = "C:\\"
-        path.resolve.return_value = resolved
-        self.assertEqual(directory_root_label(path), "drive-c")
+def test_recursive_selection_preserves_root_whitespace_and_reports_each_file(folder):
+    name = " demo" if os.name == "nt" else " demo "
+    root = folder / name
+    paths = ["a.txt", *(f"nested/{i}.txt" for i in range(10))]
+    for relative in paths:
+        _file(root / relative)
 
-    def test_directory_recursion_and_relative_paths(self) -> None:
-        self._file("root/a.txt")
-        self._file("root/nested/b.txt")
-        root = self.folder / "root"
+    events = []
+    with event_session(events.append):
+        entries, base, origin, roots = load_input_files([], [root], None, allow_stdin=False)
 
-        entries, base, input_origin, input_roots = load_input_files(
-            [], [str(root)], None, allow_stdin=False
+    assert base == root.resolve()
+    assert (origin, roots) == ("directory", [name])
+    assert [entry.relative_path for entry in entries] == paths
+    assert events == [FilesRead(i) for i in range(1, 12)] + [FilesRead(i, 11) for i in range(11)]
+
+
+def test_directory_roots_preserve_duplicates_and_order(folder):
+    directories = [
+        _file(folder / name / "one.txt").parent for name in ("a/data", "b/files", "c/data")
+    ]
+    _, _, origin, roots = load_input_files([], directories, None, allow_stdin=False)
+    assert (origin, roots) == ("directory", ["data", "files", "data"])
+
+
+def test_mixed_origin_file_and_directory(folder):
+    single = _file(folder / "single.txt")
+    nested = _file(folder / "folder/nested.txt")
+    _, _, origin, roots = load_input_files([single], [nested.parent], None, allow_stdin=False)
+    assert (origin, roots) == ("mixed", ["folder"])
+
+
+@pytest.mark.parametrize(
+    "files,dirs,base,message",
+    [
+        (["f", "f"], [], None, "duplicate relative path"),
+        (["f"], [], "other", "outside base dir"),
+        ([], [], None, "no input files found"),
+        ([], ["f"], None, "input dir is not a directory"),
+    ],
+)
+def test_invalid_selections_fail_before_reading(folder, monkeypatch, files, dirs, base, message):
+    monkeypatch.chdir(folder)
+    _file(folder / "f")
+    (folder / "other").mkdir()
+    with pytest.raises(ValueError, match=message):
+        load_input_files(files, dirs, base, allow_stdin=False)
+
+
+@pytest.mark.parametrize("kind", ["file", "dir"])
+def test_missing_input_names_its_kind(folder, kind):
+    missing = [folder / "absent"]
+    with pytest.raises(FileNotFoundError, match=f"input {kind} not found"):
+        load_input_files(
+            missing if kind == "file" else [],
+            missing if kind == "dir" else [],
+            None,
+            allow_stdin=False,
         )
 
-        self.assertEqual(base, root.resolve())
-        self.assertEqual(input_origin, "directory")
-        self.assertEqual(input_roots, ["root"])
-        rels = [entry.relative_path for entry in entries]
-        self.assertEqual(rels, ["a.txt", "nested/b.txt"])
 
-    def test_directory_input_roots_preserve_leaf_whitespace(self) -> None:
-        root_label = " demo" if os.name == "nt" else " demo "
-        root = self._file(f"{root_label}/a.txt").parent
-
-        _entries, _base, _input_origin, input_roots = load_input_files(
-            [], [str(root)], None, allow_stdin=False
-        )
-
-        self.assertEqual(input_roots, [root_label])
-
-    def test_duplicate_relative_paths_error(self) -> None:
-        path = self._file("file.txt")
-        with self.assertRaisesRegex(ValueError, "duplicate relative path"):
-            load_input_files([str(path), str(path)], [], None, allow_stdin=False)
-
-    def test_base_dir_outside_error(self) -> None:
-        path = self._file("file.txt")
-        base = self.folder / "other"
-        base.mkdir()
-        with self.assertRaisesRegex(ValueError, "outside base dir"):
-            load_input_files([str(path)], [], str(base), allow_stdin=False)
-
-    def test_stdin_not_allowed(self) -> None:
-        with self.assertRaisesRegex(ValueError, "stdin input is not supported here"):
-            load_input_files(["-"], [], None, allow_stdin=False)
-
-    def test_no_input_files_found(self) -> None:
-        with self.assertRaisesRegex(ValueError, "no input files found"):
-            load_input_files([], [], None, allow_stdin=False)
-
-    def test_input_dir_not_found(self) -> None:
-        with self.assertRaisesRegex(FileNotFoundError, "input dir not found"):
-            load_input_files([], ["/no/such/dir"], None, allow_stdin=False)
-
-    def test_input_dir_not_directory(self) -> None:
-        path = self._file("file.txt")
-        with self.assertRaisesRegex(ValueError, "input dir is not a directory"):
-            load_input_files([], [str(path)], None, allow_stdin=False)
-
-    def test_input_file_not_found(self) -> None:
-        with self.assertRaisesRegex(FileNotFoundError, "input file not found"):
-            load_input_files(["/no/such/file"], [], None, allow_stdin=False)
-
-    def test_input_path_not_a_file(self) -> None:
-        with mock.patch("pathlib.Path.is_dir", return_value=False):
-            with self.assertRaisesRegex(ValueError, "input path is not a file"):
-                load_input_files([str(self.folder)], [], None, allow_stdin=False)
-
-    def test_rejects_symlinked_input_file(self) -> None:
-        link = self._link("link.txt", self._file("target.txt"))
-        with self.assertRaisesRegex(ValueError, "input path must not be a symlink"):
-            load_input_files([str(link)], [], None, allow_stdin=False)
-
-    def test_rejects_symlinked_input_dir(self) -> None:
-        target = self.folder / "target"
-        target.mkdir()
-        link = self._link("link", target)
-        with self.assertRaisesRegex(ValueError, "input dir must not be a symlink"):
-            load_input_files([], [str(link)], None, allow_stdin=False)
-
-    def test_rejects_symlinked_file_inside_input_dir(self) -> None:
-        input_dir = self.folder / "input"
-        input_dir.mkdir()
-        self._link("input/linked.txt", self._file("outside.txt"))
-        with self.assertRaisesRegex(ValueError, "input file must not be a symlink"):
-            load_input_files([], [str(input_dir)], None, allow_stdin=False)
-
-    def test_rejects_symlinked_base_dir(self) -> None:
-        path = self._file("target/file.txt")
-        base_link = self._link("base-link", path.parent)
-        with self.assertRaisesRegex(ValueError, "base dir must not be a symlink"):
-            load_input_files([str(path)], [], str(base_link), allow_stdin=False)
-
-    def test_empty_stdin_rejected(self) -> None:
-        with _typed(""), self.assertRaisesRegex(ValueError, "stdin input is empty"):
-            load_input_files(["-"], [], None, allow_stdin=True)
-
-    def test_duplicate_relative_path_from_stdin(self) -> None:
-        path = self._file("data.txt")
-        with _typed("stdin-data"):
-            with self.assertRaisesRegex(ValueError, "duplicate relative path 'data.txt'"):
-                load_input_files([str(path), "-"], [], None, allow_stdin=True)
-
-    def test_input_file_accepts_size_at_payload_bound(self) -> None:
-        path = self._file("big.bin", b"abcde")
-        with _changed(MAX_DECOMPRESSED_PAYLOAD_BYTES=5):
-            entries, _, _, _ = load_input_files([str(path)], [], None, allow_stdin=False)
-        self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0].relative_path, "big.bin")
-        self.assertEqual(entries[0].data, b"abcde")
-
-    def test_input_files_of_the_exact_cumulative_size_are_read_whole_and_in_order(self) -> None:
-        first, second = self._file("one.bin", b"abc"), self._file("two.bin", b"de")
-        with _changed(MAX_DECOMPRESSED_PAYLOAD_BYTES=5):
-            entries, _base, input_origin, input_roots = load_input_files(
-                [str(first), str(second)], [], None, allow_stdin=False
-            )
-        self.assertEqual([entry.data for entry in entries], [b"abc", b"de"])
-        self.assertEqual(input_origin, "file")
-        self.assertEqual(input_roots, [])
-
-    def test_input_file_rejects_size_over_payload_bound_before_read(self) -> None:
-        path = self._file("big.bin", b"abcde")
-        with _changed(MAX_DECOMPRESSED_PAYLOAD_BYTES=4, _read_planned_input_file=_never_read):
-            with self.assertRaisesRegex(ValueError, "MAX_DECOMPRESSED_PAYLOAD_BYTES"):
-                load_input_files([str(path)], [], None, allow_stdin=False)
-
-    def test_input_files_reject_cumulative_size_over_payload_bound_before_read(self) -> None:
-        first, second = self._file("one.bin", b"abc"), self._file("two.bin", b"def")
-        with _changed(MAX_DECOMPRESSED_PAYLOAD_BYTES=5, _read_planned_input_file=_never_read):
-            with self.assertRaisesRegex(ValueError, "MAX_DECOMPRESSED_PAYLOAD_BYTES"):
-                load_input_files([str(first), str(second)], [], None, allow_stdin=False)
-
-    def test_input_files_reject_manifest_file_count_before_read(self) -> None:
-        first, second = self._file("one.bin", b"a"), self._file("two.bin", b"b")
-        with _changed(MAX_MANIFEST_FILES=1, _read_planned_input_file=_never_read):
-            with self.assertRaisesRegex(ValueError, "MAX_MANIFEST_FILES"):
-                load_input_files([str(first), str(second)], [], None, allow_stdin=False)
-
-    def test_rejects_input_file_swapped_for_symlink_before_open(self) -> None:
-        path, target = self._file("input.txt", b"original"), self._file("target.txt", b"target")
-        real_open = os.open
-
-        def _swap_then_open(opened, flags):
-            path.unlink()
-            self._link("input.txt", target)
-            return real_open(opened, flags)
-
-        with mock.patch.object(file_inputs.os, "open", side_effect=_swap_then_open):
-            with self.assertRaisesRegex(
-                ValueError,
-                "input file must not be a symlink|input file changed while opening",
-            ):
-                load_input_files([str(path)], [], None, allow_stdin=False)
-
-    def test_stdin_rejects_cumulative_size_over_payload_bound(self) -> None:
-        path = self._file("one.bin", b"abc")
-        with _changed(MAX_DECOMPRESSED_PAYLOAD_BYTES=5), _typed("def"):
-            with self.assertRaisesRegex(ValueError, "MAX_DECOMPRESSED_PAYLOAD_BYTES"):
-                load_input_files([str(path), "-"], [], None, allow_stdin=True)
-
-    def test_stdin_counts_toward_manifest_file_bound(self) -> None:
-        path = self._file("one.bin", b"abc")
-        with _changed(MAX_MANIFEST_FILES=1), _typed("def"):
-            with self.assertRaisesRegex(ValueError, "MAX_MANIFEST_FILES"):
-                load_input_files([str(path), "-"], [], None, allow_stdin=True)
-
-    def test_commonpath_error_reports_different_roots(self) -> None:
-        left, right = self._file("left.txt"), self._file("right.txt")
-        different_drives = ValueError("different drives")
-        with mock.patch.object(file_inputs.os.path, "commonpath", side_effect=different_drives):
-            with self.assertRaisesRegex(ValueError, "different roots"):
-                load_input_files([str(left), str(right)], [], None, allow_stdin=False)
-
-    def test_invalid_utf8_relative_path_is_reported(self) -> None:
-        path = self._file("file.txt")
-        with _changed(normalize_path=mock.Mock(side_effect=ValueError("invalid utf8"))):
-            with self.assertRaisesRegex(ValueError, "not valid UTF-8"):
-                load_input_files([str(path)], [], None, allow_stdin=False)
-
-    def test_progress_updates_are_emitted(self) -> None:
-        for idx in range(11):
-            self._file(f"root/file-{idx}.txt")
-
-        events: list[Event] = []
-        with event_session(events.append):
-            entries, _, input_origin, input_roots = load_input_files(
-                [], [str(self.folder / "root")], None, allow_stdin=False
-            )
-
-        self.assertEqual(len(entries), 11)
-        self.assertEqual(input_origin, "directory")
-        self.assertEqual(input_roots, ["root"])
-        self.assertEqual(
-            events,
-            [FilesRead(i) for i in range(1, 12)] + [FilesRead(i, 11) for i in range(11)],
-        )
-
-    def test_mixed_origin_file_and_directory(self) -> None:
-        single = self._file("single.txt")
-        folder = self._file("folder/nested.txt").parent
-
-        _entries, _base, input_origin, input_roots = load_input_files(
-            [str(single)], [str(folder)], None, allow_stdin=False
-        )
-
-        self.assertEqual(input_origin, "mixed")
-        self.assertEqual(input_roots, ["folder"])
-
-    def test_directory_roots_preserve_duplicates_and_order(self) -> None:
-        first, second = self._file("a/data/one.txt").parent, self._file("b/data/two.txt").parent
-
-        _entries, _base, input_origin, input_roots = load_input_files(
-            [], [str(first), str(second)], None, allow_stdin=False
-        )
-
-        self.assertEqual(input_origin, "directory")
-        self.assertEqual(input_roots, ["data", "data"])
+def test_input_path_not_a_file(folder):
+    with (
+        mock.patch.object(Path, "is_dir", return_value=False),
+        pytest.raises(ValueError, match="input path is not a file"),
+    ):
+        load_input_files([folder], [], None, allow_stdin=False)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_rejects_symlinked_input_file(folder):
+    link = _link(folder / "link", _file(folder / "target.txt"))
+    with pytest.raises(ValueError, match="input path must not be a symlink"):
+        load_input_files([link], [], None, allow_stdin=False)
+
+
+def test_rejects_symlinked_input_dir(folder):
+    target = folder / "target"
+    target.mkdir()
+    link = _link(folder / "link", target)
+    with pytest.raises(ValueError, match="input dir must not be a symlink"):
+        load_input_files([], [link], None, allow_stdin=False)
+
+
+def test_rejects_symlinked_file_inside_input_dir(folder):
+    root = folder / "input"
+    root.mkdir()
+    _link(root / "linked.txt", _file(folder / "outside.txt"))
+    with pytest.raises(ValueError, match="input file must not be a symlink"):
+        load_input_files([], [root], None, allow_stdin=False)
+
+
+def test_rejects_symlinked_base_dir(folder):
+    path = _file(folder / "target/file.txt")
+    base = _link(folder / "base", path.parent)
+    with pytest.raises(ValueError, match="base dir must not be a symlink"):
+        load_input_files([path], [], base, allow_stdin=False)
+
+
+@pytest.mark.parametrize("contents", [(b"abcde",), (b"abc", b"de")])
+def test_exact_payload_limit_reads_all_files_in_order(folder, monkeypatch, contents):
+    monkeypatch.setattr(file_inputs, "MAX_DECOMPRESSED_PAYLOAD_BYTES", 5)
+    files = [_file(folder / f"{i}.bin", data) for i, data in enumerate(contents)]
+    entries, _, origin, roots = load_input_files(files[::-1], [], None, allow_stdin=False)
+    assert (origin, roots) == ("file", [])
+    assert [(entry.relative_path, entry.data) for entry in entries] == [
+        (file.name, data) for file, data in zip(files, contents, strict=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    "contents,limit,value",
+    [
+        ((b"abcde",), "MAX_DECOMPRESSED_PAYLOAD_BYTES", 4),
+        ((b"abc", b"def"), "MAX_DECOMPRESSED_PAYLOAD_BYTES", 5),
+        ((b"a", b"b"), "MAX_MANIFEST_FILES", 1),
+    ],
+)
+def test_limits_are_checked_before_reading(folder, monkeypatch, contents, limit, value):
+    files = [_file(folder / f"{i}.bin", data) for i, data in enumerate(contents)]
+    monkeypatch.setattr(file_inputs, limit, value)
+    with (
+        mock.patch.object(file_inputs, "_read_planned_input_file") as read,
+        pytest.raises(ValueError, match=limit),
+    ):
+        load_input_files(files, [], None, allow_stdin=False)
+    read.assert_not_called()
+
+
+def test_rejects_input_file_swapped_for_symlink_before_open(folder):
+    path = _file(folder / "input.txt", b"original")
+    target = _file(folder / "target.txt", b"target")
+    real_open = os.open
+
+    def swap_then_open(opened, flags):
+        path.unlink()
+        _link(path, target)
+        return real_open(opened, flags)
+
+    with (
+        mock.patch.object(file_inputs.os, "open", side_effect=swap_then_open),
+        pytest.raises(
+            ValueError, match="input file must not be a symlink|input file changed while opening"
+        ),
+    ):
+        load_input_files([path], [], None, allow_stdin=False)
+
+
+@pytest.mark.parametrize(
+    "allowed,message",
+    [(False, "stdin input is not supported here"), (True, "stdin input is empty")],
+)
+def test_rejects_disallowed_or_empty_stdin(monkeypatch, allowed, message):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    with pytest.raises(ValueError, match=message):
+        load_input_files(["-"], [], None, allow_stdin=allowed)
+
+
+def test_duplicate_relative_path_from_stdin(folder, monkeypatch):
+    file = _file(folder / "data.txt")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("stdin-data"))
+    with pytest.raises(ValueError, match="duplicate relative path 'data.txt'"):
+        load_input_files([file, "-"], [], None, allow_stdin=True)
+
+
+@pytest.mark.parametrize(
+    "limit,value", [("MAX_MANIFEST_FILES", 1), ("MAX_DECOMPRESSED_PAYLOAD_BYTES", 5)]
+)
+def test_stdin_counts_toward_limits(folder, monkeypatch, limit, value):
+    file = _file(folder / "one.bin", b"abc")
+    monkeypatch.setattr(file_inputs, limit, value)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("def"))
+    with pytest.raises(ValueError, match=limit):
+        load_input_files([file, "-"], [], None, allow_stdin=True)
+
+
+def test_commonpath_error_reports_different_roots(folder):
+    files = [_file(folder / "left.txt"), _file(folder / "right.txt")]
+    with (
+        mock.patch.object(os.path, "commonpath", side_effect=ValueError("different drives")),
+        pytest.raises(ValueError, match="different roots"),
+    ):
+        load_input_files(files, [], None, allow_stdin=False)
+
+
+def test_invalid_utf8_relative_path_is_reported(folder):
+    file = _file(folder / "file.txt")
+    with (
+        mock.patch.object(file_inputs, "normalize_path", side_effect=ValueError("invalid utf8")),
+        pytest.raises(ValueError, match="not valid UTF-8"),
+    ):
+        load_input_files([file], [], None, allow_stdin=False)

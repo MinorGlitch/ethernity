@@ -21,6 +21,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from ethernity.jobs.kit import printed, service as kit_module
 from ethernity.qr.codec import QrConfig, make_qr
 from tests import PROJECT_ROOT
@@ -247,6 +249,7 @@ class TestKitFlowHelpers(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does not fit"):
                     make_qr(b"A" * (size + 1), version=30, error=level)
 
+    @pytest.mark.slow
     def test_every_default_code_stays_within_version_30(self) -> None:
         size = kit_module.DEFAULT_KIT_CHUNK_SIZE
         payloads = printed.build_payloads(
