@@ -8,11 +8,6 @@ normalizes Rich's generated SVG IDs so local and CI renders remain comparable. U
 use the driver in `tests/support/desk.py`. Animations are off, and a picture is taken once the
 workers have finished and the screen has stopped changing.
 
-The evaluated `pytest-textual-snapshot` version `1.1.0` pins
-Syrupy 4.8, which requires pytest below 9, while this repository pins pytest 9.1.1. Keeping the
-small comparator in `tests/support/pictures.py` avoids downgrading the repository's test runner or
-adding an unsatisfiable dependency.
-
 ## Review workflow
 
 1. Run `uv run pytest tests/visual -n 2 -v`.
@@ -24,10 +19,10 @@ adding an unsatisfiable dependency.
    `uv run pytest tests/visual -v --update-tui-snapshots` to replace the baselines.
 5. Run `uv run pytest tests/visual -n 2 -v` again without the update flag.
 
-Each `test_desk_<name>.py` lists its pictures in `PICTURES` and checks them with `check_picture`
-from `tests/support/pictures.py`. `test_desk_pictures.py` reports a picture that is missing,
-listed twice or listed nowhere. The usual sizes are `116x34`, the smallest window that shows the
-app, `120x36` and `160x45`.
+Each module in `scenes/` lists its pictures in `PICTURES`. The single runner in
+`test_snapshots.py` checks ownership and compares every scene independently. To select a
+scene by name, run `uv run pytest tests/visual -k desk-home`. The snapshot comparison lives
+in `tests/support/snapshots.py`. The usual sizes are 116x34, 120x36 and 160x45.
 
 Page counts, run results and folder names are made up, so that a change of the printed pages does
 not change a picture. `check_picture` also fails when a picture shows the test passphrase.

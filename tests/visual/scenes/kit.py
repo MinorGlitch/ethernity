@@ -8,13 +8,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-import pytest
-
 from ethernity.jobs.kit import service
 from ethernity.jobs.kit.service import KitFileLook, KitPlace, KitRequest
-from tests.support.pictures import Picture, check_picture, photograph
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.screens import USUAL_NAME, OpenKit, kit_refused_at_the_end, open_kit
+from tests.support.snapshots import Picture, photograph
 
 
 @asynccontextmanager
@@ -77,8 +75,3 @@ PICTURES = [
         for size in (USUAL_WINDOW, LARGE_WINDOW)
     ),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

@@ -6,10 +6,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from ethernity.jobs.shared.issues import TaskIssue
-from tests.support.pictures import Picture, check_picture, photograph, pictured_backup
 from tests.support.samples import (
     LARGE_WINDOW,
     MANY_FILES,
@@ -19,6 +16,8 @@ from tests.support.samples import (
     Size,
 )
 from tests.support.screens import HeldBackupCount
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import pictured_backup
 
 _MANY = {"files": MANY_FILES, "chosen": tuple({name.split("/")[0]: 0 for name in MANY_FILES})}
 _OVER = {"files": TOO_MUCH, "chosen": tuple({name.split("/")[0]: 0 for name in TOO_MUCH})}
@@ -88,8 +87,3 @@ PICTURES = [
         "options-chip", USUAL_WINDOW, _new_backup("m", "down", "left", "escape", then="density:")
     ),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

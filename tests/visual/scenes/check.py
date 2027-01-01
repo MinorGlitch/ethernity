@@ -11,13 +11,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-import pytest
-
 from ethernity.app.desk.execution.endings import StoryText
 from ethernity.app.desk.execution.recovery_check import GeneratedRecoveryPassphraseRequired
 from ethernity.app.desk.printing.page_test import PageTest, TestedPaper as Paper
 from ethernity.app.desk.screens import check_dialog
-from tests.support.pictures import Picture, check_picture, photograph
 from tests.support.samples import DOUBLE_WINDOW, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.screens import (
     BACKUP,
@@ -30,6 +27,7 @@ from tests.support.screens import (
     saved_pdfs,
     scan_of,
 )
+from tests.support.snapshots import Picture, photograph
 from tests.support.waiting import wait_for_the_test
 
 _SCAN = "scan-of-monday.pdf"
@@ -227,8 +225,3 @@ PICTURES = [
         partial(_pdfs, "needs the passphrase", _NEEDS_PASSPHRASE, sheets=()),
     ),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_looked_at(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

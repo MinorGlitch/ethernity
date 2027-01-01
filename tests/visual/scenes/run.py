@@ -6,18 +6,11 @@ import errno
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-import pytest
-
 from ethernity.jobs.shared.events import QrReduced
 from ethernity.render.errors import RenderValidationError
-from tests.support.pictures import (
-    Picture,
-    check_picture,
-    photograph,
-    pictured_run,
-    unplugged_restore,
-)
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, UNREADABLE, USUAL_WINDOW, Size
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import pictured_run, unplugged_restore
 
 _SMALLER_CODES = QrReduced(requested=1024, effective=744, encrypted_bytes=9000)
 
@@ -159,8 +152,3 @@ PICTURES = [
     Picture("failed-page", USUAL_WINDOW, _failed("drawn 2", _bad_page)),
     Picture("failed-saving", USUAL_WINDOW, unplugged_restore(_drive_unplugged)),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

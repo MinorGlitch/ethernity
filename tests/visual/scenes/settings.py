@@ -5,12 +5,11 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from unittest import mock
 
-import pytest
-
 from ethernity.app.desk.app import DeskApp
-from tests.support.pictures import Picture, check_picture, home_with, photograph
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.screens import BUILT_IN, open_settings
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import home_with
 
 
 def _settings(
@@ -63,8 +62,3 @@ PICTURES = [
     ),
     Picture("settings-wrong", USUAL_WINDOW, _settings(chunk_size='"many"', wait="put the wrong")),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

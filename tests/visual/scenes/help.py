@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from unittest import mock
 
-import pytest
-
 from tests.support.desk import Desk, desk
-from tests.support.pictures import Picture, check_picture, photograph, pictured_restore
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import pictured_restore
 
 Take = Callable[[Size], Awaitable[str]]
 
@@ -45,8 +44,3 @@ PICTURES = [
     Picture("help-new", USUAL_WINDOW, _over_new_backup),
     Picture("help-restore", SMALLEST_WINDOW, _over_restore),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

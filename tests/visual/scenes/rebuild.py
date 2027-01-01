@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-import pytest
-
 from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
 from tests.support.new_place_tasks import RebuildDesk
 from tests.support.opened_backup import sheet, with_files, with_versions
-from tests.support.pictures import PICTURED, Picture, check_picture, photograph, pictured_rebuild
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import PICTURED, pictured_rebuild
 
 Take = Callable[[Size], Awaitable[str]]
 
@@ -114,8 +113,3 @@ PICTURES = [
         for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
     ),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

@@ -5,11 +5,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-import pytest
-
 from ethernity.jobs.shared.issues import TaskIssue
 from tests.support.opened_backup import locked_snapshot, sheet, with_files, with_versions
-from tests.support.pictures import PICTURED, Picture, check_picture, photograph, pictured_restore
 from tests.support.samples import (
     DOUBLE_WINDOW,
     LARGE_WINDOW,
@@ -18,6 +15,8 @@ from tests.support.samples import (
     USUAL_WINDOW,
     Size,
 )
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import PICTURED, pictured_restore
 
 Take = Callable[[Size], Awaitable[str]]
 
@@ -166,8 +165,3 @@ PICTURES = [
     *(Picture("restore-done", size, _done) for size in (USUAL_WINDOW, LARGE_WINDOW)),
     Picture("done-unsigned", USUAL_WINDOW, _done_unsigned),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

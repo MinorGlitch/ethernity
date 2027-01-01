@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-import pytest
-
 from ethernity.app.desk.defaults import load_saved_settings
 from ethernity.app.desk.file_rows import FolderListing, list_folder
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
@@ -14,7 +12,6 @@ from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import desk
 from tests.support.opened_backup import MadeUp, open_backup, open_snapshot
-from tests.support.pictures import Picture, check_picture, home_with, photograph
 from tests.support.samples import (
     DOUBLE_WINDOW,
     LARGE_WINDOW,
@@ -23,6 +20,8 @@ from tests.support.samples import (
     USUAL_WINDOW,
     Size,
 )
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import home_with
 
 
 def _tasks(*, holding: bool) -> TaskModels:
@@ -107,8 +106,3 @@ PICTURES = [
     Picture("too-small", (115, 34), _too_small),
     Picture("too-small", (116, 33), _too_small),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

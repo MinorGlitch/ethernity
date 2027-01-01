@@ -2,12 +2,15 @@
 
 import ast
 from collections.abc import Iterator
+from graphlib import TopologicalSorter
 from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
 
-PACKAGE_ROOT = Path(__file__).parents[2] / "src" / "ethernity"
+from tests import PROJECT_ROOT
+
+PACKAGE_ROOT = PROJECT_ROOT / "src" / "ethernity"
 STARTERS = ("ethernity.main", "ethernity.desktop", "ethernity.__main__")
 FRONTENDS = (
     *STARTERS,
@@ -136,6 +139,22 @@ def test_pictures_use_facts_without_running_jobs() -> None:
         for place, module in imports
         if _is_within(module, ("ethernity.jobs",)) and not _is_within(module, allowed)
     ]
+
+
+def test_shared_helpers_are_acyclic_and_do_not_import_test_suites() -> None:
+    support = PROJECT_ROOT / "tests" / "support"
+    dependencies: TopologicalSorter[str] = TopologicalSorter()
+    for path in support.rglob("*.py"):
+        package = ".".join(path.parent.relative_to(PROJECT_ROOT).parts)
+        helper = path.relative_to(support).with_suffix("").parts[0]
+        for place, module in _imports_of(path.read_text(encoding="utf-8"), package, path.name):
+            if module.split(".")[0] != "tests":
+                continue
+            assert module.startswith("tests.support."), f"{place} imports {module}"
+            imported = module.split(".")[2]
+            if imported != helper:
+                dependencies.add(helper, imported)
+    dependencies.prepare()  # Raises CycleError with the offending imports.
 
 
 def test_the_desk_rule_tells_the_launchers_apart() -> None:

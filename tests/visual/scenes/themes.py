@@ -8,8 +8,6 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import pytest
-
 from ethernity.app.desk import palettes
 from ethernity.app.desk.defaults import load_saved_settings
 from ethernity.app.desk.look import theme_of
@@ -17,16 +15,10 @@ from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import Desk, desk
 from tests.support.opened_backup import with_files
-from tests.support.pictures import (
-    PICTURED,
-    Picture,
-    check_picture,
-    photograph,
-    pictured_restore,
-    pictured_run,
-)
 from tests.support.samples import MANY_FILES, USUAL_WINDOW, Size
 from tests.support.screens import BACKUP, OTHER_BACKUP, open_check, papers_of, scan_of
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import PICTURED, pictured_restore, pictured_run
 
 
 async def _choose(opened: Desk, theme: str, *, still: bool = False) -> None:
@@ -105,8 +97,3 @@ PICTURES = [
         ("large-restoring", partial(_restore, files=MANY_FILES, ready=172)),
     )
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

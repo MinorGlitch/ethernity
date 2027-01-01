@@ -6,11 +6,10 @@ import os
 from collections.abc import Awaitable, Callable
 from unittest import mock
 
-import pytest
-
-from tests.support.pictures import Picture, check_picture, home_with, photograph
 from tests.support.samples import DOUBLE_WINDOW, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.screens import DESIGN, PAPER, SHEETS, NewComputer, see
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import home_with
 
 
 def _after(*keys: str, sees: str) -> Callable[[Size], Awaitable[str]]:
@@ -46,8 +45,3 @@ PICTURES = [
         for size in EVERY_SIZE
     ),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_desk_setup_picture(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

@@ -9,14 +9,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-import pytest
-
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.app.desk.panels.add_facts import UpdateFolderCheck, check_update_folder
 from ethernity.formats.extension_mode import UpdateMode
 from tests.support.opened_backup import fingerprint_of
-from tests.support.pictures import Picture, check_picture, photograph
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.snapshots import Picture, photograph
 from tests.support.update_tasks import (
     AddDesk,
     backup_with_updates,
@@ -176,8 +174,3 @@ PICTURES = [
     Picture("done-stale", USUAL_WINDOW, _stale),
     *(Picture("partly-done", size, _partly) for size in _ALL),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

@@ -6,16 +6,15 @@ import json
 from collections.abc import Awaitable, Callable
 from unittest import mock
 
-import pytest
-
 from ethernity.app.desk import app as desk_app
 from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.update_check import UpdateCheck
 from ethernity.app.desk.update_ways import UpdateWay
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import open_desk, quick_clock
-from tests.support.pictures import Picture, check_picture, home_with, photograph
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import home_with
 
 _NOTES = """## Highlights
 - **Add files**: Add to a backup without reprinting it
@@ -72,8 +71,3 @@ PICTURES = [
         for size in (USUAL_WINDOW, SMALLEST_WINDOW)
     ),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)

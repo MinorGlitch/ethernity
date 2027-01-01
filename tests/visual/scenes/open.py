@@ -8,8 +8,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-import pytest
-
 from ethernity.app.desk.opening.backup_snapshot import (
     BackupReading,
     BackupSource,
@@ -33,8 +31,9 @@ from tests.support.opened_backup import (
     sheet,
     steps_of,
 )
-from tests.support.pictures import Picture, check_picture, photograph, pictured_restore
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SECRET, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.snapshots import Picture, photograph
+from tests.visual.setup import pictured_restore
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
 OTHER_SHEET = sheet(2, "Shard 2 of another backup", fault="another_backup", file="other.png")
@@ -254,8 +253,3 @@ PICTURES = [
     ),
     Picture("open-paste", USUAL_WINDOW, _pasting),
 ]
-
-
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-def test_it_looks_as_it_was_approved(picture: Picture, update_tui_snapshots: bool) -> None:
-    check_picture(picture, update=update_tui_snapshots)
