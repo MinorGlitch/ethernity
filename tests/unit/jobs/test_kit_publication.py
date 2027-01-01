@@ -78,15 +78,14 @@ def test_an_invalid_output_is_refused_before_any_files_are_created(tmp_path: Pat
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("phase", (events.Phase.RENDER, events.Phase.SAVE))
 def test_a_file_appearing_before_publication_is_not_replaced(
-    tmp_path: Path, built_kit: mock.Mock, phase: events.Phase
+    tmp_path: Path, built_kit: mock.Mock
 ) -> None:
     built_kit.return_value = _KIT_WITH_A_PROGRAM
     destination = tmp_path / "kit.pdf"
 
     def another_writer(event: events.Event) -> None:
-        if event is phase:
+        if event is events.Phase.SAVE:
             destination.write_bytes(b"arrived while printing")
 
     with (
@@ -96,6 +95,105 @@ def test_a_file_appearing_before_publication_is_not_replaced(
         create_kit(KitRequest(output_path=destination, save_html=True))
     assert destination.read_bytes() == b"arrived while printing"
     assert list(tmp_path.iterdir()) == [destination]
+
+
+@pytest.mark.parametrize(
+    "save_html,competing_name", [(False, "kit.pdf"), (True, "kit.html"), (True, "kit.pdf")]
+)
+def test_a_file_appearing_at_installation_survives(
+    tmp_path: Path,
+    built_kit: mock.Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    save_html: bool,
+    competing_name: str,
+) -> None:
+    built_kit.return_value = _KIT_WITH_A_PROGRAM
+    pdf, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
+    competing = tmp_path / competing_name
+    rename = service._rename_new
+
+    def race(source: Path, destination: Path) -> bool:
+        if destination == competing:
+            if save_html and destination == pdf:
+                assert html.read_bytes() == _KIT_WITH_A_PROGRAM
+            with competing.open("xb") as file:
+                file.write(b"other writer")
+        return rename(source, destination)
+
+    monkeypatch.setattr(service, "_rename_new", race)
+    with pytest.raises(JobValidationError, match="There is now a file"):
+        create_kit(KitRequest(output_path=pdf, save_html=save_html))
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == {competing: b"other writer"}
+
+
+def test_rollback_leaves_another_writers_html_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
+    staged = tmp_path / "staging"
+    staged.mkdir()
+    new_html = staged / "kit.html"
+    new_html.write_bytes(b"kit")
+    (staged / "kit.pdf").write_bytes(b"pdf")
+    rename = service._rename_new
+
+    def race(source: Path, destination: Path) -> bool:
+        if destination == pdf:
+            other = tmp_path / "other.html"
+            other.write_bytes(b"other writer")
+            other.replace(html)
+            raise PermissionError("busy")
+        return rename(source, destination)
+
+    monkeypatch.setattr(service, "_rename_new", race)
+    with pytest.raises(PermissionError, match="busy"):
+        service._publish_pair(staged / "kit.pdf", pdf, new_html, html, b"kit", may_replace=False)
+    assert html.read_bytes() == b"other writer"
+    assert not pdf.exists()
+
+
+@pytest.mark.parametrize("changed_html", [False, True])
+def test_exclusive_copy_rolls_back_if_another_writer_claims_the_pdf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_html: bool
+) -> None:
+    pdf, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
+    staged_pdf, staged_html = tmp_path / "new.pdf", tmp_path / "new.html"
+    staged_pdf.write_bytes(b"pdf")
+    staged_html.write_bytes(b"kit")
+
+    def unavailable(source: Path, destination: Path) -> bool:
+        if destination == pdf:
+            assert html.read_bytes() == b"kit"
+            if changed_html:
+                html.write_bytes(b"new")  # Same identity and size, different contents.
+            pdf.write_bytes(b"other writer")
+        return False
+
+    monkeypatch.setattr(service, "_rename_new", unavailable)
+    with pytest.raises(JobValidationError, match="There is now a file"):
+        service._publish_pair(staged_pdf, pdf, staged_html, html, b"kit", may_replace=False)
+    assert pdf.read_bytes() == b"other writer"
+    if changed_html:
+        assert html.read_bytes() == b"new"
+    else:
+        assert not html.exists()
+
+
+def test_a_failed_exclusive_copy_removes_the_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staged, pdf = tmp_path / "new.pdf", tmp_path / "kit.pdf"
+    staged.write_bytes(b"contents")
+
+    def fail(reader, writer):
+        writer.write(reader.read(2))
+        raise OSError("disk full")
+
+    monkeypatch.setattr(service, "_rename_new", lambda *_: False)
+    monkeypatch.setattr(service.shutil, "copyfileobj", fail)
+    with pytest.raises(OSError, match="disk full"):
+        service._install(staged, pdf, may_replace=False)
+    assert not pdf.exists()
 
 
 def test_an_unknown_destination_is_refused_even_when_replacement_is_allowed(

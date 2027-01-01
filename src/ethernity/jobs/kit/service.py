@@ -19,10 +19,14 @@
 from __future__ import annotations
 
 import ast
+import ctypes
+import errno
 import hashlib
 import os
 import re
+import shutil
 import stat
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -372,9 +376,11 @@ def create_kit(request: KitRequest) -> KitResult:
         # A file can appear during rendering, verification or the final progress callback.
         _require_permission(output_path, html_path, may_replace)
         if html_path is None:
-            staged_path.replace(output_path)
+            _install(staged_path, output_path, may_replace)
         else:
-            _publish_pair(staged_path, output_path, staged_html, html_path, may_replace)
+            _publish_pair(
+                staged_path, output_path, staged_html, html_path, bundle_bytes, may_replace
+            )
 
     return KitResult(
         output_path=output_path,
@@ -385,22 +391,96 @@ def create_kit(request: KitRequest) -> KitResult:
     )
 
 
-def _publish_pair(pdf: Path, destination: Path, html: Path, web: Path, may_replace: bool) -> None:
+def _rename_new(source: Path, destination: Path) -> bool:
+    """Return False only when an exclusive rename is unavailable."""
+    if os.name == "nt":
+        source.rename(destination)
+        return True
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    old, new = os.fsencode(source), os.fsencode(destination)
+    if sys.platform == "darwin":
+        result = libc.renamex_np(old, new, 0x04)  # RENAME_EXCL
+    elif sys.platform == "linux" and hasattr(libc, "renameat2"):
+        result = libc.renameat2(-100, old, -100, new, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        return False
+    if result == 0:
+        return True
+    code = ctypes.get_errno()
+    if code in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOSYS):
+        return False
+    raise OSError(code, os.strerror(code), destination)
+
+
+def _discard_if_ours(path: Path, installed: os.stat_result, expected: bytes | None = None) -> None:
+    try:
+        current = path.lstat()
+        if not os.path.samestat(installed, current):
+            return
+        # FAT can reuse a deleted file's ID immediately. Check the web page too.
+        if expected is not None and (
+            current.st_size != len(expected) or path.read_bytes() != expected
+        ):
+            return
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _copy_new(source: Path, destination: Path) -> os.stat_result:
+    # FAT32 and exFAT can refuse exclusive rename. Claim the name at open and
+    # write only through that handle, never by replacing a reserved path.
+    installed = None
+    try:
+        with source.open("rb") as reader, destination.open("xb") as writer:
+            try:
+                shutil.copyfileobj(reader, writer)
+            finally:
+                # Even a failed copy can have buffered data. FAT assigns the
+                # final file ID only when the first block reaches the drive.
+                try:
+                    writer.flush()
+                finally:
+                    installed = os.fstat(writer.fileno())
+    except BaseException:
+        if installed is not None:
+            _discard_if_ours(destination, installed)
+        raise
+    return installed
+
+
+def _install(source: Path, destination: Path, may_replace: bool) -> os.stat_result:
+    """Return the identity of the installed file for rollback of a PDF/HTML pair."""
+    staged = source.stat()
+    if may_replace:
+        source.replace(destination)
+        return staged
+    try:
+        if _rename_new(source, destination):
+            return staged
+        return _copy_new(source, destination)
+    except FileExistsError as error:
+        raise JobValidationError(_FILE_APPEARED) from error
+
+
+def _publish_pair(
+    pdf: Path, destination: Path, html: Path, web: Path, bundle: bytes, may_replace: bool
+) -> None:
     """Keep the original web page recoverable until the PDF has been published."""
+    installed = None
     # Outside the staging folder so even a failed rollback cannot discard the old file.
     previous = None
     if may_replace and _look_at_file(web) == "taken":
         previous = web.replace(web.with_name(f".ethernity-previous-{uuid4().hex}.html"))
-    published = False
     try:
-        html.replace(web)
-        published = True
-        pdf.replace(destination)
+        installed = _install(html, web, may_replace)
+        _install(pdf, destination, may_replace)
     except BaseException:
         if previous is not None:
             previous.replace(web)
-        elif published:
-            web.unlink(missing_ok=True)
+        elif installed is not None:
+            _discard_if_ours(web, installed, bundle)
         raise
     if previous is not None:
         previous.unlink()
