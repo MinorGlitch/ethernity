@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.app.desk.screens.opened import OpenDesk
-from tests.support.desk import Desk, desk, on_the_desk
+from tests.support.desk import Desk, desk
 
 CLAIM = "backups that live on paper"
 KEYS = {
@@ -35,7 +35,6 @@ async def is_open(opened: Desk, task: str) -> None:
 
 
 @pytest.mark.parametrize(("key", "task"), KEYS.items())
-@on_the_desk
 async def test_a_task_opens_from_home_esc_leaves_it_and_help_leads_back_to_it(
     key: str, task: str
 ) -> None:
@@ -53,7 +52,6 @@ async def test_a_task_opens_from_home_esc_leaves_it_and_help_leads_back_to_it(
         await is_open(opened, task)
 
 
-@on_the_desk
 async def test_help_from_home_leads_home() -> None:
     async with desk() as opened:
         await opened.press("question_mark")
@@ -63,7 +61,6 @@ async def test_help_from_home_leads_home() -> None:
 
 
 @pytest.mark.parametrize(("task", "name"), NAMES.items())
-@on_the_desk
 async def test_a_click_goes_from_one_task_of_an_opened_backup_to_another(
     task: str, name: str
 ) -> None:
@@ -88,7 +85,6 @@ def tasks_shown(opened: Desk) -> tuple[OpenDesk, list[str]]:
     return screen, shown
 
 
-@on_the_desk
 async def test_two_changes_of_the_task_at_once_end_on_the_last_one() -> None:
     async with desk() as opened:
         await opened.press("r")
@@ -101,7 +97,6 @@ async def test_two_changes_of_the_task_at_once_end_on_the_last_one() -> None:
         assert "› Rebuild" in " ".join(opened.text.split())
 
 
-@on_the_desk
 async def test_two_clicks_on_tabs_at_once_end_on_the_last_one() -> None:
     async with desk() as opened:
         await opened.press("r")
@@ -114,7 +109,6 @@ async def test_two_clicks_on_tabs_at_once_end_on_the_last_one() -> None:
         assert "› Rebuild" in " ".join(opened.text.split())
 
 
-@on_the_desk
 async def test_what_was_entered_is_still_there_after_a_visit_to_home(tmp_path: Path) -> None:
     async with desk() as opened:
         await opened.press("r")

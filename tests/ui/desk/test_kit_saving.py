@@ -9,20 +9,17 @@ from ethernity.app.desk.screens import run as run_screen
 from ethernity.jobs.kit import service
 from ethernity.jobs.kit.service import KitRequest
 from tests.support.commands import needs_folder_rights
-from tests.support.desk import on_the_desk
 from tests.support.samples import LARGE_WINDOW
 from tests.support.screens import USUAL_NAME, kit_refused_at_the_end, kit_saved_at_once, open_kit
 
 OLD = b"somebody else's file"
 
 
-@on_the_desk
 async def test_the_bar_names_the_file_and_whether_it_is_new(tmp_path: Path) -> None:
     async with open_kit(tmp_path) as kit:
         await kit.wait_to_see(USUAL_NAME, "new file here")
 
 
-@on_the_desk
 async def test_a_file_is_named_in_the_picker_and_shown_in_full_in_the_last_look(
     tmp_path: Path,
 ) -> None:
@@ -36,7 +33,6 @@ async def test_a_file_is_named_in_the_picker_and_shown_in_full_in_the_last_look(
     assert list(folder.iterdir()) == []
 
 
-@on_the_desk
 async def test_another_folder_is_named_in_the_bar(tmp_path: Path) -> None:
     (tmp_path / "paper").mkdir()
 
@@ -47,7 +43,6 @@ async def test_another_folder_is_named_in_the_bar(tmp_path: Path) -> None:
         await kit.wait_to_see("kit.pdf", "new file in ", "paper/")
 
 
-@on_the_desk
 async def test_the_name_of_a_folder_is_not_taken_for_the_file(tmp_path: Path) -> None:
     (tmp_path / "letters.pdf").mkdir()
     async with open_kit(tmp_path) as kit:
@@ -56,7 +51,6 @@ async def test_the_name_of_a_folder_is_not_taken_for_the_file(tmp_path: Path) ->
         assert kit.state.output_path.name == USUAL_NAME
 
 
-@on_the_desk
 async def test_a_name_that_is_no_pdf_is_refused_with_a_way_to_change_it(tmp_path: Path) -> None:
     async with open_kit(tmp_path) as kit:
         await kit.name_the_file("kit.txt")
@@ -66,7 +60,6 @@ async def test_a_name_that_is_no_pdf_is_refused_with_a_way_to_change_it(tmp_path
         assert kit.desk.open_task == "kit"
 
 
-@on_the_desk
 async def test_pressing_enter_again_and_again_never_replaces_a_file(tmp_path: Path) -> None:
     (tmp_path / USUAL_NAME).write_bytes(OLD)
     async with open_kit(tmp_path) as kit:
@@ -82,7 +75,6 @@ async def test_pressing_enter_again_and_again_never_replaces_a_file(tmp_path: Pa
     assert (tmp_path / USUAL_NAME).read_bytes() == OLD
 
 
-@on_the_desk
 async def test_switching_kits_reuses_the_file_check_but_review_checks_again(tmp_path: Path) -> None:
     inspect = mock.Mock(wraps=service.look_at_kit_place)
     async with open_kit(tmp_path, look_at_place=inspect) as kit:
@@ -97,7 +89,6 @@ async def test_switching_kits_reuses_the_file_check_but_review_checks_again(tmp_
     assert (tmp_path / USUAL_NAME).read_bytes() == OLD
 
 
-@on_the_desk
 async def test_a_file_that_appears_during_the_last_look_is_kept_and_then_asked_about(
     tmp_path: Path,
 ) -> None:
@@ -114,7 +105,6 @@ async def test_a_file_that_appears_during_the_last_look_is_kept_and_then_asked_a
 
 
 @needs_folder_rights
-@on_the_desk
 async def test_a_read_only_folder_is_noticed_before_the_last_look(tmp_path: Path) -> None:
     folder = tmp_path / "locked"
     folder.mkdir()
@@ -128,7 +118,6 @@ async def test_a_read_only_folder_is_noticed_before_the_last_look(tmp_path: Path
         folder.chmod(0o700)
 
 
-@on_the_desk
 async def test_a_refused_save_leads_to_another_place_and_keeps_the_kit(tmp_path: Path) -> None:
     with mock.patch.object(service, "create_kit", kit_refused_at_the_end):
         async with open_kit(tmp_path) as kit:
@@ -143,7 +132,6 @@ async def test_a_refused_save_leads_to_another_place_and_keeps_the_kit(tmp_path:
             assert kit.state.variant == "scanner"
 
 
-@on_the_desk
 async def test_f_opens_the_folder_of_a_finished_kit_and_not_the_pdf(tmp_path: Path) -> None:
     opened: list[Path] = []
     with (
@@ -160,7 +148,6 @@ async def test_f_opens_the_folder_of_a_finished_kit_and_not_the_pdf(tmp_path: Pa
             assert opened == [kit.state.destination.parent]
 
 
-@on_the_desk
 async def test_a_long_name_in_wide_signs_leaves_the_button_its_room(tmp_path: Path) -> None:
     folder = tmp_path / ("\u66f8\u985e" * 12)
     folder.mkdir()
@@ -173,7 +160,6 @@ async def test_a_long_name_in_wide_signs_leaves_the_button_its_room(tmp_path: Pa
         await kit.wait_to_see("new file in ", "\u985e/", "Review pages")
 
 
-@on_the_desk
 async def test_the_picker_offers_no_way_to_have_no_file(tmp_path: Path) -> None:
     async with open_kit(tmp_path) as kit:
         await kit.press("w")

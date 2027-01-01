@@ -16,7 +16,7 @@ from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.look import DESK_THEME, theme_of
 from ethernity.app.desk.palettes import Palette
 from ethernity.app.desk.widgets.dialogs import QuitDialog
-from tests.support.desk import Desk, on_the_desk, open_desk
+from tests.support.desk import Desk, open_desk
 from tests.support.screens import BUILT_IN, OpenSettings, open_settings
 
 NORD = theme_of(palettes.find("nord", Path("unused")))
@@ -66,14 +66,12 @@ def _behind(desk: Desk) -> set[str]:
 # At the start
 
 
-@on_the_desk
 async def test_a_saved_theme_is_there_from_the_start(tmp_path: Path) -> None:
     async with _themed(tmp_path, "nord") as desk:
         assert desk.app.current_theme == NORD
         assert "#2e3440" in desk.colours and "#0e1017" not in desk.colours
 
 
-@on_the_desk
 async def test_a_theme_of_the_user_is_a_file_beside_the_settings(tmp_path: Path) -> None:
     (tmp_path / "themes").mkdir()
     # Textual would read this name as a list of themes, with one of its own in it.
@@ -95,7 +93,6 @@ async def test_a_theme_of_the_user_is_a_file_beside_the_settings(tmp_path: Path)
         ("terminal", "This terminal doesn't tell its colours"),
     ],
 )
-@on_the_desk
 async def test_without_its_theme_the_desk_has_the_usual_look(
     tmp_path: Path, theme: str, words: str
 ) -> None:
@@ -123,7 +120,6 @@ def test_the_terminal_is_only_asked_for_its_own_theme(
 # See-through
 
 
-@on_the_desk
 async def test_the_terminal_itself_is_the_ground_of_its_theme(tmp_path: Path) -> None:
     async with _themed(tmp_path, "terminal", terminal=OF_THE_TERMINAL) as desk:
         assert desk.app.current_theme == theme_of(OF_THE_TERMINAL)
@@ -131,7 +127,6 @@ async def test_the_terminal_itself_is_the_ground_of_its_theme(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("theme,ground", [("ethernity", "#0e1017"), ("nord", "#2e3440")])
-@on_the_desk
 async def test_a_see_through_desk_leaves_only_the_ground_out(
     tmp_path: Path, theme: str, ground: str
 ) -> None:
@@ -155,7 +150,6 @@ async def test_a_see_through_desk_leaves_only_the_ground_out(
         assert without and without <= with_ground - {ground}
 
 
-@on_the_desk
 async def test_a_dialog_darkens_the_desk_and_not_the_terminal(tmp_path: Path) -> None:
     async def colours(*, see_through: bool) -> set[str]:
         async with _themed(tmp_path, "ethernity", see_through=see_through) as desk:
@@ -169,7 +163,6 @@ async def test_a_dialog_darkens_the_desk_and_not_the_terminal(tmp_path: Path) ->
     assert await colours(see_through=True) == await colours(see_through=False) - {"#0e1017"}
 
 
-@on_the_desk
 async def test_a_dialog_over_a_dialog_leaves_only_the_ground_out(tmp_path: Path) -> None:
     async def colours(*, see_through: bool) -> set[str]:
         async with _themed(tmp_path, "ethernity", see_through=see_through) as desk:
@@ -182,7 +175,6 @@ async def test_a_dialog_over_a_dialog_leaves_only_the_ground_out(tmp_path: Path)
     assert await colours(see_through=True) == await colours(see_through=False) - {"#0e1017"}
 
 
-@on_the_desk
 async def test_a_desk_without_colours_can_be_see_through_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -195,7 +187,6 @@ async def test_a_desk_without_colours_can_be_see_through_too(
         assert grey not in _behind(desk)
 
 
-@on_the_desk
 async def test_the_browser_has_no_terminal_to_show(tmp_path: Path) -> None:
     async with _themed(tmp_path, "nord", see_through=True, kind=BrowserDesk) as desk:
         assert "#2e3440" in _behind(desk)
@@ -211,7 +202,6 @@ async def test_the_browser_has_no_terminal_to_show(tmp_path: Path) -> None:
 # In Settings
 
 
-@on_the_desk
 async def test_a_theme_shows_as_soon_as_it_is_chosen(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         app = settings.desk.app
@@ -232,7 +222,6 @@ async def test_a_theme_shows_as_soon_as_it_is_chosen(tmp_path: Path) -> None:
         await settings.wait_until_saved("ui_theme", "ethernity")
 
 
-@on_the_desk
 async def test_a_wrong_file_is_told_when_it_is_chosen(tmp_path: Path) -> None:
     (tmp_path / "themes").mkdir()
     (tmp_path / "themes" / "mine.toml").write_text("", encoding="utf-8")
@@ -244,7 +233,6 @@ async def test_a_wrong_file_is_told_when_it_is_chosen(tmp_path: Path) -> None:
         assert settings.desk.app.current_theme == DESK_THEME
 
 
-@on_the_desk
 async def test_a_wrong_theme_is_told_once_and_not_for_every_other_setting(tmp_path: Path) -> None:
     async with _themed(tmp_path, "gone") as desk:
         await desk.until(lambda: desk.sees("There is no theme gone"), "why it is not that theme")
@@ -262,7 +250,6 @@ async def test_a_wrong_theme_is_told_once_and_not_for_every_other_setting(tmp_pa
         assert not desk.sees("There is no theme gone")
 
 
-@on_the_desk
 async def test_another_mistake_in_the_same_theme_is_told(tmp_path: Path) -> None:
     (tmp_path / "themes").mkdir()
     mine = tmp_path / "themes" / "mine.toml"
@@ -281,7 +268,6 @@ async def test_another_mistake_in_the_same_theme_is_told(tmp_path: Path) -> None
         await desk.until(lambda: desk.sees("foreground is missing"), "the other mistake")
 
 
-@on_the_desk
 async def test_a_terminal_that_cannot_be_asked_is_not_offered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -300,7 +286,6 @@ async def test_a_terminal_that_cannot_be_asked_is_not_offered(
 @pytest.mark.skipif(
     sys.platform == "win32", reason="a Windows terminal is not asked for its colours"
 )
-@on_the_desk
 async def test_the_colours_of_the_terminal_wait_for_the_next_start(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("Theme")
@@ -312,7 +297,6 @@ async def test_the_colours_of_the_terminal_wait_for_the_next_start(tmp_path: Pat
         await settings.wait_to_see("This theme always shows the terminal")
 
 
-@on_the_desk
 async def test_see_through_shows_as_soon_as_it_is_chosen(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("Background")
@@ -324,7 +308,6 @@ async def test_see_through_shows_as_soon_as_it_is_chosen(tmp_path: Path) -> None
         await settings.desk.until(lambda: "#0e1017" in _behind(settings.desk), "the ground")
 
 
-@on_the_desk
 async def test_the_browser_offers_only_what_it_can_show(tmp_path: Path) -> None:
     async with _themed(tmp_path, "tokyo-night", see_through=True, kind=BrowserDesk) as desk:
         await desk.press("comma")

@@ -8,13 +8,12 @@ import pytest
 
 from ethernity.jobs.replace.service import ReplacementResult
 from tests.support.commands import run_command
-from tests.support.desk import contents, on_the_desk
+from tests.support.desk import contents
 from tests.support.opened_backup import open_backup
 
 pytestmark = pytest.mark.portability
 
 
-@on_the_desk
 async def make_new_sheets(backup: Path, old: tuple[str, str]) -> None:
     """Open the pages with two old sheets, and make five new ones of which three are needed."""
 
@@ -39,7 +38,7 @@ async def make_new_sheets(backup: Path, old: tuple[str, str]) -> None:
         )
 
 
-def test_new_sheets_made_on_the_desk_open_the_backup_without_any_old_one(
+async def test_new_sheets_made_on_the_desk_open_the_backup_without_any_old_one(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
@@ -63,7 +62,7 @@ def test_new_sheets_made_on_the_desk_open_the_backup_without_any_old_one(
     before = contents(backup)
     first, _, third = sorted(path.name for path in backup.glob("shard-*.pdf"))
 
-    make_new_sheets(backup, (first, third))
+    await make_new_sheets(backup, (first, third))
 
     new = sorted((backup / "replacement-recovery-docs").glob("shard-*.pdf"))
     assert len(new) == 5

@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
-from tests.support.desk import on_the_desk
 from tests.support.opened_backup import MadeUp, OpenedBackup, open_backup, open_snapshot
 
 PAGES = BackupSource("folder", (Path("backup-8d44f129"),))
@@ -52,7 +51,6 @@ async def _walk(opened: OpenedBackup, key: str, version: str) -> None:
 # to another task takes some hundreds of them, so the keys come at different moments of that.
 
 
-@on_the_desk
 async def test_a_key_counts_whenever_it_comes_after_a_change_of_the_task(tmp_path: Path) -> None:
     read = MadeUp(open_snapshot(updates=4))
     async with open_backup(tmp_path, read=read, source=PAGES) as opened:
@@ -64,7 +62,6 @@ async def test_a_key_counts_whenever_it_comes_after_a_change_of_the_task(tmp_pat
 
 
 @pytest.mark.parametrize("key, version", [("down", "update 03"), ("up", "update 01")])
-@on_the_desk
 async def test_a_key_steps_from_the_chosen_version_while_the_list_is_filled_again(
     tmp_path: Path, key: str, version: str
 ) -> None:
@@ -82,7 +79,6 @@ async def test_a_key_steps_from_the_chosen_version_while_the_list_is_filled_agai
 @pytest.mark.parametrize(
     "keys, version", [(("up", "up"), "update 02"), (("up", "down", "up"), "update 03")]
 )
-@on_the_desk
 async def test_a_key_counts_whenever_it_comes_after_another(
     tmp_path: Path, keys: tuple[str, ...], version: str
 ) -> None:
@@ -96,7 +92,6 @@ async def test_a_key_counts_whenever_it_comes_after_another(
 
 
 @pytest.mark.parametrize("keys, version", [(("up",), "update 03"), (("up", "up"), "update 02")])
-@on_the_desk
 async def test_a_key_counts_when_the_user_leaves_restore_right_after_it(
     tmp_path: Path, keys: tuple[str, ...], version: str
 ) -> None:

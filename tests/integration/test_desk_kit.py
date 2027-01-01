@@ -11,14 +11,13 @@ from pypdf import PdfReader
 from ethernity.app.desk.app import DeskApp
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.commands import run_command
-from tests.support.desk import on_the_desk, open_desk, quick_clock
+from tests.support.desk import open_desk, quick_clock
 
 # Not one of the portability tests: their run has no built recovery kit to print.
 
 NAME = "recovery_kit_qr.pdf"
 
 
-@on_the_desk
 async def make_kit(folder: Path, pages: int) -> None:
     """Take the kit that scans, on Letter paper, and replace the old one."""
     with chdir(folder):
@@ -56,7 +55,7 @@ async def make_kit(folder: Path, pages: int) -> None:
             await opened.until(lambda: opened.open_task is None, "Home")
 
 
-def test_a_kit_made_on_the_desk_has_the_pages_of_the_one_from_the_command(
+async def test_a_kit_made_on_the_desk_has_the_pages_of_the_one_from_the_command(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
@@ -69,7 +68,7 @@ def test_a_kit_made_on_the_desk_has_the_pages_of_the_one_from_the_command(
     run_command([*command, "--yes"])
     pages = len(PdfReader(other).pages)
 
-    make_kit(folder, pages)
+    await make_kit(folder, pages)
 
     assert list(folder.iterdir()) == [folder / NAME]
     assert len(PdfReader(folder / NAME).pages) == pages

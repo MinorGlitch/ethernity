@@ -9,7 +9,7 @@ from pypdf import PdfReader
 
 from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import run_command
-from tests.support.desk import contents, on_the_desk
+from tests.support.desk import contents
 from tests.support.opened_backup import open_backup
 
 pytestmark = pytest.mark.portability
@@ -50,7 +50,6 @@ def _sheets(backup: Path) -> list[Path]:
     return sorted(backup.glob("shard-*.pdf"))
 
 
-@on_the_desk
 async def rebuild(folder: Path) -> None:
     async with open_backup(folder, task="rebuild") as desk:
         await desk.open("old")
@@ -74,7 +73,7 @@ async def rebuild(folder: Path) -> None:
         assert desk.sees(f"{len(pdfs)} PDFs, {pages} pages, all checked")
 
 
-def test_a_backup_with_an_update_is_rebuilt_on_the_desk_and_restores_the_same_files(
+async def test_a_backup_with_an_update_is_rebuilt_on_the_desk_and_restores_the_same_files(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
@@ -83,7 +82,7 @@ def test_a_backup_with_an_update_is_rebuilt_on_the_desk_and_restores_the_same_fi
     newest = back_up_twice(tmp_path, work / "old")
     old = contents(work / "old")
 
-    rebuild(work)
+    await rebuild(work)
 
     [made] = work.glob("backup-*")
     sheets = _sheets(made)

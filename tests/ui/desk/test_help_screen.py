@@ -9,7 +9,7 @@ import pytest
 
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.task_types import TaskModels
-from tests.support.desk import Desk, desk, on_the_desk
+from tests.support.desk import Desk, desk
 from tests.support.new_place_tasks import open_restore
 from tests.support.opened_backup import with_versions
 from tests.support.samples import LARGE_WINDOW, MANY_FILES, SMALLEST_WINDOW, in_every_window
@@ -53,7 +53,6 @@ async def open_help(opened: Desk, way_out: str = "back") -> None:
     )
 
 
-@on_the_desk
 async def test_over_home_it_has_the_keys_of_home() -> None:
     async with desk(size=LARGE_WINDOW) as opened:
         await opened.until(lambda: opened.sees("? help", "q quit"), "the keys of Home")
@@ -64,7 +63,6 @@ async def test_over_home_it_has_the_keys_of_home() -> None:
         assert in_the_help(opened) == line | {"ctrl+p": "commands"}
 
 
-@on_the_desk
 async def test_over_a_task_it_has_the_keys_of_that_task_as_its_line_names_them(
     tmp_path: Path,
 ) -> None:
@@ -83,7 +81,6 @@ async def test_over_a_task_it_has_the_keys_of_that_task_as_its_line_names_them(
         assert in_the_help(opened) == line | ALWAYS
 
 
-@on_the_desk
 async def test_a_key_that_has_no_room_in_the_line_is_in_the_help(tmp_path: Path) -> None:
     async with open_restore(tmp_path, VERSIONS, size=SMALLEST_WINDOW) as restore:
         opened = restore.desk
@@ -97,7 +94,6 @@ async def test_a_key_that_has_no_room_in_the_line_is_in_the_help(tmp_path: Path)
         assert told == line | {"w": "change folder"} | ALWAYS
 
 
-@on_the_desk
 async def test_it_has_no_words_of_textuals_own() -> None:
     async with desk() as opened:
         await open_help(opened, "home")
@@ -107,7 +103,6 @@ async def test_it_has_no_words_of_textuals_own() -> None:
 
 
 @in_every_window
-@on_the_desk
 async def test_all_of_it_is_on_one_page_in_every_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
 ) -> None:
@@ -122,7 +117,6 @@ async def test_all_of_it_is_on_one_page_in_every_window(
         assert in_the_help(opened)["w"] == "change folder"
 
 
-@on_the_desk
 async def test_from_home_esc_leads_home_and_from_a_task_back_to_it(tmp_path: Path) -> None:
     file = tmp_path / "will.pdf"
     file.write_bytes(b"x")

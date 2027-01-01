@@ -18,7 +18,7 @@ from ethernity.app.desk.opening.papers import Asked, PapersFacts
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from ethernity.run.cli import cli
-from tests.support.desk import contents, on_the_desk
+from tests.support.desk import contents
 from tests.support.opened_backup import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability
@@ -53,7 +53,6 @@ async def restore(desk: OpenedBackup) -> None:
     assert len(result.output_paths) == 2
 
 
-@on_the_desk
 async def restore_with_sheets(backup: Path, names: tuple[str, str]) -> None:
     """Load the first sheet of three and then the last one, as they turn up."""
 
@@ -69,7 +68,7 @@ async def restore_with_sheets(backup: Path, names: tuple[str, str]) -> None:
         await restore(desk)
 
 
-def test_a_backup_is_restored_on_the_desk_with_two_of_its_sheets(
+async def test_a_backup_is_restored_on_the_desk_with_two_of_its_sheets(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
@@ -77,12 +76,11 @@ def test_a_backup_is_restored_on_the_desk_with_two_of_its_sheets(
     [backup] = (tmp_path / "backup").glob("backup-*")
     first, _, third = sorted(path.name for path in backup.glob("shard-*.pdf"))
 
-    restore_with_sheets(backup, (first, third))
+    await restore_with_sheets(backup, (first, third))
 
     assert contents(backup / "restored-files") == before
 
 
-@on_the_desk
 async def restore_with_passphrase(folder: Path, said: list[str]) -> None:
     """``said`` gets what is on screen, and what the tasks and the run tell about themselves."""
 
@@ -109,7 +107,7 @@ async def restore_with_passphrase(folder: Path, said: list[str]) -> None:
         note()
 
 
-def test_a_backup_is_restored_on_the_desk_with_a_passphrase_that_nothing_tells(
+async def test_a_backup_is_restored_on_the_desk_with_a_passphrase_that_nothing_tells(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
@@ -118,7 +116,7 @@ def test_a_backup_is_restored_on_the_desk_with_a_passphrase_that_nothing_tells(
     before = back_up(tmp_path, "--recovery-count", "0", "--passphrase", PASSPHRASE)
     said: list[str] = []
 
-    restore_with_passphrase(tmp_path / "backup", said)
+    await restore_with_passphrase(tmp_path / "backup", said)
 
     assert contents(tmp_path / "backup" / "restored-files") == before
     said.append(log.read_text(encoding="utf-8", errors="replace"))

@@ -17,7 +17,7 @@ from ethernity.app.desk.update_check import UpdateCheck
 from ethernity.app.desk.update_ways import UpdateWay
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.shared.issues import TaskIssue
-from tests.support.desk import Desk, on_the_desk, open_desk, quick_clock
+from tests.support.desk import Desk, open_desk, quick_clock
 from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW
 from tests.support.waiting import wait_for_the_test
 
@@ -107,7 +107,6 @@ async def nothing_shows(opened: Desk) -> None:
     assert not opened.sees(NEW)
 
 
-@on_the_desk
 async def test_without_a_check_nothing_is_asked_or_shown(computer: Computer) -> None:
     computer.look()
     async with open_desk(DeskApp(settings_file=computer.settings)) as opened:
@@ -117,7 +116,6 @@ async def test_without_a_check_nothing_is_asked_or_shown(computer: Computer) -> 
 
 
 @pytest.mark.parametrize("keys", [("left", "enter"), ("escape",)], ids=["no", "esc"])
-@on_the_desk
 async def test_no_is_remembered_and_github_is_never_asked(
     computer: Computer, keys: tuple[str, ...]
 ) -> None:
@@ -131,7 +129,6 @@ async def test_no_is_remembered_and_github_is_never_asked(
     assert (computer.asked, computer.looks) == (0, False)
 
 
-@on_the_desk
 async def test_yes_is_saved_and_looks_at_once(computer: Computer) -> None:
     async with computer.start() as opened:
         await see(opened, QUESTION)
@@ -145,7 +142,6 @@ async def test_yes_is_saved_and_looks_at_once(computer: Computer) -> None:
     assert computer.asked == 1
 
 
-@on_the_desk
 async def test_a_yes_that_can_not_be_saved_is_told_and_asked_again(
     computer: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -163,7 +159,6 @@ async def test_a_yes_that_can_not_be_saved_is_told_and_asked_again(
         await see(opened, QUESTION)
 
 
-@on_the_desk
 async def test_quitting_over_the_question_leaves_it_open(computer: Computer) -> None:
     async with computer.start() as opened:
         await see(opened, QUESTION)
@@ -172,7 +167,6 @@ async def test_quitting_over_the_question_leaves_it_open(computer: Computer) -> 
         await see(opened, QUESTION)
 
 
-@on_the_desk
 async def test_copying_the_command_closes_the_panel_and_says_it_again(
     computer: Computer,
 ) -> None:
@@ -186,7 +180,6 @@ async def test_copying_the_command_closes_the_panel_and_says_it_again(
 
 
 @pytest.mark.parametrize("keys", [("escape",), ("left", "enter")], ids=["esc", "later"])
-@on_the_desk
 async def test_later_shows_it_no_more_that_day(computer: Computer, keys: tuple[str, ...]) -> None:
     computer.look()
     async with computer.start() as opened:
@@ -201,7 +194,6 @@ async def test_later_shows_it_no_more_that_day(computer: Computer, keys: tuple[s
     assert computer.remembers("skipped") == ""
 
 
-@on_the_desk
 async def test_whats_new_leads_back_and_skipping_still_works(computer: Computer) -> None:
     computer.look()
     async with computer.start() as opened:
@@ -217,7 +209,6 @@ async def test_whats_new_leads_back_and_skipping_still_works(computer: Computer)
     assert computer.remembers("skipped") == "1.3.0"
 
 
-@on_the_desk
 async def test_all_notes_open_in_the_browser(computer: Computer, pages: list[str]) -> None:
     computer.look()
     async with computer.start() as opened:
@@ -229,7 +220,6 @@ async def test_all_notes_open_in_the_browser(computer: Computer, pages: list[str
         assert opened.sees("What's new in")
 
 
-@on_the_desk
 async def test_without_highlights_whats_new_is_the_page(
     computer: Computer, pages: list[str]
 ) -> None:
@@ -242,7 +232,6 @@ async def test_without_highlights_whats_new_is_the_page(
         assert opened.sees(NEW)
 
 
-@on_the_desk
 async def test_the_command_for_a_download_stays_while_the_page_is_open(
     computer: Computer, pages: list[str], way: Callable[[UpdateWay], None]
 ) -> None:
@@ -255,7 +244,6 @@ async def test_the_command_for_a_download_stays_while_the_page_is_open(
         assert opened.sees("sudo apt install")
 
 
-@on_the_desk
 async def test_the_address_is_told_when_no_browser_opens(
     computer: Computer, way: Callable[[UpdateWay], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -271,7 +259,6 @@ async def test_the_address_is_told_when_no_browser_opens(
         await see(opened, "No browser opened.", "github.com/MinorGlitch/ethernity/releases")
 
 
-@on_the_desk
 async def test_it_never_opens_over_a_task(computer: Computer) -> None:
     computer.look()
     go_on = Event()
@@ -286,7 +273,6 @@ async def test_it_never_opens_over_a_task(computer: Computer) -> None:
         await see(opened, NEW)
 
 
-@on_the_desk
 async def test_what_was_turned_off_meanwhile_is_not_shown(computer: Computer) -> None:
     computer.look()
     go_on = Event()
@@ -303,7 +289,6 @@ async def test_what_was_turned_off_meanwhile_is_not_shown(computer: Computer) ->
         await nothing_shows(opened)
 
 
-@on_the_desk
 async def test_the_app_closes_while_github_does_not_answer(computer: Computer) -> None:
     computer.look()
     go_on = Event()
@@ -316,7 +301,6 @@ async def test_the_app_closes_while_github_does_not_answer(computer: Computer) -
         go_on.set()
 
 
-@on_the_desk
 async def test_a_settings_file_that_can_not_be_read_means_no_question(computer: Computer) -> None:
     computer.settings.write_text("[render\n")
     async with computer.start() as opened:
@@ -325,7 +309,6 @@ async def test_a_settings_file_that_can_not_be_read_means_no_question(computer: 
     assert computer.asked == 0
 
 
-@on_the_desk
 async def test_it_waits_until_the_window_is_large_enough(computer: Computer) -> None:
     async with computer.start(size=(80, 24)) as opened:
         await see(opened, "Make the window larger")

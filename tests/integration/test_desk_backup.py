@@ -16,14 +16,13 @@ from ethernity.app.desk.screens.run import RunScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import run_command
-from tests.support.desk import contents, desk, on_the_desk, open_desk, quick_clock, some_records
+from tests.support.desk import contents, desk, open_desk, quick_clock, some_records
 
 pytestmark = pytest.mark.portability
 
 PASSPHRASE = "Violet7 orchard Lantern42"
 
 
-@on_the_desk
 async def make_backup(records: Path) -> None:
     """Mark a folder and a file, look once more, and make the backup, with nothing but keys."""
     with chdir(records):
@@ -43,14 +42,14 @@ async def make_backup(records: Path) -> None:
             assert f".{os.sep}" not in opened.text.split()
 
 
-def test_a_backup_made_on_the_desk_is_restored_from_its_pages_and_two_sheets(
+async def test_a_backup_made_on_the_desk_is_restored_from_its_pages_and_two_sheets(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
     records, restored = some_records(tmp_path), tmp_path / "restored"
     before = contents(records)
 
-    make_backup(records)
+    await make_backup(records)
 
     [backup] = records.glob("backup-*")
     first, _, third = sorted(backup.glob("shard-*.pdf"))
@@ -75,7 +74,6 @@ class Told:
         self.workers |= {f"{worker!r} {worker.description}" for worker in self.app.workers}
 
 
-@on_the_desk
 async def make_backup_with_own_passphrase(records: Path, said: dict[str, str]) -> None:
     """Without sheets, and with a first try that fails. ``said`` gets all that the app told."""
     notes = records / "notes.txt"
@@ -123,7 +121,7 @@ async def make_backup_with_own_passphrase(records: Path, said: dict[str, str]) -
     said["notices"], said["workers"] = "\n".join(told.notices), "\n".join(told.workers)
 
 
-def test_a_backup_with_your_own_passphrase_is_restored_and_nothing_tells_the_passphrase(
+async def test_a_backup_with_your_own_passphrase_is_restored_and_nothing_tells_the_passphrase(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
@@ -133,7 +131,7 @@ def test_a_backup_with_your_own_passphrase_is_restored_and_nothing_tells_the_pas
     before = (records / "notes.txt").read_bytes()
     said: dict[str, str] = {}
 
-    make_backup_with_own_passphrase(records, said)
+    await make_backup_with_own_passphrase(records, said)
 
     [backup] = records.glob("backup-*")
     assert not list(backup.glob("shard-*"))

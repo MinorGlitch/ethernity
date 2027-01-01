@@ -28,7 +28,7 @@ from ethernity.config.editing import service
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.backup.request import BackupRequest
 from tests.support.cells import drawing
-from tests.support.desk import Desk, on_the_desk, open_desk, quick_clock
+from tests.support.desk import Desk, open_desk, quick_clock
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, in_windows, size_id
 from tests.support.screens import DESIGN, PAGES, PAPER, SHEETS, NewComputer, made_up_pages, see
 from tests.support.waiting import wait_for_the_test
@@ -70,7 +70,6 @@ async def on_home(opened: Desk) -> None:
 # Every way through
 
 
-@on_the_desk
 async def test_three_times_enter_is_a_whole_setup(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER, "1 of 3", "Use A4", "Skip setup", "Restore a backup I have")
@@ -88,7 +87,6 @@ async def test_three_times_enter_is_a_whole_setup(computer: NewComputer) -> None
     assert computer.answered == ALL
 
 
-@on_the_desk
 async def test_other_answers_are_saved_and_home_has_them(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
@@ -117,7 +115,6 @@ async def test_other_answers_are_saved_and_home_has_them(computer: NewComputer) 
     assert computer.answered == ALL
 
 
-@on_the_desk
 async def test_esc_goes_back_and_keeps_the_answers(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
@@ -139,7 +136,6 @@ async def test_esc_goes_back_and_keeps_the_answers(computer: NewComputer) -> Non
     assert computer.values == {**USUAL, "page_size": "LETTER", "render_style": "archive"}
 
 
-@on_the_desk
 async def test_the_logo_of_the_setup_stands_still(computer: NewComputer) -> None:
     async with computer.start() as opened:
         for question in (PAPER, DESIGN, SHEETS):
@@ -177,7 +173,6 @@ _BETWEEN = ((120, 36), (150, 44), (200, 46), (214, 57))
 
 
 @pytest.mark.parametrize("size", [*product(_WIDTHS, _HEIGHTS), *_BETWEEN], ids=size_id)
-@on_the_desk
 async def test_everything_of_the_setup_is_in_view_at_every_size_and_nothing_moves(
     computer: NewComputer, size: tuple[int, int]
 ) -> None:
@@ -207,7 +202,6 @@ async def test_everything_of_the_setup_is_in_view_at_every_size_and_nothing_move
     ],
     ids=["116x43", "116x44", "199x54", "200x53", "200x54"],
 )
-@on_the_desk
 async def test_each_edition_of_the_setup_starts_at_its_size(
     computer: NewComputer, size: tuple[int, int], edition: str, heights: tuple[int, int, int]
 ) -> None:
@@ -229,7 +223,6 @@ async def test_each_edition_of_the_setup_starts_at_its_size(
 
 
 @in_windows(SMALLEST_WINDOW, USUAL_WINDOW, LARGE_WINDOW, (200, 54))
-@on_the_desk
 async def test_the_logo_and_the_claim_stay_where_they_are_when_home_comes(
     computer: NewComputer, size: tuple[int, int]
 ) -> None:
@@ -259,7 +252,6 @@ def _lines_below_the_papers(screen: Screen[object]) -> int:
 
 
 @in_windows((116, 90), (140, 90))
-@on_the_desk
 async def test_in_a_high_window_the_words_stay_near_the_papers(
     computer: NewComputer, size: tuple[int, int]
 ) -> None:
@@ -281,7 +273,6 @@ async def test_in_a_high_window_the_words_stay_near_the_papers(
 
 
 @pytest.mark.parametrize("way", ["s", "Skip setup"])
-@on_the_desk
 async def test_skipping_the_setup_keeps_every_usual_setting(
     computer: NewComputer, way: str
 ) -> None:
@@ -297,7 +288,6 @@ async def test_skipping_the_setup_keeps_every_usual_setting(
     assert computer.answered == set()
 
 
-@on_the_desk
 async def test_skipping_the_rest_keeps_the_paper(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
@@ -313,7 +303,6 @@ async def test_skipping_the_rest_keeps_the_paper(computer: NewComputer) -> None:
 
 
 @pytest.mark.parametrize("key", ["s", "r"])
-@on_the_desk
 async def test_the_last_question_has_no_way_out_but_finish_and_back(
     computer: NewComputer, key: str
 ) -> None:
@@ -327,7 +316,6 @@ async def test_the_last_question_has_no_way_out_but_finish_and_back(
 
 
 @pytest.mark.parametrize("way", ["r", "Restore a backup I have"])
-@on_the_desk
 async def test_restore_opens_restore_and_the_setup_comes_back(
     computer: NewComputer, way: str
 ) -> None:
@@ -345,7 +333,6 @@ async def test_restore_opens_restore_and_the_setup_comes_back(
 
 
 @pytest.mark.parametrize("key", ["q", "ctrl+c"])
-@on_the_desk
 async def test_quitting_halfway_saves_nothing_and_the_setup_comes_back(
     computer: NewComputer, key: str
 ) -> None:
@@ -361,7 +348,6 @@ async def test_quitting_halfway_saves_nothing_and_the_setup_comes_back(
         await see(opened, PAPER, "Use A4")
 
 
-@on_the_desk
 async def test_no_other_key_leaves_the_first_question(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
@@ -381,7 +367,6 @@ async def test_no_other_key_leaves_the_first_question(computer: NewComputer) -> 
     assert computer.answered is None
 
 
-@on_the_desk
 async def test_it_comes_only_once(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
@@ -393,7 +378,6 @@ async def test_it_comes_only_once(computer: NewComputer) -> None:
         assert not opened.sees(PAPER)
 
 
-@on_the_desk
 async def test_the_mouse_does_all_of_it(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
@@ -424,7 +408,6 @@ async def test_the_mouse_does_all_of_it(computer: NewComputer) -> None:
     }
 
 
-@on_the_desk
 async def test_keys_that_come_too_fast_still_answer_the_question_they_are_for(
     computer: NewComputer,
 ) -> None:
@@ -450,7 +433,6 @@ def _count_row(design: str, paper: str) -> str:
     return f"{PAGES[paper][design]:>2} pages"
 
 
-@on_the_desk
 async def test_the_pages_are_counted_for_the_paper_that_was_chosen(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
@@ -460,7 +442,6 @@ async def test_the_pages_are_counted_for_the_paper_that_was_chosen(computer: New
         await see(opened, DESIGN, *(_count_row(design, "LETTER") for design in PAGES["LETTER"]))
 
 
-@on_the_desk
 async def test_nobody_waits_for_the_counts_and_late_ones_of_another_paper_never_show(
     computer: NewComputer,
 ) -> None:
@@ -486,7 +467,6 @@ async def test_nobody_waits_for_the_counts_and_late_ones_of_another_paper_never_
 
 
 @pytest.mark.parametrize("key", ["q", "r"])
-@on_the_desk
 async def test_real_counting_writes_no_settings(computer: NewComputer, key: str) -> None:
     async with computer.start(count_pages=count_example_backup) as opened:
         await see(opened, PAPER)
@@ -499,7 +479,6 @@ async def test_real_counting_writes_no_settings(computer: NewComputer, key: str)
     assert not computer.settings_file.parent.exists()
 
 
-@on_the_desk
 async def test_a_design_that_cannot_be_counted_has_no_number(computer: NewComputer) -> None:
     def count(backup: BackupRequest) -> int | None:
         return None if backup.design == "archive" else made_up_pages(backup)
@@ -515,7 +494,6 @@ async def test_a_design_that_cannot_be_counted_has_no_number(computer: NewComput
 # Saving
 
 
-@on_the_desk
 async def test_a_failed_save_is_told_on_home_and_the_setup_comes_back(
     computer: NewComputer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -536,7 +514,6 @@ async def test_a_failed_save_is_told_on_home_and_the_setup_comes_back(
         await see(opened, PAPER, "Use A4")
 
 
-@on_the_desk
 async def test_a_change_during_the_save_keeps_the_answers(
     computer: NewComputer, updates: UpdateCheck, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -591,7 +568,6 @@ async def _skip_the_rest(opened: Desk) -> None:
 
 
 @pytest.mark.parametrize("leave", [_finish, _skip, _skip_the_rest])
-@on_the_desk
 async def test_the_question_about_new_versions_comes_after_the_setup(
     computer: NewComputer, updates: UpdateCheck, leave: Callable[[Desk], Awaitable[None]]
 ) -> None:
@@ -607,7 +583,6 @@ async def test_the_question_about_new_versions_comes_after_the_setup(
     assert computer.answered is not None
 
 
-@on_the_desk
 async def test_after_restore_the_question_waits_for_home(
     computer: NewComputer, updates: UpdateCheck
 ) -> None:
@@ -626,7 +601,6 @@ async def test_after_restore_the_question_waits_for_home(
 # Who gets it
 
 
-@on_the_desk
 async def test_without_the_argument_nobody_gets_it(computer: NewComputer) -> None:
     async with computer.start(setup=False) as opened:
         await on_home(opened)
@@ -635,7 +609,6 @@ async def test_without_the_argument_nobody_gets_it(computer: NewComputer) -> Non
         assert isinstance(opened.app.screen, Home)
 
 
-@on_the_desk
 async def test_a_user_who_finished_it_or_changed_a_setting_starts_on_home(
     computer: NewComputer,
 ) -> None:
@@ -649,7 +622,6 @@ async def test_a_user_who_finished_it_or_changed_a_setting_starts_on_home(
         await on_home(opened)
 
 
-@on_the_desk
 async def test_a_file_that_cannot_be_read_leads_to_home_with_its_notice(
     computer: NewComputer,
 ) -> None:
@@ -660,7 +632,6 @@ async def test_a_file_that_cannot_be_read_leads_to_home_with_its_notice(
         assert not opened.sees(PAPER)
 
 
-@on_the_desk
 async def test_another_settings_file_gets_no_setup(computer: NewComputer, tmp_path: Path) -> None:
     """Its answers would go to a file that the app was not opened with."""
 
@@ -674,7 +645,6 @@ async def test_another_settings_file_gets_no_setup(computer: NewComputer, tmp_pa
 # The window
 
 
-@on_the_desk
 async def test_a_small_window_covers_it_and_the_same_question_comes_back(
     computer: NewComputer,
 ) -> None:
@@ -693,7 +663,6 @@ async def test_a_small_window_covers_it_and_the_same_question_comes_back(
         await see(opened, "Use Forge")
 
 
-@on_the_desk
 async def test_it_can_start_in_a_window_that_is_too_small(computer: NewComputer) -> None:
     async with computer.start((100, 30)) as opened:
         await see(opened, "Make the window larger")

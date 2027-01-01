@@ -10,7 +10,7 @@ from pypdf import PdfReader
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from tests.support.commands import run_command
-from tests.support.desk import contents, on_the_desk
+from tests.support.desk import contents
 from tests.support.opened_backup import open_backup
 
 pytestmark = pytest.mark.portability
@@ -20,7 +20,6 @@ def pages(folder: Path) -> int:
     return sum(len(PdfReader(path).pages) for path in folder.glob("*.pdf"))
 
 
-@on_the_desk
 async def add_files(folder: Path, backup: Path) -> None:
     """Open the pages with two sheets, add a file and a folder, and make the update."""
 
@@ -52,7 +51,7 @@ async def add_files(folder: Path, backup: Path) -> None:
         assert not desk.tasks.add_files.new_files
 
 
-def test_files_added_on_the_desk_are_restored_from_the_paper(
+async def test_files_added_on_the_desk_are_restored_from_the_paper(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
@@ -69,7 +68,7 @@ def test_files_added_on_the_desk_are_restored_from_the_paper(
     (desk / "photos").mkdir()
     (desk / "photos" / "house.jpg").write_bytes(bytes(range(256)) * 6)
 
-    add_files(desk, backup)
+    await add_files(desk, backup)
 
     [update] = desk.glob("backup-*-update-01")
     sheets = [

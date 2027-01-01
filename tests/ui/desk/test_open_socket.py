@@ -28,7 +28,7 @@ from ethernity.app.desk.widgets.parts import BarButton
 from ethernity.jobs.restore import service as restore_job
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.documents import CreatedDocument
-from tests.support.desk import on_the_desk, some_records
+from tests.support.desk import some_records
 from tests.support.new_place_tasks import made_up_restore
 from tests.support.opened_backup import (
     MadeUp,
@@ -138,7 +138,6 @@ async def stand_in(folder: Path, read: MadeUp) -> AsyncIterator[tuple[OpenedBack
             yield opened, opened.screen.query_one(StandIn)
 
 
-@on_the_desk
 async def test_a_panel_hears_of_unlocking_and_of_another_version(tmp_path: Path) -> None:
     read = MadeUp(locked_snapshot(), open_snapshot())
     async with stand_in(tmp_path, read) as (opened, panel):
@@ -156,7 +155,6 @@ async def test_a_panel_hears_of_unlocking_and_of_another_version(tmp_path: Path)
         assert panel.done == []
 
 
-@on_the_desk
 async def test_the_bar_and_the_keys_reach_the_panel(tmp_path: Path) -> None:
     async with stand_in(tmp_path, MadeUp(open_snapshot())) as (opened, panel):
         await opened.wait_to_see("3 files, 17 KB", "f6 trust unsigned")
@@ -174,7 +172,6 @@ async def test_the_bar_and_the_keys_reach_the_panel(tmp_path: Path) -> None:
         assert len(panel.done) == 4
 
 
-@on_the_desk
 async def test_what_a_panel_asks_for_is_done(tmp_path: Path) -> None:
     unsigned = open_snapshot(signatures="missing", unsigned=True)
     async with stand_in(tmp_path, MadeUp(unsigned)) as (opened, panel):
@@ -196,7 +193,6 @@ async def test_what_a_panel_asks_for_is_done(tmp_path: Path) -> None:
         await opened.desk.until(lambda: opened.task == "rebuild", "Rebuild")
 
 
-@on_the_desk
 async def test_switching_tabs_before_delivery_discards_the_old_review(tmp_path: Path) -> None:
     async with stand_in(tmp_path, MadeUp(open_snapshot())) as (opened, panel):
         await opened.wait_to_see("3 files, 17 KB")
@@ -211,7 +207,6 @@ async def test_switching_tabs_before_delivery_discards_the_old_review(tmp_path: 
         await opened.wait_to_see("Create this backup?", "enter go")
 
 
-@on_the_desk
 async def test_the_way_on_after_a_run_reaches_the_panel_that_asked(tmp_path: Path) -> None:
     async with stand_in(tmp_path, MadeUp(open_snapshot())) as (opened, panel):
         await opened.wait_to_see("3 files, 17 KB")
@@ -230,7 +225,6 @@ async def test_the_way_on_after_a_run_reaches_the_panel_that_asked(tmp_path: Pat
         assert opened.tasks.restore.source_paths == list(PAGES.paths)
 
 
-@on_the_desk
 async def test_a_run_that_is_over_closes_the_backup(tmp_path: Path) -> None:
     async with stand_in(tmp_path, MadeUp(open_snapshot())) as (opened, panel):
         await opened.wait_to_see("3 files, 17 KB")

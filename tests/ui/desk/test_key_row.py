@@ -9,7 +9,7 @@ from textual.binding import Binding
 
 from ethernity.app.desk.widgets.dialogs import DeskScreen
 from ethernity.app.desk.widgets.key_row import KeyRow
-from tests.support.desk import Desk, desk, on_the_desk
+from tests.support.desk import Desk, desk
 from tests.support.samples import SMALLEST_WINDOW
 
 _MOVE = Binding.Group("move", compact=True)
@@ -74,7 +74,6 @@ def room_for(opened: Desk) -> int:
     return len(line(opened)) + 1
 
 
-@on_the_desk
 async def test_all_keys_are_told_where_they_fit_to_the_last_column() -> None:
     async with desk(size=(200, 36)) as opened:
         await opened.show(screen_with(KEYS))
@@ -88,7 +87,6 @@ async def test_all_keys_are_told_where_they_fit_to_the_last_column() -> None:
         await wait_for(opened, ALL)
 
 
-@on_the_desk
 async def test_the_folder_goes_first_and_is_back_when_a_longer_key_makes_room() -> None:
     folder, find = "w change folder", "/ find a file by its name"
     async with desk(size=(200, 36)) as opened:
@@ -104,7 +102,6 @@ async def test_the_folder_goes_first_and_is_back_when_a_longer_key_makes_room() 
         await wait_for(opened, without(folder, find))
 
 
-@on_the_desk
 async def test_the_keys_of_a_group_go_as_one() -> None:
     keys = (MARK, ADD, BIGGEST, FIND, UP, DOWN, MORE, OUT, HELP)
     async with desk(size=(200, 36)) as opened:
@@ -116,7 +113,6 @@ async def test_the_keys_of_a_group_go_as_one() -> None:
         assert "move" not in line(opened)
 
 
-@on_the_desk
 async def test_the_keys_of_every_task_go_last() -> None:
     """The key on the right stays, because every task has it and nothing else on screen tells it."""
     find = Binding("slash", "note('find')", "find one of the files by a part of its name " * 2)
@@ -128,7 +124,6 @@ async def test_the_keys_of_every_task_go_last() -> None:
         await wait_for(opened, [f"m {more.description}", "esc home", "? help"])
 
 
-@on_the_desk
 async def test_the_way_out_and_the_help_stay_when_nothing_else_fits() -> None:
     more = Binding("m", "note('more')", "more of the options that this task has to offer " * 3)
     async with desk(size=SMALLEST_WINDOW) as opened:
@@ -136,7 +131,6 @@ async def test_the_way_out_and_the_help_stay_when_nothing_else_fits() -> None:
         await wait_for(opened, ["esc home", "? help"])
 
 
-@on_the_desk
 async def test_a_screen_without_the_help_keeps_all_its_keys() -> None:
     """Nothing would tell a key that gave way there, so the line ends where the window does."""
     keys = [key for key in KEYS if key is not HELP]

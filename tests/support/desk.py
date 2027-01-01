@@ -3,8 +3,7 @@
 A test names what the user does. It never needs the name of a widget. Each verb returns when its
 own outcome can be seen, so tests only wait themselves when waiting is what they are about.
 
-``open_dialog`` opens one dialog over an empty Home. ``on_the_desk`` runs a test that is written as
-a coroutine.
+``open_dialog`` opens one dialog over an empty Home.
 """
 
 from __future__ import annotations
@@ -12,14 +11,13 @@ from __future__ import annotations
 import asyncio
 import html
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
-from functools import wraps
 from itertools import count
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
-from typing import Any, ParamSpec
+from typing import Any
 
 from textual import events
 from textual._context import message_hook
@@ -525,28 +523,11 @@ def some_records(folder: Path) -> Path:
     return records
 
 
-Asked = ParamSpec("Asked")
-
-
-def on_the_desk(test: Callable[Asked, Awaitable[None]]) -> Callable[Asked, None]:
-    """Run an async test."""
-
-    @wraps(test)
-    def run(*args: Asked.args, **kwargs: Asked.kwargs) -> None:
-        async def play() -> None:
-            await test(*args, **kwargs)
-
-        asyncio.run(play())
-
-    return run
-
-
 __all__ = [
     "Desk",
     "Host",
     "OpenDialog",
     "desk",
-    "on_the_desk",
     "open_desk",
     "open_dialog",
     "quick_clock",

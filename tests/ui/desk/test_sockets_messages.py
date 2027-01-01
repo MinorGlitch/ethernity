@@ -22,7 +22,7 @@ from ethernity.app.desk.task_types import TaskModels
 from ethernity.app.desk.widgets.dialogs import Masthead, TaskScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.render.errors import RenderValidationError
-from tests.support.desk import Desk, desk, on_the_desk, some_records
+from tests.support.desk import Desk, desk, some_records
 from tests.support.runs import HeldRun, OtherStories, backup_job, held_backup
 
 CLAIM = "backups that live on paper"
@@ -67,7 +67,6 @@ async def look(opened: Desk) -> None:
     await opened.until(lambda: opened.sees("Create this backup?", "enter go"), "the last look")
 
 
-@on_the_desk
 async def test_a_job_opens_one_last_look_and_esc_leads_back(tmp_path: Path) -> None:
     async with choices(some_records(tmp_path)) as (opened, screen, _run, job):
         screen.words.post_message(TaskScreen.RunAsked(screen, job))
@@ -79,7 +78,6 @@ async def test_a_job_opens_one_last_look_and_esc_leads_back(tmp_path: Path) -> N
         assert screen.came_back == []
 
 
-@on_the_desk
 async def test_after_a_good_run_the_task_is_empty_and_esc_goes_home(tmp_path: Path) -> None:
     async with choices(some_records(tmp_path)) as (opened, screen, run, job):
         screen.post_message(TaskScreen.RunAsked(screen, job))
@@ -94,7 +92,6 @@ async def test_after_a_good_run_the_task_is_empty_and_esc_goes_home(tmp_path: Pa
         assert opened.tasks.backup.marked == ()
 
 
-@on_the_desk
 async def test_the_way_back_from_a_failure_reaches_the_task_with_its_name(tmp_path: Path) -> None:
     async with choices(some_records(tmp_path)) as (opened, screen, run, job):
         screen.post_message(TaskScreen.RunAsked(screen, job))
@@ -111,7 +108,6 @@ async def test_the_way_back_from_a_failure_reaches_the_task_with_its_name(tmp_pa
 
 
 @pytest.mark.parametrize("act", ["only_sheets", None])
-@on_the_desk
 async def test_a_task_that_saved_is_over_also_when_it_names_a_way_on(
     tmp_path: Path, act: str | None
 ) -> None:
@@ -137,7 +133,6 @@ async def test_a_task_that_saved_is_over_also_when_it_names_a_way_on(
         assert (ending.result, taken) == (opened.result, act)
 
 
-@on_the_desk
 async def test_a_job_is_not_taken_from_a_task_that_was_left(tmp_path: Path) -> None:
     async with choices(some_records(tmp_path)) as (opened, screen, _run, job):
         screen.dismiss()
@@ -155,7 +150,6 @@ def changed_settings(opened: Desk) -> SettingsTaskState:
     return settings
 
 
-@on_the_desk
 async def test_changed_settings_hold_for_every_task_at_once() -> None:
     async with desk() as opened:
         screen = Choices(opened)
@@ -166,7 +160,6 @@ async def test_changed_settings_hold_for_every_task_at_once() -> None:
         await opened.until(lambda: opened.sees("any 3 of 5 shards"), "Home with them")
 
 
-@on_the_desk
 async def test_settings_that_are_saved_after_the_way_home_change_home_too() -> None:
     async with desk() as opened:
         await opened.until(lambda: opened.sees("any 2 of 3 shards"), "Home")

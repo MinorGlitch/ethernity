@@ -20,7 +20,6 @@ from ethernity.app.desk.preferences import (
 )
 from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
 from ethernity.jobs.shared.issues import TaskIssue
-from tests.support.desk import on_the_desk
 from tests.support.samples import SMALLEST_WINDOW
 from tests.support.screens import BUILT_IN, OpenSettings, open_settings
 from tests.support.waiting import wait_for_the_test
@@ -30,7 +29,6 @@ BROKEN = BUILT_IN.replace('style = "sentinel"', 'style = "forge"').replace(
 )
 
 
-@on_the_desk
 async def test_a_change_is_saved_and_untouched_tasks_follow(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("Paper size")
@@ -41,7 +39,6 @@ async def test_a_change_is_saved_and_untouched_tasks_follow(tmp_path: Path) -> N
         await settings.wait_to_see("Letter", "saved")
 
 
-@on_the_desk
 async def test_a_task_with_a_paper_of_its_own_keeps_it(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         settings.desk.tasks.backup.paper_size = "A5"
@@ -52,7 +49,6 @@ async def test_a_task_with_a_paper_of_its_own_keeps_it(tmp_path: Path) -> None:
         assert settings.desk.tasks.backup.paper_size == "A5"
 
 
-@on_the_desk
 async def test_quick_presses_all_count_and_the_last_one_is_saved(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("QR code density")
@@ -62,7 +58,6 @@ async def test_quick_presses_all_count_and_the_last_one_is_saved(tmp_path: Path)
         await settings.wait_until_saved("qr_error", "Q")
 
 
-@on_the_desk
 async def test_leaving_at_once_loses_nothing(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("Animations")
@@ -73,7 +68,6 @@ async def test_leaving_at_once_loses_nothing(tmp_path: Path) -> None:
         await settings.desk.quit()
 
 
-@on_the_desk
 async def test_a_number_can_be_typed_and_a_wrong_one_stays_with_its_reason(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("QR code density")
@@ -93,7 +87,6 @@ async def test_a_number_can_be_typed_and_a_wrong_one_stays_with_its_reason(tmp_p
         await settings.wait_to_see("384 bytes")
 
 
-@on_the_desk
 async def test_quitting_names_a_number_that_was_typed_and_not_taken(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("QR code density")
@@ -102,7 +95,6 @@ async def test_quitting_names_a_number_that_was_typed_and_not_taken(tmp_path: Pa
         await settings.wait_to_see("Quit and lose this?", "a number")
 
 
-@on_the_desk
 async def test_a_folder_is_picked_and_taken_away_again(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("Save in")
@@ -124,7 +116,6 @@ async def test_a_folder_is_picked_and_taken_away_again(tmp_path: Path) -> None:
         await settings.wait_to_see("the current folder")
 
 
-@on_the_desk
 async def test_own_sheets_for_the_signing_key_bring_rows_of_their_own(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.light("Signing key")
@@ -137,7 +128,6 @@ async def test_own_sheets_for_the_signing_key_bring_rows_of_their_own(tmp_path: 
         await settings.wait_until_gone("Key shards needed")
 
 
-@on_the_desk
 async def test_every_row_is_reached_with_the_keyboard_and_is_whole_in_view(tmp_path: Path) -> None:
     async with open_settings(tmp_path, size=SMALLEST_WINDOW) as settings:
         names = settings.names
@@ -150,7 +140,6 @@ async def test_every_row_is_reached_with_the_keyboard_and_is_whole_in_view(tmp_p
             await settings.press("down")
 
 
-@on_the_desk
 async def test_putting_everything_back_asks_first(tmp_path: Path) -> None:
     changed = BUILT_IN.replace('style = "sentinel"', 'style = "forge"')
     async with open_settings(tmp_path, text=changed) as settings:
@@ -168,7 +157,6 @@ async def test_putting_everything_back_asks_first(tmp_path: Path) -> None:
         await settings.wait_to_see("nothing changed")
 
 
-@on_the_desk
 async def test_a_wrong_value_in_the_file_is_named_with_the_way_out(tmp_path: Path) -> None:
     async with open_settings(tmp_path, text=BROKEN) as settings:
         await settings.wait_to_see("must be an integer", "put the wrong value back")
@@ -185,7 +173,6 @@ async def test_a_wrong_value_in_the_file_is_named_with_the_way_out(tmp_path: Pat
         await settings.wait_until_gone("must be an integer")
 
 
-@on_the_desk
 async def test_saving_over_a_file_that_is_no_toml_says_where_the_old_one_is(tmp_path: Path) -> None:
     async with open_settings(tmp_path, text="this is [not toml") as settings:
         await settings.wait_to_see("keeps the old one")
@@ -194,7 +181,6 @@ async def test_saving_over_a_file_that_is_no_toml_says_where_the_old_one_is(tmp_
         await settings.wait_to_see("kept as")
 
 
-@on_the_desk
 async def test_a_failed_save_says_so_and_can_be_tried_again(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         away = settings.file.rename(tmp_path / "away.toml")
@@ -215,7 +201,6 @@ async def test_a_failed_save_says_so_and_can_be_tried_again(tmp_path: Path) -> N
         await settings.wait_until_gone("could not be saved")
 
 
-@on_the_desk
 async def test_a_change_made_elsewhere_is_not_overwritten(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.press("escape")
@@ -231,7 +216,6 @@ async def test_a_change_made_elsewhere_is_not_overwritten(tmp_path: Path) -> Non
         assert settings.saved("page_size") == "A5"
 
 
-@on_the_desk
 async def test_the_page_beside_them_is_of_the_chosen_design(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.wait_to_see("Sentinel A4", "Recovery guide", "Shards")
@@ -247,7 +231,6 @@ async def test_the_page_beside_them_is_of_the_chosen_design(tmp_path: Path) -> N
         )
 
 
-@on_the_desk
 async def test_settings_previews_the_selected_shard_with_its_full_title(tmp_path: Path) -> None:
     async with open_settings(tmp_path, size=SMALLEST_WINDOW) as settings:
         await settings.wait_to_see("Sentinel A4", "Shards")
@@ -289,7 +272,6 @@ def held_saves(*, refused: int = 0) -> Iterator[tuple[Event, list[SettingsTaskSt
             go_on.set()
 
 
-@on_the_desk
 async def test_an_earlier_save_does_not_hide_that_the_last_change_is_unsaved(
     tmp_path: Path,
 ) -> None:
@@ -308,7 +290,6 @@ async def test_an_earlier_save_does_not_hide_that_the_last_change_is_unsaved(
             await settings.wait_to_see("Quit and lose this?", "unsaved settings")
 
 
-@on_the_desk
 async def test_what_changed_again_before_its_save_began_is_not_saved(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         with held_saves() as (go_on, begun):
@@ -324,7 +305,6 @@ async def test_what_changed_again_before_its_save_began_is_not_saved(tmp_path: P
             assert settings.saved("qr_chunk_size") == last
 
 
-@on_the_desk
 async def test_a_save_that_fails_after_leaving_is_told_on_home(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         with held_saves(refused=1) as (go_on, begun):
@@ -338,7 +318,6 @@ async def test_a_save_that_fails_after_leaving_is_told_on_home(tmp_path: Path) -
             assert settings.app_has.save_pending
 
 
-@on_the_desk
 async def test_a_save_that_fails_while_settings_closes_is_told_on_home(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         with held_saves(refused=1) as (go_on, begun):
@@ -361,7 +340,6 @@ async def leave_and_come_back(settings: OpenSettings) -> None:
     await settings.wait_to_see("not saved yet")
 
 
-@on_the_desk
 async def test_a_save_from_before_leaving_does_not_hide_that_a_later_one_failed(
     tmp_path: Path,
 ) -> None:
@@ -382,7 +360,6 @@ async def test_a_save_from_before_leaving_does_not_hide_that_a_later_one_failed(
             await settings.wait_to_see("Quit and lose this?", "unsaved settings")
 
 
-@on_the_desk
 async def test_a_save_from_before_leaving_is_shown_as_saved_after_coming_back(
     tmp_path: Path,
 ) -> None:
@@ -419,7 +396,6 @@ def held_read() -> Iterator[tuple[Event, Event]]:
             go_on.set()
 
 
-@on_the_desk
 async def test_a_palette_opened_while_settings_load_uses_them_for_search(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         desk = settings.desk
@@ -442,7 +418,6 @@ async def test_a_palette_opened_while_settings_load_uses_them_for_search(tmp_pat
             )
 
 
-@on_the_desk
 async def test_a_read_from_before_a_save_ended_does_not_bring_old_values_back(
     tmp_path: Path,
 ) -> None:
@@ -470,7 +445,6 @@ async def test_a_read_from_before_a_save_ended_does_not_bring_old_values_back(
 
 
 @pytest.mark.parametrize("refused", [0, 1], ids=["saved", "refused"])
-@on_the_desk
 async def test_how_a_late_save_ended_is_shown_under_a_dialog_too(
     tmp_path: Path, refused: int
 ) -> None:
@@ -495,7 +469,6 @@ async def test_how_a_late_save_ended_is_shown_under_a_dialog_too(
                 assert settings.desk.sees(words) == bool(refused)
 
 
-@on_the_desk
 async def test_a_change_in_one_app_does_not_count_in_another(tmp_path: Path) -> None:
     here, there = tmp_path / "here", tmp_path / "there"
     here.mkdir()
@@ -514,7 +487,6 @@ async def test_a_change_in_one_app_does_not_count_in_another(tmp_path: Path) -> 
             assert settings.saved("page_size") == "A4"
 
 
-@on_the_desk
 async def test_where_the_old_file_is_kept_is_told_on_home_too(tmp_path: Path) -> None:
     async with open_settings(tmp_path, text="this is [not toml") as settings:
         await settings.wait_to_see("keeps the old one")
@@ -528,7 +500,6 @@ async def test_where_the_old_file_is_kept_is_told_on_home_too(tmp_path: Path) ->
             await settings.wait_to_see("kept as")
 
 
-@on_the_desk
 async def test_the_folder_of_the_file_is_opened(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -544,7 +515,6 @@ async def test_the_folder_of_the_file_is_opened(
 
 
 @pytest.mark.parametrize("leaves", [False, True], ids=["in Settings", "after leaving it"])
-@on_the_desk
 async def test_a_folder_that_cannot_be_opened_is_told(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leaves: bool
 ) -> None:
@@ -568,7 +538,6 @@ async def test_a_folder_that_cannot_be_opened_is_told(
         await settings.wait_to_see("The folder can't be opened.")
 
 
-@on_the_desk
 async def test_a_save_that_ends_at_once_leaves_nothing_unsaved(tmp_path: Path) -> None:
     """The end of a quick save reached the app before the word that the save had begun."""
 
