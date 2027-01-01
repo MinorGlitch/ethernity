@@ -33,7 +33,7 @@ from ethernity.app.desk.panels.add_facts import (
 )
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.printing.choices import print_choices, step_print_choice
-from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
+from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan, PagesDoNotFit
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files.request import AddFilesRequest
@@ -252,6 +252,20 @@ def test_a_new_shard_that_does_not_fit_is_reported_without_the_passphrase(
     assert count.problem is not None
     assert count.problem.code == "ADD_FILES_PASSPHRASE_TOO_LONG"
     assert PASSPHRASE not in repr(count)
+
+
+def test_a_guide_that_does_not_fit_is_not_a_passphrase_problem(
+    backup: OpenBackup, new_files: Path
+) -> None:
+    state = task(backup, new_files / "tax.pdf")
+    with patch(
+        "ethernity.app.desk.panels.add_facts._plan_update_pages", side_effect=PagesDoNotFit("guide")
+    ):
+        count = counted(state, backup)
+
+    assert count.problem is not None
+    assert count.problem.code == "ADD_FILES_PAGES_NOT_COUNTED"
+    assert count.problem.message == "Pages can't be counted"
 
 
 def test_counting_writes_nothing(backup: OpenBackup, new_files: Path, monkeypatch) -> None:

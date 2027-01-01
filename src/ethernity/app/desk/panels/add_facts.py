@@ -170,8 +170,9 @@ def count_update(
         return replace(measured, plan=_plan_update_pages(state, snapshot, kept))
     except AddFilesWorkflowError as error:
         code = problem_code(error)
-    except PagesDoNotFit:
-        code = "ADD_FILES_PASSPHRASE_TOO_LONG"
+    except PagesDoNotFit as error:
+        if error.kind == "sheet":
+            code = "ADD_FILES_PASSPHRASE_TOO_LONG"
     except (OSError, RuntimeError, ValueError):
         # Its text can have anything in it, so nobody gets to see it.
         pass
