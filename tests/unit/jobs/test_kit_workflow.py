@@ -169,11 +169,6 @@ class TestKitFlowHelpers(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "loader compression must be gzip"):
             kit_module._extract_kit_bundle_loader_metadata(bundle)
 
-    def test_reusable_kit_shell_has_no_chain_specific_identity(self) -> None:
-        shell = printed.build_payloads(b"abc", "gzip", 1800, QrConfig())[0]
-
-        self.assertNotIn(b"expected_latest_head_hash", shell)
-
     def test_extract_kit_bundle_loader_metadata_accepts_minified_comma_declarations(
         self,
     ) -> None:

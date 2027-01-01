@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { waitForPageState } from "./support.mjs";
 import { checkScannerImages } from "./scanner.mjs";
 import { checkOfflineTransitions } from "./network.mjs";
+import { expectedMetadata } from "./metadata.mjs";
 import { checkLayout } from "./layout.mjs";
 
 async function checkDownloadedZip(page, expectedHashes) {
@@ -167,6 +168,10 @@ export async function smokeBundle(browser, bundlePath, backups, isPrintedKit = f
         : null,
     timeoutMessage: `${bundlePath} did not boot the recovery app`,
     async onReady(page) {
+      assert.deepEqual(
+        await page.evaluate(() => globalThis.__ETHERNITY_KIT_METADATA__),
+        expectedMetadata,
+      );
       await page.exposeFunction("checkDownloadedZip", (hashes) => checkDownloadedZip(page, hashes));
       const result = await page.evaluate(checkBundleInteractions, backups);
       if (result !== "ui-ok") throw new Error(`Kit interaction check failed: ${result}`);

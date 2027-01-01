@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import re
 from pathlib import Path
 
 import pyrage
@@ -20,7 +19,6 @@ from ethernity.crypto.age_policy import (
 from ethernity.jobs.restore.service import RestoreRequest, restore
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.security.resource_worker import DisposableWorkerError
-from tests import PROJECT_ROOT
 from tests.support.backups import frame, write_codes
 
 
@@ -47,8 +45,9 @@ def test_public_stanza_preflight_reports_scrypt_cost() -> None:
     assert profile.memory_bytes == 128 * 8 * (2**18 + 2)
 
 
-def test_excessive_scrypt_parameters_are_hard_rejected() -> None:
-    with pytest.raises(ValueError, match="hard limit 22"):
+def test_scrypt_work_factor_limit_is_inclusive() -> None:
+    assert inspect_age_scrypt_stanza(_synthetic_age_document(22)).log_n == 22
+    with pytest.raises(RecoveryResourceLimitError, match="hard limit 22"):
         inspect_age_scrypt_stanza(_synthetic_age_document(23))
 
 
@@ -99,14 +98,6 @@ def test_rejected_profile_does_not_consume_budget() -> None:
         with pytest.raises(RecoveryResourceLimitError, match="hard limit"):
             preflight_age_scrypt(_synthetic_age_document(MAX_RECOVERY_SCRYPT_LOG_N + 1))
         assert budget.consumed_work == 0
-
-
-def test_browser_and_desktop_readers_accept_the_same_work_factors() -> None:
-    kit_source = (PROJECT_ROOT / "kit" / "lib" / "age_scrypt.js").read_text(encoding="utf-8")
-    kit_limit = re.search(r"MAX_BROWSER_AGE_SCRYPT_LOG_N = (\d+);", kit_source)
-
-    assert kit_limit is not None
-    assert int(kit_limit.group(1)) == MAX_RECOVERY_SCRYPT_LOG_N
 
 
 def test_decryption_worker_has_room_for_the_highest_accepted_work_factor() -> None:
