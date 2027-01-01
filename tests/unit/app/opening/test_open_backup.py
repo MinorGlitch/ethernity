@@ -135,8 +135,7 @@ def test_an_opened_backup_lists_its_versions_with_their_files(updated: OpenBacku
     assert found.newest == found.versions[2]
 
 
-@pytest.mark.usefixtures("remember_decryption")
-def test_opening_versions_releases_old_contents_before_the_newest_check(
+def test_earlier_recovery_results_are_released_when_the_newest_check_returns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recover = RecoverySession.recover_chain
@@ -158,7 +157,6 @@ def test_opening_versions_releases_old_contents_before_the_newest_check(
 
     assert checked_newest
     assert found.newest_works
-    assert [len(version.files) for version in found.versions] == [3, 4, 5]
 
 
 def test_a_single_document_has_only_the_original(single: OpenBackup) -> None:

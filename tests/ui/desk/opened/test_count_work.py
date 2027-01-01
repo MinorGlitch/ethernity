@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -27,7 +28,13 @@ from ethernity.formats.manifest import BackupFile
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.recovery import source_assessment
 from tests.support.backups import SmallBackup, backup_with_update, small_backup, write_scans
-from tests.support.counting import CountedWork, count_scans, count_work, edit_in_place, still_there
+from tests.support.counting import (
+    CountedWork,
+    count_scans,
+    count_work,
+    edit_in_place,
+    watch_input_files,
+)
 from tests.support.opened_backup import OpenedBackup, open_backup
 
 SIZE = 12_000
@@ -110,21 +117,19 @@ async def test_missing_unlock_sheet_invalidates_the_page_count(
         (tmp_path / "will" / "sheet-2.png").unlink()
         await change_design(opened)
         assert await pages(opened) is None
-        assert opened.sees("Check the files and the options.")
+        await opened.wait_to_see("Check the files and the options.")
 
 
 async def test_changing_design_reuses_the_size_without_holding_new_files(
-    new: Path, tmp_path: Path, work: CountedWork
+    new: Path, tmp_path: Path, work: CountedWork, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    during: list[int] = []
-    work.after_the_next_read(new, lambda: during.append(work.contents_held))
+    loaded = watch_input_files(monkeypatch)
     async with adding(tmp_path, work, new) as opened:
         await change_design(opened)
         assert await pages(opened) is not None
         done = work.take()
         assert not done.reads and done.keys == 0
-        assert during and during[0]
-        assert work.contents_held == 0
+        assert loaded and all(file() is None for file in loaded)
 
 
 @asynccontextmanager
@@ -210,23 +215,18 @@ async def test_size_warning_survives_a_design_change(
         assert opened.sees("Too much for one backup")
 
 
-async def test_no_contents_of_the_backup_are_held_after_a_count(
+async def test_rebuild_releases_the_files_prepared_for_a_count(
     tmp_path: Path, work: CountedWork, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    during: list[int] = []
-    mine = (BackupFile("only-in-this-test.txt", b"To my sister", 1),)
-
-    def held() -> int:
-        return sum(contents.files == mine for contents in still_there(RebuiltContents))
+    loaded: list[weakref.ReferenceType[BackupFile]] = []
 
     def read(run: RebuildRequest) -> RebuiltContents:
-        contents = replace(read_contents(run), files=mine)
-        during.append(held())
+        contents = read_contents(run)
+        loaded.extend(weakref.ref(item) for item in contents.files)
         return contents
 
     monkeypatch.setattr(rebuild_panel, "read_contents", read)
     async with rebuilding(tmp_path, work) as opened:
         await change_design(opened)
         assert await pages(opened) is not None
-        assert during and during[0], "While they are counted they are found"
-        assert held() == 0
+        assert loaded and all(file() is None for file in loaded)

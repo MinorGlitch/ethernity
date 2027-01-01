@@ -6,14 +6,14 @@ does not depend on which function of ``tasks`` asks for it.
 
 from __future__ import annotations
 
-import gc
 import io
 import os
+import weakref
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -96,15 +96,24 @@ def _picture(code: bytes | str) -> Image.Image:
     return Image.open(io.BytesIO(qr_bytes(code, scale=4))).convert("L")
 
 
-_Kind = TypeVar("_Kind")
 # A usual time, in seconds. It takes 8 bytes.
 _MADE_AT = 1_800_000_001
 
 
-class Contents(bytes):
-    """What was read of a file, for a test that looks for it later."""
+def watch_input_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[weakref.ReferenceType[file_inputs.InputFile]]:
+    """Track only the input records this test loads, without changing their bytes."""
+    loaded: list[weakref.ReferenceType[file_inputs.InputFile]] = []
+    read = file_inputs._read_planned_input_files
 
-    read_by: CountedWork
+    def observe(planned):
+        files = read(planned)
+        loaded.extend(weakref.ref(item) for item in files)
+        return files
+
+    monkeypatch.setattr(file_inputs, "_read_planned_input_files", observe)
+    return loaded
 
 
 @dataclass(frozen=True)
@@ -139,18 +148,11 @@ class CountedWork:
 
         self._after[path] = act
 
-    @property
-    def contents_held(self) -> int:
-        """Of how many files somebody still has the contents that were read."""
-
-        return sum(contents.read_by is self for contents in still_there(Contents))
-
     def note_reads(self, read: Callable[[Any], bytes]) -> Callable[[Any], bytes]:
         def noted(planned: Any) -> bytes:
             path = Path(planned.source_path)
             self._reads.append(path)
-            contents = Contents(read(planned))
-            contents.read_by = self
+            contents = read(planned)
             self._after.pop(path, lambda: None)()
             return contents
 
@@ -195,13 +197,6 @@ def count_work(monkeypatch: pytest.MonkeyPatch) -> CountedWork:
     return work
 
 
-def still_there(kind: type[_Kind]) -> list[_Kind]:
-    """All objects of a class that somebody holds, those of an earlier test too."""
-
-    gc.collect()
-    return [one for one in gc.get_objects() if type(one) is kind]
-
-
 def edit_in_place(path: Path, data: bytes) -> None:
     """Write other contents of the same length, and put the time of the last change back."""
 
@@ -225,7 +220,7 @@ __all__ = [
     "count_scans",
     "count_work",
     "edit_in_place",
-    "still_there",
+    "watch_input_files",
     "write_pdf",
     "write_picture",
 ]

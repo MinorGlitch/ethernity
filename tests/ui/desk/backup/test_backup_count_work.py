@@ -18,7 +18,7 @@ import pytest
 from ethernity.app.desk.printing.page_plan import BackupCount, count_backup
 from ethernity.app.desk.readiness import is_counting
 from ethernity.app.desk.screens.backup import Backup
-from tests.support.counting import CountedWork, Work, count_work
+from tests.support.counting import CountedWork, Work, count_work, watch_input_files
 from tests.support.screens import Elsewhere, NewBackup, open_new_backup
 from tests.support.waiting import wait_for_the_test
 
@@ -126,15 +126,13 @@ async def test_files_that_change_on_another_screen_are_noticed_by_the_next_count
         assert work.take() == Work({"a.bin": 1, "b.bin": 1}, packs=1)
 
 
-async def test_changing_design_neither_rereads_nor_keeps_file_contents(
-    papers: Path, tmp_path: Path, work: CountedWork
+async def test_changing_design_neither_rereads_nor_keeps_loaded_files(
+    papers: Path, tmp_path: Path, work: CountedWork, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    during: list[int] = []
-    work.after_the_next_read(papers / "b.bin", lambda: during.append(work.contents_held))
+    loaded = watch_input_files(monkeypatch)
     async with counting(tmp_path, work, papers) as opened:
         await change_design(opened)
         assert (await counted(opened)).plan is not None
         await opened.wait_for_counts_at_work(0)
         assert work.take() == Work()
-        assert during and during[0], "While they are read they are found"
-        assert work.contents_held == 0
+        assert loaded and all(file() is None for file in loaded)
