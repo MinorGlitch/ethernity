@@ -95,6 +95,7 @@ async def test_files_that_the_newest_version_lacks_are_said_to_be_left_out(tmp_p
     found = with_versions(*_LACKING, sheets=(sheet(1), sheet(2), sheet(3)))
     async with open_rebuild(tmp_path, found) as desk:
         await desk.wait_to_see("Files inside", "1 file of an earlier version", "will be left out.")
+        await desk.wait_to_see("1 not in this one")
         assert desk.desk.text.count("1 not in this one") == 1
     async with open_rebuild(tmp_path, found, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Files inside", "will be left out.", "more.txt")
@@ -360,6 +361,7 @@ async def test_a_look_that_ends_behind_a_dialog_opens_when_that_is_closed(tmp_pa
 async def test_after_the_last_look_nothing_opens_it_again(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path) as desk:
         await desk.say_newest()
+        await desk.wait_to_see("Recovery guide")
         await desk.click("Recovery guide")
         await desk.look()
         await desk.press("escape")

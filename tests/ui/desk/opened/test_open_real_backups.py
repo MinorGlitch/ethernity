@@ -75,11 +75,16 @@ async def test_the_text_of_the_guide_can_be_pasted(tmp_path: Path) -> None:
         assert opened.tasks.restore.inputs.recovery_text == text
 
 
-async def test_a_text_file_with_codes_opens_too(tmp_path: Path) -> None:
+async def test_a_text_file_with_codes_stays_open_after_a_visit_to_home(tmp_path: Path) -> None:
     write_codes(tmp_path / "codes.txt", small_backup().signed)
     async with open_backup(tmp_path) as opened:
         await opened.open("codes.txt")
         await opened.wait_to_see("codes.txt", "signed, locked")
+        await opened.press("escape")
+        await opened.wait_to_see("backups that live on paper", "an opened backup")
+        await opened.press("r")
+        await opened.wait_to_see("codes.txt", "signed, locked")
+        assert opened.task == "restore"
         assert opened.tasks.restore.inputs.payloads_file == tmp_path / "codes.txt"
 
 

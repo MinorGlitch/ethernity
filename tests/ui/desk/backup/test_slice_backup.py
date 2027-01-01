@@ -211,7 +211,9 @@ async def test_a_review_that_was_left_at_once_opens_nothing_later(tmp_path: Path
         await opened.settle()
         assert opened.sees(CLAIM)
         await opened.open_new_backup()
-        assert opened.sees(FILES, "1 file,")
+        await opened.until(
+            lambda: opened.sees(FILES, "1 file,"), "the file kept after leaving review"
+        )
 
 
 async def test_a_run_goes_on_in_a_window_that_is_too_small(tmp_path: Path) -> None:

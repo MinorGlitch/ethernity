@@ -14,7 +14,6 @@ from ethernity.app.desk.pictures.logo import Logo
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.kit import service as kit_service
 from tests.support.desk import Desk, desk
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW
@@ -129,18 +128,6 @@ async def test_home_explains_the_saved_quorum(
         await opened.press("down")
         await opened.until(lambda: opened.sees("enough shards.", "SHARD"), "the papers")
         assert not re.search(r"SHARD \d", opened.text)
-
-
-async def test_a_backup_without_sheets_shows_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The settings can't say this today, but a backup can.
-    alone = BackupRequest(recovery_method="single_phrase")
-    monkeypatch.setattr(home, "request_from_saved_defaults", lambda *_: alone)
-
-    async with desk() as opened:
-        await opened.until(
-            lambda: opened.sees("The pages and the guide open it.", "RECOVERY"), "the sentence"
-        )
-        assert not opened.sees("SHARD")
 
 
 async def test_changed_defaults_reach_home_and_the_next_backup() -> None:

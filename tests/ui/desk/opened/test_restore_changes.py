@@ -148,7 +148,9 @@ async def test_what_an_update_lacks_is_not_said_to_be_since_an_earlier_one(
 ) -> None:
     snapshot = with_a_gap(FEW | {"photos/a.jpg": 7}, FEW_LATER)
     async with open_restore(tmp_path, snapshot, size=SMALLEST_WINDOW) as desk:
-        await desk.wait_to_see("Restore files  r", "photos/a.jpg.")
+        await desk.wait_to_see(
+            "Restore files  r", "photos/a.jpg.", "not loaded", "1 not in this one"
+        )
         assert said_under(desk, "update 01") == ["not loaded"]
         # Only the changes are counted since the original; the lacking file is of any earlier one.
         assert said_under(desk, "update 02") == [
@@ -228,7 +230,7 @@ async def test_the_list_of_changes_stays_from_version_to_version(tmp_path: Path)
         await desk.press("up")
         # The original has no changes, so it shows its folders, and has no key for them.
         await desk.wait_to_see("299 files", "accounts/")
-        assert not desk.sees(LISTED)
+        await desk.wait_until_gone(LISTED)
         assert not desk.sees(OFFERED)
         await desk.press("down")
         await desk.wait_to_see("3 of 301 files", "a.jpg", LISTED)

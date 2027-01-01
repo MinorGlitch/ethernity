@@ -72,8 +72,13 @@ async def test_keys_and_clicks_light_a_document_and_say_which() -> None:
 
 async def test_left_and_right_ask_for_another_design() -> None:
     async with open_documents() as (opened, documents):
-        keys = " ".join(opened.desk.text.splitlines()[-1].split())
-        assert keys == "↑↓ look at each document ←→ design"
+        await opened.desk.until(
+            lambda: (
+                " ".join(opened.desk.text.splitlines()[-1].split())
+                == "↑↓ look at each document ←→ design"
+            ),
+            "the navigation and design keys",
+        )
         await opened.press("right", "left")
         assert [said.step for said in opened.screen.heard(DocumentList.DesignStepped)] == [1, -1]
         assert lit(documents) == "Backup"

@@ -195,12 +195,18 @@ async def test_codes_that_can_not_be_read_back_lead_to_the_options(tmp_path: Pat
         assert desk.state.new_files == (records / "keys.txt",)
 
 
+async def require_three_shards(desk: AddDesk) -> None:
+    await desk.press("tab", "tab", "right")
+    await desk.wait_to_see("Any 2 of the 3 new shards", "Needed")
+    await desk.press("down", "right")
+    await desk.wait_to_see("All 3 new shards open it.", "5 PDFs, 10 pages")
+
+
 async def test_a_partial_shard_set_has_no_ticks_and_explains_the_error(tmp_path: Path) -> None:
     async with open_ready(
         files_to_add(tmp_path), WITH_SHEETS, run=partial(saved_without_sheets, drawn=1)
     ) as desk:
-        await desk.press("tab", "tab", "right", "down", "right")
-        await desk.wait_to_see("5 PDFs, 10 pages")
+        await require_three_shards(desk)
         await desk.run("Update 03 is saved, but its new shards", "3 new shards")
         await desk.wait_to_see("✓ Update", "✓ Guide", "× Shard 1", "× Shard 2", "× Shard 3")
         assert desk.says("✓ Update 03 2 PDFs, 7 pages", "× 3 new shards not made")
@@ -217,8 +223,7 @@ async def test_sheets_that_were_not_made_are_made_alone(tmp_path: Path) -> None:
         with_the_new_update(),
         run=saved_without_sheets,
     ) as desk:
-        await desk.press("tab", "tab", "right", "down", "right")
-        await desk.wait_to_see("All 3 new shards open it.", "5 PDFs, 10 pages")
+        await require_three_shards(desk)
         await desk.run("Update 03 is saved, but its new shards", "3 new shards")
         await desk.wait_to_see("Don't add the files again.", "Make only the shards")
         await desk.wait_to_see("✓ Update", "× Shard 1", "× Shard 2", "× Shard 3")
@@ -261,8 +266,7 @@ async def test_pdf_test_offers_only_the_keys_of_the_saved_update(
 ) -> None:
     async with open_ready(files_to_add(tmp_path), opening, run=save, animated=False) as desk:
         if not opening.by_passphrase:
-            await desk.press("tab", "tab", "right", "down", "right")
-            await desk.wait_to_see("5 PDFs, 10 pages")
+            await require_three_shards(desk)
         await desk.run(
             "Update 03 is saved" if save is not update_saved_at_once else "Update 03 is ready"
         )

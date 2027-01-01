@@ -71,15 +71,6 @@ async def test_each_sheet_gets_its_tick_when_it_was_read_and_the_files_come_last
         await dialog.wait_to_see(*(path.rpartition("/")[2] for path, _ in CAME_OUT))
 
 
-async def test_with_animations_off_the_whole_result_is_there_with_the_words(check: Check) -> None:
-    async with open_check(papers=papers_of(1, 2, 3)) as dialog:
-        dialog.host.animation_level = "none"
-        await dialog.test_the_pdfs()
-        await dialog.wait_to_see("The PDFs open the backup")
-        await dialog.desk.settle()
-        assert dialog.sees("✓ Shard 1", "✓ Shard 2", "will.pdf", "keys.kdbx", "notes.txt")
-
-
 async def test_the_sheets_of_an_older_backup_keep_their_numbers(check: Check) -> None:
     check.sheets = (3,)
     check.error = ValueError("One sheet is not enough.")

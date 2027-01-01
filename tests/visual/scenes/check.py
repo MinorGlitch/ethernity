@@ -35,10 +35,10 @@ _GUIDE = BACKUP.with_name("recovery_document.pdf")
 
 
 @asynccontextmanager
-async def _page_tested(
+async def _page_dialog(
     size: Size, *pages: tuple[Path, int], backup_pages: int = 10
 ) -> AsyncIterator[OpenCheck]:
-    """The dialog after a scan of these pages was picked."""
+    """The dialog with a scan of these pages ready to pick."""
 
     papers = papers_of(1, 2)
     papers = replace(papers, backup=replace(papers.backup, pages=backup_pages))
@@ -47,7 +47,6 @@ async def _page_tested(
         async with open_check(papers=papers, size=size) as dialog:
             # From the start, so that no code is on its way to its colour, and the light stands.
             dialog.host.animation_level = "none"
-            await dialog.test_a_page(_SCAN)
             yield dialog
 
 
@@ -69,7 +68,8 @@ def _page(
     words: str, *pages: tuple[Path, int], backup_pages: int = 10
 ) -> Callable[[Size], Awaitable[str]]:
     async def take(size: Size) -> str:
-        async with _page_tested(size, *pages, backup_pages=backup_pages) as dialog:
+        async with _page_dialog(size, *pages, backup_pages=backup_pages) as dialog:
+            await dialog.test_a_page(_SCAN)
             await dialog.wait_to_see(words)
             return await photograph(dialog.desk)
 
@@ -94,11 +94,13 @@ async def _reading(size: Size) -> str:
         return _BAD
 
     with mock.patch.object(check_dialog, "check_page", held):
-        async with _page_tested(size, (BACKUP, 3)) as dialog:
-            await dialog.wait_to_see("Testing the page", "esc stop")
-            picture = await photograph(dialog.desk, at_work=["check"])
-            # The answer must not come when the dialog is already on its way out.
-            go_on.set()
+        async with _page_dialog(size, (BACKUP, 3)) as dialog:
+            try:
+                await dialog.test_a_page(_SCAN)
+                await dialog.wait_to_see("Testing the page", "esc stop")
+                picture = await photograph(dialog.desk, at_work=["check"])
+            finally:
+                go_on.set()
             await dialog.wait_to_see(_BAD.title)
             return picture
 
@@ -128,15 +130,14 @@ async def _broken(size: Size) -> str:
 
 async def _testing(size: Size) -> str:
     with Check.in_place_of_the_real_one() as check:
-        check.answer.clear()
         check.sheets = (1,)
         async with open_check(papers=papers_of(1, 2, 3), size=size) as dialog:
             # From the start, so that the light never moves.
             dialog.host.animation_level = "none"
-            await dialog.test_the_pdfs()
-            await dialog.wait_to_see("Testing the PDFs", "✓ Shard 1", "esc stop")
-            picture = await photograph(dialog.desk, at_work=["check"])
-            check.answer.set()
+            with check.held():
+                await dialog.test_the_pdfs()
+                await dialog.wait_to_see("Testing the PDFs", "✓ Shard 1", "esc stop")
+                picture = await photograph(dialog.desk, at_work=["check"])
             await dialog.wait_to_see("The PDFs open the backup")
             return picture
 

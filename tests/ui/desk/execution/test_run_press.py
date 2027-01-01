@@ -63,7 +63,8 @@ async def test_an_extra_sheet_must_be_drawn_before_the_key_test(backup: BackupRe
             assert not screen.has_class("-pressing")
         finally:
             ready.set()
-        await opened.wait_to_see("✓ Shard 1", "Shard 3")
+        # The PDF grid also ticks the shards. Only the key test shows the Key label.
+        await opened.wait_to_see("Key", "✓ Shard 1", "Shard 3")
         assert not opened.sees("✓ Shard 2")
 
 
@@ -153,6 +154,8 @@ async def test_a_late_animation_from_a_failed_save_cannot_finish_the_retry(run: 
     await run.click("Try again")
     await run.go_on_to("begin 1", "Backup PDF, preparing")
     run.host.screen.query_one(Press).post_message(Press.Through())
+    await run.go_on_to("testing", "Do shards 1 and 2 open the backup?", "Key")
+    assert not run.sees("✓ Shard 1") and not run.sees("✓ Shard 2")
     await run.go_on_to("shard 1", "✓ Shard 1")
     assert not run.sees("✓ Shard 2")
 

@@ -19,6 +19,7 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.shared.issues import JobIssue
 from tests.support.desk import Desk, open_desk, quick_clock
 from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW
+from tests.support.screens import OpenSettings
 from tests.support.waiting import wait_for_the_test
 
 QUESTION = "Look for new versions once a day?"
@@ -278,14 +279,19 @@ async def test_what_was_turned_off_meanwhile_is_not_shown(computer: Computer) ->
     go_on = Event()
     computer.wait = lambda: wait_for_the_test(go_on, "GitHub")
     async with computer.start() as opened:
-        await opened.until(lambda: computer.asked == 1, "the look")
-        await opened.press("comma")
-        await opened.until(lambda: opened.open_task == "settings", "Settings")
-        opened.tasks.settings.set_setting_value("check_for_updates", False)
-        opened.app.apply_defaults(opened.tasks.settings)
-        go_on.set()
+        try:
+            await opened.until(lambda: computer.asked == 1, "the look")
+            await see(opened, "New backup")
+            await opened.press("comma")
+            settings = OpenSettings(opened, computer.settings)
+            await settings.wait_to_see("Paper size", "Design")
+            await settings.light("New versions")
+            await settings.press("left")
+            await settings.wait_until_saved("check_for_updates", False)
+        finally:
+            go_on.set()
         await opened.press("escape")
-        await opened.until(lambda: opened.open_task is None, "Home")
+        await see(opened, "New backup")
         await nothing_shows(opened)
 
 

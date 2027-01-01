@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from tests.support.desk import Desk, desk
 
-CLAIM = "backups that live on paper"
 NAMES = {
     "restore": "Restore",
     "add_files": "Add files",
@@ -18,7 +15,14 @@ NAMES = {
 
 
 async def is_open(opened: Desk, task: str) -> None:
-    await opened.until(lambda: opened.open_task == task and opened.sees("esc home"), task)
+    await opened.until(
+        lambda: (
+            opened.open_task == task
+            and opened.sees("esc home")
+            and (task not in NAMES or f"› {NAMES[task]}" in " ".join(opened.text.split()))
+        ),
+        task,
+    )
 
 
 # The four opened-backup tabs share one screen and Help binding.
@@ -40,7 +44,6 @@ async def test_clicking_tabs_switches_between_tasks_on_the_same_backup() -> None
         for task, name in NAMES.items():
             await opened.click(name)
             await is_open(opened, task)
-            assert f"› {name}" in " ".join(opened.text.split())
 
 
 async def test_two_clicks_on_tabs_at_once_end_on_the_last_one() -> None:
@@ -48,20 +51,4 @@ async def test_two_clicks_on_tabs_at_once_end_on_the_last_one() -> None:
         await opened.press("r")
         await is_open(opened, "restore")
         await opened.click_at_once("Add files", "Rebuild")
-        await opened.until(lambda: opened.open_task == "rebuild", "Rebuild")
-        await opened.settle()
-        assert "› Rebuild" in " ".join(opened.text.split())
-
-
-async def test_what_was_entered_is_still_there_after_a_visit_to_home(tmp_path: Path) -> None:
-    async with desk() as opened:
-        await opened.press("r")
-        await is_open(opened, "restore")
-        backup = opened.app.opened_backup
-        opened.tasks.restore.inputs.source_paths = [tmp_path]
-        await opened.press("escape")
-        await opened.until(lambda: opened.sees(CLAIM, "an opened backup"), "Home")
-        await opened.press("r")
-        await is_open(opened, "restore")
-        assert opened.tasks.restore.inputs.source_paths == [tmp_path]
-        assert opened.app.opened_backup is backup
+        await is_open(opened, "rebuild")

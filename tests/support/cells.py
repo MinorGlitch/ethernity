@@ -146,8 +146,8 @@ class OpenStand:
             self.pilot.app.post_message(
                 kind(None, x, y, 0, 0, button=0, shift=False, meta=False, ctrl=False)
             )
-            await self.pilot.pause()
-            await self.pilot.wait_for_animation()
+        await self.pilot.pause()
+        await self.pilot.wait_for_animation()
 
 
 @asynccontextmanager
