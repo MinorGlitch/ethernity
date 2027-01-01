@@ -42,6 +42,7 @@ from ethernity.formats.document_codec import (
 from ethernity.formats.manifest import PAYLOAD_CODEC_GZIP, BackupFile
 from ethernity.formats.payload_codec import encode_payload_for_manifest
 from ethernity.jobs.restore.service import RestoreRequest, restore
+from ethernity.jobs.shared import outputs
 from ethernity.jobs.shared.issues import TaskValidationError
 from ethernity.jobs.shared.recovery.service import (
     execute_recover_plan,
@@ -49,8 +50,9 @@ from ethernity.jobs.shared.recovery.service import (
 )
 from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.render.fallback_text import format_zbase32_lines
-from tests.support.backups import auth_frame, encrypt_quickly, shard_frame
-from tests.support.commands import suppress_output
+from tests.support import backups
+from tests.support.backups import auth_frame, encrypt_quickly, shard_frame, write_codes
+from tests.support.commands import run_command, suppress_output
 
 TEST_SIGNING_SEED = b"\x11" * 32
 
@@ -223,6 +225,44 @@ class TestIntegrationRecover(unittest.TestCase):
             )
 
         self.assertFalse(self.output_path.exists())
+
+
+@pytest.mark.portability
+def test_restore_warns_when_the_previous_folder_cannot_be_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = write_codes(tmp_path / "source.txt", backups.small_backup().signed)
+    destination = tmp_path / "restored"
+    destination.mkdir()
+    monkeypatch.setattr(outputs, "_is_posix", lambda: False)
+    remove = Path.rmdir
+
+    def keep_previous(path: Path) -> None:
+        if path.parent == tmp_path and path.name.startswith(".restore-"):
+            raise PermissionError("folder busy")
+        remove(path)
+
+    monkeypatch.setattr(Path, "rmdir", keep_previous)
+    result = run_command(
+        [
+            "--quiet",
+            "restore",
+            "--payloads-file",
+            source,
+            "--passphrase",
+            backups.PASSPHRASE,
+            "--output",
+            destination,
+            "--yes",
+        ]
+    )
+
+    [previous] = tmp_path.glob(".restore-*")
+    assert "Files restored." in result.stdout
+    assert "Could not remove the previous folder" in result.stderr
+    assert str(previous) in result.stderr
+    for name, data in backups.FILES.items():
+        assert (destination / name).read_bytes() == data
 
 
 def test_restore_creates_a_folder_for_a_single_file_backup(tmp_path: Path) -> None:

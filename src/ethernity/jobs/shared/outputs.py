@@ -29,7 +29,9 @@ from pathlib import Path
 
 from ethernity.core.paths import expand_user_path
 from ethernity.core.validation import normalize_path
+from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.events import Destination, FilesWritten, emit_finalizing, report
+from ethernity.jobs.shared.notices import send_notice
 from ethernity.publication import (
     PublicationDurability,
     create_sibling_staging_dir,
@@ -193,14 +195,15 @@ def _write_atomic_file(path: Path, data: bytes) -> None:
         raise
 
 
-def validate_recovery_directory(base_dir: Path) -> bool:
-    """Require a new or empty recovery folder; return whether it already exists."""
+def validate_recovery_directory(base_dir: Path, *, destination: Path | None = None) -> bool:
+    """Check the folder on disk and report its user-facing name during rollback."""
+    destination = destination or base_dir
     destination_exists = base_dir.exists()
     if destination_exists and not base_dir.is_dir():
-        raise ValueError(f"output path is not a directory: {base_dir}")
+        raise ValueError(f"output path is not a directory: {destination}")
     if destination_exists and any(base_dir.iterdir()):
         raise ValueError(
-            f"output directory already exists and is not empty: {base_dir}; "
+            f"output directory already exists and is not empty: {destination}; "
             "use a new or empty --output directory"
         )
     return destination_exists
@@ -212,7 +215,7 @@ def _write_recovered_directory_outputs(
 ) -> tuple[Path, ...]:
     """Write recovered directory-style outputs via staging with rollback."""
 
-    destination_exists = validate_recovery_directory(base_dir)
+    validate_recovery_directory(base_dir)
     ensure_directory(base_dir.parent, exist_ok=True)
     staging_dir = Path(
         tempfile.mkdtemp(prefix=f".{base_dir.name or 'recover'}.tmp-", dir=str(base_dir.parent))
@@ -233,12 +236,41 @@ def _write_recovered_directory_outputs(
             written_paths.append(base_dir / relative_path)
         report(FilesWritten(total, total))
         emit_finalizing()
-        if destination_exists:
-            base_dir.rmdir()
-        staging_dir.replace(base_dir)
+        _publish_recovered_directory(staging_dir, base_dir)
         return tuple(written_paths)
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
+
+
+def _publish_recovered_directory(staging_dir: Path, destination: Path) -> None:
+    """Keep the original directory until the staged files have been published."""
+    exists = validate_recovery_directory(destination)
+    if _is_posix():
+        # A single rename replaces an empty directory and refuses a nonempty one.
+        staging_dir.replace(destination)
+        return
+    if not exists:
+        staging_dir.rename(destination)
+        return
+
+    # Windows cannot rename over a directory. Keep its identity and permissions for rollback.
+    original = destination.with_name(f".restore-{uuid.uuid4().hex}")
+    destination.rename(original)
+    try:
+        # A writer could have added files between the check and the move.
+        validate_recovery_directory(original, destination=destination)
+        staging_dir.rename(destination)
+    except BaseException:
+        original.rename(destination)
+        raise
+    try:
+        original.rmdir()
+    except OSError:
+        send_notice(
+            report,
+            issue_codes.RESTORE_PREVIOUS_FOLDER_RETAINED,
+            f"Files restored. Could not remove the previous folder {original}",
+        )
 
 
 def _validate_recovered_output_paths(

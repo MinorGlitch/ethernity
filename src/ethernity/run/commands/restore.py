@@ -5,7 +5,9 @@ from pathlib import Path
 import click
 
 from ethernity.jobs.restore import service
+from ethernity.jobs.shared import events, issue_codes
 from ethernity.jobs.shared.file_summary import display_path, format_count
+from ethernity.jobs.shared.notices import WorkflowNotice
 from ethernity.run import output
 from ethernity.run.commands.recovery_inputs import (
     signature_source_summary,
@@ -112,7 +114,8 @@ def restore(
         )
         if not _confirm_restore(request, preview=preview, yes=yes):
             return
-        result = service.restore(request)
+        with events.event_session(_report_cleanup_warning):
+            result = service.restore(request)
 
     details = [("Verification", _TRUST_WORDS[result.trust_basis])]
     if result.signing_key_verified:
@@ -126,6 +129,14 @@ def restore(
         ),
         details=details,
     )
+
+
+def _report_cleanup_warning(event: events.Event) -> None:
+    if (
+        isinstance(event, WorkflowNotice)
+        and event.code == issue_codes.RESTORE_PREVIOUS_FOLDER_RETAINED
+    ):
+        click.echo(f"Warning: {event.message}", err=True)
 
 
 def _restore_target(
