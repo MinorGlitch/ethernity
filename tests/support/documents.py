@@ -16,20 +16,25 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from functools import cache, lru_cache
+from functools import cache, cached_property, lru_cache
 from pathlib import Path
 from shutil import copyfile
 from tempfile import mkdtemp
-from typing import Protocol
 
 import pypdfium2 as pdfium
 import pytest
 from PIL import ImageDraw, ImageOps
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, NameObject
 from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
 from ethernity.page_sizes import PaperSize, resolve_paper_size
-from ethernity.render.backend_dispatch import render_frames_to_pdf
+from ethernity.render.backend_dispatch import (
+    plan_document_summary,
+    plan_page_elements,
+    render_frames_to_pdf,
+)
 from ethernity.render.design_style import load_design_style, load_page_template
 from ethernity.render.direct_pdf import document_inputs, engine
 from ethernity.render.direct_pdf.artwork import document_values
@@ -48,7 +53,25 @@ from ethernity.render.types import (
     RenderResult,
     ShardPosition,
 )
-from tests.support.samples import A4, CODE_KINDS, SHARD_KINDS, TYPED_KINDS, paper_id
+from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.samples import (
+    A4,
+    CODE_KINDS,
+    PAPERS,
+    SHARD_KINDS,
+    TYPED_KINDS,
+    every_document,
+    paper_id,
+)
+
+
+def shard_layouts(papers=PAPERS):
+    """Use a shared sheet template once for geometry. Check the words of both kinds separately."""
+    for case in every_document(kinds=SHARD_KINDS, papers=papers):
+        design, kind, size = case.values
+        template = load_page_template(design, size)
+        if kind == "shard" or template.document(kind) is not template.document("shard"):
+            yield case
 
 
 def document(
@@ -112,6 +135,28 @@ def with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
     return replace(inputs, frames=made, qr_payloads=repeated)
 
 
+def rewrite_page_paint(
+    inputs: RenderInputs, *, prefix: bytes = b"", cover: bool = False, number: int | None = None
+) -> None:
+    """Alter the paint on a private copy without changing the layout or embedded resources."""
+    reader = PdfReader(inputs.output_path)
+    writer = PdfWriter()
+    for index, page in enumerate(reader.pages, 1):
+        if number is not None and number != index:
+            writer.add_page(page)
+            continue
+        content = prefix + page.get_contents().get_data()
+        if cover:
+            content += (
+                f"\nq 1 g 0 0 {float(page.mediabox.width)} {float(page.mediabox.height)} re f Q\n"
+            ).encode("ascii")
+        stream = DecodedStreamObject()
+        stream.set_data(content)
+        page[NameObject("/Contents")] = stream
+        writer.add_page(page)
+    writer.write(inputs.output_path)
+
+
 @dataclass(frozen=True)
 class PrintedSample:
     """An unchanged sample document that tests share: they read it and never write to it."""
@@ -124,23 +169,25 @@ class PrintedSample:
     def path(self) -> Path:
         return Path(self.inputs.output_path)
 
+    def copy_to(self, path: Path) -> RenderResult:
+        """A writable copy with the summary pointing to the new PDF."""
+        copyfile(self.path, path)
+        summary = self.result.document_summary
+        assert summary is not None
+        return replace(self.result, document_summary=replace(summary, output_path=str(path)))
+
+    @cached_property
+    def texts(self) -> tuple[str, ...]:
+        """Read the fixed sample once. Tests that edit a PDF read their own copy."""
+        return tuple(page.extract_text() or "" for page in PdfReader(self.path).pages)
+
     def layout(self) -> dict:
         """Read the layout report that was written with the document."""
         return json.loads(self.layout_path.read_text(encoding="utf-8"))
 
 
-class PrintedSamples(Protocol):
-    """Give the sample of a design, a kind of document and a paper."""
-
-    def __call__(
-        self, design: str, kind: str, paper: str | PaperSize = "A4", /
-    ) -> PrintedSample: ...
-
-
-class SampleCopies(Protocol):
-    """Give the inputs and the result of a sample whose PDF belongs to the caller."""
-
-    def __call__(self, design: str, kind: str, /) -> tuple[RenderInputs, RenderResult]: ...
+PrintedSamples = Callable[[str, str, PaperSize | str], PrintedSample]
+SampleCopies = Callable[[str, str], tuple[RenderInputs, RenderResult]]
 
 
 @pytest.fixture(scope="session")
@@ -167,7 +214,7 @@ def printed_sample(tmp_path_factory, _qr_images) -> PrintedSamples:
         name = f"{design}-{kind}-{paper.name}"
         inputs = sample_document(root / f"{name}.pdf", design, kind, paper)
         layout_path = root / f"{name}.json"
-        # A fixture of a module asks for samples before ``reuse_qr_images`` is active.
+        # A shared print is independent of the calling test's QR patches.
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(document_inputs, "qr_image", _qr_images)
             result = render_frames_to_pdf(replace(inputs, layout_debug_json_path=layout_path))
@@ -175,7 +222,7 @@ def printed_sample(tmp_path_factory, _qr_images) -> PrintedSamples:
         Path(inputs.output_path).chmod(0o444)
         return PrintedSample(inputs, result, layout_path)
 
-    def sample(design: str, kind: str, paper: str | PaperSize = "A4", /) -> PrintedSample:
+    def sample(design: str, kind: str, paper: str | PaperSize, /) -> PrintedSample:
         size = resolve_paper_size(paper) if isinstance(paper, str) else paper
         return render(design, kind, size)
 
@@ -189,16 +236,10 @@ def rendered_sample(tmp_path: Path, printed_sample: PrintedSamples) -> SampleCop
 
     def copy(design: str, kind: str, /) -> tuple[RenderInputs, RenderResult]:
         nonlocal count
-        shared = printed_sample(design, kind)
+        shared = printed_sample(design, kind, A4)
         path = tmp_path / f"{design}-{kind}-{count}.pdf"
         count += 1
-        copyfile(shared.path, path)
-        summary = shared.result.document_summary
-        assert summary is not None
-        copied_result = replace(
-            shared.result, document_summary=replace(summary, output_path=str(path))
-        )
-        return replace(shared.inputs, output_path=path), copied_result
+        return replace(shared.inputs, output_path=path), shared.copy_to(path)
 
     return copy
 
@@ -299,6 +340,94 @@ ROWS = re.compile(r"p\d+-(fallback|inventory)-")
 _GRID_GROUND = re.compile(r"p\d+-grid-(background|[xy]-\d+)$")
 
 
+# Patterns that a design draws behind its text on purpose: no fault while they are painted first.
+BACKGROUNDS = ("-grid-x-", "-grid-y-", "-sheet-hatch-")
+# What is drawn with a fill or a stroke and has no text of its own.
+SHAPES = ("rule", "line", "panel", "ellipse", "path")
+SLACK_MM = 0.05
+
+
+def inside(inner, outer, slack=SLACK_MM):
+    return (
+        inner["x_mm"] >= outer["x_mm"] - slack
+        and inner["y_mm"] >= outer["y_mm"] - slack
+        and inner["right_mm"] <= outer["right_mm"] + slack
+        and inner["bottom_mm"] <= outer["bottom_mm"] + slack
+    )
+
+
+def overlap(first, second):
+    width = min(first["right_mm"], second["right_mm"]) - max(first["x_mm"], second["x_mm"])
+    height = min(first["bottom_mm"], second["bottom_mm"]) - max(first["y_mm"], second["y_mm"])
+    return width > SLACK_MM and height > SLACK_MM
+
+
+def _page_faults(page):
+    """Yield what one page cuts off or prints over something else."""
+    yield from (f"{name} overflows its box" for name in page["overflow_component_ids"])
+    yield from (f"{name} leaves the page" for name in page["out_of_bounds_component_ids"])
+    for check in page["separation_constraints"]:
+        if not check["satisfied"]:
+            yield f"{check['first_region_id']} is not apart from {check['second_region_id']}"
+
+    texts = [part for part in page["components"] if part.get("used_rect")]
+    for part in texts:
+        if not inside(part["used_rect"], part["rect"]):
+            yield f"{part['component_id']} prints outside its box"
+        if not inside(part["used_rect"], page["rect"], 0):
+            yield f"{part['component_id']} prints outside the page"
+    yield from _printed_over(page["components"])
+
+
+def _printed_over(parts):
+    """Yield each text that lies over another text, an image or a rule or across a border.
+
+    A panel has a border, drawn or not: a text or a QR code is inside it or outside it. The
+    parts are in the order they are painted, so a shape that follows a QR code or a text and
+    reaches into it is painted over it.
+    """
+    printed, shapes = [], []
+    for order, part in enumerate(parts):
+        name, kind = part["component_id"], part["component_type"]
+        if kind == "image" or part.get("used_rect"):
+            printed.append((name, kind == "image", part.get("used_rect", part["rect"]), order))
+        elif kind in SHAPES:
+            shapes.append((name, kind, part["rect"], order))
+
+    for index, (name, is_image, rect, order) in enumerate(printed):
+        for other, other_is_image, other_rect, _ in printed[index + 1 :]:
+            if not (is_image and other_is_image) and overlap(rect, other_rect):
+                yield f"{name} lies over {other}"
+        for shape in shapes:
+            if overlap(rect, shape[2]) and not _is_behind(shape, order):
+                yield from _over_shape(name, is_image, rect, order, shape)
+
+
+def _is_behind(shape, order):
+    """Return whether a shape is a pattern of its design, painted before what stands on it."""
+    name, _, _, painted = shape
+    return painted < order and any(mark in name for mark in BACKGROUNDS)
+
+
+def _over_shape(name, is_image, rect, order, shape):
+    """Yield what is wrong with a text or a QR code that a shape reaches into."""
+    other, kind, place, painted = shape
+    if kind in ("rule", "line") and not is_image:
+        yield f"{name} crosses {other}"
+    if kind == "panel" and not inside(rect, place):
+        yield f"{name} crosses the border of {other}"
+    if painted > order and (is_image or kind not in ("rule", "line")):
+        yield f"{other} is painted over {name}"
+
+
+def layout_faults(layout):
+    return [
+        f"page {page['page_num']}: {fault}"
+        for page in layout["pages"]
+        for fault in _page_faults(page)
+    ]
+
+
 def place(rect):
     return pytest.approx((rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm), abs=0.01)
 
@@ -327,6 +456,38 @@ def has_no_element(key, part):
 
 def sides(rect):
     return tuple(rect[side] for side in ("x_mm", "y_mm", "width_mm", "height_mm"))
+
+
+def assert_matches_plan(inputs: RenderInputs, result: RenderResult) -> None:
+    """The finished PDF shows its inputs, and planning alone tells what is in it."""
+    assert inputs.page_size is not None
+    validate_rendered_pdf_document(
+        inputs=inputs,
+        result=result,
+        document_label=f"{inputs.design_name} {inputs.doc_type} {inputs.page_size.name}",
+    )
+    assert plan_document_summary(inputs) == result.document_summary
+
+
+def assert_page_roles(inputs: RenderInputs, layout: dict, codes: int | None = None) -> None:
+    """Check page roles and the position of each planned element on the same print."""
+    design, kind, size = inputs.design_name, inputs.doc_type, inputs.page_size
+    assert size is not None
+    printed = parts_of_pages(layout)
+    words = words_of(inputs, design, size)
+
+    roles = []
+    for number, parts in enumerate(printed, start=1):
+        page = plan_page_elements(
+            design, size, kind, words, page_number=number, page_count=len(printed), codes=codes
+        )
+        roles.append(page.role)
+
+        assert_printed_elements(page, parts)
+    assert roles[0] == "first" and set(roles[1:]) <= {"later", "trailing"}
+    if codes is not None:
+        assert roles[1] == "later"
+    assert (roles[-1] == "trailing") == (kind == "kit")
 
 
 def assert_printed_elements(page, parts):
@@ -524,6 +685,8 @@ __all__ = [
     "ROWS",
     "STYLES",
     "SampleCopies",
+    "assert_matches_plan",
+    "assert_page_roles",
     "assert_printed_elements",
     "changed_design",
     "characters_in",
@@ -532,17 +695,21 @@ __all__ = [
     "edges",
     "has_no_element",
     "ink_outside",
+    "inside",
     "lay_out",
     "lay_out_document",
+    "layout_faults",
     "lines_of",
     "load_elements",
     "long_recovery",
+    "overlap",
     "parts_of_pages",
     "place",
     "plain",
     "plan_elements",
     "render_elements",
     "sample_document",
+    "shard_layouts",
     "sides",
     "width_for",
     "with_codes",

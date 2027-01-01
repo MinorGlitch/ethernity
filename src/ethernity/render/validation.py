@@ -28,7 +28,7 @@ from ethernity.render.checks import (
     validate_rendered_document_summary,
     validate_text_in_pdf,
 )
-from ethernity.render.doc_types import DOC_TYPE_KIT
+from ethernity.render.doc_types import DOC_TYPE_KIT, DOC_TYPE_KIT_INDEX
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.pdf_appearance import validate_pdf_appearance
 from ethernity.render.pdf_content import validate_painted_content
@@ -117,6 +117,7 @@ def validate_rendered_pdf_document(
             document_label=document_label,
             reader=reader,
             expected_text=expected_text,
+            whole_words=inputs.doc_type == DOC_TYPE_KIT_INDEX,
             details_key="missing_component_ids",
             missing_message=f"{document_label} is missing expected inventory rows",
         )

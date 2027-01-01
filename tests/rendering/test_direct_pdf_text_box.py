@@ -1,336 +1,153 @@
-import ast
-import json
-import unittest
-from collections.abc import Iterator
-from pathlib import Path
+"""Measure and place text in real boxes. The document matrix checks every printed font size."""
 
+import pytest
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
 from ethernity.config.paths import DESIGNS_RESOURCE_ROOT
-from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.components import TextAlign, TextBox
 from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitError, TextFitPolicy
 from ethernity.render.direct_pdf.types import PdfRect, TextStyle
+from ethernity.render.template import LayoutElement, LayoutTextStyle, LineSize
 
-_DIRECT_PDF_ROOT = (
-    Path(__file__).resolve().parents[2] / "src" / "ethernity" / "render" / "direct_pdf"
+STYLE = TextStyle("Helvetica", 10)
+
+
+@pytest.fixture
+def surface():
+    return FpdfSurface(page_width_mm=100, page_height_mm=100)
+
+
+def test_wrapped_lines_stay_inside_their_box(surface):
+    box = TextBox("instructions", "Record all segment labels for this document set.", STYLE)
+    plan = box.plan(surface, PdfRect(10, 10, 32, 25))
+    assert plan.component_id == "instructions"
+    assert len(plan.lines) > 1
+    assert not plan.layout.overflow
+    assert plan.layout.overflow_line_count == 0
+    assert plan.fit.overflow_lines == ()
+    assert plan.fit.width_mm <= 32
+    assert plan.layout.used_rect.width_mm <= 32
+    assert plan.layout.used_rect.height_mm <= 25
+    for line in plan.lines:
+        assert line.x_mm >= 10 and line.x_mm + line.width_mm <= 42
+
+
+def test_split_keeps_overflow_lines_out_of_paint_plan(surface):
+    box = TextBox(
+        "fallback", "AUTH MAIN SECTION CONTINUES ACROSS PAGES", STYLE, policy=TextFitPolicy.SPLIT
+    )
+    plan = box.plan(surface, PdfRect(0, 0, 18, surface.line_height(STYLE)))
+    assert len(plan.lines) == 1
+    assert plan.fit.split and plan.layout.overflow
+    assert len(plan.fit.overflow_lines) == plan.layout.overflow_line_count > 0
+
+
+def test_box_must_fit_at_least_one_line(surface):
+    box = TextBox("tiny", "Nope", STYLE)
+    with pytest.raises(TextFitError, match="text box height cannot fit one line"):
+        box.plan(surface, PdfRect(0, 0, 30, 0.1))
+    with pytest.raises(ValueError, match="text box width must be positive"):
+        box.plan(surface, PdfRect(0, 0, 0, 10))
+
+
+@pytest.mark.parametrize(
+    "text,size,width,height",
+    [
+        pytest.param("hello", 20, 50, 7, id="too-tall"),
+        pytest.param("W", 12, 3, 10, id="too-wide"),
+        pytest.param("first\nsecond\nthird", 12, 50, 9, id="line-capacity"),
+    ],
 )
-_MINIMUM_TEXT_FONT_SIZE_PT = 6.0
+def test_shrink_recalculates_what_fits_at_each_size(surface, text, size, width, height):
+    box = TextBox(
+        "label", text, TextStyle("Helvetica", size), policy=TextFitPolicy.SHRINK, min_size_pt=6
+    )
+    plan = box.plan(surface, PdfRect(0, 0, width, height))
+    assert 6 <= plan.fit.style.size_pt < size
+    assert plan.fit.width_mm <= width and plan.fit.height_mm <= height
+    assert [line.text for line in plan.lines] == text.splitlines()
 
 
-# The settings of a design that are font sizes in points.
-_DESIGN_FONT_SIZES = ("size_pt", "font_size", "title_size", "min_size")
+def test_a_long_word_wraps_before_shrinking(surface):
+    box = TextBox(
+        "word", "K" * 60, TextStyle("Helvetica", 9), policy=TextFitPolicy.SHRINK, min_size_pt=6
+    )
+    plan = box.plan(surface, PdfRect(0, 0, 80, 12))
+    assert len(plan.lines) == 2
+    assert "".join(line.text for line in plan.lines) == "K" * 60
+    assert plan.fit.style.size_pt == 9
+    with pytest.raises(TextFitError, match="text cannot shrink enough to fit"):
+        box.plan(surface, PdfRect(0, 0, 80, 5))
 
 
-def _below_the_floor(sizes: dict[str, float]) -> dict[str, float]:
-    return {place: size for place, size in sizes.items() if size < _MINIMUM_TEXT_FONT_SIZE_PT}
+def test_descender_ink_is_contained_and_recorded_in_layout(surface):
+    font_path = DESIGNS_RESOURCE_ROOT / "_shared/assets/fonts/RobotoMono-Regular.ttf"
+    surface.register_ttf_font("Roboto Mono", font_path)
+    style = TextStyle("Roboto Mono", 12)
+    rect = PdfRect(10, 10, 40, 5)
+    plan = TextBox("descenders", "gypq", style, line_height_multiplier=1).plan(surface, rect)
+    with TTFont(font_path) as font:
+        glyphs = font.getGlyphSet()
+        pens = []
+        for character in "gypq":
+            pen = BoundsPen(glyphs)
+            glyphs[font.getBestCmap()[ord(character)]].draw(pen)
+            pens.append(pen)
+        scale = style.size_pt * 25.4 / 72 / font["head"].unitsPerEm
+        top = plan.lines[0].baseline_y_mm - max(pen.bounds[3] for pen in pens) * scale
+        bottom = plan.lines[0].baseline_y_mm - min(pen.bounds[1] for pen in pens) * scale
+    assert rect.y_mm <= top < bottom <= rect.bottom_mm
+    assert plan.layout.used_rect.y_mm == pytest.approx(top, abs=1e-7)
+    assert plan.layout.used_rect.bottom_mm == pytest.approx(bottom, abs=1e-7)
 
 
-def _json_font_sizes(path: Path) -> dict[str, float]:
-    """Return each font size in a file of a design, by the file and the path to its setting."""
-
-    def sizes(node: object, place: str) -> Iterator[tuple[str, float]]:
-        if isinstance(node, dict):
-            for name, value in node.items():
-                if name in _DESIGN_FONT_SIZES and value is not None:
-                    yield f"{place}.{name}", float(value)
-                yield from sizes(value, f"{place}.{name}")
-        elif isinstance(node, list):
-            for index, value in enumerate(node):
-                yield from sizes(value, f"{place}.{index}")
-
-    return dict(sizes(json.loads(path.read_text(encoding="utf-8")), path.name))
-
-
-def _is_font_size_config_name(name: str | None) -> bool:
-    return name is not None and name.endswith("_pt") and "spacing" not in name.lower()
-
-
-def _numeric_config_values(node: ast.expr) -> tuple[float, ...]:
-    if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
-        return (float(node.value),)
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        return tuple(-value for value in _numeric_config_values(node.operand))
-    if isinstance(node, ast.IfExp):
-        return (*_numeric_config_values(node.body), *_numeric_config_values(node.orelse))
-    return ()
-
-
-def _assigned_names(node: ast.Assign | ast.AnnAssign) -> tuple[str, ...]:
-    targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
-    return tuple(target.id for target in targets if isinstance(target, ast.Name))
-
-
-class TestDirectPdfTextBox(unittest.TestCase):
-    def setUp(self) -> None:
-        self.surface = FpdfSurface(page_width_mm=100, page_height_mm=100)
-        self.style = TextStyle(family="Helvetica", size_pt=10)
-
-    def test_plan_wraps_text_and_records_non_overflow_layout(self) -> None:
-        box = TextBox(
-            component_id="instructions",
-            text="Record all segment labels for this document set.",
-            style=self.style,
-            policy=TextFitPolicy.WRAP,
-        )
-
-        plan = box.plan(self.surface, PdfRect(10, 10, 32, 25))
-
-        self.assertEqual(plan.component_id, "instructions")
-        self.assertGreater(len(plan.lines), 1)
-        self.assertFalse(plan.layout.overflow)
-        self.assertEqual(plan.layout.overflow_line_count, 0)
-        self.assertEqual(plan.fit.overflow_lines, ())
-        self.assertLessEqual(plan.fit.width_mm, 32)
-        self.assertLessEqual(plan.layout.used_rect.width_mm, 32)
-        self.assertLessEqual(plan.layout.used_rect.height_mm, 25)
-        for line in plan.lines:
-            self.assertGreaterEqual(line.x_mm, 10)
-            self.assertLessEqual(line.x_mm + line.width_mm, 42)
-
-    def test_plan_split_policy_keeps_overflow_lines_out_of_paint_plan(self) -> None:
-        box = TextBox(
-            component_id="fallback",
-            text="AUTH MAIN SECTION CONTINUES ACROSS PAGES",
-            style=self.style,
-            policy=TextFitPolicy.SPLIT,
-        )
-
-        plan = box.plan(self.surface, PdfRect(0, 0, 18, self.surface.line_height(self.style)))
-
-        self.assertEqual(len(plan.lines), 1)
-        self.assertTrue(plan.fit.split)
-        self.assertTrue(plan.layout.overflow)
-        self.assertGreater(plan.layout.overflow_line_count, 0)
-        self.assertEqual(len(plan.fit.overflow_lines), plan.layout.overflow_line_count)
-
-    def test_plan_rejects_box_that_cannot_fit_one_line(self) -> None:
-        box = TextBox(component_id="tiny", text="Nope", style=self.style)
-
-        with self.assertRaisesRegex(TextFitError, "text box height cannot fit one line"):
-            box.plan(self.surface, PdfRect(0, 0, 30, 0.1))
-
-    def test_shrink_retries_height_that_cannot_fit_starting_size(self) -> None:
-        box = TextBox(
-            component_id="shrink-height",
-            text="hello",
-            style=TextStyle(family="Helvetica", size_pt=20),
+def test_six_points_is_the_floor_for_both_style_and_shrink_minimum(surface):
+    with pytest.raises(ValueError, match="style size must be at least 6.0 points"):
+        TextBox("style", "Too small", TextStyle("Helvetica", 5.99))
+    with pytest.raises(ValueError, match="minimum size must be at least 6.0 points"):
+        TextBox(
+            "minimum",
+            "Too small after shrinking",
+            STYLE,
             policy=TextFitPolicy.SHRINK,
-            min_size_pt=6,
+            min_size_pt=5.99,
         )
-        plan = box.plan(self.surface, PdfRect(0, 0, 50, 7))
-        self.assertLess(plan.fit.style.size_pt, 20)
-        self.assertLessEqual(plan.fit.height_mm, 7)
-
-    def test_shrink_retries_character_too_wide_at_starting_size(self) -> None:
-        box = TextBox(
-            component_id="shrink-width",
-            text="W",
-            style=TextStyle(family="Helvetica", size_pt=12),
-            policy=TextFitPolicy.SHRINK,
-            min_size_pt=6,
-        )
-        plan = box.plan(self.surface, PdfRect(0, 0, 3, 10))
-        self.assertLess(plan.fit.style.size_pt, 12)
-        self.assertLessEqual(plan.fit.width_mm, 3)
-
-    def test_shrink_recalculates_line_capacity_at_each_size(self) -> None:
-        box = TextBox(
-            component_id="shrink-lines",
-            text="first\nsecond\nthird",
-            style=TextStyle(family="Helvetica", size_pt=12),
-            policy=TextFitPolicy.SHRINK,
-            min_size_pt=6,
-        )
-        plan = box.plan(self.surface, PdfRect(0, 0, 50, 9))
-        self.assertEqual(len(plan.lines), 3)
-        self.assertLessEqual(plan.fit.height_mm, 9)
-
-    def test_shrink_breaks_a_long_text_where_its_box_has_the_height(self) -> None:
-        box = TextBox(
-            component_id="shrink-breaks",
-            text="K" * 60,
-            style=TextStyle(family="Helvetica", size_pt=9),
-            policy=TextFitPolicy.SHRINK,
-            min_size_pt=6,
-        )
-
-        plan = box.plan(self.surface, PdfRect(0, 0, 80, 12))
-
-        self.assertEqual(len(plan.lines), 2)
-        self.assertEqual("".join(line.text for line in plan.lines), "K" * 60)
-        self.assertEqual(plan.fit.style.size_pt, 9)
-        with self.assertRaisesRegex(TextFitError, "text cannot shrink enough to fit"):
-            box.plan(self.surface, PdfRect(0, 0, 80, 5))
-
-    def test_descender_ink_is_contained_and_recorded_in_layout(self) -> None:
-        font_path = (
-            _DIRECT_PDF_ROOT.parents[1]
-            / "resources/designs/_shared/assets/fonts/RobotoMono-Regular.ttf"
-        )
-        self.surface.register_ttf_font("Roboto Mono", font_path)
-        style = TextStyle(family="Roboto Mono", size_pt=12)
-        rect = PdfRect(10, 10, 40, 5)
-        plan = TextBox(
-            component_id="descenders", text="gypq", style=style, line_height_multiplier=1.0
-        ).plan(self.surface, rect)
-        with TTFont(font_path) as font:
-            glyph_set = font.getGlyphSet()
-            pens = []
-            for character in "gypq":
-                pen = BoundsPen(glyph_set)
-                glyph_set[font.getBestCmap()[ord(character)]].draw(pen)
-                pens.append(pen)
-            scale = style.size_pt * 25.4 / 72 / font["head"].unitsPerEm
-            ink_top = plan.lines[0].baseline_y_mm - max(pen.bounds[3] for pen in pens) * scale
-            ink_bottom = plan.lines[0].baseline_y_mm - min(pen.bounds[1] for pen in pens) * scale
-        self.assertGreaterEqual(ink_top, rect.y_mm)
-        self.assertLessEqual(ink_bottom, rect.bottom_mm)
-        self.assertAlmostEqual(plan.layout.used_rect.y_mm, ink_top)
-        self.assertAlmostEqual(plan.layout.used_rect.bottom_mm, ink_bottom)
-
-    def test_plan_rejects_zero_width_box(self) -> None:
-        box = TextBox(component_id="zero-width", text="Nope", style=self.style)
-
-        with self.assertRaisesRegex(ValueError, "text box width must be positive"):
-            box.plan(self.surface, PdfRect(0, 0, 0, 10))
-
-    def test_rejects_configured_style_below_six_point_floor(self) -> None:
-        with self.assertRaisesRegex(ValueError, "style size must be at least 6.0 points"):
-            TextBox(
-                component_id="unreadable-style",
-                text="Too small",
-                style=TextStyle(family="Helvetica", size_pt=5.99),
-            )
-
-    def test_rejects_shrink_minimum_below_six_point_floor(self) -> None:
-        with self.assertRaisesRegex(ValueError, "minimum size must be at least 6.0 points"):
-            TextBox(
-                component_id="unreadable-minimum",
-                text="Too small after shrinking",
-                style=self.style,
-                policy=TextFitPolicy.SHRINK,
-                min_size_pt=5.99,
-            )
-
-    def test_accepts_exact_six_point_style_and_shrink_minimum(self) -> None:
-        box = TextBox(
-            component_id="readable-boundary",
-            text="Readable boundary",
-            style=TextStyle(family="Helvetica", size_pt=6.0),
-            policy=TextFitPolicy.SHRINK,
-            min_size_pt=6.0,
-        )
-
-        plan = box.plan(self.surface, PdfRect(0, 0, 40, 10))
-
-        self.assertGreaterEqual(plan.layout.font_size_pt, 6.0)
-
-    def test_all_direct_pdf_font_size_literals_respect_six_point_floor(self) -> None:
-        # One line may hold several sizes.
-        found = [
-            (f"{path.name}:{getattr(node, 'lineno', 0)} {name}", value)
-            for path in sorted(_DIRECT_PDF_ROOT.glob("*.py"))
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
-            for name, value in _font_size_literals(node)
-        ]
-
-        self.assertTrue(found, "the scanner knows no name of a font size in the renderer")
-        small = [(place, size) for place, size in found if size < _MINIMUM_TEXT_FONT_SIZE_PT]
-        self.assertEqual(small, [])
-
-    def test_all_font_sizes_of_the_designs_respect_six_point_floor(self) -> None:
-        for name, design in list_design_definitions().items():
-            with self.subTest(design=name):
-                found = _json_font_sizes(design.directory / "style.json")
-                names = {place.rsplit(".", 1)[-1] for place in found}
-                self.assertLessEqual({"size_pt", "min_size", "font_size"}, names)
-                self.assertEqual(_below_the_floor(found), {})
-
-        shared = {
-            place: size
-            for path in sorted((DESIGNS_RESOURCE_ROOT / "_shared").glob("*.json"))
-            for place, size in _json_font_sizes(path).items()
-        }
-        self.assertTrue(shared)
-        self.assertEqual(_below_the_floor(shared), {})
-
-    def test_static_floor_scanner_knows_the_names_of_font_sizes(self) -> None:
-        for name in ("size_pt", "min_size_pt"):
-            with self.subTest(name=name):
-                self.assertTrue(_is_font_size_config_name(name))
-        for name in ("char_spacing_pt", "width_mm"):
-            with self.subTest(name=name):
-                self.assertFalse(_is_font_size_config_name(name))
-
-    def test_aligned_line_records_the_actual_used_horizontal_bounds(self) -> None:
-        rect = PdfRect(10, 10, 60, 20)
-        # The part of the free width that lies before the line.
-        for align, text, share in (
-            (TextAlign.CENTER, "Centered", 0.5),
-            (TextAlign.RIGHT, "Right", 1),
-        ):
-            with self.subTest(align=align):
-                box = TextBox(
-                    component_id="aligned",
-                    text=text,
-                    style=self.style,
-                    policy=TextFitPolicy.FAIL,
-                    align=align,
-                )
-
-                plan = box.plan(self.surface, rect)
-                (line,) = plan.lines
-
-                self.assertLess(line.width_mm, rect.width_mm)
-                self.assertAlmostEqual(
-                    line.x_mm, rect.x_mm + share * (rect.width_mm - line.width_mm)
-                )
-                self.assertAlmostEqual(plan.layout.used_rect.x_mm, line.x_mm)
-                self.assertAlmostEqual(plan.layout.used_rect.right_mm, line.x_mm + line.width_mm)
+    box = TextBox(
+        "label",
+        "Readable boundary",
+        TextStyle("Helvetica", 6),
+        policy=TextFitPolicy.SHRINK,
+        min_size_pt=6,
+    )
+    assert box.plan(surface, PdfRect(0, 0, 40, 10)).layout.font_size_pt == 6
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-def _font_size_literals(node: ast.AST) -> list[tuple[str, float]]:
-    configured_values: list[tuple[str, float]] = []
-    if isinstance(node, ast.keyword) and _is_font_size_config_name(node.arg):
-        configured_values.extend(
-            (node.arg or "", value) for value in _numeric_config_values(node.value)
-        )
-    elif isinstance(node, ast.Assign | ast.AnnAssign):
-        value_node = node.value
-        if value_node is not None:
-            for name in _assigned_names(node):
-                if _is_font_size_config_name(name):
-                    configured_values.extend(
-                        (name, value) for value in _numeric_config_values(value_node)
-                    )
-    elif isinstance(node, ast.FunctionDef):
-        configured_values.extend(_function_font_size_literals(node))
-    return configured_values
-
-
-def _function_font_size_literals(node: ast.FunctionDef) -> list[tuple[str, float]]:
-    configured_values: list[tuple[str, float]] = []
-    positional = (*node.args.posonlyargs, *node.args.args)
-    default_names = positional[len(positional) - len(node.args.defaults) :]
-    for argument, default in zip(default_names, node.args.defaults, strict=True):
-        if _is_font_size_config_name(argument.arg):
-            configured_values.extend(
-                (argument.arg, value) for value in _numeric_config_values(default)
-            )
-    for argument, default in zip(
-        node.args.kwonlyargs,
-        node.args.kw_defaults,
-        strict=True,
+def test_template_settings_cannot_bypass_the_six_point_floor(subtests):
+    for model, defaults, fields in (
+        (LayoutTextStyle, {"family": "Courier", "color": "#000000"}, ("size_pt",)),
+        (
+            LayoutElement,
+            {"key": "label", "kind": "text", "text": "Hi", "style": "title"},
+            ("font_size", "min_size"),
+        ),
+        (LineSize, {}, ("font_size", "title_size")),
     ):
-        if default is not None and _is_font_size_config_name(argument.arg):
-            configured_values.extend(
-                (argument.arg, value) for value in _numeric_config_values(default)
-            )
-    return configured_values
+        for field in fields:
+            with subtests.test(model=model.__name__, field=field):
+                model.model_validate({**defaults, field: 6.0})
+                with pytest.raises(ValueError, match=field):
+                    model.model_validate({**defaults, field: 5.99})
+
+
+@pytest.mark.parametrize("align,share", [(TextAlign.CENTER, 0.5), (TextAlign.RIGHT, 1)])
+def test_aligned_line_reports_its_actual_used_width(surface, align, share):
+    rect = PdfRect(10, 10, 60, 20)
+    box = TextBox("aligned", "Label", STYLE, policy=TextFitPolicy.FAIL, align=align)
+    plan = box.plan(surface, rect)
+    (line,) = plan.lines
+    assert line.width_mm < rect.width_mm
+    assert line.x_mm == pytest.approx(rect.x_mm + share * (rect.width_mm - line.width_mm), abs=1e-7)
+    assert plan.layout.used_rect.x_mm == pytest.approx(line.x_mm, abs=1e-7)
+    assert plan.layout.used_rect.right_mm == pytest.approx(line.x_mm + line.width_mm, abs=1e-7)

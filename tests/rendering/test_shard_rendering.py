@@ -15,78 +15,50 @@
 
 from __future__ import annotations
 
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest.mock import patch
 
-from ethernity.crypto.sharding import ShardPayload
-from ethernity.encoding.framing import FrameType
+from ethernity.config import load_app_config
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.crypto.sharding import encode_shard_payload, split_passphrase
+from ethernity.crypto.signing import generate_signing_keypair
+from ethernity.encoding.framing import DOC_ID_LEN, FrameType, encode_frame
 from ethernity.encoding.qr_payloads import QR_PAYLOAD_CODEC_RAW
-from ethernity.jobs.shared.shard_rendering import render_shard_document
-from ethernity.render.types import DocumentOrigin
+from ethernity.jobs.shared import shard_rendering
+from ethernity.render.service import RenderService
+from ethernity.render.types import DocumentOrigin, ShardPosition
 
 
-class TestShardRendering(unittest.TestCase):
-    @mock.patch("ethernity.jobs.shared.shard_rendering.validate_rendered_pdf_document")
-    @mock.patch("ethernity.jobs.shared.shard_rendering.backend_dispatch.render_frames_to_pdf")
-    @mock.patch(
-        "ethernity.jobs.shared.shard_rendering.sharding_module.encode_shard_payload",
-        return_value=b"encoded-shard",
-    )
-    def test_render_shard_document_builds_and_validates_its_pdf(
-        self,
-        _encode_shard_payload: mock.MagicMock,
-        render_frames_to_pdf: mock.MagicMock,
-        validate_document: mock.MagicMock,
-    ) -> None:
-        shard = ShardPayload(
-            share_index=1,
-            share_count=3,
-            threshold=2,
-            key_type="passphrase",
-            share=b"share",
-            secret_len=5,
-            doc_hash=b"h" * 32,
-            sign_pub=b"p" * 32,
-            signature=b"s" * 64,
-        )
-        render_service = mock.MagicMock()
-        render_inputs = mock.sentinel.render_inputs
-        render_result = mock.sentinel.render_result
-        render_service.shard_inputs.return_value = render_inputs
-        render_service.build_qr_payloads.return_value = ("qr-payload",)
-        render_frames_to_pdf.return_value = render_result
-        doc_id = b"\x11" * 16
-
-        output_path = render_shard_document(
+def test_render_shard_document_builds_and_validates_its_pdf(tmp_path: Path) -> None:
+    private, public = generate_signing_keypair()
+    shard = split_passphrase(
+        "alpha bravo", threshold=2, shares=3, doc_hash=b"h" * 32, sign_priv=private, sign_pub=public
+    )[0]
+    doc_id = shard.doc_hash[:DOC_ID_LEN]
+    origin = DocumentOrigin(kind="replacement_recovery")
+    with patch.object(
+        shard_rendering,
+        "validate_rendered_pdf_document",
+        wraps=shard_rendering.validate_rendered_pdf_document,
+    ) as validate:
+        output = shard_rendering.render_shard_document(
             shard,
             doc_id=doc_id,
-            output_dir="/tmp/output",
-            render_service=render_service,
-            filename_prefix="shard",
-            layout_debug_json_path="/tmp/debug/shard.layout.json",
+            output_dir=str(tmp_path),
+            render_service=RenderService(load_app_config(DEFAULT_CONFIG_PATH)),
             qr_payload_codec=QR_PAYLOAD_CODEC_RAW,
-            origin=DocumentOrigin(kind="replacement_recovery"),
+            origin=origin,
         )
 
-        self.assertEqual(
-            output_path,
-            str(Path(f"/tmp/output/shard-{doc_id.hex()}-1-of-3.pdf")),
-        )
-        shard_frame = render_service.shard_inputs.call_args.args[0]
-        self.assertEqual(shard_frame.frame_type, FrameType.KEY_DOCUMENT)
-        self.assertEqual(shard_frame.doc_id, doc_id)
-        self.assertEqual(shard_frame.data, b"encoded-shard")
-        self.assertEqual(
-            render_service.shard_inputs.call_args.kwargs["layout_debug_json_path"],
-            "/tmp/debug/shard.layout.json",
-        )
-        validate_document.assert_called_once_with(
-            inputs=render_inputs,
-            result=render_result,
-            document_label="rendered shard document",
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+    assert output == str(tmp_path / f"shard-{doc_id.hex()}-1-of-3.pdf")
+    validate.assert_called_once()
+    assert validate.call_args.kwargs["document_label"] == "rendered shard document"
+    inputs = validate.call_args.kwargs["inputs"]
+    assert inputs.output_path == output
+    assert inputs.origin == origin
+    assert inputs.shard == ShardPosition(index=1, total=3, threshold=2)
+    (frame,) = inputs.frames
+    assert frame.frame_type == FrameType.KEY_DOCUMENT
+    assert frame.doc_id == doc_id
+    assert frame.data == encode_shard_payload(shard)
+    assert tuple(inputs.qr_payloads) == (encode_frame(frame),)

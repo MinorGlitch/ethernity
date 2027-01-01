@@ -9,24 +9,16 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 import pytest
-from pypdf import PdfReader
 
-from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import plan_document_summary, render_frames_to_pdf
 from ethernity.render.design_style import load_design_style
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import document, lay_out_document
 from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPERS, every_document, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
-
-UPDATES_TO_KEEP = {
-    UpdateMode.CUMULATIVE: "original backup and this update. you need no earlier update",
-    UpdateMode.INCREMENTAL: "original backup and every update through this one",
-}
 
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=PAPERS))
@@ -37,49 +29,6 @@ def test_inventory_without_rows_is_printed(tmp_path, design, kind, size):
         inputs=inputs, result=result, document_label=f"{design}/{kind}/{size.name}"
     )
     assert plan_document_summary(inputs) == result.document_summary
-
-
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (A4, LETTER, A5), ids=paper_id)
-@pytest.mark.parametrize(
-    ("kind", "mode"),
-    (
-        ("main", None),
-        ("main", UpdateMode.CUMULATIVE),
-        ("main", UpdateMode.INCREMENTAL),
-        ("recovery", None),
-        ("recovery", UpdateMode.CUMULATIVE),
-    ),
-)
-def test_long_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, kind, mode):
-    """Print an update of this mode, or a rebuilt backup."""
-    inputs = document(tmp_path, design, kind, paper=size, phrase=None)
-    frame = inputs.frames[0]
-    if kind == "main":
-        inputs = replace(
-            inputs, frames=tuple(replace(frame, index=index, total=14) for index in range(14))
-        )
-    origin = (
-        DocumentOrigin("extension", extension_index=2, update_mode=mode, root_doc_id="11" * 8)
-        if mode is not None
-        else DocumentOrigin("rebuilt_backup")
-    )
-    inputs = replace(inputs, origin=origin)
-    result = render_frames_to_pdf(inputs)
-    if kind == "main":
-        assert result.document_summary.page_count > 1
-    validate_rendered_pdf_document(
-        inputs=inputs, result=result, document_label=f"{design}/{kind}/{mode}/{size.name}"
-    )
-    if mode is not None:
-        pages = [
-            " ".join(page.extract_text().lower().split())
-            for page in PdfReader(inputs.output_path).pages
-        ]
-        assert UPDATES_TO_KEEP[mode] in pages[0]
-        for number, text in enumerate(pages, 1):
-            for printed in ("update 02", f"original backup id: {'11' * 8}", "update id", "88" * 8):
-                assert printed in text, f"page {number}"
 
 
 @pytest.mark.parametrize("design", DESIGNS)

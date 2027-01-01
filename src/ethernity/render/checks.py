@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -393,13 +395,22 @@ def validate_text_in_pdf(
     document_label: str,
     reader: PdfReader,
     expected_text: Sequence[str],
+    whole_words: bool = False,
     details_key: str = "missing_text",
     missing_message: str | None = None,
 ) -> None:
     """Validate that expected text fragments are present in extracted PDF text."""
 
     extracted_text = extract_pdf_text(reader)
-    missing = [value for value in expected_text if value and value not in extracted_text]
+    if whole_words:
+        # A hyphen is part of an identifier: SIGNING-SHARD-01 cannot supply SHARD-01.
+        # Match complete phrases too, including inventory descriptions spanning several words.
+        missing = []
+        for value, count in Counter(expected_text).items():
+            matches = re.findall(rf"(?<!\S){re.escape(value)}(?!\S)", extracted_text)
+            missing.extend([value] * (count - len(matches)))
+    else:
+        missing = [value for value in expected_text if value and value not in extracted_text]
     if missing:
         message = (
             f"{missing_message}: {', '.join(missing[:3])}"

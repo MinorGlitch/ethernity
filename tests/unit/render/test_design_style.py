@@ -240,6 +240,10 @@ def test_compact_layout_uses_geometry_and_reuses_design_styles():
         compact_title = compact.styles["compact-title"]
         title = style.template.styles["document-title"]
         assert (compact_title.family, compact_title.color) == (title.family, title.color), name
+        if name in ("archive", "ledger", "maritime"):
+            assert style.template.document("shard") is style.template.document(
+                "signing_key_shard"
+            ), name
         assert compact.document("shard") is compact.document("signing_key_shard"), name
 
 

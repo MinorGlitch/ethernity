@@ -8,6 +8,7 @@ names and paths of this matrix are inventory rows that another caller could pass
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, replace
 from functools import cache
 from itertools import combinations
@@ -15,49 +16,32 @@ from itertools import combinations
 import pytest
 from pypdf import PdfReader
 
-from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
 from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
 from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_public_key
-from ethernity.formats.extension_mode import UpdateMode
 from ethernity.render.backend_dispatch import (
-    plan_document_summary,
-    plan_page_elements,
     plan_qr_pages,
     render_frames_to_pdf,
 )
 from ethernity.render.checks import validate_fallback_text_in_pdf
 from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
-from ethernity.render.validation import validate_rendered_pdf_document
+from ethernity.render.types import DocumentOrigin, FallbackSection
 from tests.support.documents import (
-    assert_printed_elements,
-    parts_of_pages,
+    assert_matches_plan,
+    assert_page_roles,
+    inside,
+    layout_faults,
+    overlap,
     sample_document,
     with_codes,
-    words_of,
 )
-from tests.support.samples import (
-    A4,
-    A5,
-    PAPERS,
-    SHARD_KINDS,
-    TYPED_KINDS,
-    every_document,
-)
+from tests.support.samples import A4, A5, PAPERS, every_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
-# The documents that print values of a backup. A kit is the same for every backup.
-LONG = ("main", *TYPED_KINDS, "kit_index")
-# How many QR codes a backup or a kit is printed with; a page is the first page of the document.
-CODES = ("one", "a-page-and-one", "120")
-# Patterns that a design draws behind its text on purpose: no fault while they are painted first.
-BACKGROUNDS = ("-grid-x-", "-grid-y-", "-sheet-hatch-")
-# What is drawn with a fill or a stroke and has no text of its own.
-SHAPES = ("rule", "line", "panel", "ellipse", "path")
-SLACK_MM = 0.05
-
+# The largest shards are checked with their QR codes in test_template_shards.
+# The widest update titles are checked with their page labels in test_sheet_instructions.
+LONG = ("recovery", "kit_index")
 LONG_NAME = "Family archive of the household accounts and letters, second copy for the safe"
 LONG_PATH = "/Users/archivist/Documents/Household Records/2026/Scanned Letters And Receipts/"
 FREE_TEXT = {
@@ -122,31 +106,8 @@ def _long_values(tmp_path, design, kind, size):
             recovery_meta=meta,
             origin=DocumentOrigin("extension", extension_index=127, root_doc_id="ab" * 8),
         )
-    if kind in SHARD_KINDS:
-        frame = replace(made.frames[0], data=b"s" * MAX_SHARD_CBOR_BYTES)
-        return replace(
-            made,
-            frames=(frame,),
-            fallback_sections=(FallbackSection(made.fallback_sections[0].label, frame),),
-            shard=ShardPosition(index=MAX_SHARES, total=MAX_SHARES, threshold=200),
-        )
-    if kind == "kit_index":
-        return replace(made, context={**made.context, "inventory_rows": _largest_inventory()})
-    assert kind == "main"
-    return replace(
-        made,
-        origin=DocumentOrigin(
-            "extension",
-            extension_index=127,
-            root_doc_id="ab" * 8,
-            # What it says of the other updates to keep takes more words than an incremental one.
-            update_mode=UpdateMode.CUMULATIVE,
-        ),
-    )
-
-
-def _layout(tmp_path, inputs):
-    return _printed(tmp_path, inputs)[1]
+    assert kind == "kit_index"
+    return replace(made, context={**made.context, "inventory_rows": _largest_inventory()})
 
 
 def _printed(tmp_path, inputs):
@@ -156,166 +117,31 @@ def _printed(tmp_path, inputs):
     return result, json.loads(report.read_text())
 
 
-def _inside(inner, outer, slack=SLACK_MM):
-    return (
-        inner["x_mm"] >= outer["x_mm"] - slack
-        and inner["y_mm"] >= outer["y_mm"] - slack
-        and inner["right_mm"] <= outer["right_mm"] + slack
-        and inner["bottom_mm"] <= outer["bottom_mm"] + slack
-    )
-
-
-def _overlap(first, second):
-    width = min(first["right_mm"], second["right_mm"]) - max(first["x_mm"], second["x_mm"])
-    height = min(first["bottom_mm"], second["bottom_mm"]) - max(first["y_mm"], second["y_mm"])
-    return width > SLACK_MM and height > SLACK_MM
-
-
-def _page_faults(page):
-    """Yield what one page cuts off or prints over something else."""
-    yield from (f"{name} overflows its box" for name in page["overflow_component_ids"])
-    yield from (f"{name} leaves the page" for name in page["out_of_bounds_component_ids"])
-    for check in page["separation_constraints"]:
-        if not check["satisfied"]:
-            yield f"{check['first_region_id']} is not apart from {check['second_region_id']}"
-
-    texts = [part for part in page["components"] if part.get("used_rect")]
-    for part in texts:
-        if not _inside(part["used_rect"], part["rect"]):
-            yield f"{part['component_id']} prints outside its box"
-        if not _inside(part["used_rect"], page["rect"], 0):
-            yield f"{part['component_id']} prints outside the page"
-    yield from _printed_over(page["components"])
-
-
-def _printed_over(parts):
-    """Yield each text that lies over another text, an image or a rule or across a border.
-
-    A panel has a border, drawn or not: a text or a QR code is inside it or outside it. The
-    parts are in the order they are painted, so a shape that follows a QR code or a text and
-    reaches into it is painted over it.
-    """
-    printed, shapes = [], []
-    for order, part in enumerate(parts):
-        name, kind = part["component_id"], part["component_type"]
-        if kind == "image" or part.get("used_rect"):
-            printed.append((name, kind == "image", part.get("used_rect", part["rect"]), order))
-        elif kind in SHAPES:
-            shapes.append((name, kind, part["rect"], order))
-
-    for index, (name, is_image, rect, order) in enumerate(printed):
-        for other, other_is_image, other_rect, _ in printed[index + 1 :]:
-            if not (is_image and other_is_image) and _overlap(rect, other_rect):
-                yield f"{name} lies over {other}"
-        for shape in shapes:
-            if _overlap(rect, shape[2]) and not _is_behind(shape, order):
-                yield from _over_shape(name, is_image, rect, order, shape)
-
-
-def _is_behind(shape, order):
-    """Return whether a shape is a pattern of its design, painted before what stands on it."""
-    name, _, _, painted = shape
-    return painted < order and any(mark in name for mark in BACKGROUNDS)
-
-
-def _over_shape(name, is_image, rect, order, shape):
-    """Yield what is wrong with a text or a QR code that a shape reaches into."""
-    other, kind, place, painted = shape
-    if kind in ("rule", "line") and not is_image:
-        yield f"{name} crosses {other}"
-    if kind == "panel" and not _inside(rect, place):
-        yield f"{name} crosses the border of {other}"
-    if painted > order and (is_image or kind not in ("rule", "line")):
-        yield f"{other} is painted over {name}"
-
-
-def _whole(tmp_path, inputs):
-    """Print a document: nothing is cut off, and its fallback text reads back as it was given."""
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=LONG, papers=PAPERS))
+def test_long_values_are_printed_whole(tmp_path, design, kind, size):
+    inputs = _long_values(tmp_path, design, kind, size)
     result, layout = _printed(tmp_path, inputs)
-    assert _faults(layout) == []
-    if inputs.doc_type in TYPED_KINDS:
+    assert layout_faults(layout) == []
+    if kind == "recovery":
         validate_fallback_text_in_pdf(
-            document_label=inputs.doc_type,
+            document_label=kind,
             reader=PdfReader(inputs.output_path),
             fallback_sections=inputs.fallback_sections,
             fallback_summary=result.fallback_summary,
         )
-
-
-def _is_what_was_planned(inputs, result):
-    """The finished PDF shows its inputs, and planning alone tells what is in it."""
-    validate_rendered_pdf_document(
-        inputs=inputs,
-        result=result,
-        document_label=f"{inputs.design_name} {inputs.doc_type} {inputs.page_size.name}",
-    )
-    assert plan_document_summary(inputs) == result.document_summary
-
-
-def _brings_its_fonts(path):
-    """Every page has fonts, and the file of each one is in the PDF."""
-    for page in PdfReader(path).pages:
-        fonts = page["/Resources"]["/Font"]
-        assert fonts
-        for reference in fonts.values():
-            font = reference.get_object()
-            assert font["/Subtype"] == "/Type0", font["/BaseFont"]
-            descriptor = font["/DescendantFonts"][0].get_object()["/FontDescriptor"]
-            assert descriptor["/FontFile2"].get_data(), font["/BaseFont"]
-
-
-def _faults(layout):
-    return [
-        f"page {page['page_num']}: {fault}"
-        for page in layout["pages"]
-        for fault in _page_faults(page)
-    ]
-
-
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=LONG, papers=PAPERS))
-def test_long_values_are_printed_whole(tmp_path, design, kind, size):
-    inputs = _long_values(tmp_path, design, kind, size)
-    _whole(tmp_path, inputs)
-
-    if kind == "main":
-        first, *_ = PdfReader(inputs.output_path).pages
-        text = " ".join(first.extract_text().lower().split())
-        assert "update 127" in text
-        assert f"original backup id: {'ab' * 8}" in text
-        assert "you need no earlier update" in text
-
-
-def _assert_page_elements(inputs, layout, design, kind, size, codes=None):
-    """Check page roles and the position of each planned element on the same print."""
-    printed = parts_of_pages(layout)
-    words = words_of(inputs, design, size)
-
-    roles = []
-    for number, parts in enumerate(printed, start=1):
-        page = plan_page_elements(
-            design, size, kind, words, page_number=number, page_count=len(printed), codes=codes
-        )
-        roles.append(page.role)
-
-        assert_printed_elements(page, parts)
-    assert roles[0] == "first" and set(roles[1:]) <= {"later", "trailing"}
-    if codes is not None:
-        assert roles[1] == "later"
-    assert (roles[-1] == "trailing") == (kind == "kit")
-
-
-@pytest.mark.parametrize("design,kind,size", every_document(papers=PAPERS))
-def test_sample_is_printed_whole(printed_sample, design, kind, size, subtests):
-    """Make every check that holds for any document on one print of each."""
-    sample = printed_sample(design, kind, size)
-
-    layout = sample.layout()
-    if kind in ("recovery", "kit_index") and size in (A4, A5):
-        with subtests.test("page elements and roles"):
-            _assert_page_elements(sample.inputs, layout, design, kind, size)
-    assert _faults(layout) == []
-    _is_what_was_planned(sample.inputs, sample.result)
-    _brings_its_fonts(sample.path)
+    else:
+        ids = [
+            line
+            for page in PdfReader(inputs.output_path).pages
+            for line in page.extract_text().splitlines()
+            if re.fullmatch(r"[A-Z-]+-\d+", line)
+        ]
+        assert ids == [
+            "QR-DOC-01",
+            "RECOVERY-DOC-01",
+            *(f"SHARD-{number:02d}" for number in range(1, MAX_SHARES + 1)),
+            *(f"SIGNING-SHARD-{number:02d}" for number in range(1, MAX_SHARES + 1)),
+        ]
 
 
 def _corners(squares):
@@ -323,21 +149,22 @@ def _corners(squares):
     return sorted((square["x_mm"], square["y_mm"], square["width_mm"]) for square in squares)
 
 
-@pytest.mark.parametrize("codes", CODES)
+@pytest.mark.parametrize("load", ("one", "first-spill", "many"))
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("main", "kit"), papers=PAPERS))
-def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes, subtests):
+def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, load, subtests):
     pages = plan_qr_pages(design, size, kind)
-    page = pages.first.capacity
-    count = {"one": 1, "a-page-and-one": page + 1, "120": 120}[codes]
-    if codes == "a-page-and-one":
-        assert pages.split(count) == (page, 1)
+    first = pages.first.capacity
+    # Print the first spill separately. A long document also needs three-digit code labels.
+    count = {"one": 1, "first-spill": first + 1, "many": 120}[load]
+    if load == "first-spill":
+        assert pages.split(count) == (first, 1)
 
     inputs = with_codes(sample_document(tmp_path / "document.pdf", design, kind, size), count)
     result, layout = _printed(tmp_path, inputs)
 
-    if codes == "a-page-and-one" and size in (A4, A5):
+    if load == "first-spill" and size in (A4, A5):
         with subtests.test("page elements and roles"):
-            _assert_page_elements(inputs, layout, design, kind, size, count)
+            assert_page_roles(inputs, layout, count)
 
     codes_of = [
         [part["rect"] for part in sheet["components"] if part["component_type"] == "image"]
@@ -348,14 +175,14 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, codes, s
     assert pages.page_count(count) == len(held)
     assert held == [*pages.split(count), *[0] * pages.trailing]
     for number, (sheet, printed) in enumerate(zip(layout["pages"], codes_of, strict=True), 1):
-        assert all(_inside(rect, sheet["rect"], 0) for rect in printed)
-        assert not any(_overlap(first, second) for first, second in combinations(printed, 2))
+        assert all(inside(rect, sheet["rect"], 0) for rect in printed)
+        assert not any(overlap(first, second) for first, second in combinations(printed, 2))
         assert _corners(printed) == [
             pytest.approx(corner) for corner in _corners(map(asdict, pages.squares(number, count)))
         ]
-    assert _faults(layout) == []
-    if codes == "one":
-        _is_what_was_planned(inputs, result)
+    assert layout_faults(layout) == []
+    if load == "one":
+        assert_matches_plan(inputs, result)
 
 
 @pytest.mark.parametrize("rows", tuple(FREE_TEXT))
@@ -365,10 +192,11 @@ def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, s
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
     if rows in ONE_LINE_NAMES and size != A5:
         with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-(component|status)-0"):
-            _layout(tmp_path, inputs)
+            _printed(tmp_path, inputs)
         return
 
-    assert _faults(_layout(tmp_path, inputs)) == []
+    _, layout = _printed(tmp_path, inputs)
+    assert layout_faults(layout) == []
 
 
 def test_faults_are_found_in_a_layout_report():
@@ -407,7 +235,7 @@ def test_faults_are_found_in_a_layout_report():
         ],
     }
 
-    assert _faults({"pages": [page]}) == [
+    assert layout_faults({"pages": [page]}) == [
         "page 1: p1-title overflows its box",
         "page 1: p1-stamp leaves the page",
         "page 1: p1-a is not apart from p1-b",

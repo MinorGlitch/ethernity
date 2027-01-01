@@ -8,6 +8,7 @@ from itertools import groupby, pairwise
 
 import pytest
 from pypdf import PdfReader
+from scripts.render_visual_baselines import find_layout_content_overlaps
 
 from ethernity.encoding.framing import encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
@@ -20,6 +21,10 @@ from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.fallback_rows import LineRows
 from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.types import PdfRect
+from ethernity.render.recovery_meta import (
+    PASSPHRASE_PRINT_MODE_JSON_PARTS,
+    decode_printed_passphrase,
+)
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
@@ -33,28 +38,44 @@ from tests.support.documents import (
     plain,
     width_for,
 )
-from tests.support.samples import A4, A5, DESIGNS, LETTER, paper_id
+from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPER_NAMES, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
+# Ordinary 24-word phrases are read back on all papers in the sample matrix.
+# Stress both styles of continuation. JSON parts must preserve even the exact whitespace.
+AMBIGUOUS = '  alpha  beta\tg"mma\np\u00e4\\s-' * 120
+
+
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (LETTER, A5), ids=paper_id)
 @pytest.mark.parametrize(
-    "phrase",
-    (
-        pytest.param(" ".join(f"word{index}" for index in range(24)), id="words"),
-        pytest.param('  leading spaces\tquotes " and \\ unicode \u00e9\n' * 40, id="json-parts"),
-        pytest.param("x" * 1500, id="one-long-word"),
-    ),
+    "size,phrase",
+    [
+        pytest.param(A4, AMBIGUOUS, id="A4-json"),
+        pytest.param(LETTER, AMBIGUOUS, id="LETTER-json"),
+        pytest.param(A5, AMBIGUOUS, id="A5-json"),
+        pytest.param(LETTER, "x" * 1500, id="LETTER-one-word"),
+        pytest.param(A5, "x" * 1500, id="A5-one-word"),
+    ],
 )
 def test_passphrase_wrapping_and_continuations_are_lossless(tmp_path, design, phrase, size):
     inputs = document(tmp_path, design, "recovery", phrase=phrase, paper=size)
     result = render_frames_to_pdf(inputs)
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="passphrase")
+    pages = [page.extract_text() for page in PdfReader(inputs.output_path).pages]
     if design in {"archive", "ledger", "maritime"}:
-        for page in PdfReader(inputs.output_path).pages:
-            assert len(re.findall(r"\bPAGE \d+ / \d+\b", page.extract_text().upper())) == 1
+        for text in pages:
+            assert len(re.findall(r"\bPAGE \d+ / \d+\b", text.upper())) == 1
+    if phrase == AMBIGUOUS:
+        layout = result.layout_report
+        assert layout is not None and not layout.overflow
+        assert find_layout_content_overlaps(layout.pages) == (True, ())
+        parts = tuple(re.findall(r'\b\d+/\d+\s+"(?:\\.|[^"\\\r\n])*"', "\n".join(pages)))
+        assert len(parts) > 1
+        assert (
+            decode_printed_passphrase(parts, print_mode=PASSPHRASE_PRINT_MODE_JSON_PARTS) == phrase
+        )
 
 
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
@@ -64,6 +85,62 @@ def test_long_section_goes_on_from_a_full_first_page_of_forge(tmp_path, size):
     result = render_frames_to_pdf(inputs)
     assert result.document_summary.page_count > 1
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="large fallback")
+
+
+@pytest.mark.parametrize("design", ("archive", "ledger", "maritime"))
+@pytest.mark.parametrize("paper", PAPER_NAMES)
+def test_recovery_cards_are_separated_and_numbering_continues(printed_sample, design, paper):
+    sample = printed_sample(design, "recovery", paper)
+    result, texts = sample.result, sample.texts
+    assert len(texts) >= 2
+    assert "Copy every line exactly" in texts[0]
+    assert all("Copy every line exactly" not in t for t in texts[1:])
+    assert all(text.upper().count("PAGE ") == 1 for text in texts)
+    number = total = 0
+    for page, text in zip(result.layout_report.pages, texts, strict=True):
+        for line in text.splitlines():
+            if line.strip() in ("AUTH FRAME", "MAIN FRAME"):
+                number = 0
+            label, separator, _ = line.partition(". ")
+            if separator and label.strip().isdigit():
+                number += 1
+                total += 1
+                assert int(label) == number
+        _check_recovery_cards(page, design)
+
+    assert total == result.document_summary.fallback_summary.emitted_line_count
+    if paper == "A5":
+        first = result.layout_report.pages[0]
+        assert sum("-meta-box-" in c.component_id for c in first.components) == 2
+    else:
+        for page in result.layout_report.pages[1:]:
+            identity = next(c.rect for c in page.components if c.component_id.endswith("-id"))
+            created = next(c.rect for c in page.components if c.component_id.endswith("-created"))
+            assert created.y_mm == pytest.approx(identity.y_mm)
+            assert 0 < created.x_mm - identity.right_mm < 6
+
+
+def _check_recovery_cards(page, design):
+    cards = [
+        c.rect
+        for c in page.components
+        if "fallback-section" in c.component_id
+        and (design == "archive" or c.component_type == "panel")
+    ]
+    assert cards
+    assert all(b.y_mm - a.bottom_mm >= 4 for a, b in pairwise(cards))
+    body = [
+        c for c in page.components if "-fallback-" in c.component_id and c.component_type == "text"
+    ]
+    for c in body:
+        assert c.font_size_pt >= (7.5 if design == "archive" else 8)
+        assert any(
+            (card.x_mm <= c.rect.x_mm if design == "archive" else card.x_mm < c.rect.x_mm)
+            and card.y_mm <= c.rect.y_mm
+            and card.right_mm >= c.rect.right_mm
+            and card.bottom_mm >= c.rect.bottom_mm
+            for card in cards
+        )
 
 
 def _page_values(inputs, number):

@@ -4,70 +4,95 @@ import re
 
 import pytest
 
-from ethernity.page_sizes import resolve_paper_size
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
-from ethernity.render.design_style import load_page_template
-from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.samples import PAPER_NAMES
+from tests.support.samples import DESIGNS, PAPER_NAMES
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
-@pytest.mark.parametrize("design", ("archive", "ledger", "maritime"))
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_kit_guide_cards_preserve_instructions_and_contain_their_text(
-    printed_sample, design, paper
-):
+def test_kit_reserves_the_final_page_for_reconstruction_steps(printed_sample, design, paper):
     sample = printed_sample(design, "kit", paper)
-    validate_rendered_pdf_document(
-        inputs=sample.inputs, result=sample.result, document_label="kit guide"
-    )
     guide = sample.result.layout_report.pages[-1]
-    # Validation matches these exact lines and positions to the PDF paint operations.
-    text = " ".join(line.text for component in guide.components for line in component.text_lines)
-    assert_guide_copy(text, design, paper)
-    assert len(re.findall(r"\bPAGE \d+ / \d+\b", text.upper())) == 1
-    assert "8888888888888888" not in text
-    if paper != "A5":
-        return
-    assert_compact_cards_contain_their_text(guide)
-
-
-def assert_guide_copy(text, design, paper):
+    text = " ".join(line.text for part in guide.components for line in part.text_lines)
     copy = build_copy_bundle(doc_type="kit", context={})
-    if paper == "A5":
+    compact = paper == "A5"
+    cards = design in ("archive", "ledger", "maritime")
+    if cards:
+        _check_code_pages(sample, design)
+        assert len(re.findall(r"\bPAGE \d+ / \d+\b", text.upper())) == 1
+        assert "8888888888888888" not in text
+    else:
+        assert "HOW TO REBUILD THE RECOVERY KIT" in sample.texts[-1]
+        assert "TROUBLESHOOTING" in sample.texts[-1]
+
+    if compact:
+        _check_compact_steps(guide, text, copy, cards)
+        return
+
+    sections = ["scan_steps", "open_steps", "help_steps"]
+    if cards:
+        sections.extend(("verify", "storage", "security"))
+        for index in range(6) if design == "archive" else (0, 2, 4, 5):
+            assert copy["guide_checklist"][index] in text
+    for key in sections:
+        for line in copy[f"guide_{key}"]:
+            assert line in text
+    if design in ("archive", "forge", "sentinel"):
+        body = [
+            part
+            for part in guide.components
+            if re.search(r"-(info|summary)-body-\d-\d$", part.component_id)
+        ]
+        assert len(body) == 6 and len({part.font_size_pt for part in body}) == 1
+        assert not any(part.overflow for part in body)
+
+
+def _check_compact_steps(guide, text, copy, cards):
+    if cards:
+        assert_compact_cards_contain_their_text(guide)
         for key, value in copy.items():
             if key.startswith("guide_") and isinstance(value, str):
                 assert text.count(value) == 1
     else:
-        for key in ("scan_steps", "open_steps", "help_steps", "verify", "storage", "security"):
-            for value in copy[f"guide_{key}"]:
-                assert value in text
-        for index in (0, 1, 2, 3, 4, 5) if design == "archive" else (0, 2, 4, 5):
-            assert copy["guide_checklist"][index] in text
-
-
-@pytest.mark.parametrize("design", ("forge", "sentinel"))
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_kit_guide_other_designs_fit_the_same_reconstruction_steps(printed_sample, design, paper):
-    sample = printed_sample(design, "kit", paper)
-    validate_rendered_pdf_document(
-        inputs=sample.inputs,
-        result=sample.result,
-        document_label="kit guide",
-        expected_text=("HOW TO REBUILD THE RECOVERY KIT", "TROUBLESHOOTING"),
-    )
-    guide = sample.result.layout_report.pages[-1]
-    text = " ".join(line.text for component in guide.components for line in component.text_lines)
-    copy = build_copy_bundle(doc_type="kit", context={})
-    if paper == "A5":
         for line in build_instruction_copy(doc_type="kit", context={}).lines:
             assert line in text
         assert copy["guide_help_parts"] in text
-        return
-    for key in ("scan_steps", "open_steps", "help_steps"):
-        for line in copy[f"guide_{key}"]:
-            assert line in text
+
+
+def _check_code_pages(sample, design):
+    for text in sample.texts:
+        assert "8888888888888888" not in text and "CREATED" not in text.upper()
+        assert "Browser app that restores your backup" not in text
+        if design == "archive":
+            assert "DOC ID" not in text and "DOCUMENT ID" not in text
+            assert text.count("PAGE ") == 1
+    assert "REBUILD THE RECOVERY KIT" in sample.texts[-1]
+    if design == "archive":
+        titles = (
+            ("IF IT DOES NOT OPEN", "1. SCAN AND SAVE", "2. OPEN AND RECOVER")
+            if sample.inputs.page_size.name == "A5"
+            else ("TROUBLESHOOTING", "SCAN AND SAVE", "OPEN THE KIT")
+        )
+        for title in titles:
+            assert title in sample.texts[-1]
+
+    pages = sample.result.layout_report.pages
+    first = pages[0]
+    title = next(c.rect for c in first.components if c.component_id.endswith("-title"))
+    divider = next(c.rect for c in first.components if c.component_id.endswith("-divider"))
+    grids = [[c.rect for c in page.components if c.component_type == "image"] for page in pages]
+    above = divider.y_mm - title.bottom_mm
+    below = min(r.y_mm for r in grids[0]) - divider.bottom_mm
+    if design == "archive":
+        assert 0 < above <= 4 and 0 < below <= 10
+    else:
+        assert 0 < above < 4 and 0 < below < 10
+    assert grids[1] == grids[0][: len(grids[1])]
+    for page, grid in zip(pages, grids, strict=True):
+        if grid:
+            assert not any("instructions" in c.component_id for c in page.components)
 
 
 CARD_TEXTS = {
@@ -103,13 +128,3 @@ def assert_compact_cards_contain_their_text(guide):
             )
     footer = next(c.rect for c in guide.components if c.component_id.endswith("-footer-rule"))
     assert max(p.bottom_mm for p in panels) + 2 < footer.y_mm
-
-
-def test_kit_guide_content_components_are_shared_across_designs_and_sizes():
-    templates = [
-        load_page_template(design, resolve_paper_size(paper))
-        for design in ("archive", "ledger", "maritime")
-        for paper in PAPER_NAMES
-    ]
-    components = [template.components["kit-guide-compact"] for template in templates]
-    assert all(component == components[0] for component in components)

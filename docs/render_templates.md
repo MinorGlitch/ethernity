@@ -646,7 +646,7 @@ per-design builders, branches on design names, or another renderer alongside thi
 Run the template and output contracts:
 
 ```sh
-uv run pytest tests/unit/test_design_style.py tests/rendering/test_template_documents.py tests/rendering/test_template_recovery.py tests/rendering/test_template_shards.py tests/rendering/test_render_output_validation.py
+uv run pytest tests/unit/render/test_design_style.py tests/rendering/test_template_documents.py tests/rendering/test_template_recovery.py tests/rendering/test_template_shards.py tests/rendering/test_render_output_validation.py
 ```
 
 These cover all built-in document types, supported page geometries, maximum-size shards, long

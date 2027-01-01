@@ -12,9 +12,7 @@ from pathlib import Path
 import pytest
 
 from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
-from ethernity.render.design_style import load_page_template
 from ethernity.render.direct_pdf import fallback_layout
-from ethernity.render.doc_types import DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD
 from ethernity.render.template import Template
 from ethernity.render.types import FallbackSection
 from tests.support.documents import (
@@ -26,6 +24,7 @@ from tests.support.documents import (
     lines_of,
     plain,
     sample_document,
+    shard_layouts,
     width_for,
 )
 from tests.support.samples import (
@@ -33,7 +32,6 @@ from tests.support.samples import (
     A5,
     LETTER,
     PAPERS,
-    TYPED_KINDS,
     every_document,
     paper_id,
 )
@@ -45,22 +43,7 @@ MOST_SAFETY_MM = 0.6
 NEAR_MM = 1e-6
 
 
-def _shares_its_template(design, kind, size):
-    """Return whether a signing key shard is laid out by the template of a passphrase shard.
-
-    Its fallback lines then stand where those of the other shard do.
-    """
-    template = load_page_template(design, size)
-    return kind == DOC_TYPE_SIGNING_KEY_SHARD and (
-        template.document(kind) is template.document(DOC_TYPE_SHARD)
-    )
-
-
-TYPED_LAYOUTS = tuple(
-    case
-    for case in every_document(kinds=TYPED_KINDS, papers=PAPERS)
-    if not _shares_its_template(*case.values)
-)
+TYPED_LAYOUTS = (*every_document(kinds=("recovery",), papers=PAPERS), *shard_layouts())
 
 
 @cache

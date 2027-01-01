@@ -17,7 +17,6 @@ from ethernity.render.backend_dispatch import (
     plan_qr_pages,
     render_frames_to_pdf,
 )
-from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import document_inputs
 from ethernity.render.direct_pdf.artwork import document_values
@@ -33,6 +32,7 @@ from tests.support.documents import (
     parts_of_pages,
     place,
     sample_document,
+    shard_layouts,
     sides,
     words_of,
     write_design,
@@ -43,9 +43,6 @@ from tests.support.samples import (
     DESIGNS,
     KINDS,
     LETTER,
-    PAPERS,
-    SHARD_KINDS,
-    every_document,
     paper_id,
 )
 
@@ -85,29 +82,15 @@ def holds(outer, inner):
     )
 
 
-def repeats_the_shard(design, kind, size):
-    """Tell whether a signing key shard is printed with the very layout of a passphrase shard."""
-    template = load_page_template(design, size)
-    return kind != "shard" and template.document(kind) is template.document("shard")
-
-
-@pytest.mark.parametrize(
-    ("design", "kind", "size"),
-    [
-        case
-        for case in every_document(papers=PAPERS, kinds=SHARD_KINDS)
-        if not repeats_the_shard(*case.values)
-    ],
-)
-def test_sheet_has_its_printed_elements_and_the_room_its_rows_take(
-    printed_sample, design, kind, size
-):
+@pytest.mark.parametrize("design,kind,size", tuple(shard_layouts()))
+def test_sheet_elements_before_and_after_counting_its_lines(printed_sample, design, kind, size):
     printed = printed_sample(design, kind, size)
     inputs = printed.inputs
     (parts,) = parts_of_pages(printed.layout())
     rows = [sides(part["rect"]) for key, part in parts.items() if ROWS.match(key)]
 
-    page = plan_page_elements(design, size, kind, words_of(inputs, design, size))
+    words = words_of(inputs, design, size)
+    page = plan_page_elements(design, size, kind, words)
 
     panels = {element.key: element for element in page.elements if element.kind == "panel"}
     around = [key for key in panels if all(holds(sides(parts[key]["rect"]), row) for row in rows)]
@@ -119,6 +102,11 @@ def test_sheet_has_its_printed_elements_and_the_room_its_rows_take(
     assert {element.key for element in page.elements} == {
         key for key, part in parts.items() if not has_no_element(key, part)
     }
+
+    lines = sum(1 for key in parts if FALLBACK_WORDS.match(key))
+    counted = plan_page_elements(design, size, kind, words, rows=lines)
+    assert_printed_elements(counted, parts)
+    assert_columns_hold_their_lines(counted.columns, parts)
 
 
 def assert_columns_hold_their_lines(columns, parts):
@@ -136,21 +124,6 @@ def assert_columns_hold_their_lines(columns, parts):
         assert all(rect.y_mm <= y and y + height <= rect.bottom_mm for _, y, _, height in mine)
         steps = [below - above for above, below in pairwise(lines)]
         assert median(steps) == pytest.approx(column.line_mm, abs=0.01)
-
-
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
-@pytest.mark.parametrize("kind", SHARD_KINDS)
-@pytest.mark.parametrize("design", DESIGNS)
-def test_sheet_with_the_count_of_its_lines_is_what_is_printed(printed_sample, design, kind, size):
-    printed = printed_sample(design, kind, size)
-    inputs = printed.inputs
-    (parts,) = parts_of_pages(printed.layout())
-    lines = sum(1 for key in parts if FALLBACK_WORDS.match(key))
-
-    page = plan_page_elements(design, size, kind, words_of(inputs, design, size), rows=lines)
-
-    assert_printed_elements(page, parts)
-    assert_columns_hold_their_lines(page.columns, parts)
 
 
 def test_sheet_that_cannot_hold_its_lines_is_refused():

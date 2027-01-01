@@ -88,30 +88,25 @@ def test_impossible_runs_are_rejected_when_the_design_loads(tmp_path, element, m
     assert "element 'note'" in str(caught.value)
 
 
-def _one_run_cases():
-    """Vary the fit, the font and the alignment one at a time: the code never joins them."""
-    fail, wrap, shrink = TextFitPolicy.FAIL, TextFitPolicy.WRAP, TextFitPolicy.SHRINK
-    left, center, right = TextAlign.LEFT, TextAlign.CENTER, TextAlign.RIGHT
-    printed = {"line": "One line", "lines": "Two\nlines", "outer-spaces": "  spaces  in "}
-    texts = printed | {"empty-line": "gap\n\nbelow gap", "blank": "  ", "blank-lines": " \n "}
-    settings = (
-        (fail, left, "Helvetica", texts),
-        (wrap, left, "Helvetica", texts),
-        (shrink, left, "Helvetica", texts),
-        (wrap, left, "Public Sans", texts),
-        (wrap, center, "Helvetica", printed),
-        (wrap, right, "Helvetica", printed),
-    )
-    return [
-        pytest.param(
-            policy, align, family, words, id=f"{policy.value}-{align.value}-{family}-{name}"
-        )
-        for policy, align, family, some in settings
-        for name, words in some.items()
-    ]
-
-
-@pytest.mark.parametrize(("policy", "align", "family", "words"), _one_run_cases())
+# Placement is independent of fitting. Exercise spacing, alignment, blank rows,
+# the embedded font and the two policies for handling line breaks directly.
+@pytest.mark.parametrize(
+    "policy,align,family,words",
+    [
+        (TextFitPolicy.FAIL, TextAlign.LEFT, "Helvetica", "One line"),
+        (TextFitPolicy.FAIL, TextAlign.LEFT, "Helvetica", "gap\n\nbelow gap"),
+        (TextFitPolicy.FAIL, TextAlign.LEFT, "Helvetica", " \n "),
+        (TextFitPolicy.WRAP, TextAlign.LEFT, "Helvetica", "  "),
+        (TextFitPolicy.WRAP, TextAlign.CENTER, "Helvetica", "  spaces  in "),
+        (TextFitPolicy.WRAP, TextAlign.RIGHT, "Helvetica", "Two\nlines"),
+        (TextFitPolicy.WRAP, TextAlign.LEFT, "Public Sans", "  spaces  in "),
+        (TextFitPolicy.WRAP, TextAlign.LEFT, "Public Sans", "gap\n\nbelow gap"),
+        (TextFitPolicy.WRAP, TextAlign.LEFT, "Public Sans", " \n "),
+        (TextFitPolicy.SHRINK, TextAlign.LEFT, "Helvetica", "  spaces  in "),
+        (TextFitPolicy.SHRINK, TextAlign.LEFT, "Helvetica", "gap\n\nbelow gap"),
+        (TextFitPolicy.SHRINK, TextAlign.LEFT, "Helvetica", " \n "),
+    ],
+)
 def test_one_run_is_printed_like_plain_text(surface, policy, align, family, words):
     style = TextStyle(family, 13, char_spacing_pt=0.4)
     rect = PdfRect(10, 20, 30, 30)

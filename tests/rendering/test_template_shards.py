@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from dataclasses import replace
-from functools import cache
 from itertools import groupby
 
 import pytest
@@ -14,6 +14,7 @@ from scripts import render_visual_baselines as baselines
 
 from ethernity.config.paths import DESIGNS_RESOURCE_ROOT
 from ethernity.core.bounds import MAX_SHARD_CBOR_BYTES
+from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.encoding.framing import encode_frame
 from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render.backend_dispatch import render_frames_to_pdf
@@ -26,8 +27,10 @@ from tests.support.documents import (
     changed_design,
     document,
     lay_out_document,
+    layout_faults,
     lines_of,
     sample_document,
+    shard_layouts,
 )
 from tests.support.samples import (
     A4,
@@ -43,24 +46,6 @@ from tests.support.samples import (
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
-@pytest.fixture(scope="module")
-def rendered_shard(tmp_path_factory):
-    """Share unchanged shard PDFs within this matrix; callers only inspect them."""
-    directory = tmp_path_factory.mktemp("shard-matrix")
-
-    @cache
-    def render(design, kind, size, payload_size, label="SHARD PAYLOAD"):
-        path = directory / f"{design}-{kind}-{size.name}-{payload_size}-{label}.pdf"
-        inputs = sample_document(path, design, kind, size)
-        frame = replace(inputs.frames[0], data=b"s" * payload_size)
-        inputs = replace(
-            inputs, frames=(frame,), fallback_sections=(FallbackSection(label, frame),)
-        )
-        return inputs, render_frames_to_pdf(inputs)
-
-    return render
-
-
 def _codes_on_whole_pages(path):
     """Read the codes from pictures of the finished pages, or skip the rest without Poppler."""
     if shutil.which("pdftoppm") is None:
@@ -71,11 +56,21 @@ def _codes_on_whole_pages(path):
 
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
-def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design, kind, size):
+def test_maximum_shard_is_one_page_with_one_decodable_qr(tmp_path, design, kind, size):
     case = baselines.VisualBaselineCase(design, kind, size.name)
-    inputs, result = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
-    frame = inputs.frames[0]
+    inputs = sample_document(tmp_path / "largest.pdf", design, kind, size)
+    frame = replace(inputs.frames[0], data=b"s" * MAX_SHARD_CBOR_BYTES)
+    inputs = replace(
+        inputs,
+        frames=(frame,),
+        fallback_sections=(FallbackSection("SHARD PAYLOAD", frame),),
+        shard=ShardPosition(index=MAX_SHARES, total=MAX_SHARES, threshold=200),
+        layout_debug_json_path=tmp_path / "layout.json",
+    )
+    result = render_frames_to_pdf(inputs)
+    assert layout_faults(json.loads(inputs.layout_debug_json_path.read_text())) == []
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label=case.case_id)
+    assert result.document_summary is not None
     assert result.fallback_summary is not None
     assert result.fallback_summary == result.document_summary.fallback_summary
     assert result.document_summary.page_count == 1
@@ -112,6 +107,8 @@ def test_maximum_shard_is_one_page_with_one_decodable_qr(rendered_shard, design,
     ]
     assert qr_sizes and min(qr_sizes) >= baselines.MINIMUM_QR_IMAGE_SIZE_MM
     assert scan_qr_payloads((inputs.output_path,)) == [encode_frame(frame)]
+    if (design, kind, size) in PANEL_LAYOUTS:
+        _check_fallback_panel(tmp_path, case, inputs, result.layout_report.pages[0])
     assert _codes_on_whole_pages(inputs.output_path) == (encode_frame(frame),)
 
 
@@ -154,16 +151,15 @@ def _columns_of_full_lines(case, page):
     return columns
 
 
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=(A4, LETTER)))
-def test_fallback_panel_of_a_shard_is_wide_and_low_and_its_lines_fill_it(
-    rendered_shard, design, kind, size
-):
-    """Print a small shard, whose text has no label, and the largest one."""
-    case = baselines.VisualBaselineCase(design, kind, size.name)
-    _, small = rendered_shard(design, kind, size, 400, label=None)
-    _, largest = rendered_shard(design, kind, size, MAX_SHARD_CBOR_BYTES)
-    (small_page,), (largest_page,) = small.layout_report.pages, largest.layout_report.pages
+PANEL_LAYOUTS = {case.values for case in shard_layouts((A4, LETTER))}
 
+
+def _check_fallback_panel(tmp_path, case, inputs, largest_page):
+    """Compare the largest sheet with an unlabeled, short fallback on the same layout."""
+    small = document(tmp_path, case.design, case.doc_type, paper=inputs.paper)
+    small = replace(small, fallback_sections=(FallbackSection(None, small.frames[0]),))
+    layout = build_direct_layout_report(lay_out_document(small).plan.page_plans)
+    (small_page,) = layout.pages
     small_panel, largest_panel = (
         _fallback_panel(case, page) for page in (small_page, largest_page)
     )
@@ -200,37 +196,87 @@ def test_compact_layout_of_a_design_fills_larger_paper(tmp_path, design):
     assert (on_a4 - on_a5, on_letter - on_a5) == (30, 35)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("kind", SHARD_KINDS)
+def _code_and_lines(page):
+    placed = [
+        (part.component_id, part.rect, getattr(part, "font_size_pt", None))
+        for part in page.components
+        if re.search(r"qr-image$|-(number|words)$", part.component_id)
+    ]
+    assert sum(name.endswith("qr-image") for name, _, _ in placed) == 1
+    assert len(placed) > 5
+    return placed
+
+
+def _reissued(inputs, origin):
+    inputs = replace(inputs, origin=DocumentOrigin(origin))
+    result = render_frames_to_pdf(inputs)
+    assert result.document_summary is not None and result.document_summary.page_count == 1
+    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="reissued sheet")
+    text = " ".join(PdfReader(inputs.output_path).pages[0].extract_text().split())
+    assert ("rebuilt backup" if origin == "rebuilt_backup" else "replacement") in text.lower()
+    assert "shard" in text.lower()
+    assert result.layout_report is not None
+    return result.layout_report.pages[0], text
+
+
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
+def test_rebuilt_shard_captions_fit(tmp_path, design, kind, size):
+    _reissued(document(tmp_path, design, kind, paper=size), "rebuilt_backup")
+
+
+# The A4 security copy test renders a threshold-one replacement with a real shard.
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=(LETTER, A5)))
+def test_one_shard_replacement_captions_fit(tmp_path, design, kind, size):
+    inputs = document(tmp_path, design, kind, paper=size, payload_size=120)
+    inputs = replace(inputs, shard=ShardPosition(index=3, total=3, threshold=1))
+    _reissued(inputs, "replacement_recovery")
+
+
+@pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=PAPERS))
 @pytest.mark.parametrize(
-    ("origin", "payload_size", "shard"),
+    "position,needed",
     (
-        ("rebuilt_backup", 400, ShardPosition(index=1, total=3, threshold=2)),
-        ("replacement_recovery", 120, ShardPosition(index=3, total=3, threshold=1)),
-        ("replacement_recovery", 120, ShardPosition(index=255, total=255, threshold=255)),
-    ),
-    ids=(
-        "rebuilt",
-        "replacement-one-needed",
-        "replacement-all-255-needed",
+        pytest.param(
+            ShardPosition(index=1, total=3, threshold=2), "any 2 of the 3 shards", id="ordinary"
+        ),
+        pytest.param(
+            ShardPosition(index=255, total=255, threshold=255), "all 255 shards", id="widest"
+        ),
     ),
 )
-@pytest.mark.parametrize("size", (A4, LETTER, A5), ids=paper_id)
-def test_reissued_shard_captions_fit_and_preserve_origin(
-    tmp_path, design, kind, origin, payload_size, shard, size
+def test_replacement_warning_and_quorum_fit_beside_the_original_codes(
+    printed_sample, tmp_path, design, kind, size, position, needed
 ):
-    inputs = document(tmp_path, design, kind, paper=size, payload_size=payload_size)
-    inputs = replace(inputs, origin=DocumentOrigin(kind=origin), shard=shard)
-    result = render_frames_to_pdf(inputs)
-    assert result.document_summary.page_count == 1
-    validate_rendered_pdf_document(
-        inputs=inputs,
-        result=result,
-        document_label="reissued sheet",
+    sample = printed_sample(design, kind, size)
+    assert "older shard" not in " ".join(sample.texts[0].lower().split())
+    inputs = replace(sample.inputs, output_path=tmp_path / "replacement.pdf", shard=position)
+    replacement, text = _reissued(inputs, "replacement_recovery")
+    tested = "restored" if kind == "shard" else "recovered the signing key"
+    warning = (
+        f"Do not destroy any older shard until you have {tested} once "
+        "with the shards you will keep."
     )
-    text = extract_pdf_text(PdfReader(inputs.output_path)).lower()
-    assert ("rebuilt backup" if origin == "rebuilt_backup" else "replacement") in text
-    assert "shard" in text
+    assert text.count(warning) == 1
+    # The signing sheet of Sentinel prints a separate count in place of prose.
+    assert re.search(rf"\b{position.index} (?:/|of) {position.total}\b", text.lower())
+    if design == "sentinel" and kind == "signing_key_shard" and size != A5:
+        assert f"needed: {position.threshold} of {position.total} shards" in text.lower()
+    else:
+        assert needed in text.lower()
+    assert not replacement.overflow_component_ids
+    assert _code_and_lines(replacement) == _code_and_lines(sample.result.layout_report.pages[0])
+
+
+def test_warning_on_a_small_forge_sheet_stands_clear_of_the_typed_lines(tmp_path):
+    inputs = sample_document(tmp_path / "sheet.pdf", "forge", "shard", A5)
+    inputs = replace(inputs, shard=ShardPosition(index=200, total=255, threshold=128))
+    page, _ = _reissued(inputs, "replacement_recovery")
+    parts = {part.component_id.split("-0-")[-1]: part for part in page.components}
+    warning, code = parts["replacement-warning"], parts["sheet-qr-image"]
+    assert warning.font_size_pt is not None
+    height = len(warning.text_lines) * warning.font_size_pt * 25.4 / 72 * 1.2
+    # The typed lines can start right below the code.
+    assert warning.rect.y_mm + height <= code.rect.bottom_mm - 1
 
 
 @pytest.mark.parametrize(

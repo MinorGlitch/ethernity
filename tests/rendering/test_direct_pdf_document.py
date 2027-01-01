@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader
 
+from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.checks import build_rendered_document_summary
 from ethernity.render.direct_pdf import document
 from ethernity.render.direct_pdf.components import BoxPlacement, Panel
@@ -24,6 +25,19 @@ def _inputs(path: Path, created: date | str | None = None) -> RenderInputs:
         render_qr=False,
         render_fallback=False,
     )
+
+
+def test_qr_document_without_frames_is_refused(tmp_path: Path) -> None:
+    inputs = replace(
+        _inputs(tmp_path / "out.pdf"),
+        doc_type="main",
+        origin=DocumentOrigin("root_backup"),
+        render_qr=True,
+    )
+    with pytest.raises(
+        ValueError, match="frames cannot be empty when QR or fallback rendering is enabled"
+    ):
+        render_frames_to_pdf(inputs)
 
 
 @dataclass(frozen=True)
@@ -95,6 +109,13 @@ def test_failed_render_preserves_existing_output(
         document.render_document_plan(_inputs(path), style_name="sentinel", builder=builder)
 
     assert path.read_bytes() == original
+
+
+def test_undated_documents_use_a_creation_date_only_if_supplied(tmp_path):
+    inputs = _inputs(tmp_path / "undated.pdf")
+    assert document.explicit_creation_date(inputs) is None
+    dated = replace(inputs, context={"created_date": "2026-07-06"})
+    assert document.explicit_creation_date(dated) == datetime(2026, 7, 6, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(

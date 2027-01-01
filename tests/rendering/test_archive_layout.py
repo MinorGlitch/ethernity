@@ -1,16 +1,12 @@
 """Archive keeps QR positions stable and shares its header across paper sizes."""
 
 from dataclasses import replace
-from itertools import pairwise
 
 import pytest
 from pypdf import PdfReader
 
-from ethernity.formats.extension_mode import UpdateMode
-from ethernity.page_sizes import resolve_paper_size
 from ethernity.render.backend_dispatch import plan_document_summary, render_frames_to_pdf
-from ethernity.render.design_style import load_page_template
-from ethernity.render.types import DocumentOrigin, FallbackSection
+from ethernity.render.types import FallbackSection
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import sample_document
 from tests.support.samples import PAPER_NAMES
@@ -71,11 +67,9 @@ def test_archive_partial_pages_keep_full_grid_positions(
 
 
 @pytest.mark.parametrize("kind", ("main", "recovery", "shard", "signing_key_shard", "kit"))
-def test_archive_a5_metadata_and_shared_footer(printed_sample, kind):
+def test_archive_a5_metadata(printed_sample, kind):
     sample = printed_sample("archive", kind, "A5")
-    inputs, result = sample.inputs, sample.result
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive A5")
-    for page in result.layout_report.pages:
+    for page in sample.result.layout_report.pages:
         metadata = [
             c
             for c in page.components
@@ -87,61 +81,8 @@ def test_archive_a5_metadata_and_shared_footer(printed_sample, kind):
             assert len(metadata) == 1
             assert metadata[0].rect.x_mm > 100
             assert metadata[0].rect.bottom_mm < 28
-        footer = {
-            name: next(c for c in page.components if c.component_id.endswith(f"-footer-{name}"))
-            for name in ("rule", "dot", "left", "page")
-        }
-        assert footer["rule"].rect.x_mm == footer["dot"].rect.x_mm == 10
-        assert footer["rule"].rect.right_mm == 138
-        assert footer["dot"].component_type == "ellipse"
-        assert footer["left"].font_size_pt == 6.1
-        assert footer["left"].text_lines[0].text.startswith("ETHERNITY")
-        assert footer["page"].font_size_pt == 6
-        assert footer["page"].text_lines[0].text.startswith("PAGE ")
-        assert footer["page"].text_lines[0].color == (107, 114, 128)
-    for page in PdfReader(inputs.output_path).pages:
-        assert (page.extract_text() or "").count("2026-07-06 12:00 UTC") == (kind != "kit")
-
-
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_archive_kit_keeps_instructions_on_the_final_page(printed_sample, paper):
-    sample = printed_sample("archive", "kit", paper)
-    inputs, result = sample.inputs, sample.result
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive kit")
-    texts = [page.extract_text() or "" for page in PdfReader(inputs.output_path).pages]
-    for text in texts:
-        assert "Browser app that restores your backup" not in text
-        assert "DOC ID" not in text
-        assert "DOCUMENT ID" not in text
-        assert "CREATED" not in text
-        assert "8888888888888888" not in text
-        assert text.count("PAGE ") == 1
-    for page in result.layout_report.pages:
-        assert not any("meta-" in c.component_id for c in page.components)
-        if paper == "A5" or qr_rects(page):
-            assert any(c.component_id.endswith("-footer-dot") for c in page.components)
-    first = result.layout_report.pages[0]
-    title = next(c for c in first.components if c.component_id.endswith("-title"))
-    divider = next(c for c in first.components if c.component_id.endswith("-divider"))
-    assert 0 < divider.rect.y_mm - title.rect.bottom_mm <= 4
-    assert 0 < min(q.y_mm for q in qr_rects(first)) - divider.rect.bottom_mm <= 10
-    continuation = qr_rects(result.layout_report.pages[1])
-    assert continuation == qr_rects(first)[: len(continuation)]
-    assert all(
-        not any("instructions" in c.component_id for c in page.components)
-        for page in result.layout_report.pages
-        if qr_rects(page)
-    )
-    guide = texts[-1]
-    assert "REBUILD THE RECOVERY KIT" in guide
-    if paper == "A5":
-        assert "IF IT DOES NOT OPEN" in guide
-        assert "1. SCAN AND SAVE" in guide
-        assert "2. OPEN AND RECOVER" in guide
-    else:
-        assert "TROUBLESHOOTING" in guide
-        assert "SCAN AND SAVE" in guide
-        assert "OPEN THE KIT" in guide
+    for text in sample.texts:
+        assert text.count("2026-07-06 12:00 UTC") == (kind != "kit")
 
 
 @pytest.mark.parametrize("paper,min_qr_mm", (("A4", 60), ("LETTER", 56), ("A5", 50)))
@@ -201,89 +142,22 @@ def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, ki
 
 
 @pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_archive_short_instructions_keep_update_dependencies(tmp_path, paper):
-    inputs = sample_document(tmp_path / "doc.pdf", "archive", "main", paper)
-    inputs = replace(
-        inputs,
-        origin=DocumentOrigin(
-            kind="extension",
-            extension_index=2,
-            update_mode=UpdateMode.CUMULATIVE,
-            root_doc_id="11" * 8,
-        ),
-    )
-    result = render_frames_to_pdf(inputs)
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive update")
-    assert_instructions_above_divider(result.layout_report.pages[0])
-    text = " ".join((PdfReader(inputs.output_path).pages[0].extract_text() or "").split())
-    assert "Keep the original backup and this update. You need no earlier update." in text
-    assert "Scan every QR code" in text
-    assert "you also need the passphrase. The original backup says how to get it." in text
-
-
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_archive_recovery_reclaims_space_and_preserves_numbered_content(printed_sample, paper):
+def test_archive_recovery_reclaims_space_for_its_metadata(printed_sample, paper):
     sample = printed_sample("archive", "recovery", paper)
-    inputs, result = sample.inputs, sample.result
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive recovery")
-    texts = [p.extract_text() or "" for p in PdfReader(inputs.output_path).pages]
-    assert len(texts) >= 2
-    assert "Copy every line exactly" in texts[0]
-    assert all("Copy every line exactly" not in t for t in texts[1:])
-    assert all("FALLBACK BLOCKS" not in t and "SECURITY INSTRUCTIONS" not in t for t in texts)
-    assert all("Verified by:" not in t for t in texts)
-    assert all(text.upper().count("PAGE ") == 1 for text in texts)
-
-    number = 0
-    total = 0
-    for page, text in zip(result.layout_report.pages, texts, strict=True):
-        for line in text.splitlines():
-            if line.strip() in {"AUTH FRAME", "MAIN FRAME"}:
-                number = 0
-            label, separator, _ = line.partition(". ")
-            if separator and label.strip().isdigit():
-                number += 1
-                total += 1
-                assert int(label) == number
-        cards = [c for c in page.components if "fallback-section" in c.component_id]
-        body = [
-            c
-            for c in page.components
-            if "-fallback-" in c.component_id and c.component_type == "text"
-        ]
-        assert cards
-        assert all(
-            current.rect.y_mm - previous.rect.bottom_mm >= 4
-            for previous, current in pairwise(cards)
-        )
-        for component in body:
-            assert component.font_size_pt >= 7.5
-            assert any(
-                card.rect.x_mm <= component.rect.x_mm
-                and card.rect.y_mm <= component.rect.y_mm
-                and card.rect.right_mm >= component.rect.right_mm
-                and card.rect.bottom_mm >= component.rect.bottom_mm
-                for card in cards
-            )
-
-    assert total == result.document_summary.fallback_summary.emitted_line_count
-
+    assert all(
+        "FALLBACK BLOCKS" not in t and "SECURITY INSTRUCTIONS" not in t for t in sample.texts
+    )
+    assert all("Verified by:" not in t for t in sample.texts)
+    first = sample.result.layout_report.pages[0]
     if paper != "A5":
         phrase = next(
             c
-            for c in result.layout_report.pages[0].components
+            for c in first.components
             if c.text_metadata and c.text_metadata.role == "recovery_passphrase"
         )
         assert len(phrase.text_lines) <= 4
         assert phrase.rect.bottom_mm < 42
-        for page in result.layout_report.pages[1:]:
-            identity = next(c.rect for c in page.components if c.component_id.endswith("-id"))
-            created = next(c.rect for c in page.components if c.component_id.endswith("-created"))
-            assert created.y_mm == pytest.approx(identity.y_mm)
-            assert 0 < created.x_mm - identity.right_mm < 6
-
-    if paper == "A5":
-        first = result.layout_report.pages[0]
+    else:
         cards = [c for c in first.components if "-meta-box-" in c.component_id]
         fields = [c for c in first.components if c.text_metadata is not None]
         assert len(cards) == len(fields) == 2
@@ -296,12 +170,6 @@ def test_archive_recovery_reclaims_space_and_preserves_numbered_content(printed_
                 and card.rect.bottom_mm >= field.rect.bottom_mm
                 for card in cards
             )
-
-
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_archive_shard_types_share_the_document_layout(paper):
-    template = load_page_template("archive", resolve_paper_size(paper))
-    assert template.document("signing_key_shard") is template.document("shard")
 
 
 @pytest.mark.parametrize("paper", PAPER_NAMES)
