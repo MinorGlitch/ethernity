@@ -17,180 +17,103 @@ from __future__ import annotations
 
 import json
 import re
-import tempfile
-import unittest
 from pathlib import Path
-from typing import Any, cast
 
-from ethernity.encoding.framing import Frame, decode_frame, encode_frame
-from ethernity.encoding.qr_payloads import decode_qr_payload
+import pytest
+
 from tests.e2e._cli import run_task
-from tests.e2e._frozen_files import directory_hashes, read_binary_payload_file, sha256_file
+from tests.e2e._frozen_files import directory_hashes, frozen_frames, sha256_file
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_FIXTURE_ROOT = _REPO_ROOT / "tests" / "fixtures" / "v1_2" / "extension_golden"
-_EXTENSION_DOCUMENT_RE = re.compile(
-    r"^(qr_document|recovery_document)-(?P<index>\d+)-(?P<doc_id>[0-9a-f]{16})\.pdf$"
-)
+ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "v1_2" / "extension_golden"
+SCENARIOS = {
+    "raw": ("large_raw_two_extension_chain",),
+    "base64": ("gzip_replacement_chain", "v1_0_root_plus_v1_2_extension"),
+}
 
 
-class TestStableV1_2ExtensionGolden(unittest.TestCase):
-    def test_fixture_index_describes_frozen_compatibility_matrix(self) -> None:
-        index = self._read_json(_FIXTURE_ROOT / "index.json")
-        self.assertEqual(index["version"], "1.2.0")
-        self.assertEqual(index["passphrase"], "stable-v1_2-extension-passphrase")
-        expected = {
-            "raw": ("large_raw_two_extension_chain",),
-            "base64": ("gzip_replacement_chain", "v1_0_root_plus_v1_2_extension"),
-        }
-        self.assertEqual(
-            index["profiles"],
-            {
-                profile: {"path": f"{profile}/index.json", "qr_payload_codec": profile}
-                for profile in expected
-            },
-        )
-        for profile, scenarios in expected.items():
-            profile_path = _FIXTURE_ROOT / index["profiles"][profile]["path"]
-            declared = self._read_json(profile_path)
-            self.assertEqual(declared["profile"], profile)
-            self.assertEqual(declared["qr_payload_codec"], profile)
-            self.assertCountEqual(
-                declared["scenarios"],
-                [{"id": name, "path": f"{name}/snapshot.json"} for name in scenarios],
-            )
-
-    def test_frozen_files_and_binary_payloads_are_intact(self) -> None:
-        for scenario_root, snapshot in self._snapshots():
-            with self.subTest(scenario=snapshot["scenario_id"], profile=snapshot["profile"]):
-                for rel_path, expected_hash in cast(
-                    dict[str, str], snapshot["file_hashes"]
-                ).items():
-                    file = scenario_root / rel_path
-                    self.assertTrue(file.exists(), msg=f"missing fixture file: {file}")
-                    self.assertEqual(sha256_file(file), expected_hash)
-
-                for fixtures in (
-                    cast(dict[str, Any], snapshot["payload_fixtures"]),
-                    cast(dict[str, Any], snapshot["shard_fixtures"]),
-                ):
-                    for fixture in fixtures.values():
-                        self._assert_binary_payload_fixture_matches_text(
-                            scenario_root,
-                            cast(dict[str, str], fixture),
-                        )
-
-    def test_frozen_wire_matrix_recovers_latest_state(self) -> None:
-        """One recovery per scenario proves compatibility without repeating selector matrices."""
-        for scenario_root, snapshot in self._snapshots():
-            with self.subTest(scenario=snapshot["scenario_id"], profile=snapshot["profile"]):
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    output = Path(tmpdir) / "recovered"
-                    run_task(
-                        output.parent,
-                        "restore",
-                        "--payloads-file",
-                        scenario_root / snapshot["payload_fixtures"]["chain"]["text"],
-                        "--output",
-                        output,
-                        *self._unlock_args(scenario_root, snapshot),
-                    )
-                    latest_state = sorted(cast(dict[str, str], snapshot["extension_doc_hashes"]))[
-                        -1
-                    ]
-                    self.assertEqual(
-                        directory_hashes(output),
-                        cast(dict[str, dict[str, str]], snapshot["states"])[latest_state],
-                    )
-
-    def test_frozen_extension_documents_retain_their_original_layout(self) -> None:
-        for scenario_root, snapshot in self._snapshots():
-            chain_dir = scenario_root / str(snapshot["chain_dir"])
-            for extension_dir in sorted((chain_dir / "extensions").glob("[0-9][0-9]*")):
-                pdf_names = {path.name for path in extension_dir.glob("*.pdf")}
-                matches = [_EXTENSION_DOCUMENT_RE.fullmatch(name) for name in pdf_names]
-                self.assertTrue(all(matches), msg=f"unexpected extension files: {pdf_names}")
-                self.assertEqual(len(pdf_names), 2)
-                self.assertEqual(
-                    {match.group(1) for match in matches if match is not None},
-                    {"qr_document", "recovery_document"},
-                )
-                self.assertEqual(
-                    len(
-                        {
-                            (match.group("index"), match.group("doc_id"))
-                            for match in matches
-                            if match is not None
-                        }
-                    ),
-                    1,
-                )
-
-    def test_one_representative_pdf_chain_scans_and_recovers(self) -> None:
-        scenario_root = _FIXTURE_ROOT / "base64" / "gzip_replacement_chain"
-        snapshot = self._read_json(scenario_root / "snapshot.json")
-        with tempfile.TemporaryDirectory() as tmpdir:
-            output = Path(tmpdir) / "recovered"
-            run_task(
-                output.parent,
-                "restore",
-                "--scan",
-                scenario_root / str(snapshot["chain_dir"]),
-                "--passphrase",
-                str(snapshot["passphrase"]),
-                "--output",
-                output,
-            )
-            self.assertEqual(
-                directory_hashes(output),
-                cast(dict[str, dict[str, str]], snapshot["states"])["extension_01"],
-            )
-
-    def _snapshots(self) -> list[tuple[Path, dict[str, Any]]]:
-        cases: list[tuple[Path, dict[str, Any]]] = []
-        root = self._read_json(_FIXTURE_ROOT / "index.json")
-        for profile, info in root["profiles"].items():
-            index_path = _FIXTURE_ROOT / info["path"]
-            index = self._read_json(index_path)
-            for scenario in index["scenarios"]:
-                snapshot_path = index_path.parent / str(scenario["path"])
-                snapshot = self._read_json(snapshot_path)
-                self.assertEqual(snapshot["profile"], profile)
-                self.assertEqual(snapshot["scenario_id"], scenario["id"])
-                cases.append((snapshot_path.parent, snapshot))
-        return cases
-
-    @staticmethod
-    def _read_json(path: Path) -> dict[str, Any]:
-        return json.loads(path.read_text(encoding="utf-8"))
-
-    @staticmethod
-    def _unlock_args(scenario_root: Path, snapshot: dict[str, Any]) -> list[str]:
-        root_shards = cast(dict[str, Any], snapshot["shard_fixtures"]).get("root")
-        if root_shards is not None:
-            return ["--recovery-payloads-file", str(scenario_root / root_shards["text"])]
-        return ["--passphrase", str(snapshot["passphrase"])]
-
-    def _assert_binary_payload_fixture_matches_text(
-        self,
-        scenario_root: Path,
-        fixture: dict[str, str],
-    ) -> None:
-        text_frames = self._payload_frames(scenario_root / fixture["text"])
-        binary_payloads = read_binary_payload_file(scenario_root / fixture["binary"])
-        self.assertEqual(len(binary_payloads), len(text_frames))
-        for payload, text_frame in zip(binary_payloads, text_frames, strict=True):
-            self.assertEqual(decode_frame(payload), text_frame)
-            self.assertEqual(payload, encode_frame(text_frame))
-
-    @staticmethod
-    def _payload_frames(path: Path) -> list[Frame]:
-        return [
-            decode_frame(decode_qr_payload(line.strip()))
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
+def test_fixture_index_describes_frozen_compatibility_matrix() -> None:
+    index = json.loads((ROOT / "index.json").read_bytes())
+    assert index["version"] == "1.2.0"
+    assert index["passphrase"] == "stable-v1_2-extension-passphrase"
+    assert index["profiles"] == {
+        codec: {"path": f"{codec}/index.json", "qr_payload_codec": codec} for codec in SCENARIOS
+    }
+    for codec, scenarios in SCENARIOS.items():
+        declared = json.loads((ROOT / codec / "index.json").read_bytes())
+        assert declared["profile"] == declared["qr_payload_codec"] == codec
+        assert sorted(declared["scenarios"], key=lambda row: row["id"]) == [
+            {"id": name, "path": f"{name}/snapshot.json"} for name in sorted(scenarios)
         ]
 
 
-if __name__ == "__main__":
-    unittest.main()
+every_chain = pytest.mark.parametrize(
+    "profile,scenario", [(codec, name) for codec, names in SCENARIOS.items() for name in names]
+)
+
+
+@every_chain
+def test_released_files_and_carriers(profile: str, scenario: str) -> None:
+    root = ROOT / profile / scenario
+    snapshot = json.loads((root / "snapshot.json").read_bytes())
+    assert snapshot["profile"] == profile
+    assert snapshot["scenario_id"] == scenario
+    for name, digest in snapshot["file_hashes"].items():
+        assert sha256_file(root / name) == digest, name
+    for group in ("payload_fixtures", "shard_fixtures"):
+        for fixture in snapshot[group].values():
+            frozen_frames(root / fixture["binary"], root / fixture["text"])
+
+    # Match the released index and document ID on both PDFs of every update.
+    extensions = root / snapshot["chain_dir"] / "extensions"
+    hashes = snapshot["extension_doc_hashes"]
+    assert {f"extension_{p.name}" for p in extensions.glob("[0-9][0-9]*")} == set(hashes)
+    for version, digest in hashes.items():
+        number = version.removeprefix("extension_")
+        suffix = f"{number}-{digest[:16]}.pdf"
+        assert re.fullmatch(r"[0-9]+-[0-9a-f]{16}\.pdf", suffix)
+        assert {p.name for p in (extensions / number).glob("*.pdf")} == {
+            f"qr_document-{suffix}",
+            f"recovery_document-{suffix}",
+        }
+
+
+@every_chain
+def test_frozen_wire_matrix_recovers_latest_state(
+    tmp_path: Path, profile: str, scenario: str
+) -> None:
+    root = ROOT / profile / scenario
+    snapshot = json.loads((root / "snapshot.json").read_bytes())
+    shards = snapshot["shard_fixtures"].get("root")
+    unlock = (
+        ("--recovery-payloads-file", root / shards["text"])
+        if shards is not None
+        else ("--passphrase", snapshot["passphrase"])
+    )
+    output = tmp_path / "recovered"
+    run_task(
+        tmp_path,
+        "restore",
+        "--payloads-file",
+        root / snapshot["payload_fixtures"]["chain"]["text"],
+        "--output",
+        output,
+        *unlock,
+    )
+    assert directory_hashes(output) == snapshot["states"][max(snapshot["extension_doc_hashes"])]
+
+
+def test_one_representative_pdf_chain_scans_and_recovers(tmp_path: Path) -> None:
+    root = ROOT / "base64" / "gzip_replacement_chain"
+    snapshot = json.loads((root / "snapshot.json").read_bytes())
+    output = tmp_path / "recovered"
+    run_task(
+        tmp_path,
+        "restore",
+        "--scan",
+        root / snapshot["chain_dir"],
+        "--passphrase",
+        snapshot["passphrase"],
+        "--output",
+        output,
+    )
+    assert directory_hashes(output) == snapshot["states"]["extension_01"]

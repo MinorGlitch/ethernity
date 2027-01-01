@@ -13,47 +13,45 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
-import unittest
+import pytest
 
 from ethernity.encoding.varint import decode_uvarint, encode_uvarint
 
 
-class TestVarint(unittest.TestCase):
-    def test_roundtrip_values(self) -> None:
-        for value in (0, 1, 127, 128, 255, 300, (1 << 64) - 1):
-            with self.subTest(value=value):
-                encoded = encode_uvarint(value)
-                decoded, idx = decode_uvarint(encoded, 0)
-                self.assertEqual(decoded, value)
-                self.assertEqual(idx, len(encoded))
-
-    def test_encode_rejects_out_of_range(self) -> None:
-        with self.assertRaisesRegex(ValueError, "non-negative"):
-            encode_uvarint(-1)
-        with self.assertRaisesRegex(ValueError, r"2\^64-1"):
-            encode_uvarint(1 << 64)
-
-    def test_encode_rejects_bool(self) -> None:
-        with self.assertRaisesRegex(ValueError, "value must be an int"):
-            encode_uvarint(True)
-
-    def test_decode_rejects_overlong_encoding(self) -> None:
-        with self.assertRaisesRegex(ValueError, "overlong"):
-            decode_uvarint(b"\x80\x00", 0)
-
-    def test_decode_rejects_overflow(self) -> None:
-        # 10th byte payload > 1 exceeds unsigned 64-bit range.
-        with self.assertRaisesRegex(ValueError, "too large"):
-            decode_uvarint((b"\x80" * 9) + b"\x02", 0)
-
-    def test_decode_rejects_truncated(self) -> None:
-        with self.assertRaisesRegex(ValueError, "truncated"):
-            decode_uvarint(b"\x80", 0)
-
-    def test_decode_rejects_negative_start(self) -> None:
-        with self.assertRaisesRegex(ValueError, "start must be non-negative"):
-            decode_uvarint(b"\x01", -1)
+@pytest.mark.parametrize(
+    "value,wire",
+    [
+        (0, b"\x00"),
+        (1, b"\x01"),
+        (127, b"\x7f"),
+        (128, b"\x80\x01"),
+        (255, b"\xff\x01"),
+        (300, b"\xac\x02"),
+        ((1 << 64) - 1, b"\xff" * 9 + b"\x01"),
+    ],
+)
+def test_shortest_unsigned_varints(value: int, wire: bytes) -> None:
+    assert encode_uvarint(value) == wire
+    assert decode_uvarint(wire + b"suffix", 0) == (value, len(wire))
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.mark.parametrize(
+    "value,reason", [(-1, "non-negative"), (1 << 64, r"2\^64-1"), (True, "value must be an int")]
+)
+def test_invalid_values_cannot_be_encoded(value, reason) -> None:
+    with pytest.raises(ValueError, match=reason):
+        encode_uvarint(value)
+
+
+@pytest.mark.parametrize(
+    "wire,start,reason",
+    [
+        (b"\x80\x00", 0, "overlong"),
+        (b"\x80" * 9 + b"\x02", 0, "too large"),
+        (b"\x80", 0, "truncated"),
+        (b"\x01", -1, "start must be non-negative"),
+    ],
+)
+def test_invalid_varints_are_rejected(wire, start, reason) -> None:
+    with pytest.raises(ValueError, match=reason):
+        decode_uvarint(wire, start)

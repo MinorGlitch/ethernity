@@ -15,7 +15,6 @@
 
 import gzip
 import hashlib
-import os
 import unicodedata
 from dataclasses import replace
 from unittest import mock
@@ -49,7 +48,11 @@ from ethernity.formats.manifest import (
     BackupManifest,
     ManifestFile,
 )
-from ethernity.formats.payload_codec import PAYLOAD_ENCODING_AUTO, PayloadEncodingMode
+from ethernity.formats.payload_codec import (
+    PAYLOAD_ENCODING_AUTO,
+    PayloadEncodingMode,
+    encode_payload_for_manifest,
+)
 from ethernity.jobs.shared.backup import _prepare_backup_document
 from ethernity.jobs.shared.file_inputs import InputFile
 
@@ -585,9 +588,13 @@ def test_gzip_extraction_requires_one_complete_stream_of_the_declared_size() -> 
     compressed = gzip.compress(data, mtime=0)
     entry = replace(ENTRY, size=len(data), sha256=hashlib.sha256(data).digest())
     manifest = replace(MANIFEST, payload_codec=PAYLOAD_CODEC_GZIP, files=(entry,))
-    too_small = replace(manifest, files=(replace(entry, size=len(data) - 1),))
-    with pytest.raises(ValueError, match="payload_raw_len"):
-        extract_payloads(too_small, compressed)
+    assert extract_payloads(manifest, compressed) == [(entry, data)]
+    for size in (len(data) - 1, len(data) + 1):
+        with pytest.raises(ValueError, match="payload_raw_len"):
+            extract_payloads(replace(manifest, files=(replace(entry, size=size),)), compressed)
+    oversized = replace(entry, size=MAX_DECOMPRESSED_PAYLOAD_BYTES + 1)
+    with pytest.raises(ValueError, match="MAX_DECOMPRESSED_PAYLOAD_BYTES"):
+        extract_payloads(replace(manifest, files=(oversized,)), compressed)
     with pytest.raises(ValueError, match="trailing data"):
         extract_payloads(manifest, compressed + b"junk")
     with pytest.raises(ValueError, match="invalid gzip payload"):
@@ -633,21 +640,33 @@ def test_an_unsealed_backup_has_its_files_in_order_and_the_signing_seed() -> Non
     assert manifest.signing_seed == TEST_SIGNING_SEED
 
 
-def test_files_that_pack_well_stay_raw_when_asked() -> None:
-    data = b"A" * 4096
+@pytest.mark.parametrize(
+    "mode,data,expected",
+    [
+        pytest.param("auto", b"A" * 4096, "gzip", id="auto-smaller"),
+        pytest.param("auto", bytes(range(256)), "raw", id="auto-larger"),
+        pytest.param("raw", b"A" * 4096, "raw", id="force-raw"),
+        pytest.param("gzip", bytes(range(256)), "gzip", id="force-gzip"),
+    ],
+)
+def test_backup_stores_and_extracts_the_selected_encoding(mode, data, expected) -> None:
+    manifest, payload = _prepare(InputFile(None, "data.bin", data, None), codec=mode)
 
-    manifest, payload = _prepare(InputFile(None, "large.txt", data, None), codec=PAYLOAD_CODEC_RAW)
-
-    assert manifest.payload_codec == PAYLOAD_CODEC_RAW
-    assert manifest.payload_raw_len is None
+    assert manifest.payload_codec == expected
+    if expected == "raw":
+        assert payload == data
+        assert manifest.payload_raw_len is None
+    else:
+        assert gzip.decompress(payload) == data
+        assert manifest.payload_raw_len == len(data)
+        if mode == "auto":
+            assert len(payload) < len(data)
     assert extract_payloads(manifest, payload)[0][1] == data
 
 
-def test_files_that_do_not_pack_are_packed_when_asked() -> None:
-    data = os.urandom(4096)
-
-    manifest, payload = _prepare(InputFile(None, "large.bin", data, None), codec=PAYLOAD_CODEC_GZIP)
-
-    assert manifest.payload_codec == PAYLOAD_CODEC_GZIP
-    assert manifest.payload_raw_len == len(data)
-    assert extract_payloads(manifest, payload)[0][1] == data
+def test_encoder_rejects_unknown_modes_and_oversized_input(monkeypatch) -> None:
+    with pytest.raises(ValueError, match="unsupported payload encoding mode"):
+        encode_payload_for_manifest(b"payload", mode="brotli")
+    monkeypatch.setattr("ethernity.formats.payload_codec.MAX_DECOMPRESSED_PAYLOAD_BYTES", 8)
+    with pytest.raises(ValueError, match="MAX_DECOMPRESSED_PAYLOAD_BYTES"):
+        encode_payload_for_manifest(b"A" * 9)

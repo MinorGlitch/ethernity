@@ -13,132 +13,67 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
-import unittest
-from unittest import mock
+import pytest
 
+from ethernity.encoding import fallback_text
 from ethernity.encoding.fallback_text import (
-    _is_valid_zbase32_line,
     detect_fallback_section,
     filter_fallback_lines,
     parse_fallback_frame,
     split_fallback_sections,
 )
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
+from ethernity.render.fallback_text import fallback_section_title
+from tests.support.backups import frame
 
 
-class TestIsValidZbase32Line(unittest.TestCase):
-    def test_valid_lines(self) -> None:
-        self.assertTrue(_is_valid_zbase32_line("ybndr fghj kmnp"))
-        self.assertTrue(_is_valid_zbase32_line("YBNDR FGHJ KMNP"))
-        self.assertTrue(_is_valid_zbase32_line("ybndr-fghj-kmnp"))
-
-    def test_empty_line(self) -> None:
-        self.assertFalse(_is_valid_zbase32_line(""))
-        self.assertFalse(_is_valid_zbase32_line("   "))
-
-    def test_invalid_characters(self) -> None:
-        self.assertFalse(_is_valid_zbase32_line("ybndr 0123"))  # digits
-        self.assertFalse(_is_valid_zbase32_line("ybndr @#$%"))  # special chars
-        self.assertFalse(_is_valid_zbase32_line("\N{KELVIN SIGN}"))
+def test_case_grouping_and_short_lines_survive_without_blanks() -> None:
+    lines = ["yb fg", "YBNDR FGHJ KMNP", "ybndr-fghj-kmnp", "ybndr fghjk kmnpq", "yb"]
+    assert filter_fallback_lines([lines[0], "", "   ", *lines[1:]]) == lines
+    assert filter_fallback_lines(["yb"]) == ["yb"]
 
 
-class TestFilterFallbackLines(unittest.TestCase):
-    def test_lines_of_valid_characters_are_kept_whatever_their_length(self) -> None:
-        line = "ybnr fghj kmnp qrst"
-        cases = (
-            ("one line", [line], [line]),
-            ("two lines", [line, line], [line, line]),
-            ("empty lines between", [line, "", "   ", line], [line, line]),
-            ("short last line", [line, "yb"], [line, "yb"]),
-            ("short line alone", ["yb"], ["yb"]),
-            ("two groups first", ["yb fg", line], ["yb fg", line]),
-            ("groups of five", ["ybndr fghjk kmnpq"], ["ybndr fghjk kmnpq"]),
-        )
-        for name, lines, kept in cases:
-            with self.subTest(name):
-                self.assertEqual(filter_fallback_lines(lines), kept)
-
-    def test_invalid_characters_rejected(self) -> None:
-        lines = ["ybnr fghj kmnp qrst", "invalid @#$ line", "ybnr fghj kmnp qrst"]
-        with self.assertRaisesRegex(ValueError, "outside the z-base-32 alphabet"):
-            filter_fallback_lines(lines)
-
-    def test_rendered_line_number_prefix_is_ignored(self) -> None:
-        lines = [f"{number}. ybnr fghj kmnp qrst" for number in ("01", "12", "10000", "50000")]
-        lines.append("12.ybnr fghj kmnp qrst")
-        filtered = filter_fallback_lines(lines)
-        self.assertEqual(filtered, ["ybnr fghj kmnp qrst"] * len(lines))
-
-    def test_six_digit_prefix_is_not_treated_as_line_number(self) -> None:
-        with self.assertRaisesRegex(ValueError, "outside the z-base-32 alphabet"):
-            filter_fallback_lines(["100000. ybnr fghj"])
-
-    def test_undotted_numeric_prefix_is_not_treated_as_line_number(self) -> None:
-        with self.assertRaisesRegex(ValueError, "outside the z-base-32 alphabet"):
-            filter_fallback_lines(["01 ybnr fghj"])
-
-    def test_parse_fallback_frame_accepts_ungrouped_single_line(self) -> None:
-        frame = Frame(
-            version=VERSION,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x31" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"payload",
-        )
-        encoded = encode_zbase32(encode_frame(frame))
-        parsed = parse_fallback_frame([encoded], label="fallback")
-        self.assertEqual(parsed.data, b"payload")
-
-    def test_parse_fallback_frame_rejects_invalid_non_empty_lines(self) -> None:
-        with self.assertRaisesRegex(ValueError, "outside the z-base-32 alphabet"):
-            parse_fallback_frame(["ybndr fghj", "invalid @#$ line"], label="fallback")
-
-    def test_parse_fallback_frame_rejects_line_limit_overflow(self) -> None:
-        lines = ["ybndr", "fghej", "kmcpq"]
-        with mock.patch("ethernity.encoding.fallback_text.MAX_FALLBACK_LINES", 2):
-            with self.assertRaisesRegex(ValueError, "MAX_FALLBACK_LINES"):
-                parse_fallback_frame(lines, label="fallback")
-
-    def test_parse_fallback_frame_rejects_normalized_char_limit_overflow(self) -> None:
-        lines = ["ybnd r", "fghe j"]
-        with mock.patch("ethernity.encoding.fallback_text.MAX_FALLBACK_LINES", 10):
-            with mock.patch("ethernity.encoding.fallback_text.MAX_FALLBACK_NORMALIZED_CHARS", 9):
-                with self.assertRaisesRegex(ValueError, "MAX_FALLBACK_NORMALIZED_CHARS"):
-                    parse_fallback_frame(lines, label="fallback")
-
-    def test_parse_fallback_frame_accepts_exact_bound_edges(self) -> None:
-        frame = Frame(
-            version=VERSION,
-            frame_type=FrameType.MAIN_DOCUMENT,
-            doc_id=b"\x32" * DOC_ID_LEN,
-            index=0,
-            total=1,
-            data=b"edge",
-        )
-        line = encode_zbase32(encode_frame(frame))
-        normalized_chars = len(line.replace(" ", "").replace("-", ""))
-        with mock.patch("ethernity.encoding.fallback_text.MAX_FALLBACK_LINES", 1):
-            with mock.patch(
-                "ethernity.encoding.fallback_text.MAX_FALLBACK_NORMALIZED_CHARS",
-                normalized_chars,
-            ):
-                parsed = parse_fallback_frame([line], label="fallback")
-        self.assertEqual(parsed.data, b"edge")
-
-    def test_detect_fallback_section_matches_only_explicit_header_lines(self) -> None:
-        self.assertEqual(detect_fallback_section("=== MAIN FRAME ==="), "main")
-        self.assertEqual(detect_fallback_section("Auth Frame:"), "auth")
-        self.assertEqual(detect_fallback_section("Shard Frame"), "key")
-        self.assertEqual(detect_fallback_section("Key Frame"), "key")
-        self.assertIsNone(detect_fallback_section("zzmain framezz"))
-        self.assertIsNone(detect_fallback_section("\N{KELVIN SIGN}ey Frame"))
-
-    def test_split_fallback_sections_rejects_non_empty_content_before_first_header(self) -> None:
-        with self.assertRaisesRegex(ValueError, "before the first marked fallback section"):
-            split_fallback_sections(["junk", "MAIN FRAME", "ybndr"])
+@pytest.mark.parametrize(
+    "bad",
+    ["ybndr 0123", "ybndr @#$%", "\N{KELVIN SIGN}", "---", "100000. ybnr fghj", "01 ybnr fghj"],
+)
+def test_invalid_lines_and_malformed_numbers_are_never_skipped(bad: str) -> None:
+    with pytest.raises(ValueError, match="outside the z-base-32 alphabet"):
+        parse_fallback_frame(["ybnr fghj", bad, "ybnr fghj"], label="fallback")
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_rendered_line_number_prefix_is_ignored() -> None:
+    lines = [f"{number}. ybnr fghj kmnp qrst" for number in ("01", "12", "10000", "50000")]
+    lines.append("12.ybnr fghj kmnp qrst")
+    assert filter_fallback_lines(lines) == ["ybnr fghj kmnp qrst"] * len(lines)
+
+
+def test_single_line_and_grouped_text_at_the_reader_limits(monkeypatch) -> None:
+    original = frame(b"edge")
+    text = encode_zbase32(encode_frame(original))
+    monkeypatch.setattr(fallback_text, "MAX_FALLBACK_LINES", 1)
+    monkeypatch.setattr(fallback_text, "MAX_FALLBACK_NORMALIZED_CHARS", len(text))
+    assert parse_fallback_frame([text], label="fallback") == original
+    grouped = f"{text[:4]} {text[4:8]}-{text[8:]}"
+    assert parse_fallback_frame([grouped], label="fallback") == original
+    with pytest.raises(ValueError, match="MAX_FALLBACK_LINES"):
+        parse_fallback_frame([text[:4], text[4:]], label="fallback")
+    with pytest.raises(ValueError, match="MAX_FALLBACK_NORMALIZED_CHARS"):
+        parse_fallback_frame([grouped + "y"], label="fallback")
+
+
+def test_only_explicit_headers_mark_fallback_sections() -> None:
+    title = fallback_section_title("  AUTH FRAME  ")
+    assert title == "AUTH FRAME"
+    assert detect_fallback_section(title) == "auth"
+    assert fallback_section_title("  ") is None
+    assert fallback_section_title(None) is None
+    assert detect_fallback_section("=== MAIN FRAME ===") == "main"
+    assert detect_fallback_section("Auth Frame:") == "auth"
+    assert detect_fallback_section("Shard Frame") == "key"
+    assert detect_fallback_section("Key Frame") == "key"
+    assert detect_fallback_section("zzmain framezz") is None
+    assert detect_fallback_section("\N{KELVIN SIGN}ey Frame") is None
+    with pytest.raises(ValueError, match="before the first marked fallback section"):
+        split_fallback_sections(["junk", "MAIN FRAME", "ybndr"])

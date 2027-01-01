@@ -14,137 +14,74 @@
 # If not, see <https://www.gnu.org/licenses/>.
 
 import io
-import unittest
 
+import pytest
 import zxingcpp
 from PIL import Image
 
+from ethernity.encoding.framing import encode_frame
 from ethernity.qr.codec import QrConfig, qr_bytes
+from tests.support.backups import frame
 
 
-def decode_qr_from_bytes(png_data: bytes) -> list[bytes]:
-    """Decode QR code(s) from PNG bytes, returning list of payloads."""
-    with Image.open(io.BytesIO(png_data)) as img:
-        results = zxingcpp.read_barcodes(img)
-        payloads = []
-        for result in results:
-            data = getattr(result, "bytes", None) or getattr(result, "raw_bytes", None)
-            if data:
-                payloads.append(bytes(data))
-            elif getattr(result, "text", None):
-                payloads.append(result.text.encode("utf-8"))
-        return payloads
+@pytest.mark.parametrize(
+    "dark,light",
+    [
+        ("white", "#ffffff"),
+        ("fff", "ffffff"),
+        ((0, 0, 0), "black"),
+        ((0, 0, 0, 0), "white"),
+        ("white", "black"),
+    ],
+)
+def test_indistinguishable_and_inverted_print_colors_are_rejected(dark, light) -> None:
+    with pytest.raises(ValueError, match="darker"):
+        qr_bytes(b"contrast", dark=dark, light=light)
 
 
-class TestQrCodec(unittest.TestCase):
-    def test_indistinguishable_and_inverted_print_colors_are_rejected(self) -> None:
-        for dark, light in (
-            ("white", "#ffffff"),
-            ("fff", "ffffff"),
-            ((0, 0, 0), "black"),
-            ((0, 0, 0, 0), "white"),
-            ("white", "black"),
-        ):
-            with self.subTest(dark=dark, light=light):
-                with self.assertRaisesRegex(ValueError, "darker"):
-                    qr_bytes(b"contrast", dark=dark, light=light)
-
-    def test_print_color_validation_accepts_segno_hex_colors(self) -> None:
-        for dark, light in (("000", "fff"), ("000000", "ffffff"), ("000000ff", "ffffffff")):
-            with self.subTest(dark=dark, light=light):
-                png = qr_bytes(b"hex colors", dark=dark, light=light)
-                self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_png_signature_for_bytes_and_text_payloads(self) -> None:
-        """Generated PNG bytes should start with a valid PNG signature."""
-        payloads = (
-            b"hello",
-            "TEST-123",
-        )
-        for payload in payloads:
-            with self.subTest(payload_type=type(payload).__name__):
-                png = qr_bytes(payload, kind="png")
-                self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_png_is_valid_image(self) -> None:
-        """Test that generated PNG can be opened as an image."""
-        data = b"test-data"
-        png = qr_bytes(data, kind="png")
-        with Image.open(io.BytesIO(png)) as img:
-            self.assertEqual(img.format, "PNG")
-            self.assertGreater(img.width, 0)
-            self.assertGreater(img.height, 0)
-
-    def test_capacity_failure_is_actionable_instead_of_leaking_segno_error(self) -> None:
-        with self.assertRaisesRegex(
-            ValueError,
-            r"QR payload does not fit.*payload_bytes=4000.*error=Q.*lower QR error",
-        ):
-            qr_bytes(b"x" * 4_000, error="Q")
-
-    def test_default_error_level_encodes_the_maximum_raw_frame_size(self) -> None:
-        self.assertEqual(QrConfig().error, "M")
-
-        png = qr_bytes(b"x" * 2_068)
-
-        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_payload_decodable_cases(self) -> None:
-        """Binary and text payloads should round-trip through QR encode/decode."""
-        cases = (
-            (b"hello-binary", b"hello-binary"),
-            ("TEST-123", b"TEST-123"),
-        )
-        for payload, expected in cases:
-            with self.subTest(payload_type=type(payload).__name__):
-                png = qr_bytes(payload, kind="png")
-                decoded = decode_qr_from_bytes(png)
-                self.assertEqual(len(decoded), 1)
-                self.assertEqual(decoded[0], expected)
-
-    def test_module_shape_argument_rejected(self) -> None:
-        """Test that module_shape argument is not supported."""
-        with self.assertRaises(TypeError):
-            qr_bytes(b"data", module_shape="rounded")  # type: ignore[call-arg]
-
-    def test_unicode_text_payloads_decode_as_utf8_bytes(self) -> None:
-        for payload in ("unicode recovery caf\u00e9", "recovery \u6f22\u5b57 \u2603"):
-            with self.subTest(payload=payload):
-                png = qr_bytes(payload, micro=False)
-                self.assertEqual(decode_qr_from_bytes(png), [payload.encode("utf-8")])
-
-    def test_binary_all_bytes_decodable(self) -> None:
-        """Test QR code with all possible byte values can be decoded."""
-        data = bytes(range(256))
-        png = qr_bytes(data, kind="png")
-        decoded = decode_qr_from_bytes(png)
-        self.assertEqual(len(decoded), 1)
-        self.assertEqual(decoded[0], data)
-
-    def test_svg_output(self) -> None:
-        """Test SVG output format."""
-        data = b"svg-test"
-        svg = qr_bytes(data, kind="svg")
-        self.assertTrue(svg.startswith(b"<?xml") or svg.startswith(b"<svg"))
-        self.assertIn(b"</svg>", svg)
-
-    def test_option_variants_remain_decodable(self) -> None:
-        data = b"option-test"
-        cases = (
-            ("scale", {"scale": 1}),
-            ("scale", {"scale": 4}),
-            ("scale", {"scale": 10}),
-            ("border", {"border": 0}),
-            ("border", {"border": 2}),
-            ("border", {"border": 4}),
-            ("border", {"border": 8}),
-        )
-        for label, kwargs in cases:
-            with self.subTest(label=label, kwargs=kwargs):
-                png = qr_bytes(data, kind="png", **kwargs)
-                decoded = decode_qr_from_bytes(png)
-                self.assertEqual(decoded[0], data)
+@pytest.mark.parametrize(
+    "payload,options",
+    [
+        (b"hello-binary", {}),
+        ("TEST-123", {}),
+        ("unicode recovery caf\u00e9", {"micro": False}),
+        ("recovery \u6f22\u5b57 \u2603", {"micro": False}),
+        pytest.param(bytes(range(256)), {}, id="all-byte-values"),
+        (b"short-hex", {"dark": "000", "light": "fff"}),
+        (b"rgb", {"dark": "000000", "light": "ffffff"}),
+        (b"rgba", {"dark": "000000ff", "light": "ffffffff"}),
+        (b"scale-1", {"scale": 1}),
+        (b"scale-10", {"scale": 10}),
+        (b"border-0", {"border": 0}),
+        (b"border-2", {"border": 2}),
+        (b"border-8", {"border": 8}),
+    ],
+)
+def test_zxing_reads_the_printed_png(payload, options) -> None:
+    expected = payload.encode("utf-8") if isinstance(payload, str) else payload
+    with Image.open(io.BytesIO(qr_bytes(payload, **options))) as image:
+        assert image.format == "PNG"
+        assert [code.bytes for code in zxingcpp.read_barcodes(image)] == [expected]
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_default_error_level_carries_a_full_2048_byte_chunk() -> None:
+    assert QrConfig().error == "M"
+    data = encode_frame(frame(bytes(range(256)) * 8))
+    assert len(data) == 2068
+    with Image.open(io.BytesIO(qr_bytes(data))) as image:
+        assert [code.bytes for code in zxingcpp.read_barcodes(image)] == [data]
+
+
+def test_unsupported_options_and_overflow_are_rejected() -> None:
+    with pytest.raises(TypeError):
+        qr_bytes(b"data", module_shape="rounded")
+    with pytest.raises(
+        ValueError, match=r"QR payload does not fit.*payload_bytes=4000.*error=Q.*lower QR error"
+    ):
+        qr_bytes(b"x" * 4000, error="Q")
+
+
+def test_svg_output() -> None:
+    svg = qr_bytes(b"svg-test", kind="svg")
+    assert svg.startswith((b"<?xml", b"<svg"))
+    assert b"</svg>" in svg

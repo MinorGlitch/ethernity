@@ -8,6 +8,8 @@ import tomllib
 from pathlib import Path
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.encoding.framing import Frame, decode_frame, encode_frame
+from ethernity.encoding.qr_payloads import decode_qr_payload
 
 _BINARY_PAYLOADS_MAGIC = b"EQPB"
 _BINARY_PAYLOADS_VERSION = 1
@@ -64,3 +66,13 @@ def read_binary_payload_file(path: Path) -> list[bytes]:
     if offset != len(blob):
         raise AssertionError(f"extra trailing bytes in binary payload fixture: {path}")
     return payloads
+
+
+def frozen_frames(binary: Path, text: Path) -> list[Frame]:
+    """The released binary and text carriers must agree, byte for byte, with today's encoder."""
+    payloads = read_binary_payload_file(binary)
+    lines = text.read_text(encoding="utf-8").splitlines()
+    assert payloads == [decode_qr_payload(line) for line in lines if line.strip()], text
+    frames = [decode_frame(payload) for payload in payloads]
+    assert [encode_frame(frame) for frame in frames] == payloads, binary
+    return frames

@@ -15,7 +15,9 @@
 
 from __future__ import annotations
 
-import unittest
+from dataclasses import replace
+
+import pytest
 
 from ethernity.encoding.frame_sets import (
     deduplicate_auth_frames,
@@ -23,91 +25,37 @@ from ethernity.encoding.frame_sets import (
     deduplicate_identical_frames,
     split_main_and_auth_frames,
 )
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
+from ethernity.encoding.framing import FrameType
+from tests.support.backups import frame
 
 
-class TestFrameSets(unittest.TestCase):
-    @staticmethod
-    def _frame(
-        *,
-        frame_type: FrameType = FrameType.MAIN_DOCUMENT,
-        doc_id: bytes | None = None,
-        index: int = 0,
-        total: int = 1,
-        data: bytes = b"payload",
-    ) -> Frame:
-        return Frame(
-            version=VERSION,
-            frame_type=frame_type,
-            doc_id=doc_id or (b"\x11" * DOC_ID_LEN),
-            index=index,
-            total=total,
-            data=data,
-        )
+def test_duplicates_preserve_order_and_distinct_document_ids() -> None:
+    first = frame()
+    second = replace(first, doc_id=b"\x22" * 8)
+    assert deduplicate_frame_slots([first, second, first]) == [first, second]
 
-    def test_frame_slot_deduplication_preserves_first_occurrence_order(self) -> None:
-        first = self._frame()
-        second = self._frame(doc_id=b"\x22" * DOC_ID_LEN)
 
-        self.assertEqual(deduplicate_frame_slots([first, second, first]), [first, second])
+def test_only_slot_deduplication_rejects_conflicting_contents_or_totals() -> None:
+    first = frame(b"A")
+    data = replace(first, data=b"B")
+    total = replace(first, total=2)
+    assert deduplicate_identical_frames([first, first, data, data, total]) == [first, data, total]
+    for conflict in (data, total):
+        with pytest.raises(ValueError, match="conflicting duplicate"):
+            deduplicate_frame_slots([first, conflict])
 
-    def test_frame_slot_deduplication_rejects_data_and_total_conflicts(self) -> None:
-        first = self._frame(data=b"A")
-        conflicts = (
-            self._frame(data=b"B"),
-            self._frame(data=b"A", total=2),
-        )
 
-        for conflict in conflicts:
-            with self.subTest(conflict=conflict):
-                with self.assertRaisesRegex(ValueError, "conflicting duplicate"):
-                    deduplicate_frame_slots([first, conflict])
+def test_main_and_auth_keep_their_order_and_reject_other_kinds() -> None:
+    first = frame(b"first", total=2)
+    second = replace(first, index=1, data=b"second")
+    auth = frame(b"auth", frame_type=FrameType.AUTH, doc_id=first.doc_id)
 
-    def test_identical_deduplication_keeps_nonidentical_slot_conflicts(self) -> None:
-        first = self._frame(data=b"A")
-        data_conflict = self._frame(data=b"B")
-        total_conflict = self._frame(data=b"A", total=2)
-
-        with self.assertRaisesRegex(ValueError, "conflicting duplicate"):
-            deduplicate_frame_slots([first, data_conflict])
-        self.assertEqual(
-            deduplicate_identical_frames(
-                [first, first, data_conflict, data_conflict, total_conflict]
-            ),
-            [first, data_conflict, total_conflict],
-        )
-
-    def test_auth_deduplication_handles_empty_and_identical_auth_frames(self) -> None:
-        auth = self._frame(
-            frame_type=FrameType.AUTH,
-            doc_id=b"\x36" * DOC_ID_LEN,
-            data=b"auth",
-        )
-
-        self.assertEqual(deduplicate_auth_frames([]), [])
-        self.assertEqual(deduplicate_auth_frames([auth, auth]), [auth])
-
-    def test_auth_deduplication_rejects_non_auth_frames(self) -> None:
-        with self.assertRaisesRegex(ValueError, "AUTH type"):
-            deduplicate_auth_frames([self._frame()])
-
-    def test_split_main_and_auth_frames_preserves_type_order(self) -> None:
-        main_first = self._frame(index=0, total=2, data=b"first")
-        auth = self._frame(frame_type=FrameType.AUTH, data=b"auth")
-        main_second = self._frame(index=1, total=2, data=b"second")
-
-        self.assertEqual(
-            split_main_and_auth_frames([main_first, auth, main_second]),
-            ([main_first, main_second], [auth]),
-        )
-
-    def test_split_main_and_auth_frames_requires_main(self) -> None:
-        auth = self._frame(frame_type=FrameType.AUTH)
-        with self.assertRaisesRegex(ValueError, "no main document payloads"):
-            split_main_and_auth_frames([auth])
-
-    def test_split_main_and_auth_frames_rejects_unexpected_type(self) -> None:
-        main = self._frame()
-        shard = self._frame(frame_type=FrameType.KEY_DOCUMENT)
-        with self.assertRaisesRegex(ValueError, "unexpected frame type"):
-            split_main_and_auth_frames([main, shard])
+    assert split_main_and_auth_frames([first, auth, second]) == ([first, second], [auth])
+    assert deduplicate_auth_frames([]) == []
+    assert deduplicate_auth_frames([auth, auth]) == [auth]
+    with pytest.raises(ValueError, match="AUTH type"):
+        deduplicate_auth_frames([first])
+    with pytest.raises(ValueError, match="no main document payloads"):
+        split_main_and_auth_frames([auth])
+    with pytest.raises(ValueError, match="unexpected frame type"):
+        split_main_and_auth_frames([first, frame(frame_type=FrameType.KEY_DOCUMENT)])

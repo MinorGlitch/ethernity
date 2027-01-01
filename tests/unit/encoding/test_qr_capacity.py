@@ -58,9 +58,10 @@ def test_the_check_agrees_with_every_mask_up_to_the_last_byte(subtests) -> None:
                 chosen = config.model_copy(update={"mask": mask})
                 assert fits_qr_payload(full, chosen)
                 assert not fits_qr_payload(too_much, chosen)
-                _make(full, chosen)
-                with pytest.raises(ValueError, match="does not fit"):
-                    _make(too_much, chosen)
+        # Only automatic mask selection takes a different path in the encoder.
+        _make(full, config)
+        with pytest.raises(ValueError, match="does not fit"):
+            _make(too_much, config)
 
 
 def _make(payload: bytes, config: QrConfig) -> None:

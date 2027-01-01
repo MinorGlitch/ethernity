@@ -26,12 +26,13 @@ from typing import Any, cast
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.crypto.sharding import decode_shard_payload
-from ethernity.encoding.framing import Frame, decode_frame, encode_frame
+from ethernity.encoding.framing import Frame, decode_frame
 from ethernity.encoding.qr_payloads import decode_qr_payload
 from ethernity.qr.scan import scan_qr_payloads
 from tests.e2e._cli import invoke, run_task
 from tests.e2e._frozen_files import (
     directory_hashes,
+    frozen_frames,
     profile_config_path,
     read_binary_payload_file,
     sha256_file,
@@ -122,38 +123,60 @@ class FrozenProfileTestCase(unittest.TestCase):
     def includes_set_ids(self) -> bool:
         return self.FIXTURE_VERSION == "v1_1"
 
-    def test_frozen_file_hashes_match_snapshots(self) -> None:
+    def test_frozen_files_match_snapshots(self) -> None:
         for scenario, snapshot in self.snapshots.items():
             with self.subTest(scenario=scenario):
-                scenario_root = self.root / scenario
-                for rel_path, expected_hash in snapshot["file_hashes"].items():
-                    if rel_path.endswith((".txt", ".bin")):
-                        file_path = scenario_root / rel_path
-                    else:
-                        file_path = scenario_root / "backup" / rel_path
-                    self.assertTrue(
-                        file_path.exists(),
-                        msg=f"missing file: {file_path}",
-                    )
-                    self.assertEqual(sha256_file(file_path), expected_hash)
+                root = self.root / scenario
+                for name, digest in snapshot["file_hashes"].items():
+                    folder = root if name.endswith((".txt", ".bin")) else root / "backup"
+                    self.assertEqual(sha256_file(folder / name), digest, name)
+                frozen_frames(root / "main_payloads.bin", root / "main_payloads.txt")
 
     def test_frozen_shard_inventory_matches_snapshots(self) -> None:
-        expected_version = 2 if self.includes_set_ids else 1
         for scenario, snapshot in self.snapshots.items():
             with self.subTest(scenario=scenario):
-                scenario_root = self.root / scenario
-                names = self._check_sheet_inventory(scenario_root / "backup", snapshot)
-                expected_shard_details = self._expected_shard_details(scenario, snapshot)
-                self.assertEqual(names, set(expected_shard_details))
-                for shard_records in expected_shard_details.values():
-                    self.assertGreaterEqual(len(shard_records), 1)
-                    for shard_record in shard_records:
+                root = self.root / scenario
+                names = self._check_sheet_inventory(root / "backup", snapshot)
+                expected = self._expected_shard_details(scenario, snapshot)
+                self.assertEqual(names, set(expected))
+                for records in expected.values():
+                    self.assertTrue(records)
+                    for record in records:
                         if self.includes_set_ids:
-                            self.assertEqual(shard_record["version"], expected_version)
-                            self.assertIsNotNone(shard_record["set_id"])
+                            self.assertEqual(record["version"], 2)
+                            self.assertIsNotNone(record["set_id"])
                         else:
-                            self.assertNotIn("version", shard_record)
-                            self.assertNotIn("set_id", shard_record)
+                            self.assertNotIn("version", record)
+                            self.assertNotIn("set_id", record)
+
+                self._check_threshold_frames(root, expected)
+
+    def _check_threshold_frames(
+        self, root: Path, expected: dict[str, list[dict[str, Any]]]
+    ) -> None:
+        labels: dict[str, str] = {}
+        for prefix, pattern in (
+            ("shard", "shard-*.pdf"),
+            ("signing_key_shard", "signing-key-shard-*.pdf"),
+        ):
+            binary = root / f"{prefix}_payloads_threshold.bin"
+            text = binary.with_suffix(".txt")
+            pdfs = sorted((root / "backup").glob(pattern))
+            if not binary.exists():
+                self.assertFalse(text.exists())
+                self.assertFalse(pdfs)
+                continue
+
+            frames = frozen_frames(binary, text)
+            self.assertTrue(frames, binary)
+            for frame in frames:
+                payload = decode_shard_payload(frame.data)
+                self.assertEqual(payload.version, 2 if self.includes_set_ids else 1)
+                self.assertEqual(payload.shard_set_id is not None, self.includes_set_ids)
+            self.assertEqual(
+                self._shard_details_from_frames(frames, shard_set_labels=labels),
+                [expected[path.name][0] for path in pdfs[: len(frames)]],
+            )
 
     def test_recover_from_frozen_backups(self) -> None:
         for scenario, snapshot in self.snapshots.items():
@@ -229,46 +252,6 @@ class FrozenProfileTestCase(unittest.TestCase):
                 output_path,
                 cast(dict[str, str], snapshot["expected_file_sha256"]),
             )
-
-    def test_binary_payload_fixtures_match_text_frames(self) -> None:
-        for scenario in self.snapshots:
-            with self.subTest(scenario=scenario):
-                scenario_root = self.root / scenario
-                binary_payloads = read_binary_payload_file(scenario_root / "main_payloads.bin")
-                text_payloads = [
-                    decode_qr_payload(line)
-                    for line in (scenario_root / "main_payloads.txt")
-                    .read_text(encoding="utf-8")
-                    .splitlines()
-                    if line.strip()
-                ]
-                self.assertEqual(binary_payloads, text_payloads)
-                for payload in binary_payloads:
-                    self.assertEqual(encode_frame(decode_frame(payload)), payload)
-
-    def test_shard_binary_payload_fixtures_decode_and_match_semantics(self) -> None:
-        expected_version = 2 if self.includes_set_ids else 1
-        for scenario, snapshot in self.snapshots.items():
-            with self.subTest(scenario=scenario):
-                scenario_root = self.root / scenario
-                expected_shard_details = self._expected_shard_details(scenario, snapshot)
-                shard_set_labels: dict[str, str] = {}
-                self._assert_shard_binary_fixture_matches_snapshot(
-                    scenario_root / "shard_payloads_threshold.bin",
-                    scenario_root / "shard_payloads_threshold.txt",
-                    sorted((scenario_root / "backup").glob("shard-*.pdf")),
-                    expected_version=expected_version,
-                    expected_shard_details=expected_shard_details,
-                    shard_set_labels=shard_set_labels,
-                )
-                self._assert_shard_binary_fixture_matches_snapshot(
-                    scenario_root / "signing_key_shard_payloads_threshold.bin",
-                    scenario_root / "signing_key_shard_payloads_threshold.txt",
-                    sorted((scenario_root / "backup").glob("signing-key-shard-*.pdf")),
-                    expected_version=expected_version,
-                    expected_shard_details=expected_shard_details,
-                    shard_set_labels=shard_set_labels,
-                )
 
     def _replacement_cases(self) -> Iterator[tuple[Path, ReplacementFrozenCase]]:
         for scenario in self.snapshots:
@@ -576,49 +559,6 @@ class FrozenProfileTestCase(unittest.TestCase):
             details["version"] = payload.version
             details["set_id"] = None if payload.shard_set_id is None else payload.shard_set_id.hex()
         return details
-
-    def _assert_shard_binary_fixture_matches_snapshot(
-        self,
-        binary_path: Path,
-        text_path: Path,
-        pdf_paths: list[Path],
-        *,
-        expected_version: int,
-        expected_shard_details: dict[str, list[dict[str, Any]]],
-        shard_set_labels: dict[str, str],
-    ) -> None:
-        if not binary_path.exists():
-            self.assertFalse(text_path.exists())
-            self.assertEqual(pdf_paths, [])
-            return
-        payloads = read_binary_payload_file(binary_path)
-        text_payloads = [
-            decode_qr_payload(line)
-            for line in text_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        self.assertEqual(payloads, text_payloads)
-        frames = [decode_frame(payload) for payload in payloads]
-        self.assertGreaterEqual(len(frames), 1, msg=f"missing shard payloads in {binary_path}")
-        self._assert_shard_frame_versions(frames, expected_version=expected_version)
-        expected_pdf_paths = pdf_paths[: len(frames)]
-        self.assertEqual(len(expected_pdf_paths), len(frames))
-        self.assertEqual(
-            self._shard_details_from_frames(
-                frames,
-                shard_set_labels=shard_set_labels,
-            ),
-            [expected_shard_details[path.name][0] for path in expected_pdf_paths],
-        )
-
-    def _assert_shard_frame_versions(self, frames: list[Frame], *, expected_version: int) -> None:
-        for frame in frames:
-            payload = decode_shard_payload(frame.data)
-            self.assertEqual(payload.version, expected_version)
-            if self.includes_set_ids:
-                self.assertIsNotNone(payload.shard_set_id)
-            else:
-                self.assertIsNone(payload.shard_set_id)
 
     def _shard_details_from_frames(
         self,
