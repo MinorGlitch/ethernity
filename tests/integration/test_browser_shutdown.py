@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import socket
 import sys
 from collections.abc import AsyncIterator
@@ -22,7 +21,7 @@ SUPPORT = Path(__file__).parents[1] / "support" / "apps"
 STOP_TIMEOUT = 0.2
 
 
-@contextlib.asynccontextmanager
+@pytest.fixture
 async def browser_mode() -> AsyncIterator[
     tuple[browser.LocalServer, web.AppRunner, aiohttp.ClientSession]
 ]:
@@ -43,79 +42,62 @@ async def browser_mode() -> AsyncIterator[
             await runner.cleanup()
 
 
-@pytest.fixture
-def write_app(monkeypatch, tmp_path) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+@pytest.mark.parametrize("ending", ["close-tab", "stop-server"])
+async def test_leaving_browser_mode_finishes_the_write_first(
+    tmp_path, ending, browser_mode, monkeypatch
+) -> None:
+    server, runner, client = browser_mode
     monkeypatch.setattr(browser, "STOP_TIMEOUT", STOP_TIMEOUT)
     (tmp_path / "input.txt").write_text("test input")
     (tmp_path / "out").mkdir()
+    saved = tmp_path / "out" / "backup-test" / "sheet.pdf"
     command = [sys.executable, str(SUPPORT / "desk_terminal_write_app.py"), str(tmp_path), "saving"]
     monkeypatch.setattr(browser, "app_command", lambda: command)
 
-
-async def wait_for_file(path: Path) -> None:
-    async with asyncio.timeout(15):
-        while not path.exists():
-            await asyncio.sleep(0.02)
-
-
-@pytest.mark.usefixtures("write_app")
-@pytest.mark.parametrize("ending", ["close-tab", "stop-server"])
-def test_leaving_browser_mode_finishes_the_write_first(tmp_path, ending) -> None:
-    saved = tmp_path / "out" / "backup-test" / "sheet.pdf"
-
-    async def check() -> None:
-        async with browser_mode() as (server, runner, client):
-            ws = await client.ws_connect(f"{server.public_url}/ws", origin=server.public_url)
-            ending_task = None
-            try:
-                await wait_for_file(tmp_path / "started")
-                (service,) = server.services
-                process = service._process
-                assert process is not None
-                if ending == "close-tab":
-                    await ws.close()
-                    ending_task = asyncio.create_task(service.closed.wait())
-                else:
-                    ending_task = asyncio.create_task(runner.cleanup())
-                # Stay well past every timeout that would terminate the app.
-                await asyncio.wait({ending_task}, timeout=STOP_TIMEOUT * 10)
-                assert not ending_task.done()
-                assert process.returncode is None
-                assert not saved.exists()
-                (tmp_path / "release").touch()
-                await asyncio.wait_for(ending_task, 10)
-                assert process.returncode == 0
-                assert saved.read_text() == "shard"
-                assert not server.services
-            finally:
-                (tmp_path / "release").touch()
+    async with (
+        client.ws_connect(f"{server.public_url}/ws", origin=server.public_url) as ws,
+        asyncio.TaskGroup() as tasks,
+    ):
+        try:
+            async with asyncio.timeout(15):
+                while not (tmp_path / "started").exists():
+                    await asyncio.sleep(0.02)
+            (service,) = server.services
+            process = service._process
+            assert process is not None
+            if ending == "close-tab":
                 await ws.close()
-                if ending_task is not None:
-                    await asyncio.gather(ending_task, return_exceptions=True)
+                ending_task = tasks.create_task(service.closed.wait())
+            else:
+                ending_task = tasks.create_task(runner.cleanup())
+            # Stay well past every timeout that would terminate the app.
+            await asyncio.wait({ending_task}, timeout=STOP_TIMEOUT * 10)
+            assert not ending_task.done()
+            assert process.returncode is None
+            assert not saved.exists()
+            (tmp_path / "release").touch()
+            await asyncio.wait_for(ending_task, 10)
+            assert process.returncode == 0
+            assert saved.read_text() == "shard"
+            assert not server.services
+        finally:
+            (tmp_path / "release").touch()
 
-    asyncio.run(check())
 
-
-def test_quit_key_closes_only_its_own_browser_session(monkeypatch, tmp_path) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-
-    async def check() -> None:
-        async with browser_mode() as (server, _runner, client):
-            url = f"{server.public_url}/ws"
-            async with (
-                client.ws_connect(url, origin=server.public_url) as first,
-                client.ws_connect(url, origin=server.public_url) as second,
-            ):
-                await expect_screen(first, "Turn files into pages")
-                await expect_screen(second, "Turn files into pages")
-                services = set(server.services)
-                await first.send_json(["stdin", "q"])
-                async with asyncio.timeout(10):
-                    while len(server.services) == 2:
-                        await asyncio.sleep(0.02)
-                assert server.services < services
-                assert not second.closed
-                assert not server.quit_requested.is_set()
-
-    asyncio.run(check())
+async def test_quit_key_closes_only_its_own_browser_session(browser_mode) -> None:
+    server, _runner, client = browser_mode
+    url = f"{server.public_url}/ws"
+    async with (
+        client.ws_connect(url, origin=server.public_url) as first,
+        client.ws_connect(url, origin=server.public_url) as second,
+    ):
+        await expect_screen(first, "Turn files into pages")
+        await expect_screen(second, "Turn files into pages")
+        services = set(server.services)
+        await first.send_json(["stdin", "q"])
+        async with asyncio.timeout(10):
+            while len(server.services) == 2:
+                await asyncio.sleep(0.02)
+        assert server.services < services
+        assert not second.closed
+        assert not server.quit_requested.is_set()
