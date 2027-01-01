@@ -27,8 +27,7 @@ from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.encoding.qr_payloads import QR_PAYLOAD_CODEC_RAW, QrPayloadCodec
 from ethernity.jobs.shared.events import DocumentDone, report
 from ethernity.render import backend_dispatch
-from ethernity.render.doc_types import DOC_TYPE_SIGNING_KEY_SHARD
-from ethernity.render.layout_debug import layout_debug_json_path as debug_output_path
+from ethernity.render.doc_types import DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin
 from ethernity.render.validation import validate_rendered_pdf_document
@@ -40,25 +39,14 @@ def render_shard_document(
     doc_id: bytes,
     output_dir: str,
     render_service: RenderService,
-    filename_prefix: str | None = None,
-    doc_type: str | None = None,
-    layout_debug_json_path: str | None = None,
-    layout_debug_dir: str | None = None,
     qr_payload_codec: QrPayloadCodec = QR_PAYLOAD_CODEC_RAW,
     origin: DocumentOrigin,
 ) -> str:
     """Render one shard document to PDF and return its output path."""
 
     signing_key = shard.key_type == sharding_module.KEY_TYPE_SIGNING_SEED
-    if filename_prefix is None:
-        filename_prefix = "signing-key-shard" if signing_key else "shard"
-    if doc_type is None and signing_key:
-        doc_type = DOC_TYPE_SIGNING_KEY_SHARD
-    if layout_debug_json_path is None:
-        layout_debug_json_path = debug_output_path(
-            layout_debug_dir,
-            f"{filename_prefix}-{shard.share_index:02d}-of-{shard.share_count:02d}",
-        )
+    filename_prefix = "signing-key-shard" if signing_key else "shard"
+    doc_type = DOC_TYPE_SIGNING_KEY_SHARD if signing_key else DOC_TYPE_SHARD
 
     shard_frame = Frame(
         version=VERSION,
@@ -80,7 +68,6 @@ def render_shard_document(
         shard_threshold=shard.threshold,
         qr_payloads=render_service.build_qr_payloads([shard_frame], codec=qr_payload_codec),
         doc_type=doc_type,
-        layout_debug_json_path=layout_debug_json_path,
         origin=origin,
     )
     render_result = backend_dispatch.render_frames_to_pdf(shard_inputs)
@@ -99,7 +86,6 @@ class ShardRenderContext:
     doc_id: bytes
     output_dir: str
     render_service: RenderService
-    layout_debug_dir: str | None
     qr_payload_codec: QrPayloadCodec
     origin: DocumentOrigin
 
@@ -126,7 +112,6 @@ def render_shard_documents(
                 doc_id=context.doc_id,
                 output_dir=context.output_dir,
                 render_service=context.render_service,
-                layout_debug_dir=context.layout_debug_dir,
                 qr_payload_codec=context.qr_payload_codec,
                 origin=context.origin,
             )

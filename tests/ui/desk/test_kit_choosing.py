@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ethernity.jobs.kit.service import KitCount, KitRequest, KitVariant
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.samples import LARGE_WINDOW
 from tests.support.screens import HeldKitCount, open_kit
 
@@ -51,7 +51,7 @@ async def test_a_review_waits_for_the_pages(tmp_path: Path) -> None:
         assert count.counted[0] == "lean"
 
 
-async def test_each_kit_is_counted_once(tmp_path: Path) -> None:
+async def test_each_kit_is_counted_once_per_design(tmp_path: Path) -> None:
     count = HeldKitCount()
     count.end.set()
     async with open_kit(tmp_path, count=count) as kit:
@@ -61,6 +61,17 @@ async def test_each_kit_is_counted_once(tmp_path: Path) -> None:
         await kit.press("escape")
         await kit.wait_until_gone("More options")
         assert sorted(count.counted) == ["lean", "scanner"]
+
+        original = kit.state.design
+        await kit.press("shift+tab", "shift+tab", "right")
+        await kit.desk.until(lambda: kit.state.design != original, "another design")
+        await kit.host.workers.wait_for_complete()
+        assert sorted(count.counted[2:]) == ["lean", "scanner"]
+
+        await kit.press("left")
+        await kit.wait_to_see(original.title(), "5 pages", "6 pages")
+        await kit.host.workers.wait_for_complete()
+        assert len(count.counted) == 4
 
 
 async def test_changing_the_kit_while_the_pages_are_counted_does_not_count_again(
@@ -125,7 +136,7 @@ async def test_a_wide_window_names_the_density_beside_the_button(tmp_path: Path)
 
 async def test_a_kit_that_can_not_be_printed_says_why_and_goes_no_further(tmp_path: Path) -> None:
     def refuse(state: KitRequest, variant: KitVariant) -> KitCount:
-        issue = TaskIssue(code="KIT_CODES_TOO_LARGE", message="Change it in More options.")
+        issue = JobIssue(code="KIT_CODES_TOO_LARGE", message="Change it in More options.")
         return KitCount(key=state.count_key(variant), problem=issue)
 
     async with open_kit(tmp_path, count=refuse) as kit:

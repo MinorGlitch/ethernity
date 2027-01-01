@@ -9,21 +9,41 @@ import pytest
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import add_files, prepare_review
-from ethernity.jobs.shared.issues import TaskValidationError
+from ethernity.jobs.shared.issues import JobValidationError
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from tests.support.backups import PASSPHRASE, small_backup
 
 
 @pytest.mark.parametrize(
     ("changes", "code"),
     [
-        ({"source_paths": []}, "ADD_FILES_SOURCE_REQUIRED"),
-        ({"recovery_text": "broken"}, "ADD_FILES_RECOVERY_TEXT_INVALID"),
+        ({"inputs": RecoveryInputs(passphrase="test phrase")}, "ADD_FILES_SOURCE_REQUIRED"),
         (
-            {"auth_text_file": Path("auth.txt"), "auth_payloads_file": Path("auth.bin")},
+            {
+                "inputs": RecoveryInputs(
+                    source_paths=[Path("missing.pdf")],
+                    passphrase="test phrase",
+                    recovery_text="broken",
+                )
+            },
+            "ADD_FILES_RECOVERY_TEXT_INVALID",
+        ),
+        (
+            {
+                "inputs": RecoveryInputs(
+                    source_paths=[Path("missing.pdf")],
+                    passphrase="test phrase",
+                    auth_text_file=Path("auth.txt"),
+                    auth_payloads_file=Path("auth.bin"),
+                )
+            },
             "ADD_FILES_SIGNATURE_SOURCE_CONFLICT",
         ),
         ({"input_paths": []}, "ADD_FILES_INPUT_REQUIRED"),
-        ({"passphrase": None}, "ADD_FILES_UNLOCK_REQUIRED"),
+        (
+            {"inputs": RecoveryInputs(source_paths=[Path("missing.pdf")])},
+            "ADD_FILES_UNLOCK_REQUIRED",
+        ),
         ({"allow_stale_head": False}, "ADD_FILES_HEAD_TRUST_REQUIRED"),
     ],
 )
@@ -31,21 +51,21 @@ def test_invalid_request_never_opens_backup_or_creates_output(
     tmp_path: Path, changes, code: str
 ) -> None:
     fields = {
-        "source_paths": [tmp_path / "missing.pdf"],
+        "inputs": RecoveryInputs(source_paths=[tmp_path / "missing.pdf"], passphrase="test phrase"),
         "input_paths": [tmp_path / "missing.txt"],
         "output_dir": tmp_path / "update",
         "allow_stale_head": True,
-        "passphrase": "test phrase",
     }
     request = AddFilesRequest(**(fields | changes))
     assert [issue.code for issue in request.issues()] == [code]
 
-    with pytest.raises(TaskValidationError) as failure:
+    with pytest.raises(JobValidationError) as failure:
         add_files(request)
     assert failure.value.code == code
     assert not (tmp_path / "update").exists()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("change", ["input selection", "reviewed destination", "settings"])
 def test_changed_review_stops_publication(tmp_path: Path, change: str) -> None:
     config = tmp_path / "settings.toml"
@@ -53,9 +73,8 @@ def test_changed_review_stops_publication(tmp_path: Path, change: str) -> None:
     selected = tmp_path / "new.txt"
     selected.write_bytes(b"new")
     request = AddFilesRequest(
+        inputs=RecoveryInputs(recovery_text=small_backup().original.text, passphrase=PASSPHRASE),
         config_path=config,
-        recovery_text=small_backup().original.text,
-        passphrase=PASSPHRASE,
         allow_stale_head=True,
         input_paths=[selected],
         output_dir=tmp_path / "reviewed",
@@ -73,7 +92,7 @@ def test_changed_review_stops_publication(tmp_path: Path, change: str) -> None:
     else:
         config.write_bytes(config.read_bytes() + b"\n# changed after review\n")
 
-    with pytest.raises(TaskValidationError) as failure:
+    with pytest.raises(JobValidationError) as failure:
         add_files(request)
     assert failure.value.code == "ADD_FILES_REVIEW_CHANGED"
     assert not (tmp_path / "reviewed").exists()

@@ -97,18 +97,6 @@ class RecoveryDocumentState:
     def shard_frames(self) -> tuple[Frame, ...]:
         return self.source.shard_frames
 
-    @property
-    def shard_fallback_files(self) -> tuple[str, ...]:
-        return self.source.shard_fallback_files
-
-    @property
-    def shard_payloads_file(self) -> tuple[str, ...]:
-        return self.source.shard_payloads_file
-
-    @property
-    def shard_scan(self) -> tuple[str, ...]:
-        return self.source.shard_scan
-
 
 @dataclass(frozen=True)
 class RecoveryInspection(RecoveryDocumentState):

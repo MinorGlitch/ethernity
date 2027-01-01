@@ -26,6 +26,13 @@ from ethernity.app.desk.opening.backup_snapshot import (
 )
 from ethernity.app.desk.opening.page_layouts import printed_layouts
 from ethernity.app.desk.opening.read_files import Began, Expected, FileCodes, PagesRead, codes_in
+from ethernity.app.desk.opening.sheets import (
+    CheckedSheet,
+    SheetFault,
+    SheetsIn,
+    SheetTarget,
+    check_sheets,
+)
 from ethernity.crypto.age_policy import RecoveryResourceLimitError, recovery_kdf_budget
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.extensions.recovery import ImportedRecoveryDocument
@@ -35,20 +42,16 @@ from ethernity.formats.extension_mode import UpdateMode
 from ethernity.formats.manifest import ManifestFile
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.recovery import frame_inputs
+from ethernity.jobs.shared.recovery.inputs import ParsedRecoveryText
 from ethernity.jobs.shared.recovery.keys import AuthValidationError, resolve_auth_payload
-from ethernity.jobs.shared.recovery.planning import RecoveryPlan, build_recovery_plan
-from ethernity.jobs.shared.recovery.recovery_inputs import (
-    CheckedSheet,
-    ParsedRecoveryText,
-    SheetFault,
-    SheetsIn,
-    SheetTarget,
-    check_sheets,
+from ethernity.jobs.shared.recovery.planning import (
+    RecoveryPlan,
+    inspect_loaded_recovery,
+    plan_from_inspection,
 )
 from ethernity.jobs.shared.recovery.session import RecoverySession
 from ethernity.jobs.shared.recovery.source_assessment import require_access
 from ethernity.jobs.shared.recovery.source_state import LoadedRecoverySource
-from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.jobs.shared.source_files import source_files_version
 
 _WORD_COUNTS = (12, 15, 18, 21, 24)
@@ -245,7 +248,7 @@ def _scan_pages(reading: BackupReading) -> tuple[Frame, ...]:
     listener = _PageListener(reading)
     try:
         with _file_problems(), frame_inputs.scan_listener(listener):
-            frames = reading.session.source_frames(_request(reading, allow_unsigned=False))
+            frames = reading.session.source_frames(reading.source.recovery_inputs())
     except frame_inputs.NoQrFramesError:
         among_others = reading.source.paths != (listener.no_page,)
         raise _Stop(_without_codes(listener.no_page if among_others else None)) from None
@@ -292,7 +295,9 @@ def _load_source(
     session = reading.unsigned_session if allow_unsigned else reading.session
     try:
         with _file_problems():
-            loaded = session.load_source(_request(reading, allow_unsigned=allow_unsigned))
+            loaded = session.load_source(
+                reading.source.recovery_inputs(), allow_unsigned=allow_unsigned
+            )
     except RecoveryResourceLimitError:
         raise _Stop(_TOO_BIG) from None
     except (ValueError, RuntimeError):
@@ -376,30 +381,6 @@ def _pages_missing(found: str = "") -> OpenProblem:
         "Some pages are missing",
         f"{found}The backup needs every page.",
         (_ADD_SCAN, _TYPE_TEXT),
-    )
-
-
-def _request(
-    reading: BackupReading, *, allow_unsigned: bool, sheet_files: Sequence[Path] = ()
-) -> RecoveryRequest:
-    """The same request as the tasks make from the fields that ``OpenBackup.fill`` sets.
-
-    So the session can use for a task what it did for this reading.
-    """
-
-    source = reading.source
-    text = ParsedRecoveryText.parse(source.text, allow_unsigned=allow_unsigned)
-    return RecoveryRequest(
-        frames=text.require_frames(),
-        recovery_text_file=source.paths[0] if source.form == "text_file" else None,
-        payloads_file=source.paths[0] if source.form == "export" else None,
-        scan_paths=source.paths if source.takes_files else (),
-        auth_text_file=source.signature_text,
-        auth_payloads_file=source.signature_codes,
-        passphrase=reading.passphrase,
-        shard_scan_paths=scans_in(sheet_files),
-        shard_payload_files=exports_in(sheet_files),
-        allow_unsigned=allow_unsigned,
     )
 
 
@@ -555,8 +536,18 @@ def _open(
     files, _ = files_to_use(reading.sheet_files, locked.sheets, by_passphrase=locked.by_passphrase)
     session = reading.unsigned_session if unsigned else reading.session
     with _file_problems():
-        request = _request(reading, allow_unsigned=unsigned, sheet_files=files)
-        plan = build_recovery_plan(session.load(request), request, session=session)
+        inputs = reading.source.recovery_inputs()
+        inputs.passphrase = reading.passphrase
+        inputs.recovery_documents = list(scans_in(files))
+        inputs.recovery_payload_files = list(exports_in(files))
+        inspection = inspect_loaded_recovery(
+            session.load(inputs, allow_unsigned=unsigned),
+            inputs,
+            strict=True,
+            allow_unsigned=unsigned,
+            session=session,
+        )
+        plan = plan_from_inspection(inspection, allow_unsigned=unsigned)
 
     several = locked.documents > 1
     original = session.recover_chain(replace(plan, extension_index=0 if several else None)).manifest

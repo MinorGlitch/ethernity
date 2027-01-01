@@ -8,15 +8,15 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from ethernity.core.bounds import MAX_DECOMPRESSED_PAYLOAD_BYTES
-from ethernity.core.execution_control import cancellation_point
-from ethernity.jobs.shared.file_scan import (
+from ethernity.app.desk.file_scan import (
     InputMeasure,
     InputProblem,
     MarkState,
-    absolute_path,
     look_at,
 )
+from ethernity.core.bounds import MAX_DECOMPRESSED_PAYLOAD_BYTES
+from ethernity.core.execution_control import cancellation_point
+from ethernity.jobs.shared.file_summary import absolute_path
 
 FileProblem = InputProblem | Literal["not_folder", "loaded", "not_backup", "not_scan"]
 # What a list says beside a file or folder that can't be used.

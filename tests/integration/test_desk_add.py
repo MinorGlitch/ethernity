@@ -9,7 +9,7 @@ from pypdf import PdfReader
 
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.add_files.service import AddFilesExecutionResult
-from tests.support.commands import run_command
+from tests.support.commands import backup_folder, run_command
 from tests.support.desk import contents
 from tests.support.opened_backup import open_backup
 
@@ -51,18 +51,12 @@ async def add_files(folder: Path, backup: Path) -> None:
         assert not desk.tasks.add_files.new_files
 
 
-async def test_files_added_on_the_desk_are_restored_from_the_paper(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
+async def test_files_added_on_the_desk_are_restored_from_the_paper(tmp_path: Path) -> None:
     records = tmp_path / "records"
     records.mkdir()
     (records / "notes.txt").write_bytes(b"The key is under the third pot.\n")
     desk = tmp_path / "desk"
-    run_command(
-        ["backup", "--input-dir", records, "--base-dir", records, "--output-dir", desk, "--yes"]
-    )
-    [backup] = desk.glob("backup-*")
+    backup = backup_folder(records, desk)
     before = contents(backup)
     (desk / "insurance.txt").write_bytes(b"Policy 7781\n" * 20)
     (desk / "photos").mkdir()

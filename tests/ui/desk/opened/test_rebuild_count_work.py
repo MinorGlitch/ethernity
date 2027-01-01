@@ -11,7 +11,6 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from random import Random
-from typing import Any
 
 import pytest
 
@@ -19,7 +18,6 @@ from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.app.desk.panels import rebuild as rebuild_panel
 from ethernity.app.desk.panels.rebuild import RebuildPanel
 from ethernity.app.desk.panels.rebuild_facts import (
-    RebuildCount,
     RebuiltContents,
     count_rebuild,
     documents_to_rebuild,
@@ -27,7 +25,6 @@ from ethernity.app.desk.panels.rebuild_facts import (
     rebuild_count_key,
     rebuild_preview,
     rebuild_to_run,
-    sheets_to_make,
 )
 from ethernity.app.desk.printing.page_plan import DocumentRow
 from ethernity.app.desk.widgets.controls import DocumentList
@@ -72,38 +69,34 @@ class CountingDesk:
     def documents(self) -> tuple[DocumentRow, ...]:
         return self.panel.query_one(DocumentList).documents
 
-    async def counted(self) -> tuple[DocumentRow, ...]:
-        """Wait until the pages are counted, and give the rows that are shown then."""
+    async def counted(self) -> None:
+        """Wait for the page counts shown to the user."""
 
         await self.opened.nothing_at_work()
         await self.opened.desk.until(
             lambda: not any(row.counting for row in self.documents), "the count of the pages"
         )
-        return self.documents
 
     async def show(self, change: Change | None = None) -> None:
         """Change the task, let the panel find out what follows, and wait for it."""
 
         def change_and_show() -> None:
-            before = self._key
-            if change is not None:
-                change(self.state)
-                assert self._key != before, "The pages do not depend on this change"
-            self.panel.show_task()
+            with self.panel.edit() as state:
+                before = self._key
+                if change is not None:
+                    change(state)
+                    assert self._key != before, "The pages do not depend on this change"
 
         await on_the_ui(self.opened, change_and_show)
         await self.counted()
 
-    def is_what_a_new_count_finds(self, *, read: Callable[[Any], Any] = read_contents) -> None:
+    def assert_matches_fresh_count(self) -> None:
         snapshot = self.opened.host.opened_backup.snapshot
         assert snapshot is not None
         run = rebuild_to_run(self.state, self.opened.screen.folder)
-        try:
-            count = count_rebuild(run, snapshot, read(run))
-        except (OSError, RuntimeError, ValueError):
-            count = RebuildCount()
+        count = count_rebuild(run, snapshot, read_contents(run))
         plan = count.plan or documents_to_rebuild(self.state)
-        rows, _ = rebuild_preview(plan, sheets_to_make(snapshot), counting=False)
+        rows, _ = rebuild_preview(plan, snapshot.rebuild_sheets, counting=False)
         assert self.documents == rows
         self.work.take()
 
@@ -150,17 +143,7 @@ async def rebuilding(
 # What is counted
 
 
-async def test_how_it_is_printed_packs_nothing_again(tmp_path: Path, work: CountedWork) -> None:
-    packs: dict[str, int] = {}
-    async with rebuilding(tmp_path, _written(tmp_path / "will", small_backup()), work) as desk:
-        for name, change in LAYOUTS.items():
-            await desk.show(change)
-            packs[name] = work.take().packs
-            desk.is_what_a_new_count_finds()
-    assert packs == dict.fromkeys(LAYOUTS, 0)
-
-
-async def test_how_it_is_printed_does_not_look_for_sheets_again(
+async def test_print_changes_neither_repack_nor_look_for_sheets_again(
     tmp_path: Path, work: CountedWork, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     looks: list[None] = []
@@ -171,16 +154,16 @@ async def test_how_it_is_printed_does_not_look_for_sheets_again(
         return look(paths)
 
     monkeypatch.setattr(source_assessment, "source_files_version", noted)
-    walks: dict[str, int] = {}
     async with rebuilding(tmp_path, _written(tmp_path / "will", small_backup()), work) as desk:
         for name, change in LAYOUTS.items():
             looks.clear()
             await desk.show(change)
-            walks[name] = len(looks)
+            assert not looks, name
+            assert work.take().packs == 0, name
+            desk.assert_matches_fresh_count()
         looks.clear()
         rebuild_to_run(desk.state, tmp_path)
         assert looks, "What is run still looks at the pages, and that is counted here"
-    assert walks == dict.fromkeys(LAYOUTS, 0)
 
 
 # What has to be done again
@@ -199,11 +182,11 @@ async def test_a_newer_version_is_packed(
         await desk.opened.wait_to_see("Did you ever print an update 02?")
         await desk.counted()
         assert work.take().packs == 1
-        desk.is_what_a_new_count_finds()
+        desk.assert_matches_fresh_count()
         assert before is not None and desk.backup_pages is not None
         assert desk.backup_pages > before
         await desk.show(LAYOUTS["design"])
-        desk.is_what_a_new_count_finds()
+        desk.assert_matches_fresh_count()
 
 
 async def test_another_backup_is_packed(
@@ -219,7 +202,7 @@ async def test_another_backup_is_packed(
         )
         await desk.counted()
         assert work.take().packs == 1
-        desk.is_what_a_new_count_finds()
+        desk.assert_matches_fresh_count()
         assert before is not None and desk.backup_pages is not None
         assert desk.backup_pages < before
 
@@ -236,7 +219,7 @@ async def test_a_page_that_is_gone_is_told_with_the_next_design(
         (tmp_path / "page-2.png").rename(tmp_path / "will" / "page-2.png")
         await desk.show()
         assert desk.backup_pages is not None
-        desk.is_what_a_new_count_finds()
+        desk.assert_matches_fresh_count()
 
 
 async def test_too_much_for_one_backup_says_so_with_every_design(

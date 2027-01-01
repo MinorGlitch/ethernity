@@ -9,10 +9,10 @@ from ethernity.encoding.framing import Frame, FrameType
 from ethernity.extensions.errors import OrphanAuthFramesError
 from ethernity.extensions.recovery import imported_documents_from_recovery_frames
 from ethernity.jobs.shared.recovery import root_selection
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.keys import AuthValidationError
 from ethernity.jobs.shared.recovery.planning import inspect_from_request, plan_from_request
-from ethernity.jobs.shared.requests import RecoveryRequest
-from tests.support.backups import frame
+from tests.support.backups import frame, write_codes
 
 
 @pytest.fixture
@@ -103,21 +103,20 @@ def test_retry_does_not_suppress_invalid_main_identity(main_frames, orphan_auth)
 
 @pytest.mark.parametrize("allow_unsigned", [False, True])
 def test_single_document_fallback_preserves_strict_and_unsigned_authentication(
-    main_frames, orphan_auth, error_wording, allow_unsigned
+    main_frames, orphan_auth, error_wording, allow_unsigned, tmp_path
 ) -> None:
-    request = RecoveryRequest(
-        frames=tuple(main_frames[:1]),
-        auth_frames=(orphan_auth,),
+    request = RecoveryInputs(
+        payloads_file=write_codes(tmp_path / "pages.txt", main_frames[:1]),
+        auth_payloads_file=write_codes(tmp_path / "signature.txt", [orphan_auth]),
         passphrase="secret",
-        allow_unsigned=allow_unsigned,
     )
-    inspection = inspect_from_request(request)
+    inspection = inspect_from_request(request, allow_unsigned=allow_unsigned)
 
     assert inspection.source.auth_frames == (orphan_auth,)
     if allow_unsigned:
         assert inspection.auth_status == "ignored"
         assert inspection.blocking_issues == ()
-        plan = plan_from_request(request)
+        plan = plan_from_request(request, allow_unsigned=True)
         assert plan.auth_status == "ignored"
         assert plan.source.auth_frames == (orphan_auth,)
     else:

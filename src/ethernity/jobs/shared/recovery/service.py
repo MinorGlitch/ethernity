@@ -25,9 +25,8 @@ from ethernity.crypto.age_policy import recovery_kdf_budget
 from ethernity.extensions.errors import ExtensionRecoveryError
 from ethernity.jobs.shared.events import CommandError, Phase, report
 from ethernity.jobs.shared.outputs import write_recovered_outputs
-from ethernity.jobs.shared.recovery.planning import RecoveryPlan, plan_from_request
+from ethernity.jobs.shared.recovery.planning import RecoveryPlan
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.requests import RecoveryRequest
 
 TrustBasis = Literal["matched_expected_head", "internally_consistent", "unauthenticated"]
 
@@ -40,18 +39,6 @@ class RestoreResult:
     trust_basis: TrustBasis
     signing_key_verified: bool = False
     files: tuple[tuple[str, int], ...] = field(default=(), repr=False)
-
-
-def prepare_recover_plan(
-    args: RecoveryRequest,
-    *,
-    session: RecoverySession | None = None,
-) -> RecoveryPlan:
-    with recovery_kdf_budget():
-        report(Phase.PLAN)
-        plan = plan_from_request(args, session=session)
-        cancellation_point()
-        return plan
 
 
 def execute_recover_plan(
@@ -91,4 +78,4 @@ def execute_recover_plan(
         )
 
 
-__all__ = ["RestoreResult", "TrustBasis", "execute_recover_plan", "prepare_recover_plan"]
+__all__ = ["RestoreResult", "TrustBasis", "execute_recover_plan"]

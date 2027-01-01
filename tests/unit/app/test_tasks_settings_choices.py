@@ -18,7 +18,7 @@ from ethernity.app.desk.preferences import (
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 
 @pytest.fixture
@@ -43,14 +43,14 @@ def _can_go(row: ChoiceRow) -> bool:
     return row.can_go_down or row.can_go_up
 
 
-def _changed(outcome: SettingsTaskState | TaskIssue) -> SettingsTaskState:
+def _changed(outcome: SettingsTaskState | JobIssue) -> SettingsTaskState:
     assert isinstance(outcome, SettingsTaskState), outcome
     assert not outcome.errors()
     return outcome
 
 
-def _refusal(outcome: SettingsTaskState | TaskIssue) -> str:
-    assert isinstance(outcome, TaskIssue)
+def _refusal(outcome: SettingsTaskState | JobIssue) -> str:
+    assert isinstance(outcome, JobIssue)
     return outcome.message
 
 
@@ -145,23 +145,26 @@ def test_own_sheets_for_the_signing_key_bring_all_their_numbers_and_take_them_aw
     assert "backup_signing_key_shard_count" not in _rows(back)
 
 
-def test_every_design_on_every_paper_can_be_taken_over_by_every_task() -> None:
+def test_all_design_and_paper_pairs_apply_to_tasks() -> None:
     options = _built_in().options
-    designs, papers = options["render_styles"], options["page_sizes"]
-    for design, paper in product(designs, papers):
-        settings = _built_in(render_style=design, page_size=paper)
-        for (key, values), step in product(
-            (("render_style", designs), ("page_size", papers)), (1, -1)
-        ):
-            stepped = settings.stepped(key, step)
-            place = values.index(settings.setting_value(key)) + step
-            if place in range(len(values)):
-                changed = _changed(stepped)
-                assert changed.setting_value(key) == values[place]
-                TaskModels.fresh(changed)
-            else:
-                # Only the ends of the two lists refuse a step.
-                assert stepped == CANNOT_STEP
+    for design, paper in product(options["render_styles"], options["page_sizes"]):
+        TaskModels.fresh(_built_in(render_style=design, page_size=paper))
+
+
+def test_design_and_paper_choices_stop_only_at_the_ends() -> None:
+    options = _built_in().options
+    for key, values in (
+        ("render_style", options["render_styles"]),
+        ("page_size", options["page_sizes"]),
+    ):
+        for place, value in enumerate(values):
+            settings = _built_in(**{key: value})
+            for step in (1, -1):
+                stepped = settings.stepped(key, step)
+                if place + step in range(len(values)):
+                    assert _changed(stepped).setting_value(key) == values[place + step]
+                else:
+                    assert stepped == CANNOT_STEP
 
 
 def test_a_typed_number_is_kept_as_it_is_and_steps_go_on_from_there() -> None:

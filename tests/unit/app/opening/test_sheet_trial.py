@@ -14,21 +14,14 @@ from ethernity.encoding.framing import Frame
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.rebuild.service import rebuild
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
+from tests.unit.app.opening.backups import load, read
 
-pytestmark = pytest.mark.slow
-
-
-def _read(opened: OpenBackup) -> None:
-    reading = opened.reading()
-    assert opened.store(reading, read_backup(reading))
+pytestmark = [pytest.mark.slow, pytest.mark.usefixtures("scans")]
 
 
 def _open(folder: Path, *sheets: Frame, backup: SmallBackup | None = None) -> OpenBackup:
-    opened = OpenBackup()
     pages = write_scans(folder / "will", page=(backup or small_backup()).signed, sheet=sheets)
-    opened.load(BackupSource.from_paths([pages]))
-    opened.use_passphrase(PASSPHRASE)
-    _read(opened)
+    opened = load(BackupSource.from_paths([pages]), PASSPHRASE)
     assert opened.phase == "open"
     return opened
 
@@ -37,7 +30,7 @@ def _load(
     opened: OpenBackup, file: Path, sheets: Iterable[Frame], *, signing_key: bool = False
 ) -> str | None:
     opened.load_sheets([write_codes(file, sheets)], signing_key=signing_key)
-    _read(opened)
+    read(opened)
     return opened.end_trial()
 
 
@@ -79,15 +72,15 @@ def test_sheets_that_wait_open_the_backup_once_the_missing_one_is_among_new_page
     _load(opened, tmp_path / "second.txt", sheets[1:2])
 
     opened.add_pages([write_scans(tmp_path / "more", page=small_backup().signed)])
-    _read(opened)
+    read(opened)
     assert opened.end_trial() is None
     # Still too few: the passphrase is back, and nothing that was loaded is forgotten.
-    _read(opened)
+    read(opened)
     assert (opened.phase, opened.has_passphrase) == ("open", True)
     assert opened.sheet_files == (tmp_path / "second.txt",)
 
     opened.add_pages([write_scans(tmp_path / "third", sheet=sheets[2:])])
-    _read(opened)
+    read(opened)
     assert opened.end_trial() is None
     assert (opened.phase, opened.has_passphrase) == ("open", False)
     assert opened.why_not("rebuild") is None
@@ -100,7 +93,7 @@ def test_a_rebuild_goes_on_without_sheets_that_wait_for_more(tmp_path: Path) -> 
     )
     assert opened.why_not("rebuild") is None
     assert opened.snapshot is not None
-    assert opened.snapshot.rebuild_prints_passphrase
+    assert opened.snapshot.rebuild_sheets.passphrase_is_printed
     count = opened.snapshot.sheet_count("passphrase")
     assert count is not None and count.loaded == (1,)
 
@@ -108,8 +101,9 @@ def test_a_rebuild_goes_on_without_sheets_that_wait_for_more(tmp_path: Path) -> 
     opened.say_newest_is_last()
     state = RebuildRequest(output_dir=tmp_path / "out")
     opened.activate("rebuild", state)
-    assert (state.passphrase, state.recovery_payload_files) == (PASSPHRASE, [])
-    result = rebuild(state)
+    assert (state.inputs.passphrase, state.inputs.recovery_payload_files) == (PASSPHRASE, [])
+    state.allow_printed_passphrase = True
+    result = rebuild(state).backup
     assert result.output_paths and all(path.is_file() for path in result.output_paths)
 
 
@@ -156,18 +150,15 @@ def test_a_wrong_sheet_beside_the_sheets_that_opened_the_backup_is_named(tmp_pat
     opened = OpenBackup()
     opened.load(BackupSource.from_paths([write_scans(tmp_path / "w", page=small_backup().signed)]))
     opened.load_sheets([write_codes(tmp_path / "right.txt", small_backup().sheets()[:2])])
-    _read(opened)
+    read(opened)
     assert (opened.phase, opened.end_trial()) == ("open", None)
     other = small_backup(seed=b"o" * 32).sheets()[:1]
     assert _load(opened, tmp_path / "o.txt", other) == "Shard 1 of another backup. It is not used."
     assert opened.phase == "open"
 
 
-def test_a_locked_backup_has_nothing_to_put_back(tmp_path: Path) -> None:
-    opened = OpenBackup()
-    pages = write_scans(tmp_path / "will", page=small_backup().signed)
-    opened.load(BackupSource.from_paths([pages]))
-    _read(opened)
+def test_a_locked_backup_has_nothing_to_put_back(tmp_path: Path, pages: Path) -> None:
+    opened = load(BackupSource.from_paths([pages]))
     assert _load(opened, tmp_path / "first.txt", small_backup().sheets()[:1]) is None
     assert (opened.phase, opened.sheet_files) == ("locked", (tmp_path / "first.txt",))
 
@@ -182,18 +173,16 @@ def test_a_trial_does_not_touch_a_backup_that_was_opened_since(tmp_path: Path) -
 
 def _open_with_sheets(folder: Path, **more: Iterable[Frame]) -> OpenBackup:
     """Open with the two sheets among the pages. No passphrase was typed."""
-    opened = OpenBackup()
     sheets = small_backup().sheets()[:2]
     pages = write_scans(folder / "will", page=small_backup().signed, sheet=sheets, **more)
-    opened.load(BackupSource.from_paths([pages]))
-    _read(opened)
+    opened = load(BackupSource.from_paths([pages]))
     assert (opened.phase, opened.has_passphrase) == ("open", False)
     return opened
 
 
 def _add(opened: OpenBackup, folder: Path, **pages: Iterable[Frame]) -> str | None:
     opened.add_pages([write_scans(folder, **pages)])
-    _read(opened)
+    read(opened)
     return opened.end_trial()
 
 
@@ -227,7 +216,7 @@ def test_pages_of_another_backup_are_not_added_to_an_open_one(
     assert _add(opened, tmp_path / "later", **make(small_backup(seed=b"o" * 32))) == words
     assert opened.source == before
     if opened.needs_reading:
-        _read(opened)
+        read(opened)
     assert opened.phase == "open"
     # It is really as open as before, also for the task that reads it next.
     assert read_backup(opened.reading()) == opened.snapshot
@@ -254,7 +243,7 @@ def test_a_wrong_sheet_among_good_pages_is_named(tmp_path: Path) -> None:
     pages = write_scans(tmp_path / "will", page=backup.original.signed)
     opened.load(BackupSource.from_paths([pages]))
     opened.use_passphrase(PASSPHRASE)
-    _read(opened)
+    read(opened)
     more = {"page": backup.updates[0].signed, "sheet": other.sheets()[:1]}
     words = _add(opened, tmp_path / "later", **more)
     assert words == "Shard 1 of another backup. It is not used."
@@ -269,17 +258,14 @@ def test_pages_that_do_not_open_beside_waiting_sheets_are_taken_back(tmp_path: P
     other = small_backup(seed=b"o" * 32)
     # First the sheets alone are tried, then the passphrase again. Neither can open these pages.
     assert _add(opened, tmp_path / "later", page=other.original.pages[:1]) is None
-    _read(opened)
+    read(opened)
     assert opened.end_trial() == "Some pages are missing. Nothing is added."
     assert opened.reading() == before
-    _read(opened)
+    read(opened)
     assert (opened.phase, opened.has_passphrase) == ("open", True)
 
 
-def test_more_pages_of_a_locked_backup_are_added_as_they_are(tmp_path: Path) -> None:
-    opened = OpenBackup()
-    pages = write_scans(tmp_path / "will", page=small_backup().signed)
-    opened.load(BackupSource.from_paths([pages]))
-    _read(opened)
+def test_more_pages_of_a_locked_backup_are_added_as_they_are(tmp_path: Path, pages: Path) -> None:
+    opened = load(BackupSource.from_paths([pages]))
     assert _add(opened, tmp_path / "later", sheet=small_backup().sheets()[:1]) is None
     assert opened.source == BackupSource("files", (pages, tmp_path / "later"))

@@ -15,11 +15,11 @@ from threading import Event
 import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
+from ethernity.app.desk.panels.add import AddPanel
 from ethernity.extensions.staging import extension_output_directory_name
 from tests.support.backups import small_backup, write_scans
 from tests.support.counting import CountedScans, count_scans
 from tests.support.opened_backup import OpenedBackup, open_backup
-from tests.support.update_tasks import AddHost
 from tests.support.waiting import wait_for_the_test
 
 IS_THERE = "Update 01 is already here"
@@ -90,8 +90,7 @@ async def adding(folder: Path, *added: Path) -> AsyncIterator[OpenedBackup]:
     small = small_backup(updates=1)
     pages = write_scans(folder / "will", page=small.original.signed, sheet=small.sheets()[:2])
     source = BackupSource("folder", (pages,))
-    host = AddHost(added)
-    async with open_backup(folder, task="add_files", source=source, host=host) as opened:
+    async with open_backup(folder, task="add_files", source=source, added=added) as opened:
         await opened.wait_to_see("signed, unlocked", "Did you ever print an update 01?")
         yield opened
 
@@ -183,8 +182,7 @@ async def test_no_page_of_the_folder_is_scanned_when_it_can_not_be_loaded(
     keys = tmp_path / "keys.txt"
     keys.write_bytes(b"k" * 500)
     source = BackupSource("text", text=small_backup(updates=1).original.text)
-    host = AddHost([keys])
-    async with open_backup(tmp_path, task="add_files", source=source, host=host) as opened:
+    async with open_backup(tmp_path, task="add_files", source=source, added=[keys]) as opened:
         await opened.wait_to_see("signed, locked")
         await opened.type_passphrase()
         await opened.wait_to_see("Did you ever print an update 01?", IS_THERE)
@@ -197,6 +195,23 @@ async def test_no_page_of_the_folder_is_scanned_when_it_can_not_be_loaded(
 
 
 # What has to be looked at again
+
+
+async def test_reopening_the_same_backup_on_another_tab_discards_the_old_scan(
+    tmp_path: Path, held: HeldScan
+) -> None:
+    async with adding(tmp_path) as opened:
+        await _look_is_held(opened, held)
+        await opened.go_to("1", "restore")
+        await opened.open("will")
+        await opened.wait_to_see("signed, unlocked")
+        held.let_go()
+        await opened.nothing_at_work()
+        assert opened.screen.query_one(AddPanel).folder_check is None
+
+        await opened.go_to("2", "add_files")
+        await opened.nothing_at_work()
+        assert held.counts == dict.fromkeys(held.pages, 2)
 
 
 async def test_an_update_that_goes_away_during_the_look_is_not_offered(

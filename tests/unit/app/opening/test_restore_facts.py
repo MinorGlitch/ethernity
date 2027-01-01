@@ -14,7 +14,6 @@ from ethernity.app.desk.opening.open_backup import (
     LoadedVersion,
     OpenBackup,
     OpenBackupSnapshot,
-    read_backup,
 )
 from ethernity.app.desk.panels.restore_facts import (
     check_restore_folder,
@@ -33,30 +32,7 @@ from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.restore.service import RestoreRequest, restore
 from tests.support.backups import FILES, PASSPHRASE, UPDATES, small_backup, write_codes
-
-
-def opened(source: BackupSource, *, passphrase: str | None, allow_unsigned=False) -> OpenBackup:
-    backup = OpenBackup()
-    backup.load(source)
-    backup.use_passphrase(passphrase)
-    backup.allow_unsigned_pages(allow_unsigned)
-    reading = backup.reading()
-    backup.store(reading, read_backup(reading))
-    return backup
-
-
-def snapshot_of(backup: OpenBackup) -> OpenBackupSnapshot:
-    assert backup.snapshot is not None
-    return backup.snapshot
-
-
-@pytest.fixture
-def updated(tmp_path: Path) -> OpenBackup:
-    """An original with two updates."""
-
-    path = tmp_path / "codes.txt"
-    write_codes(path, small_backup(updates=2).signed)
-    return opened(BackupSource("export", (path,)), passphrase=PASSPHRASE)
+from tests.unit.app.opening.backups import load, read, snapshot_of
 
 
 @pytest.fixture(scope="module")
@@ -66,7 +42,7 @@ def unsigned(tmp_path_factory: pytest.TempPathFactory) -> OpenBackup:
     path = tmp_path_factory.mktemp("unsigned") / "codes.txt"
     write_codes(path, [page for one in small_backup(updates=1).documents for page in one.pages])
     source = BackupSource("export", (path,))
-    return opened(source, passphrase=PASSPHRASE, allow_unsigned=True)
+    return load(source, passphrase=PASSPHRASE, allow_unsigned=True)
 
 
 def restore_from(backup: OpenBackup, folder: Path | None = None) -> RestoreRequest:
@@ -150,7 +126,7 @@ def test_a_version_before_a_gap_can_be_restored(tmp_path: Path) -> None:
     backup = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
     frames = (*backup.original.signed, *backup.updates[1].signed)
     source = BackupSource("export", (write_codes(tmp_path / "codes.txt", frames),))
-    found = opened(source, passphrase=PASSPHRASE)
+    found = load(source, passphrase=PASSPHRASE)
     state = restore_from(found, tmp_path / "out")
 
     ready = restore_readiness(state, found, None)
@@ -174,7 +150,7 @@ def test_sheets_that_can_not_be_used_do_not_stop_the_right_ones(tmp_path: Path) 
     }
     files = [write_codes(tmp_path / f"{name}.txt", frames) for name, frames in sheets.items()]
     found.add_sheets([*files, junk])
-    found.store(found.reading(), read_backup(found.reading()))
+    read(found)
     state = restore_from(found, tmp_path / "out")
     assert not restore_readiness(state, found, None).blocks
 
@@ -186,7 +162,7 @@ def test_sheets_that_can_not_be_used_do_not_stop_the_right_ones(tmp_path: Path) 
 def test_sheets_among_the_pages_are_enough_to_restore(tmp_path: Path) -> None:
     backup = small_backup()
     pages = write_codes(tmp_path / "codes.txt", (*backup.signed, *backup.sheets()[:2]))
-    found = opened(BackupSource("export", (pages,)), passphrase=None)
+    found = load(BackupSource("export", (pages,)), passphrase=None)
     state = restore_from(found, tmp_path / "out")
 
     restore(restore_to_run(state, snapshot_of(found)))
@@ -315,20 +291,23 @@ def test_a_new_folder_is_offered_and_does_not_count_as_a_choice(tmp_path: Path) 
     (tmp_path / "restored-files").mkdir()
     state, defaults = RestoreRequest(), SettingsTaskState()
 
-    state.take_default_folder(new_restore_folder(tmp_path))
-    assert state.output_path == tmp_path / "restored-files-2"
+    assert new_restore_folder(tmp_path) == tmp_path / "restored-files-2"
     assert held_work({"restore": state}, defaults) == ()
 
     state.output_path = tmp_path / "mine"
-    state.take_default_folder(new_restore_folder(tmp_path))
-    assert state.output_path == tmp_path / "mine"
     assert held_work({"restore": state}, defaults) != ()
 
 
 def test_an_opened_backup_is_held(updated: OpenBackup) -> None:
-    held = held_work({"restore": restore_from(updated)}, SettingsTaskState())
+    state = restore_from(updated)
+    held = held_work({"restore": state}, SettingsTaskState())
 
     assert [work.words for work in held] == ["an opened backup, a typed passphrase"]
+    updated.use_passphrase(None)
+    assert state.inputs.passphrase is None
+    assert [work.words for work in held_work({"restore": state}, SettingsTaskState())] == [
+        "an opened backup"
+    ]
 
 
 @pytest.mark.parametrize(

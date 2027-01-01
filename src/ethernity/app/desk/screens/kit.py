@@ -34,7 +34,7 @@ from ethernity.app.desk.widgets.print_preview import PrintPreview
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.jobs.kit import service as kit
 from ethernity.jobs.shared.file_summary import display_path, format_count
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 
 class KitKind(NamedTuple):
@@ -74,7 +74,7 @@ def option_rows(state: kit.KitRequest) -> tuple[ChoiceRow, ...]:
     )
 
 
-def step_option(state: kit.KitRequest, key: str, step: int) -> TaskIssue | None:
+def step_option(state: kit.KitRequest, key: str, step: int) -> JobIssue | None:
     value = step_through(_SIZES, state.chunk_size or _AUTOMATIC, step)
     if key != "chunk_size" or value is None:
         return CANNOT_STEP
@@ -303,7 +303,7 @@ class Kit(TaskScreen):
             self.bar.destination(paths[0].name, option_rows(self.tasks.kit))
 
     def action_more_options(self) -> None:
-        def change(key: str, step: int) -> TaskIssue | None:
+        def change(key: str, step: int) -> JobIssue | None:
             issue = step_option(self.tasks.kit, key, step)
             self._print_settings_changed()
             return issue

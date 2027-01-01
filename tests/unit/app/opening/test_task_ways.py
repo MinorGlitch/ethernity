@@ -13,6 +13,8 @@ from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.formats.extension_mode import UpdateMode
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
 
+pytestmark = pytest.mark.slow
+
 Pages = dict[str, tuple]
 
 

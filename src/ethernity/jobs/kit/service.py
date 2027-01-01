@@ -45,10 +45,10 @@ from ethernity.jobs.shared.events import (
     report_checked_page,
     report_render_page,
 )
-from ethernity.jobs.shared.file_scan import absolute_path
+from ethernity.jobs.shared.file_summary import absolute_path
 from ethernity.jobs.shared.issues import (
-    TaskIssue,
-    TaskValidationError,
+    JobIssue,
+    JobValidationError,
 )
 from ethernity.jobs.shared.output_checks import check_save_folder, existing_output_warning
 from ethernity.jobs.shared.page_layout import (
@@ -103,7 +103,7 @@ class KitCount:
 
     key: KitCountKey
     pages: int | None = None
-    problem: TaskIssue | None = None
+    problem: JobIssue | None = None
 
 
 KitFileLook = Literal["free", "taken", "folder", "unknown"]
@@ -115,7 +115,7 @@ class KitPlace:
 
     path: Path
     found: KitFileLook
-    problem: TaskIssue | None = None
+    problem: JobIssue | None = None
 
 
 class KitRequest(BaseModel):
@@ -163,7 +163,7 @@ class KitRequest(BaseModel):
             variant or self.variant, self.design, self.paper_size, self.chunk_size, self.config_path
         )
 
-    def output_warnings(self, issue: TaskIssue | None) -> tuple[TaskIssue, ...]:
+    def output_warnings(self, issue: JobIssue | None) -> tuple[JobIssue, ...]:
         warnings = ()
         if issue is None:
             warnings = (
@@ -178,7 +178,7 @@ class KitRequest(BaseModel):
             return warnings
         return (
             *warnings,
-            TaskIssue(
+            JobIssue(
                 code="KIT_CUSTOM_QR_SIZING",
                 message="Custom sizing can change page count and make codes harder to scan.",
                 severity="warning",
@@ -215,34 +215,34 @@ class KitBundleLoaderMetadata:
     alphabet: str = _BASE91_ALPHABET
 
 
-def check_kit(request: KitRequest) -> TaskIssue | None:
+def check_kit(request: KitRequest) -> JobIssue | None:
     if not request.output_path.name:
-        return TaskIssue(
+        return JobIssue(
             code="KIT_OUTPUT_REQUIRED",
             message="Choose a PDF file name.",
             section="output",
         )
     if request.output_path.is_dir():
-        return TaskIssue(
+        return JobIssue(
             code="KIT_OUTPUT_IS_DIRECTORY",
             message="Choose a PDF file, not a folder.",
             section="output",
         )
     if request.output_path.suffix.lower() != ".pdf":
-        return TaskIssue(
+        return JobIssue(
             code="KIT_OUTPUT_PDF_REQUIRED",
             message="Use a .pdf file name.",
             section="output",
         )
     parent = request.output_path.parent
     if parent.exists() and not parent.is_dir():
-        return TaskIssue(
+        return JobIssue(
             code="KIT_OUTPUT_PARENT_INVALID",
             message="The PDF's parent path is not a folder.",
             section="output",
         )
     if request.html_path is not None and request.html_path.is_dir():
-        return TaskIssue(
+        return JobIssue(
             code="KIT_HTML_IS_DIRECTORY",
             message=f"A folder is in the way of the HTML file: {request.html_path}",
             section="output",
@@ -279,21 +279,21 @@ def _look_at_file(path: Path) -> KitFileLook:
     return "folder" if is_folder else "taken"
 
 
-_FILE_APPEARED = TaskIssue(
+_FILE_APPEARED = JobIssue(
     code="KIT_FILE_APPEARED", message="There is now a file with this name.", section="output"
 )
-_PLACE_UNKNOWN = TaskIssue(
+_PLACE_UNKNOWN = JobIssue(
     code="KIT_PLACE_UNKNOWN", message="this folder can't be opened", section="output"
 )
-_SETTINGS_UNUSABLE = TaskIssue(
+_SETTINGS_UNUSABLE = JobIssue(
     code="SETTINGS_FILE_UNUSABLE", message="Your settings file can't be used", section="settings"
 )
-_CODES_TOO_LARGE = TaskIssue(
+_CODES_TOO_LARGE = JobIssue(
     code="KIT_CODES_TOO_LARGE",
     message="This density doesn't work with your settings. Change it in More options.",
     section="qr",
 )
-_NOT_COUNTED = TaskIssue(
+_NOT_COUNTED = JobIssue(
     code="KIT_PAGES_NOT_COUNTED", message="The pages of this kit can't be counted", section="qr"
 )
 
@@ -329,9 +329,9 @@ def _require_permission(output_path: Path, html_path: Path | None, may_replace: 
             continue
         found = _look_at_file(path)
         if found == "unknown":
-            raise TaskValidationError(_PLACE_UNKNOWN)
+            raise JobValidationError(_PLACE_UNKNOWN)
         if found == "taken" and not may_replace:
-            raise TaskValidationError(_FILE_APPEARED)
+            raise JobValidationError(_FILE_APPEARED)
 
 
 def create_kit(request: KitRequest) -> KitResult:
@@ -340,7 +340,7 @@ def create_kit(request: KitRequest) -> KitResult:
     request = KitRequest.model_validate(request.model_dump(warnings=False), strict=True)
     issue = check_kit(request)
     if issue is not None:
-        raise TaskValidationError(issue)
+        raise JobValidationError(issue)
     output_path, html_path = request.output_path, request.html_path
     may_replace = request.may_replace
     _require_permission(output_path, html_path, may_replace)

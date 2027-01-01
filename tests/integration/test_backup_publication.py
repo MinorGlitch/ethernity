@@ -25,6 +25,7 @@ from ethernity.jobs.shared import backup as execution, events
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.file_inputs import InputFile
 from ethernity.jobs.shared.recovery.frame_inputs import frames_from_scan
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.qr.codec import QrConfig
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import DocumentOrigin
@@ -114,21 +115,24 @@ def test_create_and_rebuild_publish_only_backup_documents(
         folder, original = plain_backup
     assert original.qr_path.parent == folder / f"backup-{original.doc_id.hex()}"
     first = _backup_identity(original)
-    rebuilt = rebuild(
+    result = rebuild(
         RebuildRequest(
-            source_paths=[original.qr_path],
+            inputs=RecoveryInputs(source_paths=[original.qr_path], passphrase="test passphrase"),
+            allow_printed_passphrase=True,
             output_dir=tmp_path / "rebuilt",
-            passphrase="test passphrase",
             expected_head_doc_hash=first[0].hex(),
         )
     )
+    rebuilt = result.backup
     assert rebuilt.qr_path.parent == tmp_path / "rebuilt" / f"backup-{rebuilt.doc_id.hex()}"
     second = _backup_identity(rebuilt)
     assert original.documents
-    assert rebuilt.documents == ()
+    assert rebuilt.documents
     assert first[0] != second[0]
-    assert rebuilt.signing_key_preserved is (not sealed)
-    if not sealed:
+    assert result.signing_key_preserved is (not sealed)
+    if sealed:
+        assert first[1] != second[1]
+    else:
         assert first[1] == second[1]
 
 

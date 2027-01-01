@@ -18,7 +18,7 @@ from textual.color import Color
 from ethernity.app.desk.printing.page_sketch import Mark, PageSketch, PrintedDocument, page_sketch
 from ethernity.app.desk.task_types import TaskKey
 from ethernity.jobs.shared.documents import DocumentKind
-from ethernity.page_sizes import PAPER_SIZES
+from ethernity.page_sizes import PAPER_SIZES, PaperSize
 from ethernity.render.backend_dispatch import plan_page_elements
 from ethernity.render.copy_catalog import build_copy_bundle
 from ethernity.render.design_style import load_page_template
@@ -36,7 +36,7 @@ from ethernity.render.direct_pdf.types import PdfColor, PdfRect
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import GridLayout, LayoutElement
 from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
-from tests.support.documents import document
+from tests.support.documents import document, shard_layouts
 from tests.support.samples import CODE_KINDS, PAPER_NAMES, SHARD_KINDS, every_document
 
 pytestmark = pytest.mark.slow
@@ -80,12 +80,6 @@ def _has_field(design: str, paper: str) -> bool:
     return any(grid.background is not None for grid in grids)
 
 
-def _inputs(tmp_path: Path, design: str, paper: str, name: str) -> RenderInputs:
-    """What the engine gets for this document. The samples have the origin of a new backup."""
-    inputs = document(tmp_path, design, name, paper=PAPER_SIZES[paper])
-    return replace(inputs, origin=DocumentOrigin(kind="recovery_kit")) if name == "kit" else inputs
-
-
 @cache
 def _printed_guide(
     design: str,
@@ -94,9 +88,13 @@ def _printed_guide(
     passphrase: str | None = None,
     sheets: int | None = 3,
 ) -> tuple[tuple[object, ...], ...]:
-    """The pages of a guide of three or more, of a backup with sheets unless told otherwise."""
+    """Fill two whole pages for the column checks. Other guides need only their opening lines."""
     inputs = document(
-        NOT_WRITTEN, design, "recovery", paper=PAPER_SIZES[paper], payload_size=12_000
+        NOT_WRITTEN,
+        design,
+        "recovery",
+        paper=PAPER_SIZES[paper],
+        payload_size=12_000 if sheets else 400,
     )
     details = build_recovery_meta(
         passphrase=passphrase,
@@ -115,33 +113,6 @@ def _printed_pages(inputs: RenderInputs) -> tuple[tuple[object, ...], ...]:
     finally:
         surface.close()
     return tuple(tuple(page.plans) for page in plan.page_plans)
-
-
-def _printed(inputs: RenderInputs, page_number: int = 1) -> tuple[object, ...]:
-    return _printed_pages(inputs)[page_number - 1]
-
-
-@cache
-def _printed_when_full(design: str, paper: str, name: str, page_number: int) -> tuple[object, ...]:
-    """What is on a page of a document that has codes in all places up to there."""
-    pages = (page_sketch(design, paper, DOCUMENTS[name], n) for n in range(1, page_number + 1))
-    inputs = _inputs(NOT_WRITTEN, design, paper, name)
-    return _printed(_with_codes(inputs, sum(len(page.codes) for page in pages)), page_number)
-
-
-@cache
-def _sample_page(design: str, paper: str, name: str) -> tuple[PageSketch, tuple[object, ...]]:
-    """Page 1 of the sample of a document, as it is drawn and as it is printed."""
-    printed = _printed(_inputs(NOT_WRITTEN, design, paper, name))
-    return page_sketch(design, paper, DOCUMENTS[name]), printed
-
-
-def _full_page(
-    design: str, paper: str, name: str, page_number: int
-) -> tuple[PageSketch, tuple[object, ...]]:
-    """A page that has codes in all places, as it is drawn and as it is printed."""
-    sketch = page_sketch(design, paper, DOCUMENTS[name], page_number)
-    return sketch, _printed_when_full(design, paper, name, page_number)
 
 
 def _text_boxes(page: tuple[object, ...]) -> list[tuple[str, TextBoxPlan]]:
@@ -294,33 +265,36 @@ def _with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
 def test_a_drawn_page_has_what_is_printed_on_it(
     subtests: pytest.Subtests, design: str, paper: str, name: str
 ) -> None:
-    inputs = _inputs(NOT_WRITTEN, design, paper, name)
+    size = PAPER_SIZES[paper]
+    inputs = document(NOT_WRITTEN, design, name, paper=size)
+    if name == "kit":
+        inputs = replace(inputs, origin=DocumentOrigin(kind="recovery_kit"))
+    first = page_sketch(design, paper, DOCUMENTS[name])
+    assert bool(first.codes) == (name in CODE_KINDS)
 
-    # Each check asks for its pages itself, so a page that can't be made hides no other check.
-    with subtests.test("title, inks and lines of the sample"):
-        _check_title_inks_and_lines(*_sample_page(design, paper, name), inputs, paper)
-    if name in SHARD_KINDS:
-        with subtests.test("code of the sample"):
-            _check_code_of_a_shard(*_sample_page(design, paper, name), paper)
-    elif name not in FULL_OF_CODES:
-        with subtests.test("codes of the sample"):
-            _check_codes(*_sample_page(design, paper, name), paper)
+    if name in FULL_OF_CODES:
+        # Plan both pages together so the comparison uses a real continuation.
+        second = page_sketch(design, paper, DOCUMENTS[name], 2)
+        inputs = _with_codes(inputs, len(first.codes) + len(second.codes))
+        pages = _printed_pages(inputs)
+        for number, sketch in enumerate((first, second), 1):
+            with subtests.test(page=number):
+                printed = pages[number - 1]
+                assert sketch.codes
+                _check_codes(sketch, printed, paper)
+                assert sketch.title in _texts(printed)
+                assert sketch.subtitle_ink == _printed_second_ink(inputs, printed)
+                _check_paint(sketch, printed, paper)
+                _check_texts(sketch, printed, paper)
+        _check_field(design, paper, first, pages[0])
     else:
-        # The sample has one code. These pages have codes in all their places.
-        for number in (1, 2):
-            with subtests.test(f"codes of full page {number}"):
-                assert page_sketch(design, paper, DOCUMENTS[name], number).codes
-                _check_codes(*_full_page(design, paper, name, number), paper)
-            with subtests.test(f"title and second ink of full page {number}"):
-                sketch, full = _full_page(design, paper, name, number)
-                assert sketch.title in _texts(full)
-                assert sketch.subtitle_ink == _printed_second_ink(inputs, full)
-            with subtests.test(f"paint of full page {number}"):
-                _check_paint(*_full_page(design, paper, name, number), paper)
-            with subtests.test(f"texts of full page {number}"):
-                _check_texts(*_full_page(design, paper, name, number), paper)
-        with subtests.test("field behind the codes of full page 1"):
-            _check_field(design, paper, name)
+        pages = _printed_pages(inputs)
+        if name in SHARD_KINDS:
+            _check_code_of_a_shard(first, pages[0], paper)
+
+        else:
+            _check_codes(first, pages[0], paper)
+    _check_title_inks_and_lines(first, pages[0], inputs, paper)
 
 
 def _check_title_inks_and_lines(
@@ -364,10 +338,10 @@ def _check_paint(sketch: PageSketch, page: tuple[object, ...], paper: str) -> No
         assert any(_is_same_paint(mark, box) for mark in drawn), box
 
 
-def _check_field(design: str, paper: str, name: str) -> None:
+def _check_field(design: str, paper: str, first: PageSketch, printed: tuple[object, ...]) -> None:
     """The codes are drawn larger than printed, so a field ruled for them would not fit them."""
-    field = _printed_paint(_painted_field(_printed_when_full(design, paper, name, 1)), paper)
-    drawn = _paint(page_sketch(design, paper, DOCUMENTS[name]))
+    field = _printed_paint(_painted_field(printed), paper)
+    drawn = _paint(first)
 
     if _has_field(design, paper):
         assert field
@@ -507,21 +481,14 @@ def test_a_design_with_two_columns_of_text_is_checked_above() -> None:
     assert {len(_lines_to_type(guide)) for guide in guides} == {1, 2}
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("paper", PAPER_NAMES)
-def test_a_shard_has_its_text_to_type_and_what_is_drawn_around_it(
-    tmp_path: Path, subtests: pytest.Subtests, design: str, paper: str
-) -> None:
-    for name in SHARD_KINDS:
-        with subtests.test(name):
-            _check_page_of_a_shard(tmp_path, design, paper, name)
+@pytest.mark.parametrize("design,name,size", tuple(shard_layouts()))
+def test_text_and_ornaments_on_a_standard_sheet(design: str, name: str, size: PaperSize) -> None:
+    # A long payload can shrink the text. The sketch shows a usual sheet.
+    paper = size.name
+    usual = document(NOT_WRITTEN, design, name, paper=size, payload_size=200)
+    printed = _printed_pages(usual)[0]
+    page = page_sketch(design, paper, DOCUMENTS[name])
 
-
-def _check_page_of_a_shard(tmp_path: Path, design: str, paper: str, name: str) -> None:
-    size = PAPER_SIZES[paper]
-    # A usual shard. A longer text can be printed in smaller letters.
-    inputs = document(tmp_path, design, name, paper=size, payload_size=200)
-    printed = _printed(inputs)
     around = tuple(
         plan
         for plan in printed
@@ -530,7 +497,6 @@ def _check_page_of_a_shard(tmp_path: Path, design: str, paper: str, name: str) -
     )
     ((first, *others),) = _lines_to_type(printed)
 
-    page = page_sketch(design, paper, DOCUMENTS[name])
     text = page.marks[-1]
 
     line = median(b.y_mm - a.y_mm for a, b in zip([first, *others], others, strict=False))
@@ -647,12 +613,6 @@ def test_a_document_has_the_title_of_the_task_that_prints_it(subtests: pytest.Su
 def test_a_kit_never_comes_from_a_backup() -> None:
     assert PrintedDocument("kit").origin == DocumentOrigin(kind="recovery_kit")
     assert PrintedDocument("kit", "kit").origin == DocumentOrigin(kind="recovery_kit")
-
-
-@pytest.mark.parametrize("name", DOCUMENTS)
-def test_only_pages_with_printed_codes_show_them(name: str) -> None:
-    sketch = page_sketch("sentinel", "A4", DOCUMENTS[name])
-    assert bool(sketch.codes) == (name in CODE_KINDS)
 
 
 def test_a_design_without_a_line_below_the_title_gets_none() -> None:

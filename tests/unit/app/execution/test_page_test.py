@@ -21,13 +21,13 @@ from ethernity.app.desk.execution.recovery_check import (
     check_generated_recovery,
     explain_failed_check,
 )
+from ethernity.app.desk.opening.scanned_files import ScannedFiles
 from ethernity.app.desk.printing.page_test import PageTest, check_page
 from ethernity.core.execution_control import ExecutionControl, OperationCancelled, execution_session
 from ethernity.crypto.sharding import decode_shard_payload, encode_shard_payload
 from ethernity.encoding.framing import encode_frame
 from ethernity.jobs.shared.recovery.frame_inputs import frames_from_scan, scan_store
-from ethernity.jobs.shared.recovery.scanned_files import ScannedFiles
-from ethernity.jobs.shared.requests import RecoveryRequest
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.qr.codec import qr_bytes
 from tests import TEST_ROOT
 from tests.support.counting import count_scans
@@ -70,8 +70,9 @@ def _scan(folder: Path, *pages: tuple[Path, int]) -> Path:
     """A scan of these pages, each a PDF and a number that counts from 1."""
 
     writer = PdfWriter()
+    readers = {source: PdfReader(source) for source in {source for source, _ in pages}}
     for source, number in pages:
-        writer.add_page(PdfReader(source).pages[number - 1])
+        writer.add_page(readers[source].pages[number - 1])
     path = folder / "scan.pdf"
     writer.write(path)
     return path
@@ -84,13 +85,17 @@ def _photo(folder: Path, number: int, codes: slice, source: Path = _LONG) -> Pat
     return _picture(folder / "photo.png", pictures)
 
 
-def _picture(path: Path, codes: Sequence[bytes]) -> Path:
+def _strip_of_codes(codes: Sequence[bytes]) -> Image.Image:
     images = [Image.open(BytesIO(code)).convert("RGB") for code in codes]
     side = max(max(image.size) for image in images) + 40
     photo = Image.new("RGB", (side * len(images), side), "white")
     for place, image in enumerate(images):
         photo.paste(image, (place * side + 20, 20))
-    photo.save(path)
+    return photo
+
+
+def _picture(path: Path, codes: Sequence[bytes]) -> Path:
+    _strip_of_codes(codes).save(path)
     return path
 
 
@@ -150,11 +155,11 @@ def test_a_page_that_is_in_a_scan_twice_is_one_page(tmp_path: Path) -> None:
 def _blurred_scan(folder: Path, numbers: Sequence[int], blurred: Sequence[int]) -> Path:
     """A scan of pages of the long backup. On those that are ``blurred`` one code is missing."""
 
+    pages = PdfReader(_LONG).pages
     photos = []
     for number in numbers:
-        codes = [picture.data for picture in PdfReader(_LONG).pages[number - 1].images]
-        photo = _picture(folder / "page.png", codes[1:] if number in blurred else codes)
-        photos.append(Image.open(photo).convert("RGB"))
+        codes = [picture.data for picture in pages[number - 1].images]
+        photos.append(_strip_of_codes(codes[1:] if number in blurred else codes))
     path = folder / "photos.pdf"
     photos[0].save(path, save_all=True, append_images=photos[1:])
     return path
@@ -234,7 +239,7 @@ def test_an_update_has_its_own_pages_and_the_sheets_of_the_first_backup(tmp_path
     request = GeneratedRecoveryCheckRequest(
         (_UPDATE, *_sheets(_CHAIN)[:2]),
         expected_head_doc_hash=doc_id + "0" * 48,
-        base_request=RecoveryRequest(scan_paths=(_LONG,)),
+        base_inputs=RecoveryInputs(source_paths=(_LONG,)),
     )
     answer = check_page(_scan(tmp_path, (_UPDATE, 6), (_sheets(_CHAIN)[2], 1)), request)
     assert (answer.passed, answer.title) == (True, "All 2 are good")
@@ -386,8 +391,9 @@ def test_a_file_without_codes_of_a_backup_says_what_to_choose(tmp_path: Path) ->
     assert (foreign.passed, foreign.title) == (False, "These codes are not of a backup")
     letter = tmp_path / "letter.txt"
     letter.write_text("Dear Ann", encoding="utf-8")
-    assert check_page(letter, request).title == "This file can't be read"
-    assert str(tmp_path) not in repr((guide, foreign, check_page(letter, request)))
+    unreadable = check_page(letter, request)
+    assert unreadable.title == "This file can't be read"
+    assert str(tmp_path) not in repr((guide, foreign, unreadable))
 
 
 def test_a_code_of_something_else_on_a_good_page_does_no_harm(tmp_path: Path) -> None:
@@ -535,7 +541,7 @@ def test_pdfs_that_are_gone_are_named(tmp_path: Path) -> None:
         "2 of the PDFs can't be read any more" in explain_failed_check(ValueError("x"), two).words
     )
     earlier = replace(
-        _request(_SMALL), base_request=RecoveryRequest(scan_paths=(tmp_path / "old.pdf",))
+        _request(_SMALL), base_inputs=RecoveryInputs(source_paths=(tmp_path / "old.pdf",))
     )
     failed = explain_failed_check(ValueError("x"), earlier)
     assert "before this update" in failed.words and failed.not_tested
@@ -545,7 +551,7 @@ def test_pdfs_without_access_are_told_like_those_that_are_gone(closed: Path) -> 
     error = PermissionError(13, "Permission denied")
     new = explain_failed_check(error, GeneratedRecoveryCheckRequest((closed,)))
     assert new.words == "backup.pdf can't be read any more. Is the drive still connected?"
-    earlier = replace(_request(_SMALL), base_request=RecoveryRequest(scan_paths=(closed,)))
+    earlier = replace(_request(_SMALL), base_inputs=RecoveryInputs(source_paths=(closed,)))
     assert "before this update" in explain_failed_check(error, earlier).words
 
 
@@ -554,7 +560,7 @@ def test_pdfs_without_access_are_told_like_those_that_are_gone(closed: Path) -> 
     [
         GeneratedRecoveryCheckRequest((_GOLDEN / "file_no_shard/backup/qr_document.pdf",)),
         GeneratedRecoveryCheckRequest(
-            (_UPDATE,), base_request=RecoveryRequest(scan_paths=(_LONG,))
+            (_UPDATE,), base_inputs=RecoveryInputs(source_paths=(_LONG,))
         ),
     ],
     ids=["backup", "update"],

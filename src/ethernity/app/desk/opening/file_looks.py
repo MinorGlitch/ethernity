@@ -6,8 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 from threading import Condition
 
+from ethernity.app.desk.opening.scanned_files import ScannedFiles
 from ethernity.core.execution_control import cancellation_point
-from ethernity.jobs.shared.recovery.scanned_files import ScannedFiles
 
 # How often a look that waits for another one finds out that it is stopped, in seconds.
 _ASK_AGAIN = 0.1

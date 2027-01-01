@@ -10,6 +10,7 @@ from ethernity.app.desk.execution.endings import RunStory, StoryButton, StorySte
 from ethernity.app.desk.execution.outcome import FailureReason, RunFailure, SuccessKind
 from ethernity.app.desk.execution.progress import RunProgress
 from ethernity.app.desk.file_rows import format_size
+from ethernity.app.desk.file_scan import InputMeasure
 from ethernity.app.desk.fingerprint_words import in_groups
 from ethernity.app.desk.opening.open_backup import NewestAnswer, OpenBackupSnapshot
 from ethernity.app.desk.panels.add_facts import (
@@ -26,7 +27,6 @@ from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.backup_facts import SheetQuorum
 from ethernity.jobs.shared.documents import DocumentKind
-from ethernity.jobs.shared.file_scan import InputMeasure
 from ethernity.jobs.shared.file_summary import format_count
 
 _PDF_NAMES: dict[DocumentKind, str] = {

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ethernity.app.desk.file_rows import list_folder
 from ethernity.app.desk.opening.backup_files import (
     SignatureFile,
@@ -57,6 +59,7 @@ def test_a_text_file_is_typed_text_or_exported_codes(tmp_path: Path) -> None:
     assert source_from_files([tmp_path / "gone.txt"]).form == "text_file"
 
 
+@pytest.mark.slow
 def test_pages_that_can_not_be_read_are_left_out_and_named(tmp_path: Path) -> None:
     folder = write_scans(tmp_path / "update", page=small_backup().signed)
     bad = tmp_path / "bad.pdf"

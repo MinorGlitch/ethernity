@@ -19,7 +19,7 @@ from ethernity.crypto.document_identity import doc_hash_from_ciphertext
 from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
 from ethernity.formats.manifest import BackupFile
 from ethernity.jobs.shared import issue_codes
-from ethernity.jobs.shared.events import CommandError as ApiCommandError
+from ethernity.jobs.shared.events import CommandError
 from ethernity.jobs.shared.recovery.service import execute_recover_plan
 from ethernity.jobs.shared.recovery.source_state import recovery_source_fields
 from tests.support.backups import encrypt_quickly, recovery_plan
@@ -69,7 +69,7 @@ class TestRecoverExecution(unittest.TestCase):
             source=recovery_source_fields("QR payloads", "payloads.txt", (), ()),
         )
 
-        with self.assertRaises(ApiCommandError) as caught:
+        with self.assertRaises(CommandError) as caught:
             execute_recover_plan(plan)
 
         self.assertEqual(caught.exception.code, issue_codes.RECOVERY_HEAD_UNTRUSTED)

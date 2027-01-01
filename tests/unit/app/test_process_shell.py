@@ -101,39 +101,33 @@ def test_whoever_started_the_app_learns_whether_it_crashed(body: str, code: int)
     assert ("a bug" in finished.stderr) == bool(code)
 
 
-def test_stopping_the_app_cancels_a_write_that_a_closed_tab_left_running() -> None:
+async def test_stopping_the_app_cancels_a_write_that_a_closed_tab_left_running() -> None:
     """Ctrl+C in the server's terminal can arrive after the server's own request to finish."""
 
-    async def check() -> None:
-        app = DeskApp(settings_file=DEFAULT_CONFIG_PATH)
-        async with app.run_test(size=(120, 36)) as pilot:
-            write = app.begin_run()
-            assert write is not None
-            app.post_message(DesktopShutdownRequested())
-            await pilot.pause()
-            assert not write.cancel_requested
-            stop_app(app)
-            await pilot.pause()
-            assert write.cancel_requested
-            # It goes on until the write has cleaned up.
-            assert app.is_running
-            app.end_run(None)
-            async with asyncio.timeout(5):
-                while app.is_running:
-                    await asyncio.sleep(0.01)
-
-    asyncio.run(check())
+    app = DeskApp(settings_file=DEFAULT_CONFIG_PATH)
+    async with app.run_test(size=(120, 36)) as pilot:
+        write = app.begin_run()
+        assert write is not None
+        app.post_message(DesktopShutdownRequested())
+        await pilot.pause()
+        assert not write.cancel_requested
+        stop_app(app)
+        await pilot.pause()
+        assert write.cancel_requested
+        # It goes on until the write has cleaned up.
+        assert app.is_running
+        app.end_run(None)
+        async with asyncio.timeout(5):
+            while app.is_running:
+                await asyncio.sleep(0.01)
 
 
-def test_activity_and_quitting_need_the_desktop_app() -> None:
-    async def check() -> None:
-        app = StoppableApp()
-        async with app.run_test():
-            publish_activity(app, running=True)
-            publish_activity(app, running=False)
-            assert not request_desktop_quit(app)
-
-    asyncio.run(check())
+async def test_activity_and_quitting_need_the_desktop_app() -> None:
+    app = StoppableApp()
+    async with app.run_test():
+        publish_activity(app, running=True)
+        publish_activity(app, running=False)
+        assert not request_desktop_quit(app)
 
 
 class IconStandIn:

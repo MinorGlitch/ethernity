@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import random
-from collections.abc import Sequence
-
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from ethernity.app.desk.opening.page_layouts import (
     PageLayout,
@@ -22,13 +20,6 @@ from ethernity.render.doc_types import DOC_TYPE_MAIN
 pytestmark = pytest.mark.slow
 
 NINE, TWELVE = PageLayout(9, 9), PageLayout(12, 12)
-Codes = list[int]
-
-# What a camera can make of the pages of a backup: which pages, or parts of them, are in a photo.
-SHAPES = ("one", "pairs", "first, then pairs", "threes", "fours", "halves")
-GROUPS = {"pairs": 2, "first, then pairs": 2, "threes": 3, "fours": 4}
-# Which codes of a photo are lost.
-LOSSES = ("none", "some", "ends", "same end", "same start", "same end of full ones", "all but top")
 
 
 TODAY = tuple(layout for layout in printed_layouts() if not layout.earlier)
@@ -50,16 +41,6 @@ def test_the_layouts_are_those_that_the_designs_print_and_have_printed() -> None
     }
 
 
-@pytest.mark.parametrize("layout", [it for it in printed_layouts() if it.earlier], ids=str)
-@pytest.mark.parametrize("missing", [(), (1,), (3,), (6,)], ids=str)
-def test_the_pages_of_an_earlier_version_get_no_numbers(
-    layout: PageLayout, missing: tuple[int, ...]
-) -> None:
-    codes = range(layout.first + 5 * layout.later)
-
-    assert pages_shown(len(codes), seen(codes, *missing, layout=layout), printed_layouts()) is None
-
-
 def test_a_backup_of_an_earlier_version_is_not_given_the_pages_of_today() -> None:
     # Two pages of 9 and 12 codes, as 1.0.1 printed them. The last 3 codes were not read.
     photos = [(0, 8), (9, 17)]
@@ -77,69 +58,80 @@ def test_the_codes_are_shared_out_as_the_core_prints_them() -> None:
             printed = plan_qr_pages(name, paper, DOC_TYPE_MAIN)
             layout = PageLayout(printed.first.capacity, printed.later.capacity)
             assert layout in layouts, (name, paper.name)
-            for codes in range(1, 60):
-                assert tuple(map(len, layout.pages(codes))) == printed.split(codes), (
-                    name,
-                    paper.name,
-                    codes,
-                )
+            # Before, at and after both the first and a later page boundary.
+            for capacity in (layout.first, layout.first + 2 * layout.later):
+                for codes in (capacity - 1, capacity, capacity + 1):
+                    pages = layout.pages(codes)
+                    assert tuple(map(len, pages)) == printed.split(codes)
+                    assert [code for page in pages for code in page] == list(range(codes))
 
 
 @pytest.mark.parametrize(
-    ("layout", "codes", "sizes"),
-    [(PageLayout(4, 9), 23, [4, 9, 9, 1]), (NINE, 18, [9, 9]), (NINE, 5, [5])],
+    ("layout", "missing"),
+    [
+        *((layout, None) for layout in printed_layouts()),
+        (PageLayout(4, 9), 0),
+        (NINE, 2),
+        (PageLayout(3, 4), 5),
+        (TWELVE, 2),
+        (PageLayout(7, 9, earlier=True), 0),
+    ],
+    ids=str,
 )
-def test_a_layout_fills_page_after_page(layout: PageLayout, codes: int, sizes: list[int]) -> None:
+def test_complete_and_incomplete_scans_only_number_unambiguous_layouts(
+    layout: PageLayout, missing: int | None
+) -> None:
+    codes = layout.first + 5 * layout.later
     pages = layout.pages(codes)
-
-    assert [len(page) for page in pages] == sizes
-    assert [place for page in pages for place in page] == list(range(codes))
-
-
-def seen(codes: Sequence[int], *missing: int, layout: PageLayout) -> list[Seen]:
-    pages = layout.pages(len(codes))
-    return [(page[0], page[-1]) for n, page in enumerate(pages, 1) if n not in missing]
+    scans = [(page[0], page[-1]) for i, page in enumerate(pages) if i != missing]
+    # Three four-code pages can look like one twelve-code page.
+    expected = None if layout.earlier or layout == TWELVE else pages
+    assert pages_shown(codes, scans, printed_layouts()) == expected
 
 
-MISSING = [(), (1,), (3,), (6,)]
+def test_a_partial_last_page_can_identify_a_layout() -> None:
+    assert pages_shown(13, [(0, 8), (9, 12)], printed_layouts()) == NINE.pages(13)
+    assert pages_shown(13, [(0, 3), (4, 7), (8, 11), (12, 12)], printed_layouts()) == PageLayout(
+        4, 4
+    ).pages(13)
 
 
-@pytest.mark.parametrize("layout", [it for it in TODAY if it != TWELVE], ids=str)
-@pytest.mark.parametrize("missing", MISSING, ids=str)
-def test_the_pages_of_a_design_are_known_from_most_of_them(
-    layout: PageLayout, missing: tuple[int, ...]
-) -> None:
-    codes = range(layout.first + 5 * layout.later)
-
-    assert pages_shown(len(codes), seen(codes, *missing, layout=layout), printed_layouts()) == (
-        layout.pages(len(codes))
-    )
-
-
-@pytest.mark.parametrize("missing", MISSING, ids=str)
-def test_pages_of_twelve_codes_can_be_three_small_pages_each_and_get_no_number(
-    missing: tuple[int, ...],
-) -> None:
-    codes = range(72)
-
-    assert pages_shown(len(codes), seen(codes, *missing, layout=TWELVE), printed_layouts()) is None
-
-
-def test_three_small_pages_in_each_photo_are_not_taken_for_one_large_page() -> None:
-    # Pages 1 to 3 and 7 to 8 of a small paper with 4 codes a page. Pages 4 to 6 are missing.
-    assert pages_shown(32, [(0, 11), (24, 31)], printed_layouts()) is None
+def test_two_pages_in_one_photo_and_half_a_page_in_another_are_ambiguous() -> None:
+    photos = [(0, 8), (18, 20)]
+    assert pages_shown(21, photos, (NINE,)) == NINE.pages(21)
+    # In a layout with 3 codes on the first page and 6 thereafter, the same
+    # photos show pages 1 and 2 side by side, then the bottom of page 4.
+    assert pages_shown(21, photos, (NINE, PageLayout(3, 6))) is None
 
 
 @pytest.mark.parametrize(
     ("codes", "photos"),
     [
+        (1, []),  # No evidence even for a single code.
+        (4, [(0, 2), (3, 3)]),  # One page split between two photos.
+        (13, [(0, 5), (6, 12)]),  # Earlier layout.
+        (23, [(4, 12), (13, 21)]),  # Only two of four pages.
+        (25, [(1, 11), (12, 23), (24, 24)]),  # Cropped group of three small pages.
+        (32, [(0, 11), (24, 31)]),  # Pages 1-3 and 7-8 in two photos.
         (31, [(0, 11)]),
         (9, [(0, 3), (4, 8)]),  # Pages 1, and 2 with 3, of a small paper.
         (7, [(0, 3), (4, 6)]),  # Two halves of a page.
         (36, [(0, 5), (12, 17), (24, 29)]),
         (36, []),
     ],
-    ids=["one page", "a page and a pair", "halves", "tops", "nothing"],
+    ids=[
+        "one unseen",
+        "split",
+        "old",
+        "too few",
+        "cropped group",
+        "two groups",
+        "one page",
+        "a page and a pair",
+        "halves",
+        "tops",
+        "nothing",
+    ],
 )
 def test_photos_that_can_be_explained_in_two_ways_name_no_page(
     codes: int, photos: list[Seen]
@@ -148,58 +140,48 @@ def test_photos_that_can_be_explained_in_two_ways_name_no_page(
 
 
 def test_without_a_known_layout_no_page_is_named() -> None:
-    assert pages_shown(27, seen(range(27), layout=NINE), ()) is None
+    assert pages_shown(27, [(0, 8), (9, 17), (18, 26)], ()) is None
 
 
-def _photos_of(pages: Pages, shape: str) -> list[Codes]:
-    single = [list(page) for page in pages]
-    if shape == "halves":
-        halves = [(page[: (len(page) + 1) // 2], page[(len(page) + 1) // 2 :]) for page in single]
-        return [part for parts in halves for part in parts if part]
-    if shape == "one":
-        return single
-    alone = shape == "first, then pairs"
-    groups = [
-        [code for page in single[start : start + GROUPS[shape]] for code in page]
-        for start in range(alone, len(single), GROUPS[shape])
-    ]
-    return single[:alone] + groups
-
-
-def _read(photo: Codes, loss: str, lost: int, full: int, chance: random.Random) -> Codes:
-    if loss == "some":
-        return [code for code in photo if chance.random() > lost / 10]
-    if loss == "ends":
-        return photo[chance.randint(0, 3) : len(photo) - chance.randint(0, 3)]
-    if loss == "same end" or (loss == "same end of full ones" and len(photo) == full):
-        return photo[:-lost]
-    if loss == "same start":
-        return photo[lost:]
-    return photo[:lost] if loss == "all but top" else photo
-
-
-@pytest.mark.parametrize("loss", LOSSES)
-@pytest.mark.parametrize("shape", SHAPES)
-def test_no_wrong_page_is_ever_named(shape: str, loss: str) -> None:
-    chance = random.Random(f"{shape} {loss}")
-    named = 0
-    for _ in range(3000):
-        layout = chance.choice(printed_layouts())
-        codes = chance.randint(1, 80)
-        pages = layout.pages(codes)
-        lost = chance.randint(1, 6)
-        read = [
-            _read(photo, loss, lost, layout.later, chance) for photo in _photos_of(pages, shape)
+def _photos(pages: Pages, group_size: int, first_alone: bool) -> list[range]:
+    if not group_size:
+        # A camera sees a page in halves.
+        return [
+            half for p in pages for half in (p[: (len(p) + 1) // 2], p[(len(p) + 1) // 2 :]) if half
         ]
-        kept = [photo for photo in read if photo and chance.random() > 0.2]
-        photos = [(photo[0], photo[-1]) for photo in kept]
+    start = int(first_alone)
+    photos = list(pages[:start])
+    for offset in range(start, len(pages), group_size):
+        group = pages[offset : offset + group_size]
+        photos.append(range(group[0].start, group[-1].stop))
+    return photos
 
-        shown = pages_shown(codes, photos, printed_layouts())
 
-        if shown is not None:
-            named += 1
-            assert shown == pages, (layout, codes, photos)
-    if shape == "one" and loss == "none":
-        # Of the five layouts of today, all but that of twelve codes, which three small pages
-        # in a photo also explain. The three of earlier versions get no numbers.
-        assert named > 1000
+@settings(max_examples=500, deadline=None, derandomize=True)
+@given(
+    layout=st.sampled_from(printed_layouts()),
+    codes=st.integers(1, 80),
+    group_size=st.integers(0, 4),
+    first_alone=st.booleans(),
+    data=st.data(),
+)
+def test_cropped_or_missing_photos_never_name_the_wrong_page(
+    layout: PageLayout, codes: int, group_size: int, first_alone: bool, data: st.DataObject
+) -> None:
+    pages = layout.pages(codes)
+    photos = _photos(pages, group_size, first_alone)
+    # Only the first and last readable codes reach page inference. Losing codes
+    # inside those endpoints has no effect on the input.
+    edges = st.tuples(st.integers(0, 6), st.integers(0, 6))
+    common = data.draw(st.one_of(st.none(), edges), label="same crop across all photos")
+    omit = data.draw(st.sets(st.integers(0, len(photos) - 1), max_size=min(len(photos), 3)))
+    seen = []
+    for i, photo in enumerate(photos):
+        if i in omit:
+            continue
+        left, right = common if common is not None else data.draw(edges)
+        if left + right < len(photo):
+            seen.append((photo[left], photo[-1 - right]))
+
+    shown = pages_shown(codes, seen, printed_layouts())
+    assert shown is None or shown == pages

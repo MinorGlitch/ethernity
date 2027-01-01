@@ -60,9 +60,6 @@ def inspect_document(
     shard_frames: list[Frame],
     passphrase: str | None,
     allow_unsigned: bool,
-    shard_fallback_files: list[str],
-    shard_payloads_file: list[str],
-    shard_scan: list[str],
     _notice_sink: WorkflowNoticeSink | None = None,
     strict: bool = False,
     authenticated: RecoveryInspection | None = None,
@@ -117,9 +114,7 @@ def inspect_document(
         allow_unsigned=allow_unsigned,
         unlock=unlock,
         blocking_issues=tuple(blocking_issues),
-        source=document.source.with_shards(
-            shard_frames, shard_fallback_files, shard_payloads_file, shard_scan
-        ),
+        source=document.source.with_shards(shard_frames),
     )
 
 

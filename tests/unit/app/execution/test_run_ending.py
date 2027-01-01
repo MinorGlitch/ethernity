@@ -34,9 +34,10 @@ from ethernity.app.desk.shown_text import shown_text
 from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from ethernity.jobs.shared.documents import CreatedDocument
 from ethernity.jobs.shared.events import CommandError
-from ethernity.jobs.shared.issues import TaskIssue, TaskValidationError
+from ethernity.jobs.shared.issues import JobIssue, JobValidationError
 from ethernity.render.errors import RenderValidationError
 from ethernity.security import DisposableWorkerError
+from tests.support.runs import button_actions
 
 SECRET = "correct horse battery staple"
 READING = RunProgress(stages=("Read files", "Save"), stage_index=0)
@@ -51,7 +52,7 @@ SAVING = RunProgress(
     stage_index=1,
     can_stop=False,
 )
-REDUCED = TaskIssue(code="BACKUP_QR_CHUNK_SIZE_REDUCED", message="Smaller.", severity="warning")
+REDUCED = JobIssue(code="BACKUP_QR_CHUNK_SIZE_REDUCED", message="Smaller.", severity="warning")
 
 
 @dataclass
@@ -110,10 +111,6 @@ def succeeded(
     )
 
 
-def acts(ending: RunEnding) -> list[StoryAct]:
-    return [button.act for button in ending.story.buttons]
-
-
 def steps(ending: RunEnding) -> list[str]:
     return [step.text for step in ending.story.steps]
 
@@ -126,46 +123,32 @@ def failed(
     )
 
 
-# The ten endings
-
-
-def test_1_success(stories: Stories) -> None:
+@pytest.mark.parametrize(
+    ("warnings", "kind"),
+    [
+        pytest.param((), "done", id="no notice"),
+        pytest.param((REDUCED,), "done_with_notes", id="warning"),
+        pytest.param((REDUCED.model_copy(update={"severity": "info"}),), "done", id="info"),
+    ],
+)
+def test_a_saved_backup_reports_warnings_and_never_offers_a_second_run(
+    stories: Stories, warnings: tuple[JobIssue, ...], kind: SuccessKind
+) -> None:
     result = succeeded(2, 1)
+    progress = replace(SAVING, warnings=warnings)
 
-    ending = ending_from_result(result, progress=SAVING, saved="there", stories=stories)
+    ending = ending_from_result(result, progress=progress, saved="there", stories=stories)
 
-    assert (ending.kind, ending.result, ending.detail) == ("done", result, None)
-
-
-def test_2_success_with_something_to_know(stories: Stories) -> None:
-    progress = replace(SAVING, warnings=(REDUCED,))
-
-    ending = ending_from_result(succeeded(2), progress=progress, saved="there", stories=stories)
-
-    assert ending.kind == "done_with_notes"
+    assert (ending.kind, ending.result, ending.detail) == (kind, result, None)
+    assert button_actions(ending.story) == ["go_back"]
+    assert steps(ending) == ["Read files", "go_back"]
+    assert ending.story.first_button == "go_back"
 
 
-def test_2_something_that_is_no_warning_does_not_change_a_success(stories: Stories) -> None:
-    fits = REDUCED.model_copy(update={"severity": "info"})
-    progress = replace(SAVING, warnings=(fits,))
-
-    ending = ending_from_result(succeeded(2), progress=progress, saved="there", stories=stories)
-
-    assert ending.kind == "done"
-
-
-def test_3_success_without_page_counts(stories: Stories) -> None:
+def test_success_without_page_counts(stories: Stories) -> None:
     ending = ending_from_result(succeeded(2, None), progress=SAVING, saved="there", stories=stories)
 
     assert ending.kind == "done_uncounted"
-
-
-def test_4_only_a_part_was_made(stories: Stories) -> None:
-    result = succeeded(2, partial=True)
-
-    ending = ending_from_result(result, progress=SAVING, saved="there", stories=stories)
-
-    assert ending.kind == "partly_done"
 
 
 def half_done(stories: Stories, words: str, secret: str = SECRET) -> RunEnding:
@@ -178,123 +161,103 @@ def half_done(stories: Stories, words: str, secret: str = SECRET) -> RunEnding:
     )
 
 
-def test_4_the_error_of_the_part_that_failed_can_be_shown(stories: Stories) -> None:
+def test_the_error_of_the_part_that_failed_can_be_shown(stories: Stories) -> None:
     ending = half_done(stories, "Not created: the disk\x1b is full\nsheet 2")
 
+    assert ending.kind == "partly_done"
     assert ending.detail == "Not created: the disk\ufffd is full\nsheet 2"
     assert ending.story.error == ""
 
 
-def with_only(left: int) -> AddFilesExecutionResult:
-    """A success that made two PDFs and still found ``left`` of them."""
-
-    return succeeded(None, None, left=left)
-
-
 @pytest.mark.parametrize(
-    ("left", "saved", "kind"),
-    [
-        (2, "unknown", "done_uncounted"),
-        (1, "there", "partly_done"),
-        (1, "unknown", "partly_done"),
-        (0, "there", "partly_done"),
-        (0, "unknown", "save_unknown"),
-    ],
+    ("left", "kind"), [(2, "done_uncounted"), (1, "partly_done"), (0, "save_unknown")]
 )
-def test_4_and_9_pdfs_that_are_gone_are_no_plain_success(
-    stories: Stories, left: int, saved: SavedState, kind: EndingKind
+def test_existing_pdfs_are_evidence_of_an_uncertain_save(
+    stories: Stories, left: int, kind: EndingKind
 ) -> None:
-    ending = ending_from_result(with_only(left), progress=SAVING, saved=saved, stories=stories)
-
+    result = succeeded(None, None, left=left)
+    ending = ending_from_result(result, progress=SAVING, saved="unknown", stories=stories)
     assert ending.kind == kind
-    assert ending.saved == ("unknown" if kind == "save_unknown" else "there")
-    assert acts(ending) == ["go_back"]
+    assert ending.saved == ("there" if left else "unknown")
+    assert button_actions(ending.story) == ["go_back"]
 
 
-def test_1_a_task_that_does_not_report_pdfs_misses_none(stories: Stories) -> None:
+def test_a_task_that_does_not_report_pdfs_misses_none(stories: Stories) -> None:
     stories.reports_pdfs = False
 
-    ending = ending_from_result(with_only(0), progress=SAVING, saved="unknown", stories=stories)
+    ending = ending_from_result(
+        succeeded(None, None, left=0), progress=SAVING, saved="unknown", stories=stories
+    )
 
     assert ending.kind == "done"
 
 
 @pytest.mark.parametrize(
-    ("left", "status", "reports_pdfs"),
+    ("left", "partial", "reports_pdfs"),
     [
-        pytest.param(2, "succeeded", True, id="every PDF was seen"),
-        pytest.param(1, "succeeded", True, id="a PDF is gone"),
-        pytest.param(0, "succeeded", True, id="no PDF is left"),
-        pytest.param(2, "partially_succeeded", True, id="only a part was made"),
-        pytest.param(0, "succeeded", False, id="the task reports no PDFs"),
+        pytest.param(2, False, True, id="every PDF was seen"),
+        pytest.param(2, True, True, id="only a part was made"),
+        pytest.param(0, False, False, id="the task reports no PDFs"),
     ],
 )
 def test_a_success_that_left_nothing_is_no_success(
-    stories: Stories, left: int, status: str, reports_pdfs: bool
+    stories: Stories, left: int, partial: bool, reports_pdfs: bool
 ) -> None:
     stories.reports_pdfs = reports_pdfs
-    result = succeeded(None, None, left=left, partial=status == "partially_succeeded")
+    result = succeeded(None, None, left=left, partial=partial)
 
     ending = ending_from_result(result, progress=SAVING, saved="nothing", stories=stories)
 
     assert (ending.kind, ending.saved) == ("saved_not_found", "unknown")
-    assert acts(ending) == ["go_back"]
+    assert button_actions(ending.story) == ["go_back"]
 
 
-@pytest.mark.parametrize("warnings", [(), (REDUCED,)], ids=["no warning", "a warning"])
-def test_1_and_2_no_second_run_when_something_was_saved(
-    stories: Stories, warnings: tuple[TaskIssue, ...]
-) -> None:
-    progress = replace(SAVING, warnings=warnings)
-
-    ending = ending_from_result(succeeded(2), progress=progress, saved="there", stories=stories)
-
-    assert acts(ending) == ["go_back"]
-    assert steps(ending) == ["Read files", "go_back"]
-    assert ending.story.first_button == "go_back"
-
-
-def test_5_stopped(stories: Stories) -> None:
+def test_stopped(stories: Stories) -> None:
     ending = ending_from_stop(progress=MAKING.as_stopping(), stories=stories)
 
     assert (ending.kind, ending.saved, ending.result) == ("stopped", "nothing", None)
-    assert acts(ending) == ["try_again", "start_again", "go_back"]
+    assert button_actions(ending.story) == ["try_again", "start_again", "go_back"]
     assert ending.story.first_button == "go_back"
     assert not ending.story.risky
     assert steps(ending) == ["Read files", "try_again", "start_again", "go_back"]
 
 
-def test_6_failed_before_saving_saved_nothing_whatever_is_there(stories: Stories) -> None:
+def test_failed_before_saving_saved_nothing_whatever_is_there(stories: Stories) -> None:
     ending = failed(stories, ValueError("no"), MAKING, "there")
 
     assert (ending.kind, ending.saved) == ("failed_before_saving", "nothing")
-    assert "try_again" in acts(ending)
+    assert "try_again" in button_actions(ending.story)
     assert ending.detail == "ValueError: no"
+    assert not key_test_failed(ending, MAKING)
 
 
-def test_7_failed_while_saving_and_nothing_is_there(stories: Stories) -> None:
-    ending = failed(stories, OSError(errno.EIO, "io"), SAVING, "nothing")
+def test_failed_while_saving_and_nothing_is_there(stories: Stories) -> None:
+    progress = replace(SAVING, testing=True, test=KeyTest())
+    ending = failed(stories, OSError(errno.EIO, "io"), progress, "nothing")
+    assert not key_test_failed(ending, progress)
 
     assert (ending.kind, ending.saved) == ("failed_while_saving", "nothing")
-    assert "try_again" in acts(ending)
+    assert "try_again" in button_actions(ending.story)
 
 
 @pytest.mark.parametrize(
     ("saved", "kind"), [("there", "saved_not_confirmed"), ("unknown", "save_unknown")]
 )
-def test_8_and_9_no_second_run_when_the_first_may_have_been_saved(
+def test_no_second_run_when_the_first_may_have_been_saved(
     stories: Stories, saved: SavedState, kind: EndingKind
 ) -> None:
-    ending = failed(stories, OSError(errno.EIO, "io"), SAVING, saved)
+    progress = replace(SAVING, testing=True, test=KeyTest())
+    ending = failed(stories, OSError(errno.EIO, "io"), progress, saved)
+    assert not key_test_failed(ending, progress)
 
     assert (ending.kind, ending.saved) == (kind, saved)
-    assert acts(ending) == ["go_back"]
+    assert button_actions(ending.story) == ["go_back"]
     assert steps(ending) == ["Read files", "go_back"]
     assert ending.story.first_button == "go_back"
     assert stories.failures[0].saved == saved
 
 
-def test_10_the_run_ended_without_an_answer(stories: Stories) -> None:
+def test_the_run_ended_without_an_answer(stories: Stories) -> None:
     result = {"status": "succeeded"}
 
     ending = ending_from_result(result, progress=SAVING, saved="unknown", stories=stories)
@@ -302,10 +265,10 @@ def test_10_the_run_ended_without_an_answer(stories: Stories) -> None:
     assert (ending.kind, ending.result, ending.saved) == ("no_usable_result", None, "unknown")
     assert stories.failures[0].code == "RUNTIME_ERROR"
     assert ending.detail
-    assert acts(ending) == ["go_back"]
+    assert button_actions(ending.story) == ["go_back"]
 
 
-def test_10_an_error_without_words_still_has_a_name(stories: Stories) -> None:
+def test_an_error_without_words_still_has_a_name(stories: Stories) -> None:
     ending = failed(stories, RuntimeError(), MAKING)
 
     assert (ending.kind, ending.detail) == ("no_usable_result", "RuntimeError")
@@ -496,13 +459,13 @@ def test_a_path_that_no_disk_can_have_is_no_new_error(stories: Stories) -> None:
         pytest.param(READING, errno.EMFILE, id="read-EMFILE"),
         pytest.param(MAKING, errno.EMFILE, id="make-EMFILE"),
         pytest.param(SAVING, errno.EMFILE, id="save-EMFILE"),
-        pytest.param(MAKING, errno.EAGAIN, id="make-EAGAIN"),
-        pytest.param(MAKING, errno.EPIPE, id="make-EPIPE"),
-        pytest.param(MAKING, errno.ENOMEM, id="make-ENOMEM"),
-        pytest.param(MAKING, errno.ECONNRESET, id="make-ECONNRESET"),
-        pytest.param(MAKING, errno.ELOOP, id="make-ELOOP"),
-        pytest.param(MAKING, errno.EEXIST, id="make-EEXIST"),
-        pytest.param(MAKING, errno.EINVAL, id="make-EINVAL"),
+        pytest.param(MAKING, errno.EEXIST, id="existing file"),
+        pytest.param(MAKING, errno.ECONNRESET, id="connection reset"),
+        pytest.param(MAKING, errno.EAGAIN, id="try-again"),
+        pytest.param(MAKING, errno.EPIPE, id="broken-pipe"),
+        pytest.param(MAKING, errno.ENOMEM, id="out-of-memory"),
+        pytest.param(MAKING, errno.ELOOP, id="symlink-loop"),
+        pytest.param(MAKING, errno.EINVAL, id="invalid-argument"),
     ],
 )
 def test_an_error_that_is_not_about_the_drive_does_not_blame_it(
@@ -575,8 +538,8 @@ def test_a_failure_says_where_it_happened(stories: Stories) -> None:
 
 
 def test_a_refused_choice_keeps_its_own_words(stories: Stories) -> None:
-    issue = TaskIssue(code="BACKUP_FILES_REQUIRED", message="Choose files.", section="files")
-    error = TaskValidationError(issue)
+    issue = JobIssue(code="BACKUP_FILES_REQUIRED", message="Choose files.", section="files")
+    error = JobValidationError(issue)
 
     failed(stories, error, READING)
 
@@ -619,46 +582,20 @@ def pydantic_error() -> ValidationError:
     return caught.value
 
 
-def from_it(error: Exception) -> Exception:
-    try:
-        raise RuntimeError(f"not valid: {error}") from error
-    except RuntimeError as outer:
-        return outer
-
-
-def hiding_it(error: Exception) -> Exception:
-    try:
-        try:
-            raise error
-        except ValidationError as inner:
-            raise RuntimeError(f"not valid: {inner}") from None
-    except RuntimeError as outer:
-        return outer
-
-
-def quoting_only_the_value(error: Exception) -> Exception:
-    try:
-        try:
-            raise error
-        except ValidationError:
-            raise RuntimeError(f"can't use {SECRET}") from None
-    except RuntimeError as outer:
-        return outer
-
-
-def copied(error: Exception) -> Exception:
-    return RuntimeError(f"worker failed: {error}")
-
-
-@pytest.mark.parametrize(
-    "wrap", [lambda error: error, from_it, hiding_it, quoting_only_the_value, copied]
-)
-def test_what_was_typed_is_never_in_the_error(
-    stories: Stories, wrap: Callable[[Exception], Exception]
-) -> None:
-    ending = ending_from_error(
-        wrap(pydantic_error()), progress=MAKING, saved="nothing", stories=stories
-    )
+@pytest.mark.parametrize("source", ["typed", "cause", "hidden", "value only", "copied"])
+def test_what_was_typed_is_never_in_the_error(stories: Stories, source: str) -> None:
+    error = pydantic_error()
+    outer = RuntimeError(f"not valid: {error}")
+    if source == "cause":
+        outer.__cause__ = error
+    elif source in {"hidden", "value only"}:
+        if source == "value only":
+            outer = RuntimeError(f"can't use {SECRET}")
+        outer.__context__ = error
+        outer.__suppress_context__ = True
+    failure = error if source == "typed" else outer
+    assert error_words(failure, ()) is None
+    ending = ending_from_error(failure, progress=MAKING, saved="nothing", stories=stories)
 
     assert ending.detail
     assert SECRET not in ending.detail
@@ -666,27 +603,18 @@ def test_what_was_typed_is_never_in_the_error(
     assert SECRET not in repr(stories.failures)
 
 
-def cleaned(secret: str) -> str:
-    return "".join(char if char.isprintable() else "\N{REPLACEMENT CHARACTER}" for char in secret)
-
-
-def shown(secret: str) -> str:
-    return shown_text(secret)
-
-
-def with_single_spaces(secret: str) -> str:
-    return " ".join(secret.split())
-
-
-def in_quotes(secret: str) -> str:
-    return f"'{secret}'"
-
-
-def inside_another_repr(secret: str) -> str:
-    return repr(f'"{secret}"')
-
-
-QUOTES = (str, repr, ascii, cleaned, shown, with_single_spaces, in_quotes, inside_another_repr)
+def spellings(secret: str) -> set[str]:
+    """Distinct spellings a validation error, terminal, or outer exception can expose."""
+    return {
+        secret,
+        repr(secret),
+        ascii(secret),
+        shown_text(secret),
+        "".join(char if char.isprintable() else "\N{REPLACEMENT CHARACTER}" for char in secret),
+        " ".join(secret.split()),
+        f"'{secret}'",
+        repr(f'"{secret}"'),
+    }
 
 
 @pytest.mark.parametrize(
@@ -710,62 +638,40 @@ QUOTES = (str, repr, ascii, cleaned, shown, with_single_spaces, in_quotes, insid
     ids=ascii,
 )
 def test_the_words_of_an_error_never_repeat_the_passphrase(secret: str) -> None:
-    words = {
-        quote.__name__: error_words(ValueError(f"wrong: {quote(secret)} was typed"), (None, secret))
-        for quote in QUOTES
-    }
-
-    assert words == {quote.__name__: None for quote in QUOTES}
-
-
-def raised(stories: Stories, words: str, secret: str) -> RunEnding:
-    return ending_from_error(
-        ValueError(words), progress=MAKING, saved="nothing", stories=stories, secrets=(secret,)
-    )
-
-
-def refused(stories: Stories, words: str, secret: str) -> RunEnding:
-    error = TaskValidationError(TaskIssue(code="X", message=words))
-    return ending_from_error(
-        error, progress=MAKING, saved="nothing", stories=stories, secrets=(secret,)
-    )
-
-
-def reported(stories: Stories, words: str, secret: str) -> RunEnding:
-    return ending_from_error(
-        CommandError(code="NOT_FOUND", message=words),
-        progress=MAKING,
-        saved="nothing",
-        stories=stories,
-        secrets=(secret,),
-    )
+    for spelling in spellings(secret):
+        assert error_words(ValueError(f"wrong: {spelling} was typed"), (None, secret)) is None
 
 
 @pytest.mark.parametrize(
-    ("ending_with", "kind"),
+    "error",
     [
-        (raised, "failed_before_saving"),
-        (refused, "failed_before_saving"),
-        (reported, "failed_before_saving"),
-        (half_done, "partly_done"),
+        ValueError,
+        lambda text: JobValidationError(JobIssue(code="X", message=text)),
+        lambda text: CommandError(code="NOT_FOUND", message=text),
+        None,
     ],
     ids=["raised", "refused", "reported", "half done"],
 )
 def test_a_passphrase_that_is_known_is_never_in_the_ending(
-    stories: Stories, ending_with: Callable[[Stories, str, str], RunEnding], kind: EndingKind
+    stories: Stories, error: Callable[[str], Exception] | None
 ) -> None:
     secret = "correct\nhorse\x1bbattery"
-
-    for quote in QUOTES:
-        ending = ending_with(stories, f"wrong: {quote(secret)} was typed", secret)
-
-        assert ending.kind == kind, quote.__name__
-        assert ending.detail, quote.__name__
-        assert "horse" not in ending.detail, quote.__name__
-        assert "was typed" in ending.detail.splitlines()[-1], quote.__name__
-        assert "horse" not in ending.story.error, quote.__name__
-        assert "horse" not in repr(ending), quote.__name__
-        assert "horse" not in repr(stories.failures), quote.__name__
+    for spelling in spellings(secret):
+        words = f"wrong: {spelling} was typed"
+        if error is None:
+            ending = half_done(stories, words, secret)
+            assert ending.kind == "partly_done"
+        else:
+            ending = ending_from_error(
+                error(words), progress=MAKING, saved="nothing", stories=stories, secrets=(secret,)
+            )
+            assert ending.kind == "failed_before_saving"
+        assert ending.detail
+        assert "horse" not in ending.detail
+        assert "was typed" in ending.detail.splitlines()[-1]
+        assert "horse" not in ending.story.error
+        assert "horse" not in repr(ending)
+        assert "horse" not in repr(stories.failures)
 
 
 def test_the_words_of_an_error_are_shown_when_they_hold_nothing_that_was_typed() -> None:
@@ -773,7 +679,6 @@ def test_the_words_of_an_error_are_shown_when_they_hold_nothing_that_was_typed()
         error_words(ValueError(" A page\x1b is missing. "), (SECRET,)) == "A page\ufffd is missing."
     )
     assert error_words(ValueError(), (SECRET,)) is None
-    assert error_words(from_it(pydantic_error()), ()) is None
 
 
 def test_the_error_of_a_half_done_run_never_repeats_what_was_typed(stories: Stories) -> None:
@@ -839,28 +744,16 @@ def fill(folder: Path) -> None:
     (folder / "qr_document.pdf").write_bytes(b"pdf")
 
 
-def test_a_new_folder_was_saved(tmp_path: Path) -> None:
-    check = SaveCheck.before(tmp_path / "backup-1")
+@pytest.mark.parametrize("relative", ["backup-1", "new/deep/backup-1"])
+def test_new_files_are_evidence_of_only_the_run_that_wrote_them(
+    tmp_path: Path, relative: str
+) -> None:
+    folder = tmp_path / relative
+    check = SaveCheck.before(folder)
     assert check.after() == "nothing"
-
-    fill(tmp_path / "backup-1")
-
+    fill(folder)
     assert check.after() == "there"
-
-
-def test_a_folder_in_a_folder_that_is_still_to_be_made(tmp_path: Path) -> None:
-    check = SaveCheck.before(tmp_path / "new" / "deep" / "backup-1")
-    assert check.after() == "nothing"
-
-    fill(tmp_path / "new" / "deep" / "backup-1")
-
-    assert check.after() == "there"
-
-
-def test_a_folder_that_was_there_before_is_not_from_this_run(tmp_path: Path) -> None:
-    fill(tmp_path / "backup-1")
-
-    assert SaveCheck.before(tmp_path / "backup-1").after() == "nothing"
+    assert SaveCheck.before(folder).after() == "nothing"
 
 
 def test_an_empty_folder_was_saved_to_when_it_holds_files(tmp_path: Path) -> None:
@@ -995,25 +888,12 @@ def test_a_failure_after_the_backup_was_opened_is_no_failed_test(stories: Storie
     assert not key_test_failed(failed(stories, ValueError("late"), progress), progress)
 
 
-def test_a_failure_before_the_test_is_no_failed_test(stories: Stories) -> None:
-    assert not key_test_failed(failed(stories, ValueError("early"), MAKING), MAKING)
-
-
 def test_a_stop_during_the_test_is_no_failed_test(stories: Stories) -> None:
     progress = replace(TESTING, test=KeyTest(sheets=(1,))).as_stopping()
 
     ending = ending_from_stop(progress=progress, stories=stories)
 
     assert ending.kind == "stopped"
-    assert not key_test_failed(ending, progress)
-
-
-@pytest.mark.parametrize("saved", ("nothing", "there", "unknown"))
-def test_a_failure_while_saving_is_no_failed_test(stories: Stories, saved: SavedState) -> None:
-    progress = replace(SAVING, testing=True, test=KeyTest())
-
-    ending = failed(stories, ValueError("disk"), progress, saved)
-
     assert not key_test_failed(ending, progress)
 
 

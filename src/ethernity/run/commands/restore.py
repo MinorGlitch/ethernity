@@ -11,12 +11,13 @@ from ethernity.jobs.shared.notices import WorkflowNotice
 from ethernity.run import output
 from ethernity.run.commands import flags
 from ethernity.run.commands.recovery_inputs import (
+    recovery_options,
     signature_source_summary,
     source_summary,
     unlock_input_summary,
 )
 from ethernity.run.execution import command_errors, request_with_defaults
-from ethernity.run.passphrase import passphrase_options, resolve_passphrase
+from ethernity.run.passphrase import passphrase_options
 
 _TRUST_WORDS = {
     "matched_expected_head": "Matched the trusted full fingerprint",
@@ -107,11 +108,10 @@ def restore(
         request = request_with_defaults(
             ctx.obj,
             service.RestoreRequest,
-            passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
             target=_restore_target(extension_index, extension_doc_hash),
             extension_index=extension_index,
             extension_doc_hash=extension_doc_hash,
-            **options,
+            **recovery_options(ctx, passphrase, passphrase_file, **options),
         )
         if not _confirm_restore(request, preview=preview, yes=yes):
             return
@@ -156,7 +156,7 @@ def _confirm_restore(request: service.RestoreRequest, *, preview: bool, yes: boo
     errors = {issue.code: issue.message for issue in issues if issue.severity == "error"}
     source = _source_summary(request)
     missing_source = errors.get("RESTORE_SOURCE_REQUIRED")
-    unlock = unlock_input_summary(request)
+    unlock = unlock_input_summary(request.inputs)
     version = _version(request)
     signature = (
         "Unsigned legacy backups allowed"
@@ -192,7 +192,9 @@ def _confirm_restore(request: service.RestoreRequest, *, preview: bool, yes: boo
             ("Signature check", signature),
             (
                 "Verification source",
-                signature_source_summary(request.auth_text_file, request.auth_payloads_file),
+                signature_source_summary(
+                    request.inputs.auth_text_file, request.inputs.auth_payloads_file
+                ),
             ),
         ),
         warnings=request.warnings(),
@@ -203,12 +205,12 @@ def _source_summary(request: service.RestoreRequest) -> str:
     selection = request.source_selection()
     if selection is not None and selection.source_kind == "recovery_inputs":
         return source_summary(selection)
-    if request.source_paths:
-        return format_count(len(request.source_paths), "scanned page")
-    if request.recovery_text_file is not None:
-        return f"Recovery text: {display_path(request.recovery_text_file)}"
-    if request.payloads_file is not None:
-        return f"Backup payload file: {display_path(request.payloads_file)}"
+    if request.inputs.source_paths:
+        return format_count(len(request.inputs.source_paths), "scanned page")
+    if request.inputs.recovery_text_file is not None:
+        return f"Recovery text: {display_path(request.inputs.recovery_text_file)}"
+    if request.inputs.payloads_file is not None:
+        return f"Backup payload file: {display_path(request.inputs.payloads_file)}"
     return "Load scanned pages, paste recovery text, or load a backup payload file."
 
 

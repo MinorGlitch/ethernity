@@ -41,9 +41,8 @@ from ethernity.app.desk.opening.open_backup import (
 from ethernity.app.desk.readiness import Readiness, cannot_save
 from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow, ChoiceSteps
 from ethernity.jobs.restore.service import RestoreRequest
-from ethernity.jobs.shared.file_scan import absolute_path
-from ethernity.jobs.shared.file_summary import format_count
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.file_summary import absolute_path, format_count
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.output_checks import check_save_folder
 
 
@@ -222,7 +221,7 @@ def restore_choices(opened: OpenBackup) -> tuple[ChoiceRow, ...]:
     )
 
 
-def step_restore_choice(opened: OpenBackup, key: str, step: int) -> TaskIssue | None:
+def step_restore_choice(opened: OpenBackup, key: str, step: int) -> JobIssue | None:
     """Change an option of the kind "step". The others are set in a dialog."""
 
     return _unsigned_steps(opened).go(step) if key == "unsigned_pages" else CANNOT_STEP
@@ -264,7 +263,7 @@ def restore_folder_in(chosen: Path) -> Path:
     return absolute_path(chosen) if empty else new_restore_folder(chosen)
 
 
-def check_restore_folder(path: Path) -> TaskIssue | None:
+def check_restore_folder(path: Path) -> JobIssue | None:
     """Tell what is wrong with a folder to restore to. It has to be new or empty.
 
     This looks at the disk, so call it from a worker.
@@ -277,18 +276,18 @@ def check_restore_folder(path: Path) -> TaskIssue | None:
         with os.scandir(absolute_path(path)) as entries:
             empty = next(entries, None) is None
     except OSError:
-        return TaskIssue(
+        return JobIssue(
             code="SAVE_FOLDER_UNUSABLE", message="this folder can't be opened", section="output"
         )
     if empty:
         return None
-    return TaskIssue(
+    return JobIssue(
         code="SAVE_FOLDER_NOT_EMPTY", message="there are files in it already", section="output"
     )
 
 
 def restore_readiness(
-    state: RestoreRequest, opened: OpenBackup, folder_check: TaskIssue | None
+    state: RestoreRequest, opened: OpenBackup, folder_check: JobIssue | None
 ) -> Readiness:
     """Say whether the files can be restored now. ``folder_check`` is what the folder check said."""
 

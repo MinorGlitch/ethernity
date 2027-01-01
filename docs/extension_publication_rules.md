@@ -322,7 +322,13 @@ capacity check. It MUST NOT inherit a raw-only payload preference that could bre
 An earlier oversized file set MAY fail this check, but that failure MUST NOT prevent restoring
 its files.
 
-The new ciphertext has a different identity. Rebuild MUST create fresh shards bound to it. Before
+Rebuild MUST validate the supplied original shard sets before inheriting their settings. It MUST
+prefer verified passphrase shard settings from the selected update over the original settings.
+Intermediate updates do not supply a fallback. Only an unsealed original can supply signing-key
+shard settings. If there are no inherited passphrase shards, Rebuild MUST obtain explicit permission
+before printing the passphrase in the guide. Approval to run the job alone is insufficient.
+
+The new ciphertext has a different identity. Rebuild MUST bind any fresh shards to it. Before
 publication, it MUST validate MAIN, AUTH, every generated shard payload, and enough shards
 from each new set to recover its secret. The passphrase shards MUST unlock the new ciphertext;
 the signing-key shards MUST reconstruct its signing key. Ordinary standalone backup creation MUST

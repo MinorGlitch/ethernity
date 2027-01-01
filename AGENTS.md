@@ -27,7 +27,7 @@ high-risk areas.
 - Scriptable task commands: `src/ethernity/run/command_registry.py` and
   `src/ethernity/run/cli.py`.
 - What `ethernity run` prints: `tests/unit/run_output_is_unchanged.txt` and
-  `tests/integration/run_output_real.txt`. What the desk shows: `tests/visual/snapshots/`.
+  `tests/integration/run_output_*.txt`. What the desk shows: `tests/visual/snapshots/`.
 - CI gates and release checks: `.github/workflows/ci.yml`,
   `.github/workflows/pyinstaller.yml`, `.github/workflows/homebrew-rehearsal.yml`, and
   `.github/workflows/homebrew-tap.yml`.
@@ -103,7 +103,8 @@ app/desk/ (Textual)         run/ (Click)
   progress through one callback and use `core/execution_control.py` for cancellation. Preserve
   the boundary after which saving cannot be cancelled.
 - Jobs never import `app`, `run`, Click, Rich or Textual. Use `jobs/shared/` for logic needed by
-  two jobs or both frontends, such as saved defaults. Keep single-job logic with that job.
+  two jobs or both frontends. It never imports individual jobs. Apply saved defaults across
+  job requests in `jobs/defaults.py`. Keep single-job logic with that job.
 
 ### Core and browser kit
 
@@ -138,6 +139,7 @@ app/desk/ (Textual)         run/ (Click)
 - Use blank lines for real phase boundaries such as normalize, validate, execute, and report.
 - Use `# fmt: off` / `# fmt: on` only for rare cases where structure cannot be improved.
 - Keep ASCII-only edits unless a file already uses Unicode or the change clearly requires it.
+- Use plain async tests with pytest-asyncio. Keep unit tests with their package under `tests/unit/`.
 - In tests, replace repeated `mock.patch(...)` stacks with fixtures, focused context managers, or
   shared test setup.
 
@@ -223,7 +225,7 @@ actually run, including any omissions. UI text changes can affect task and integ
 - Full local Python check, including integration, E2E, terminal visuals and the coverage gates:
   `uv run --locked --extra dev python -m tooling.check_tests`
 - Individual CI group: `uv run --locked --extra dev python -m tooling.check_tests core`
-  (also `rendering`, `ui-1`, `ui-2`, `e2e`, `visual`, `portability`).
+  (also `rendering`, `ui`, `e2e`, `visual`, `portability`).
 - CLI help: `uv run ethernity --help` and `uv run ethernity run --help`
 - Kit lint: run `npm run lint` from `kit/`
 - Kit format check: run `npm run format:check` from `kit/`

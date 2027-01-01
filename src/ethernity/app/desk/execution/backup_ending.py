@@ -10,6 +10,7 @@ from ethernity.app.desk.execution.endings import RunStory, StoryButton, StorySte
 from ethernity.app.desk.execution.outcome import FailureReason, RunFailure, SuccessKind
 from ethernity.app.desk.execution.progress import RunProgress
 from ethernity.app.desk.file_rows import format_size
+from ethernity.app.desk.file_scan import InputMeasure
 from ethernity.app.desk.fingerprint_words import in_groups
 from ethernity.app.desk.printing.page_plan import BackupCount, PagePlan, documents_to_make
 from ethernity.app.desk.shown_text import shown_text
@@ -17,7 +18,6 @@ from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.backup_facts import BackupResult, SheetQuorum
 from ethernity.jobs.shared.documents import DocumentKind
-from ethernity.jobs.shared.file_scan import InputMeasure
 from ethernity.jobs.shared.file_summary import format_count
 
 _DOCUMENT_NAMES: dict[DocumentKind, str] = {
@@ -157,15 +157,7 @@ class BackupStories:
     def done(self, kind: SuccessKind, result: BackupResult, progress: RunProgress) -> RunStory:
         match kind:
             case "done" | "done_with_notes" | "done_uncounted":
-                return RunStory(
-                    title="Your backup is ready",
-                    sentence=f"{endings.pdf_summary(result.documents)}, all checked",
-                    notes=_notes(progress),
-                    steps=self._next_steps(),
-                    buttons=(endings.OPEN_PDFS,),
-                    folder=self._place(result.qr_path.parent),
-                    fingerprint=in_groups(result.doc_hash.hex()) if result.doc_hash else (),
-                )
+                return self.ready(result, progress, endings.pdf_summary(result.documents))
             case "partly_done":
                 return self._incomplete(result, progress)
             case "save_unknown":
@@ -177,6 +169,17 @@ class BackupStories:
                 )
             case "saved_not_found":
                 return self._not_found(result, progress)
+
+    def ready(self, result: BackupResult, progress: RunProgress, summary: str) -> RunStory:
+        return RunStory(
+            title="Your backup is ready",
+            sentence=f"{summary}, all checked",
+            notes=_notes(progress),
+            steps=self._next_steps(),
+            buttons=(endings.OPEN_PDFS,),
+            folder=self._place(result.qr_path.parent),
+            fingerprint=in_groups(result.doc_hash.hex()) if result.doc_hash else (),
+        )
 
     def _what_goes_in(self) -> str:
         if self.measure is None:

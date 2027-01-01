@@ -12,18 +12,13 @@ from ethernity.app.desk.panels.replace_facts import CountedSheets, NewSheets, co
 from ethernity.app.desk.widgets.print_preview import PrintPreview
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from tests.support.opened_backup import HeldChecks, open_snapshot, sheet
-from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW
 from tests.support.update_tasks import HeldShardCount, made_up_shard_count, open_replace
-
-
-async def test_a_new_set_is_offered_and_the_old_sheets_keep_working(tmp_path: Path) -> None:
-    async with open_replace(tmp_path) as desk:
-        await desk.wait_to_see("a new set", "3 PDFs, 3 pages", "Review pages  r")
-        assert desk.sees("plus any 2 of 3", "Enough of the old shards still", "don't mix.")
 
 
 async def test_the_number_of_sheets_can_be_changed_and_stays_on_other_tabs(tmp_path: Path) -> None:
     async with open_replace(tmp_path) as desk:
+        await desk.wait_to_see("a new set", "3 PDFs, 3 pages", "Review pages  r")
+        assert desk.sees("plus any 2 of 3", "Enough of the old shards still", "don't mix.")
         await desk.press("down", "right", "right", "down", "right")
         await desk.wait_to_see("plus any 3 of 5", "5 PDFs, 5 pages")
         await desk.go_to("1", "restore")
@@ -120,19 +115,6 @@ async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> No
         finally:
             count.end.set()
         await desk.wait_to_see("3 PDFs, 3 pages", "Review pages  r")
-
-
-async def test_changed_options_are_counted_and_leave_room_for_the_folder(tmp_path: Path) -> None:
-    async with open_replace(tmp_path, size=SMALLEST_WINDOW) as desk:
-        await desk.press("down", "down", "down", "right")
-        await desk.wait_to_see("own shards", "6 PDFs, 6 pages")
-        await desk.options()
-        # One key changes both numbers for the sheets of the signing key.
-        await desk.press("down", "down", "right", "escape")
-        await desk.back()
-        for size in (SMALLEST_WINDOW, USUAL_WINDOW):
-            await desk.desk.resize(*size)
-            await desk.wait_to_see("2 options changed", "new folder here", "Review pages  r")
 
 
 async def test_a_destination_change_never_counts_or_redraws_pages(tmp_path: Path) -> None:

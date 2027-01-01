@@ -43,9 +43,8 @@ async def make_backup(records: Path) -> None:
 
 
 async def test_a_backup_made_on_the_desk_is_restored_from_its_pages_and_two_sheets(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
     records, restored = some_records(tmp_path), tmp_path / "restored"
     before = contents(records)
 

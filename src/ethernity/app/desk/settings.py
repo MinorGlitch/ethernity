@@ -45,9 +45,9 @@ from ethernity.app.desk.widgets.picker import Picker
 from ethernity.app.desk.widgets.print_preview import PrintPreview
 from ethernity.app.output_paths import open_folder
 from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.shared.defaults import state_from_saved_defaults
+from ethernity.jobs.defaults import request_from_saved_defaults
 from ethernity.jobs.shared.file_summary import display_path
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 _SHOW_FILE = ChoiceRow(
     key="show_file",
@@ -127,7 +127,7 @@ class NumberDialog(DeskDialog[None]):
     refusal: reactive[str] = reactive("")
 
     def __init__(
-        self, question: str, limits: str, *, now: str, store: Callable[[str], TaskIssue | None]
+        self, question: str, limits: str, *, now: str, store: Callable[[str], JobIssue | None]
     ) -> None:
         super().__init__()
         self.question = question
@@ -316,8 +316,8 @@ class Settings(TaskScreen):
     # Changes
 
     def _change(
-        self, change: Callable[[SettingsTaskState], SettingsTaskState | TaskIssue]
-    ) -> TaskIssue | None:
+        self, change: Callable[[SettingsTaskState], SettingsTaskState | JobIssue]
+    ) -> JobIssue | None:
         """Change the settings and save them, or say why not."""
 
         if self.settings is None:
@@ -329,7 +329,7 @@ class Settings(TaskScreen):
         return changed
 
     def _change_or_tell(
-        self, change: Callable[[SettingsTaskState], SettingsTaskState | TaskIssue]
+        self, change: Callable[[SettingsTaskState], SettingsTaskState | JobIssue]
     ) -> None:
         issue = self._change(change)
         if issue is None or issue is CANNOT_STEP:
@@ -353,7 +353,7 @@ class Settings(TaskScreen):
             return
         key = event.choice.key
 
-        def store(typed: str) -> TaskIssue | None:
+        def store(typed: str) -> JobIssue | None:
             return self._change(lambda settings: settings.with_number(key, typed))
 
         self.ask(
@@ -446,7 +446,9 @@ class Settings(TaskScreen):
         # Show a new backup with these defaults. If the file is invalid, use the app's defaults.
         if settings.errors():
             settings = self.tasks.settings
-        backup = state_from_saved_defaults(BackupRequest, {}, settings.values, settings.config_path)
+        backup = request_from_saved_defaults(
+            BackupRequest, {}, settings.values, settings.config_path
+        )
         plan = documents_to_make(backup)
         self._preview.show_plan(
             document_rows(plan),

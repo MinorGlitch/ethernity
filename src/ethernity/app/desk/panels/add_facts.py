@@ -23,6 +23,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ethernity.app.desk import file_scan
 from ethernity.app.desk.file_rows import FileRow, measured_row
 from ethernity.app.desk.opening.backup_files import check_pages
 from ethernity.app.desk.opening.open_backup import (
@@ -41,17 +42,18 @@ from ethernity.app.desk.printing.page_plan import (
 )
 from ethernity.app.desk.readiness import Readiness, WayOut, cannot_save
 from ethernity.extensions.staging import extension_output_directory_name
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.estimate import lay_out_update, make_update, update_settings
 from ethernity.jobs.add_files.request import (
     AddFilesRequest,
 )
-from ethernity.jobs.shared import file_scan, issue_codes
+from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.file_summary import (
+    absolute_path,
     format_count,
 )
 from ethernity.jobs.shared.issues import (
-    TaskIssue,
+    JobIssue,
 )
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.jobs.shared.output_checks import check_save_folder
@@ -75,7 +77,7 @@ class UpdateCount:
     rows: tuple[FileRow, ...] = ()
     measure: file_scan.InputMeasure | None = None
     plan: PagePlan | None = None
-    problem: TaskIssue | None = None
+    problem: JobIssue | None = None
     problem_paths: tuple[Path, ...] = ()
 
     def is_of(self, state: AddFilesRequest) -> bool:
@@ -91,6 +93,28 @@ def update_count_key(state: AddFilesRequest) -> str:
 
     parts = (state.model_dump(exclude=_NOT_COUNTED), state.answered)
     return hashlib.blake2b(repr(parts).encode(), key=_KEY_SECRET, digest_size=16).hexdigest()
+
+
+def edit_update_files(
+    state: AddFilesRequest, paths: tuple[Path, ...], include: bool
+) -> JobIssue | None:
+    """Apply one picker selection as a unit, retaining folders that disappeared."""
+    marked = state.new_files
+    change = file_scan.add_mark if include else file_scan.remove_mark
+    try:
+        for path in paths:
+            marked = change(marked, path)
+    except (OSError, ValueError):
+        return JobIssue(
+            code="ADD_FILES_FOLDER_UNREADABLE",
+            message="The folder around it can't be opened. Remove the whole folder.",
+            section="files",
+        )
+    known = set(state.input_dirs)
+    folders = {path for path in marked if path in known or os.path.isdir(path)}
+    state.input_paths = [path for path in marked if path not in folders]
+    state.input_dirs = [path for path in marked if path in folders]
+    return None
 
 
 def new_file_rows(state: AddFilesRequest) -> tuple[FileRow, ...]:
@@ -168,7 +192,7 @@ def count_update(
     code = "ADD_FILES_PAGES_NOT_COUNTED"
     try:
         return replace(measured, plan=_plan_update_pages(state, snapshot, kept))
-    except AddFilesWorkflowError as error:
+    except AddFilesError as error:
         code = problem_code(error)
     except PagesDoNotFit as error:
         if error.kind == "sheet":
@@ -290,7 +314,7 @@ _FILE_PROBLEMS: dict[file_scan.InputProblem, str] = {
 }
 
 
-def problem_code(error: AddFilesWorkflowError) -> str:
+def problem_code(error: AddFilesError) -> str:
     """The code of an error, with one of its own for names that are nearly those of the backup."""
 
     return _NAMES_ALIKE if "path_aliases" in error.details else error.code
@@ -302,11 +326,11 @@ def problem_words(code: str) -> tuple[str, str]:
     return _PROBLEMS.get(code, _OTHER_PROBLEM)
 
 
-def update_problem(code: str) -> TaskIssue:
-    return TaskIssue(code=code, message=problem_words(code)[0], section="files")
+def update_problem(code: str) -> JobIssue:
+    return JobIssue(code=code, message=problem_words(code)[0], section="files")
 
 
-def _files_problem(state: AddFilesRequest, measure: file_scan.InputMeasure) -> TaskIssue | None:
+def _files_problem(state: AddFilesRequest, measure: file_scan.InputMeasure) -> JobIssue | None:
     if measure.problem is None:
         return None
     paths = measure.problem_paths
@@ -315,14 +339,14 @@ def _files_problem(state: AddFilesRequest, measure: file_scan.InputMeasure) -> T
     words = _FILE_PROBLEMS[measure.problem].format(
         what=format_count(len(paths), noun), be="is" if len(paths) == 1 else "are"
     )
-    return TaskIssue(code=f"ADD_FILES_{measure.problem.upper()}", message=words, section="files")
+    return JobIssue(code=f"ADD_FILES_{measure.problem.upper()}", message=words, section="files")
 
 
 @dataclass(frozen=True, slots=True)
 class UpdateFolderCheck:
     """What was found at the folder of an update. ``pages`` can be loaded if it is one already."""
 
-    issue: TaskIssue | None = None
+    issue: JobIssue | None = None
     pages: tuple[Path, ...] = ()
 
     @property
@@ -367,7 +391,7 @@ def update_folder(state: AddFilesRequest, snapshot: OpenBackupSnapshot, here: Pa
         bytes.fromhex(snapshot.versions[0].fingerprint), snapshot.newest.index + 1
     )
     parent = state.output_dir.parent if state.output_dir is not None else here
-    return file_scan.absolute_path(parent) / name
+    return absolute_path(parent) / name
 
 
 def update_readiness(

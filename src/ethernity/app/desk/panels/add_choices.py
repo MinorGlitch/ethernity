@@ -11,7 +11,7 @@ from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.shared.file_summary import display_path
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 _MODES = (UpdateMode.CUMULATIVE, UpdateMode.INCREMENTAL)
 _MODE_WORDS = {
@@ -62,7 +62,7 @@ def update_options(
 
 def step_update_choice(
     state: AddFilesRequest, opened: OpenBackup, key: str, step: int, settings: SettingsTaskState
-) -> TaskIssue | None:
+) -> JobIssue | None:
     """Change a choice of the kind "step". The others are set in a dialog."""
 
     match key:

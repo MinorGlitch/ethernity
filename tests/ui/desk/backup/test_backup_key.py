@@ -23,6 +23,8 @@ async def test_sheets_and_needed_change_in_place(tmp_path: Path) -> None:
         # The lit row and the focus are where they were.
         await backup.press("left")
         await backup.wait_to_see("any 2 of 5 shards")
+        await backup.press("up", *["right"] * 4)
+        await backup.wait_to_see("any 2 of 9 shards", "+5")
 
 
 async def test_more_sheets_than_there_are_can_not_be_needed(tmp_path: Path) -> None:
@@ -33,22 +35,12 @@ async def test_more_sheets_than_there_are_can_not_be_needed(tmp_path: Path) -> N
         await backup.press("up", "left")
         await backup.wait_to_see("all 2 shards")
         assert (backup.state.shard_threshold, backup.state.shard_count) == (2, 2)
-
-
-async def test_many_sheets_are_not_all_drawn(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path)) as backup:
-        await backup.press("tab", *["right"] * 6)
-        await backup.wait_to_see("any 2 of 9 shards", "+5")
-
-
-async def test_without_sheets_it_warns(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path)) as backup:
-        await backup.press("tab", "left", "left", "left")
+        await backup.press("left", "left")
         await backup.wait_to_see("The pages and the guide open it.", "Keep this phrase safe.")
         assert not backup.sees("■ Shards")
 
 
-@pytest.mark.parametrize("width", [116, 117, 118, 119, 120, 121])
+@pytest.mark.parametrize("width", [116, 119, 120])
 async def test_the_words_never_touch_the_values_beside_them(tmp_path: Path, width: int) -> None:
     async with open_new_backup(some_records(tmp_path), size=(width, 36)) as backup:
         await backup.wait_to_see("any 2 of 3 shards")

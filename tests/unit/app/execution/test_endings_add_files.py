@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
+from typing import get_args
 
 import pytest
-from pypdf import PdfWriter
 
 from ethernity.app.desk.execution.endings import RunStory, StoryAct
 from ethernity.app.desk.execution.outcome import (
@@ -17,20 +18,22 @@ from ethernity.app.desk.execution.outcome import (
     ending_from_error,
     ending_from_result,
 )
-from ethernity.app.desk.execution.progress import RunProgress
-from ethernity.app.desk.opening.open_backup import LoadedVersion, NewestAnswer, OpenBackupSnapshot
+from ethernity.app.desk.file_scan import InputMeasure
+from ethernity.app.desk.opening.open_backup import NewestAnswer, OpenBackupSnapshot
 from ethernity.app.desk.panels.add_ending import AddFilesStories, SheetsLeftStory
 from ethernity.app.desk.panels.add_facts import UpdateCount, update_count_key
 from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.models import PublishedExtensionResult
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import AddFilesExecutionResult, RecoverySheetCreationResult
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.backup_facts import SheetQuorum
 from ethernity.jobs.shared.events import CommandError
-from ethernity.jobs.shared.file_scan import InputMeasure
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
+from tests.support.opened_backup import open_snapshot
+from tests.support.runs import blank_pdf, button_actions, progress_at
 
 OUT = Path("/home/ada/backup-8d44f12960c1b7aa-update-03")
 SECRET = "zulu marmalade 4471"
@@ -45,23 +48,7 @@ QUORUM = SheetQuorum(required=2, total=3)
 
 
 def snapshot(newest: int = 2, mode: UpdateMode = UpdateMode.CUMULATIVE) -> OpenBackupSnapshot:
-    return OpenBackupSnapshot(
-        phase="open",
-        form="folder",
-        signatures="verified",
-        newest_works=True,
-        update_mode=mode if newest else None,
-        versions=tuple(
-            LoadedVersion(
-                index=index,
-                name=f"update {index:02}" if index else "original",
-                state="usable",
-                fingerprint=f"{index:064x}",
-                is_newest=index == newest,
-            )
-            for index in range(newest + 1)
-        ),
-    )
+    return open_snapshot(newest, update_mode=mode if newest else None)
 
 
 def stories(
@@ -71,9 +58,9 @@ def stories(
     answer: NewestAnswer = "fingerprint",
 ) -> AddFilesStories:
     state = AddFilesRequest(
+        inputs=RecoveryInputs(passphrase=SECRET),
         input_paths=[Path("/home/ada/records/tax.pdf")],
         output_dir=OUT,
-        passphrase=SECRET,
         create_recovery_sheets=sheets,
     )
     count = UpdateCount(
@@ -87,11 +74,7 @@ def stories(
     return AddFilesStories.of(state, opened or snapshot(), count, answer)
 
 
-def at(stage: str | None, **facts: object) -> RunProgress:
-    """The moment at which ``stage`` runs."""
-
-    index = STAGES.index(stage) if stage is not None else -1
-    return RunProgress(stages=STAGES, stage_index=index, **facts)
+at = partial(progress_at, STAGES)
 
 
 @pytest.fixture
@@ -105,10 +88,7 @@ def result(tmp_path: Path) -> AddFilesExecutionResult:
         recovery_document_path=tmp_path / "recovery-guide.pdf",
     )
     for path, pages in ((update.qr_document_path, 5), (update.recovery_document_path, 2)):
-        writer = PdfWriter()
-        for _ in range(pages):
-            writer.add_blank_page(width=100, height=100)
-        writer.write(path)
+        blank_pdf(path, pages)
     return AddFilesExecutionResult(executed=update)
 
 
@@ -124,10 +104,6 @@ def failure(
     **facts: object,
 ) -> RunFailure:
     return RunFailure(reason=reason, saved=saved, stage=stage, code=code, **facts)
-
-
-def acts(story: RunStory) -> list[StoryAct]:
-    return [button.act for button in story.buttons]
 
 
 def words(story: RunStory) -> list[tuple[str, str]]:
@@ -159,7 +135,7 @@ def test_a_finished_update_says_what_to_do_with_the_pages(result: AddFilesExecut
 
     assert story.title == "Update 03 is ready"
     assert story.sentence == "2 PDFs, 7 pages, all checked"
-    assert acts(story) == ["open_pdfs"]
+    assert button_actions(story) == ["open_pdfs"]
     assert {"open_pdfs", "test_pdfs", "copy_fingerprint"} <= story.offered
     assert words(story)[-1] == ("Keep it with the original", "01 and 02 only hold older versions")
     assert story.notes == ()
@@ -227,7 +203,7 @@ def test_new_sheets_that_were_not_made_are_made_alone(result: AddFilesExecutionR
         ("Update 03", "2 PDFs, 7 pages", "done"),
         ("3 new shards", "not made", "failed"),
     ]
-    assert acts(story) == ["only_sheets"]
+    assert button_actions(story) == ["only_sheets"]
     assert story.hint.startswith("Don't add the files again.")
     assert ending.task_is_over
     # How many sheets to make goes along, as the task is emptied by now.
@@ -259,7 +235,7 @@ def test_a_pdf_that_is_missing_is_looked_for_first(result: AddFilesExecutionResu
     assert story.title == "Update 03 is not complete"
     assert story.reason is not None
     assert story.reason.text == "recovery-guide.pdf is missing."
-    assert acts(story) == ["open_folder", "go_back"]
+    assert button_actions(story) == ["open_folder", "go_back"]
 
 
 def test_new_sheets_are_not_offered_when_the_update_is_not_complete_either(
@@ -272,21 +248,11 @@ def test_new_sheets_are_not_offered_when_the_update_is_not_complete_either(
 
     assert [part.state for part in story.outcomes] == ["failed", "failed"]
     assert story.error == f"Not created: no room for {SECRET}"
-    assert acts(story) == ["open_folder", "go_back"]
-
-
-KINDS: tuple[SuccessKind, ...] = (
-    "done",
-    "done_with_notes",
-    "done_uncounted",
-    "partly_done",
-    "save_unknown",
-    "saved_not_found",
-)
+    assert button_actions(story) == ["open_folder", "go_back"]
 
 
 @pytest.mark.parametrize("sheets", [False, True])
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", get_args(SuccessKind))
 def test_nothing_that_may_be_saved_is_offered_a_second_time(
     kind: SuccessKind, sheets: bool, result: AddFilesExecutionResult
 ) -> None:
@@ -302,7 +268,7 @@ def test_nothing_that_may_be_saved_is_offered_a_second_time(
     assert story.first_button == story.buttons[0].act
     if kind in ("save_unknown", "saved_not_found"):
         # Without it the app would empty the task, although nobody saw the update.
-        assert acts(story) == (
+        assert button_actions(story) == (
             ["go_back"] if kind == "saved_not_found" else ["open_folder", "go_back"]
         )
         assert story.buttons[-1].label == "Back to the files"
@@ -313,7 +279,7 @@ def test_nothing_that_may_be_saved_is_offered_a_second_time(
 def test_a_save_that_was_not_confirmed_is_looked_at_first(saved: SavedState) -> None:
     story = stories().failed(failure(saved=saved, stage="Save update"), at("Save update"))
 
-    assert acts(story) == ["open_folder", "go_back"]
+    assert button_actions(story) == ["open_folder", "go_back"]
     assert story.folder == OUT
     assert ("may be" in story.title) == (saved == "unknown")
     assert (story.reason is None) == (saved == "there")
@@ -354,7 +320,7 @@ def test_every_failure_has_a_reason_and_a_way_on(
     [(issue_codes.RUNTIME_ERROR, "choose_folder"), (issue_codes.ADD_FILES_NO_CHANGES, "go_back")],
 )
 def test_the_first_specific_code_decides_what_to_offer(code: str, first: StoryAct) -> None:
-    wrapper = AddFilesWorkflowError(code=code, message="worker stopped")
+    wrapper = AddFilesError(code=code, message="worker stopped")
     wrapper.__cause__ = CommandError(issue_codes.EXTENSION_PUBLISH_TARGET_INVALID, SECRET)
 
     ending = ending_from_error(
@@ -369,7 +335,7 @@ def test_a_backup_pdf_that_cannot_be_read_back_leads_to_larger_codes() -> None:
     broken = failure("document_unreadable", document="backup", stage="Create and check PDFs")
     story = stories().failed(broken, at("Create and check PDFs", document="backup"))
 
-    assert acts(story) == ["larger_codes", "try_again"]
+    assert button_actions(story) == ["larger_codes", "try_again"]
 
 
 def test_a_file_is_named_as_it_stands_in_the_list() -> None:
@@ -393,7 +359,7 @@ def test_stopping_keeps_the_update_folder_and_pdf_count() -> None:
 def test_a_stopped_run_can_start_again() -> None:
     story = stories().stopped(at("Create and check PDFs"))
 
-    assert acts(story) == ["go_back", "start_again"]
+    assert button_actions(story) == ["go_back", "start_again"]
     assert story.outcomes[0].text == "Nothing was saved"
 
 

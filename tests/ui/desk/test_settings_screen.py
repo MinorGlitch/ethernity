@@ -19,7 +19,7 @@ from ethernity.app.desk.preferences import (
     save_settings,
 )
 from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.samples import SMALLEST_WINDOW
 from tests.support.screens import BUILT_IN, OpenSettings, open_settings
 from tests.support.waiting import wait_for_the_test
@@ -29,17 +29,7 @@ BROKEN = BUILT_IN.replace('style = "sentinel"', 'style = "forge"').replace(
 )
 
 
-async def test_a_change_is_saved_and_untouched_tasks_follow(tmp_path: Path) -> None:
-    async with open_settings(tmp_path) as settings:
-        await settings.light("Paper size")
-        await settings.press("right")
-
-        await settings.wait_until_saved("page_size", "LETTER")
-        assert settings.desk.tasks.backup.paper_size == "LETTER"
-        await settings.wait_to_see("Letter", "saved")
-
-
-async def test_a_task_with_a_paper_of_its_own_keeps_it(tmp_path: Path) -> None:
+async def test_saved_paper_applies_only_to_tasks_without_a_choice(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         settings.desk.tasks.backup.paper_size = "A5"
         await settings.light("Paper size")
@@ -47,6 +37,8 @@ async def test_a_task_with_a_paper_of_its_own_keeps_it(tmp_path: Path) -> None:
 
         await settings.wait_until_saved("page_size", "LETTER")
         assert settings.desk.tasks.backup.paper_size == "A5"
+        assert settings.desk.tasks.kit.paper_size == "LETTER"
+        await settings.wait_to_see("Letter", "saved")
 
 
 async def test_quick_presses_all_count_and_the_last_one_is_saved(tmp_path: Path) -> None:
@@ -260,7 +252,7 @@ def held_saves(*, refused: int = 0) -> Iterator[tuple[Event, list[SettingsTaskSt
         number = len(begun)
         wait_for_the_test(go_on, "the save")
         if number == refused:
-            problem = TaskIssue(code="DISK_FULL", message="The disk is full.")
+            problem = JobIssue(code="DISK_FULL", message="The disk is full.")
             return SavedSettings(settings.not_saved_yet(), problem=problem)
         return save_settings(settings)
 
@@ -272,14 +264,19 @@ def held_saves(*, refused: int = 0) -> Iterator[tuple[Event, list[SettingsTaskSt
             go_on.set()
 
 
+@pytest.mark.parametrize("reopen", [False, True], ids=["still open", "reopened"])
 async def test_an_earlier_save_does_not_hide_that_the_last_change_is_unsaved(
     tmp_path: Path,
+    reopen: bool,
 ) -> None:
     async with open_settings(tmp_path) as settings:
         with held_saves(refused=2) as (go_on, begun):
             await settings.light("Paper size")
             await settings.press("right")
             await settings.desk.until(lambda: bool(begun), "the first save")
+            if reopen:
+                await leave_and_come_back(settings)
+                await settings.light("Paper size")
             await settings.press("right")
             go_on.set()
             await settings.wait_to_see("The disk is full.", "not saved")
@@ -338,26 +335,6 @@ async def leave_and_come_back(settings: OpenSettings) -> None:
     await settings.desk.until(lambda: settings.desk.open_task is None, "Home")
     await settings.press("comma")
     await settings.wait_to_see("not saved yet")
-
-
-async def test_a_save_from_before_leaving_does_not_hide_that_a_later_one_failed(
-    tmp_path: Path,
-) -> None:
-    async with open_settings(tmp_path) as settings:
-        with held_saves(refused=2) as (go_on, begun):
-            await settings.light("Paper size")
-            await settings.press("right")
-            await settings.desk.until(lambda: bool(begun), "the first save")
-            await leave_and_come_back(settings)
-            await settings.light("Paper size")
-            await settings.press("right")
-            go_on.set()
-            await settings.wait_to_see("The disk is full.", "not saved")
-
-            assert settings.app_has.values == begun[1].values
-            assert settings.app_has.save_pending
-            await settings.press("ctrl+c")
-            await settings.wait_to_see("Quit and lose this?", "unsaved settings")
 
 
 async def test_a_save_from_before_leaving_is_shown_as_saved_after_coming_back(

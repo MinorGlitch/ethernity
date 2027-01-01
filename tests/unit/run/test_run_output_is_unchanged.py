@@ -12,7 +12,6 @@ machine it ran on. ``tests/integration/test_run_output_real.py`` covers commands
 from __future__ import annotations
 
 import re
-from functools import cache
 from pathlib import Path
 
 import pytest
@@ -29,27 +28,11 @@ TERMINAL_WIDTH = 120
 HELP_WIDTH = 78  # What Click uses in a terminal of 80 columns or more.
 COMMAND_NAMES = [command.name for command in RUN_COMMANDS]
 
-PREVIEWS = [
-    "backup --input secret.txt --preview",
-    "restore --scan scans --passphrase words --output restored --preview",
-    # Add files opens the backup for its preview, and there is none here: a preview with a problem.
-    "add-files --scan scans --input secret.txt --passphrase words --allow-stale-head --preview",
-    "rebuild --backup-folder scans --passphrase words --output-dir rebuilt --allow-stale-head"
-    " --preview",
-    "replace-recovery-docs --scan scans --passphrase words --output-dir sheets --allow-stale-head"
-    " --preview",
-    "print-kit --output kit.pdf --preview",
+entries = re.split(r"^\$ ethernity run ", RECORDED_OUTPUT.read_text(encoding="utf-8"), flags=re.M)[
+    1:
 ]
-REFUSALS = [
-    "backup --yes",
-    "restore --yes",
-    "add-files --yes",
-    "rebuild --yes",
-    "replace-recovery-docs --yes",
-    "print-kit --output kit.txt --yes",
-]
-HELP = ["--help", *(f"{name} --help" for name in COMMAND_NAMES)]
-COMMANDS = [*HELP, "unknown-command", *PREVIEWS, *REFUSALS]
+RECORDS = dict(entry.split("\n", 1) for entry in entries)
+assert len(RECORDS) == len(entries), "Duplicate recorded command"
 
 
 @pytest.fixture(autouse=True)
@@ -64,17 +47,6 @@ def _same_terminal_everywhere(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     monkeypatch.setattr(output, "console", terminal)
 
 
-@cache
-def _recorded_output() -> dict[str, str]:
-    """Return the recorded output by command line, without the program name."""
-
-    text = RECORDED_OUTPUT.read_text(encoding="utf-8")
-    entries = re.split(r"^\$ ethernity run ", text, flags=re.MULTILINE)[1:]
-    records = dict(entry.split("\n", 1) for entry in entries)
-    assert len(records) == len(entries), "Duplicate recorded command"
-    return records
-
-
 def _run(command: str) -> str:
     """Return what a command prints on each stream, and how it ends."""
 
@@ -85,12 +57,18 @@ def _run(command: str) -> str:
     return printed.replace("\\", "/")
 
 
-@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("command", RECORDS)
 def test_command_prints_what_was_recorded(command: str) -> None:
-    assert _run(command) == _recorded_output()[command]
+    assert _run(command) == RECORDS[command]
 
 
 def test_every_command_has_a_recorded_help_preview_and_refusal() -> None:
-    assert [command.split()[0] for command in PREVIEWS] == COMMAND_NAMES
-    assert [command.split()[0] for command in REFUSALS] == COMMAND_NAMES
-    assert list(_recorded_output()) == COMMANDS
+    help_commands = ["--help", *(f"{name} --help" for name in COMMAND_NAMES)]
+    prefix = [*help_commands, "unknown-command"]
+    assert list(RECORDS)[: len(prefix)] == prefix
+    examples = [cmd.split() for cmd in list(RECORDS)[len(prefix) :]]
+    assert [args[0] for args in examples] == COMMAND_NAMES * 2
+    for args, flag in zip(
+        examples, ["--preview"] * len(COMMAND_NAMES) + ["--yes"] * len(COMMAND_NAMES), strict=True
+    ):
+        assert flag in args

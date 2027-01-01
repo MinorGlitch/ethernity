@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import unicodedata
 from pathlib import Path, PurePath
 
@@ -7,6 +8,15 @@ _ZERO_WIDTH_CATEGORIES = frozenset({"Mn", "Me", "Mc", "Cf"})
 _ZERO_WIDTH_JOINER = "\u200d"
 _EMOJI_PRESENTATION = "\ufe0f"
 _SOFT_HYPHEN = "\u00ad"
+
+
+def absolute_path(path: Path) -> Path:
+    """Return the full path without looking at the disk, so links in it stay as they are.
+
+    A home folder of somebody who isn't there ("~nobody") is taken for an ordinary name.
+    """
+
+    return Path(os.path.abspath(os.path.expanduser(path)))
 
 
 def display_path(path: PurePath | str, *, max_chars: int = 56) -> str:

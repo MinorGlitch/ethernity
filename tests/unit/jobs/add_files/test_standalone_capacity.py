@@ -20,13 +20,14 @@ from ethernity.extensions.chain import AuthenticatedExtensionChainLink, replay_a
 from ethernity.formats import document_codec, payload_codec
 from ethernity.formats.manifest import BackupFile
 from ethernity.jobs.add_files.capacity import require_rebuildable_result
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.scope import SelectedInputScope
 from ethernity.jobs.add_files.service import assess_add_files
 from ethernity.jobs.shared import issue_codes, standalone
 from ethernity.jobs.shared.backup import _prepare_backup_document
 from ethernity.jobs.shared.file_inputs import InputFile
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from tests.support.backups import auth_frame, encrypt_quickly, write_codes
 
 pytestmark = pytest.mark.slow
@@ -237,9 +238,10 @@ def test_assessment_rejects_overgrown_merged_state_without_publishing(tmp_path: 
     addition.write_bytes(added_bytes)
     assessment = assess_add_files(
         AddFilesRequest(
+            inputs=RecoveryInputs(
+                payloads_file=write_codes(tmp_path / "source.txt", frames), passphrase=PASSPHRASE
+            ),
             config_path=DEFAULT_CONFIG_PATH,
-            payloads_file=write_codes(tmp_path / "source.txt", frames),
-            passphrase=PASSPHRASE,
             expected_head_doc_hash=doc_hash.hex(),
             input_paths=[addition],
             base_dir=tmp_path,
@@ -248,7 +250,7 @@ def test_assessment_rejects_overgrown_merged_state_without_publishing(tmp_path: 
     )
     assert not assessment.ready
     assert assessment.issues[0].code == issue_codes.ADD_FILES_NOT_REBUILDABLE
-    assert assessment.issues[0].details["stage"] == "rebuild_capacity"
+    assert assessment.issues[0].section == "files"
     assert addition.read_bytes() == added_bytes
     assert sorted(path.name for path in tmp_path.iterdir()) == ["second.bin", "source.txt"]
 
@@ -305,12 +307,14 @@ def test_merged_state_is_checked_and_existing_oversized_chains_can_shrink() -> N
         root_chunking=DEFAULT_EXTENSION_CHUNKING_PROFILE,
     )
     oversized = build_extension(root, _scope("second.bin", second))
-    prepared = SimpleNamespace(signing_seed=SIGNING_SEED, encryption_passphrase=PASSPHRASE)
+    prepared = SimpleNamespace(
+        source=SimpleNamespace(signing_seed=SIGNING_SEED, passphrase=PASSPHRASE)
+    )
 
     # Both individual documents fit; the resulting standalone state does not.
     assert _capacity((BackupFile(path="first.bin", data=first, mtime=1),)) < SMALL_LIMIT
     assert _capacity((BackupFile(path="second.bin", data=second, mtime=1),)) < SMALL_LIMIT
-    with pytest.raises(AddFilesWorkflowError) as caught:
+    with pytest.raises(AddFilesError) as caught:
         require_rebuildable_result(prepared, oversized)
     assert caught.value.code == issue_codes.ADD_FILES_NOT_REBUILDABLE
     assert caught.value.details["stage"] == "rebuild_capacity"

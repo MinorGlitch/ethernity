@@ -6,14 +6,15 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.backup_edits import BackupEdits, passphrase_problem, set_own_passphrase
 from ethernity.app.desk.defaults import follow_saved_settings
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.screens.backup_choices import key_rows, option_rows, step_choice
 from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow, step_through
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.jobs.backup.request import BackupRequest, passphrase_problem
-from ethernity.jobs.shared.defaults import state_from_saved_defaults
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.defaults import request_from_saved_defaults
+from ethernity.jobs.shared.issues import JobIssue
 
 
 def _row(state: BackupRequest, key: str, settings: SettingsTaskState | None = None) -> ChoiceRow:
@@ -67,7 +68,7 @@ def test_a_new_backup_has_two_more_options() -> None:
 def test_fewer_sheets_than_needed_lowers_the_number_needed() -> None:
     state = BackupRequest()
 
-    assert step_choice(state, "sheets", -2, SettingsTaskState()) is None
+    assert step_choice(state, BackupEdits(), "sheets", -2, SettingsTaskState()) is None
 
     assert _shown(state, "sheets") == ("1", True, True, True)
     assert _shown(state, "needed") == ("1", False, False, True)
@@ -77,7 +78,7 @@ def test_without_sheets_the_guide_prints_the_passphrase() -> None:
     state = BackupRequest()
     assert _row(state, "passphrase").hint == "Lives in the shards, never shown"
 
-    assert state.set_sheet_count(0) is None
+    assert BackupEdits().set_sheet_count(state, 0) is None
 
     assert _shown(state, "sheets") == ("none", False, True, True)
     assert _shown(state, "needed") == ("none", False, False, True)
@@ -86,22 +87,24 @@ def test_without_sheets_the_guide_prints_the_passphrase() -> None:
 
 
 def test_the_most_sheets_there_can_be() -> None:
+    edits = BackupEdits()
     state = BackupRequest()
-    assert state.set_sheet_count(255) is None
+    assert edits.set_sheet_count(state, 255) is None
 
     assert not _row(state, "sheets").can_go_up
-    refused = step_choice(state, "sheets", 1, SettingsTaskState())
+    refused = step_choice(state, edits, "sheets", 1, SettingsTaskState())
 
     assert refused is not None
     assert _row(state, "sheets").value == "255"
 
 
 def test_a_step_back_to_the_start_is_no_change() -> None:
+    edits = BackupEdits()
     settings = SettingsTaskState()
     state = BackupRequest()
-    step_choice(state, "sheets", 1, settings)
-    step_choice(state, "needed", 1, settings)
-    step_choice(state, "passphrase", -1, settings)
+    step_choice(state, edits, "sheets", 1, settings)
+    step_choice(state, edits, "needed", 1, settings)
+    step_choice(state, edits, "passphrase", -1, settings)
     assert [row.changed for row in key_rows(state, settings)] == [
         True,
         True,
@@ -109,19 +112,19 @@ def test_a_step_back_to_the_start_is_no_change() -> None:
         False,
     ]
 
-    step_choice(state, "needed", -1, settings)
-    step_choice(state, "sheets", -1, settings)
-    step_choice(state, "passphrase", 1, settings)
+    step_choice(state, edits, "needed", -1, settings)
+    step_choice(state, edits, "sheets", -1, settings)
+    step_choice(state, edits, "passphrase", 1, settings)
 
     assert [row.changed for row in key_rows(state, settings)] == [False] * 4
 
 
 def test_your_own_passphrase_is_never_shown_nor_stepped_away() -> None:
     state = BackupRequest()
-    state.set_own_passphrase("correct horse battery")
+    set_own_passphrase(state, "correct horse battery")
 
     assert _shown(state, "passphrase") == ("your own", False, False, True)
-    refused = step_choice(state, "passphrase", -1, SettingsTaskState())
+    refused = step_choice(state, BackupEdits(), "passphrase", -1, SettingsTaskState())
 
     assert refused is not None
     assert state.passphrase == "correct horse battery"
@@ -141,20 +144,21 @@ def test_what_a_passphrase_may_be_is_told_before_it_is_stored(
 ) -> None:
     assert passphrase_problem(typed) == problem
     state = BackupRequest()
-    issue = state.set_own_passphrase(typed)
+    issue = set_own_passphrase(state, typed)
     assert (issue.message if issue else None) == problem
     assert state.passphrase == (None if problem else typed)
 
 
 def test_own_sheets_for_the_signing_key_have_their_own_numbers() -> None:
+    edits = BackupEdits()
     state = BackupRequest(input_paths=[Path("note.txt")])
-    state.set_sheet_count(5)
+    edits.set_sheet_count(state, 5)
 
-    assert step_choice(state, "signing_key", 1, SettingsTaskState()) is None
+    assert step_choice(state, edits, "signing_key", 1, SettingsTaskState()) is None
 
     assert _shown(state, "signing_key") == ("own shards", True, False, True)
     assert _shown(state, "signing_sheets") == ("5", True, True, False)
-    assert step_choice(state, "signing_sheets", -4, SettingsTaskState()) is None
+    assert step_choice(state, edits, "signing_sheets", -4, SettingsTaskState()) is None
     assert _shown(state, "signing_sheets") == ("1", False, True, True)
     assert _shown(state, "signing_needed") == ("1", False, False, True)
     assert not state.issues()
@@ -179,12 +183,13 @@ def test_saved_settings_are_the_start_not_a_change() -> None:
 
 
 def test_density_steps_and_comes_back_to_the_saved_one() -> None:
+    edits = BackupEdits()
     settings = SettingsTaskState.from_current(DEFAULT_CONFIG_PATH)
     state = BackupRequest()
 
-    step_choice(state, "qr_chunk_size", 1, settings)
+    step_choice(state, edits, "qr_chunk_size", 1, settings)
     denser = _row(state, "qr_chunk_size", settings)
-    step_choice(state, "qr_chunk_size", -1, settings)
+    step_choice(state, edits, "qr_chunk_size", -1, settings)
 
     assert (denser.value, denser.changed) == ("640 bytes", True)
     assert denser.hint == "Fewer pages, harder to scan"
@@ -196,32 +201,32 @@ def test_density_stops_at_the_displayed_limit(edge: int, step: int) -> None:
     state, settings = BackupRequest(qr_chunk_size=edge), SettingsTaskState()
     density = _row(state, "qr_chunk_size", settings)
     assert (density.can_go_down, density.can_go_up) == (step > 0, step < 0)
-    assert step_choice(state, "qr_chunk_size", step, settings) == CANNOT_STEP
+    assert step_choice(state, BackupEdits(), "qr_chunk_size", step, settings) == CANNOT_STEP
     assert state.qr_chunk_size == edge
 
 
 def test_a_folder_to_keep_paths_from_is_shown_by_its_name(tmp_path: Path) -> None:
     state = BackupRequest()
 
-    state.set_base_dir(tmp_path / "records")
+    state.base_dir = tmp_path / "records"
     row = _row(state, "base_dir")
-    state.set_base_dir(None)
+    state.base_dir = None
 
     assert (row.value, row.changed) == ("records", True)
     assert _row(state, "base_dir").value == "automatic"
 
 
 def test_a_folder_is_picked_not_stepped() -> None:
-    refused = step_choice(BackupRequest(), "base_dir", 1, SettingsTaskState())
+    refused = step_choice(BackupRequest(), BackupEdits(), "base_dir", 1, SettingsTaskState())
 
-    assert isinstance(refused, TaskIssue)
+    assert isinstance(refused, JobIssue)
 
 
 def test_the_name_of_a_folder_can_not_steer_the_terminal() -> None:
     state = BackupRequest()
     name = "tax\x1b]0;hi\x07es"
 
-    state.set_base_dir(Path("/records") / name)
+    state.base_dir = Path("/records") / name
 
     assert _row(state, "base_dir").value == "tax\ufffd]0;hi\ufffdes"
     assert state.base_dir is not None
@@ -242,10 +247,10 @@ def test_without_sheets_the_signing_key_stays_in_the_backup_when_settings_change
     started_with: str, numbers: tuple[int | None, int | None]
 ) -> None:
     before, after = _signing_settings(started_with), _signing_settings("sharded", *numbers)
-    state = state_from_saved_defaults(
+    state = request_from_saved_defaults(
         BackupRequest, {"input_paths": [Path("note.txt")]}, before.values, before.config_path
     )
-    assert state.set_sheet_count(0) is None
+    assert BackupEdits().set_sheet_count(state, 0) is None
 
     state = follow_saved_settings(state, before, after)
 
@@ -258,7 +263,7 @@ def test_without_sheets_the_signing_key_stays_in_the_backup_when_settings_change
 def test_without_sheets_a_backup_without_a_choice_for_the_signing_key_keeps_it_inside() -> None:
     state = BackupRequest(input_paths=[Path("note.txt")], signing_key_mode=None)
 
-    assert state.set_sheet_count(0) is None
+    assert BackupEdits().set_sheet_count(state, 0) is None
 
     assert state.signing_key_mode == "embedded"
 
@@ -267,14 +272,15 @@ def test_without_sheets_a_backup_without_a_choice_for_the_signing_key_keeps_it_i
 def test_a_signing_key_that_only_the_sheets_moved_still_follows_the_settings(
     started_with: str,
 ) -> None:
+    edits = BackupEdits()
     before = _signing_settings(started_with)
     after = _signing_settings("sharded" if started_with == "embedded" else "embedded")
-    state = state_from_saved_defaults(
+    state = request_from_saved_defaults(
         BackupRequest, {"input_paths": [Path("note.txt")]}, before.values, before.config_path
     )
-    state.set_sheet_count(0)
-    state.set_sheet_count(0)
-    state.set_sheet_count(3)
+    edits.set_sheet_count(state, 0)
+    edits.set_sheet_count(state, 0)
+    edits.set_sheet_count(state, 3)
     assert state.signing_key_mode == started_with
 
     state = follow_saved_settings(state, before, after)
@@ -283,13 +289,14 @@ def test_a_signing_key_that_only_the_sheets_moved_still_follows_the_settings(
 
 
 def test_a_signing_key_that_the_user_moved_stays_there_when_settings_change() -> None:
+    edits = BackupEdits()
     before, after = _signing_settings("sharded"), _signing_settings("sharded", 2, 5)
-    state = state_from_saved_defaults(
+    state = request_from_saved_defaults(
         BackupRequest, {"input_paths": [Path("note.txt")]}, before.values, before.config_path
     )
-    state.set_signing_key("embedded")
-    state.set_sheet_count(0)
-    state.set_sheet_count(3)
+    edits.set_signing_key(state, "embedded")
+    edits.set_sheet_count(state, 0)
+    edits.set_sheet_count(state, 3)
 
     state = follow_saved_settings(state, before, after)
 

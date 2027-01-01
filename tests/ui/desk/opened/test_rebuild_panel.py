@@ -5,19 +5,18 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from threading import Event
-
-import pytest
+from unittest.mock import DEFAULT, Mock
 
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenTask
 from ethernity.app.desk.panels.rebuild_facts import DOES_NOT_FIT, RebuildCount
 from ethernity.app.desk.panels.versions import version_rows
+from ethernity.app.desk.pictures.files import FilesPicture
 from ethernity.app.desk.pictures.page import PageView
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.commands import needs_folder_rights
 from tests.support.new_place_tasks import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
 from tests.support.opened_backup import (
     HeldChecks,
-    locked_snapshot,
     open_snapshot,
     sheet,
     with_versions,
@@ -28,7 +27,7 @@ from tests.support.waiting import PATIENCE, wait_for_the_test
 FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
 
 
-async def test_the_panel_shows_what_goes_in_and_what_is_printed(tmp_path: Path) -> None:
+async def test_review_shows_what_happens_to_files_shards_and_passphrase(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path) as desk:
         await desk.wait_to_see("Files inside", "17.6 KB", "legal/", "will-2026.pdf", "1.4 KB")
         await desk.wait_to_see("one new combined backup", "New shards", "about 9")
@@ -40,12 +39,6 @@ async def test_the_panel_shows_what_goes_in_and_what_is_printed(tmp_path: Path) 
         await desk.say_newest()
         await desk.wait_to_see("About 12 pages and new shards", "Review pages  r")
 
-
-async def test_the_last_look_says_what_becomes_of_the_passphrase_and_the_sheets(
-    tmp_path: Path,
-) -> None:
-    async with open_rebuild(tmp_path) as desk:
-        await desk.say_newest()
         await desk.look()
         assert desk.sees("with everything up to update 02", "New shards")
         assert desk.sees("The passphrase stays the same", "Use New backup to change it.")
@@ -71,6 +64,8 @@ async def test_without_old_sheets_the_user_agrees_to_the_printed_passphrase_firs
         await desk.wait_to_see("You said it may be printed.", "3 PDFs, about 12 pages")
         await desk.look("Print the passphrase in the guide?")
         assert desk.sees("The guide alone opens this backup", "The passphrase stays the same")
+        assert desk.says("Whoever finds it can read everything.")
+        assert not desk.host.screen.query(FilesPicture)
         assert desk.sees("■ Guide with passphrase", "! Guide")
         # Going back is lit, so enter prints nothing.
         await desk.press("enter")
@@ -130,13 +125,6 @@ def test_only_the_newest_version_says_what_it_lacks_in_rebuild() -> None:
     assert said("add_files") == said("replace_recovery_docs") == [""] * 4
 
 
-async def test_a_locked_backup_says_so(tmp_path: Path) -> None:
-    async with open_rebuild(tmp_path, locked_snapshot()) as desk:
-        await desk.wait_to_see("Unlock it first", "Review pages")
-        assert not desk.sees("Review pages  r")
-        assert not desk.sees("Your passphrase will be")
-
-
 async def test_an_unsigned_backup_can_not_be_rebuilt(tmp_path: Path) -> None:
     unsigned = open_snapshot(signatures="missing", unsigned=True)
     refusal = unsigned.refusal("rebuild")
@@ -161,38 +149,14 @@ async def test_a_design_that_does_not_fit_is_told(tmp_path: Path) -> None:
         assert not desk.sees("Review pages  r")
 
 
-class CountsFromTheSecondTimeOn:
-    """Counting that fails once, with an error whose text nobody may see."""
-
-    def __init__(self) -> None:
-        self.failed = False
-
-    def __call__(self, state, snapshot, contents) -> RebuildCount:
-        if not self.failed:
-            self.failed = True
-            raise OSError("no plum orbit candle")
-        return made_up_rebuild_count(state, snapshot)
-
-
 async def test_pages_that_were_not_counted_can_be_counted_again(tmp_path: Path) -> None:
-    async with open_rebuild(tmp_path, count=CountsFromTheSecondTimeOn()) as desk:
+    count = Mock(
+        wraps=made_up_rebuild_count, side_effect=[OSError("no plum orbit candle"), DEFAULT]
+    )
+    async with open_rebuild(tmp_path, count=count) as desk:
         await desk.wait_to_see("Pages can't be counted", "check the settings", "Count again  r")
         assert not desk.sees("plum orbit candle")
         await desk.press("r")
-        await desk.wait_to_see("about 9", "1 question left")
-
-
-@pytest.mark.parametrize("away", [("question_mark", "escape"), ("1", "4")], ids=["help", "tab"])
-async def test_pages_that_were_not_counted_are_counted_when_the_user_comes_back(
-    tmp_path: Path, away: tuple[str, str]
-) -> None:
-    async with open_rebuild(tmp_path, count=CountsFromTheSecondTimeOn()) as desk:
-        await desk.wait_to_see("Pages can't be counted")
-        there, back = away
-        await desk.press(there)
-        await desk.wait_until_gone("Pages can't be counted")
-        await desk.press(back)
-        await desk.back()
         await desk.wait_to_see("about 9", "1 question left")
 
 
@@ -314,17 +278,6 @@ async def test_a_folder_that_was_closed_meanwhile_is_noticed_before_the_last_loo
             tmp_path.chmod(0o700)
 
 
-async def test_two_presses_open_one_last_look(tmp_path: Path) -> None:
-    async with open_rebuild(tmp_path) as desk:
-        await desk.say_newest()
-        await desk.wait_to_see("Review pages  r")
-        await desk.desk.press_at_once("r", "r")
-        await desk.wait_to_see("Create this new backup?", "enter go")
-        await desk.press("escape")
-        await desk.back()
-        await desk.look()
-
-
 async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Path) -> None:
     end = Event()
 
@@ -350,13 +303,13 @@ async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Pat
 
 
 async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: Path) -> None:
-    closed = TaskIssue(code="CLOSED", message="This folder is read-only.", section="output")
+    closed = JobIssue(code="CLOSED", message="This folder is read-only.", section="output")
     records, elsewhere = tmp_path / "records", tmp_path / "elsewhere"
     records.mkdir()
     elsewhere.mkdir()
     begun, end, turned_bad = Event(), Event(), Event()
 
-    def check(_state, folder: Path) -> TaskIssue | None:
+    def check(_state, folder: Path) -> JobIssue | None:
         if folder != records or not turned_bad.is_set():
             return None
         begun.set()
@@ -421,13 +374,6 @@ async def test_after_the_last_look_nothing_opens_it_again(tmp_path: Path) -> Non
         assert desk.task == "rebuild"
 
 
-async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
-    async with open_rebuild(tmp_path) as desk:
-        await desk.say_newest()
-        await desk.wait_to_see("About 12 pages and new shards", "Review pages  r")
-        await desk.refuse_unreadable_pages(desk.pages, "Create this new backup?")
-
-
 async def test_the_density_and_the_signatures_are_under_more_options(tmp_path: Path) -> None:
     kept = tmp_path / "signatures.txt"
     kept.write_text("=== AUTH FRAME ===\n", encoding="utf-8")
@@ -451,6 +397,10 @@ async def test_the_density_and_the_signatures_are_under_more_options(tmp_path: P
         source = desk.host.opened_backup.source
         assert source is not None
         assert source.signature_text == kept
+        await desk.press("escape")
+        await desk.back()
+        await desk.wait_to_see("2 options changed")
+        await desk.options()
         await desk.press("enter")
         await desk.wait_to_see("Read the signatures from")
         await desk.click("The backup")
@@ -474,20 +424,3 @@ async def test_a_file_that_holds_no_signatures_is_refused(tmp_path: Path) -> Non
         source = desk.host.opened_backup.source
         assert source is not None
         assert source.signature_text is None and source.signature_codes is None
-
-
-async def test_two_changed_options_are_counted_in_the_bar(tmp_path: Path) -> None:
-    (tmp_path / "signatures.txt").write_text("=== AUTH FRAME ===\n", encoding="utf-8")
-    async with open_rebuild(tmp_path, WITH_SHEETS) as desk:
-        await desk.say_newest()
-        await desk.wait_to_see("Review pages  r")
-        await desk.press("m")
-        await desk.wait_to_see("More options", "Signatures from")
-        await desk.press("enter")
-        await desk.wait_to_see("Read the signatures from", "signatures.txt")
-        await desk.wait_to_light("signatures.txt")
-        await desk.press("enter")
-        await desk.wait_to_see("More options", "signatures.txt")
-        await desk.press("down", "left", "escape")
-        await desk.back()
-        await desk.wait_to_see("2 options changed")

@@ -18,9 +18,9 @@ from ethernity.config import (
 )
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.defaults import request_from_saved_defaults
 from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY, SheetQuorum
-from ethernity.jobs.shared.defaults import state_from_saved_defaults
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 # Keeps the setup away for one start. Programs that drive the app set it.
 NO_SETUP_ENV = "ETHERNITY_NO_SETUP"
@@ -110,12 +110,12 @@ class SetupAnswers:
     def example_backup(self, design: str) -> BackupRequest:
         """A new backup on the chosen paper, in one of the designs, with nothing in it yet."""
 
-        backup = state_from_saved_defaults(
+        backup = request_from_saved_defaults(
             BackupRequest, {}, self.usual.values, self.usual.config_path
         )
         return backup.model_copy(update={"paper_size": self.paper, "design": design})
 
-    def to_save(self, answered: frozenset[SetupStep]) -> SettingsTaskState | TaskIssue:
+    def to_save(self, answered: frozenset[SetupStep]) -> SettingsTaskState | JobIssue:
         """The settings with these answers in them. The other questions keep the usual answer.
 
         Saving them also says that the setup is done.
@@ -129,18 +129,18 @@ class SetupAnswers:
         settings = self.usual.with_words(words)
         # The usual sheets need no numbers of their own, just as after a skip.
         if "sheets" in answered and self.sheets != _usual_sheets(self.usual):
-            if not isinstance(settings, TaskIssue):
+            if not isinstance(settings, JobIssue):
                 settings = settings.with_number("backup_shard_count", str(self.sheets.total))
-            if not isinstance(settings, TaskIssue):
+            if not isinstance(settings, JobIssue):
                 settings = settings.with_number("backup_shard_threshold", str(self.sheets.required))
-        if isinstance(settings, TaskIssue):
+        if isinstance(settings, JobIssue):
             return settings
         names = frozenset(_SAVED_NAMES[step] for step in answered)
         return settings.model_copy(update={"setup_answers": names})
 
 
 def _usual_sheets(settings: SettingsTaskState) -> SheetQuorum:
-    backup = state_from_saved_defaults(BackupRequest, {}, settings.values, settings.config_path)
+    backup = request_from_saved_defaults(BackupRequest, {}, settings.values, settings.config_path)
     return backup.facts().recovery or RECOMMENDED_RECOVERY
 
 

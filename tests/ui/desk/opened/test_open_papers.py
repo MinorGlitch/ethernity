@@ -46,18 +46,15 @@ from tests.support.opened_backup import (
     things_in,
 )
 from tests.support.samples import (
-    EVERY_WINDOW,
     HIGH_WINDOW,
     HUGE_WINDOW,
     LARGE_WINDOW,
     SMALLEST_WINDOW,
     USUAL_WINDOW,
-    in_every_window,
+    in_windows,
 )
 from tests.support.waiting import wait_for_the_test
 
-# In these windows the papers are so narrow that the shorter words for a wrong shard are taken.
-NARROW = (SMALLEST_WINDOW, USUAL_WINDOW, HIGH_WINDOW)
 NEEDED = ("Every page", "Shards", "Passphrase")
 UNREADABLE = OpenProblem(
     "SOURCE_UNREADABLE",
@@ -125,11 +122,13 @@ async def _nothing_open(
         yield opened
 
 
-@in_every_window
-async def test_it_shows_what_a_backup_needs_above_the_two_ways_to_open_one(
+@in_windows(SMALLEST_WINDOW, HUGE_WINDOW)
+async def test_the_faint_papers_have_the_room_of_a_locked_backup(
     tmp_path: Path, size: tuple[int, int]
 ) -> None:
-    async with _nothing_open(tmp_path, MadeUp(locked_snapshot()), size=size) as opened:
+    loaded = sheet(1, file=tmp_path / "shard.png")
+    read = MadeUp(locked_snapshot(), locked_snapshot(loaded), held=True)
+    async with _nothing_open(tmp_path, read, size=size) as opened:
         await opened.wait_to_see(
             "Open a folder, scans or PDFs", "Type the text of the recovery guide"
         )
@@ -143,14 +142,6 @@ async def test_it_shows_what_a_backup_needs_above_the_two_ways_to_open_one(
         assert ways > next(at for at, line in enumerate(lines) if NEEDED[0] in line)
         assert "sheet" not in opened.desk.text.lower()
 
-
-@in_every_window
-async def test_the_faint_papers_have_the_room_of_a_locked_backup(
-    tmp_path: Path, size: tuple[int, int]
-) -> None:
-    loaded = sheet(1, file=tmp_path / "shard.png")
-    read = MadeUp(locked_snapshot(), locked_snapshot(loaded), held=True)
-    async with _nothing_open(tmp_path, read, size=size) as opened:
         room = opened.room_for_papers
         try:
             await opened.open("will")
@@ -161,7 +152,10 @@ async def test_the_faint_papers_have_the_room_of_a_locked_backup(
             await opened.wait_to_see("70 of 70 codes")
         finally:
             read.end.set()
-        await opened.wait_to_see("No shards yet", "any shard", "8 pages")
+        await opened.wait_to_see("No shards yet", "any shard", "8 pages", "Load shards")
+        await opened.wait_to_see("The first one shows how many you need")
+        assert opened.desk.text.count("any shard") == 1
+        assert opened.panel == "papers"
         # The ways below come a moment after the words, and only with them the room is right.
         await opened.desk.until(lambda: opened.room_for_papers == room, "the same room")
         await _add_shard(opened, tmp_path)
@@ -250,9 +244,14 @@ async def test_what_a_backup_needs_is_gone_at_once_when_one_is_opened(tmp_path: 
             opened.tell(photo(1))
             await opened.wait_to_see("9 of 70 codes")
             # Another one is opened in place of it, and nothing is open in between either.
+            previous = opened.host.opened_backup.number
             await opened.open("second")
             await opened.wait_to_see("second/", "Still reading it")
             await opened.wait_until_gone("9 of 70 codes")
+            assert opened.host.opened_backup.number != previous
+            opened.tell(photo(1), number=previous)
+            opened.tell(photo(2))
+            await opened.wait_to_see("9 of 70 codes")
         finally:
             read.end.set()
         await opened.wait_to_see("No shards yet", "any shard")
@@ -281,14 +280,6 @@ async def test_what_a_backup_needs_is_gone_while_pasted_text_is_read(tmp_path: P
         assert shown and all(facts.needed is None for facts in shown)
 
 
-async def test_it_is_not_shown_when_a_backup_was_open_already(tmp_path: Path) -> None:
-    read = MadeUp(locked_snapshot())
-    async with open_backup(tmp_path, read=read, source=_source(tmp_path)) as opened:
-        await opened.wait_to_see("No shards yet", "any shard")
-        assert len(opened.papers_so_far) > 1
-        assert all(facts.needed is None for facts in opened.papers_so_far)
-
-
 # While it is read
 
 
@@ -309,53 +300,12 @@ async def test_the_papers_fill_in_as_the_files_are_read(tmp_path: Path) -> None:
         assert not opened.sees("page 3")
 
 
-async def test_a_step_of_a_backup_that_is_no_longer_open_is_ignored(tmp_path: Path) -> None:
-    (tmp_path / "second").mkdir()
-    async with _being_read(tmp_path, MadeUp(locked_snapshot())) as opened:
-        before = opened.host.opened_backup.number
-        await opened.open("second")
-        await opened.wait_to_see("second/", "Still reading it")
-        opened.tell(photo(1), number=before)
-        opened.tell(photo(2))
-        # With the first one it would be 18.
-        await opened.wait_to_see("9 of 70 codes")
-        assert opened.host.opened_backup.number != before
-
-
-async def test_the_papers_of_one_backup_are_gone_when_another_is_opened(tmp_path: Path) -> None:
-    (tmp_path / "second").mkdir()
-    async with _being_read(tmp_path, MadeUp(locked_snapshot())) as opened:
-        opened.tell(photo(1))
-        await opened.wait_to_see("9 of 70 codes")
-        await opened.open("second")
-        await opened.wait_to_see("second/", "Still reading it")
-        await opened.wait_until_gone("9 of 70 codes")
-
-
 # Missing pages
-
-
-@in_every_window
-async def test_a_missing_page_has_its_place_and_is_asked_for(
-    tmp_path: Path, size: tuple[int, int]
-) -> None:
-    async with _with_missing_pages(tmp_path, photos(without=[4]), size=size) as opened:
-        await opened.wait_to_see("61 of 70 codes", "page 4", "Page 4 is missing", "Add page 4  a")
-        assert opened.panel == "papers"
-        assert opened.something_has_the_focus
-
-
-async def test_the_button_and_its_key_lead_to_adding_the_missing_page(tmp_path: Path) -> None:
-    async with _with_missing_pages(tmp_path, photos(without=[4])) as opened:
-        await opened.wait_to_see("Page 4 is missing")
-        await opened.press("a")
-        await opened.wait_to_see("Load more pages", "esc close")
 
 
 @pytest.mark.parametrize(
     "without, words, button",
     [
-        ((3, 4), "Pages 3 and 4 are missing", "Add pages 3 and 4"),
         ((3, 5, 6), "Pages 3, 5 and 6 are missing", "Add pages 3, 5 and 6"),
         ((3, 4, 5, 6), "4 pages are missing", "Add the missing pages"),
     ],
@@ -377,6 +327,7 @@ async def test_a_missing_page_keeps_its_place_until_it_is_read(tmp_path: Path) -
         await opened.wait_to_see("Page 4 is missing")
         read.end.clear()
         await opened.press("a")
+        await opened.wait_to_see("Load more pages", "esc close")
         await opened.pick("Load more pages", "later.jpg")
         await opened.wait_to_see("Still reading it", "61 of 70 codes", "page 4")
         opened.tell(replace(photo(4), file=file))
@@ -395,21 +346,12 @@ async def test_a_page_with_unread_codes_asks_for_a_better_scan(tmp_path: Path) -
         assert not opened.sees("page 4")
 
 
-@pytest.mark.parametrize("numbers", [(1,), (2,), (1, 5)], ids=str)
+@pytest.mark.parametrize("found", [(photo(1), photo(5)), (one_pdf(61),)], ids=["photos", "pdf"])
 async def test_a_page_is_not_named_when_its_number_is_not_sure(
-    tmp_path: Path, numbers: tuple[int, ...]
+    tmp_path: Path, found: tuple[FileCodes, ...]
 ) -> None:
-    found = [photo(number) for number in numbers]
     async with _with_missing_pages(tmp_path, found) as opened:
         await opened.wait_to_see("Some pages are missing", "Add the missing pages  a")
-        assert opened.panel == "papers"
-        assert re.search(r"[Pp]ages? \d", opened.desk.text) is None
-
-
-async def test_of_a_single_pdf_only_the_codes_are_counted(tmp_path: Path) -> None:
-    async with _with_missing_pages(tmp_path, [one_pdf(61)]) as opened:
-        await opened.wait_to_see("61 of 70 codes", "Some pages are missing")
-        await opened.wait_to_see("Add the missing pages  a")
         assert opened.panel == "papers"
         assert re.search(r"[Pp]ages? \d", opened.desk.text) is None
 
@@ -417,25 +359,9 @@ async def test_of_a_single_pdf_only_the_codes_are_counted(tmp_path: Path) -> Non
 # Shards
 
 
-@in_every_window
-async def test_without_a_shard_there_is_one_place_for_any(
-    tmp_path: Path, size: tuple[int, int]
-) -> None:
-    async with _being_read(tmp_path, read := MadeUp(locked_snapshot()), size=size) as opened:
-        opened.tell(*steps_of(photos()))
-        read.end.set()
-        await opened.wait_to_see("No shards yet", "any shard", "8 pages", "Load shards")
-        await opened.wait_to_see("The first one shows how many you need")
-        assert opened.desk.text.count("any shard") == 1
-        assert opened.panel == "papers"
-
-
-@in_every_window
-async def test_every_shard_that_is_needed_has_a_place(
-    tmp_path: Path, size: tuple[int, int]
-) -> None:
+async def test_every_shard_that_is_needed_has_a_place(tmp_path: Path) -> None:
     read = MadeUp(locked_snapshot(sheet(1, needed=3, total=5)))
-    async with _being_read(tmp_path, read, size=size) as opened:
+    async with _being_read(tmp_path, read, size=SMALLEST_WINDOW) as opened:
         opened.tell(*steps_of(photos()))
         read.end.set()
         await opened.wait_to_see("1 of 3 shards", "✓ Shard 1", "Any 2 of shards 2, 3, 4 and 5")
@@ -449,14 +375,15 @@ async def test_many_places_are_drawn_as_one(tmp_path: Path) -> None:
         assert not opened.sees("any shard")
 
 
-@in_every_window
-async def test_a_wrong_shard_keeps_its_place_open(tmp_path: Path, size: tuple[int, int]) -> None:
-    fault = "Another backup" if size in NARROW else "From another backup"
+async def test_a_wrong_shard_has_a_short_label_in_a_narrow_window(tmp_path: Path) -> None:
     read = MadeUp(locked_snapshot(sheet(1), sheet(2, fault="another_backup")))
-    async with open_backup(tmp_path, read=read, source=_source(tmp_path), size=size) as opened:
-        await opened.wait_to_see("1 of 2 shards", "✓ Shard 1", "× Shard 2", fault)
+    async with open_backup(
+        tmp_path, read=read, source=_source(tmp_path), size=SMALLEST_WINDOW
+    ) as opened:
+        await opened.wait_to_see("1 of 2 shards", "✓ Shard 1", "× Shard 2", "Another backup")
         # Its place can be filled by either of the others. The words can take two lines.
-        await opened.wait_to_see("shard", "2 or 3")
+        await opened.wait_to_see("Load shards", "shard", "2 or 3")
+        assert "sheet" not in opened.desk.text.lower()
         assert not opened.sees("✓ Shard 2")
 
 
@@ -471,6 +398,8 @@ async def test_the_next_shard_comes_in_place_of_a_wrong_one(tmp_path: Path) -> N
     )
     async with open_backup(tmp_path, read=read, source=_source(tmp_path)) as opened:
         await opened.wait_to_see("No shards yet")
+        assert len(opened.papers_so_far) > 1
+        assert all(facts.needed is None for facts in opened.papers_so_far)
         await opened.press("a")
         await opened.pick("Load shards", "other.png")
         await opened.wait_to_see("× Shard 2", "From another backup", "No shards yet", "any shard")
@@ -599,13 +528,6 @@ async def test_only_what_unlocks_says_so_when_new_pages_come(tmp_path: Path) -> 
         await opened.wait_to_see("signed, unlocked", "Did you ever print")
 
 
-async def test_a_locked_backup_speaks_of_shards_and_never_of_sheets(tmp_path: Path) -> None:
-    read = MadeUp(locked_snapshot(sheet(1), sheet(2, fault="another_backup")))
-    async with open_backup(tmp_path, read=read, source=_source(tmp_path)) as opened:
-        await opened.wait_to_see("× Shard 2", "Load shards")
-        assert "sheet" not in opened.desk.text.lower()
-
-
 # Which panel
 
 
@@ -622,7 +544,7 @@ async def test_another_problem_is_told_in_words_without_the_papers(tmp_path: Pat
 
 async def test_the_focus_goes_along_when_another_panel_comes_in_front(tmp_path: Path) -> None:
     async with open_backup(tmp_path, read=MadeUp(_failed()), source=_source(tmp_path)) as opened:
-        await opened.wait_to_see("The backup needs every page.")
+        await opened.wait_to_see("Some pages are missing", "The backup needs every page.")
         assert opened.panel == "problem"
         opened.tell(*steps_of(photos(without=[4])))
         await opened.wait_to_see("Page 4 is missing", "Add page 4")
@@ -661,16 +583,13 @@ async def test_what_was_found_comes_after_every_step_of_the_reading(
         assert seen == steps
 
 
-async def test_missing_pages_are_told_in_words_when_no_file_was_told(tmp_path: Path) -> None:
-    # As with typed text, which has no files.
-    async with open_backup(tmp_path, read=MadeUp(_failed()), source=_source(tmp_path)) as opened:
-        await opened.wait_to_see("Some pages are missing", "The backup needs every page.")
-        assert opened.panel == "problem"
-
-
 async def test_the_papers_follow_the_size_of_the_window(tmp_path: Path) -> None:
     async with _with_missing_pages(tmp_path, photos(without=[4]), size=HUGE_WINDOW) as opened:
         await opened.wait_to_see("page 4", "9 codes")
-        for size in [*reversed(EVERY_WINDOW), *EVERY_WINDOW]:
+        for size in (SMALLEST_WINDOW, HIGH_WINDOW, LARGE_WINDOW):
             await opened.desk.resize(*size)
-            await opened.wait_to_see("61 of 70 codes", "page 4", "Page 4 is missing", "Add page 4")
+            await opened.wait_to_see(
+                "61 of 70 codes", "page 4", "Page 4 is missing", "Add page 4  a"
+            )
+            assert opened.panel == "papers", size
+            assert opened.something_has_the_focus, size

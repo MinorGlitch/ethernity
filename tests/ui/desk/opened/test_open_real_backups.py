@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
-from ethernity.app.desk.panels.task import TaskPanel
+from ethernity.app.desk.panels.task import OpenedPanel
+from ethernity.qr import scan as qr_scan
 from tests.support.backups import PASSPHRASE, small_backup, write_codes, write_scans
-from tests.support.counting import CountedScans, count_scans
+from tests.support.counting import count_scans
 from tests.support.opened_backup import open_backup
 
 
@@ -20,8 +23,8 @@ async def test_a_folder_of_scans_opens_with_the_typed_passphrase(tmp_path: Path)
         await opened.wait_to_see("will/", "signed, locked", "Unlock it first")
         await opened.type_passphrase()
         await opened.wait_to_see("signed, unlocked", "original", "update 01", "newest you loaded")
-        assert opened.tasks.restore.source_paths == [tmp_path / "will"]
-        assert opened.tasks.restore.passphrase == PASSPHRASE
+        assert opened.tasks.restore.inputs.source_paths == [tmp_path / "will"]
+        assert opened.tasks.restore.inputs.passphrase == PASSPHRASE
         assert opened.sees(small_backup(updates=1).original.fingerprint[:8])
 
 
@@ -68,7 +71,7 @@ async def test_the_text_of_the_guide_can_be_pasted(tmp_path: Path) -> None:
         await opened.wait_to_see("pasted text", "signed, locked")
         await opened.type_passphrase()
         await opened.wait_to_see("signed, unlocked")
-        assert opened.tasks.restore.recovery_text == text
+        assert opened.tasks.restore.inputs.recovery_text == text
 
 
 async def test_a_text_file_with_codes_opens_too(tmp_path: Path) -> None:
@@ -76,7 +79,7 @@ async def test_a_text_file_with_codes_opens_too(tmp_path: Path) -> None:
     async with open_backup(tmp_path) as opened:
         await opened.open("codes.txt")
         await opened.wait_to_see("codes.txt", "signed, locked")
-        assert opened.tasks.restore.payloads_file == tmp_path / "codes.txt"
+        assert opened.tasks.restore.inputs.payloads_file == tmp_path / "codes.txt"
 
 
 async def test_a_wrong_page_says_so_and_another_one_can_be_chosen(tmp_path: Path) -> None:
@@ -111,36 +114,25 @@ async def test_a_sheet_of_another_backup_is_not_used(tmp_path: Path) -> None:
         assert not opened.sees("From another")
 
 
-async def test_a_missing_page_can_be_added(tmp_path: Path) -> None:
+async def test_a_missing_page_can_be_added_with_one_scan_per_file(tmp_path: Path) -> None:
     folder = write_scans(tmp_path / "will", page=small_backup().signed)
     (folder / "page-2.png").rename(tmp_path / "found.png")
-    async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
-        # No printed page holds one code, so which page is missing is not known.
-        await opened.wait_to_see("2 of 3 codes", "Some pages are missing", "Add the missing pages")
-        assert not opened.sees("page 2")
-        await opened.press("a")
-        await opened.pick("Load more pages", "found.png")
-        await opened.wait_to_see("signed, locked", "✓ Backup", "No shards yet")
-        assert not opened.sees("Some pages")
-
-
-@pytest.fixture
-def scans(monkeypatch: pytest.MonkeyPatch) -> CountedScans:
-    return count_scans(monkeypatch)
-
-
-async def test_a_page_is_looked_at_and_then_added_with_one_scan_of_each_file(
-    tmp_path: Path, scans: CountedScans
-) -> None:
-    folder = write_scans(tmp_path / "will", page=small_backup().signed)
-    (folder / "page-2.png").rename(tmp_path / "found.png")
-    async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
-        await opened.wait_to_see("Some pages are missing", "Add the missing pages")
-        await opened.press("a")
-        await opened.pick("Load more pages", "found.png")
-        await opened.wait_to_see("signed, locked")
-    names = ("page-1.png", "page-3.png", "page-4.png", "found.png")
-    assert scans.counts == dict.fromkeys(names, 1)
+    # Count the actual disposable workers, including the first look at the new page.
+    with mock.patch.object(
+        qr_scan, "_scan_one_path_disposable", wraps=qr_scan._scan_one_path_disposable
+    ) as scan:
+        async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
+            # No printed page holds one code, so which page is missing is not known.
+            await opened.wait_to_see(
+                "2 of 3 codes", "Some pages are missing", "Add the missing pages"
+            )
+            assert not opened.sees("page 2")
+            await opened.press("a")
+            await opened.pick("Load more pages", "found.png")
+            await opened.wait_to_see("signed, locked", "✓ Backup", "No shards yet")
+            assert not opened.sees("Some pages")
+    expected = [folder / f"page-{n}.png" for n in (1, 3, 4)] + [tmp_path / "found.png"]
+    assert Counter(call.args[0] for call in scan.call_args_list) == Counter(expected)
 
 
 @pytest.mark.parametrize("name", ["page-0.png", "page-2b.png", "zz.png"])
@@ -180,12 +172,12 @@ async def test_sheets_that_do_not_suffice_leave_an_open_backup_open(tmp_path: Pa
         await opened.press("a")
         await opened.pick("Load shards", "second.txt")
         await opened.wait_to_see("The passphrase still opens", "Found 2 of the 3 shards")
-        assert opened.tasks.rebuild.passphrase == PASSPHRASE
+        assert opened.tasks.rebuild.inputs.passphrase == PASSPHRASE
         await opened.press("a")
         await opened.pick("Load shards", "third.txt")
         # This line is only there when the task can use the backup.
         await opened.wait_to_see("signed, unlocked", "one new combined backup")
-        assert opened.tasks.rebuild.passphrase is None
+        assert opened.tasks.rebuild.inputs.passphrase is None
 
 
 async def test_the_scan_of_a_shard_whose_file_is_gone_is_forgotten(
@@ -202,7 +194,7 @@ async def test_the_scan_of_a_shard_whose_file_is_gone_is_forgotten(
 
         async def load(shard: Path) -> None:
             opened.host.opened_backup.load_sheets([shard])
-            opened.screen.post_message(TaskPanel.BackupChanged())
+            opened.screen.post_message(OpenedPanel.BackupChanged())
             await opened.desk.until(
                 lambda: opened.host.opened_backup.snapshot is not None, "the reading"
             )

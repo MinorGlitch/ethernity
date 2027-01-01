@@ -20,7 +20,8 @@ from ethernity.app.desk.opening.read_files import (
     ReadFiles,
     ReadStep,
 )
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet, SheetFault, SheetKind
+from ethernity.app.desk.opening.sheets import CheckedSheet, SheetFault
+from ethernity.jobs.shared.backup_facts import SheetKind
 
 DOCUMENT, STRANGER = b"document", b"stranger"
 TOTAL = 70
@@ -140,27 +141,33 @@ def of_kind(facts: PapersFacts, *kinds: str) -> list[Paper]:
 
 
 @pytest.mark.parametrize(
-    ("missing", "fact"),
+    ("missing", "fact", "asked"),
     [
-        ([], "70 of 70 codes"),
-        ([1], "66 of 70 codes"),
-        ([4], "61 of 70 codes"),
-        ([4, 6], "52 of 70 codes"),
-        ([9], "67 of 70 codes"),
-        ([8, 9], "58 of 70 codes"),
-        ([1, 9], "63 of 70 codes"),
-        ([2, 3, 4], "43 of 70 codes"),
-        ([3, 5, 6], "43 of 70 codes"),
-        ([3, 4, 5, 6, 9], "31 of 70 codes"),
+        ([], "70 of 70 codes", None),
+        ([1], "66 of 70 codes", Asked("Page 1 is missing", "Add page 1")),
+        ([4], "61 of 70 codes", Asked("Page 4 is missing", "Add page 4")),
+        ([4, 6], "52 of 70 codes", Asked("Pages 4 and 6 are missing", "Add pages 4 and 6")),
+        ([9], "67 of 70 codes", Asked("Page 9 is missing", "Add page 9")),
+        ([1, 9], "63 of 70 codes", Asked("Pages 1 and 9 are missing", "Add pages 1 and 9")),
+        (
+            [2, 3, 4],
+            "43 of 70 codes",
+            Asked("Pages 2, 3 and 4 are missing", "Add pages 2, 3 and 4"),
+        ),
+        ([2, 3, 4, 6], "34 of 70 codes", Asked("4 pages are missing", "Add the missing pages")),
+        ([3, 4, 5, 6, 9], "31 of 70 codes", Asked("5 pages are missing", "Add the missing pages")),
     ],
     ids=str,
 )
-def test_a_missing_page_leaves_a_gap_where_it_belongs(missing: list[int], fact: str) -> None:
-    among_them = shard_file(shard(1))
-
-    facts = missing_papers(*photos(*missing), among_them)
-
+def test_missing_pages_leave_a_gap_and_name_the_pages_to_add(
+    missing: list[int], fact: str, asked: Asked | None
+) -> None:
+    facts = missing_papers(*photos(*missing), shard_file(shard(1)))
     assert facts.fact == fact
+    assert facts.asked == asked
+    if missing:
+        assert (facts.title, facts.wrong, facts.gathered) == ("Pages", True, False)
+
     assert row(facts.papers) == [
         *(f"page {n}" if n in missing else f"IMG_{n}" for n in range(1, 10)),
         "shard-1",
@@ -191,33 +198,21 @@ def test_the_signature_is_no_code_of_the_page_that_has_it() -> None:
     assert part.words == ("2 of 3",)
 
 
-def test_a_better_scan_of_the_same_page_makes_it_whole() -> None:
-    better = FileCodes(Path("again.jpg"), 9, photo(5).documents)
+def test_rescanning_one_page_keeps_its_number_and_counts_its_codes_once() -> None:
+    again = FileCodes(Path("again.jpg"), 9, photo(5).documents)
+    read = after(*photos(), again)
+    facts = papers_facts(read, locked(), stage="locked")
+    assert facts.pages == 9
+    assert row(facts.papers) == [f"IMG_{number}" for number in range(1, 10)]
 
-    facts = missing_papers(*photos(5), photo(5, codes=7), better)
+    busy = papers_facts(read.after(Began(again.file)), None, stage="reading")
+    assert [paper.number for paper in busy.papers if paper.state == "reading"] == [5]
 
-    # Two photos of the same page are one page.
-    assert [paper.number for paper in facts.papers] == list(range(1, 10))
-    assert facts.fact == "70 of 70 codes"
-    assert {paper.tone for paper in facts.papers} == {"good"}
-    assert facts.asked is None
-
-
-@pytest.mark.parametrize(
-    ("missing", "asked"),
-    [
-        ([4], Asked("Page 4 is missing", "Add page 4")),
-        ([4, 6], Asked("Pages 4 and 6 are missing", "Add pages 4 and 6")),
-        ([2, 3, 4], Asked("Pages 2, 3 and 4 are missing", "Add pages 2, 3 and 4")),
-        ([2, 3, 4, 6], Asked("4 pages are missing", "Add the missing pages")),
-    ],
-    ids=str,
-)
-def test_missing_pages_are_asked_for_by_their_numbers(missing: list[int], asked: Asked) -> None:
-    facts = missing_papers(*photos(*missing))
-
-    assert facts.asked == asked
-    assert (facts.title, facts.wrong, facts.gathered) == ("Pages", True, False)
+    repaired = missing_papers(*photos(5), photo(5, codes=7), again)
+    assert [paper.number for paper in repaired.papers] == list(range(1, 10))
+    assert repaired.fact == "70 of 70 codes"
+    assert {paper.tone for paper in repaired.papers} == {"good"}
+    assert repaired.asked is None
 
 
 def test_a_missing_page_is_asked_for_before_a_better_scan_of_another() -> None:
@@ -384,15 +379,6 @@ def test_the_pages_of_a_backup_and_its_update_are_counted_together() -> None:
     assert papers_facts(after(*photos(), *update[:1]), locked(), stage="locked").pages == 0
 
 
-def test_two_photos_of_one_page_count_as_one() -> None:
-    again = FileCodes(Path("again.jpg"), 9, photo(5).documents)
-
-    facts = papers_facts(after(*photos(), again), locked(), stage="locked")
-
-    assert facts.pages == 9
-    assert row(facts.papers) == [f"IMG_{number}" for number in range(1, 10)]
-
-
 def test_two_photos_that_each_have_a_part_make_a_page_whole() -> None:
     parts = [
         photo_of("top", *PAGES[4][:6], total=TOTAL),
@@ -403,14 +389,6 @@ def test_two_photos_that_each_have_a_part_make_a_page_whole() -> None:
 
     assert row(facts.papers)[4] == "top"
     assert {paper.tone for paper in facts.papers} == {"good"}
-
-
-def test_a_page_is_being_read_while_any_photo_of_it_is() -> None:
-    again = FileCodes(Path("again.jpg"), 9, photo(5).documents)
-
-    facts = papers_facts(after(*photos(), again, Began(again.file)), None, stage="reading")
-
-    assert [paper.number for paper in facts.papers if paper.state == "reading"] == [5]
 
 
 @pytest.mark.parametrize(
@@ -449,10 +427,6 @@ def test_one_pdf_says_only_how_many_codes_it_has() -> None:
     assert [paper.words[0] for paper in facts.papers] == ["61 codes"]
 
 
-def test_nothing_is_asked_for_when_no_code_of_these_pages_is_missing() -> None:
-    assert missing_papers(*photos()).asked is None
-
-
 def test_a_photo_without_codes_says_so() -> None:
     (page, holiday) = missing_papers(photo(1), FileCodes(Path("holiday.jpg"))).papers
 
@@ -465,7 +439,10 @@ def test_a_photo_without_codes_says_so() -> None:
 
 def test_the_photos_lie_in_a_row_and_fill_in_one_by_one() -> None:
     files = [photo_name(number) for number in (1, 2, 3)]
-    read = after(Expected(tuple(files)), photo(1), Began(photo_name(2)))
+    read = after(Expected(tuple(files)))
+    start = papers_facts(read, None, stage="reading")
+    assert (start.title, start.fact) == ("Reading", "")
+    read = read.after(photo(1)).after(Began(photo_name(2)))
 
     facts = papers_facts(read, None, stage="reading")
 
@@ -480,21 +457,13 @@ def test_the_photos_lie_in_a_row_and_fill_in_one_by_one() -> None:
     assert facts.places == ()
 
 
-def test_nothing_is_counted_before_the_first_code() -> None:
-    facts = papers_facts(after(Expected((photo_name(1),))), None, stage="reading")
-
-    assert (facts.title, facts.fact) == ("Reading", "")
-
-
-def test_pages_that_are_still_to_come_are_not_called_missing() -> None:
+def test_only_a_known_gap_stays_while_the_missing_page_is_read() -> None:
     facts = papers_facts(after(*photos(4)), None, stage="reading")
 
     assert of_kind(facts, "gap") == []
     assert facts.asked is None
     assert not facts.wrong
 
-
-def test_the_gap_stays_while_the_missing_page_is_read() -> None:
     read = after(*photos(4), Began(photo_name(4)))
 
     before = papers_facts(read, None, stage="reading", pages_were_missing=True)

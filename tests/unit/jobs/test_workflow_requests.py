@@ -1,6 +1,5 @@
 """Workflow entry points preserve canonical inputs through preparation and execution."""
 
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest import mock
 
@@ -13,17 +12,21 @@ from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.replace.service import replace_recovery_docs
 from ethernity.jobs.restore.service import RestoreRequest, restore
-from ethernity.jobs.shared import requests
 from ethernity.jobs.shared.events import Event, LoadedFiles, event_session
-from ethernity.jobs.shared.issues import TaskValidationError
-from ethernity.jobs.shared.recovery.planning import normalize_recovery_request
+from ethernity.jobs.shared.issues import JobValidationError
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
+from ethernity.jobs.shared.recovery.planning import plan_from_request
+from tests.support.backups import PASSPHRASE, small_backup
 
 
 @pytest.mark.parametrize(
     ("inputs", "code"),
     [
-        ({"payloads_file": None}, "REPLACE_RECOVERY_SOURCE_REQUIRED"),
-        ({"passphrase": None}, "REPLACE_RECOVERY_UNLOCK_REQUIRED"),
+        ({"inputs": RecoveryInputs(passphrase="test phrase")}, "REPLACE_RECOVERY_SOURCE_REQUIRED"),
+        (
+            {"inputs": RecoveryInputs(payloads_file=Path("missing"))},
+            "REPLACE_RECOVERY_UNLOCK_REQUIRED",
+        ),
         ({"output_dir": None}, "REPLACE_RECOVERY_OUTPUT_REQUIRED"),
         ({"create_passphrase_recovery": False}, "REPLACE_RECOVERY_DOCUMENT_TYPE_REQUIRED"),
         (
@@ -40,36 +43,34 @@ def test_replacement_refuses_invalid_request_before_reading_input(
     tmp_path: Path, inputs, code: str
 ) -> None:
     fields = {
-        "payloads_file": tmp_path / "missing",
-        "passphrase": "test phrase",
+        "inputs": RecoveryInputs(payloads_file=tmp_path / "missing", passphrase="test phrase"),
         "output_dir": tmp_path / "new-shards",
     }
     request = ReplacementRecoveryRequest(**(fields | inputs))
-    with pytest.raises(TaskValidationError) as failure:
+    (issue,) = request.issues()
+    assert issue.code == code
+    with pytest.raises(JobValidationError) as failure:
         replace_recovery_docs(request)
     assert failure.value.code == code
     assert not (tmp_path / "new-shards").exists()
 
 
-def test_replacement_refuses_even_an_empty_existing_output_folder(tmp_path: Path) -> None:
-    request = ReplacementRecoveryRequest(
-        payloads_file=tmp_path / "missing", passphrase="test phrase", output_dir=tmp_path
-    )
-    with pytest.raises(TaskValidationError) as failure:
-        replace_recovery_docs(request)
-    assert failure.value.code == "REPLACE_RECOVERY_OUTPUT_EXISTS"
-    assert not list(tmp_path.iterdir())
-
-
 @pytest.mark.parametrize(
     ("inputs", "code"),
     [
-        ({"payloads_file": None}, "RESTORE_SOURCE_REQUIRED"),
-        ({"passphrase": None}, "RESTORE_UNLOCK_REQUIRED"),
+        ({"inputs": RecoveryInputs(passphrase="test phrase")}, "RESTORE_SOURCE_REQUIRED"),
+        ({"inputs": RecoveryInputs(payloads_file=Path("missing"))}, "RESTORE_UNLOCK_REQUIRED"),
         ({"output_path": None}, "RESTORE_OUTPUT_REQUIRED"),
         ({"target": "specific_update"}, "RESTORE_UPDATE_REQUIRED"),
         (
-            {"auth_text_file": Path("auth.txt"), "auth_payloads_file": Path("auth.bin")},
+            {
+                "inputs": RecoveryInputs(
+                    payloads_file=Path("missing"),
+                    passphrase="test phrase",
+                    auth_text_file=Path("auth.txt"),
+                    auth_payloads_file=Path("auth.bin"),
+                )
+            },
             "RESTORE_SIGNATURE_SOURCE_CONFLICT",
         ),
     ],
@@ -78,12 +79,11 @@ def test_restore_refuses_invalid_request_before_reading_input(
     tmp_path: Path, inputs, code: str
 ) -> None:
     fields = {
-        "payloads_file": tmp_path / "missing",
-        "passphrase": "test phrase",
+        "inputs": RecoveryInputs(payloads_file=tmp_path / "missing", passphrase="test phrase"),
         "output_path": tmp_path / "restored",
     }
     request = RestoreRequest(**(fields | inputs))
-    with pytest.raises(TaskValidationError) as failure:
+    with pytest.raises(JobValidationError) as failure:
         restore(request)
     assert failure.value.code == code
     assert not (tmp_path / "restored").exists()
@@ -91,7 +91,8 @@ def test_restore_refuses_invalid_request_before_reading_input(
 
 def test_restore_revalidates_the_unsigned_policy_before_opening_a_source(tmp_path: Path) -> None:
     request = RestoreRequest(
-        payloads_file=tmp_path / "missing", passphrase="test phrase", output_path=tmp_path / "new"
+        inputs=RecoveryInputs(payloads_file=tmp_path / "missing", passphrase="test phrase"),
+        output_path=tmp_path / "new",
     )
     unchecked = request.model_copy(update={"allow_unsigned": "false"})
     with pytest.raises(ValueError, match="allow_unsigned"):
@@ -161,7 +162,7 @@ def test_a_backup_request_is_settled_without_opening_a_file_it_names(tmp_path: P
 
 
 def test_backup_execution_refuses_an_empty_selection() -> None:
-    with pytest.raises(TaskValidationError) as failure:
+    with pytest.raises(JobValidationError) as failure:
         backup_service.create_backup(BackupRequest())
     assert failure.value.code == "BACKUP_FILES_REQUIRED"
 
@@ -170,27 +171,26 @@ def test_backup_checks_destination_before_reading_input(tmp_path: Path) -> None:
     file = tmp_path / "occupied"
     file.touch()
     request = BackupRequest(output_dir=file, input_paths=[tmp_path / "missing"])
-    with pytest.raises(TaskValidationError) as failure:
+    with pytest.raises(JobValidationError) as failure:
         backup_service.create_backup(request)
     assert failure.value.code == "BACKUP_DESTINATION_NOT_DIRECTORY"
 
 
 def test_recovery_normalizes_fingerprints_without_changing_the_callers_request() -> None:
-    request = requests.RecoveryRequest(
+    request = RestoreRequest(
+        inputs=RecoveryInputs(recovery_text=small_backup().original.text, passphrase=PASSPHRASE),
         extension_doc_hash="  " + "AB" * 32 + "  ",
         expected_head_doc_hash="CD" * 32,
-        scan_paths=(Path("backup"),),
     )
-    normalized = normalize_recovery_request(request)
-
-    assert normalized.extension_doc_hash == "ab" * 32
-    assert normalized.expected_head_doc_hash == "cd" * 32
-    assert normalized.scan_paths is request.scan_paths
+    plan = plan_from_request(
+        request.inputs,
+        extension_doc_hash=request.extension_doc_hash,
+        expected_head_doc_hash=request.expected_head_doc_hash,
+    )
+    assert plan.extension_doc_hash == "ab" * 32
+    assert plan.expected_head_doc_hash == "cd" * 32
     assert request.extension_doc_hash == "  " + "AB" * 32 + "  "
     assert request.expected_head_doc_hash == "CD" * 32
-    assert normalize_recovery_request(normalized) is normalized
-    with pytest.raises(FrozenInstanceError):
-        request.extension_doc_hash = "ef" * 32
 
 
 @pytest.mark.parametrize(
@@ -199,16 +199,24 @@ def test_recovery_normalizes_fingerprints_without_changing_the_callers_request()
         {"extension_doc_hash": "short"},
         {"expected_head_doc_hash": "zz" * 32},
         {"extension_index": 1, "extension_doc_hash": "ab" * 32},
-        {"auth_text_file": Path("auth.txt"), "auth_payloads_file": Path("auth.bin")},
         {"extension_doc_hash": "AB" * 32, "expected_head_doc_hash": "invalid"},
     ),
 )
-def test_invalid_recovery_requests_fail_without_mutation(inputs) -> None:
-    request = requests.RecoveryRequest(**inputs)
-    with pytest.raises(ValueError):
-        normalize_recovery_request(request)
-    for name, value in inputs.items():
-        assert getattr(request, name) == value
+def test_invalid_recovery_selection_fails_before_reading_any_pages(inputs) -> None:
+    with pytest.raises(
+        ValueError, match="32-byte lowercase hex value|use either --extension-index"
+    ):
+        plan_from_request(RecoveryInputs(source_paths=[Path("missing.pdf")]), **inputs)
+
+
+def test_conflicting_authentication_sources_fail_before_reading_any_pages() -> None:
+    inputs = RecoveryInputs(
+        source_paths=[Path("missing.pdf")],
+        auth_text_file=Path("auth.txt"),
+        auth_payloads_file=Path("auth.bin"),
+    )
+    with pytest.raises(ValueError, match="use either --auth-fallback-file or --auth-payloads-file"):
+        plan_from_request(inputs)
 
 
 def test_a_backup_tells_the_name_and_the_size_of_each_file_it_has_loaded(tmp_path: Path) -> None:

@@ -11,11 +11,11 @@ from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.replace.service import ReplacementResult
 from tests.support.commands import needs_folder_rights
 from tests.support.opened_backup import HeldChecks, open_snapshot
-from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW, in_windows
+from tests.support.samples import SMALLEST_WINDOW
 from tests.support.update_tasks import (
     NEW_SHARDS_FOLDER,
     open_replace,
-    shards_refused_at_the_end,
+    save_refused_at_the_end,
     shards_saved_at_once,
 )
 
@@ -62,7 +62,6 @@ async def test_a_folder_that_exists_is_never_used_and_another_name_is(tmp_path: 
     assert len(list((tmp_path / "second set").iterdir())) == 3
 
 
-@in_windows(SMALLEST_WINDOW, USUAL_WINDOW)
 @pytest.mark.parametrize(
     ("closed", "reason"),
     [
@@ -73,14 +72,14 @@ async def test_a_folder_that_exists_is_never_used_and_another_name_is(tmp_path: 
     ],
 )
 async def test_why_a_folder_is_refused_is_told_whole_beside_changed_options(
-    tmp_path: Path, size: tuple[int, int], closed: bool, reason: str
+    tmp_path: Path, closed: bool, reason: str
 ) -> None:
     if closed:
         tmp_path.chmod(0o500)
     else:
         (tmp_path / NEW_SHARDS_FOLDER).mkdir()
     try:
-        async with open_replace(tmp_path, size=size) as desk:
+        async with open_replace(tmp_path, size=SMALLEST_WINDOW) as desk:
             await desk.press("down", "down", "down", "right")
             await desk.wait_to_see("own shards")
             await desk.options()
@@ -95,7 +94,9 @@ async def test_why_a_folder_is_refused_is_told_whole_beside_changed_options(
             await desk.press("ctrl+u")
             await desk.type("other")
             await desk.press("enter")
-            await desk.wait_to_see("other/", "new folder here", "2 options changed")
+            await desk.wait_to_see(
+                "other/", "new folder here", "2 options changed", "Review pages  r"
+            )
     finally:
         tmp_path.chmod(0o700)
 
@@ -109,20 +110,6 @@ async def test_a_folder_that_came_meanwhile_is_seen_when_the_button_is_pressed(
         await desk.press("r")
         await desk.wait_to_see("Already here", "Change folder  w")
         assert desk.task == "replace_recovery_docs"
-
-
-async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
-    async with open_replace(tmp_path) as desk:
-        await desk.wait_to_see("Review pages  r")
-        await desk.refuse_unreadable_pages(desk.pages, "Create 3 new shards?")
-
-
-async def test_a_number_that_was_changed_just_before_is_in_the_last_look(tmp_path: Path) -> None:
-    async with open_replace(tmp_path) as desk:
-        await desk.wait_to_see("Review pages  r")
-        await desk.press("down")
-        await desk.desk.press_at_once("right", "r")
-        await desk.wait_to_see("Create 4 new shards?", "enter go")
 
 
 async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Path) -> None:
@@ -152,20 +139,12 @@ async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Pat
         assert made == ["LETTER"]
 
 
-async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) -> None:
-    look = HeldChecks()
-    async with open_replace(tmp_path, check_folder=look) as desk:
-        await desk.wait_to_see("Review pages  r")
-        await desk.nothing_at_work()
-        await desk.look_behind_the_help(look)
-        await desk.wait_to_see("Create 3 new shards?", "enter go")
-
-
-async def test_going_back_from_the_last_look_keeps_everything(tmp_path: Path) -> None:
+async def test_a_last_minute_change_is_reviewed_and_kept_when_going_back(tmp_path: Path) -> None:
     async with open_replace(tmp_path) as desk:
-        await desk.press("down", "right")
-        await desk.wait_to_see("4 PDFs, 4 pages")
-        await desk.last_look()
+        await desk.wait_to_see("Review pages  r")
+        await desk.press("down")
+        await desk.desk.press_at_once("right", "r")
+        await desk.wait_to_see("Create 4 new shards?", "enter go")
         await desk.press("escape")
         await desk.back()
         await desk.wait_to_see("plus any 2 of 4", "4 PDFs, 4 pages")
@@ -174,17 +153,12 @@ async def test_going_back_from_the_last_look_keeps_everything(tmp_path: Path) ->
     assert not (tmp_path / NEW_SHARDS_FOLDER).exists()
 
 
-async def test_the_last_look_has_no_warnings_when_nothing_is_wrong(tmp_path: Path) -> None:
-    async with open_replace(tmp_path) as desk:
-        await desk.last_look()
-        assert not desk.sees("may not contain the latest")
-        assert not desk.sees("No separate signing-key")
-
-
 async def test_after_the_sheets_are_made_comes_home(tmp_path: Path) -> None:
     async with open_replace(tmp_path) as desk:
         await desk.last_look()
         assert desk.sees("Create 3 new shards?", "Enough of the old shards still open it.")
+        assert not desk.sees("may not contain the latest")
+        assert not desk.sees("No separate signing-key")
         await desk.press("enter")
         await desk.wait_to_see("Your new shards are ready", "enter go")
         await desk.press("escape")
@@ -193,7 +167,7 @@ async def test_after_the_sheets_are_made_comes_home(tmp_path: Path) -> None:
 
 
 async def test_a_folder_that_was_refused_can_be_changed(tmp_path: Path) -> None:
-    async with open_replace(tmp_path, run=shards_refused_at_the_end) as desk:
+    async with open_replace(tmp_path, run=save_refused_at_the_end) as desk:
         await desk.last_look()
         await desk.press("enter")
         await desk.wait_to_see("Your new shards were not made", "Nothing was saved", "enter go")

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.opened_backup import locked_snapshot, sheet, with_files, with_versions
 from tests.support.samples import (
     DOUBLE_WINDOW,
@@ -28,7 +28,7 @@ _WITH_PHOTOS = MANY_FILES | {"photos/summer.jpg": 70_000, "photos/winter.jpg": 8
 LACKING = with_versions(MANY_FILES, _WITH_PHOTOS, MANY_FILES | {"will-2026.pdf": 5_000})
 # Down to the folder with the letters, into it, and to one of them.
 _LETTERS = (*["down"] * 4, "right", *["down"] * 5)
-FULL = TaskIssue(
+FULL = JobIssue(
     code="SAVE_FOLDER_NOT_EMPTY", message="there are files in it already", section="output"
 )
 

@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ethernity.app.desk.opening.backup_snapshot import files_with, scans_in
+from ethernity.app.desk.opening.backup_snapshot import files_with
 from ethernity.app.desk.opening.open_backup import (
     OpenBackup,
     OpenBackupSnapshot,
@@ -33,20 +33,18 @@ from ethernity.app.desk.printing.page_plan import (
     PagesDoNotFit,
 )
 from ethernity.app.desk.readiness import Readiness, WayOut, cannot_save
+from ethernity.app.desk.task_types import ReplaceEdits
 from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceKind, ChoiceRow, ChoiceSteps
 from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.shared.backup import backup_config
-from ethernity.jobs.shared.backup_facts import SheetQuorum
+from ethernity.jobs.shared.backup_facts import SheetKind, SheetQuorum
 from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.file_summary import format_count
 from ethernity.jobs.shared.issues import (
-    TaskIssue,
+    JobIssue,
 )
 from ethernity.jobs.shared.output_checks import check_save_folder
-from ethernity.jobs.shared.recovery.recovery_inputs import (
-    SheetKind,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,7 +130,7 @@ def printable_again(
         return None
     if kind == "passphrase":
         # Beside a passphrase the task gets no sheets.
-        loaded = bool(state.recovery_documents or state.recovery_payload_files)
+        loaded = bool(state.inputs.recovery_documents or state.inputs.recovery_payload_files)
     else:
         loaded = bool(files_with(snapshot.sheets, kind))
     return SheetSet(SheetQuorum(count.needed, count.total), count.others, True) if loaded else None
@@ -157,9 +155,11 @@ class SheetChoices:
     options: tuple[ChoiceRow, ...]
 
 
-def replace_choices(state: ReplacementRecoveryRequest, opened: OpenBackup) -> SheetChoices:
+def replace_choices(
+    state: ReplacementRecoveryRequest, opened: OpenBackup, edits: ReplaceEdits
+) -> SheetChoices:
     sheets = new_sheets(state, opened.snapshot)
-    steps = _steps(state, opened.snapshot, sheets)
+    steps = _steps(state, opened.snapshot, sheets, edits)
     printed, signing = steps["print"].current, steps["signing_key"].current
     missing = printable_again(state, opened.snapshot, "passphrase")
     missing_keys = printable_again(state, opened.snapshot, "signing_key")
@@ -291,16 +291,19 @@ _SOURCES = {
 
 
 def step_replace_choice(
-    state: ReplacementRecoveryRequest, opened: OpenBackup, key: str, step: int
-) -> TaskIssue | None:
+    state: ReplacementRecoveryRequest, opened: OpenBackup, edits: ReplaceEdits, key: str, step: int
+) -> JobIssue | None:
     """Move a choice to a value after (1) or before (-1) the one it has."""
 
-    steps = _steps(state, opened.snapshot, new_sheets(state, opened.snapshot)).get(key)
+    steps = _steps(state, opened.snapshot, new_sheets(state, opened.snapshot), edits).get(key)
     return CANNOT_STEP if steps is None else steps.go(step)
 
 
 def _steps(
-    state: ReplacementRecoveryRequest, snapshot: OpenBackupSnapshot | None, sheets: NewSheets
+    state: ReplacementRecoveryRequest,
+    snapshot: OpenBackupSnapshot | None,
+    sheets: NewSheets,
+    edits: ReplaceEdits,
 ) -> dict[str, ChoiceSteps]:
     recovery, signing = sheets.recovery, sheets.signing
     can_change = recovery is not None and not recovery.again
@@ -328,9 +331,15 @@ def _steps(
             print_again,
         ),
         "sheets": ChoiceSteps(
-            range(1, MAX_SHARES + 1) if can_change else (), total, state.set_sheet_count
+            range(1, MAX_SHARES + 1) if can_change else (),
+            total,
+            lambda count: edits.set_sheet_count(state, count),
         ),
-        "needed": ChoiceSteps(range(1, total + 1) if can_change else (), needed, state.set_needed),
+        "needed": ChoiceSteps(
+            range(1, total + 1) if can_change else (),
+            needed,
+            lambda value: edits.set_needed(state, value),
+        ),
         "signing_key": ChoiceSteps(
             range(_NONE, _how_many(printable_again(state, snapshot, "signing_key")) + 1),
             _step_of(signing),
@@ -368,7 +377,7 @@ def new_sheets_folder(state: ReplacementRecoveryRequest, start: Path) -> Path:
     return state.output_dir or start / "replacement-recovery-docs"
 
 
-def check_new_sheets_folder(path: Path) -> TaskIssue | None:
+def check_new_sheets_folder(path: Path) -> JobIssue | None:
     """Tell what is wrong with the folder. It has to be new. Call it from a worker."""
 
     return check_save_folder(path, must_be_new=True)
@@ -379,7 +388,7 @@ class CountedSheets:
     """How many pages the sheets have, or why that can't be told."""
 
     plan: PagePlan
-    problem: TaskIssue | None = None
+    problem: JobIssue | None = None
 
     @property
     def can_be_tried_again(self) -> bool:
@@ -398,7 +407,7 @@ def count_new_sheets(state: ReplacementRecoveryRequest, sheets: NewSheets) -> Co
             config,
             recovery=recovery.quorum if recovery is not None else None,
             signing_recovery=signing.quorum if signing is not None else None,
-            own_passphrase=state.passphrase,
+            own_passphrase=state.inputs.passphrase,
         ).sheet_pages()
     except PagesDoNotFit:
         return CountedSheets(sheets.plan(), _DO_NOT_FIT)
@@ -408,12 +417,12 @@ def count_new_sheets(state: ReplacementRecoveryRequest, sheets: NewSheets) -> Co
     return CountedSheets(sheets.plan(pages))
 
 
-_DO_NOT_FIT = TaskIssue(
+_DO_NOT_FIT = JobIssue(
     code="REPLACE_RECOVERY_SHEETS_DO_NOT_FIT",
     message="Doesn't fit this design",
     section="recovery",
 )
-_NOT_COUNTED = TaskIssue(
+_NOT_COUNTED = JobIssue(
     code="REPLACE_RECOVERY_SHEETS_NOT_COUNTED",
     message="Pages can't be counted",
     section="recovery",
@@ -423,7 +432,7 @@ _NOT_COUNTED = TaskIssue(
 def replace_readiness(
     sheets: NewSheets,
     counted: CountedSheets | None,
-    folder_check: TaskIssue | None,
+    folder_check: JobIssue | None,
     *,
     asks_newest: bool,
 ) -> Readiness:
@@ -467,10 +476,11 @@ def replace_to_run(
     recovery, signing = _step_of(sheets.recovery), _step_of(sheets.signing)
     run.passphrase_replacement_count = recovery if recovery > _NEW_SET else None
     run.signing_key_replacement_count = signing if signing > _NEW_SET else None
-    if signing > _NEW_SET:
-        # Reprinting needs the signing scans as explicit inputs to the old set.
-        old = scans_in(files_with(snapshot.sheets, "signing_key"))
-        run.signing_key_recovery_documents = [path for path in run.source_paths if path in old]
-        run.source_paths = [path for path in run.source_paths if path not in old]
+    if signing <= _NEW_SET and run.signing_key_recovery_documents:
+        # A single scan can contain both kinds of sheet. For a new set, read
+        # all documents on those pages. Reprints need explicit signing sheets.
+        pages = [*run.inputs.source_paths, *run.signing_key_recovery_documents]
+        run.inputs = run.inputs.model_copy(update={"source_paths": pages})
+        run.signing_key_recovery_documents = []
     look_for_sheets_among_pages(run)
     return run

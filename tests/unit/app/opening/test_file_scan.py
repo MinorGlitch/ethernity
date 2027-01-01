@@ -19,15 +19,7 @@ from ethernity.app.desk.file_rows import (
     name_problem,
     with_shares,
 )
-from ethernity.app.desk.screens import backup_files
-from ethernity.core.bounds import MAX_DECOMPRESSED_PAYLOAD_BYTES, MAX_MANIFEST_FILES
-from ethernity.core.execution_control import (
-    ExecutionControl,
-    OperationCancelled,
-    execution_session,
-)
-from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.shared.file_scan import (
+from ethernity.app.desk.file_scan import (
     InputMeasure,
     MarkLookup,
     add_mark,
@@ -36,6 +28,14 @@ from ethernity.jobs.shared.file_scan import (
     measure_inputs,
     remove_mark,
 )
+from ethernity.app.desk.screens import backup_files
+from ethernity.core.bounds import MAX_DECOMPRESSED_PAYLOAD_BYTES, MAX_MANIFEST_FILES
+from ethernity.core.execution_control import (
+    ExecutionControl,
+    OperationCancelled,
+    execution_session,
+)
+from ethernity.jobs.backup.request import BackupRequest
 
 
 def _write(path: Path, size: int = 1) -> Path:
@@ -123,17 +123,12 @@ def test_more_than_2048_files_says_too_many(tmp_path: Path) -> None:
     assert (measure.problem, measure.complete) == ("too_many_files", False)
 
 
-def test_an_empty_folder_has_nothing_to_back_up(tmp_path: Path) -> None:
-    (tmp_path / "legal" / "old").mkdir(parents=True)
+def test_an_empty_folder_is_only_a_problem_when_there_are_no_files(tmp_path: Path) -> None:
+    folder = tmp_path / "legal"
+    (folder / "old").mkdir(parents=True)
+    assert measure_input(folder).problem == "empty"
 
-    assert measure_input(tmp_path / "legal").problem == "empty"
-
-
-def test_an_empty_folder_beside_a_file_is_no_problem(tmp_path: Path) -> None:
-    (tmp_path / "legal").mkdir()
-
-    measure = measure_inputs((tmp_path / "legal", _write(tmp_path / "codes.txt")))
-
+    measure = measure_inputs((folder, _write(tmp_path / "codes.txt")))
     assert (measure.files, measure.problem) == (1, None)
 
 
@@ -420,18 +415,16 @@ def test_the_flat_list_limits_readable_files_before_merging_with_open_folders(
     assert [(row.name, row.size) for row in rows] == [("a", 6), ("b", 6)]
 
 
-def test_marking_a_folder_takes_over_the_marks_inside_it(tmp_path: Path) -> None:
-    deed = tmp_path / "legal" / "deed.pdf"
+def test_marks_apply_only_to_the_chosen_folder_and_its_contents(tmp_path: Path) -> None:
+    legal = tmp_path / "legal"
+    deed = legal / "deed.pdf"
     codes = tmp_path / "codes.txt"
-
-    assert add_mark((deed, codes), tmp_path / "legal") == (codes, tmp_path / "legal")
-
-
-def test_marking_inside_a_marked_folder_changes_nothing(tmp_path: Path) -> None:
-    marked = (tmp_path / "legal",)
-
-    assert add_mark(marked, tmp_path / "legal" / "deed.pdf") == marked
-    assert add_mark(marked, tmp_path / "legal") == marked
+    assert remove_mark((deed,), legal) == ()
+    marked = add_mark((deed, codes), legal)
+    assert marked == (codes, legal)
+    assert add_mark(marked, deed) == marked
+    assert add_mark(marked, legal) == marked
+    assert mark_state(tmp_path / "legal-old" / "deed.pdf", marked) == "no"
 
 
 def test_unmarking_deep_inside_a_marked_folder_keeps_everything_else(tmp_path: Path) -> None:
@@ -446,16 +439,6 @@ def test_unmarking_deep_inside_a_marked_folder_keeps_everything_else(tmp_path: P
     assert set(marked) == {deed, hidden, draft}
     assert mark_state(will, marked) == "no"
     assert mark_state(legal, marked) == "part"
-
-
-def test_unmarking_a_folder_drops_the_marks_inside_it(tmp_path: Path) -> None:
-    deed = tmp_path / "legal" / "deed.pdf"
-
-    assert remove_mark((deed,), tmp_path / "legal") == ()
-
-
-def test_a_folder_with_a_similar_name_is_another_folder(tmp_path: Path) -> None:
-    assert mark_state(tmp_path / "legal-old" / "deed.pdf", (tmp_path / "legal",)) == "no"
 
 
 def test_a_name_with_a_folder_in_it_or_nothing_is_no_name() -> None:

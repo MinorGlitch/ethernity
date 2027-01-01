@@ -72,8 +72,8 @@ class RestoreStories:
             raise ValueError("Choose a version and a folder first.")
         left_out = snapshot.left_out if version.is_newest else None
         name = version.name if version.index else "the original"
-        single = (state.recovery_text_file, state.payloads_file)
-        apart = (state.auth_text_file, state.auth_payloads_file)
+        single = (state.inputs.recovery_text_file, state.inputs.payloads_file)
+        apart = (state.inputs.auth_text_file, state.inputs.auth_payloads_file)
         return cls(
             files=len(version.files),
             size=version.size,
@@ -82,9 +82,9 @@ class RestoreStories:
             left_out=StoryText(left_out.words, left_out.detail) if left_out is not None else None,
             newest_answer=newest_answer,
             marked=(
-                *state.source_paths,
-                *state.recovery_documents,
-                *state.recovery_payload_files,
+                *state.inputs.source_paths,
+                *state.inputs.recovery_documents,
+                *state.inputs.recovery_payload_files,
                 *(path for path in (*single, *apart) if path is not None),
             ),
             folder=state.output_path.expanduser().absolute(),

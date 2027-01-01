@@ -27,13 +27,13 @@ from ethernity.app.desk.file_rows import (
     list_folder,
     name_problem,
 )
+from ethernity.app.desk.file_scan import MarkLookup, add_mark, remove_mark
 from ethernity.app.desk.shown_text import shown_text
 from ethernity.app.desk.widgets.controls import FileTree
 from ethernity.app.desk.widgets.dialogs import NO_CODES, DeskDialog
 from ethernity.app.desk.widgets.key_row import KeyRow
 from ethernity.app.path_selection import complete_picker_path, picker_root, resolve_picker_path
-from ethernity.jobs.shared.file_scan import MarkLookup, absolute_path, add_mark, remove_mark
-from ethernity.jobs.shared.file_summary import display_path
+from ethernity.jobs.shared.file_summary import absolute_path, display_path
 
 Takes = Literal["files", "folders", "either", "save"]
 

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import patch
 
 import pytest
 from PIL import Image
@@ -19,11 +18,12 @@ from ethernity.app.desk.opening.backup_snapshot import (
 )
 from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.app.desk.opening.read_files import Began, Expected, FileCodes, PagesRead
+from ethernity.app.desk.opening.sheets import SheetFault
 from ethernity.encoding.framing import Frame
-from ethernity.jobs.shared.recovery import frame_inputs
-from ethernity.jobs.shared.recovery.recovery_inputs import SheetFault
+from ethernity.qr import scan as qr_scan
 from ethernity.qr.codec import qr_bytes
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
+from tests.support.counting import CountedScans
 
 
 @dataclass
@@ -79,28 +79,11 @@ def backup() -> SmallBackup:
     return small_backup()
 
 
-@pytest.fixture(scope="module")
-def pictures(backup: SmallBackup, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, ...]:
-    """A picture for each of the three pages, and one of the signature."""
-
-    folder = write_scans(tmp_path_factory.mktemp("pictures"), page=backup.signed)
-    return tuple(sorted(folder.iterdir()))
-
-
 @pytest.fixture
 def pages(backup: SmallBackup, tmp_path: Path) -> BackupSource:
     """The whole backup as an export, for tests that are only about its shards."""
 
     return BackupSource("export", (write_codes(tmp_path / "pages.txt", backup.signed),))
-
-
-@pytest.fixture
-def scans(monkeypatch: pytest.MonkeyPatch) -> Iterator[Mock]:
-    """Counts how often pictures are scanned."""
-
-    scan = Mock(wraps=frame_inputs.scan_qr_payloads_with_sources)
-    monkeypatch.setattr(frame_inputs, "scan_qr_payloads_with_sources", scan)
-    yield scan
 
 
 def shard_file(folder: Path, name: str, *frames: Frame) -> Path:
@@ -114,7 +97,7 @@ def files_at_the_end(opened: Told) -> list[tuple[Path, str]]:
 
 
 def test_every_photo_is_told_before_and_after_it_is_read(
-    backup: SmallBackup, pictures: tuple[Path, ...], scans: Mock
+    backup: SmallBackup, pictures: tuple[Path, ...], scans: CountedScans
 ) -> None:
     opened = told(BackupSource("files", pictures))
 
@@ -127,10 +110,11 @@ def test_every_photo_is_told_before_and_after_it_is_read(
     found = [opened.read_files[picture] for picture in pictures]
     assert [item.frames for item in found] == [(frame,) for frame in backup.signed]
     assert [sorted(places.places) for item in found for places in item.documents] == [[0], [1], [2]]
-    assert scans.call_count == 1
+    assert scans.files == list(pictures)
     assert files_at_the_end(opened) == [(picture, "read") for picture in pictures]
 
 
+@pytest.mark.usefixtures("scans")
 def test_the_files_of_a_folder_are_told_as_they_come(pictures: tuple[Path, ...]) -> None:
     opened = told(BackupSource("folder", (pictures[0].parent,)))
 
@@ -147,7 +131,7 @@ def test_a_backup_is_read_the_same_when_nobody_listens(pages: BackupSource) -> N
 
 
 def test_a_missing_page_is_counted_without_a_second_scan_and_can_be_added(
-    pictures: tuple[Path, ...], scans: Mock
+    pictures: tuple[Path, ...], scans: CountedScans
 ) -> None:
     opened = told(BackupSource("files", pictures[1:]))
 
@@ -158,7 +142,7 @@ def test_a_missing_page_is_counted_without_a_second_scan_and_can_be_added(
     assert snapshot.problem.detail == "2 of 3 codes found. The backup needs every page."
     # No design prints one code on each page, so nobody knows which page it is.
     assert problem is not None and problem.button == "Add the missing pages"
-    assert scans.call_count == 1
+    assert scans.files == list(pictures[1:])
 
     opened.backup.add_pages(pictures[:1])
 
@@ -180,8 +164,13 @@ def test_shards_are_told_as_shards(
     (sheet,) = opened.read_files[one].sheets
     assert (sheet.kind, sheet.number, sheet.needed, sheet.total) == ("passphrase", 1, 2, 3)
 
+    opened.backup.load(pages)
+    opened.backup.add_sheets([one])
+    opened.read()
+    assert "begins one.txt" in opened.order
 
-def test_a_shard_that_was_read_before_is_not_read_again(
+
+def test_only_unchanged_shards_are_reused(
     backup: SmallBackup, pages: BackupSource, tmp_path: Path
 ) -> None:
     sheets = backup.sheets(needed=3, total=3)
@@ -195,13 +184,8 @@ def test_a_shard_that_was_read_before_is_not_read_again(
     assert [(sheet.file, sheet.fits) for sheet in found.sheets] == [(one, True), (two, True)]
     assert found.needs == "1 more shard needed: 3"
 
+    changed, gone = one, two
 
-def test_a_shard_that_changed_or_is_gone_is_read_again(
-    backup: SmallBackup, pages: BackupSource, tmp_path: Path
-) -> None:
-    sheets = backup.sheets(needed=3, total=3)
-    changed, gone = (shard_file(tmp_path, f"{n}.txt", sheets[n - 1]) for n in (1, 2))
-    opened = told(pages, changed, gone)
     shard_file(tmp_path, changed.name, sheets[2])
     gone.unlink()
 
@@ -224,19 +208,6 @@ def test_a_shard_that_could_not_be_read_is_tried_again(
     opened = told(pages, file)
 
     opened.backup.add_sheets([two])
-    opened.read()
-
-    assert "begins one.txt" in opened.order
-
-
-def test_the_shards_of_another_backup_are_read_anew(
-    backup: SmallBackup, pages: BackupSource, tmp_path: Path
-) -> None:
-    one = shard_file(tmp_path, "one.txt", backup.sheets()[0])
-    opened = told(pages, one)
-
-    opened.backup.load(pages)
-    opened.backup.add_sheets([one])
     opened.read()
 
     assert "begins one.txt" in opened.order
@@ -359,22 +330,30 @@ def problem_of(opened: Told) -> tuple[str, str]:
     return snapshot.problem.code, snapshot.problem.detail
 
 
-def test_a_file_that_was_cut_off_is_named(
-    pictures: tuple[Path, ...], cut_off: Path, scans: Mock
-) -> None:
-    opened = told(BackupSource("files", (pictures[1], cut_off, pictures[2])))
+def test_a_file_that_was_cut_off_is_named(pictures: tuple[Path, ...], cut_off: Path) -> None:
+    # Truncated images can fail inside the decoder. Keep this one in the real worker.
+    with patch.object(
+        qr_scan, "_scan_one_path_disposable", wraps=qr_scan._scan_one_path_disposable
+    ) as scan:
+        opened = told(BackupSource("files", (pictures[1], cut_off, pictures[2])))
 
     assert problem_of(opened) == (
         "SOURCE_UNREADABLE",
         "cut-off.png can't be read. It may be damaged, or not be a scan at all.",
     )
     assert opened.read_files[cut_off].fault == "not_read"
-    assert opened.order[-2:] == ["begins cut-off.png", "has read cut-off.png"]
-    assert scans.call_count == 1
+    assert opened.order[-4:] == [
+        "begins page-2.png",
+        "has read page-2.png",
+        "begins cut-off.png",
+        "has read cut-off.png",
+    ]
+    assert opened.read_files[pictures[1]].frames == (small_backup().signed[1],)
+    assert [call.args[0] for call in scan.call_args_list] == [pictures[1], cut_off]
 
 
 def test_a_photo_without_codes_is_no_page_of_a_backup(
-    pictures: tuple[Path, ...], tmp_path: Path, scans: Mock
+    pictures: tuple[Path, ...], tmp_path: Path, scans: CountedScans
 ) -> None:
     blank = tmp_path / "blank.png"
     Image.new("L", (200, 200), 255).save(blank)
@@ -387,11 +366,11 @@ def test_a_photo_without_codes_is_no_page_of_a_backup(
         "Open the pages without it, or with a sharper photo of it.",
     )
     assert opened.read_files[blank].fault is None
-    assert scans.call_count == 1
+    assert scans.files == [*pictures[1:], blank]
 
 
 def test_a_broken_file_in_a_folder_is_named_without_the_folder(
-    backup: SmallBackup, tmp_path: Path, scans: Mock
+    backup: SmallBackup, tmp_path: Path, scans: CountedScans
 ) -> None:
     folder = write_scans(tmp_path / "will", page=backup.signed[1:])
     (folder / "zz-notes.pdf").write_bytes(b"%PDF-1.4 and nothing else")
@@ -402,11 +381,11 @@ def test_a_broken_file_in_a_folder_is_named_without_the_folder(
     assert code == "SOURCE_UNREADABLE"
     assert detail.startswith("zz-notes.pdf can't be read.")
     assert str(folder) not in detail
-    assert scans.call_count == 1
+    assert scans.files == sorted(folder.iterdir())
 
 
 def test_a_code_of_something_else_is_not_told_as_a_missing_page(
-    pictures: tuple[Path, ...], tmp_path: Path, scans: Mock
+    pictures: tuple[Path, ...], tmp_path: Path, scans: CountedScans
 ) -> None:
     ticket = tmp_path / "ticket.png"
     ticket.write_bytes(qr_bytes("https://example.org", scale=4))
@@ -417,7 +396,7 @@ def test_a_code_of_something_else_is_not_told_as_a_missing_page(
         "SOURCE_UNREADABLE",
         "ticket.png has a code that is not from a backup. Open the pages without it.",
     )
-    assert scans.call_count == 1
+    assert scans.files == [*pictures[1:], ticket]
 
 
 def test_a_single_photo_without_codes_can_be_a_recovery_guide(tmp_path: Path) -> None:
@@ -431,16 +410,17 @@ def test_a_single_photo_without_codes_can_be_a_recovery_guide(tmp_path: Path) ->
 
 
 def test_missing_pages_with_the_signature_apart_are_scanned_once(
-    backup: SmallBackup, pictures: tuple[Path, ...], tmp_path: Path, scans: Mock
+    backup: SmallBackup, pictures: tuple[Path, ...], tmp_path: Path, scans: CountedScans
 ) -> None:
     signature = tmp_path / "signature.txt"
     signature.write_text("no signature\n", encoding="utf-8")
     source = BackupSource("files", pictures[1:3], signature_text=signature)
 
     assert problem_of(told(source))[0] == "SOURCE_PAGES_MISSING"
-    assert scans.call_count == 1
+    assert scans.files == list(pictures[1:3])
 
 
+@pytest.mark.usefixtures("scans")
 def test_a_photo_that_left_the_folder_is_forgotten(backup: SmallBackup, tmp_path: Path) -> None:
     folder = write_scans(tmp_path / "will", page=backup.signed)
     opened = told(BackupSource("folder", (folder,)))

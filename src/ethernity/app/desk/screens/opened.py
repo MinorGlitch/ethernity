@@ -48,7 +48,7 @@ from ethernity.app.desk.panels.replace import ReplacePanel
 from ethernity.app.desk.panels.restore import RestorePanel
 from ethernity.app.desk.panels.restore_facts import chosen_version
 from ethernity.app.desk.panels.source import RefusedPanel, SourcePanel
-from ethernity.app.desk.panels.task import TaskPanel, list_backups
+from ethernity.app.desk.panels.task import OpenedPanel, list_backups
 from ethernity.app.desk.panels.unlock import ProblemPanel, WrongPassphrase
 from ethernity.app.desk.panels.versions import VersionList
 from ethernity.app.desk.pictures.papers import PaperSketches, PapersPanel, SeenDesign, sketch_papers
@@ -72,7 +72,7 @@ _Answer = TypeVar("_Answer")
 Stage = OpenTask | PaperStage | Literal["refused"]
 
 # In the order of the tabs.
-PANELS: Mapping[OpenTask, type[TaskPanel]] = {
+PANELS: Mapping[OpenTask, type[OpenedPanel]] = {
     "restore": RestorePanel,
     "add_files": AddPanel,
     "replace_recovery_docs": ReplacePanel,
@@ -423,8 +423,8 @@ class OpenDesk(TaskScreen):
     def action_show_task(self, task: OpenTask) -> None:
         self.tab = task
 
-    @on(TaskPanel.TaskAsked)
-    def open_asked_task(self, message: TaskPanel.TaskAsked) -> None:
+    @on(OpenedPanel.TaskAsked)
+    def open_asked_task(self, message: OpenedPanel.TaskAsked) -> None:
         message.stop()
         self.tab = message.task
 
@@ -438,8 +438,8 @@ class OpenDesk(TaskScreen):
         self._leaving = True
         self._leave_if_asked()
 
-    @on(TaskPanel.ChangesStored)
-    def leave_after_change(self, message: TaskPanel.ChangesStored) -> None:
+    @on(OpenedPanel.ChangesStored)
+    def leave_after_change(self, message: OpenedPanel.ChangesStored) -> None:
         message.stop()
         self._leave_if_asked()
 
@@ -494,8 +494,8 @@ class OpenDesk(TaskScreen):
 
         self.post_message(OpenDesk.Told(number, step))
 
-    @on(TaskPanel.BackupChanged)
-    def take_change(self, message: TaskPanel.BackupChanged) -> None:
+    @on(OpenedPanel.BackupChanged)
+    def take_change(self, message: OpenedPanel.BackupChanged) -> None:
         message.stop()
         self.show_backup()
 
@@ -585,7 +585,7 @@ class OpenDesk(TaskScreen):
         return (*self.ways, *self.answers)
 
     @property
-    def _panel_in_front(self) -> TaskPanel:
+    def _panel_in_front(self) -> OpenedPanel:
         return self._panels[self.tab]
 
     def _take_way(self, way: Way) -> None:
@@ -689,8 +689,8 @@ class OpenDesk(TaskScreen):
         if is_the_same and pages.words is not None:
             self.tell(pages.words)
 
-    @on(TaskPanel.SheetsAsked)
-    def ask_for_recovery_sheets(self, message: TaskPanel.SheetsAsked) -> None:
+    @on(OpenedPanel.SheetsAsked)
+    def ask_for_recovery_sheets(self, message: OpenedPanel.SheetsAsked) -> None:
         message.stop()
         self._ask_for_sheets(signing_key=False)
 

@@ -8,7 +8,7 @@ import pytest
 from pypdf import PdfReader
 
 from ethernity.jobs.shared.backup_facts import BackupResult
-from tests.support.commands import run_command
+from tests.support.commands import backup_folder, run_command
 from tests.support.desk import contents
 from tests.support.opened_backup import open_backup
 
@@ -17,16 +17,10 @@ pytestmark = pytest.mark.portability
 SIZE = "384"
 
 
-def back_up_twice(tmp_path: Path, old: Path) -> dict[str, bytes]:
+def back_up_twice(records: Path, old: Path) -> dict[str, bytes]:
     """Make a backup with sheets and one update of it, both in ``old``, with ``ethernity run``."""
 
-    records = tmp_path / "records"
-    (records / "legal").mkdir(parents=True)
-    (records / "legal" / "will.pdf").write_bytes(bytes(range(256)) * 4)
-    (records / "notes.txt").write_bytes(b"The key is under the third pot.\n")
-    where = ("--input-dir", records, "--base-dir", records)
-    run_command(["backup", *where, "--output-dir", old, "--qr-chunk-size", SIZE, "--yes"])
-    [original] = old.glob("backup-*")
+    original = backup_folder(records, old, "--qr-chunk-size", SIZE)
     (records / "notes.txt").write_bytes(b"The key is under the fourth pot.\n")
     (records / "legal" / "deed.pdf").write_bytes(b"deed" * 100)
     pages = [part for sheet in _sheets(original)[:2] for part in ("--recovery-document", sheet)]
@@ -35,7 +29,10 @@ def back_up_twice(tmp_path: Path, old: Path) -> dict[str, bytes]:
         [
             "add-files",
             *pages,
-            *where,
+            "--input-dir",
+            records,
+            "--base-dir",
+            records,
             "--output-dir",
             old / "update-01",
             "--qr-chunk-size",
@@ -74,12 +71,11 @@ async def rebuild(folder: Path) -> None:
 
 
 async def test_a_backup_with_an_update_is_rebuilt_on_the_desk_and_restores_the_same_files(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path, desk_records: Path
 ) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
     work = tmp_path / "work"
     work.mkdir()
-    newest = back_up_twice(tmp_path, work / "old")
+    newest = back_up_twice(desk_records, work / "old")
     old = contents(work / "old")
 
     await rebuild(work)

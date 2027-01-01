@@ -108,6 +108,18 @@ def test_no_part_imports_what_stands_above_or_beside_it(part) -> None:
     assert not violations, f"{part} imports what it must not:\n" + "\n".join(violations)
 
 
+def test_jobs_only_import_themselves_and_shared_code_within_jobs() -> None:
+    for package in (PACKAGE_ROOT / "jobs").iterdir():
+        if not (package / "__init__.py").is_file():
+            continue
+        allowed = (f"ethernity.jobs.{package.name}", "ethernity.jobs.shared")
+        assert not [
+            (place, module)
+            for place, module in _imports(package)
+            if _is_within(module, ("ethernity.jobs",)) and not _is_within(module, allowed)
+        ]
+
+
 def test_nothing_new_stands_beside_the_known_parts() -> None:
     present = {path.relative_to(PACKAGE_ROOT).parts[0] for path in PACKAGE_ROOT.rglob("*.py")}
     assert present <= KNOWN_PARTS, (
@@ -169,7 +181,7 @@ def test_the_desk_rule_tells_the_launchers_apart() -> None:
         "from ethernity.app.desktop_session import publish_activity",
         "from ethernity.app import output_paths",
         "from .look import DESK_THEME",
-        "from ethernity.jobs.shared.issues import TaskIssue",
+        "from ethernity.jobs.shared.issues import JobIssue",
     }
     imported = {
         source: [module for _, module in _imports_of(source, "ethernity.app.desk", "example.py")]

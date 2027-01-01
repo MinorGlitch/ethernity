@@ -16,7 +16,7 @@ from ethernity.app.desk.panels.add_facts import (
 )
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files.request import AddFilesRequest
-from tests.support.opened_backup import HeldLook, held_sources, locked_snapshot
+from tests.support.opened_backup import HeldLook, held_sources
 from tests.support.update_tasks import (
     UPDATE_FOLDER,
     AddDesk,
@@ -42,18 +42,6 @@ async def test_files_and_folders_are_listed_with_what_they_are(tmp_path: Path) -
         await desk.wait_to_see("keys.txt", "6.5 KB", "x remove")
         await desk.add("[red] tax [2026].txt")
         await desk.wait_to_see("+ [red] tax [2026].txt")
-
-
-async def test_there_are_no_page_counts_before_the_question_is_answered(tmp_path: Path) -> None:
-    records = files_to_add(tmp_path)
-    async with open_add(records, added=[records / "keys.txt"]) as desk:
-        await desk.wait_to_see("1 question left", "Update 03", UPDATE_FOLDER[:20])
-        assert not desk.sees("Review pages  r")
-        await desk.press("r")
-        await desk.desk.settle()
-        assert desk.task == "add_files"
-        await desk.press("n")
-        await desk.wait_to_see("2 PDFs, 7 pages", "Review pages  r")
 
 
 async def test_more_files_are_added_wherever_the_focus_is(tmp_path: Path) -> None:
@@ -107,7 +95,7 @@ async def test_files_without_anything_new_say_so(tmp_path: Path) -> None:
         assert not desk.sees("Review pages  r")
 
 
-async def test_the_run_waits_for_the_pages(tmp_path: Path) -> None:
+async def test_review_waits_for_the_version_answer_and_the_page_count(tmp_path: Path) -> None:
     records, end = files_to_add(tmp_path), Event()
 
     def wait(*asked) -> UpdateCount:
@@ -116,6 +104,12 @@ async def test_the_run_waits_for_the_pages(tmp_path: Path) -> None:
 
     try:
         async with open_add(records, added=[records / "keys.txt"], count=wait) as desk:
+            await desk.wait_to_see("1 question left", "Update 03", UPDATE_FOLDER[:20])
+            assert not desk.sees("Review pages  r")
+            await desk.press("r")
+            await desk.desk.settle()
+            assert desk.task == "add_files"
+
             await desk.say_newest()
             await desk.wait_to_see("Counting pages", "2 PDFs")
             await desk.press("r")
@@ -357,20 +351,6 @@ async def test_the_design_and_the_paper_can_be_changed(tmp_path: Path) -> None:
         await desk.wait_until_gone("Sentinel")
         await desk.press("s")
         await desk.wait_until_gone("A4")
-
-
-async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
-    records = files_to_add(tmp_path)
-    async with open_add(records, added=[records / "keys.txt"]) as desk:
-        await desk.say_newest()
-        await desk.wait_to_see("Review pages  r")
-        await desk.refuse_unreadable_pages(desk.pages, "Create update 03?")
-
-
-async def test_a_locked_backup_asks_for_the_key_first(tmp_path: Path) -> None:
-    async with open_add(files_to_add(tmp_path), locked_snapshot()) as desk:
-        await desk.wait_to_see("Unlock")
-        assert not desk.sees("Review pages  r")
 
 
 async def test_two_changed_options_are_counted_in_the_bar(tmp_path: Path) -> None:

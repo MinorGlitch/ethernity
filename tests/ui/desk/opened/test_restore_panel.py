@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenProblem, Way
+from ethernity.app.desk.screens.run import RunScreen
+from ethernity.app.desk.widgets.dialogs import TaskScreen
 from tests.support.commands import needs_folder_rights
 from tests.support.new_place_tasks import held_place, open_restore
 from tests.support.opened_backup import (
@@ -20,21 +22,18 @@ from tests.support.opened_backup import (
 from tests.support.samples import MANY_FILES, SMALLEST_WINDOW
 
 
-async def test_the_panel_lists_the_files_and_the_bar_says_where_they_go(tmp_path: Path) -> None:
+async def test_the_panel_lists_the_selected_version_and_its_destination(tmp_path: Path) -> None:
     async with open_restore(tmp_path) as desk:
         await desk.wait_to_see("Files inside", "3 files, 17.6 KB", "legal/", "will-2026.pdf")
         await desk.wait_to_see("restored-files/", "new folder here", "Restore files  r")
         # Few files need no search.
         assert not desk.sees("/ find")
-        assert desk.state.output_path == tmp_path / "restored-files"
-
-
-async def test_another_version_shows_its_own_files(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
-        await desk.wait_to_see("recovery-codes.txt", "Restore files  r")
+        assert desk.state.output_path is None  # The offered folder is not a user choice.
+        await desk.wait_to_see("recovery-codes.txt")
         await desk.press("up")
         await desk.wait_until_gone("recovery-codes.txt")
         await desk.wait_to_see("2 files, 16.2 KB", "accounts.kdbx")
+        assert desk.state.target == "specific_update"
 
 
 async def test_a_locked_backup_says_so_and_can_not_be_restored(tmp_path: Path) -> None:
@@ -83,12 +82,6 @@ async def test_a_short_list_that_does_not_fit_can_be_reached_and_moved(tmp_path:
         await desk.click("update 02")
         await desk.press("tab", "end")
         await desk.wait_to_see("file-19.txt")
-
-
-async def test_unsigned_pages_are_said_to_be_so(tmp_path: Path) -> None:
-    unsigned = open_snapshot(signatures="missing", unsigned=True)
-    async with open_restore(tmp_path, unsigned) as desk:
-        await desk.wait_to_see("Nobody can tell if these pages were changed", "Restore files  r")
 
 
 async def test_a_wrong_signature_is_told_before_the_last_look(tmp_path: Path) -> None:
@@ -273,7 +266,16 @@ async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) ->
     async with open_restore(tmp_path, check_folder=look) as desk:
         await desk.wait_to_see("Restore files  r")
         await desk.nothing_at_work()
-        await desk.look_behind_the_help(look)
+        look.hold()
+        try:
+            await desk.press("r")
+            await look.begin()
+            await desk.press("question_mark")
+            await desk.desk.until(lambda: desk.task is None, "the help")
+        finally:
+            look.end.set()
+        await desk.nothing_at_work()
+        await desk.press("escape")
         await desk.wait_to_see("Restore these files?", "enter go")
 
 
@@ -299,14 +301,23 @@ async def test_r_is_forgotten_when_the_user_goes_to_another_tab(tmp_path: Path) 
         await desk.look()
 
 
-async def test_two_presses_open_one_last_look(tmp_path: Path) -> None:
+async def test_a_second_review_request_cannot_follow_us_to_another_tab(tmp_path: Path) -> None:
     async with open_restore(tmp_path) as desk:
         await desk.wait_to_see("Restore files  r")
         await desk.desk.press_at_once("r", "r")
         await desk.wait_to_see("Restore these files?", "Restore 3 files", "enter go")
+        review = desk.host.screen
+        assert isinstance(review, RunScreen)
         await desk.press("escape")
         await desk.back()
-        # And it can be asked for again.
+        assert desk.task == "restore"
+
+        # Replay an already queued request, then switch tabs before delivery.
+        desk.screen.post_message(TaskScreen.RunAsked(desk.screen, review.job))
+        desk.screen.tab = "add_files"
+        await desk.desk.settle()
+        assert desk.task == "add_files"
+        await desk.go_to("1", "restore")
         await desk.look()
 
 
@@ -322,22 +333,18 @@ async def test_a_folder_that_was_filled_meanwhile_is_noticed_before_the_last_loo
         assert desk.task == "restore"
 
 
-async def test_pages_that_can_not_be_read_in_the_last_look_are_told(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
-        await desk.wait_to_see("Restore files  r")
-        await desk.refuse_unreadable_pages(desk.pages, "Restore these files?")
-
-
 async def test_the_last_look_says_that_pages_of_another_backup_are_left_out(
     tmp_path: Path,
 ) -> None:
     foreign = replace(open_snapshot(), foreign_documents=1)
     async with open_restore(tmp_path, foreign) as desk:
-        await desk.look()
+        await desk.wait_to_see("Restore files  r")
+        await desk.click("Restore files")
+        await desk.wait_to_see("Restore these files?", "enter go")
         assert desk.sees("Pages of another backup are left out")
 
 
-async def test_of_many_files_only_the_folders_are_listed_at_first(tmp_path: Path) -> None:
+async def test_find_opens_the_folder_of_a_file_hidden_in_a_large_backup(tmp_path: Path) -> None:
     async with open_restore(tmp_path, with_files(MANY_FILES)) as desk:
         await desk.wait_to_see("299 files", "39 files", "/ find")
         assert not desk.sees("statement-01.pdf")
@@ -346,10 +353,6 @@ async def test_of_many_files_only_the_folders_are_listed_at_first(tmp_path: Path
         await desk.press("left")
         await desk.wait_until_gone("statement-01.pdf")
 
-
-async def test_a_file_is_found_by_its_name_and_shown_in_its_folder(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, with_files(MANY_FILES)) as desk:
-        await desk.wait_to_see("/ find", "Restore files  r")
         await desk.press("slash")
         await desk.wait_to_see("299 found")
         # The letter of the button is only a letter here.

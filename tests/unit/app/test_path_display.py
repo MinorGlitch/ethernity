@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import unicodedata
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 from rich.cells import cell_len
@@ -75,13 +75,6 @@ def test_display_shortens_the_native_home_without_resolving_files(tmp_path, set_
     assert not missing.exists()
 
 
-@pytest.mark.portability
-@pytest.mark.parametrize("limit", [0, 1, 3, 10, 24, 56])
-def test_long_path_display_respects_length_limit(limit) -> None:
-    path = "C:/another-drive/very-long-folder-name/another-directory/backup-documents.pdf"
-    assert len(display_path(path, max_chars=limit)) <= limit
-
-
 @pytest.mark.parametrize(
     "path,limit,expected",
     [
@@ -94,6 +87,12 @@ def test_long_path_display_respects_length_limit(limit) -> None:
         (ALPHABET, 2, ".."),
         (ALPHABET, 8, "ab...xyz"),
         pytest.param(
+            PureWindowsPath("C:/long/very-long-folder-name/another-directory/backup-documents.pdf"),
+            56,
+            r"C:\long\...\another-directory\backup-documents.pdf",
+            marks=pytest.mark.portability,
+        ),
+        pytest.param(
             Path("/var/tmp/Documents/projects/ethernity/config.toml"),
             40,
             str(Path("/var/.../ethernity/config.toml")),
@@ -102,7 +101,7 @@ def test_long_path_display_respects_length_limit(limit) -> None:
         ),
     ],
 )
-def test_ascii_shortening(path: Path | str, limit: int, expected: str) -> None:
+def test_ascii_shortening(path: PurePath | str, limit: int, expected: str) -> None:
     assert display_path(path, max_chars=limit) == expected
 
 

@@ -16,12 +16,12 @@ from ethernity.app.desk.execution.job import RunJob, TaskStories
 from ethernity.app.desk.execution.outcome import RunFailure, RunResult, SuccessKind
 from ethernity.app.desk.execution.progress import RunProgress
 from ethernity.app.desk.file_rows import format_size
+from ethernity.app.desk.file_scan import InputMeasure, measure_inputs
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
 from ethernity.app.desk.printing.page_plan import BackupCount, PagePlan, count_backup
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.shared.documents import DocumentKind
-from ethernity.jobs.shared.file_scan import InputMeasure, measure_inputs
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.new_place_tasks import RebuildDesk, RestoreDesk, open_rebuild, open_restore
 from tests.support.opened_backup import with_files
@@ -61,7 +61,7 @@ def count_pages(state: BackupRequest) -> BackupCount:
     over_by = measure.bytes - count.limit_bytes
     if over_by > 0:
         words = f"{format_size(over_by)} too much."
-        problem = TaskIssue(code="BACKUP_TOO_LARGE", message=words, section="files")
+        problem = JobIssue(code="BACKUP_TOO_LARGE", message=words, section="files")
         return replace(
             count, plan=None, measure=measure, problem=problem, packed_bytes=measure.bytes
         )
@@ -227,7 +227,7 @@ PICTURED = {name: size for name, size in FILES.items() if name.startswith(CHOSEN
 
 @asynccontextmanager
 async def pictured_restore(
-    size: tuple[int, int], *found: OpenBackupSnapshot, refusal: TaskIssue | None = None
+    size: tuple[int, int], *found: OpenBackupSnapshot, refusal: JobIssue | None = None
 ) -> AsyncIterator[RestoreDesk]:
     """The same, with folders on screen that are the same on every machine and on no disk."""
 

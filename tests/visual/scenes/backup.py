@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.samples import (
     LARGE_WINDOW,
     MANY_FILES,
@@ -58,9 +58,9 @@ def _lose_a_file(records: Path) -> None:
     (records / "recovery-codes.txt").unlink()
 
 
-def _read_only(_folder: Path) -> TaskIssue:
+def _read_only(_folder: Path) -> JobIssue:
     # No folder is read-only for everyone who runs the tests.
-    return TaskIssue(
+    return JobIssue(
         code="SAVE_FOLDER_READ_ONLY", message="this folder is read-only", section="output"
     )
 

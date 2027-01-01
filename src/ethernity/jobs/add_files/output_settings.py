@@ -18,17 +18,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from ethernity.config import apply_render_style, load_app_config
 from ethernity.crypto.signing import derive_public_key
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.shared import issue_codes
-from ethernity.render.layout_debug import (
-    ensure_layout_debug_dir_allowed,
-    ensure_layout_debug_dir_ready,
-    resolve_layout_debug_dir,
-)
 
 from .models import (
     ExtensionOutputSettings,
@@ -45,7 +38,7 @@ def resolve_add_files_output_settings(
         load_app_config(prepared.request.config_path, paper_size=prepared.request.paper_size),
         prepared.request.design,
     )
-    sign_pub = derive_public_key(prepared.signing_seed)
+    sign_pub = derive_public_key(prepared.source.signing_seed)
     qr_chunk_size = resolve_qr_chunk_size(
         requested=prepared.request.qr_chunk_size,
         default=config.qr_chunk_size,
@@ -55,69 +48,14 @@ def resolve_add_files_output_settings(
         config=config,
         qr_chunk_size=qr_chunk_size,
         qr_payload_codec=config.cli_defaults.add_files.qr_payload_codec,
-        layout_debug_dir=resolve_add_files_layout_debug_dir(
-            prepared.request.layout_debug_directory,
-            output_dir=prepared.request.output_dir,
-            create=False,
-        ),
         sign_pub=sign_pub,
     )
-
-
-def resolve_add_files_layout_debug_dir(
-    path: Path | None,
-    *,
-    output_dir: str | Path | None,
-    create: bool = True,
-) -> str | None:
-    if path is None:
-        return None
-    debug_dir = path.expanduser().resolve()
-    ensure_add_files_layout_debug_dir_allowed(debug_dir, output_dir=output_dir)
-    if not create:
-        try:
-            ensure_layout_debug_dir_ready(debug_dir)
-        except ValueError as exc:
-            raise AddFilesWorkflowError(
-                code=issue_codes.ADD_FILES_RENDER_OPTIONS_INVALID,
-                message=f"layout debug directory is not usable: {exc}",
-                details={"layout_debug_dir": str(debug_dir)},
-            ) from exc
-        return str(debug_dir)
-    return resolve_layout_debug_dir(str(debug_dir))
-
-
-def ensure_add_files_layout_debug_dir_allowed(
-    path: str | Path,
-    *,
-    output_dir: str | Path | None,
-) -> None:
-    debug_dir = Path(path).expanduser().resolve()
-    if output_dir:
-        output_path = Path(output_dir).expanduser().resolve()
-        try:
-            ensure_layout_debug_dir_allowed(
-                debug_dir,
-                forbidden_dirs={"extension output directory": output_path},
-            )
-        except ValueError as exc:
-            raise AddFilesWorkflowError(
-                code=issue_codes.ADD_FILES_RENDER_OPTIONS_INVALID,
-                message=(
-                    "layout debug directory must not be inside the extension output directory; "
-                    "choose a separate diagnostics directory"
-                ),
-                details={
-                    "layout_debug_dir": str(debug_dir),
-                    "output_dir": str(output_path),
-                },
-            ) from exc
 
 
 def resolve_qr_chunk_size(requested: int | None, default: int) -> int:
     qr_chunk_size = default if requested is None else requested
     if qr_chunk_size <= 0:
-        raise AddFilesWorkflowError(
+        raise AddFilesError(
             code=issue_codes.ADD_FILES_RENDER_OPTIONS_INVALID,
             message="Add Files QR chunk size must be a positive integer",
         )

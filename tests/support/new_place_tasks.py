@@ -6,17 +6,18 @@ The pages are made up, and the run waits for the test.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from typing import Generic, TypeVar
 from unittest import mock
 
 from textual import on
 
 from ethernity.app.desk.execution.endings import RunStory
-from ethernity.app.desk.execution.outcome import RunEnding, SuccessKind
+from ethernity.app.desk.execution.outcome import SuccessKind
 from ethernity.app.desk.execution.progress import RunProgress
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
 from ethernity.app.desk.panels import rebuild as rebuild_panel, restore as restore_panel
@@ -27,10 +28,13 @@ from ethernity.app.desk.panels.rebuild_facts import (
     check_rebuild_folder,
     documents_to_rebuild,
 )
-from ethernity.app.desk.panels.restore_facts import chosen_version, restore_folder_in
+from ethernity.app.desk.panels.restore_facts import (
+    check_restore_folder,
+    chosen_version,
+    restore_folder_in,
+)
 from ethernity.app.desk.pictures.files import FilesFacts, FilesPicture
 from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
-from ethernity.app.desk.screens.run import RunScreen
 from ethernity.app.desk.widgets.dialogs import TaskScreen
 from ethernity.jobs.rebuild import service as rebuild_job
 from ethernity.jobs.rebuild.request import RebuildRequest
@@ -39,14 +43,14 @@ from ethernity.jobs.shared import events as job_events, outputs
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.events import Phase, report
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.desk import Host
 from tests.support.opened_backup import (
     Checker,
+    HeldChecks,
     MadeUp,
-    OpenedBackup,
-    Pages,
+    TaskDesk,
     open_backup,
     open_snapshot,
     sheet,
@@ -67,13 +71,11 @@ def made_up_rebuild_count(
     state: RebuildRequest,
     _snapshot: OpenBackupSnapshot,
     _contents: RebuiltContents | None = None,
-    *,
-    pages: Mapping[DocumentKind, int] = PAGES,
 ) -> RebuildCount:
     """What counting finds, made up at once."""
 
     named = documents_to_rebuild(state).documents
-    documents = tuple(replace(document, pages=pages[document.kind]) for document in named)
+    documents = tuple(replace(document, pages=PAGES[document.kind]) for document in named)
     return RebuildCount(plan=PagePlan(documents=documents, exact=False))
 
 
@@ -84,58 +86,57 @@ class _ToldElsewhere(RebuildStories):
         return replace(RebuildStories.done(self, kind, result, progress), folder=NEW_FOLDER)
 
 
-class RebuildHost(Host):
-    """The desk with a rebuild that waits for the test. Nothing the user has set gets lost.
+class _PictureHost(Host):
+    """Keep the folder shown in a visual test separate from the temporary output."""
 
-    With ``save_in`` the PDFs go there, whatever folder is on screen.
-    """
-
-    def __init__(
-        self, save_in: Path | None = None, clock: Callable[[], float] | None = None
-    ) -> None:
-        self.pages = Pages()
-        self.issues: tuple[TaskIssue, ...] = ()
-        self.run_of_pages = HeldRun()
+    def __init__(self, save_in: Path) -> None:
+        super().__init__()
         self.save_in = save_in
-        super().__init__(clock)
+        self.animation_level = "none"
 
     @on(TaskScreen.RunAsked)
     def save_elsewhere(self, message: TaskScreen.RunAsked) -> None:
-        # The app opens the last look at this job right after it.
         job = message.job
-        if self.save_in is None or not isinstance(job.state, RebuildRequest):
+        if isinstance(job.state, RebuildRequest):
+            job.state.output_dir = self.save_in
+            assert isinstance(job.stories, RebuildStories)
+            told = _ToldElsewhere(job.stories.made, job.stories.sheets, job.stories.version)
+            job = replace(job, stories=told)
+        elif isinstance(job.state, restore_job.RestoreRequest):
+            job.state.output_path = self.save_in
+        else:
             return
-        assert isinstance(job.stories, RebuildStories)
-        job.state.output_dir = self.save_in
-        told = _ToldElsewhere(job.stories.made, job.stories.sheets, job.stories.version)
-        message.job = replace(job, stories=told, places=(self.save_in,))
+        message.job = replace(job, places=(self.save_in,))
 
 
-class RebuildDesk(OpenedBackup):
+_Run = TypeVar("_Run", bound=HeldRun)
+
+
+class _HeldDesk(TaskDesk, Generic[_Run]):
+    run: _Run
+    pages: HeldChecks
+
+    async def end(self, *words: str) -> None:
+        self.run.release()
+        await self.wait_for_ending(*words)
+
+    @asynccontextmanager
+    async def holding(self, run: _Run, pages: HeldChecks) -> AsyncIterator[None]:
+        self.run, self.pages = run, pages
+        try:
+            yield
+        finally:
+            run.release()
+            if not self.desk.closed:
+                await self.desk.until(lambda: not self.host.busy, "the end of the run")
+
+
+class RebuildDesk(_HeldDesk[HeldRun]):
     """An opened backup with Rebuild in front, and the run that comes after."""
-
-    host: RebuildHost
-
-    @property
-    def run(self) -> HeldRun:
-        return self.host.run_of_pages
 
     @property
     def state(self) -> RebuildRequest:
         return self.host.tasks.rebuild
-
-    @property
-    def pages(self) -> Pages:
-        return self.host.pages
-
-    @property
-    def ending(self) -> RunEnding | None:
-        screen = self.host.screen
-        return screen.ending if isinstance(screen, RunScreen) else None
-
-    def refuse(self, words: str) -> None:
-        """From now on the last look says that this can't be made, and why."""
-        self.host.issues = (TaskIssue(code="REFUSED", message=words, section="source"),)
 
     async def say_newest(self) -> None:
         """Answer that the last update is among the pages."""
@@ -144,20 +145,12 @@ class RebuildDesk(OpenedBackup):
 
     async def look(self, title: str = "Create this new backup?") -> None:
         """Go on to the last look, and wait until the run can be started."""
-        await self.wait_to_see("Review pages  r")
-        await self.press("r")
-        await self.wait_to_see(title, "enter go")
+        await self.review_pages(title)
 
     async def start(self) -> None:
         await self.look()
         await self.press("enter")
         await self.desk.until(lambda: bool(self.run.states), "the run")
-
-    async def end(self, *words: str) -> None:
-        """Let the run end, however it does, and wait for words of the ending."""
-        self.run.release()
-        await self.desk.until(lambda: self.ending is not None, "the ending")
-        await self.wait_to_see(*words, "enter go")
 
 
 @asynccontextmanager
@@ -167,24 +160,20 @@ async def open_rebuild(
     source: BackupSource | None = None,
     count: Count = made_up_rebuild_count,
     read_contents: Callable[[RebuildRequest], RebuiltContents | None] = lambda _run: None,
-    check_folder: Callable[[RebuildRequest, Path], TaskIssue | None] = check_rebuild_folder,
+    check_folder: Callable[[RebuildRequest, Path], JobIssue | None] = check_rebuild_folder,
     size: tuple[int, int] = (120, 36),
     save_in: Path | None = None,
     clock: Callable[[], float] | None = None,
 ) -> AsyncIterator[RebuildDesk]:
     """Rebuild a made-up backup that lies in ``folder``. Without others it has 3 sheets."""
 
-    host = RebuildHost(save_in, clock)
-    if save_in is not None:
-        # From the start: a bar that moved once could still be on screen in a picture.
-        host.animation_level = "none"
+    host = Host(clock) if save_in is None else _PictureHost(save_in)
     snapshots = found or (WITH_SHEETS,)
     sheets = 3 if snapshots[-1].sheets else 0
-    host.run_of_pages.prepare(
+    run, pages = HeldRun(), HeldChecks(at="the pages")
+    run.prepare(
         (
-            DocumentPages(kind="backup", pages=PAGES["backup"]),
-            DocumentPages(kind="guide", pages=PAGES["guide"]),
-            DocumentPages(kind="inventory", pages=PAGES["inventory"]),
+            *(DocumentPages(kind=kind, pages=count) for kind, count in PAGES.items()),
             *(DocumentPages(kind="sheet", pages=1, number=n + 1) for n in range(sheets)),
         )
     )
@@ -195,27 +184,22 @@ async def open_rebuild(
             read_contents=read_contents,
             check_rebuild_folder=check_folder,
         ),
-        mock.patch.multiple(
-            RebuildRequest, assess_source=host.pages.look, issues=lambda _state: host.issues
-        ),
-        mock.patch.object(rebuild_job, "rebuild", host.run_of_pages.play),
+        mock.patch.multiple(RebuildRequest, assess_source=pages, issues=lambda _state: ()),
+        mock.patch.object(rebuild_job, "rebuild", run.play),
     ):
-        async with open_backup(
-            folder,
-            task="rebuild",
-            read=MadeUp(*snapshots),
-            source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
-            size=size,
-            host=host,
-        ) as opened:
-            desk = RebuildDesk(opened.desk, host)
-            desk.screen = opened.screen
-            try:
-                yield desk
-            finally:
-                host.run_of_pages.release()
-                if not desk.desk.closed:
-                    await desk.desk.until(lambda: not host.busy, "the end of the run")
+        async with (
+            open_backup(
+                folder,
+                task="rebuild",
+                view=RebuildDesk,
+                read=MadeUp(*snapshots),
+                source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
+                size=size,
+                host=host,
+            ) as desk,
+            desk.holding(run, pages),
+        ):
+            yield desk
 
 
 class HeldFiles(HeldRun):
@@ -227,8 +211,12 @@ class HeldFiles(HeldRun):
         self.restored: list[restore_job.RestoreRequest] = []
         self.snapshot = snapshot
         count = max((len(v.files) for v in snapshot.versions), default=0)
-        self.points = [*(f"written {i}" for i in range(count + 1)), "saving"]
+        self._file_points = (*(f"written {i}" for i in range(count + 1)), "saving")
         self.hold()
+
+    @property
+    def points(self) -> tuple[str, ...]:
+        return self._file_points
 
     def _progress(self, event: job_events.Event) -> None:
         if isinstance(event, job_events.FilesWritten):
@@ -262,48 +250,12 @@ class HeldFiles(HeldRun):
         )
 
 
-class RestoreHost(Host):
-    """The desk with a restore that waits for the test.
-
-    With ``save_in`` the files go there, whatever folder is on screen.
-    """
-
-    def __init__(self, snapshot: OpenBackupSnapshot, save_in: Path | None) -> None:
-        self.pages = Pages()
-        self.run_of_files = HeldFiles(snapshot)
-        self.save_in = save_in
-        super().__init__()
-
-    @on(TaskScreen.RunAsked)
-    def save_elsewhere(self, message: TaskScreen.RunAsked) -> None:
-        # The app opens the last look at this job right after it.
-        state = message.job.state
-        if self.save_in is not None and isinstance(state, restore_job.RestoreRequest):
-            state.output_path = self.save_in
-            message.job = replace(message.job, places=(self.save_in,))
-
-
-class RestoreDesk(OpenedBackup):
+class RestoreDesk(_HeldDesk[HeldFiles]):
     """An opened backup with Restore in front, and the run that comes after."""
-
-    host: RestoreHost
-
-    @property
-    def run(self) -> HeldFiles:
-        return self.host.run_of_files
 
     @property
     def state(self) -> restore_job.RestoreRequest:
         return self.host.tasks.restore
-
-    @property
-    def pages(self) -> Pages:
-        return self.host.pages
-
-    @property
-    def ending(self) -> RunEnding | None:
-        screen = self.host.screen
-        return screen.ending if isinstance(screen, RunScreen) else None
 
     @property
     def papers(self) -> FilesFacts:
@@ -328,24 +280,6 @@ class RestoreDesk(OpenedBackup):
         await self.press("enter")
         await self.desk.until(lambda: bool(self.run.restored), "the run")
 
-    async def end(self, *words: str) -> None:
-        """Let the run end, however it does, and wait for words of the ending."""
-        self.run.release()
-        await self.desk.until(lambda: self.ending is not None, "the ending")
-        await self.wait_to_see(*words, "enter go")
-
-
-@contextmanager
-def made_up_restore(
-    save: Callable[[restore_job.RestoreRequest], RestoreResult | BackupResult],
-) -> Iterator[None]:
-    """The opened backup stands in for real pages and the run can save without reading them."""
-    with (
-        mock.patch.object(restore_job.RestoreRequest, "issues", return_value=()),
-        mock.patch.object(restore_job, "restore", save),
-    ):
-        yield
-
 
 @asynccontextmanager
 async def open_restore(
@@ -353,42 +287,36 @@ async def open_restore(
     *found: OpenBackupSnapshot,
     source: BackupSource | None = None,
     check: Checker | None = None,
-    check_folder: Callable[[Path], TaskIssue | None] | None = None,
+    check_folder: Callable[[Path], JobIssue | None] = check_restore_folder,
     save_in: Path | None = None,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[RestoreDesk]:
     """Restore a made-up backup that lies in ``folder``. ``check`` looks at more pages for it."""
 
     snapshots = found or (open_snapshot(),)
-    host = RestoreHost(snapshots[-1], save_in)
-    # A bar that moved once could still be on screen when a picture is taken.
+    host = Host() if save_in is None else _PictureHost(save_in)
     host.animation_level = "none"
-    folder_check = (
-        mock.patch.object(restore_panel, "check_restore_folder", check_folder)
-        if check_folder is not None
-        else nullcontext()
-    )
+    run, pages = HeldFiles(snapshots[-1]), HeldChecks(at="the pages")
     with (
-        folder_check,
-        mock.patch.object(restore_job.RestoreRequest, "assess_source", host.pages.look),
-        made_up_restore(host.run_of_files.save),
+        mock.patch.object(restore_panel, "check_restore_folder", check_folder),
+        mock.patch.multiple(
+            restore_job.RestoreRequest, assess_source=pages, issues=lambda _state: ()
+        ),
+        mock.patch.object(restore_job, "restore", run.save),
     ):
-        async with open_backup(
-            folder,
-            read=MadeUp(*snapshots),
-            check=check,
-            source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
-            size=size,
-            host=host,
-        ) as opened:
-            desk = RestoreDesk(opened.desk, host)
-            desk.screen = opened.screen
-            try:
-                yield desk
-            finally:
-                host.run_of_files.release()
-                if not desk.desk.closed:
-                    await desk.desk.until(lambda: not host.busy, "the end of the run")
+        async with (
+            open_backup(
+                folder,
+                view=RestoreDesk,
+                read=MadeUp(*snapshots),
+                check=check,
+                source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
+                size=size,
+                host=host,
+            ) as desk,
+            desk.holding(run, pages),
+        ):
+            yield desk
 
 
 @contextmanager
@@ -416,7 +344,6 @@ __all__ = [
     "WITH_SHEETS",
     "held_place",
     "made_up_rebuild_count",
-    "made_up_restore",
     "open_rebuild",
     "open_restore",
 ]

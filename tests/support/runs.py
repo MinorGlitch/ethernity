@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from itertools import takewhile
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, Self
 from unittest import mock
 
 from pydantic import PrivateAttr
@@ -22,7 +22,7 @@ from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.execution.backup_ending import BackupStories
 from ethernity.app.desk.execution.endings import RunStory
 from ethernity.app.desk.execution.job import RunJob
-from ethernity.app.desk.execution.outcome import RunEnding, RunResult, SuccessKind
+from ethernity.app.desk.execution.outcome import RunResult, SuccessKind
 from ethernity.app.desk.execution.progress import RunProgress
 from ethernity.app.desk.execution.review import ReviewedTask
 from ethernity.app.desk.pictures.wall import PageWall
@@ -32,10 +32,11 @@ from ethernity.app.desk.screens import backup as new_backup
 from ethernity.app.desk.screens.run import Answer, NextStep, RunScreen, StoryPanel
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.core.execution_control import ExecutionControl, begin_final_write, cancellation_point
+from ethernity.core.execution_control import ExecutionControl, cancellation_point
 from ethernity.jobs.backup import service
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.rebuild.service import RebuildResult
 from ethernity.jobs.shared import events as job_events
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.documents import DocumentKind
@@ -45,7 +46,7 @@ from ethernity.publication import (
     discard_staging_directory,
     promote_staged_directory,
 )
-from tests.support.cells import drawing
+from tests.support.cells import HeldClock, drawing
 from tests.support.desk import Desk, OpenDialog, open_desk
 from tests.support.samples import ARCHIVE
 from tests.support.screens import made_up_backup_count
@@ -55,60 +56,52 @@ PASSPHRASE = "plum orbit candle"
 FINGERPRINT = "5ad07c13e96b4f2288c1d0b7f3a6915e4c7be2190ad86f35b1e47092cd58a3f6"
 
 
-def _read_back(number: int, document: DocumentPages) -> dict[str, list[job_events.Event]]:
-    """A point for each page of a PDF that is read back from it."""
-    pages = document.pages or 1
-    return {
-        f"page {page} of {number}": [job_events.PageChecked(document.kind, page, pages)]
-        for page in range(1, pages + 1)
-    }
+def button_actions(story: RunStory) -> list[str]:
+    """The actions in display order, excluding links in the story text."""
+    return [button.act for button in story.buttons]
 
 
-def _tested(needed: int) -> dict[str, list[job_events.Event]]:
-    """The points of the test of the key, for a backup that ``needed`` sheets open."""
-    sheets = {
-        f"shard {number}": [job_events.SheetRead(number, needed, number)]
-        for number in range(1, needed + 1)
-    }
-    key = {"key": [job_events.KeyCheck.KEY]} if needed else {}
-    return sheets | key | {"open": [job_events.KeyCheck.OPEN]}
+def progress_at(stages: tuple[str, ...], stage: str | None, **facts: Any) -> RunProgress:
+    index = -1 if stage is None else stages.index(stage)
+    return RunProgress(stages=stages, stage_index=index, **facts)
 
 
 def _script(
     documents: tuple[DocumentPages, ...],
-    needed: int | None = None,
-    loaded: tuple[tuple[str, int], ...] = (),
+    needed: int | None,
+    loaded: tuple[tuple[str, int], ...],
 ) -> dict[str, list[job_events.Event]]:
     """What the core tells at each point of a backup, in order. See ``HeldRun``."""
     files = [job_events.LoadedFiles(loaded)] if loaded else []
     script: dict[str, list[job_events.Event]] = {
         "reading": [Phase.CONFIGURATION, Phase.INPUT, *files],
         "encrypting": [Phase.PREPARE, Phase.ENCRYPT],
-        "drawing": [
-            Phase.OUTPUT,
-            Phase.RENDER,
-            job_events.Documents(len(documents)),
-        ],
+        "drawing": [Phase.OUTPUT, Phase.RENDER, job_events.Documents(len(documents))],
     }
     for number, document in enumerate(documents, 1):
         pages = document.pages or 1
         script[f"begin {number}"] = [job_events.PageDrawn(document.kind, 0, pages)]
         script[f"drawn {number}"] = [job_events.PageDrawn(document.kind, pages, pages)]
         if needed is not None:
-            script |= _read_back(number, document)
+            for page in range(1, pages + 1):
+                checked = job_events.PageChecked(document.kind, page, pages)
+                script[f"page {page} of {number}"] = [checked]
         script[f"checked {number}"] = [
             job_events.DocumentDone(
-                document.kind,
-                number,
-                len(documents),
-                document.number,
-                document.total,
+                document.kind, number, len(documents), document.number, document.total
             )
         ]
+
     script["testing"] = [Phase.VERIFY]
     if needed is not None:
-        script |= _tested(needed)
-    return script | {"saving": [Phase.SAVE], "end": []}
+        for number in range(1, needed + 1):
+            script[f"shard {number}"] = [job_events.SheetRead(number, needed, number)]
+        if needed:
+            script["key"] = [job_events.KeyCheck.KEY]
+        script["open"] = [job_events.KeyCheck.OPEN]
+    script["saving"] = []
+    script["end"] = []
+    return script
 
 
 def blank_pdf(path: Path, pages: int) -> None:
@@ -126,7 +119,7 @@ class HeldRun:
 
     Told how many sheets open the backup, it also reports each page that it reads back, and each
     part of the test. Then "page 3 of 1" is a point for page 3 of the first PDF, before
-    "checked 1", and "sheet 1", "sheet 2", "key" and "open" come after "testing".
+    "checked 1", and "shard 1", "shard 2", "key" and "open" come after "testing".
 
     ``error`` is raised at the next point. ``warnings`` are told while the key is tested. After the
     PDFs are in place ``afterwards`` gets the result, and gives or raises what the run ends with.
@@ -154,8 +147,11 @@ class HeldRun:
         """Make these PDFs. With ``needed`` sheets that open the backup, report every step."""
         self._documents = documents
         self._script = _script(documents, needed, self.loaded)
-        self.points = list(self._script)
         self.hold()
+
+    @property
+    def points(self) -> tuple[str, ...]:
+        return tuple(self._script)
 
     def hold(self) -> None:
         """Wait at every point again, for another run."""
@@ -169,18 +165,16 @@ class HeldRun:
             raise self.error
         cancellation_point()
 
+    def _allow(self, count: int) -> None:
+        for point in self.points[:count]:
+            self._gates[point].set()
+
     def go_on_to(self, point: str) -> None:
-        for name, gate in self._gates.items():
-            gate.set()
-            if name == point:
-                return
-        raise AssertionError(f"There is no point {point!r}")
+        self._allow(self.points.index(point) + 1)
 
     def wait_before(self, point: str) -> None:
-        """Let the run go on to just before a point, and wait in a thread until it is there."""
-        names = list(self._gates)
-        for name in names[: names.index(point)]:
-            self._gates[name].set()
+        """Continue up to the named point and wait until the worker is blocked there."""
+        self._allow(self.points.index(point))
         if not self._reached[point].wait(PATIENCE):
             raise TimeoutError(f"The run never came to {point!r}")
 
@@ -189,7 +183,7 @@ class HeldRun:
         for gate in self._gates.values():
             gate.set()
 
-    def play(self, state: BackupRequest | RebuildRequest) -> BackupResult:
+    def play(self, state: BackupRequest | RebuildRequest) -> BackupResult | RebuildResult:
         self.states.append(state)
         if isinstance(state, RebuildRequest):
             assert state.output_dir is not None
@@ -212,8 +206,8 @@ class HeldRun:
                     for warning in self.warnings:
                         report(warning)
                 if point == "saving":
-                    begin_final_write()
                     report(job_events.Destination(place))
+                    job_events.emit_finalizing()
                 for event in events:
                     report(event)
             promote_staged_directory(staging, place)
@@ -222,11 +216,10 @@ class HeldRun:
             if staging.exists():
                 discard_staging_directory(staging)
         fingerprint = bytes.fromhex(FINGERPRINT)
-        return self.afterwards(
+        result = self.afterwards(
             BackupResult(
                 doc_id=fingerprint[:8],
                 doc_hash=fingerprint,
-                signing_key_preserved=True if isinstance(state, RebuildRequest) else None,
                 qr_path=paths["backup"][0],
                 recovery_path=paths["guide"][0],
                 shard_paths=tuple(paths.get("sheet", ())),
@@ -234,6 +227,10 @@ class HeldRun:
                 kit_index_path=paths["inventory"][0] if "inventory" in paths else None,
             )
         )
+
+        if isinstance(state, RebuildRequest):
+            return RebuildResult(result, signing_key_preserved=True)
+        return result
 
     @contextmanager
     def held_job(self) -> Iterator[None]:
@@ -264,17 +261,13 @@ class HeldBackup(BackupRequest):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OtherStories(BackupStories):
-    """The words of a backup, with what another task says in ``look``, ``runs`` and ``ends``."""
+    """The words of a backup, with overrides for the review and the result."""
 
     look: Mapping[str, Any] = field(default_factory=dict)
-    runs: Mapping[str, Any] = field(default_factory=dict)
     ends: Mapping[str, Any] = field(default_factory=dict)
 
     def confirm(self) -> RunStory:
         return replace(BackupStories.confirm(self), **self.look)
-
-    def running(self, progress: RunProgress) -> RunStory:
-        return replace(BackupStories.running(self, progress), **self.runs)
 
     def done(self, kind: SuccessKind, result: BackupResult, progress: RunProgress) -> RunStory:
         return replace(BackupStories.done(self, kind, result, progress), **self.ends)
@@ -284,28 +277,16 @@ def backup_job(
     state: BackupRequest,
     *,
     look: Mapping[str, Any] | None = None,
-    runs: Mapping[str, Any] | None = None,
     ends: Mapping[str, Any] | None = None,
     **changes: Any,
 ) -> RunJob:
     """What New backup gives to the run screen. ``changes`` make it the job of another task."""
     count = made_up_backup_count(state)
-    words = {"look": look or {}, "runs": runs or {}, "ends": ends or {}}
-    stories = replace(OtherStories.of(state, count), **words)
+    stories = OtherStories.of(state, count)
+    assert isinstance(stories, OtherStories)
+    stories = replace(stories, look=look or {}, ends=ends or {})
     job = new_backup.backup_job(state, count, Path.cwd())
     return replace(job, stories=stories, **changes)
-
-
-class HeldClock:
-    """A clock that stands still until the test moves it."""
-
-    def __init__(self) -> None:
-        self.now = 100.0
-        self.looks = 0
-
-    def __call__(self) -> float:
-        self.looks += 1
-        return self.now
 
 
 class RunHost(DeskApp):
@@ -350,6 +331,29 @@ class OpenRun(OpenDialog):
 
     host: RunHost
 
+    @classmethod
+    @asynccontextmanager
+    async def show(
+        cls, state: HeldBackup, job: RunJob, size: tuple[int, int]
+    ) -> AsyncIterator[Self]:
+        """Mount a prepared run and release its worker even if a screen assertion fails."""
+        host = RunHost()
+        host.tasks.backup = state
+        with state.run.held_job():
+            async with open_desk(host, size=size) as desk:
+                opened = cls(desk, host, state)
+                screen = RunScreen(job, host, clock=opened.clock)
+                host.call_later(host.push_screen, screen, opened.answers.append)
+                try:
+                    await desk.until(lambda: host.screen is screen, "the last look")
+                    yield opened
+                finally:
+                    state.run.release()
+                    if not desk.closed:
+                        await desk.until(
+                            lambda: not host.busy or not state.run.states, "the end of the run"
+                        )
+
     def __init__(self, desk: Desk, host: RunHost, state: HeldBackup) -> None:
         super().__init__(desk, host)
         self.state = state
@@ -379,11 +383,6 @@ class OpenRun(OpenDialog):
         used = [at for at in range(wall.size.width) if any(row[at] != ground for row in rows)]
         left = wall.content_region.x - around.region.x + used[0]
         return left, around.region.width - left - (used[-1] - used[0] + 1)
-
-    @property
-    def ending(self) -> RunEnding | None:
-        screen = self.host.screen
-        return screen.ending if isinstance(screen, RunScreen) else None
 
     @property
     def buttons(self) -> list[str]:
@@ -507,7 +506,8 @@ def held_backup(records: Path, **choices: Any) -> HeldBackup:
     """A backup of one file, that saves in its own folder beside it."""
     save_in = records.parent / "paper"
     save_in.mkdir(exist_ok=True)
-    choices = {"output_dir": save_in, "config_path": DEFAULT_CONFIG_PATH} | choices
+    choices.setdefault("output_dir", save_in)
+    choices.setdefault("config_path", DEFAULT_CONFIG_PATH)
     return HeldBackup(input_paths=[records / "notes.txt"], **choices)
 
 
@@ -519,24 +519,10 @@ async def open_run(
     job: Callable[[HeldBackup], RunJob] = backup_job,
 ) -> AsyncIterator[OpenRun]:
     """Open the last look at a backup. At the end a run that still waits goes on to its end."""
-    host = RunHost()
-    host.tasks.backup = state
     run_job = job(state)
     state.run.prepare(run_job.plan.documents)
-    with state.run.held_job():
-        async with open_desk(host, size=size) as desk:
-            opened = OpenRun(desk, host, state)
-            screen = RunScreen(run_job, host, clock=opened.clock)
-            host.call_later(host.push_screen, screen, opened.answers.append)
-            try:
-                await desk.until(lambda: host.screen is screen, "the last look")
-                yield opened
-            finally:
-                state.run.release()
-                if not desk.closed:
-                    await desk.until(
-                        lambda: not host.busy or not state.run.states, "the end of the run"
-                    )
+    async with OpenRun.show(state, run_job, size) as opened:
+        yield opened
 
 
 NEW_FOLDER = ARCHIVE / f"backup-{FINGERPRINT[:16]}"
@@ -550,6 +536,8 @@ __all__ = [
     "PASSPHRASE",
     "backup_job",
     "blank_pdf",
+    "button_actions",
     "held_backup",
     "open_run",
+    "progress_at",
 ]

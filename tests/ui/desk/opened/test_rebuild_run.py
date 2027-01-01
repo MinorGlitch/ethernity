@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import errno
 from pathlib import Path
+from unittest import mock
 
+from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.new_place_tasks import BARE, open_rebuild
 from tests.support.samples import LARGE_WINDOW
 
@@ -14,6 +17,8 @@ async def test_the_new_backup_is_ready_and_the_old_sheets_still_matter(tmp_path:
     async with open_rebuild(tmp_path) as desk:
         await desk.say_newest()
         await desk.start()
+        (run,) = desk.run.states
+        assert isinstance(run, RebuildRequest) and not run.allow_printed_passphrase
         desk.run.go_on_to("begin 1")
         await desk.wait_to_see("Making your new backup")
         await desk.end("Your new backup is ready", "6 PDFs, 15 pages, all checked")
@@ -29,9 +34,12 @@ async def test_a_last_look_that_is_refused_says_why_and_makes_nothing(tmp_path: 
     async with open_rebuild(tmp_path, size=LARGE_WINDOW) as desk:
         await desk.say_newest()
         await desk.wait_to_see("Review pages  r")
-        desk.refuse("Page 4 of the old backup is missing.")
-        await desk.press("r")
-        await desk.wait_to_see("Create this new backup?", "Page 4 of the old backup is missing.")
+        issue = JobIssue(
+            code="REFUSED", message="Page 4 of the old backup is missing.", section="source"
+        )
+        with mock.patch.object(RebuildRequest, "issues", return_value=(issue,)):
+            await desk.press("r")
+            await desk.wait_to_see("Create this new backup?", issue.message)
         await desk.press("enter")
         await desk.back()
         await desk.wait_to_see("Review pages  r")
@@ -43,8 +51,17 @@ async def test_the_result_says_which_paper_holds_the_passphrase(tmp_path: Path) 
         await desk.say_newest()
         await desk.press("g")
         await desk.look("Print the passphrase in the guide?")
-        await desk.click("Create 3 PDFs")
+        await desk.press("up")
+        focused = desk.host.screen.focused
+        assert focused is not None
+        assert (
+            focused.styles.background.hex.lower() == desk.host.get_css_variables()["error"].lower()
+        )
+        await desk.press("enter")
         await desk.desk.until(lambda: bool(desk.run.states), "the run")
+        (run,) = desk.run.states
+        assert isinstance(run, RebuildRequest) and run.allow_printed_passphrase
+        assert BARE.newest is not None and run.expected_head_doc_hash == BARE.newest.fingerprint
         await desk.end("Your new backup is ready", "The passphrase is printed in the guide")
         await desk.wait_to_see("The passphrase stays the same")
 

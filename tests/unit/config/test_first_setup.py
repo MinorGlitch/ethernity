@@ -34,7 +34,7 @@ from ethernity.config.editing import service
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.app_paths import DEFAULT_CONFIG_FILENAME, user_config_file_path
 from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY, SUGGESTED_RECOVERY, SheetQuorum
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 BUILT_IN = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
 
@@ -188,7 +188,7 @@ def test_only_questions_that_were_answered_are_saved() -> None:
 
 
 def test_an_answer_that_cannot_be_used_is_refused() -> None:
-    assert isinstance(replace(_usual(), paper="A99").to_save(frozenset(SETUP_STEPS)), TaskIssue)
+    assert isinstance(replace(_usual(), paper="A99").to_save(frozenset(SETUP_STEPS)), JobIssue)
 
 
 # Saving them

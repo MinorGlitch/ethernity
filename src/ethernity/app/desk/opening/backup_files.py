@@ -10,7 +10,7 @@ from pathlib import Path
 from ethernity.app.desk.file_rows import FileProblem, FileRow, FolderListing, list_folder
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.jobs.shared.file_summary import format_count
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.recovery import frame_inputs
 from ethernity.jobs.shared.recovery.source_assessment import require_access
 
@@ -120,7 +120,7 @@ class SignatureFile:
 
     text: Path | None = None
     codes: Path | None = None
-    issue: TaskIssue | None = None
+    issue: JobIssue | None = None
 
 
 def signatures_in(paths: Sequence[Path]) -> SignatureFile:
@@ -134,7 +134,7 @@ def signatures_in(paths: Sequence[Path]) -> SignatureFile:
         case "export":
             return SignatureFile(codes=paths[0])
     return SignatureFile(
-        issue=TaskIssue(
+        issue=JobIssue(
             code="SIGNATURE_FILE_NOT_TEXT",
             message="Signatures come as a text file. This is something else.",
             section="authentication",

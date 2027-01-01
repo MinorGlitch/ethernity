@@ -9,6 +9,7 @@ from ethernity.app.desk.printing.choices import step_print_choice
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared import page_layout
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.source_assessment import SourceAssessment
 
 
@@ -32,7 +33,7 @@ def test_paper_override_keeps_design_inherited() -> None:
 
 
 def test_print_edit_preserves_current_decoded_source_details() -> None:
-    state = RebuildRequest(source_paths=[Path("backup.pdf")])
+    state = RebuildRequest(inputs=RecoveryInputs(source_paths=[Path("backup.pdf")]))
     request = state.source_assessment_request()
     assert request is not None
     assessment = SourceAssessment(

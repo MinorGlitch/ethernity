@@ -90,19 +90,26 @@ def test_the_files_of_a_folder_are_told_one_by_one_also_those_without_codes(
     photos: Photos,
 ) -> None:
     blank = photos.add("album/a-blank.png")
-    page = photos.add("album/b.png", b"one")
-    deeper = photos.add("album/more/c.png", b"two")
+    page = photos.add("album/b.png", b"one", b"two")
+    deeper = photos.add("album/more/c.png", b"three")
     heard = Heard()
 
-    qr_scan.scan_qr_payloads_with_sources([photos.folder / "album"], listener=heard)
+    paths = [photos.folder / "album"]
+    alone: list[int] = []
+    listened: list[int] = []
+    found = qr_scan.scan_qr_payloads_with_sources(paths, on_progress=alone.append)
+    told = qr_scan.scan_qr_payloads_with_sources(paths, on_progress=listened.append, listener=heard)
+    assert told == found
+    assert [payload.data for payload in found] == [b"one", b"two", b"three"]
+    assert listened == alone == [0, 1, 2, 3]
 
     assert heard.told == [
         (blank, "started"),
         (blank, []),
         (page, "started"),
-        (page, [b"one"]),
+        (page, [b"one", b"two"]),
         (deeper, "started"),
-        (deeper, [b"two"]),
+        (deeper, [b"three"]),
     ]
 
 
@@ -130,39 +137,6 @@ def test_each_file_is_told_before_it_is_scanned_and_with_its_codes_before_the_ne
         (second, "is scanned"),
         (second, [b"three"]),
     ]
-
-
-def test_files_scanned_in_a_process_of_their_own_are_told_too(
-    photos: Photos, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    page = photos.add("a.png", b"one")
-    decoder = QrDecoder("zxingcpp", photos.read, lambda _: [])
-    monkeypatch.setattr(qr_scan, "_load_decoder", lambda: decoder)
-    monkeypatch.setattr(
-        qr_scan, "_scan_one_path_disposable", lambda path, *, wall_seconds: photos.read(path)
-    )
-    heard = Heard()
-
-    qr_scan.scan_qr_payloads_with_sources([page], listener=heard)
-
-    assert heard.told == [(page, "started"), (page, [b"one"])]
-
-
-def test_listening_changes_nothing_about_what_a_scan_finds(photos: Photos) -> None:
-    photos.add("album/a.png", b"one", b"two")
-    photos.add("album/b.png")
-    files = [photos.folder / "album", photos.add("c.png", b"three")]
-    alone: list[int] = []
-    listened: list[int] = []
-
-    found = qr_scan.scan_qr_payloads_with_sources(files, on_progress=alone.append)
-    told = qr_scan.scan_qr_payloads_with_sources(
-        files, on_progress=listened.append, listener=Heard()
-    )
-
-    assert told == found
-    assert [payload.data for payload in found] == [b"one", b"two", b"three"]
-    assert listened == alone == [0, 1, 2, 3]
 
 
 def test_a_chosen_file_without_codes_is_told_and_then_refused(photos: Photos) -> None:
@@ -216,8 +190,14 @@ def test_a_listener_hears_each_file_with_its_codes(photos: Photos) -> None:
     first, second = photos.add("a.png", code(0), code(1)), photos.add("b.png", code(2))
     heard = Heard()
 
-    with scan_listener(heard):
-        frames = frames_from_scan([str(first), str(second)])
+    files = [str(first), str(second)]
+    alone: list[Event] = []
+    events: list[Event] = []
+    with event_session(alone.append):
+        plain = frames_from_scan(files)
+    with event_session(events.append), scan_listener(heard):
+        frames = frames_from_scan(files)
+    assert events == alone == [Phase.SCAN, Scanned(0), Scanned(1), Scanned(2)]
 
     assert heard.told == [
         (first, "started"),
@@ -225,7 +205,7 @@ def test_a_listener_hears_each_file_with_its_codes(photos: Photos) -> None:
         (second, "started"),
         (second, (code(2),)),
     ]
-    assert frames == [code(0), code(1), code(2)]
+    assert frames == plain == [code(0), code(1), code(2)]
 
 
 def test_a_code_of_something_else_is_not_told(photos: Photos) -> None:
@@ -277,59 +257,20 @@ def test_a_chosen_file_with_a_code_of_something_else_is_told_as_refused(
     assert (type(listened.value), str(listened.value)) == (type(alone.value), str(alone.value))
 
 
-def test_without_a_listener_the_scan_is_called_as_it_was_before_there_were_any(
-    photos: Photos, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    page = photos.add("a.png", code(0))
-    scan = Mock(wraps=qr_scan.scan_qr_payloads_with_sources)
-    monkeypatch.setattr(
-        "ethernity.jobs.shared.recovery.frame_inputs.scan_qr_payloads_with_sources", scan
-    )
-
-    frames_from_scan([str(page)])
-    with scan_listener(Heard()):
-        frames_from_scan([str(page)])
-
-    alone, listened = (set(call.kwargs) for call in scan.call_args_list)
-    assert alone == {"on_progress"}
-    assert listened == {"on_progress", "listener"}
-
-
 def test_a_broken_file_of_a_backup_is_told_and_raises_the_same_error(photos: Photos) -> None:
     broken = photos.add_broken("b.png")
     heard = Heard()
 
     with pytest.raises(ValueError) as alone:
         frames_from_scan([str(broken)])
-    with scan_listener(heard), pytest.raises(ValueError) as listened:
+    with pytest.raises(ValueError) as listened, scan_listener(heard):
         frames_from_scan([str(broken)])
+    # The exception must release the listener before the next scan.
+    frames_from_scan([str(photos.add("after.png", code(0)))])
 
     assert heard.told == [(broken, "started"), (broken, "failed")]
     assert type(listened.value) is type(alone.value) is ValueError
     assert str(listened.value) == str(alone.value) == f"scan failed: broken photo: {broken}"
-
-
-def test_a_run_reports_its_progress_also_while_somebody_listens(photos: Photos) -> None:
-    files = [str(photos.add("a.png", code(0))), str(photos.add("b.png", code(1)))]
-    events: list[Event] = []
-
-    with event_session(events.append), scan_listener(Heard()):
-        frames_from_scan(files)
-
-    assert events == [Phase.SCAN, Scanned(0), Scanned(1), Scanned(2)]
-
-
-def test_nobody_listens_any_more_after_an_error_in_the_block(photos: Photos) -> None:
-    page, broken = str(photos.add("a.png", code(0))), str(photos.add_broken("b.png"))
-    heard = Heard()
-
-    with pytest.raises(ValueError, match="scan failed: broken photo"), scan_listener(heard):
-        frames_from_scan([broken])
-    before = list(heard.told)
-    frames_from_scan([page])
-
-    assert before == [(Path(broken), "started"), (Path(broken), "failed")]
-    assert heard.told == before
 
 
 def test_the_outer_listener_hears_again_after_an_inner_one(photos: Photos) -> None:

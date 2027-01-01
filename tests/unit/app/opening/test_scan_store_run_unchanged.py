@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from shutil import copytree
 from types import SimpleNamespace
 
 import pytest
@@ -21,11 +22,11 @@ from ethernity.jobs.replace.service import replace_recovery_docs
 from ethernity.jobs.shared.events import Event, Phase, Scanned, event_session
 from ethernity.jobs.shared.notices import WorkflowNotice
 from ethernity.jobs.shared.recovery.frame_inputs import NoQrFramesError, frames_from_scan
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.qr import scan as qr_scan
 from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
-from tests.support.counting import CountedScans, count_scans, write_pdf, write_picture
+from tests.support.counting import CountedScans, write_pdf, write_picture
 
 FOREIGN = "https://example.org"
 KIT = "<script>(globalThis._k||(globalThis._k=[])).push(1)</script>"
@@ -79,11 +80,6 @@ def ignored(count: int) -> WorkflowNotice:
 
 
 @pytest.fixture
-def scans(monkeypatch: pytest.MonkeyPatch) -> CountedScans:
-    return count_scans(monkeypatch)
-
-
-@pytest.fixture
 def events() -> Events:
     return Events()
 
@@ -98,17 +94,14 @@ def shards(small: SmallBackup) -> tuple[Frame, ...]:
     return small.sheets()
 
 
-@pytest.fixture
-def pages(small: SmallBackup, tmp_path: Path) -> Path:
-    """A folder with a picture for each of the 4 codes."""
-
-    return write_scans(tmp_path / "pages", page=small.signed)
+@pytest.fixture(scope="module")
+def shard_images(shards: tuple[Frame, ...], tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return write_scans(tmp_path_factory.mktemp("shards"), shard=shards)
 
 
 @pytest.fixture
-def shard_files(shards: tuple[Frame, ...], tmp_path: Path) -> list[Path]:
-    folder = write_scans(tmp_path / "shards", shard=shards)
-    return sorted(folder.iterdir())
+def shard_files(shard_images: Path, tmp_path: Path) -> list[Path]:
+    return sorted(copytree(shard_images, tmp_path / "shards").iterdir())
 
 
 @pytest.fixture
@@ -116,12 +109,7 @@ def foreign(tmp_path: Path) -> Path:
     return write_picture(tmp_path / "foreign.png", FOREIGN)
 
 
-@pytest.fixture
-def blank(tmp_path: Path) -> Path:
-    return write_picture(tmp_path / "blank.png")
-
-
-def message(request: RecoveryRequest) -> str:
+def message(request: RecoveryInputs) -> str:
     with pytest.raises(ValueError) as error:
         RecoverySession().load(request)
     return str(error.value)
@@ -138,7 +126,7 @@ def test_pages_and_shards_are_reported_one_by_one_and_once(
     events: Events,
     scans: CountedScans,
 ) -> None:
-    request = RecoveryRequest(scan_paths=[pages], shard_scan_paths=shard_files)
+    request = RecoveryInputs(source_paths=[pages], recovery_documents=shard_files)
 
     with event_session(events):
         loaded = RecoverySession().load(request)
@@ -154,7 +142,7 @@ def test_pages_and_shards_are_reported_one_by_one_and_once(
 @pytest.mark.usefixtures("scans")
 def test_the_phase_of_the_shards_comes_without_any_too(pages: Path, events: Events) -> None:
     with event_session(events):
-        loaded = RecoverySession().load(RecoveryRequest(scan_paths=[pages]))
+        loaded = RecoverySession().load(RecoveryInputs(source_paths=[pages]))
 
     assert events.seen == [Phase.SOURCE, *scan_of(4), Phase.AUTHENTICATION, Phase.UNLOCK]
     assert loaded.shard_frames == ()
@@ -165,7 +153,7 @@ def test_loading_only_the_source_does_not_begin_with_the_shards(
     small: SmallBackup, pages: Path, events: Events
 ) -> None:
     with event_session(events):
-        source = RecoverySession().load_source(RecoveryRequest(scan_paths=[pages]))
+        source = RecoverySession().load_source(RecoveryInputs(source_paths=[pages]))
 
     assert events.seen == [Phase.SOURCE, *scan_of(4), Phase.AUTHENTICATION]
     assert source.frames == small.signed
@@ -179,8 +167,8 @@ def test_other_codes_among_the_shards_make_one_notice_with_their_sum(
     one, two = (encode_frame(shard) for shard in shards[:2])
     first = write_pdf(tmp_path / "first.pdf", [one, page_codes[0]])
     second = write_picture(tmp_path / "second.png", two, *page_codes[1:3])
-    request = RecoveryRequest(
-        scan_paths=[pages], shard_scan_paths=[first, pages / "page-4.png", second]
+    request = RecoveryInputs(
+        source_paths=[pages], recovery_documents=[first, pages / "page-4.png", second]
     )
 
     with event_session(events):
@@ -200,7 +188,7 @@ def test_a_shard_among_the_pages_that_is_given_too_is_read_and_reported_twice(
     scans: CountedScans,
 ) -> None:
     folder = write_scans(tmp_path / "all", page=small.signed, shard=shards[:1])
-    request = RecoveryRequest(scan_paths=[folder], shard_scan_paths=[folder / "shard-1.png"])
+    request = RecoveryInputs(source_paths=[folder], recovery_documents=[folder / "shard-1.png"])
 
     with event_session(events):
         loaded = RecoverySession().load(request)
@@ -215,10 +203,10 @@ def test_a_session_on_its_own_scans_every_shard_again_for_another_one(
     pages: Path, shard_files: list[Path], events: Events, scans: CountedScans
 ) -> None:
     session = RecoverySession()
-    session.load(RecoveryRequest(scan_paths=[pages], shard_scan_paths=shard_files[:1]))
+    session.load(RecoveryInputs(source_paths=[pages], recovery_documents=shard_files[:1]))
 
     with event_session(events):
-        session.load(RecoveryRequest(scan_paths=[pages], shard_scan_paths=shard_files[:2]))
+        session.load(RecoveryInputs(source_paths=[pages], recovery_documents=shard_files[:2]))
 
     assert events.seen == [Phase.UNLOCK, *scan_of(2)]
     assert (scans.counts["page-1.png"], scans.counts["shard-1.png"]) == (1, 2)
@@ -230,9 +218,11 @@ def test_signing_key_shards_begin_a_second_reading_of_shards(
 ) -> None:
     sealed = small_backup(sealed=True)
     task = ReplacementRecoveryRequest(
+        inputs=RecoveryInputs(
+            source_paths=[write_scans(tmp_path / "sealed", page=sealed.signed)],
+            passphrase=PASSPHRASE,
+        ),
         config_path=DEFAULT_CONFIG_PATH,
-        source_paths=[write_scans(tmp_path / "sealed", page=sealed.signed)],
-        passphrase=PASSPHRASE,
         signing_key_recovery_payload_files=[
             write_codes(tmp_path / "keys.txt", sealed.signing_sheets())
         ],
@@ -263,18 +253,15 @@ def test_shards_keep_the_order_in_which_they_were_given_also_twice(
 ) -> None:
     one, two, three = shards
     text = write_codes(tmp_path / "three.txt", [three])
-    request = RecoveryRequest(
-        scan_paths=[pages],
-        shard_frames=[two],
-        shard_payload_files=[text],
-        shard_scan_paths=[shard_files[1], shard_files[0], shard_files[1]],
+    request = RecoveryInputs(
+        source_paths=[pages],
+        recovery_payload_files=[write_codes(tmp_path / "two.txt", [two]), text],
+        recovery_documents=[shard_files[1], shard_files[0], shard_files[1]],
     )
 
     loaded = RecoverySession().load(request)
 
     assert loaded.shard_frames == (two, three, two, one, two)
-    assert loaded.shard_payload_files == (str(text),)
-    assert loaded.shard_scan == tuple(map(str, request.shard_scan_paths))
 
 
 @pytest.mark.usefixtures("scans")
@@ -283,7 +270,7 @@ def test_files_keep_the_order_in_which_they_were_given_and_a_folder_goes_by_name
 ) -> None:
     given = [pages / f"page-{number}.png" for number in (3, 1)]
 
-    source = RecoverySession().load_source(RecoveryRequest(scan_paths=[*given, pages]))
+    source = RecoverySession().load_source(RecoveryInputs(source_paths=[*given, pages]))
 
     assert source.frames == (small.signed[2], small.signed[0], *small.signed)
 
@@ -297,7 +284,7 @@ def test_a_folder_without_codes(tmp_path: Path, events: Events) -> None:
     write_picture(tmp_path / "album" / "b.png")
 
     with event_session(events), pytest.raises(NoQrFramesError) as error:
-        RecoverySession().load(RecoveryRequest(scan_paths=[tmp_path / "album"]))
+        RecoverySession().load(RecoveryInputs(source_paths=[tmp_path / "album"]))
 
     assert str(error.value) == f"scan failed: no QR codes found in scan inputs. {CHECK_THE_PATH}"
     assert events.seen == [Phase.SOURCE, *scan_of(2)]
@@ -307,7 +294,7 @@ def test_a_folder_without_codes(tmp_path: Path, events: Events) -> None:
 def test_a_page_file_without_codes_stops_the_scan_there(
     pages: Path, blank: Path, events: Events
 ) -> None:
-    request = RecoveryRequest(scan_paths=[pages / "page-1.png", blank, pages / "page-2.png"])
+    request = RecoveryInputs(source_paths=[pages / "page-1.png", blank, pages / "page-2.png"])
 
     with event_session(events), pytest.raises(NoQrFramesError) as error:
         RecoverySession().load(request)
@@ -322,7 +309,7 @@ def test_a_page_file_without_codes_stops_the_scan_there(
 def test_a_shard_file_without_codes_stops_the_scan_there(
     pages: Path, shard_files: list[Path], blank: Path, events: Events
 ) -> None:
-    request = RecoveryRequest(scan_paths=[pages], shard_scan_paths=[shard_files[0], blank])
+    request = RecoveryInputs(source_paths=[pages], recovery_documents=[shard_files[0], blank])
 
     with event_session(events):
         said = message(request)
@@ -338,7 +325,7 @@ def test_a_page_file_with_a_code_of_something_else(
     pages: Path, foreign: Path, events: Events
 ) -> None:
     with event_session(events):
-        assert message(RecoveryRequest(scan_paths=[pages, foreign])) == NO_PAYLOAD
+        assert message(RecoveryInputs(source_paths=[pages, foreign])) == NO_PAYLOAD
 
     assert events.seen == [Phase.SOURCE, *scan_of(5)]
 
@@ -347,7 +334,7 @@ def test_a_page_file_with_a_code_of_something_else(
 def test_a_shard_file_with_a_code_of_something_else(
     pages: Path, shard_files: list[Path], foreign: Path, events: Events
 ) -> None:
-    request = RecoveryRequest(scan_paths=[pages], shard_scan_paths=[shard_files[0], foreign])
+    request = RecoveryInputs(source_paths=[pages], recovery_documents=[shard_files[0], foreign])
 
     with event_session(events):
         assert message(request) == NO_SHARD_PAYLOAD
@@ -357,7 +344,7 @@ def test_a_shard_file_with_a_code_of_something_else(
 
 @pytest.mark.usefixtures("scans")
 def test_shard_files_of_which_none_has_a_shard(pages: Path, events: Events) -> None:
-    request = RecoveryRequest(scan_paths=[pages], shard_scan_paths=[pages / "page-1.png"])
+    request = RecoveryInputs(source_paths=[pages], recovery_documents=[pages / "page-1.png"])
 
     with event_session(events):
         assert message(request) == NO_SHARDS
@@ -369,7 +356,7 @@ def test_shard_files_of_which_none_has_a_shard(pages: Path, events: Events) -> N
 def test_a_shard_file_that_is_a_recovery_kit(pages: Path, tmp_path: Path) -> None:
     kit = write_picture(tmp_path / "kit.png", KIT)
 
-    said = message(RecoveryRequest(scan_paths=[pages], shard_scan_paths=[kit]))
+    said = message(RecoveryInputs(source_paths=[pages], recovery_documents=[kit]))
 
     assert said == "No shard QR data found. Try a clearer scan or switch to shard recovery text."
 
@@ -379,7 +366,7 @@ def test_a_text_file_without_shards(pages: Path, tmp_path: Path) -> None:
     empty = tmp_path / "empty.txt"
     empty.write_text("\n", encoding="utf-8")
 
-    said = message(RecoveryRequest(scan_paths=[pages], shard_payload_files=[empty]))
+    said = message(RecoveryInputs(source_paths=[pages], recovery_payload_files=[empty]))
 
     assert said == (
         f"no shard text lines found in {empty}; check the payload data. "
@@ -393,7 +380,7 @@ def test_a_file_that_is_no_picture_names_the_process_that_scanned_it(tmp_path: P
     broken = tmp_path / "broken.png"
     broken.write_bytes(b"no picture")
 
-    assert message(RecoveryRequest(scan_paths=[broken])) == (
+    assert message(RecoveryInputs(source_paths=[broken])) == (
         f"scan failed: QR scan worker failed: failed to read image: {broken}. {CHECK_THE_PATH}"
     )
 
@@ -403,8 +390,8 @@ def test_a_link_is_refused_as_a_page_and_as_a_shard(pages: Path, tmp_path: Path)
     link = tmp_path / "link.png"
     link.symlink_to(pages / "page-1.png")
 
-    as_page = message(RecoveryRequest(scan_paths=[link]))
-    as_shard = message(RecoveryRequest(scan_paths=[pages], shard_scan_paths=[link]))
+    as_page = message(RecoveryInputs(source_paths=[link]))
+    as_shard = message(RecoveryInputs(source_paths=[pages], recovery_documents=[link]))
 
     said = f"scan failed: scan path must not be a symlink: {link}. {CHECK_THE_PATH}"
     assert as_page == as_shard == said
@@ -415,7 +402,7 @@ def test_shards_that_change_while_they_are_read(
     pages: Path, shard_files: list[Path], events: Events
 ) -> None:
     events.when[Phase.UNLOCK] = lambda: shard_files[1].replace(shard_files[0])
-    request = RecoveryRequest(scan_paths=[pages], shard_scan_paths=shard_files[:1])
+    request = RecoveryInputs(source_paths=[pages], recovery_documents=shard_files[:1])
 
     with event_session(events):
         said = message(request)
@@ -428,7 +415,7 @@ def test_pages_that_change_while_they_are_read(pages: Path, blank: Path, events:
     events.when[Phase.AUTHENTICATION] = lambda: blank.replace(pages / "page-1.png")
 
     with event_session(events):
-        said = message(RecoveryRequest(scan_paths=[pages]))
+        said = message(RecoveryInputs(source_paths=[pages]))
 
     assert said == "Backup sources changed while they were being read. Load them again."
 
@@ -441,7 +428,7 @@ def test_a_missing_file_comes_before_a_wrong_code_in_an_earlier_one(
     pages: Path, foreign: Path, tmp_path: Path, events: Events
 ) -> None:
     gone = tmp_path / "gone.png"
-    request = RecoveryRequest(scan_paths=[pages], shard_scan_paths=[foreign, gone])
+    request = RecoveryInputs(source_paths=[pages], recovery_documents=[foreign, gone])
 
     with event_session(events):
         said = message(request)
@@ -485,7 +472,7 @@ def test_a_wrong_code_and_no_code_are_passed_over_in_a_folder_of_shards(
     folder = shard_files[0].parent
     write_picture(folder / "other.png", FOREIGN)
     write_picture(folder / "blank.png")
-    request = RecoveryRequest(scan_paths=[pages], shard_scan_paths=[folder])
+    request = RecoveryInputs(source_paths=[pages], recovery_documents=[folder])
 
     with event_session(events):
         loaded = RecoverySession().load(request)

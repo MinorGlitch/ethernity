@@ -181,14 +181,23 @@ ethernity run rebuild \
   --preview
 ```
 
-Rebuild creates `./backup-rebuilt/backup-<id>/` with a separate backup and fresh shards.
+Rebuild creates a separate backup in `./backup-rebuilt/backup-<id>/`.
 As with a new backup, the selected destination is always a parent folder, whether it already
 exists or needs to be created. Each backup gets its own folder. It keeps the passphrase and sealed
 state. Unsealed backups keep their signing key; sealed sources receive a new key because they
 have no stored signing seed.
 
-Restore the rebuilt backup with its new shards before retiring the previous documents. Record its
-new full fingerprint; the old shards and fingerprint belong to the old backup.
+Rebuild makes fresh shards using the newest update's shard settings, or those of the original
+backup if the newest update has none. If neither supplies recovery shards, the new guide will
+contain the passphrase. Anyone with that guide can unlock the backup. Store it separately.
+
+A preview describes this possibility without opening the backup. When you run with `--yes`,
+Rebuild checks the actual shards and asks for permission in the terminal if the passphrase would
+be printed. Unattended runs that need this permission must also pass `--allow-printed-passphrase`.
+Leave that flag out to stop an unattended run if the expected shards are missing.
+
+Test recovery from the new documents before retiring the previous ones. Record the new full
+fingerprint. The old shards and fingerprint belong to the old backup.
 
 Rebuild uses automatic compression. An older backup history may exceed the standalone size limit
 while still being recoverable. Restore its files into separate new backups, or replace large files

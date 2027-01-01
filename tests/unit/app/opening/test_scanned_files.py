@@ -9,19 +9,15 @@ from unittest.mock import Mock
 
 import pytest
 
+from ethernity.app.desk.opening import scanned_files
+from ethernity.app.desk.opening.scanned_files import ScannedFiles
 from ethernity.encoding.framing import encode_frame
-from ethernity.jobs.shared.recovery import frame_inputs, scanned_files
-from ethernity.jobs.shared.recovery.scanned_files import ScannedFiles
+from ethernity.jobs.shared.recovery import frame_inputs
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.qr.scan import NoQrPayloadsError, QrScanError, scan_qr_payloads_with_sources
-from tests.support.backups import small_backup, write_scans
-from tests.support.counting import CountedScans, count_scans, write_picture
-
-
-@pytest.fixture
-def scans(monkeypatch: pytest.MonkeyPatch) -> CountedScans:
-    return count_scans(monkeypatch)
+from tests.support.backups import small_backup
+from tests.support.counting import CountedScans, write_picture
 
 
 @pytest.fixture
@@ -56,32 +52,19 @@ def codes_of(path: Path, kept: ScannedFiles) -> list[bytes]:
 # What is kept
 
 
-def test_a_file_that_stays_the_same_is_scanned_once(
+def test_the_cache_key_is_shared_by_the_folder_but_changes_on_rewrite_or_touch(
     page: Path, kept: ScannedFiles, scans: CountedScans
 ) -> None:
-    assert [codes_of(page, kept), codes_of(page, kept)] == [[b"first"], [b"first"]]
-    assert codes_of(page.parent, kept) == [b"first"]
+    assert codes_of(page, kept) == codes_of(page.parent, kept) == [b"first"]
     assert scans.counts == {"page.png": 1}
 
-
-def test_nothing_that_is_kept_is_used_for_another_version_of_the_file(
-    page: Path, kept: ScannedFiles, scans: CountedScans
-) -> None:
-    codes_of(page, kept)
     rewrite(page, b"second")
-
     assert codes_of(page, kept) == [b"second"]
     assert scans.counts == {"page.png": 2}
 
-
-def test_a_newer_time_alone_makes_another_version(
-    page: Path, kept: ScannedFiles, scans: CountedScans
-) -> None:
-    codes_of(page, kept)
     os.utime(page, (1, 1))
-    codes_of(page, kept)
-
-    assert scans.counts == {"page.png": 2}
+    assert codes_of(page, kept) == [b"second"]
+    assert scans.counts == {"page.png": 3}
 
 
 def test_a_file_that_changes_during_its_scan_is_not_kept(
@@ -166,18 +149,6 @@ def test_nothing_is_kept_of_a_file_that_is_only_there_during_its_scan(
 # Files that are refused
 
 
-def test_a_file_that_is_refused_for_having_no_codes_is_not_kept(
-    tmp_path: Path, kept: ScannedFiles, scans: CountedScans
-) -> None:
-    blank = write_picture(tmp_path / "blank.png")
-
-    for _ in range(2):
-        with pytest.raises(NoQrPayloadsError, match="explicit scan input contains no QR codes"):
-            codes_of(blank, kept)
-
-    assert scans.counts == {"blank.png": 2}
-
-
 def test_a_file_without_codes_is_kept_in_a_folder_and_still_refused_on_its_own(
     page: Path, kept: ScannedFiles, scans: CountedScans
 ) -> None:
@@ -185,8 +156,11 @@ def test_a_file_without_codes_is_kept_in_a_folder_and_still_refused_on_its_own(
 
     assert [codes_of(page.parent, kept) for _ in range(2)] == [[b"first"]] * 2
     assert scans.counts == {"blank.png": 1, "page.png": 1}
-    with pytest.raises(NoQrPayloadsError, match="explicit scan input contains no QR codes"):
-        codes_of(blank, kept)
+    # The first refusal drops the cached result. Later refusals must scan anew.
+    for expected in (1, 2, 3):
+        with pytest.raises(NoQrPayloadsError, match="explicit scan input contains no QR codes"):
+            codes_of(blank, kept)
+        assert scans.counts == {"blank.png": expected, "page.png": 1}
 
 
 def test_a_file_with_a_wrong_code_is_refused_on_its_own_and_not_kept(
@@ -317,37 +291,39 @@ def test_a_scan_that_ends_after_the_store_was_closed_is_not_kept(
 # Who gets a store
 
 
-def test_a_scan_is_only_given_a_store_when_there_is_one(
-    page: Path, kept: ScannedFiles, monkeypatch: pytest.MonkeyPatch
+def test_empty_scanner_output_reports_what_to_check(
+    page: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    scan = Mock(return_value=[])
-    monkeypatch.setattr(frame_inputs, "scan_qr_payloads_with_sources", scan)
-
-    def given() -> set[str]:
-        with pytest.raises(frame_inputs.NoQrFramesError):
-            frame_inputs.frames_from_scan([str(page)])
-        return set(scan.call_args.kwargs)
-
-    assert given() == {"on_progress"}
-    with frame_inputs.scan_store(kept):
-        assert given() == {"on_progress", "store"}
-        with frame_inputs.scan_store(None):
-            assert given() == {"on_progress"}
-    assert given() == {"on_progress"}
+    monkeypatch.setattr(
+        frame_inputs, "scan_qr_payloads_with_sources", lambda paths, *, on_progress: []
+    )
+    with pytest.raises(
+        frame_inputs.NoQrFramesError,
+        match="no QR payloads found; check the scan path and image quality",
+    ):
+        frame_inputs.frames_from_scan([str(page)])
 
 
-def test_a_session_only_uses_the_store_that_it_was_given(
-    tmp_path: Path, kept: ScannedFiles, scans: CountedScans
+def test_scan_store_scope_and_session_isolation(
+    pages: Path, kept: ScannedFiles, scans: CountedScans
 ) -> None:
-    folder = write_scans(tmp_path / "will", page=small_backup().signed)
-    request = RecoveryRequest(scan_paths=(folder,))
-    first, second = RecoverySession(scans=kept), RecoverySession(scans=kept)
-
-    assert first.load_source(request) == second.load_source(request)
+    request = RecoveryInputs(source_paths=(pages,))
+    source = RecoverySession(scans=kept).load_source(request)
+    assert RecoverySession(scans=kept).load_source(request) == source
     assert set(scans.counts.values()) == {1}
+
     with frame_inputs.scan_store(kept):
-        assert RecoverySession().load_source(request) == first.load_source(request)
-    assert set(scans.counts.values()) == {2}
+        assert tuple(frame_inputs.frames_from_scan([str(pages)])) == source.frames
+        assert set(scans.counts.values()) == {1}
+        # A session chooses its own store, even inside another caller's context.
+        assert RecoverySession().load_source(request) == source
+        assert set(scans.counts.values()) == {2}
+        with frame_inputs.scan_store(None):
+            frame_inputs.frames_from_scan([str(pages)])
+        frame_inputs.frames_from_scan([str(pages)])
+        assert set(scans.counts.values()) == {3}
+    frame_inputs.frames_from_scan([str(pages)])
+    assert set(scans.counts.values()) == {4}
 
 
 def test_the_store_of_a_session_is_not_shown_and_does_not_make_it_another_one(

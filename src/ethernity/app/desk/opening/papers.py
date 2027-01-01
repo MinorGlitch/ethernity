@@ -19,8 +19,8 @@ from typing import Literal
 from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
 from ethernity.app.desk.opening.page_layouts import PageLayout, Pages, Seen, pages_shown
 from ethernity.app.desk.opening.read_files import FileCodes, FileState, ReadFile, ReadFiles
+from ethernity.app.desk.opening.sheets import CheckedSheet, SheetFault
 from ethernity.jobs.shared.file_summary import format_count
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet, SheetFault
 
 PaperState = FileState
 PaperKind = Literal["page", "shard", "signing_shard", "empty", "gap"]

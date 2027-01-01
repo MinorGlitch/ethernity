@@ -12,8 +12,8 @@ from threading import Event
 import pytest
 
 from ethernity.app.desk.opening.file_looks import FileLook, RunningLooks
+from ethernity.app.desk.opening.scanned_files import ScannedFiles
 from ethernity.core.execution_control import ExecutionControl
-from ethernity.jobs.shared.recovery.scanned_files import ScannedFiles
 from tests.support.waiting import wait_for_the_test
 
 Codes = list[list[bytes]]
@@ -129,7 +129,7 @@ def test_looks_at_other_pages_do_not_wait_for_each_other(
     assert set(scans.counts.values()) == {1}
 
 
-def test_a_look_that_waits_can_be_stopped(
+async def test_a_look_that_waits_can_be_stopped(
     pages: tuple[Path, ...], looks: RunningLooks, scans: Scans
 ) -> None:
     older, newer = looks.begin(), looks.begin()
@@ -143,14 +143,11 @@ def test_a_look_that_waits_can_be_stopped(
         has_begun.set()
         return _look_at(looks, older, pages[2:], scans)
 
-    async def stop() -> None:
-        running = asyncio.create_task(ExecutionControl().run_in_thread(look))
-        await asyncio.to_thread(wait_for_the_test, has_begun, "the older look")
-        running.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(running, 20)
-
-    asyncio.run(stop())
+    running = asyncio.create_task(ExecutionControl().run_in_thread(look))
+    await asyncio.to_thread(wait_for_the_test, has_begun, "the older look")
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(running, 20)
 
     assert scans.files == [pages[0].name, pages[1].name]
     assert set(looks.files()) == {pages[0], pages[1]}, "Only the newer look still goes on"

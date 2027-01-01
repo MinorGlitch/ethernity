@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from ethernity.config import load_app_config
 from ethernity.core.paths import expand_user_path
@@ -48,7 +49,6 @@ from ethernity.jobs.shared.recovery.source_state import (
     recovery_source_fields,
     require_recovery_frames,
 )
-from ethernity.jobs.shared.requests import RecoveryRequest
 
 
 @dataclass(frozen=True)
@@ -73,75 +73,41 @@ class RecoveryPlan(RecoveryInspection):
         return value
 
 
-def resolve_recover_config(args: RecoveryRequest) -> object:
-    """Load recovery-related config to validate config/paper inputs early."""
+def inspect_from_request(
+    inputs: recover_inputs.RecoveryInputs,
+    *,
+    config_path: Path | None = None,
+    paper_size: str | None = None,
+    allow_unsigned: bool = False,
+    strict: bool = False,
+    session: RecoverySession | None = None,
+) -> RecoveryInspection:
+    """Load and inspect the sources selected by the job."""
 
     report(Phase.CONFIGURATION)
-    config = load_app_config(args.config_path, paper_size=args.paper_size)
-    return config
-
-
-def normalize_recovery_request(args: RecoveryRequest) -> RecoveryRequest:
-    """Validate recovery inputs and normalize fingerprints without mutating the request."""
-
-    if args.auth_text_file and args.auth_payloads_file:
-        raise ValueError("use either --auth-fallback-file or --auth-payloads-file, not both")
-    if args.extension_index is not None and args.extension_doc_hash is not None:
-        raise ValueError("use either --extension-index or --extension-doc-hash, not both")
-    extension_doc_hash = args.extension_doc_hash
-    expected_head_doc_hash = args.expected_head_doc_hash
-    if extension_doc_hash is not None:
-        extension_doc_hash = normalize_doc_hash_hex(
-            extension_doc_hash,
-            option="--extension-doc-hash",
-        )
-    if expected_head_doc_hash is not None:
-        expected_head_doc_hash = normalize_doc_hash_hex(
-            expected_head_doc_hash,
-            option="expected latest backup fingerprint",
-        )
-    if (extension_doc_hash, expected_head_doc_hash) == (
-        args.extension_doc_hash,
-        args.expected_head_doc_hash,
-    ):
-        return args
-    return replace(
-        args,
-        extension_doc_hash=extension_doc_hash,
-        expected_head_doc_hash=expected_head_doc_hash,
-    )
-
-
-def inspect_from_request(
-    args: RecoveryRequest, *, session: RecoverySession | None = None
-) -> RecoveryInspection:
-    """Build a best-effort recovery inspection from the workflow request."""
-
-    args = normalize_recovery_request(args)
-    resolve_recover_config(args)
+    load_app_config(config_path, paper_size=paper_size)
     session = session or RecoverySession()
-    loaded = session.load(args)
-    return inspect_loaded_recovery(loaded, args, session=session)
+    loaded = session.load(inputs, allow_unsigned=allow_unsigned)
+    return inspect_loaded_recovery(
+        loaded, inputs, allow_unsigned=allow_unsigned, strict=strict, session=session
+    )
 
 
 def inspect_loaded_recovery(
     loaded: LoadedRecoveryInputs,
-    args: RecoveryRequest,
+    args: recover_inputs.RecoveryInputs,
     *,
-    strict: bool = False,
+    strict: bool,
+    allow_unsigned: bool = False,
     session: RecoverySession | None = None,
 ) -> RecoveryInspection:
     """Select and authenticate decoded input once for inspection or execution."""
     session = session or RecoverySession()
-    previous = session.prepared(loaded, args, strict=strict)
+    previous = session.prepared(loaded, args, strict=strict, allow_unsigned=allow_unsigned)
     if previous is not None:
         return previous
-    allow_unsigned = args.allow_unsigned
     source = loaded.source
     input_label, input_detail = source.input_label, source.input_detail
-    shard_fallback_files = list(loaded.shard_fallback_files)
-    shard_payloads_file = list(loaded.shard_payload_files)
-    shard_scan = list(loaded.shard_scan)
     frames, shard_frames = recover_inputs.route_document_frames(
         list(source.frames), list(loaded.shard_frames), passphrase=args.passphrase
     )
@@ -170,9 +136,6 @@ def inspect_loaded_recovery(
             allow_unsigned=allow_unsigned,
             input_label=input_label,
             input_detail=input_detail,
-            shard_fallback_files=shard_fallback_files,
-            shard_payloads_file=shard_payloads_file,
-            shard_scan=shard_scan,
             unlock=_root_selection_failure(
                 passphrase=args.passphrase,
                 shard_frames=shard_frames,
@@ -194,9 +157,6 @@ def inspect_loaded_recovery(
         shard_frames=list(selection.shard_frames),
         passphrase=selection.passphrase,
         allow_unsigned=allow_unsigned,
-        shard_fallback_files=shard_fallback_files,
-        shard_payloads_file=shard_payloads_file,
-        shard_scan=shard_scan,
         _notice_sink=report,
         strict=strict,
         authenticated=session.authenticated_document(
@@ -210,35 +170,68 @@ def inspect_loaded_recovery(
         inspection,
         unlock=unlock,
         decoded_import_session=selection.decoded_import_session,
-        source=inspection.source.with_shards(
-            shard_frames, shard_fallback_files, shard_payloads_file, shard_scan
-        ),
+        source=inspection.source.with_shards(shard_frames),
     )
     session.remember_preparation(loaded, args, result)
     return result
 
 
+def checked_extension_hash(index: int | None, fingerprint: str | None) -> str | None:
+    """Reject conflicting or malformed version selectors before reading any pages."""
+    if fingerprint is None:
+        return None
+    if index is not None:
+        raise ValueError("use either --extension-index or --extension-doc-hash, not both")
+    return normalize_doc_hash_hex(fingerprint, option="--extension-doc-hash")
+
+
+def checked_expected_head(fingerprint: str | None) -> str | None:
+    if fingerprint is None:
+        return None
+    return normalize_doc_hash_hex(fingerprint, option="expected latest backup fingerprint")
+
+
 def plan_from_request(
-    args: RecoveryRequest, *, session: RecoverySession | None = None
+    inputs: recover_inputs.RecoveryInputs,
+    *,
+    config_path: Path | None = None,
+    allow_unsigned: bool = False,
+    extension_index: int | None = None,
+    extension_doc_hash: str | None = None,
+    expected_head_doc_hash: str | None = None,
+    output_path: Path | None = None,
+    output_is_directory: bool = False,
+    session: RecoverySession | None = None,
 ) -> RecoveryPlan:
-    """Build a full recovery plan from the workflow request."""
-    args = normalize_recovery_request(args)
-    resolve_recover_config(args)
-    session = session or RecoverySession()
-    loaded = session.load(args)
-    return build_recovery_plan(loaded, args, session=session)
+    """Authenticate and unlock the sources, then bind the selected version."""
+    extension_doc_hash = checked_extension_hash(extension_index, extension_doc_hash)
+    expected_head_doc_hash = checked_expected_head(expected_head_doc_hash)
+    inspection = inspect_from_request(
+        inputs, config_path=config_path, allow_unsigned=allow_unsigned, strict=True, session=session
+    )
+    return plan_from_inspection(
+        inspection,
+        allow_unsigned=allow_unsigned,
+        extension_index=extension_index,
+        extension_doc_hash=extension_doc_hash,
+        expected_head_doc_hash=expected_head_doc_hash,
+        output_path=output_path,
+        output_is_directory=output_is_directory,
+    )
 
 
-def build_recovery_plan(
-    loaded: LoadedRecoveryInputs, args: RecoveryRequest, *, session: RecoverySession | None = None
+def plan_from_inspection(
+    inspection: RecoveryInspection,
+    *,
+    allow_unsigned: bool = False,
+    extension_index: int | None = None,
+    extension_doc_hash: str | None = None,
+    expected_head_doc_hash: str | None = None,
+    output_path: Path | None = None,
+    output_is_directory: bool = False,
 ) -> RecoveryPlan:
-    inspection = inspect_loaded_recovery(loaded, args, strict=True, session=session)
-    return plan_from_inspection(inspection, args)
-
-
-def plan_from_inspection(inspection: RecoveryInspection, args: RecoveryRequest) -> RecoveryPlan:
     """Freeze verified preparation with the requested version and output choices."""
-    if inspection.allow_unsigned != args.allow_unsigned:
+    if inspection.allow_unsigned != allow_unsigned:
         raise ValueError("Recovery authentication policy changed after preparation.")
     if inspection.blocking_issues or not inspection.unlock.satisfied:
         raise ValueError("Recovery inputs have not passed preparation.")
@@ -253,11 +246,11 @@ def plan_from_inspection(inspection: RecoveryInspection, args: RecoveryRequest) 
         allow_unsigned=inspection.allow_unsigned,
         unlock=inspection.unlock,
         blocking_issues=inspection.blocking_issues,
-        output_path=expand_user_path(args.output_path),
-        output_is_directory=args.output_is_directory,
-        extension_index=args.extension_index,
-        extension_doc_hash=args.extension_doc_hash,
-        expected_head_doc_hash=args.expected_head_doc_hash,
+        output_path=expand_user_path(output_path),
+        output_is_directory=output_is_directory,
+        extension_index=extension_index,
+        extension_doc_hash=extension_doc_hash,
+        expected_head_doc_hash=expected_head_doc_hash,
         loaded_source=inspection.loaded_source,
         decoded_import_session=inspection.decoded_import_session,
         source=inspection.source,
@@ -274,9 +267,6 @@ def _inspect_unselected_import_documents(
     allow_unsigned: bool,
     input_label: str | None,
     input_detail: str | None,
-    shard_fallback_files: list[str],
-    shard_payloads_file: list[str],
-    shard_scan: list[str],
     unlock: RecoveryUnlockStatus,
 ) -> RecoveryInspection:
     candidate = import_documents[0]
@@ -303,9 +293,6 @@ def _inspect_unselected_import_documents(
             main_frames,
             auth_frames,
             shard_frames,
-            shard_fallback_files,
-            shard_payloads_file,
-            shard_scan,
         ),
     )
 

@@ -97,7 +97,6 @@ def render_sequence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "doc_id": b"d" * 8,
             "output_dir": str(tmp_path),
             "render_service": Mock(),
-            "layout_debug_dir": str(tmp_path / "layout"),
             "qr_payload_codec": "raw",
             "origin": origin,
         },

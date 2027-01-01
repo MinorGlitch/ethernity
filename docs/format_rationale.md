@@ -98,7 +98,9 @@ can bring the file set within the limit again; see [Advanced operations](advance
 ### Why Rebuild creates new shards
 
 Rebuild creates new ciphertext with a new identity. Shards are bound to a document hash,
-so the rebuilt backup needs fresh shards even when its passphrase stays the same.
+so the rebuilt backup needs fresh shards even when its passphrase stays the same. Without a
+recovery shard set to inherit, the guide would expose the existing passphrase. Rebuild asks
+separately before printing it because the same passphrase can also unlock the old backup.
 
 | Source | Passphrase after Rebuild | Signing key after Rebuild |
 | --- | --- | --- |

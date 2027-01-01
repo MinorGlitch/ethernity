@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow
 from ethernity.app.desk.widgets.dialogs import OptionsDialog
 from ethernity.app.desk.widgets.picker import Picker
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.desk import OpenDialog, open_dialog
 
 SIZES = (256, 512, 1024)
@@ -46,7 +46,7 @@ class SomeTask:
             ),
         )
 
-    def step(self, key: str, step: int) -> TaskIssue | None:
+    def step(self, key: str, step: int) -> JobIssue | None:
         assert key == "size"
         if self.refuses:
             return CANNOT_STEP
@@ -63,43 +63,39 @@ class SomeTask:
             nothing="Automatic",
         )
 
-    def store(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
+    def store(self, key: str, paths: tuple[Path, ...]) -> JobIssue | None:
         assert key == "folder"
         if self.refuses:
-            return TaskIssue(code="NOT_HERE", message="Not [this] folder.")
+            return JobIssue(code="NOT_HERE", message="Not [this] folder.")
         self.folder = paths[0] if paths else None
         return None
 
 
-def with_options(
-    folder: Path, check: Callable[[OpenDialog, SomeTask], Awaitable[None]], refuses: bool = False
-) -> None:
-    async def run() -> None:
-        (folder / "home").mkdir()
-        task = SomeTask(folder)
-        task.refuses = refuses
+@asynccontextmanager
+async def open_options(
+    folder: Path, refuses: bool = False
+) -> AsyncIterator[tuple[OpenDialog, SomeTask]]:
+    (folder / "home").mkdir()
+    task = SomeTask(folder)
+    task.refuses = refuses
 
-        def make() -> OptionsDialog:
-            return OptionsDialog(
-                "More options",
-                "most backups need none of these",
-                rows=task.rows,
-                step=task.step,
-                ask=task.ask,
-                store=task.store,
-            )
+    def make() -> OptionsDialog:
+        return OptionsDialog(
+            "More options",
+            "most backups need none of these",
+            rows=task.rows,
+            step=task.step,
+            ask=task.ask,
+            store=task.store,
+        )
 
-        async with open_dialog(make) as opened:
-            await opened.wait_to_see(
-                "More options", "most backups need none", "512 bytes", "esc close"
-            )
-            await check(opened, task)
-
-    asyncio.run(run())
+    async with open_dialog(make) as opened:
+        await opened.wait_to_see("More options", "most backups need none", "512 bytes", "esc close")
+        yield (opened, task)
 
 
-def test_left_and_right_change_the_lit_value_at_once(tmp_path: Path) -> None:
-    async def check(opened: OpenDialog, task: SomeTask) -> None:
+async def test_left_and_right_change_the_lit_value_at_once(tmp_path: Path) -> None:
+    async with open_options(tmp_path) as (opened, task):
         assert opened.keys == "↑↓ move ←→ change esc close"
         await opened.press("right")
         await opened.wait_to_see("1024 bytes")
@@ -108,11 +104,9 @@ def test_left_and_right_change_the_lit_value_at_once(tmp_path: Path) -> None:
         assert await opened.answer() is None
         assert task.size == 1024
 
-    with_options(tmp_path, check)
 
-
-def test_enter_on_a_folder_opens_the_picker_and_its_answer_is_stored(tmp_path: Path) -> None:
-    async def check(opened: OpenDialog, task: SomeTask) -> None:
+async def test_enter_on_a_folder_opens_the_picker_and_its_answer_is_stored(tmp_path: Path) -> None:
+    async with open_options(tmp_path) as (opened, task):
         await opened.press("down")
         assert opened.keys == "↑↓ move enter choose esc close"
         await opened.press("enter")
@@ -122,11 +116,9 @@ def test_enter_on_a_folder_opens_the_picker_and_its_answer_is_stored(tmp_path: P
         assert task.folder == tmp_path / "home"
         assert opened.answers == []
 
-    with_options(tmp_path, check)
 
-
-def test_two_quick_enters_open_one_picker(tmp_path: Path) -> None:
-    async def check(opened: OpenDialog, task: SomeTask) -> None:
+async def test_two_quick_enters_open_one_picker(tmp_path: Path) -> None:
+    async with open_options(tmp_path) as (opened, task):
         await opened.press("down")
         await opened.desk.press_at_once("enter", "enter")
         await opened.wait_to_light("home")
@@ -135,11 +127,9 @@ def test_two_quick_enters_open_one_picker(tmp_path: Path) -> None:
         assert opened.sees("More options")
         assert opened.answers == []
 
-    with_options(tmp_path, check)
 
-
-def test_escape_in_the_picker_leaves_the_choice_as_it_was(tmp_path: Path) -> None:
-    async def check(opened: OpenDialog, task: SomeTask) -> None:
+async def test_escape_in_the_picker_leaves_the_choice_as_it_was(tmp_path: Path) -> None:
+    async with open_options(tmp_path) as (opened, task):
         task.folder = tmp_path / "home"
         await opened.press("down", "enter")
         await opened.wait_to_light("home")
@@ -148,11 +138,9 @@ def test_escape_in_the_picker_leaves_the_choice_as_it_was(tmp_path: Path) -> Non
         assert task.folder == tmp_path / "home"
         assert opened.answers == []
 
-    with_options(tmp_path, check)
 
-
-def test_a_choice_can_go_back_to_nothing_chosen(tmp_path: Path) -> None:
-    async def check(opened: OpenDialog, task: SomeTask) -> None:
+async def test_a_choice_can_go_back_to_nothing_chosen(tmp_path: Path) -> None:
+    async with open_options(tmp_path) as (opened, task):
         task.folder = tmp_path / "home"
         await opened.press("down", "enter")
         await opened.wait_to_light("home")
@@ -160,11 +148,9 @@ def test_a_choice_can_go_back_to_nothing_chosen(tmp_path: Path) -> None:
         await opened.wait_until_gone("Type a path")
         assert task.folder is None
 
-    with_options(tmp_path, check)
 
-
-def test_what_the_task_refuses_is_said_and_nothing_changes(tmp_path: Path) -> None:
-    async def check(opened: OpenDialog, task: SomeTask) -> None:
+async def test_what_the_task_refuses_is_said_and_nothing_changes(tmp_path: Path) -> None:
+    async with open_options(tmp_path, refuses=True) as (opened, task):
         await opened.press("right")
         await opened.wait_to_see("This choice can't go any further")
         await opened.press("down", "enter")
@@ -172,5 +158,3 @@ def test_what_the_task_refuses_is_said_and_nothing_changes(tmp_path: Path) -> No
         await opened.press("enter")
         await opened.wait_to_see("Not [this] folder.")
         assert opened.sees("512 bytes", "Automatic")
-
-    with_options(tmp_path, check, refuses=True)

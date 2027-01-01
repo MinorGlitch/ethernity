@@ -13,7 +13,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ethernity.app.desk.opening.backup_snapshot import BackupReading, OpenBackupSnapshot
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet, SheetKind
+from ethernity.app.desk.opening.sheets import CheckedSheet
+from ethernity.jobs.shared.backup_facts import SheetKind
 
 _OTHER_PAGES = "These pages don't fit this backup"
 _DID_NOT_OPEN = frozenset({"PASSPHRASE_DID_NOT_OPEN", "SHEETS_DID_NOT_OPEN"})

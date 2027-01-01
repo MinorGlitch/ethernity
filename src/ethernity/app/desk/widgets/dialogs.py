@@ -23,6 +23,7 @@ from textual.signal import Signal
 from textual.widget import Widget
 from textual.widgets import Button, Input, Label, Static
 
+from ethernity.app.desk.backup_edits import passphrase_problem
 from ethernity.app.desk.execution.endings import StoryAct
 from ethernity.app.desk.execution.job import RunJob
 from ethernity.app.desk.execution.outcome import RunEnding
@@ -31,8 +32,7 @@ from ethernity.app.desk.task_types import TaskModels
 from ethernity.app.desk.widgets.choices import ChoiceRow
 from ethernity.app.desk.widgets.controls import DetailedValueList, ValueRow
 from ethernity.app.desk.widgets.key_row import KeyRow
-from ethernity.jobs.backup.request import passphrase_problem
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 _Answer = TypeVar("_Answer")
 _Asked = TypeVar("_Asked")
@@ -431,9 +431,9 @@ class OptionsDialog(DeskDialog[None]):
         note: str = "",
         *,
         rows: Callable[[], tuple[ChoiceRow | str, ...]],
-        step: Callable[[str, int], TaskIssue | None],
+        step: Callable[[str, int], JobIssue | None],
         ask: Callable[[str], DeskDialog[tuple[Path, ...]]] | None = None,
-        store: Callable[[str, tuple[Path, ...]], TaskIssue | None] | None = None,
+        store: Callable[[str, tuple[Path, ...]], JobIssue | None] | None = None,
     ) -> None:
         super().__init__()
         self.question = question
@@ -466,7 +466,7 @@ class OptionsDialog(DeskDialog[None]):
         if paths is not None and self._store is not None:
             self._show_outcome(self._store(key, paths))
 
-    def _show_outcome(self, issue: TaskIssue | None) -> None:
+    def _show_outcome(self, issue: JobIssue | None) -> None:
         self.rows = self._read_rows()
         if issue is not None:
             self.tell(issue.message)

@@ -22,7 +22,7 @@ from ethernity.jobs.restore.service import RestoreRequest
 from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY
 from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME
 
-TaskStateModel = TypeVar("TaskStateModel", bound=BaseModel)
+RequestModel = TypeVar("RequestModel", bound=BaseModel)
 
 
 def load_saved_settings(config_path: Path | None = None) -> ConfigSnapshot:
@@ -36,17 +36,17 @@ def load_saved_settings(config_path: Path | None = None) -> ConfigSnapshot:
 
 
 def saved_default_values(
-    state_type: type[BaseModel], values: Mapping[str, object], config_path: Path | None
+    request_type: type[BaseModel], values: Mapping[str, object], config_path: Path | None
 ) -> dict[str, object]:
     """Take the same fields from the configuration for the desk and the command."""
 
     defaults = _section(values, "defaults")
-    if state_type is RestoreRequest:
+    if request_type is RestoreRequest:
         return {
             "config_path": config_path,
             "output_path": _section(defaults, "recover").get("output") or None,
         }
-    if state_type not in (
+    if request_type not in (
         BackupRequest,
         AddFilesRequest,
         RebuildRequest,
@@ -59,9 +59,9 @@ def saved_default_values(
         "paper_size": _section(values, "page").get("size") or DEFAULT_PAPER_SIZE_NAME,
         "design": _section(values, "render").get("style") or "sentinel",
     }
-    if state_type is AddFilesRequest:
+    if request_type is AddFilesRequest:
         result["base_dir"] = _section(defaults, "add_files").get("base_dir") or None
-    if state_type is BackupRequest:
+    if request_type is BackupRequest:
         backup = _section(defaults, "backup")
         threshold = _optional_positive_int(backup.get("shard_threshold")) or 2
         count = _optional_positive_int(backup.get("shard_count")) or 3
@@ -92,29 +92,29 @@ def _optional_positive_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-def state_from_saved_defaults(
-    state_type: type[TaskStateModel],
+def request_from_saved_defaults(
+    request_type: type[RequestModel],
     explicit_values: Mapping[str, object],
     settings: Mapping[str, object],
     config_path: Path | None,
-) -> TaskStateModel:
-    """Build a state from explicit values, taking everything else from saved settings.
+) -> RequestModel:
+    """Build a request from explicit values, taking everything else from saved settings.
 
     Explicit and saved values are validated together, so an explicit threshold is checked
     against the saved count rather than against the built-in one.
     """
 
-    values = saved_default_values(state_type, settings, config_path)
+    values = saved_default_values(request_type, settings, config_path)
     values.update(explicit_values)
-    return validated_request(state_type, values, set(explicit_values))
+    return validated_request(request_type, values, set(explicit_values))
 
 
 def validated_request(
-    state_type: type[TaskStateModel],
+    request_type: type[RequestModel],
     values: Mapping[str, object],
     explicit_fields: set[str],
-) -> TaskStateModel:
-    state = cast(TaskStateModel, state_type.model_validate(values))
+) -> RequestModel:
+    state = cast(RequestModel, request_type.model_validate(values))
 
     # Inherited values stay eligible for future settings changes. Any later assignment is added
     # to this set by Pydantic and becomes an explicit override.

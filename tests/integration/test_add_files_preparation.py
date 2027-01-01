@@ -34,12 +34,13 @@ from ethernity.formats.document_codec import (
 )
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.formats.manifest import BackupFile
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
-from ethernity.jobs.add_files.planning import resolve_add_files_state
-from ethernity.jobs.add_files.prepare import prepare_add_files_run_from_state
+from ethernity.jobs.add_files.errors import AddFilesError
+from ethernity.jobs.add_files.planning import open_update_source
+from ethernity.jobs.add_files.prepare import prepare_add_files_run
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.recovery.frame_inputs import frames_from_payloads
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from tests.support import backups
 
 # These tests open the same few frozen backups again and again.
@@ -73,7 +74,10 @@ def _request(**kwargs) -> AddFilesRequest:
         "allow_stale_head": True,
     }
     values.update(kwargs)
-    return AddFilesRequest(**values)
+    inputs = RecoveryInputs(
+        **{k: values.pop(k) for k in RecoveryInputs.model_fields if k in values}
+    )
+    return AddFilesRequest(inputs=inputs, **values)
 
 
 def _signed_frames(plaintext: bytes, signing_seed: bytes) -> tuple[Frame, ...]:
@@ -85,21 +89,17 @@ def _signed_frames(plaintext: bytes, signing_seed: bytes) -> tuple[Frame, ...]:
     )
 
 
-def _issue_codes(resolved) -> set[str]:
-    return {issue.code for issue in resolved.blocking_issues}
-
-
 def test_preparation_requires_recovery_inputs() -> None:
-    with pytest.raises(AddFilesWorkflowError) as exc_info:
-        resolve_add_files_state(_request(payloads_file=None))
+    with pytest.raises(AddFilesError) as exc_info:
+        open_update_source(_request(payloads_file=None))
     assert exc_info.value.code == issue_codes.INPUT_REQUIRED
 
 
 def test_existing_series_rejects_mode_change_before_publication() -> None:
-    resolved = resolve_add_files_state(_request(update_mode=UpdateMode.INCREMENTAL))
-    assert any("mode is fixed" in issue.message for issue in resolved.blocking_issues)
-    assert resolved.validated_chain is not None
-    assert resolved.validated_chain.update_mode == UpdateMode.CUMULATIVE
+    with pytest.raises(AddFilesError, match="mode is fixed") as caught:
+        open_update_source(_request(update_mode=UpdateMode.INCREMENTAL))
+    assert caught.value.code == issue_codes.CHAIN_INVALID
+    assert open_update_source(_request()).chain.update_mode == UpdateMode.CUMULATIVE
 
 
 def test_shuffled_duplicate_frames_resolve_the_authenticated_chain(tmp_path: Path) -> None:
@@ -107,20 +107,18 @@ def test_shuffled_duplicate_frames_resolve_the_authenticated_chain(tmp_path: Pat
     extension_frames = _frames(name="extension_01")
     supplied = reversed((*extension_frames, *root_frames, *extension_frames))
 
-    resolved = resolve_add_files_state(
+    resolved = open_update_source(
         _request(payloads_file=backups.write_codes(tmp_path / "shuffled.txt", supplied))
     )
 
-    assert not resolved.blocking_issues
-    assert resolved.validated_chain is not None
-    chain = resolved.validated_chain
+    chain = resolved.chain
     assert chain.root_doc_hash.hex() == _hash(root_frames)
     assert chain.head_index == 1
     assert chain.head_doc_hash.hex() == _hash(extension_frames)
     assert len(chain.links) == 1
     assert chain.links[0].auth_status == "verified"
     assert chain.links[0].root_signing_key_verified is True
-    assert resolved.chain_document_count == 2
+    assert resolved.document_count == 2
     assert {item.path for item in chain.files} == {
         "alpha.txt",
         "empty-at-root.txt",
@@ -133,8 +131,8 @@ def test_pasted_root_and_exported_update_match_an_export_of_the_whole_chain(tmp_
     backup = backups.small_backup(updates=1)
     whole = backups.write_codes(tmp_path / "chain.txt", backup.signed)
     update = backups.write_codes(tmp_path / "update.txt", backup.updates[0].signed)
-    exported = resolve_add_files_state(_request(payloads_file=whole, passphrase=backups.PASSPHRASE))
-    mixed = resolve_add_files_state(
+    exported = open_update_source(_request(payloads_file=whole, passphrase=backups.PASSPHRASE))
+    mixed = open_update_source(
         _request(
             recovery_text=backup.original.text,
             payloads_file=update,
@@ -142,10 +140,8 @@ def test_pasted_root_and_exported_update_match_an_export_of_the_whole_chain(tmp_
         )
     )
 
-    assert not exported.blocking_issues
-    assert not mixed.blocking_issues
-    assert mixed.validated_chain == exported.validated_chain
-    assert mixed.resolved_passphrase == exported.resolved_passphrase
+    assert mixed.chain == exported.chain
+    assert mixed.passphrase == exported.passphrase
 
 
 def test_extra_auth_frames_are_matched_by_document_identity(tmp_path: Path) -> None:
@@ -153,49 +149,45 @@ def test_extra_auth_frames_are_matched_by_document_identity(tmp_path: Path) -> N
     main_frames = tuple(frame for frame in frames if frame.frame_type == FrameType.MAIN_DOCUMENT)
     auth_frames = tuple(frame for frame in frames if frame.frame_type == FrameType.AUTH)
 
-    resolved = resolve_add_files_state(
+    resolved = open_update_source(
         _request(
             payloads_file=backups.write_codes(tmp_path / "pages.txt", reversed(main_frames)),
             auth_payloads_file=backups.write_codes(tmp_path / "auth.txt", reversed(auth_frames)),
         )
     )
 
-    assert not resolved.blocking_issues
-    assert resolved.validated_chain is not None
-    assert resolved.validated_chain.head_doc_hash.hex() == _hash(_frames(name="extension_01"))
+    assert resolved.chain.head_doc_hash.hex() == _hash(_frames(name="extension_01"))
 
 
 @pytest.mark.parametrize("name", ["root", "chain"])
 def test_source_freshness_requires_a_pin_or_explicit_acknowledgement(name: str) -> None:
-    resolved = resolve_add_files_state(
-        _request(payloads_file=GZIP_CHAIN / f"{name}_payloads.txt", allow_stale_head=False)
-    )
-
-    assert issue_codes.RECOVERY_HEAD_UNTRUSTED in _issue_codes(resolved)
+    with pytest.raises(AddFilesError) as caught:
+        open_update_source(
+            _request(payloads_file=GZIP_CHAIN / f"{name}_payloads.txt", allow_stale_head=False)
+        )
+    assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
 
 
 def test_expected_head_pin_is_normalized_and_enforced() -> None:
     head_hash = _hash(_frames(name="extension_01"))
-    pinned = resolve_add_files_state(
+    pinned = open_update_source(
         _request(expected_head_doc_hash=f"  {head_hash.upper()}  ", allow_stale_head=False)
     )
-    wrong = resolve_add_files_state(_request(expected_head_doc_hash="00" * 32))
+    with pytest.raises(AddFilesError) as caught:
+        open_update_source(_request(expected_head_doc_hash="00" * 32))
 
-    assert not pinned.blocking_issues
-    assert pinned.validated_chain is not None
-    assert pinned.validated_chain.head_doc_hash.hex() == head_hash
-    assert issue_codes.RECOVERY_HEAD_UNTRUSTED in _issue_codes(wrong)
+    assert pinned.chain.head_doc_hash.hex() == head_hash
+    assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
 
 
 def test_missing_ancestor_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
     frames = (*_frames(RAW_CHAIN, "root"), *_frames(RAW_CHAIN, "extension_02"))
 
-    resolved = resolve_add_files_state(
-        _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
-    )
-
-    assert issue_codes.RECOVERY_HEAD_UNTRUSTED in _issue_codes(resolved)
-    assert resolved.validated_chain is None
+    with pytest.raises(AddFilesError) as caught:
+        open_update_source(
+            _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+        )
+    assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
 
 
 def test_authenticated_forks_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
@@ -208,12 +200,11 @@ def test_authenticated_forks_cannot_be_used_as_an_append_source(tmp_path: Path) 
     )
     fork = _signed_frames(extension_plaintext, root_manifest.signing_seed)
 
-    resolved = resolve_add_files_state(
-        _request(payloads_file=backups.write_codes(tmp_path / "fork.txt", (*_frames(), *fork)))
-    )
-
-    assert issue_codes.RECOVERY_HEAD_UNTRUSTED in _issue_codes(resolved)
-    assert resolved.validated_chain is None
+    with pytest.raises(AddFilesError) as caught:
+        open_update_source(
+            _request(payloads_file=backups.write_codes(tmp_path / "fork.txt", (*_frames(), *fork)))
+        )
+    assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
 
 
 @pytest.mark.parametrize("role", ["root", "extension_01"])
@@ -234,13 +225,10 @@ def test_invalid_authentication_cannot_be_used_as_an_append_source(
             )
         frames.append(frame)
 
-    resolved = resolve_add_files_state(
-        _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
-    )
-
-    assert resolved.blocking_issues
-    assert resolved.validated_chain is None
-    assert resolved.plan is None
+    with pytest.raises(AddFilesError):
+        open_update_source(
+            _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+        )
 
 
 def test_sealed_root_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
@@ -249,12 +237,11 @@ def test_sealed_root_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
     )
     frames = _signed_frames(encode_backup_document(payload, manifest), b"s" * 32)
 
-    resolved = resolve_add_files_state(
-        _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
-    )
-
-    assert issue_codes.SEALED_ROOT_CANNOT_ACCEPT_UPDATES in _issue_codes(resolved)
-    assert resolved.plan is None
+    with pytest.raises(AddFilesError) as caught:
+        open_update_source(
+            _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+        )
+    assert caught.value.code == issue_codes.SEALED_ROOT_CANNOT_ACCEPT_UPDATES
 
 
 def test_embedded_seed_must_match_authenticated_root_signing_key(tmp_path: Path) -> None:
@@ -265,16 +252,15 @@ def test_embedded_seed_must_match_authenticated_root_signing_key(tmp_path: Path)
     )
     frames = _signed_frames(encode_backup_document(payload, manifest), b"b" * 32)
 
-    resolved = resolve_add_files_state(
-        _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
-    )
-
-    assert issue_codes.ROOT_SIGNING_KEY_MISMATCH in _issue_codes(resolved)
-    assert resolved.plan is None
+    with pytest.raises(AddFilesError) as caught:
+        open_update_source(
+            _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+        )
+    assert caught.value.code == issue_codes.ROOT_SIGNING_KEY_MISMATCH
 
 
 def test_root_shards_unlock_a_multi_extension_source_without_a_passphrase() -> None:
-    resolved = resolve_add_files_state(
+    resolved = open_update_source(
         _request(
             payloads_file=RAW_CHAIN / "chain_payloads.txt",
             passphrase=None,
@@ -282,35 +268,29 @@ def test_root_shards_unlock_a_multi_extension_source_without_a_passphrase() -> N
         )
     )
 
-    assert not resolved.blocking_issues
-    assert resolved.validated_chain is not None
-    assert resolved.validated_chain.head_index == 2
-    assert len(resolved.validated_chain.links) == 2
-    assert resolved.resolved_passphrase == PASSPHRASE
+    assert resolved.chain.head_index == 2
+    assert len(resolved.chain.links) == 2
+    assert resolved.passphrase == PASSPHRASE
 
 
 def test_insufficient_root_shards_do_not_produce_append_authority(tmp_path: Path) -> None:
     shards = frames_from_payloads(str(RAW_CHAIN / "root_shard_payloads_threshold.txt"))
     sheet = backups.write_codes(tmp_path / "sheet.txt", shards[:1])
-    resolved = resolve_add_files_state(
-        _request(
-            payloads_file=RAW_CHAIN / "root_payloads.txt",
-            passphrase=None,
-            recovery_payload_files=[sheet],
+    with pytest.raises(AddFilesError) as caught:
+        open_update_source(
+            _request(
+                payloads_file=RAW_CHAIN / "root_payloads.txt",
+                passphrase=None,
+                recovery_payload_files=[sheet],
+            )
         )
-    )
-    assert issue_codes.PASSPHRASE_SHARDS_UNDER_QUORUM in _issue_codes(resolved)
-    assert resolved.plan is None
-    assert resolved.validated_chain is None
+    assert caught.value.code == issue_codes.PASSPHRASE_SHARDS_UNDER_QUORUM
 
 
 def test_wrong_passphrase_does_not_produce_append_authority() -> None:
     request = _request(passphrase="wrong passphrase")
-    resolved = resolve_add_files_state(request)
-
-    assert resolved.blocking_issues
-    assert resolved.plan is None
-    assert resolved.validated_chain is None
+    with pytest.raises(AddFilesError):
+        open_update_source(request)
 
 
 @pytest.mark.parametrize(("existing_path", "selected_path"), [("a", "a/b"), ("a/b", "a")])
@@ -330,32 +310,23 @@ def test_conflicting_update_paths_require_a_new_backup(
         input_paths=[selected],
         base_dir=tmp_path,
     )
-    resolved = resolve_add_files_state(request)
-
-    issue = next(
-        item for item in resolved.blocking_issues if item.details.get("stage") == "file_tree"
-    )
-    assert issue.code == issue_codes.DELETE_NOT_SUPPORTED
-    assert "Create a new backup" in issue.message
-    with pytest.raises(AddFilesWorkflowError) as exc_info:
-        prepare_add_files_run_from_state(request, resolved)
-    assert exc_info.value.code == issue_codes.DELETE_NOT_SUPPORTED
+    with pytest.raises(AddFilesError, match="Create a new backup") as caught:
+        prepare_add_files_run(request)
+    assert caught.value.code == issue_codes.DELETE_NOT_SUPPORTED
+    assert caught.value.details["stage"] == "file_tree"
 
 
 def test_selected_file_diff_uses_latest_reconstructed_content(tmp_path: Path) -> None:
     selected = tmp_path / "alpha.txt"
     selected.write_bytes(b"next alpha")
 
-    resolved = resolve_add_files_state(_request(input_paths=[selected]))
+    resolved = prepare_add_files_run(_request(input_paths=[selected]))
 
-    assert not resolved.blocking_issues
-    assert resolved.plan is not None
-    assert resolved.plan.diff.changed_paths == ("alpha.txt",)
-    assert resolved.plan.diff.new_paths == ()
-    assert resolved.selected_input is not None
+    assert resolved.diff.changed_paths == ("alpha.txt",)
+    assert resolved.diff.new_paths == ()
     assert resolved.selected_input.input_files[0].data == b"next alpha"
-    assert resolved.plan.parent.head_index == 1
-    assert resolved.plan.parent.head_doc_hash.hex() == _hash(_frames(name="extension_01"))
+    assert resolved.source.chain.head_index == 1
+    assert resolved.source.chain.head_doc_hash.hex() == _hash(_frames(name="extension_01"))
 
 
 def test_directory_scope_omissions_remain_a_domain_error(tmp_path: Path) -> None:
@@ -363,11 +334,10 @@ def test_directory_scope_omissions_remain_a_domain_error(tmp_path: Path) -> None
     selected.mkdir()
     (selected / "alpha.txt").write_bytes(b"next alpha")
 
-    resolved = resolve_add_files_state(_request(input_dirs=[selected], base_dir=selected))
-
-    assert issue_codes.DELETE_NOT_SUPPORTED in _issue_codes(resolved)
-    assert resolved.plan is not None
-    assert resolved.plan.diff.missing_paths == (
+    with pytest.raises(AddFilesError) as caught:
+        prepare_add_files_run(_request(input_dirs=[selected], base_dir=selected))
+    assert caught.value.code == issue_codes.DELETE_NOT_SUPPORTED
+    assert tuple(caught.value.details["missing_paths"]) == (
         "empty-at-root.txt",
         "nested/inherited.txt",
         "new-empty.txt",
@@ -380,10 +350,9 @@ def test_ambiguous_backup_paths_still_require_an_explicit_base_directory(tmp_pat
     selected = nested / "inherited.txt"
     selected.write_bytes(b"next inherited")
 
-    resolved = resolve_add_files_state(_request(input_paths=[selected]))
-
-    assert issue_codes.INVALID_INPUT in _issue_codes(resolved)
-    assert resolved.plan is not None
+    with pytest.raises(AddFilesError) as caught:
+        prepare_add_files_run(_request(input_paths=[selected]))
+    assert caught.value.code == issue_codes.INVALID_INPUT
 
 
 @pytest.mark.parametrize("existing_chain", [False, True])
@@ -398,11 +367,9 @@ def test_chunking_configuration_only_changes_a_new_chain(
     )
     payloads = GZIP_CHAIN / ("chain_payloads.txt" if existing_chain else "root_payloads.txt")
 
-    resolved = resolve_add_files_state(_request(config_path=config, payloads_file=payloads))
+    resolved = open_update_source(_request(config_path=config, payloads_file=payloads))
 
-    assert not resolved.blocking_issues
-    assert resolved.validated_chain is not None
-    profile = resolved.validated_chain.chunking
+    profile = resolved.chain.chunking
     assert (profile.target_size, profile.min_size, profile.max_size) == (
         (16 * 1024, 4 * 1024, 64 * 1024) if existing_chain else (32768, 8192, 131072)
     )

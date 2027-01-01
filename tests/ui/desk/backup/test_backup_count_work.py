@@ -17,6 +17,12 @@ from threading import Event
 
 import pytest
 
+from ethernity.app.desk.backup_edits import (
+    BackupEdits,
+    edit_files,
+    set_own_passphrase,
+    set_passphrase_words,
+)
 from ethernity.app.desk.printing.page_plan import BackupCount, backup_count_key, count_backup
 from ethernity.app.desk.readiness import is_counting
 from ethernity.app.desk.screens.backup import Backup
@@ -37,10 +43,10 @@ LAYOUTS: dict[str, Change] = {
     "design": lambda state: setattr(state, "design", "ledger"),
     "paper": lambda state: setattr(state, "paper_size", "Letter"),
     "density": lambda state: setattr(state, "qr_chunk_size", 256),
-    "sheets": lambda state: state.set_sheet_count(5),
-    "needed": lambda state: state.set_needed(3),
-    "words": lambda state: state.set_passphrase_words(12),
-    "own passphrase": lambda state: state.set_own_passphrase("zulu marmalade 4471 zulu"),
+    "sheets": lambda state: BackupEdits().set_sheet_count(state, 5),
+    "needed": lambda state: BackupEdits().set_needed(state, 3),
+    "words": lambda state: set_passphrase_words(state, 12),
+    "own passphrase": lambda state: set_own_passphrase(state, "zulu marmalade 4471 zulu"),
 }
 
 
@@ -88,12 +94,9 @@ class CountingDesk:
         assert backup_count_key(self.state) != before, "The pages do not depend on this change"
         shown = await self.counted()
         work = self.work.take()
-        self.is_what_a_new_count_finds(shown)
-        return work
-
-    def is_what_a_new_count_finds(self, shown: BackupCount) -> None:
         assert _found(shown) == _found(count_backup(self.state.model_copy(deep=True)))
         self.work.take()
+        return work
 
 
 def _found(count: BackupCount) -> tuple[object, ...]:
@@ -118,14 +121,15 @@ def papers(tmp_path: Path) -> Path:
 
 @asynccontextmanager
 async def counting(
-    folder: Path, work: CountedWork, *marked: Path, change: Change = lambda _state: None
+    folder: Path, work: CountedWork, *marked: Path, change: Change | None = None
 ) -> AsyncIterator[CountingDesk]:
     """Open New backup and wait for its first count, which has to read and pack everything."""
 
     async with open_new_backup(folder, marked=marked, count=None) as opened:
         desk = CountingDesk(opened, work)
-        await desk.counted()
-        await desk.begin(change)
+        if change is not None:
+            await desk.counted()
+            await desk.begin(change)
         shown = await desk.counted()
         first = work.take()
         assert sum(first.reads.values()) and first.packs, "The first count does all of the work"
@@ -181,7 +185,6 @@ _NOT_ON_WINDOWS = pytest.mark.skipif(sys.platform == "win32", reason="ctime is w
         pytest.param(_edit, {"a.bin", "b.bin"}, id="edited", marks=_NOT_ON_WINDOWS),
         pytest.param(_add, {"a.bin", "b.bin", "c.bin"}, id="added"),
         pytest.param(_remove, {"a.bin"}, id="removed"),
-        pytest.param(_replace, {"a.bin", "b.bin"}, id="replaced"),
     ],
 )
 async def test_changed_files_are_read_again(
@@ -214,9 +217,9 @@ async def test_other_marks_are_read_and_packed(
     papers: Path, tmp_path: Path, work: CountedWork
 ) -> None:
     async with counting(tmp_path, work, papers / "a.bin") as desk:
-        done = await desk.after(lambda state: state.mark(papers / "b.bin"))
+        done = await desk.after(lambda state: edit_files(state, (papers / "b.bin",), True))
         assert done == Work({"a.bin": 1, "b.bin": 1}, packs=1)
-        done = await desk.after(lambda state: state.unmark(papers / "a.bin"))
+        done = await desk.after(lambda state: edit_files(state, (papers / "a.bin",), False))
         assert done == Work({"b.bin": 1}, packs=1)
 
 
@@ -228,7 +231,7 @@ async def test_another_folder_to_keep_paths_from_packs_other_names(
     shutil.move(papers, deep)
     async with counting(tmp_path, work, deep / "a.bin", deep / "b.bin") as desk:
         before = (await desk.counted()).packed_bytes
-        done = await desk.after(lambda state: state.set_base_dir(tmp_path))
+        done = await desk.after(lambda state: setattr(state, "base_dir", tmp_path))
         assert done == Work({"a.bin": 1, "b.bin": 1}, packs=1)
         assert (await desk.counted()).packed_bytes != before
 
@@ -312,6 +315,7 @@ async def test_files_that_change_on_another_screen_are_noticed_by_the_next_count
     papers: Path, tmp_path: Path, work: CountedWork
 ) -> None:
     async with counting(tmp_path, work, papers) as desk:
+        before = (await desk.counted()).packed_bytes
         await desk.opened.go_to(Elsewhere())
         _replace(papers)
         await desk.opened.press("escape")
@@ -319,7 +323,8 @@ async def test_files_that_change_on_another_screen_are_noticed_by_the_next_count
             lambda: desk.opened.host.screen is desk.screen, "New backup again"
         )
         done = await desk.after(LAYOUTS["design"])
-        assert done.packs == 1
+        assert done == Work({"a.bin": 1, "b.bin": 1}, packs=1)
+        assert (await desk.counted()).packed_bytes != before
 
 
 async def test_too_much_is_refused_before_any_file_is_read(

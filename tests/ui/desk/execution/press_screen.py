@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 from textual.color import Color
 from textual.screen import Screen
 
+from ethernity.app.desk.backup_edits import BackupEdits
 from ethernity.app.desk.execution.job import RunJob
 from ethernity.app.desk.pictures.press import KeyTestPicture, PageGrid
 from ethernity.app.desk.pictures.wall import PageWall, WallLook
@@ -19,7 +20,7 @@ from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
 from ethernity.app.desk.screens.run import Blocks
 from ethernity.app.desk.widgets.controls import PageProgress
 from tests.support.cells import drawing
-from tests.support.runs import HeldBackup, OpenRun, backup_job, open_run
+from tests.support.runs import HeldBackup, OpenRun, backup_job
 from tests.support.samples import USUAL_WINDOW
 
 # Seconds after which a page has turned white, after which the test takes the place of the white
@@ -215,17 +216,12 @@ class PressedRun(OpenRun):
         await self.go_to_the_end()
 
 
-def _usual(state: HeldBackup) -> RunJob:
-    """A backup of 3 pages, a guide of 2, an inventory and 3 sheets."""
-    return paged(3, 2)(state)
-
-
 def paged(*each: int | None, sheets: int = 3, **changes: Any) -> Callable[[HeldBackup], RunJob]:
     """The job of a backup whose first PDFs were counted with so many pages. A sheet has one."""
 
     def job(state: HeldBackup) -> RunJob:
-        assert state.set_sheet_count(sheets) is None
-        made = backup_job(state)
+        assert BackupEdits().set_sheet_count(state, sheets) is None
+        made = backup_job(state, **changes)
         counts = (*each, *[1] * (len(made.plan.documents) - len(each)))
         documents = tuple(
             replace(document, pages=pages)
@@ -233,17 +229,19 @@ def paged(*each: int | None, sheets: int = 3, **changes: Any) -> Callable[[HeldB
         )
         plan = PagePlan(documents=documents, exact=None not in each)
         # The words come from the same facts as the pictures.
-        told = {"plan": plan, "stories": replace(made.stories, plan=plan)}
-        return replace(made, **(told | changes))
+        return replace(made, plan=plan, stories=replace(made.stories, plan=plan))
 
     return job
+
+
+USUAL_BACKUP = paged(3, 2)
 
 
 @asynccontextmanager
 async def open_press(
     state: HeldBackup,
     *,
-    job: Callable[[HeldBackup], RunJob] = _usual,
+    job: Callable[[HeldBackup], RunJob] = USUAL_BACKUP,
     makes: Sequence[DocumentPages] | None = None,
     animated: bool = False,
     size: tuple[int, int] = USUAL_WINDOW,
@@ -253,20 +251,13 @@ async def open_press(
     It makes the PDFs that were counted, or those in ``makes``.
     """
 
-    jobs: list[RunJob] = []
-
-    def remembered(state: HeldBackup) -> RunJob:
-        jobs.append(job(state))
-        return jobs[0]
-
-    async with open_run(state, size=size, job=remembered) as opened:
-        run = PressedRun(opened.desk, opened.host, state)
-        run.clock = opened.clock
-        run.answers = opened.answers
-        run.run.prepare(tuple(makes or jobs[0].plan.documents), needed=jobs[0].needed)
+    prepared = job(state)
+    documents = prepared.plan.documents
+    state.run.prepare(documents if makes is None else tuple(makes), needed=prepared.needed)
+    async with PressedRun.show(state, prepared, size) as run:
         if animated:
             run.host.animation_level = "full"
-        await run.desk.until(lambda: len(run.papers) == len(jobs[0].plan.documents), "the papers")
+        await run.desk.until(lambda: len(run.papers) == len(documents), "the papers")
         yield run
 
 

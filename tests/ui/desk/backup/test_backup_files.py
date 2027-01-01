@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.file_scan import measure_inputs
 from ethernity.app.desk.printing.page_plan import BackupCount, backup_count_key, count_backup
-from ethernity.jobs.shared.file_scan import measure_inputs
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.desk import some_records
 from tests.support.screens import HeldBackupCount, made_up_backup_count, open_new_backup
 
@@ -50,31 +50,18 @@ async def test_two_quick_presses_mark_and_unmark(tmp_path: Path) -> None:
         assert backup.state.marked == ()
 
 
-async def test_opening_a_folder_does_not_mark_it(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path)) as backup:
-        await backup.light("legal")
-        await backup.press("right")
-        await backup.wait_to_see("will.pdf")
-        assert backup.state.marked == ()
-
-
 async def test_a_folder_is_measured_only_when_it_is_marked_or_opened(tmp_path: Path) -> None:
     async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.wait_to_see("legal/", "letters/")
         assert "file" not in backup.line_with("legal/")
         await backup.light("legal")
         await backup.press("right")
-        await backup.wait_to_see("legal/ 1 file")
+        await backup.wait_to_see("legal/ 1 file", "will.pdf")
+        assert backup.state.marked == ()
         assert "empty" not in backup.line_with("letters/")
 
 
-async def test_a_folder_marked_before_is_measured_when_the_screen_opens(tmp_path: Path) -> None:
-    records = some_records(tmp_path)
-    async with open_new_backup(records, marked=[records / "legal"]) as backup:
-        await backup.wait_to_see("legal/ 1 file")
-        assert "900 B" in backup.line_with("legal/")
-
-
+@pytest.mark.portability
 async def test_names_are_shown_as_text_however_odd_or_long(tmp_path: Path) -> None:
     (tmp_path / "[red]taxes").mkdir()
     (tmp_path / "[red]taxes" / ("long-" * 40 + ".pdf")).write_bytes(b"x")
@@ -89,6 +76,8 @@ async def test_a_file_can_be_left_out_of_a_marked_folder(tmp_path: Path) -> None
     records = some_records(tmp_path)
     (records / "legal" / "deed.pdf").write_bytes(b"d" * 100)
     async with open_new_backup(records, marked=[records / "legal"]) as backup:
+        await backup.wait_to_see("legal/ 2 files")
+        assert "1.0 KB" in backup.line_with("legal/")
         await backup.light("legal")
         await backup.press("right")
         await backup.wait_to_see("deed.pdf")
@@ -105,6 +94,20 @@ async def test_a_file_that_can_not_be_used_is_not_marked_and_says_why(tmp_path: 
         await backup.press("space")
         await backup.wait_to_see("shortcut can't be backed up: a link")
         assert backup.state.marked == ()
+
+
+async def test_a_count_finishing_after_the_file_pane_closes_is_ignored(tmp_path: Path) -> None:
+    records, count = some_records(tmp_path), HeldBackupCount()
+    async with open_new_backup(records, marked=[records / "notes.txt"], count=count) as backup:
+        await backup.desk.until(lambda: bool(count.states), "the page count")
+        screen = backup.host.screen
+        worker = next(work for work in screen.workers if work.group == "count")
+        # During shutdown the pane can be removed before its screen's workers are cancelled.
+        await screen.files.remove()
+        before = screen.count
+        count.finish_all()
+        await worker.wait()
+        assert screen.count is before
 
 
 async def test_a_file_that_is_gone_can_be_left_out(tmp_path: Path) -> None:
@@ -133,7 +136,7 @@ def _too_much(state, *, fits: int = 2) -> BackupCount:
     measure = measure_inputs(state.marked)
     if measure.files <= fits:
         return made_up_backup_count(state)
-    problem = TaskIssue(code="BACKUP_TOO_LARGE", message="1.8 MB too much.", section="files")
+    problem = JobIssue(code="BACKUP_TOO_LARGE", message="1.8 MB too much.", section="files")
     return BackupCount(
         key=backup_count_key(state),
         measure=measure,

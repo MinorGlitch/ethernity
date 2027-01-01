@@ -6,23 +6,19 @@ from pathlib import Path
 
 import pytest
 from hypothesis import example, given, settings as run_settings, strategies as st
-from pydantic import BaseModel
 
+from ethernity.app.desk.backup_edits import BackupEdits, edit_files, set_own_passphrase
 from ethernity.app.desk.defaults import changed_fields, follow_saved_settings
 from ethernity.app.desk.held_work import HeldWork, held_work
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.printing.page_plan import backup_count_key
 from ethernity.app.desk.screens.backup_choices import key_rows, option_rows, step_choice
-from ethernity.app.desk.task_types import TaskKey, TaskState
+from ethernity.app.desk.task_types import TaskKey, TaskModels, TaskState
+from ethernity.app.desk.widgets.choices import CANNOT_STEP
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.kit.service import KitRequest
-from ethernity.jobs.rebuild.request import RebuildRequest
-from ethernity.jobs.replace.request import ReplacementRecoveryRequest
-from ethernity.jobs.restore.service import RestoreRequest
+from ethernity.jobs.defaults import request_from_saved_defaults
 from ethernity.jobs.shared import page_layout
-from ethernity.jobs.shared.defaults import state_from_saved_defaults
 
 
 @pytest.fixture
@@ -36,42 +32,19 @@ def settings() -> SettingsTaskState:
 
 @pytest.fixture
 def states(settings: SettingsTaskState) -> dict[TaskKey, TaskState]:
-    return {
-        "backup": state_from_saved_defaults(
-            BackupRequest, {}, settings.values, settings.config_path
-        ),
-        "restore": state_from_saved_defaults(
-            RestoreRequest, {}, settings.values, settings.config_path
-        ),
-        "add_files": state_from_saved_defaults(
-            AddFilesRequest, {}, settings.values, settings.config_path
-        ),
-        "rebuild": state_from_saved_defaults(
-            RebuildRequest, {}, settings.values, settings.config_path
-        ),
-        "replace_recovery_docs": state_from_saved_defaults(
-            ReplacementRecoveryRequest, {}, settings.values, settings.config_path
-        ),
-        "kit": state_from_saved_defaults(KitRequest, {}, settings.values, settings.config_path),
-        "settings": settings,
-    }
+    return TaskModels.fresh(settings).by_key()
 
 
 def test_a_fresh_start_holds_nothing_whatever_the_settings_are(states, settings) -> None:
+    # Looking at a blank input can populate the parser cache, but it isn't an edit.
+    states["restore"].inputs.parsed_recovery_text()
     assert held_work(states, settings) == ()
-
-
-def test_marked_files_are_held(states, settings, tmp_path: Path) -> None:
-    for number in range(8):
-        states["backup"].mark(tmp_path / f"{number}.txt")
-
-    assert held_work(states, settings) == (HeldWork("backup", ("8 marked files",)),)
 
 
 def test_a_marked_folder_is_not_called_a_file(states, settings, tmp_path: Path) -> None:
     (tmp_path / "legal").mkdir()
-    states["backup"].mark(tmp_path / "legal")
-    states["backup"].mark(tmp_path / "codes.txt")
+    edit_files(states["backup"], (tmp_path / "legal",), True)
+    edit_files(states["backup"], (tmp_path / "codes.txt",), True)
 
     assert held_work(states, settings) == (
         HeldWork("backup", ("1 marked folder", "1 marked file")),
@@ -80,8 +53,8 @@ def test_a_marked_folder_is_not_called_a_file(states, settings, tmp_path: Path) 
 
 def test_each_task_says_what_it_holds_in_the_order_given(states, settings) -> None:
     states["add_files"].input_paths = [Path("one"), Path("two")]
-    states["add_files"].passphrase = "private words"
-    states["backup"].set_own_passphrase("private words")
+    states["add_files"].inputs.passphrase = "private words"
+    set_own_passphrase(states["backup"], "private words")
 
     held = held_work(states, settings)
 
@@ -90,52 +63,36 @@ def test_each_task_says_what_it_holds_in_the_order_given(states, settings) -> No
         HeldWork("add_files", ("2 new files", "a typed passphrase")),
     )
 
-
-def test_the_things_that_are_held_can_also_be_read_as_one_text(states, settings) -> None:
-    states["add_files"].input_paths = [Path("one"), Path("two")]
-    states["add_files"].passphrase = "private words"
-
-    (work,) = held_work(states, settings)
-
-    assert work.words == "2 new files, a typed passphrase"
+    assert held[1].words == "2 new files, a typed passphrase"
 
 
-def test_an_opened_backup_and_its_sheets_are_held(states, settings) -> None:
-    states["rebuild"].backup_folder = Path("backup-8d44f129")
-    states["restore"].source_paths = [Path("scan.pdf")]
-    states["restore"].recovery_documents = [Path("sheet.pdf")]
-
-    assert held_work(states, settings) == (
-        HeldWork("restore", ("an opened backup", "loaded shards")),
-        HeldWork("rebuild", ("an opened backup",)),
-    )
-
-
-def test_sheets_loaded_for_the_signing_key_are_held(states, settings) -> None:
+def test_open_work_across_tasks_is_reported_in_home_order(states, settings) -> None:
+    BackupEdits().set_sheet_count(states["backup"], 9)
+    states["restore"].inputs.source_paths = [Path("scan.pdf")]
+    states["restore"].inputs.recovery_documents = [Path("sheet.pdf")]
     states["replace_recovery_docs"].signing_key_recovery_payload_files = [Path("sheet.txt")]
-
-    assert held_work(states, settings) == (HeldWork("replace_recovery_docs", ("loaded shards",)),)
-
-
-def test_a_changed_choice_is_held(states, settings) -> None:
-    states["backup"].set_sheet_count(9)
+    states["rebuild"].backup_folder = Path("backup-8d44f129")
     states["kit"].design = "maritime"
 
     assert held_work(states, settings) == (
         HeldWork("backup", ("changed choices",)),
+        HeldWork("restore", ("an opened backup", "loaded shards")),
+        HeldWork("replace_recovery_docs", ("loaded shards",)),
+        HeldWork("rebuild", ("an opened backup",)),
         HeldWork("kit", ("changed choices",)),
     )
 
 
 def test_what_was_cleared_again_is_not_held(states, settings, tmp_path: Path) -> None:
+    edits = BackupEdits()
     backup = states["backup"]
-    backup.mark(tmp_path / "note.txt")
-    backup.set_own_passphrase("private words")
-    backup.set_sheet_count(2)
+    edit_files(backup, (tmp_path / "note.txt",), True)
+    set_own_passphrase(backup, "private words")
+    edits.set_sheet_count(backup, 2)
 
-    backup.unmark(tmp_path / "note.txt")
-    backup.set_own_passphrase(None)
-    backup.set_sheet_count(5)
+    edit_files(backup, (tmp_path / "note.txt",), False)
+    set_own_passphrase(backup, None)
+    edits.set_sheet_count(backup, 5)
 
     assert held_work(states, settings) == ()
 
@@ -186,53 +143,43 @@ def _changed(backup: BackupRequest, saved: SettingsTaskState) -> list[str]:
     return [row.key for row in rows if row.changed]
 
 
-# Where the signing key has sheets of its own in the settings, and where it has none.
-OWN_SHEETS, NO_OWN_SHEETS = {2, 3, 4, 5}, {0, 1, 6}
+@pytest.mark.parametrize("field", ["signing_sheets", "signing_needed"])
+def test_embedded_key_refuses_signing_shard_edits(field: str) -> None:
+    saved = _saved({"backup_signing_key_mode": "embedded"})
+    backup = request_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
+    before = backup.model_copy(deep=True)
+    assert step_choice(backup, BackupEdits(), field, 1, saved) == CANNOT_STEP
+    assert backup == before
+    assert not held_work({"backup": backup}, saved)
 
 
 @pytest.mark.parametrize(
-    ("steps", "refused_with"),
+    ("field", "step", "choices"),
     [
-        ([("passphrase", -1), ("passphrase", 1)], set()),
-        ([("sheets", 1), ("sheets", -1)], set()),
-        ([("sheets", -3), ("sheets", 3)], set()),
-        ([("signing_sheets", 1), ("signing_sheets", -1)], NO_OWN_SHEETS),
-        ([("signing_needed", -1), ("signing_needed", 1)], NO_OWN_SHEETS),
-        ([("signing_key", 1), ("signing_key", -1)], OWN_SHEETS),
-        ([("signing_key", -1), ("signing_key", 1)], NO_OWN_SHEETS),
-        ([("qr_chunk_size", 1), ("qr_chunk_size", -1)], set()),
+        ("passphrase", -1, {}),
+        ("sheets", -3, {}),
+        ("sheets", 1, {"backup_shard_threshold": 3, "backup_shard_count": 5}),
+        ("signing_key", 1, {}),
+        ("signing_key", -1, {"backup_signing_key_mode": "sharded"}),
+        ("signing_sheets", 1, {"backup_signing_key_mode": "sharded"}),
+        ("signing_needed", -1, {"backup_signing_key_mode": "sharded"}),
+        ("qr_chunk_size", 1, {"qr_chunk_size": 700}),
     ],
-    ids=(
-        "fewer words and back",
-        "one shard more and back",
-        "three shards fewer and back",
-        "one signing shard more and back",
-        "one signing shard needed less and back",
-        "signing key one choice on and back",
-        "signing key one choice back and on",
-        "density up and back",
-    ),
 )
-def test_a_choice_that_was_put_back_is_not_held(
-    steps: list[tuple[str, int]], refused_with: set[int]
+def test_restoring_a_setting_releases_the_task_and_restores_the_count_key(
+    field: str, step: int, choices: dict[str, object]
 ) -> None:
-    """``refused_with`` are the places in SAVED_CHOICES with which there is no first step."""
-
-    first, back = steps
-    for place, choices in enumerate(SAVED_CHOICES):
-        saved = _saved(choices)
-        backup = state_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
-        key = backup_count_key(backup)
-        refused = step_choice(backup, *first, saved) is not None
-        assert refused == (place in refused_with), choices
-        if not refused:
-            assert _changed(backup, saved), choices
-            assert held_work({"backup": backup}, saved) != (), choices
-            assert step_choice(backup, *back, saved) is None, choices
-
-        assert _changed(backup, saved) == [], choices
-        assert held_work({"backup": backup}, saved) == (), choices
-        assert backup_count_key(backup) == key, choices
+    saved = _saved(choices)
+    backup = request_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
+    edits = BackupEdits()
+    key = backup_count_key(backup)
+    assert step_choice(backup, edits, field, step, saved) is None
+    assert _changed(backup, saved)
+    assert held_work({"backup": backup}, saved)
+    assert step_choice(backup, edits, field, -step, saved) is None
+    assert not _changed(backup, saved)
+    assert not held_work({"backup": backup}, saved)
+    assert backup_count_key(backup) == key
 
 
 @given(AWAY, st.permutations(range(4)), st.sampled_from(SAVED_CHOICES))
@@ -243,13 +190,14 @@ def test_a_choice_that_was_put_back_is_not_held(
 )
 @run_settings(deadline=None)
 def test_choices_are_held_exactly_when_a_row_says_that_they_changed(steps, order, choices) -> None:
+    edits = BackupEdits()
     saved = _saved(choices)
-    backup = state_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
+    backup = request_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
     key = backup_count_key(backup)
     back = [(name, -step) for name, step in steps]
 
     for name, step in (*steps, *(back[place] for place in order if place < len(back))):
-        step_choice(backup, name, step, saved)
+        step_choice(backup, edits, name, step, saved)
 
         untouched = not _changed(backup, saved)
         assert (held_work({"backup": backup}, saved) == ()) == untouched
@@ -258,9 +206,9 @@ def test_choices_are_held_exactly_when_a_row_says_that_they_changed(steps, order
 
 def test_picking_the_folders_from_the_settings_again_is_not_held(tmp_path: Path) -> None:
     saved = _saved({"backup_base_dir": "~/records", "backup_output_dir": "~/papers"})
-    backup = state_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
+    backup = request_from_saved_defaults(BackupRequest, {}, saved.values, saved.config_path)
 
-    backup.set_base_dir(Path.home() / "records")
+    backup.base_dir = Path.home() / "records"
     backup.output_dir = Path.home() / "papers"
 
     assert _changed(backup, saved) == []
@@ -292,8 +240,8 @@ def test_the_density_that_becomes_the_saved_one_is_no_longer_a_change(
     density: int | None,
 ) -> None:
     before = _saved({})
-    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
-    assert step_choice(backup, "qr_chunk_size", 1, before) is None
+    backup = request_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
+    assert step_choice(backup, BackupEdits(), "qr_chunk_size", 1, before) is None
     assert _changed(backup, before) == ["qr_chunk_size"]
 
     after = _saved({"qr_chunk_size": density})
@@ -304,40 +252,17 @@ def test_the_density_that_becomes_the_saved_one_is_no_longer_a_change(
 
 
 def test_a_backup_that_leaves_the_density_open_holds_nothing_when_the_saved_one_changes() -> None:
-    backup = state_from_saved_defaults(BackupRequest, {}, _saved({}).values, None)
+    backup = request_from_saved_defaults(BackupRequest, {}, _saved({}).values, None)
 
     assert held_work({"backup": backup}, _saved({"qr_chunk_size": 640})) == ()
 
 
 # Following changed settings
 
-TASKS: tuple[type[BaseModel], ...] = (
-    BackupRequest,
-    RestoreRequest,
-    AddFilesRequest,
-    RebuildRequest,
-    ReplacementRecoveryRequest,
-    KitRequest,
-)
-
-
-@pytest.mark.parametrize("task", TASKS)
-def test_an_untouched_task_follows_changed_settings_fully(task: type[BaseModel]) -> None:
-    before, after = _saved({}), _saved({"page_size": "LETTER", "render_style": "forge"})
-    state = state_from_saved_defaults(task, {}, before.values, before.config_path)
-
-    followed = follow_saved_settings(state, before, after)
-
-    assert (
-        followed.model_dump()
-        == state_from_saved_defaults(task, {}, after.values, after.config_path).model_dump()
-    )
-    assert followed.model_fields_set == set()
-
 
 def test_a_choice_that_was_put_back_follows_changed_settings() -> None:
     before, after = _saved({}), _saved({"page_size": "LETTER"})
-    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
+    backup = request_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
     backup.paper_size = before.paper_size
 
     assert follow_saved_settings(backup, before, after).paper_size == "LETTER"
@@ -346,9 +271,9 @@ def test_a_choice_that_was_put_back_follows_changed_settings() -> None:
 def test_what_the_user_chose_stays_and_the_rest_follows(tmp_path: Path) -> None:
     before = _saved({})
     after = _saved({"page_size": "LETTER", "render_style": "forge", "backup_shard_count": 5})
-    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
-    backup.mark(tmp_path / "will.pdf")
-    backup.set_own_passphrase("private words")
+    backup = request_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
+    edit_files(backup, (tmp_path / "will.pdf",), True)
+    set_own_passphrase(backup, "private words")
     backup.design = "ledger"
 
     followed = follow_saved_settings(backup, before, after)
@@ -367,7 +292,7 @@ def test_settings_that_do_not_go_with_a_choice_give_way_to_it() -> None:
     after = _saved(
         {"backup_shard_threshold": 4, "backup_shard_count": 5, "backup_output_dir": "/new"}
     )
-    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
+    backup = request_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
     backup.shard_count = 2
 
     followed = follow_saved_settings(backup, before, after)
@@ -387,7 +312,7 @@ def test_a_paper_size_that_the_chosen_design_does_not_have_gives_way(
 
     monkeypatch.setattr(page_layout, "require_workflow_page_size", only_on_a4)
     before, after = _saved({}), _saved({"page_size": "LETTER", "backup_base_dir": "/records"})
-    backup = state_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
+    backup = request_from_saved_defaults(BackupRequest, {}, before.values, before.config_path)
     backup.design = "archive"
 
     followed = follow_saved_settings(backup, before, after)

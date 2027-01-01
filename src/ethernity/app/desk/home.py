@@ -24,7 +24,7 @@ from ethernity.app.desk.task_types import TaskKey, TaskModels
 from ethernity.app.desk.widgets.dialogs import DeskScreen
 from ethernity.app.desk.widgets.key_row import KeyRow
 from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.shared.defaults import state_from_saved_defaults
+from ethernity.jobs.defaults import request_from_saved_defaults
 
 _MOVE = Binding.Group("choose", compact=True)
 
@@ -201,7 +201,7 @@ class Home(DeskScreen[None]):
     def watch_settings(self) -> None:
         if self.settings is None:
             return
-        new_backup = state_from_saved_defaults(
+        new_backup = request_from_saved_defaults(
             BackupRequest, {}, self.settings.values, self.settings.config_path
         )
         recovery = new_backup.facts().recovery

@@ -212,7 +212,7 @@ class _Saved:
     def __init__(self, request: GeneratedRecoveryCheckRequest) -> None:
         self._backup, *self._sheets = request.documents
         # Only an update needs the backup from before.
-        self._name = "Backup" if request.base_request is None else "Update"
+        self._name = "Update" if request.base_inputs.has_source else "Backup"
         head = request.expected_head_doc_hash
         self._id = None if head is None else bytes.fromhex(head)[:DOC_ID_LEN]
 

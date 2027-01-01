@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import click
@@ -10,9 +11,13 @@ from ethernity.jobs.shared.file_summary import display_path, format_count
 from ethernity.jobs.shared.output_checks import planned_backup_output
 from ethernity.run import output
 from ethernity.run.commands import flags
-from ethernity.run.commands.recovery_inputs import signature_source_summary, unlock_input_summary
+from ethernity.run.commands.recovery_inputs import (
+    recovery_options,
+    signature_source_summary,
+    unlock_input_summary,
+)
 from ethernity.run.execution import command_errors, request_with_defaults
-from ethernity.run.passphrase import passphrase_options, resolve_passphrase
+from ethernity.run.passphrase import passphrase_options
 
 
 @click.command()
@@ -71,6 +76,11 @@ from ethernity.run.passphrase import passphrase_options, resolve_passphrase
     is_flag=True,
     help="Accept that the loaded documents may omit a newer version.",
 )
+@click.option(
+    "--allow-printed-passphrase",
+    is_flag=True,
+    help="Allow printing the passphrase in the guide if no shards are inherited.",
+)
 @flags.paper
 @flags.design
 @flags.preview
@@ -90,12 +100,24 @@ def rebuild(
         request = request_with_defaults(
             ctx.obj,
             RebuildRequest,
-            passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
-            **options,
+            **recovery_options(ctx, passphrase, passphrase_file, **options),
         )
         if not _confirm_rebuild(request, preview=preview, yes=yes):
             return
-        result = service.rebuild(request)
+        result = service.rebuild(request, confirm_printed_passphrase=_confirm_printed_passphrase)
+
+    backup = result.backup
+    if backup.shard_paths:
+        recovery = (
+            "Test recovery from scans of the new backup and shards before "
+            "retiring the old documents.",
+            "Keep the shards with the matching backup version.",
+        )
+    else:
+        recovery = (
+            "Test recovery from scans of the new backup before retiring the old documents.",
+            "The guide contains the passphrase. Store it separately from the backup.",
+        )
 
     signing = (
         "The signing key is preserved."
@@ -104,18 +126,28 @@ def rebuild(
     )
     output.print_result(
         "Backup rebuilt.",
-        result.output_paths,
+        backup.output_paths,
         (
             "Print every new PDF at 100% (actual size).",
-            "Test recovery from scans of the new backup and shards before "
-            "retiring the old documents.",
-            "Keep the shards with the matching backup version.",
+            *recovery,
             f"The rebuilt backup uses the same passphrase. {signing}",
             "Use Create backup when you need a new passphrase or signing key.",
         ),
-        details=(("Full fingerprint", result.doc_hash.hex()),)
-        if result.doc_hash is not None
+        details=(("Full fingerprint", backup.doc_hash.hex()),)
+        if backup.doc_hash is not None
         else (),
+    )
+
+
+def _confirm_printed_passphrase() -> bool:
+    if not sys.stdin.isatty():
+        raise click.ClickException(
+            "No recovery shards were inherited. Use --allow-printed-passphrase to print "
+            "the passphrase in the guide."
+        )
+    return click.confirm(
+        "The guide will contain the passphrase and can unlock the backup. Print it?",
+        default=False,
     )
 
 
@@ -123,7 +155,7 @@ def _confirm_rebuild(request: RebuildRequest, *, preview: bool, yes: bool) -> bo
     issues, warnings = request.issues(), request.warnings()
     blocked = {issue.section for issue in issues}
     source = _source(request)
-    unlock = unlock_input_summary(request)
+    unlock = unlock_input_summary(request.inputs)
     if request.expected_head_doc_hash is not None:
         freshness = "Latest fingerprint provided"
     elif request.allow_stale_head:
@@ -134,7 +166,9 @@ def _confirm_rebuild(request: RebuildRequest, *, preview: bool, yes: bool) -> bo
     destination = None
     if request.output_dir is not None:
         destination = display_path(planned_backup_output(request.output_dir))
-    signature = signature_source_summary(request.auth_text_file, request.auth_payloads_file)
+    signature = signature_source_summary(
+        request.inputs.auth_text_file, request.inputs.auth_payloads_file
+    )
     items = [
         ("Existing backup", source),
         ("Unlock", unlock),
@@ -142,8 +176,14 @@ def _confirm_rebuild(request: RebuildRequest, *, preview: bool, yes: bool) -> bo
         ("Verification source", signature),
         ("Destination", destination or "Not selected"),
         ("Existing backup files", "Left unchanged"),
-        ("Credentials", "Same passphrase; embedded signing key preserved"),
-        ("New documents", "Backup, recovery guide, and shards"),
+        ("Credentials", "Same passphrase, new signing key only if sealed"),
+        ("New documents", "Backup, recovery guide and any inherited shards"),
+        (
+            "Passphrase in guide",
+            "Approved if no shards are inherited"
+            if request.allow_printed_passphrase
+            else "Needs consent if no shards are inherited",
+        ),
     ]
     if request.qr_chunk_size is not None:
         items.append(("QR density", f"{request.qr_chunk_size} bytes"))
@@ -181,20 +221,20 @@ def _confirm_rebuild(request: RebuildRequest, *, preview: bool, yes: bool) -> bo
 
 def _source(request: RebuildRequest) -> str:
     if request.backup_folder is not None:
-        if request.source_paths:
+        if request.inputs.source_paths:
             return "Choose a folder or scans, not both"
         return display_path(request.backup_folder)
-    if request.source_paths:
-        return format_count(len(request.source_paths), "scanned page")
+    if request.inputs.source_paths:
+        return format_count(len(request.inputs.source_paths), "scanned page")
     return "Choose a backup folder or scanned pages."
 
 
 def _advanced(request: RebuildRequest, signature: str) -> str:
     if not (
         request.backup_folder
-        or request.source_paths
-        or request.auth_text_file
-        or request.auth_payloads_file
+        or request.inputs.source_paths
+        or request.inputs.auth_text_file
+        or request.inputs.auth_payloads_file
     ):
         signature = "Verification available after loading a backup"
     if request.qr_chunk_size is None:

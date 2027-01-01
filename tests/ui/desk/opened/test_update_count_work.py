@@ -39,7 +39,6 @@ from tests.support.counting import (
     on_the_ui,
 )
 from tests.support.opened_backup import OpenedBackup, open_backup
-from tests.support.update_tasks import AddHost
 
 Change = Callable[[AddFilesRequest], object]
 SIZE = 12_000
@@ -82,41 +81,28 @@ class CountingDesk:
             lambda: not any(row.counting for row in self.documents), "the count of the pages"
         )
 
-    async def after(self, change: Change, *, check: bool = True) -> Work:
-        """Change the task, and give the work that the next count takes. It has to be right.
-
-        ``check`` compares it with a new count, which derives a key.
-        """
+    async def after(self, change: Change) -> tuple[Work, UpdateCount]:
+        """Measure the incremental work before comparing with a fresh count."""
 
         self.work.take()
 
         def change_and_show() -> None:
-            before = update_count_key(self.state)
-            change(self.state)
-            assert update_count_key(self.state) != before, "The pages do not depend on this change"
-            self.panel.show_task()
+            with self.panel.edit() as state:
+                before = update_count_key(state)
+                change(state)
+                assert update_count_key(state) != before, "The pages do not depend on this change"
 
         await on_the_ui(self.opened, change_and_show)
         await self.counted()
         work = self.work.take()
-        if check:
-            self.is_what_a_new_count_finds()
-        return work
+        return work, self.assert_matches_fresh_count()
 
-    def new_count(self) -> UpdateCount:
-        """Count from the start, with nothing that was kept of an earlier count."""
-
+    def assert_matches_fresh_count(self) -> UpdateCount:
         snapshot = self.opened.host.opened_backup.snapshot
         assert snapshot is not None
         state = self.state.model_copy()
         found = count_update(state, snapshot, measure_update(state))
         self.work.take()
-        return found
-
-    def is_what_a_new_count_finds(self) -> UpdateCount:
-        snapshot = self.opened.host.opened_backup.snapshot
-        assert snapshot is not None
-        found = self.new_count()
         plan = found.plan or update_documents(self.state)
         assert self.documents == update_rows(plan, snapshot, counting=False)
         assert self.panel.rows == found.rows
@@ -162,7 +148,7 @@ async def adding(
     backup = backup or small_backup()
     write_scans(folder / "will", page=backup.signed, sheet=backup.sheets()[:2])
     source = BackupSource("folder", (folder / "will",))
-    async with open_backup(folder, task="add_files", source=source, host=AddHost(added)) as opened:
+    async with open_backup(folder, task="add_files", source=source, added=added) as opened:
         await opened.wait_to_see("signed, unlocked", "Did you ever print an update")
         await opened.press("n")
         await opened.wait_to_see("You said")
@@ -170,7 +156,7 @@ async def adding(
         await desk.counted()
         first = work.take()
         assert sum(first.reads.values()) and first.keys, "The first count does all of the work"
-        assert desk.is_what_a_new_count_finds().plan is not None
+        assert desk.update_pages is not None
         yield desk
 
 
@@ -181,8 +167,9 @@ async def test_how_it_is_printed_takes_no_more_work(
     new: Path, tmp_path: Path, work: CountedWork
 ) -> None:
     async with adding(tmp_path, work, new / "a.bin") as desk:
+        assert desk.assert_matches_fresh_count().plan is not None
         for name, change in LAYOUTS.items():
-            found = await desk.after(change)
+            found, _ = await desk.after(change)
             assert not sum(found.reads.values()), name
             assert found.keys == 0, name
 
@@ -223,7 +210,7 @@ async def test_changed_files_are_read_again(
     async with adding(tmp_path, work, new) as desk:
         before = desk.update_pages
         change(new)
-        done = await desk.after(LAYOUTS["paper"])
+        done, _ = await desk.after(LAYOUTS["paper"])
         assert done.reads == dict.fromkeys(files, 1)
         with_new_files = desk.update_pages
         assert with_new_files is not None and with_new_files != before
@@ -242,20 +229,18 @@ async def test_coming_back_from_another_screen_looks_at_the_files_again(
         await desk.opened.back()
         await desk.counted()
         assert work.take().reads == {"a.bin": 1}
-        desk.is_what_a_new_count_finds()
+        desk.assert_matches_fresh_count()
         assert desk.update_pages != before
 
 
 async def test_a_backup_that_can_not_be_unlocked_any_more_is_told(
     new: Path, tmp_path: Path, work: CountedWork
 ) -> None:
-    def change(state: AddFilesRequest) -> None:
-        state.passphrase = "another one 4471"
-        LAYOUTS["design"](state)
-
     async with adding(tmp_path, work, new / "a.bin") as desk:
-        await desk.after(change, check=False)
-        assert desk.is_what_a_new_count_finds().problem is not None
+        # The original reading succeeded, but the next count can no longer unlock it.
+        (tmp_path / "will" / "sheet-2.png").unlink()
+        _, count = await desk.after(LAYOUTS["design"])
+        assert count.problem is not None
         assert desk.update_pages is None
 
 
@@ -283,7 +268,7 @@ async def test_another_folder_to_keep_paths_from_is_counted(
         return change
 
     async with adding(tmp_path, work, new / "a.bin") as desk:
-        done = await desk.after(keep_from(tmp_path))
+        done, _ = await desk.after(keep_from(tmp_path))
         assert done == Work({"a.bin": 1}, packs=done.packs, keys=1)
         assert desk.update_pages is not None
         # The file is not in this one, so it can't have a name.
@@ -314,10 +299,10 @@ async def test_an_answer_that_does_not_fit_the_backup_is_told(
         LAYOUTS["paper"](state)
 
     async with adding(tmp_path, work, new / "a.bin") as desk:
-        await desk.after(expect, check=False)
-        assert desk.is_what_a_new_count_finds().problem is not None
-        await desk.after(allow, check=False)
-        assert desk.is_what_a_new_count_finds().plan is not None
+        _, count = await desk.after(expect)
+        assert count.problem is not None
+        _, count = await desk.after(allow)
+        assert count.plan is not None
 
 
 async def test_no_contents_of_the_new_files_are_held_after_a_count(

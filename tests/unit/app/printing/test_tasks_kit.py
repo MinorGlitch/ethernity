@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
 
@@ -20,21 +19,20 @@ from ethernity.app.desk.printing.page_plan import PagePlan
 from ethernity.app.desk.screens import kit
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.execution_control import ExecutionControl, OperationCancelled, execution_session
+from ethernity.jobs.defaults import saved_default_values
 from ethernity.jobs.kit.service import (
     KitCount,
     KitPlace,
     KitRequest,
+    KitVariant,
     check_kit,
     count_kit,
     create_kit,
     look_at_kit_place,
 )
-from ethernity.jobs.shared.defaults import saved_default_values
-from ethernity.jobs.shared.issues import TaskIssue, TaskValidationError
+from ethernity.jobs.shared.issues import JobIssue, JobValidationError
 from ethernity.page_sizes import paper_size_names
 from ethernity.run.cli import cli
-
-pytestmark = pytest.mark.slow
 
 SETTINGS = SettingsTaskState(
     options={"render_styles": ("archive", "forge", "ledger", "maritime", "sentinel")}
@@ -42,9 +40,8 @@ SETTINGS = SettingsTaskState(
 
 
 @pytest.fixture(autouse=True)
-def _in_a_folder_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def _in_a_folder_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    yield
 
 
 def _free(state: KitRequest) -> KitPlace:
@@ -66,7 +63,7 @@ def test_both_kinds_say_what_they_are_for() -> None:
     assert all(kind.words.endswith(".") for kind in kit.KIT_KINDS)
 
 
-def test_the_density_is_automatic_until_the_user_lowers_it() -> None:
+def test_density_steps_from_automatic_to_the_minimum_and_back() -> None:
     state = KitRequest()
     (row,) = kit.option_rows(state)
     assert (row.label, row.value, row.changed) == ("QR code density", "automatic", False)
@@ -77,9 +74,6 @@ def test_the_density_is_automatic_until_the_user_lowers_it() -> None:
     assert (row.value, row.changed, row.can_go_up) == ("1792 bytes", True, True)
     assert row.hint == "Test a scan of your own size"
 
-
-def test_the_density_goes_down_to_512_bytes_and_back_to_automatic() -> None:
-    state = KitRequest()
     while kit.option_rows(state)[0].can_go_down:
         kit.step_option(state, "chunk_size", -1)
     assert state.chunk_size == 512
@@ -121,15 +115,17 @@ def test_naming_the_usual_file_in_full_is_not_a_changed_choice(tmp_path: Path) -
 # The place
 
 
-def test_a_free_place_has_no_problem(tmp_path: Path) -> None:
-    place = look_at_kit_place(KitRequest(output_path=Path("kit.pdf")))
-    assert place == KitPlace(path=tmp_path / "kit.pdf", found="free")
+def test_approval_of_a_free_place_never_allows_replacing_a_later_file(tmp_path: Path) -> None:
+    output = tmp_path / "kit.pdf"
+    state = KitRequest(output_path=Path("kit.pdf"))
+    assert look_at_kit_place(state) == KitPlace(path=output, found="free")
 
-
-def test_a_file_that_is_there_is_noticed(tmp_path: Path) -> None:
-    (tmp_path / "kit.pdf").write_bytes(b"old")
-    place = look_at_kit_place(KitRequest(output_path=Path("kit.pdf")))
+    output.write_bytes(b"from somebody else")
+    place = look_at_kit_place(state)
     assert (place.found, place.problem) == ("taken", None)
+    with pytest.raises(JobValidationError, match="There is now a file"):
+        create_kit(state)
+    assert output.read_bytes() == b"from somebody else"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="links need rights on Windows")
@@ -138,17 +134,18 @@ def test_a_link_that_leads_nowhere_counts_as_a_file(tmp_path: Path) -> None:
     assert look_at_kit_place(KitRequest(output_path=Path("kit.pdf"))).found == "taken"
 
 
-def test_a_folder_with_the_name_of_the_file_is_a_problem(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("kit.pdf", "Choose a PDF file, not a folder."),
+        ("kit.txt", "Use a .pdf file name."),
+    ],
+)
+def test_invalid_pdf_destination(tmp_path: Path, name: str, message: str) -> None:
     (tmp_path / "kit.pdf").mkdir()
-    place = look_at_kit_place(KitRequest(output_path=Path("kit.pdf")))
+    place = look_at_kit_place(KitRequest(output_path=Path(name)))
     assert place.problem is not None
-    assert place.problem.message == "Choose a PDF file, not a folder."
-
-
-def test_a_name_that_is_no_pdf_is_a_problem() -> None:
-    place = look_at_kit_place(KitRequest(output_path=Path("kit.txt")))
-    assert place.problem is not None
-    assert place.problem.message == "Use a .pdf file name."
+    assert place.problem.message == message
 
 
 def test_an_empty_name_and_a_file_in_place_of_the_folder_are_refused(tmp_path: Path) -> None:
@@ -165,39 +162,28 @@ def test_an_empty_name_and_a_file_in_place_of_the_folder_are_refused(tmp_path: P
     for state, code in cases:
         issue = check_kit(state)
         assert issue is not None and issue.code == code, state
-        with pytest.raises(TaskValidationError, match=issue.message):
+        with pytest.raises(JobValidationError, match=issue.message):
             create_kit(state)
 
 
 @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs folder rights")
-def test_a_folder_that_can_not_be_written_to_is_a_problem(tmp_path: Path) -> None:
+@pytest.mark.parametrize("permissions", [0o500, 0o000], ids=["read-only", "inaccessible"])
+def test_a_folder_with_insufficient_permissions(tmp_path: Path, permissions: int) -> None:
     folder = tmp_path / "locked"
     folder.mkdir()
-    folder.chmod(0o500)
-    place = look_at_kit_place(KitRequest(output_path=folder / "kit.pdf"))
-    folder.chmod(0o700)
+    folder.chmod(permissions)
+    try:
+        place = look_at_kit_place(KitRequest(output_path=folder / "kit.pdf"))
+    finally:
+        folder.chmod(0o700)
     assert place.problem is not None
-    assert place.problem.message == "this folder is read-only"
-
-
-@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs folder rights")
-def test_a_place_that_can_not_be_looked_at_is_a_problem(tmp_path: Path) -> None:
-    folder = tmp_path / "closed"
-    folder.mkdir()
-    folder.chmod(0o000)
-    place = look_at_kit_place(KitRequest(output_path=folder / "kit.pdf"))
-    folder.chmod(0o700)
-    assert place.found == "unknown"
-    assert place.problem is not None
+    if permissions:
+        assert place.problem.message == "this folder is read-only"
+    else:
+        assert place.found == "unknown"
 
 
 # Whether it can go on
-
-
-def test_a_counted_kit_is_ready_with_its_pages() -> None:
-    state = KitRequest()
-    readiness = kit.kit_readiness(state, _counted(state), _free(state))
-    assert (readiness.words, readiness.kind, readiness.blocks) == ("1 PDF, 5 pages", "ready", False)
 
 
 @pytest.mark.parametrize("change", ({"variant": "scanner"}, {"design": "forge"}))
@@ -210,7 +196,7 @@ def test_pages_of_another_kit_do_not_count(change: dict[str, str]) -> None:
 
 def test_a_place_with_a_problem_blocks_and_offers_another_one() -> None:
     state = KitRequest()
-    issue = TaskIssue(code="SAVE_FOLDER_READ_ONLY", message="this folder is read-only")
+    issue = JobIssue(code="SAVE_FOLDER_READ_ONLY", message="this folder is read-only")
     place = KitPlace(path=state.destination, found="free", problem=issue)
     readiness = kit.kit_readiness(state, _counted(state), place)
     assert (readiness.words, readiness.blocks) == ("Can't save here", True)
@@ -219,34 +205,20 @@ def test_a_place_with_a_problem_blocks_and_offers_another_one() -> None:
     assert readiness.way_out.key == "change_folder"
 
 
-def test_a_kit_that_can_not_be_counted_blocks_and_says_why() -> None:
+def test_a_counting_error_blocks_until_the_count_succeeds() -> None:
     state = KitRequest()
-    issue = TaskIssue(code="KIT_CODES_TOO_LARGE", message="Choose less.")
+    issue = JobIssue(code="KIT_CODES_TOO_LARGE", message="Choose less.")
     count = KitCount(key=state.count_key(), problem=issue)
     readiness = kit.kit_readiness(state, count, _free(state))
     assert (readiness.kind, readiness.blocks, readiness.detail) == ("wrong", True, "Choose less.")
+    ready = kit.kit_readiness(state, _counted(state), _free(state))
+    assert (ready.words, ready.kind, ready.blocks) == ("1 PDF, 5 pages", "ready", False)
 
 
 # Counting
 
 
-def test_the_pages_are_counted_without_leaving_a_file(tmp_path: Path) -> None:
-    state = KitRequest(output_path=tmp_path / "new" / "kit.pdf", save_html=True)
-    count = count_kit(state)
-    assert count.key == state.count_key()
-    assert count.pages is not None
-    assert count.pages > 0
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_both_kinds_can_be_counted_from_one_kit(tmp_path: Path) -> None:
-    state = KitRequest()
-    count = count_kit(state, "scanner")
-    assert count.key == state.count_key("scanner") != state.count_key()
-    assert state.variant == "lean"
-    assert list(tmp_path.iterdir()) == []
-
-
+@pytest.mark.slow
 @pytest.mark.parametrize("level", ("Q", "H"))
 def test_a_kit_with_high_qr_correction_is_counted(tmp_path: Path, level: str) -> None:
     settings = tmp_path / "config.toml"
@@ -283,24 +255,6 @@ def test_counting_can_be_stopped() -> None:
 # The approved kit
 
 
-def test_an_approved_kit_is_made_and_names_its_pages(tmp_path: Path) -> None:
-    state = KitRequest(output_path=tmp_path / "kit.pdf")
-    result = create_kit(state)
-    assert result.output_paths == (tmp_path / "kit.pdf",)
-    assert list(tmp_path.iterdir()) == [tmp_path / "kit.pdf"]
-    (document,) = result.documents
-    assert document.path == tmp_path / "kit.pdf"
-    assert document.pages == len(PdfReader(tmp_path / "kit.pdf").pages) == count_kit(state).pages
-
-
-def test_an_approved_kit_never_replaces_a_file_nobody_was_asked_about(tmp_path: Path) -> None:
-    approved = KitRequest(output_path=tmp_path / "kit.pdf")
-    (tmp_path / "kit.pdf").write_bytes(b"from somebody else")
-    with pytest.raises(TaskValidationError, match="There is now a file"):
-        create_kit(approved)
-    assert (tmp_path / "kit.pdf").read_bytes() == b"from somebody else"
-
-
 def test_the_last_look_leaves_the_words_about_the_old_file_to_the_story(tmp_path: Path) -> None:
     (tmp_path / "kit.pdf").write_bytes(b"old")
     state = KitRequest(
@@ -319,14 +273,37 @@ def test_the_last_look_leaves_the_words_about_the_old_file_to_the_story(tmp_path
 # The kit as a web page
 
 
-@pytest.mark.parametrize("variant", ("lean", "scanner"))
-def test_the_kit_is_saved_as_a_web_page_next_to_the_pdf(tmp_path: Path, variant: str) -> None:
-    state = KitRequest(output_path=tmp_path / "new" / "my.kit.pdf", variant=variant, save_html=True)
-    assert state.html_path == tmp_path / "new" / "my.kit.html"
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("variant", "save_html"), [("lean", False), ("lean", True), ("scanner", True)]
+)
+def test_counted_kit_matches_the_files_created(
+    tmp_path: Path, variant: KitVariant, save_html: bool
+) -> None:
+    pdf = tmp_path / "new" / "my.kit.pdf"
+    state = KitRequest(output_path=pdf, save_html=save_html)
+    count = count_kit(state, variant)
+    assert count.problem is None
+    assert count.pages is not None and count.pages > 0
+    assert count.key.variant == variant
+    assert state.variant == "lean"
+    assert list(tmp_path.iterdir()) == []
+
+    state.variant = variant
+    assert count.key == state.count_key()
+
     result = create_kit(state)
-    pdf, html = result.output_paths
-    assert (pdf.name, html.name) == ("my.kit.pdf", "my.kit.html")
-    assert set((tmp_path / "new").iterdir()) == {pdf, html}
+    assert result.documents[0].path == pdf
+    assert result.documents[0].pages == len(PdfReader(pdf).pages) == count.pages
+    assert set(pdf.parent.iterdir()) == set(result.output_paths)
+    if not save_html:
+        assert result.output_paths == (pdf,)
+        assert len(result.documents) == 1
+        return
+
+    html = pdf.with_suffix(".html")
+    assert result.output_paths == (pdf, html)
+    assert state.html_path == html
     name = "recovery_kit.bundle.html" if variant == "lean" else "recovery_kit.scanner.bundle.html"
     assert html.read_bytes() == files("ethernity.resources").joinpath("kit", name).read_bytes()
 
@@ -347,7 +324,7 @@ def test_a_folder_in_the_way_of_the_web_page_is_refused(tmp_path: Path) -> None:
     state = KitRequest(output_path=tmp_path / "kit.pdf")
     assert check_kit(state) is None
     state.save_html = True
-    with pytest.raises(TaskValidationError, match="A folder is in the way"):
+    with pytest.raises(JobValidationError, match="A folder is in the way"):
         create_kit(state)
     assert list(tmp_path.iterdir()) == [tmp_path / "kit.html"]
 

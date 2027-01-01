@@ -25,11 +25,11 @@ from textual.widgets import Button, Label, ListItem, ListView, ProgressBar, Tabs
 from textual.widgets.tree import TreeNode
 
 from ethernity.app.desk.file_rows import FileRow, format_size
+from ethernity.app.desk.file_scan import MarkState
 from ethernity.app.desk.opening.backup_snapshot import ChangeWords
 from ethernity.app.desk.printing.page_plan import DocumentRow
 from ethernity.app.desk.shown_text import shown_text
 from ethernity.app.desk.widgets.choices import ChoiceRow
-from ethernity.jobs.shared.file_scan import MarkState
 from ethernity.jobs.shared.file_summary import format_count
 
 _MOVE = Binding.Group("move", compact=True)

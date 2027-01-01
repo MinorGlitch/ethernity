@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.backup_edits import BackupEdits, set_own_passphrase
 from ethernity.app.desk.printing.page_plan import (
     BackupCount,
     DocumentPages,
@@ -23,11 +24,11 @@ from ethernity.app.desk.readiness import (
     review_waits_for_count,
 )
 from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.output_checks import check_save_folder
 from tests.support.commands import locked_folder
 
-READ_ONLY = TaskIssue(code="SAVE_FOLDER_READ_ONLY", message="this folder is read-only")
+READ_ONLY = JobIssue(code="SAVE_FOLDER_READ_ONLY", message="this folder is read-only")
 CHANGE_FOLDER = WayOut("change_folder", "Change folder")
 COUNTING = "6 PDFs, counting pages"
 
@@ -54,21 +55,31 @@ def _count(state: BackupRequest, *pages: int) -> BackupCount:
 def _refused(state: BackupRequest, code: str, message: str, *paths: Path) -> BackupCount:
     return BackupCount(
         key=backup_count_key(state),
-        problem=TaskIssue(code=code, message=message),
+        problem=JobIssue(code=code, message=message),
         problem_paths=paths,
     )
 
 
 def test_an_empty_backup_asks_for_files() -> None:
+    assert not is_counting(BackupRequest(), None)
     assert backup_readiness(BackupRequest(), None, None) == Readiness(
         "Mark something to back up", "asks", blocks=True
     )
 
 
-def test_a_counted_backup_is_ready(state: BackupRequest) -> None:
-    assert backup_readiness(state, _count(state, 14, 54, 2, 1, 1, 1), None) == Readiness(
+def test_changing_a_counted_backup_makes_it_ready_to_count_again(state: BackupRequest) -> None:
+    assert is_counting(state, None)
+    assert backup_readiness(state, None, None) == Readiness(COUNTING, "counting", blocks=False)
+    assert is_counting(state, BackupCount(key=backup_count_key(state)))
+
+    count = _count(state, 14, 54, 2, 1, 1, 1)
+    assert not is_counting(state, count)
+    assert backup_readiness(state, count, None) == Readiness(
         "6 PDFs, about 73 pages", "ready", blocks=False
     )
+
+    BackupEdits().set_sheet_count(state, 5)
+    assert backup_readiness(state, count, None).words == "8 PDFs, counting pages"
 
 
 def test_exact_pages_are_not_called_about(state: BackupRequest) -> None:
@@ -78,35 +89,13 @@ def test_exact_pages_are_not_called_about(state: BackupRequest) -> None:
     assert backup_readiness(state, count, None).words == "1 PDF, 1 page"
 
 
-def test_the_button_works_while_pages_are_counted(state: BackupRequest) -> None:
-    counting = Readiness(COUNTING, "counting", blocks=False)
-
-    assert backup_readiness(state, None, None) == counting
-
-
-def test_a_count_of_an_older_version_is_not_shown(state: BackupRequest) -> None:
-    old = _count(state, 14, 54, 2, 1, 1, 1)
-    state.set_sheet_count(5)
-
-    assert backup_readiness(state, old, None).words == "8 PDFs, counting pages"
-
-
-def test_pages_are_counted_until_there_is_a_plan_or_a_problem(state: BackupRequest) -> None:
-    refused = _refused(state, "BACKUP_TOO_LARGE", "1.8 MB too much")
-
-    assert is_counting(state, None)
-    assert is_counting(state, BackupCount(key=backup_count_key(state)))
-    assert not is_counting(state, _count(state, 14, 54, 2, 1, 1, 1))
-    assert not is_counting(state, refused)
-    assert not is_counting(BackupRequest(), None)
-
-
 def test_a_review_waits_for_the_count_only_after_one_that_did_not_fit(
     state: BackupRequest,
 ) -> None:
     fits = _count(state, 14, 54, 2, 1, 1, 1)
     refused = _refused(state, "BACKUP_TOO_LARGE", "1.8 MB too much")
 
+    assert not is_counting(state, refused)
     assert review_waits_for_count(state, None, refused)
     assert not review_waits_for_count(state, None, fits)
     assert not review_waits_for_count(state, None, None)
@@ -172,7 +161,7 @@ def test_a_save_folder_that_can_not_be_used_offers_another_one(state: BackupRequ
 
 
 def test_a_new_save_folder_is_fine(state: BackupRequest) -> None:
-    check = TaskIssue(code="SAVE_FOLDER_NEW", message="this folder will be made", severity="info")
+    check = JobIssue(code="SAVE_FOLDER_NEW", message="this folder will be made", severity="info")
 
     assert backup_readiness(state, _count(state, 1, 1, 1, 1, 1, 1), check).kind == "ready"
 
@@ -191,6 +180,9 @@ def test_a_save_folder_inside_a_locked_one_offers_another_one(
     state: BackupRequest, locked: Path
 ) -> None:
     state.output_dir = locked / "inside" / "papers"
+    # Whether looking there fails depends on the version of Python.
+    assert backup_readiness(state, None, None).words in ("Can't save here", COUNTING)
+
     check = check_save_folder(state.destination().parent)
 
     assert backup_readiness(state, None, check) == Readiness(
@@ -202,17 +194,8 @@ def test_a_save_folder_inside_a_locked_one_offers_another_one(
     )
 
 
-def test_a_save_folder_inside_a_locked_one_is_no_crash_before_the_check_is_back(
-    state: BackupRequest, locked: Path
-) -> None:
-    state.output_dir = locked / "inside" / "papers"
-
-    # Whether looking there fails depends on the version of Python.
-    assert backup_readiness(state, None, None).words in ("Can't save here", COUNTING)
-
-
 def test_choices_that_do_not_go_together_block_the_button(state: BackupRequest) -> None:
-    state.set_signing_key("sharded")
+    BackupEdits().set_signing_key(state, "sharded")
     state.signing_key_shard_count = 2
 
     readiness = backup_readiness(state, None, None)
@@ -226,8 +209,9 @@ def test_choices_that_do_not_go_together_block_the_button(state: BackupRequest) 
 
 
 def test_the_passphrase_is_in_no_words(state: BackupRequest) -> None:
-    state.set_sheet_count(0)
-    state.set_own_passphrase("private words")
+    edits = BackupEdits()
+    edits.set_sheet_count(state, 0)
+    set_own_passphrase(state, "private words")
 
     for count in (None, _refused(state, "BACKUP_PASSPHRASE_TOO_LONG", "Your passphrase")):
         assert "private" not in repr(backup_readiness(state, count, READ_ONLY))

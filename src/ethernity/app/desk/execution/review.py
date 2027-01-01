@@ -20,7 +20,7 @@ from ethernity.jobs.rebuild import service as rebuild_job
 from ethernity.jobs.replace import service as replacement
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.restore import service as restore_job
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +28,7 @@ class ReviewedTask:
     """The exact task state approved for one execution attempt."""
 
     state_snapshot: JobRequest = field(repr=False)
-    issues: tuple[TaskIssue, ...] = field(repr=False)
+    issues: tuple[JobIssue, ...] = field(repr=False)
     config: bytes = field(repr=False)
 
     @classmethod
@@ -72,7 +72,7 @@ class ReviewedTask:
                 return update.add_files(state)
             if isinstance(state, ReplacementRecoveryRequest):
                 return replacement.replace_recovery_docs(state)
-            return rebuild_job.rebuild(state)
+            return rebuild_job.rebuild(state).backup
 
 
 @contextmanager

@@ -25,7 +25,7 @@ from pathlib import Path
 from ethernity.config import AppConfig, apply_render_style, load_app_config
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
 from ethernity.core.execution_control import cancellation_point
-from ethernity.core.models import DocumentPlan, SigningSeedMode
+from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
 from ethernity.crypto import (
     decrypt_bytes,
     encrypt_bytes_with_passphrase,
@@ -45,7 +45,7 @@ from ethernity.formats import (
 )
 from ethernity.formats.manifest import BackupFile
 from ethernity.jobs.shared import events
-from ethernity.jobs.shared.backup_facts import BackupResult
+from ethernity.jobs.shared.backup_facts import BackupResult, SheetQuorum
 from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.file_inputs import InputFile
 from ethernity.jobs.shared.outputs import (
@@ -61,10 +61,6 @@ from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render import backend_dispatch
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL, MAIN_FALLBACK_LABEL
-from ethernity.render.layout_debug import (
-    layout_debug_json_path,
-    resolve_layout_debug_dir,
-)
 from ethernity.render.recovery_kit_index import (
     build_recovery_kit_index_inventory_rows,
     resolve_recovery_kit_index_style,
@@ -73,6 +69,18 @@ from ethernity.render.recovery_meta import RecoveryMeta, build_recovery_meta
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, RenderResult
 from ethernity.render.validation import validate_rendered_pdf_document
+
+
+def document_plan(
+    recovery: SheetQuorum | None, signing: SheetQuorum | None, *, sealed: bool
+) -> DocumentPlan:
+    """Translate the two approved shard sets into the core's document settings."""
+    return DocumentPlan(
+        sealed=sealed,
+        sharding=ShardingConfig(recovery.required, recovery.total) if recovery else None,
+        signing_seed_mode=SigningSeedMode.SHARDED if signing else SigningSeedMode.EMBEDDED,
+        signing_seed_sharding=ShardingConfig(signing.required, signing.total) if signing else None,
+    )
 
 
 def backup_config(
@@ -207,7 +215,6 @@ def _render_all_documents(
     doc_id: bytes,
     output_dir: str,
     render_service: RenderService,
-    layout_debug_dir: str | None,
     qr_payload_codec: QrPayloadCodec,
     origin: DocumentOrigin,
 ) -> tuple[list[str], list[str]]:
@@ -247,7 +254,6 @@ def _render_all_documents(
             doc_id=doc_id,
             output_dir=output_dir,
             render_service=render_service,
-            layout_debug_dir=layout_debug_dir,
             qr_payload_codec=qr_payload_codec,
             origin=origin,
         ),
@@ -370,7 +376,6 @@ def run_backup(
     *,
     input_files: Sequence[InputFile],
     output_dir: str | Path | None,
-    layout_debug_dir: str | Path | None = None,
     input_origin: str = "file",
     input_roots: Sequence[str] = (),
     plan: DocumentPlan,
@@ -445,13 +450,6 @@ def run_backup(
         kit_index_path = None
         if kit_index_style is not None:
             kit_index_path = output_dir_path / "recovery_kit_index.pdf"
-        layout_debug_dir = resolve_layout_debug_dir(
-            layout_debug_dir,
-            forbidden_dirs={
-                "final output": output_dir,
-                "staging output": staging_output_dir,
-            },
-        )
         if render_origin is None:
             raise ValueError("backup execution requires explicit render origin")
         origin = render_origin
@@ -464,7 +462,6 @@ def run_backup(
             qr_frames,
             qr_path,
             qr_payloads=qr_payloads,
-            layout_debug_json_path=layout_debug_json_path(layout_debug_dir, "qr_document"),
             origin=origin,
         )
         kit_index_context = render_service.base_context(
@@ -483,9 +480,6 @@ def run_backup(
                 context=kit_index_context,
                 design_name=kit_index_style,
                 qr_chunk_count=len(qr_frames),
-                layout_debug_json_path=layout_debug_json_path(
-                    layout_debug_dir, "recovery_kit_index"
-                ),
                 origin=origin,
             )
             if kit_index_style is not None and kit_index_path is not None
@@ -509,7 +503,6 @@ def run_backup(
             recovery_path,
             recovery_meta=recovery_meta,
             fallback_sections=fallback_sections,
-            layout_debug_json_path=layout_debug_json_path(layout_debug_dir, "recovery_document"),
             origin=origin,
         )
 
@@ -524,7 +517,6 @@ def run_backup(
             doc_id=doc_id,
             output_dir=staging_output_dir,
             render_service=render_service,
-            layout_debug_dir=layout_debug_dir,
             qr_payload_codec=qr_payload_codec_mode,
             origin=origin,
         )

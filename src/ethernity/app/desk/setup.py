@@ -40,11 +40,11 @@ from ethernity.app.desk.widgets.dialogs import DeskScreen
 from ethernity.app.desk.widgets.key_row import KeyRow
 from ethernity.app.desk.widgets.picker import KeyButton
 from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY, SheetQuorum
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.page_sizes import paper_size_display_name, resolve_paper_size, written_paper_size
 
 # The settings to save, or why they can't be. With "restore" nothing was answered yet.
-SetupEnd: TypeAlias = SettingsTaskState | TaskIssue | Literal["restore"]
+SetupEnd: TypeAlias = SettingsTaskState | JobIssue | Literal["restore"]
 
 _QUESTIONS: dict[SetupStep, str] = {
     "paper": "What paper do you print on?",

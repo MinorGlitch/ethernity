@@ -8,7 +8,7 @@ tasks can use the backup.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
 from functools import partial
 from itertools import count
@@ -29,13 +29,14 @@ from ethernity.app.desk.opening.backup_snapshot import (
     OpenTask,
     Phase,
     Refusal,
+    SourceForm,
     Unlocks,
     exports_in,
     files_to_use,
     files_with,
     scans_in,
 )
-from ethernity.app.desk.opening.file_looks import RunningLooks
+from ethernity.app.desk.opening.file_looks import FileLook, RunningLooks
 from ethernity.app.desk.opening.papers import (
     STILL_READING,
     TO_OPEN,
@@ -44,17 +45,17 @@ from ethernity.app.desk.opening.papers import (
     papers_facts,
 )
 from ethernity.app.desk.opening.read_files import FileCodes, ReadFiles
+from ethernity.app.desk.opening.scanned_files import ScannedFiles
 from ethernity.app.desk.opening.sheet_trial import PagesTrial, SheetTrial
+from ethernity.app.desk.opening.sheets import CheckedSheet
 from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.rebuild.request import RebuildRequest
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.restore.service import RestoreRequest
 from ethernity.jobs.shared.recovery import frame_inputs
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
-from ethernity.jobs.shared.recovery.scanned_files import ScannedFiles
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.recovery.source_assessment import (
-    ContentRecoveryTaskState,
-    RecoveryTaskState,
-)
+from ethernity.jobs.shared.recovery.source_assessment import RecoveryJobRequest
 
 
 class _LookedAt(Protocol):
@@ -90,7 +91,8 @@ class OpenBackup:
 
     def __init__(self) -> None:
         self.turn = asyncio.Lock()
-        self._active: tuple[OpenTask, RecoveryTaskState] | None = None
+        self._add_number: int | None = None
+        self._active: tuple[OpenTask, RecoveryJobRequest] | None = None
         self._scans = ScannedFiles()
         self.close()
         # Nothing was open yet, so there is no backup that a task could still have choices for.
@@ -101,11 +103,13 @@ class OpenBackup:
 
         self._number: int | None = next(_NUMBERS)
         if self._active is not None:
-            self._active[1].follow_backup(self._number)
+            if isinstance(self._active[1], AddFilesRequest):
+                self._active[1].update_mode = None
             self.detach()
         self._restore_index: int | None = None
-        self._source: BackupSource | None = None
-        self._passphrase: str | None = None
+        self._form: SourceForm | None = None
+        self._folder: Path | None = None
+        self._inputs = RecoveryInputs()
         self._sheet_files: tuple[Path, ...] = ()
         self._allow_unsigned = False
         # A worker may still be reading with the previous sessions.
@@ -133,7 +137,14 @@ class OpenBackup:
 
     @property
     def source(self) -> BackupSource | None:
-        return self._source
+        form, inputs = self._form, self._inputs
+        if form is None:
+            return None
+        file = self._folder or inputs.recovery_text_file or inputs.payloads_file
+        paths = (file,) if file is not None else tuple(inputs.source_paths)
+        return BackupSource(
+            form, paths, inputs.recovery_text, inputs.auth_text_file, inputs.auth_payloads_file
+        )
 
     @property
     def sheet_files(self) -> tuple[Path, ...]:
@@ -141,11 +152,11 @@ class OpenBackup:
 
     @property
     def passphrase(self) -> str | None:
-        return self._passphrase
+        return self._inputs.passphrase
 
     @property
     def has_passphrase(self) -> bool:
-        return self._passphrase is not None
+        return self._inputs.passphrase is not None
 
     @property
     def allow_unsigned(self) -> bool:
@@ -179,11 +190,11 @@ class OpenBackup:
         at before they are added. Then the backup is not read, and nothing unlocks.
         """
 
-        if self._source is None:
+        if self._form is None:
             return TO_OPEN
         found, read, last = self.snapshot, self._read, self._snapshot
         unlocking = False
-        if stage == "reading" and read is not None and read.source == self._source:
+        if stage == "reading" and read is not None and read.source == self.source:
             found = last
         unlocks = self._unlocks
         if stage == "reading" and unlocks is not None and self.matches(unlocks.reading):
@@ -205,7 +216,7 @@ class OpenBackup:
 
     @property
     def phase(self) -> Phase:
-        if self._source is None:
+        if self._form is None:
             return "nothing"
         snapshot = self.snapshot
         return "reading" if snapshot is None else snapshot.phase
@@ -213,7 +224,7 @@ class OpenBackup:
     @property
     def needs_reading(self) -> bool:
         found = self._snapshot
-        return self._source is not None and (
+        return self._form is not None and (
             found is None or not self.matches(self._read, verified=found.signatures == "verified")
         )
 
@@ -227,8 +238,8 @@ class OpenBackup:
         return (
             reading is not None
             and reading.session is self._session
-            and reading.source == self._source
-            and reading.passphrase == self._passphrase
+            and reading.source == self.source
+            and reading.passphrase == self._inputs.passphrase
             and reading.sheet_files == self._sheet_files
             and (verified or reading.allow_unsigned == self._allow_unsigned)
         )
@@ -237,7 +248,7 @@ class OpenBackup:
         """Open another backup. Nothing of the last one is kept."""
 
         self.close()
-        self._source = source
+        self._select_inputs(None, source=source)
 
     def add_pages(self, paths: Iterable[Path]) -> None:
         """Load more pages. An open backup stays open: ``end_trial`` takes back what closes it.
@@ -248,7 +259,7 @@ class OpenBackup:
 
         added = tuple(paths)
         found, before = self.snapshot, self.reading()
-        self._source = self._opened_source().with_files(added)
+        source = self._opened_source().with_files(added)
         wrong = self._wrong_sheet_files()
         self._sheet_files = tuple(
             path
@@ -256,10 +267,10 @@ class OpenBackup:
             if path not in wrong or not {path, *path.parents} & {*added}
         )
         if found is None or found.phase != "open":
+            self._select_inputs(self.passphrase, source=source)
             return
         waiting, _ = files_to_use(self._sheet_files, found.sheets, by_passphrase=False)
-        if waiting:
-            self._passphrase = None
+        self._select_inputs(None if waiting else self.passphrase, source=source)
         self._trial = PagesTrial(before, self.reading(), found)
 
     def use_signatures(self, *, text: Path | None = None, codes: Path | None = None) -> None:
@@ -267,16 +278,17 @@ class OpenBackup:
 
         if text is not None and codes is not None:
             raise ValueError("Choose one file with signatures, not two.")
-        self._source = replace(self._opened_source(), signature_text=text, signature_codes=codes)
+        source = replace(self._opened_source(), signature_text=text, signature_codes=codes)
+        self._select_inputs(self.passphrase, source=source)
 
     def use_passphrase(self, passphrase: str | None) -> None:
         """Unlock with a passphrase in place of recovery sheets. Signing-key sheets stay loaded."""
 
         self._opened_source()
-        self._passphrase = passphrase or None
-        if self._passphrase is not None:
+        if passphrase:
             signing = files_with(self._last_sheets(), "signing_key")
             self._sheet_files = tuple(path for path in self._sheet_files if path in signing)
+        self._select_inputs(passphrase or None)
 
     def load_sheets(self, paths: Iterable[Path], *, signing_key: bool = False) -> None:
         """Load the sheets that the user chose, in place of those that don't fit.
@@ -298,8 +310,7 @@ class OpenBackup:
 
         self._opened_source()
         self._sheet_files = tuple(dict.fromkeys((*self._sheet_files, *paths)))
-        if not keep_passphrase:
-            self._passphrase = None
+        self._select_inputs(self.passphrase if keep_passphrase else None)
 
     def allow_unsigned_pages(self, allow: bool) -> None:
         self._allow_unsigned = allow
@@ -307,7 +318,7 @@ class OpenBackup:
     def reading(self) -> BackupReading:
         return BackupReading(
             self._opened_source(),
-            self._passphrase,
+            self._inputs.passphrase,
             self._sheet_files,
             self._allow_unsigned,
             self._session,
@@ -337,15 +348,32 @@ class OpenBackup:
                 found = look()
             usable = tuple(found.usable)
         finally:
-            looks.end(asked)
-            # Another look or a reading can go on beside this one, and keeps what it scanned.
-            used = (*self._loaded_files(), *looks.files(), *usable)
-            scans.keep_only(used, among=asked.files)
+            self._finish_scan(scans, looks, asked, usable)
         return found
+
+    async def scan_files(self, look: Callable[[], Awaitable[_Found]]) -> None:
+        """Share scans across the reads of one worker, including a retry after a visit."""
+        scans, looks = self._scans, self._looks
+        asked = looks.begin()
+        usable: tuple[Path, ...] = ()
+        try:
+            with frame_inputs.scan_store(asked):
+                found = await look()
+            usable = tuple(found.usable)
+        finally:
+            await asyncio.to_thread(self._finish_scan, scans, looks, asked, usable)
+
+    def _finish_scan(
+        self, scans: ScannedFiles, looks: RunningLooks, asked: FileLook, usable: tuple[Path, ...]
+    ) -> None:
+        looks.end(asked)
+        # Another look or a reading can go on beside this one, and keeps what it scanned.
+        used = (*self._loaded_files(), *looks.files(), *usable)
+        scans.keep_only(used, among=asked.files)
 
     def _loaded_files(self) -> tuple[Path, ...]:
         # A look asks from its own thread, while the backup can be closed.
-        source = self._source
+        source = self.source
         pages = source.paths if source is not None else ()
         return (*pages, *self._sheet_files)
 
@@ -368,6 +396,7 @@ class OpenBackup:
         if not self.matches(reading):
             return False
         self._read, self._snapshot, self._unlocks = reading, snapshot, None
+        self._select_inputs(self.passphrase)
         # A shard that is no longer loaded must not stay in memory. This is the thread of the
         # screen, so the disk is not asked here: ``forget_lost_scans`` has done that.
         self._keep_used_scans(look_at_disk=False)
@@ -392,11 +421,10 @@ class OpenBackup:
             return None
         end = trial.end(after)
         if end.back_to is not None:
-            if end.back_to.source != self._source:
+            if end.back_to.source != self.source:
                 self._files = end.back_to.read_before
-            self._source = end.back_to.source
-            self._passphrase = end.back_to.passphrase
             self._sheet_files = end.back_to.sheet_files
+            self._select_inputs(end.back_to.passphrase, source=end.back_to.source)
             self._trial = end.then
             if end.snapshot is not None:
                 self.store(self.reading(), end.snapshot)
@@ -468,7 +496,7 @@ class OpenBackup:
         snapshot = self.snapshot
         if snapshot is not None:
             return snapshot.refusal(task)
-        return Refusal("Open a backup first" if self._source is None else STILL_READING)
+        return Refusal("Open a backup first" if self._form is None else STILL_READING)
 
     def choose_version(self, index: int) -> str | None:
         """Choose the original (0) or an update. The newest follows additional pages."""
@@ -486,88 +514,92 @@ class OpenBackup:
     def active_task(self) -> OpenTask | None:
         return self._active[0] if self._active is not None else None
 
-    def activate(self, task: OpenTask, state: RecoveryTaskState) -> None:
+    def activate(self, task: OpenTask, state: RecoveryJobRequest) -> None:
         """Only the current request borrows the backup and its session."""
 
         if self._number is None:
             return
         if self._active is not None and self._active[1] is not state:
             self.detach()
-        state.follow_backup(self._number)
-        if self._source is not None:
-            self._active = task, state
-            self._set_inputs(task, state, self._source)
+        if isinstance(state, AddFilesRequest):
+            if self._add_number not in (None, self._number):
+                state.update_mode = None
+            self._add_number = self._number
+        if self._form is None:
+            return
+
+        self._active = task, state
+        self._select_inputs(self.passphrase)
+        answer, snapshot = self.newest_answer, self.snapshot
+        state.expected_head_doc_hash = (
+            self._newest_fingerprint() if answer == "fingerprint" else None
+        )
+        unsigned = snapshot is not None and snapshot.unsigned
+        state.use_recovery_session(self._unsigned_session if unsigned else self._session)
+        if isinstance(state, RestoreRequest):
+            set_restore_target(state, self._restore_index)
+            state.allow_unsigned = unsigned
+        elif isinstance(state, (AddFilesRequest, RebuildRequest, ReplacementRecoveryRequest)):
+            state.allow_stale_head = answer == "said_last" or (
+                snapshot is not None and not snapshot.needs_newest(task)
+            )
+
+    def _select_inputs(self, passphrase: str | None, *, source: BackupSource | None = None) -> None:
+        """Share one selection with the active tab. A worker keeps its previous selection."""
+
+        state = self._active[1] if self._active else None
+        sheets, signing = files_to_use(
+            self._sheet_files, self._last_sheets(), by_passphrase=passphrase is not None
+        )
+        if source is None:
+            inputs = self._inputs.model_copy()
+        else:
+            self._form = source.form
+            self._folder = source.paths[0] if source.form == "folder" else None
+            inputs = source.recovery_inputs()
+        inputs.passphrase = passphrase
+        inputs.recovery_documents = list(scans_in(sheets))
+        inputs.recovery_payload_files = list(exports_in(sheets))
+        # Rebuild checks a directory itself. The other jobs read it as scanned pages.
+        if self._folder is not None:
+            inputs.source_paths = [] if isinstance(state, RebuildRequest) else [self._folder]
+        if isinstance(state, RebuildRequest):
+            state.backup_folder = self._folder
+        elif isinstance(state, ReplacementRecoveryRequest):
+            state.signing_key_recovery_payload_files = list(exports_in(signing))
+            state.signing_key_recovery_documents = list(scans_in(signing))
+        self._inputs = inputs
+        if state is not None:
+            state.inputs = inputs
 
     def detach(self) -> None:
         """Forget the borrowed inputs and cached secrets. Keep the user's task choices."""
 
         if self._active is None:
             return
-        task, state = self._active
+        _, state = self._active
         self._active = None
-        self._set_inputs(task, state, None)
-        if isinstance(state, ContentRecoveryTaskState):
-            state.parsed_recovery_text()
+        state.inputs = RecoveryInputs()
+        state.expected_head_doc_hash = None
+        state.use_recovery_session(RecoverySession())
+        if isinstance(state, RestoreRequest):
+            set_restore_target(state, None)
+            state.allow_unsigned = False
+        elif isinstance(state, (AddFilesRequest, RebuildRequest, ReplacementRecoveryRequest)):
+            state.allow_stale_head = False
         if isinstance(state, AddFilesRequest):
             state.clear_review()
-
-    def _set_inputs(
-        self, task: OpenTask, state: RecoveryTaskState, source: BackupSource | None
-    ) -> None:
-        """Sheets that can't be used or wait beside a passphrase stay here."""
-
-        fields = type(state).model_fields
-        if isinstance(state, RestoreRequest):
-            set_restore_target(state, self._restore_index if source is not None else None)
-        if source is None:
-            source = BackupSource("files")
-            sheets = for_signing = ()
-            answer = snapshot = passphrase = None
-            session = RecoverySession()
-        else:
-            sheets, for_signing = files_to_use(
-                self._sheet_files, self._last_sheets(), by_passphrase=self.has_passphrase
-            )
-            answer, snapshot, passphrase = self.newest_answer, self.snapshot, self._passphrase
-            session = self._unsigned_session if snapshot and snapshot.unsigned else self._session
-
-        pages = source.paths if source.takes_files else ()
-        folder = pages[0] if "backup_folder" in fields and source.form == "folder" else None
-        if folder is not None:
-            pages = ()
-        if task == "replace_recovery_docs":
-            # A scan can hold both kinds of sheet. Keep it with the pages for a new set.
-            # replace_to_run separates old signing sheets only for a compatible reprint.
-            pages = (*pages, *scans_in(for_signing))
-        values = {
-            "source_paths": list(pages),
-            "backup_folder": folder,
-            "recovery_text": source.text,
-            "recovery_text_file": source.paths[0] if source.form == "text_file" else None,
-            "payloads_file": source.paths[0] if source.form == "export" else None,
-            "auth_text_file": source.signature_text,
-            "auth_payloads_file": source.signature_codes,
-            "passphrase": passphrase,
-            "recovery_documents": list(scans_in(sheets)),
-            "recovery_payload_files": list(exports_in(sheets)),
-            "signing_key_recovery_payload_files": list(exports_in(for_signing)),
-            "signing_key_recovery_documents": [],
-            "expected_head_doc_hash": (
-                self._newest_fingerprint() if answer == "fingerprint" else None
-            ),
-            "allow_stale_head": answer == "said_last"
-            or (snapshot is not None and not snapshot.needs_newest(task)),
-            "allow_unsigned": snapshot is not None and snapshot.unsigned,
-        }
-        for name, value in values.items():
-            if name in fields and getattr(state, name) != value:
-                setattr(state, name, value)
-        state.use_recovery_session(session)
+        elif isinstance(state, RebuildRequest):
+            state.backup_folder = None
+        elif isinstance(state, ReplacementRecoveryRequest):
+            state.signing_key_recovery_payload_files = []
+            state.signing_key_recovery_documents = []
 
     def _opened_source(self) -> BackupSource:
-        if self._source is None:
+        source = self.source
+        if source is None:
             raise ValueError("No backup is open.")
-        return self._source
+        return source
 
     def _last_sheets(self) -> tuple[CheckedSheet, ...]:
         return self._snapshot.sheets if self._snapshot is not None else ()
@@ -602,14 +634,15 @@ def set_restore_target(state: RestoreRequest, index: int | None) -> None:
         state.target = "specific_update" if index else "original"
 
 
-def look_for_sheets_among_pages(state: RecoveryTaskState) -> None:
+def look_for_sheets_among_pages(state: RecoveryJobRequest) -> None:
     """Let a filled task see that sheets among the pages unlock the backup.
 
     A task without a passphrase and without loaded sheets refuses to run until it has looked at
     its pages. That is quick after ``read_backup``, but looks at the disk: call it from a worker.
     """
 
-    if not (state.passphrase or state.recovery_documents or state.recovery_payload_files):
+    inputs = state.inputs
+    if not (inputs.passphrase or inputs.recovery_documents or inputs.recovery_payload_files):
         state.assess_source()
 
 

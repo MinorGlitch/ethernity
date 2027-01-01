@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -10,60 +9,39 @@ from pydantic import ValidationError
 
 from ethernity.app.desk.execution.review import ReviewedTask
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.crypto.sharding import recover_passphrase
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.jobs.add_files import service
-from ethernity.jobs.add_files.errors import AddFilesIssue
+from ethernity.jobs.add_files import execution, service
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.execution import AssessedAddFilesRun
 from ethernity.jobs.add_files.models import PublishedExtensionResult
 from ethernity.jobs.add_files.request import AddFilesRequest
-from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.shared import issue_codes
-from ethernity.jobs.shared.issues import TaskValidationError
-from ethernity.jobs.shared.recovery.keys import RecoveryTrust
+from ethernity.jobs.shared.issues import JobIssue, JobValidationError
+from tests.support.backups import PASSPHRASE, small_backup, write_codes
 from tests.support.commands import run_command
 
 
-def _valid_config(tmp_path: Path) -> Path:
+@pytest.fixture
+def command(addition, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    return [
+        "add-files",
+        "--payloads-file",
+        addition.inputs.payloads_file,
+        "--allow-stale-head",
+        "--input",
+        addition.input_paths[0],
+        "--passphrase",
+        PASSPHRASE,
+    ]
+
+
+@pytest.fixture
+def config(tmp_path: Path) -> Path:
     path = tmp_path / "config.toml"
     path.write_bytes(DEFAULT_CONFIG_PATH.read_bytes())
     return path
-
-
-def _fake_assessed(marker: bytes = b"A") -> AssessedAddFilesRun:
-    stats = SimpleNamespace(
-        changed_file_count=2,
-        file_bytes=12,
-        new_chunks=1,
-        reused_chunks=2,
-    )
-    prepared = SimpleNamespace(
-        plan=SimpleNamespace(
-            update_mode=UpdateMode.INCREMENTAL,
-            parent=SimpleNamespace(head_index=2, head_doc_hash=b"P" * 32),
-            signing_key=SimpleNamespace(trust=RecoveryTrust(b"R" * 8, b"H" * 32, b"K" * 32)),
-        ),
-        signing_seed=b"S" * 32,
-        request=AddFilesRequest(),
-        next_index=3,
-        changed_paths=("changed.txt",),
-        new_paths=("new.txt",),
-        unchanged_paths=("same.txt",),
-        encryption_passphrase="resolved-passphrase",
-    )
-    encrypted = SimpleNamespace(
-        built=SimpleNamespace(stats=stats),
-        plaintext_size=11,
-        ciphertext=b"ciphertext-" + marker,
-        doc_id=b"D" * 8,
-        doc_hash=marker * 32,
-    )
-    output_settings = SimpleNamespace(
-        config=SimpleNamespace(paper_size="A4", design_name="sentinel"),
-        qr_chunk_size=512,
-    )
-    return AssessedAddFilesRun(
-        prepared=prepared, encrypted=encrypted, output_settings=output_settings
-    )
 
 
 def _fake_executed(assessed: AssessedAddFilesRun, output_root: Path) -> PublishedExtensionResult:
@@ -78,30 +56,11 @@ def _fake_executed(assessed: AssessedAddFilesRun, output_root: Path) -> Publishe
 
 
 @pytest.fixture
-def update(tmp_path: Path) -> AddFilesRequest:
-    return AddFilesRequest(
-        config_path=_valid_config(tmp_path),
-        source_paths=[tmp_path / "published"],
-        output_dir=tmp_path / "published",
-        allow_stale_head=True,
-        input_paths=[tmp_path / "new.txt"],
-        passphrase="secret",
-    )
-
-
-@pytest.fixture
-def assessed(monkeypatch: pytest.MonkeyPatch) -> AssessedAddFilesRun:
-    """Stop just before rendering so review and publication share a known payload."""
-
-    payload = _fake_assessed()
-
-    def prepare(request: AddFilesRequest):
-        payload.prepared.request = request.model_copy(deep=True)
-        return payload.prepared
-
-    monkeypatch.setattr(service, "prepare_add_files_run", prepare)
-    monkeypatch.setattr(service, "assess_prepared_add_files", lambda _prepared: payload)
-    return payload
+def update(tmp_path: Path, config: Path, addition: AddFilesRequest) -> AddFilesRequest:
+    addition.config_path = config
+    addition.output_dir = tmp_path / "published"
+    addition.base_dir = None
+    return addition
 
 
 @pytest.fixture
@@ -114,60 +73,34 @@ def publish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
 
 
 @pytest.mark.parametrize(
-    ("has_issues", "has_payload"),
-    [(True, False), (True, True), (False, False)],
+    "with_issues", [True, False], ids=["issues-with-payload", "missing-payload"]
 )
-def test_unready_assessment_never_publishes(
-    update: AddFilesRequest,
-    publish: mock.Mock,
-    monkeypatch: pytest.MonkeyPatch,
-    has_issues: bool,
-    has_payload: bool,
-) -> None:
-    issues = (AddFilesIssue(code="SOURCE_INVALID", message="Invalid source"),) if has_issues else ()
-    assessment = service.AddFilesAssessment(
+def test_unready_assessment_never_publishes(update, assessed, publish, monkeypatch, with_issues):
+    review = service.AddFilesAssessment(
         request=update.model_copy(),
-        assessed=_fake_assessed() if has_payload else None,
-        issues=issues,
+        assessed=assessed if with_issues else None,
+        issues=(JobIssue(code="SOURCE_INVALID", message="Invalid source"),) if with_issues else (),
     )
-    monkeypatch.setattr(service, "assess_add_files", mock.Mock(return_value=assessment))
-
-    with pytest.raises(TaskValidationError) as refused:
+    monkeypatch.setattr(service, "assess_add_files", lambda _: review)
+    with pytest.raises(JobValidationError) as refused:
         service.add_files(update)
-
     publish.assert_not_called()
-    if has_issues:
+    if with_issues:
         assert refused.value.code == "SOURCE_INVALID"
     else:
         assert refused.value.code == issue_codes.RUNTIME_ERROR
         assert "must pass assessment" in str(refused.value)
 
 
-def test_task_uses_saved_add_files_defaults_without_hardcoded_overrides(
-    tmp_path: Path,
-) -> None:
-    config_path = _valid_config(tmp_path)
-    config_text = config_path.read_text(encoding="utf-8")
-    add_files_start = config_text.index("[defaults.add_files]")
-    recover_start = config_text.index("[defaults.recover]")
-    add_files = config_text[add_files_start:recover_start]
-    add_files = add_files.replace('base_dir = ""', f"base_dir = {json.dumps(str(tmp_path))}", 1)
-    config_path.write_text(
-        config_text[:add_files_start] + add_files + config_text[recover_start:],
-        encoding="utf-8",
-    )
+def test_task_uses_saved_add_files_defaults_without_hardcoded_overrides(update, config, tmp_path):
+    text = config.read_text(encoding="utf-8")
+    before, section = text.split("[defaults.add_files]", 1)
+    changed = section.replace('base_dir = ""', f"base_dir = {json.dumps(str(tmp_path))}", 1)
+    config.write_text(before + "[defaults.add_files]" + changed, encoding="utf-8")
 
-    state = AddFilesRequest(
-        config_path=config_path,
-        source_paths=[Path("published")],
-        output_dir=Path("published"),
-        allow_stale_head=True,
-        input_paths=[Path("new.txt")],
-        passphrase="secret",
-    )
-    assert state.resolved_base_dir() == tmp_path
-    assert state.paper_size is None
-    assert state.design is None
+    assert update.resolved_base_dir() == tmp_path
+    assert update.paper_size is None
+    assert update.design is None
 
 
 def test_add_files_rejects_an_independent_recovery_or_signing_policy() -> None:
@@ -186,24 +119,28 @@ def test_add_files_rejects_an_independent_recovery_or_signing_policy() -> None:
     }
 
 
-def test_optional_recovery_sheets_delegate_to_replacement_recovery(
+def test_optional_sheets_use_the_authenticated_root_and_approved_quorum(
     update: AddFilesRequest,
-    assessed: AssessedAddFilesRun,
     publish: mock.Mock,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    update.passphrase = None
-    update.recovery_documents = [tmp_path / "root-sheet.pdf"]
+    update.inputs.passphrase = None
+    backup = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
+    update.inputs.recovery_payload_files = [
+        write_codes(tmp_path / "sheets.txt", backup.sheets()[:2])
+    ]
     update.create_recovery_sheets = True
+    assert service.prepare_review(update) == ()
+    reviewed = update.assessment.assessed
     folder = (
         tmp_path
         / "published-recovery-sheets"
-        / f"replacement-recovery-{assessed.encrypted.doc_id.hex()}"
+        / f"replacement-recovery-{reviewed.encrypted.doc_id.hex()}"
     )
     paths = tuple(folder / f"shard-{index}.pdf" for index in range(1, 4))
-    create = mock.Mock(return_value=SimpleNamespace(shard_paths=paths, signing_key_shard_paths=()))
-    monkeypatch.setattr(service, "create_replacement_documents", create)
+    create = mock.Mock(return_value=(paths, ()))
+    monkeypatch.setattr(service, "publish_shards", create)
 
     def edit_during_publication(payload: AssessedAddFilesRun) -> PublishedExtensionResult:
         # A progress callback can still reach both the input and the approved request.
@@ -214,26 +151,22 @@ def test_optional_recovery_sheets_delegate_to_replacement_recovery(
         return _fake_executed(payload, tmp_path / "published")
 
     publish.side_effect = edit_during_publication
-    service.prepare_review(update, force=True)
     result = service.add_files(update)
 
     publish.assert_called_once()
     create.assert_called_once()
-    (material,) = create.call_args.args
-    assert create.call_args.kwargs["config"] is assessed.output_settings.config
-    assert material.trust is assessed.prepared.plan.signing_key.trust
-    assert material.passphrase == assessed.prepared.encryption_passphrase
-    assert material.signing_seed == assessed.prepared.signing_seed
-    assert material.selected_extension_index == assessed.prepared.next_index
-    assert material.selected_extension_doc_hash == assessed.encrypted.doc_hash.hex()
-    request: ReplacementRecoveryRequest = create.call_args.kwargs["args"]
-    assert request.source_paths == []
-    assert request.parsed_recovery_text().require_frames() == ()
-    assert request.recovery_threshold == 2
-    assert request.recovery_document_count == 3
-    assert request.create_passphrase_recovery
-    assert not request.create_signing_key_recovery
-    assert request.output_dir == folder
+    (shards,) = create.call_args.args
+    source = reviewed.prepared.source
+    assert create.call_args.kwargs["config"] is reviewed.output_settings.config
+    assert create.call_args.kwargs["output_dir"] == folder
+    assert create.call_args.kwargs["doc_id"] == source.trust.doc_id
+    assert len(shards) == 3
+    assert all(shard.threshold == 2 and shard.share_count == 3 for shard in shards)
+    assert all(
+        shard.doc_hash == source.trust.doc_hash and shard.sign_pub == source.trust.sign_pub
+        for shard in shards
+    )
+    assert recover_passphrase(shards[:2]) == source.passphrase
     assert not result.partial
     assert result.recovery_sheets.status == "created"
     assert result.recovery_sheets.paths == paths
@@ -243,14 +176,13 @@ def test_optional_recovery_sheets_delegate_to_replacement_recovery(
 
 def test_recovery_sheet_failure_reports_the_published_update_without_inviting_retry(
     update: AddFilesRequest,
-    assessed: AssessedAddFilesRun,
     publish: mock.Mock,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     update.create_recovery_sheets = True
     create = mock.Mock(side_effect=ValueError("printer backend failed"))
-    monkeypatch.setattr(service, "create_replacement_documents", create)
+    monkeypatch.setattr(service, "publish_shards", create)
 
     result = service.add_files(update)
 
@@ -258,17 +190,18 @@ def test_recovery_sheet_failure_reports_the_published_update_without_inviting_re
     assert result.partial
     assert result.recovery_sheets.status == "failed"
     assert result.recovery_sheets.error == "printer backend failed"
-    assert result.doc_hash == assessed.encrypted.doc_hash.hex()
+    assert result.doc_hash == publish.call_args.args[0].encrypted.doc_hash.hex()
     assert len(result.output_paths) == 2
     assert result.recovery_check_paths == (tmp_path / "published" / "qr.pdf",)
 
 
 def test_existing_recovery_sheet_output_blocks_publication(
-    update: AddFilesRequest,
-    assessed: AssessedAddFilesRun,
-    publish: mock.Mock,
-    tmp_path: Path,
-) -> None:
+    update, assessed, publish, tmp_path, monkeypatch
+):
+    # Fix only the ciphertext, so the destination can be taken before assessment.
+    monkeypatch.setattr(
+        execution, "encrypt_prepared_extension_document", lambda _: assessed.encrypted
+    )
     update.create_recovery_sheets = True
     folder = (
         tmp_path
@@ -281,131 +214,111 @@ def test_existing_recovery_sheet_output_blocks_publication(
     (issue,) = update.issues()
     assert issue.code == "ADD_FILES_RECOVERY_OUTPUT_EXISTS"
     assert issue.section == "advanced"
-    with pytest.raises(TaskValidationError) as refused:
+    with pytest.raises(JobValidationError) as refused:
         service.add_files(update)
     assert refused.value.code == issue.code
     publish.assert_not_called()
 
 
-def test_review_assessment_is_shared_and_exact_payload_is_executed(
-    update: AddFilesRequest, publish: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_sheet_destination_taken_during_publication_is_preserved(
+    update: AddFilesRequest,
+    publish: mock.Mock,
+    tmp_path: Path,
 ) -> None:
-    assessed = _fake_assessed()
-    review = service.AddFilesAssessment(request=update.model_copy(), assessed=assessed)
-    assess = mock.Mock(return_value=review)
-    monkeypatch.setattr(service, "assess_add_files", assess)
-    service.prepare_review(update, force=True)
+    update.create_recovery_sheets = True
+    assert service.prepare_review(update) == ()
+    assert update.assessment is not None
+    folder = update.assessment.recovery_sheet_output_dir
+    assert folder is not None
 
-    assert update.issues() == ()
-    assert update.assessment is review
-    assert update.resolved_update_mode() == UpdateMode.INCREMENTAL
+    def take_folder(payload: AssessedAddFilesRun) -> PublishedExtensionResult:
+        folder.mkdir(parents=True)
+        (folder / "keep.txt").write_text("another process")
+        return _fake_executed(payload, tmp_path / "published")
+
+    publish.side_effect = take_folder
     result = service.add_files(update)
 
-    assess.assert_called_once()
-    publish.assert_called_once()
-    assert publish.call_args.args[0] is assessed
-    assert result.doc_hash == (b"A" * 32).hex()
-    assert len(result.output_paths) == 2
-    assert result.recovery_check_paths == (tmp_path / "published" / "qr.pdf",)
-
-
-def test_failed_assessment_blocks_review_without_replanning(
-    update: AddFilesRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    refusal = AddFilesIssue(code=issue_codes.ADD_FILES_NO_CHANGES, message="nothing to publish")
-    review = service.AddFilesAssessment(request=update.model_copy(), issues=(refusal,))
-    assess = mock.Mock(return_value=review)
-    monkeypatch.setattr(service, "assess_add_files", assess)
-
-    service.prepare_review(update, force=True)
-    (issue,) = update.issues()
-    service.prepare_review(update)
-
-    assert issue.code == issue_codes.ADD_FILES_NO_CHANGES
-    assert issue.section == "files"
-    assess.assert_called_once()
+    assert result.partial
+    assert result.recovery_sheets.error and "already exists" in result.recovery_sheets.error
+    assert list(folder.iterdir()) == [folder / "keep.txt"]
+    assert (folder / "keep.txt").read_text() == "another process"
 
 
 @pytest.mark.parametrize(
-    ("message", "details", "expected_section"),
-    (
-        ("Missing ancestor document.", {}, "source"),
-        ("Conflicting authenticated histories.", {"extension_index": 2}, "source"),
+    "code,details,section",
+    [
+        (issue_codes.ADD_FILES_NO_CHANGES, {}, "files"),
+        (issue_codes.RECOVERY_HEAD_UNTRUSTED, {}, "source"),
+        (issue_codes.RECOVERY_HEAD_UNTRUSTED, {"extension_index": 2}, "source"),
         (
-            "Expected head does not match.",
+            issue_codes.RECOVERY_HEAD_UNTRUSTED,
             {"expected_head_doc_hash": "ab" * 32, "validated_head_doc_hash": "cd" * 32},
             "freshness",
         ),
         (
-            "Newest loaded version must be acknowledged.",
+            issue_codes.RECOVERY_HEAD_UNTRUSTED,
             {"freshness_scope": "supplied_carriers_only"},
             "freshness",
         ),
-    ),
-    ids=("missing-ancestor", "fork", "pin-mismatch", "freshness-unknown"),
+    ],
+    ids=("unchanged", "missing-ancestor", "fork", "pin-mismatch", "freshness-unknown"),
 )
-def test_add_files_review_routes_invalid_documents_and_head_trust_separately(
-    update: AddFilesRequest,
-    message: str,
-    details: dict[str, object],
-    expected_section: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    update.allow_stale_head = False
-    update.expected_head_doc_hash = "ab" * 32
-    failure = AddFilesIssue(
-        code=issue_codes.RECOVERY_HEAD_UNTRUSTED, message=message, details=details
-    )
-    review = service.AddFilesAssessment(request=update.model_copy(), issues=(failure,))
-    monkeypatch.setattr(service, "assess_add_files", mock.Mock(return_value=review))
+def test_failed_review_identifies_the_section_and_blocks_execution_without_replanning(
+    update, publish, monkeypatch, code, details, section
+):
+    if "expected_head_doc_hash" in details:
+        update.allow_stale_head = False
+        update.expected_head_doc_hash = " " + "AB" * 32 + " "
+        assert update.expected_head_doc_hash == details["expected_head_doc_hash"]
+    error = AddFilesError(code=code, message="Cannot publish update", details=details)
+    prepare = mock.Mock(side_effect=error)
+    monkeypatch.setattr(service, "prepare_add_files_run", prepare)
 
-    service.prepare_review(update, force=True)
+    (issue,) = service.prepare_review(update)
+    assert (issue.code, issue.message, issue.section) == (code, error.message, section)
+    assert update.issues() == service.prepare_review(update) == (issue,)
+    with pytest.raises(JobValidationError) as refused:
+        service.add_files(update)
+    assert refused.value.code == code
+    prepare.assert_called_once()
+    publish.assert_not_called()
 
-    (issue,) = update.issues()
-    assert issue.section == expected_section
-    assert issue.message == message
 
-
-def test_reviewed_task_reuses_assessment_and_ignores_later_mutation(
-    update: AddFilesRequest,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assessed = _fake_assessed(b"R")
-    review = service.AddFilesAssessment(request=update.model_copy(), assessed=assessed)
-    assess = mock.Mock(return_value=review)
+def test_reviewed_task_executes_the_approved_update_despite_later_edits(
+    update, publish, config, tmp_path, monkeypatch
+):
+    assess = mock.Mock(wraps=service.assess_add_files)
     monkeypatch.setattr(service, "assess_add_files", assess)
-    config_path = update.config_path
-    assert config_path is not None
-    reviewed_config = config_path.read_bytes()
-
-    def publish(payload):
-        assert payload is assessed
-        return _fake_executed(payload, tmp_path / "published")
-
-    monkeypatch.setattr(service, "execute_assessed_add_files", publish)
-    service.prepare_review(update, force=True)
+    reviewed_config = config.read_bytes()
+    assert service.prepare_review(update, force=True) == ()
+    assert update.issues() == ()
+    approved = update.assessment.assessed
+    assert approved is not None
+    assert update.resolved_update_mode() == UpdateMode.INCREMENTAL
     reviewed_task = ReviewedTask.capture(update)
 
     update.input_paths = [tmp_path / "later.txt"]
-    config_path.write_bytes(reviewed_config + b"\n# changed after review\n")
+    config.write_bytes(reviewed_config + b"\n# changed after review\n")
     result = reviewed_task.execute()
 
     assess.assert_called_once()
-    assert result.doc_hash == (b"R" * 32).hex()
+    publish.assert_called_once()
+    assert publish.call_args.args[0] is approved
+    assert result.doc_hash == publish.call_args.args[0].encrypted.doc_hash.hex()
+    assert len(result.output_paths) == 2
+    assert result.recovery_check_paths == (tmp_path / "published" / "qr.pdf",)
     assert reviewed_task.config == reviewed_config
-    assert reviewed_task.state_snapshot.input_paths == [tmp_path / "new.txt"]
+    assert reviewed_task.state_snapshot.input_paths == [tmp_path / "source.txt"]
 
 
 def test_automatic_destination_is_shared_by_review_and_plan_until_the_source_changes(
-    update: AddFilesRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    update, tmp_path, monkeypatch
 ) -> None:
-    destination = tmp_path / "backup-2222222222222222-update-03"
+    monkeypatch.chdir(tmp_path)
+    backup = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
+    destination = tmp_path / f"backup-{backup.original.signature.doc_id.hex()}-update-03"
     update.output_dir = None
-    review = service.AddFilesAssessment(
-        request=update.model_copy(update={"output_dir": destination}), assessed=_fake_assessed()
-    )
-    monkeypatch.setattr(service, "assess_add_files", mock.Mock(return_value=review))
 
     service.prepare_review(update)
 
@@ -413,48 +326,36 @@ def test_automatic_destination_is_shared_by_review_and_plan_until_the_source_cha
     assert update.resolved_output_dir() == destination
     assert update.issues() == ()
 
-    update.source_paths = [tmp_path / "different-backup.pdf"]
+    update.inputs.payloads_file = tmp_path / "different-backup.txt"
     assert update.resolved_output_dir() is None
     update.output_dir = tmp_path / "custom"
     assert update.resolved_output_dir() == tmp_path / "custom"
 
 
-def test_run_preview_assesses_add_files_once(
-    publish: mock.Mock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    review = service.AddFilesAssessment(
-        request=AddFilesRequest(output_dir=Path("automatic-update")), assessed=_fake_assessed()
-    )
-    assess = mock.Mock(return_value=review)
+def test_run_preview_assesses_add_files_once(command, publish, monkeypatch) -> None:
+    assess = mock.Mock(wraps=service.assess_add_files)
     monkeypatch.setattr(service, "assess_add_files", assess)
     preview = run_command(
-        [
-            "add-files",
-            "--scan",
-            "published",
-            "--allow-stale-head",
-            "--input",
-            "new.txt",
-            "--passphrase",
-            "secret",
-            "--preview",
-        ],
+        [*command, "--preview"],
         env={"COLUMNS": "180"},
     )
     assess.assert_called_once()
     publish.assert_not_called()
-    assert "automatic-update" in preview.output
+    backup = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
+    assert "Save update to" in preview.output
+    assert f"{backup.original.signature.doc_id.hex()}-update-03" in preview.output
     assert "Recovery requires the original backup and updates 01 through 03." in preview.output
 
 
 def test_run_add_files_blocks_execution_when_assessment_fails(tmp_path: Path) -> None:
+    destination = tmp_path / "update"
     result = run_command(
         [
             "add-files",
             "--scan",
             tmp_path / "missing-backup",
             "--output-dir",
-            "update",
+            destination,
             "--allow-stale-head",
             "--input",
             tmp_path / "missing-input",
@@ -466,16 +367,15 @@ def test_run_add_files_blocks_execution_when_assessment_fails(tmp_path: Path) ->
     )
 
     assert "Add Files is not ready" in result.output
-    assert not (tmp_path / "update").exists()
+    assert not destination.exists()
 
 
 def test_run_add_files_refuses_a_settings_change_after_review(
-    assessed: AssessedAddFilesRun,
     publish: mock.Mock,
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+    config: Path,
+    command,
 ) -> None:
-    config = _valid_config(tmp_path)
     save = service.add_files
 
     def change_settings_before_saving(request: AddFilesRequest):
@@ -484,19 +384,7 @@ def test_run_add_files_refuses_a_settings_change_after_review(
 
     monkeypatch.setattr(service, "add_files", change_settings_before_saving)
     result = run_command(
-        [
-            "--config",
-            config,
-            "add-files",
-            "--scan",
-            "published",
-            "--allow-stale-head",
-            "--input",
-            "new.txt",
-            "--passphrase",
-            "secret",
-            "--yes",
-        ],
+        ["--config", config, *command, "--yes"],
         expect=1,
     )
 
@@ -505,27 +393,14 @@ def test_run_add_files_refuses_a_settings_change_after_review(
 
 
 def test_add_files_reports_a_saved_update_after_shard_creation_failed(
-    assessed: AssessedAddFilesRun, publish: mock.Mock, monkeypatch: pytest.MonkeyPatch
+    command, publish: mock.Mock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        service, "create_replacement_documents", mock.Mock(side_effect=ValueError("printer failed"))
+        service, "publish_shards", mock.Mock(side_effect=ValueError("printer failed"))
     )
 
     result = run_command(
-        [
-            "add-files",
-            "--scan",
-            "published",
-            "--output-dir",
-            "update",
-            "--allow-stale-head",
-            "--input",
-            "new.txt",
-            "--passphrase",
-            "secret",
-            "--new-recovery-sheets",
-            "--yes",
-        ],
+        [*command, "--output-dir", "update", "--new-recovery-sheets", "--yes"],
         env={"COLUMNS": "180"},
     )
 
@@ -535,7 +410,7 @@ def test_add_files_reports_a_saved_update_after_shard_creation_failed(
     assert "The update is saved. Use Replace shards with its new fingerprint" in result.output
     assert "Do not repeat Add files." in result.output
     assert "New full fingerprint" in result.output
-    assert assessed.encrypted.doc_hash.hex() in result.output
+    assert publish.call_args.args[0].encrypted.doc_hash.hex() in result.output
     assert "New chunks" in result.output
     assert str(Path("published/qr.pdf")) in result.output
     assert "Recovery requires the original backup and updates 01 through 03." in result.output

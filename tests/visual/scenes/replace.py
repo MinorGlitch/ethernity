@@ -10,7 +10,7 @@ from typing import Any
 
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.app.desk.panels.replace_facts import check_new_sheets_folder
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.desk import Host
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.snapshots import Picture, photograph
@@ -20,12 +20,12 @@ PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
 TEXT = BackupSource("text_file", (ARCHIVE / "backup-8d44f129.txt",))
 
 
-def _new_folder(_path: Path) -> TaskIssue | None:
+def _new_folder(_path: Path) -> JobIssue | None:
     """The place in the pictures is on no disk, and the sheets can go there."""
     return None
 
 
-def _folder_that_exists(_path: Path) -> TaskIssue | None:
+def _folder_that_exists(_path: Path) -> JobIssue | None:
     return check_new_sheets_folder(Path.cwd())
 
 

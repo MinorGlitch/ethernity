@@ -24,7 +24,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
-from ethernity.jobs.add_files.errors import AddFilesIssue, AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.execution import (
     AssessedAddFilesRun,
     assess_prepared_add_files,
@@ -33,17 +33,14 @@ from ethernity.jobs.add_files.execution import (
 from ethernity.jobs.add_files.models import PublishedExtensionResult
 from ethernity.jobs.add_files.prepare import prepare_add_files_run
 from ethernity.jobs.add_files.request import AddFilesRequest
-from ethernity.jobs.replace.request import (
-    ReplacementRecoveryRequest,
-    require_replacement_recovery_output_available,
-)
-from ethernity.jobs.replace.service import (
-    ReplacementRecoveryMaterial,
-    create_replacement_documents,
-)
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.documents import CreatedDocument, counted_documents
-from ethernity.jobs.shared.issues import TaskIssue, TaskValidationError
+from ethernity.jobs.shared.issues import JobIssue, JobValidationError
+from ethernity.jobs.shared.recovery_sheets import (
+    SheetCredentials,
+    publish_shards,
+    require_unused_sheet_folder,
+)
 
 
 @dataclass(frozen=True)
@@ -53,7 +50,7 @@ class AddFilesAssessment:
     request: AddFilesRequest
     assessed: AssessedAddFilesRun | None = None
     recovery_sheet_output_dir: Path | None = None
-    issues: tuple[AddFilesIssue, ...] = ()
+    issues: tuple[JobIssue, ...] = ()
 
     @property
     def ready(self) -> bool:
@@ -114,7 +111,7 @@ class AddFilesExecutionResult:
         )
 
 
-def prepare_review(request: AddFilesRequest, *, force: bool = False) -> tuple[TaskIssue, ...]:
+def prepare_review(request: AddFilesRequest, *, force: bool = False) -> tuple[JobIssue, ...]:
     """Keep one assessment for preview and publication, until the request or settings change."""
 
     if force:
@@ -136,26 +133,26 @@ def assess_add_files(request: AddFilesRequest) -> AddFilesAssessment:
     try:
         prepared = prepare_add_files_run(request)
         assessed = assess_prepared_add_files(prepared)
-    except AddFilesWorkflowError as exc:
+    except AddFilesError as exc:
         return AddFilesAssessment(request=request, issues=(exc.issue,))
     except (OSError, RuntimeError, ValueError) as exc:
-        issue = AddFilesIssue(code=issue_codes.RUNTIME_ERROR, message=str(exc))
+        issue = JobIssue(code=issue_codes.RUNTIME_ERROR, message=str(exc), section="source")
         return AddFilesAssessment(request=request, issues=(issue,))
 
     request = prepared.request
     output_dir = _recovery_sheet_output_dir(request, assessed)
-    issues: tuple[AddFilesIssue, ...] = ()
+    issues: tuple[JobIssue, ...] = ()
     if output_dir is not None:
         try:
-            require_replacement_recovery_output_available(output_dir)
+            require_unused_sheet_folder(output_dir)
         except ValueError:
-            issue = AddFilesIssue(
+            issue = JobIssue(
                 code=issue_codes.ADD_FILES_RECOVERY_OUTPUT_EXISTS,
                 message=(
                     f"The shard folder already exists: "
                     f"{output_dir}. Remove it or leave new shards off."
                 ),
-                details={"path": str(output_dir)},
+                section="advanced",
             )
             issues = (issue,)
 
@@ -175,11 +172,11 @@ def add_files(request: AddFilesRequest) -> AddFilesExecutionResult:
     # A direct call can prepare its own payload. An approved one must never be replaced silently.
     issues = request.issues() if request.has_review else prepare_review(request)
     if issues:
-        raise TaskValidationError(issues[0])
+        raise JobValidationError(issues[0])
     assessment = request.assessment
     if assessment is None or assessment.assessed is None:
-        raise TaskValidationError(
-            TaskIssue(
+        raise JobValidationError(
+            JobIssue(
                 code="ADD_FILES_REVIEW_CHANGED",
                 message="The update or its settings changed. Review it again before saving.",
             )
@@ -188,11 +185,11 @@ def add_files(request: AddFilesRequest) -> AddFilesExecutionResult:
     try:
         executed = execute_assessed_add_files(assessment.assessed)
     except (OSError, RuntimeError, ValueError) as exc:
-        raise AddFilesWorkflowError(code=issue_codes.RUNTIME_ERROR, message=str(exc)) from exc
+        raise AddFilesError(code=issue_codes.RUNTIME_ERROR, message=str(exc)) from exc
 
     # A progress callback may have edited the exposed request during publication.
     sheets = _create_recovery_sheets(
-        assessment.assessed, executed, assessment.recovery_sheet_output_dir, checked
+        assessment.assessed, assessment.recovery_sheet_output_dir, checked
     )
     result = AddFilesExecutionResult(executed, sheets)
     # Inspect the saved files once in the worker while it can still handle disk errors.
@@ -214,7 +211,6 @@ def _recovery_sheet_output_dir(
 
 def _create_recovery_sheets(
     assessed: AssessedAddFilesRun,
-    executed: PublishedExtensionResult,
     output_dir: Path | None,
     request: AddFilesRequest,
 ) -> RecoverySheetCreationResult:
@@ -222,26 +218,23 @@ def _create_recovery_sheets(
         return RecoverySheetCreationResult()
 
     try:
-        prepared = assessed.prepared
-        config = assessed.output_settings.config
-        recovery_request = ReplacementRecoveryRequest(
+        source = assessed.prepared.source
+        credentials = SheetCredentials(
+            trust=source.trust, passphrase=source.passphrase, signing_seed=source.signing_seed
+        )
+        shards = credentials.passphrase_shards(
+            threshold=request.recovery_threshold, count=request.recovery_sheet_count
+        )
+        paths, _ = publish_shards(
+            shards,
+            doc_id=source.trust.doc_id,
+            config=assessed.output_settings.config,
             output_dir=output_dir,
-            recovery_threshold=request.recovery_threshold,
-            recovery_document_count=request.recovery_sheet_count,
         )
-        material = ReplacementRecoveryMaterial(
-            trust=prepared.plan.signing_key.trust,
-            passphrase=prepared.encryption_passphrase,
-            signing_seed=prepared.signing_seed,
-            signing_key_source="embedded signing seed",
-            selected_extension_index=executed.index,
-            selected_extension_doc_hash=executed.doc_hash.hex(),
-        )
-        result = create_replacement_documents(material, config=config, args=recovery_request)
     except Exception as exc:
         return RecoverySheetCreationResult(status="failed", error=str(exc))
 
-    return RecoverySheetCreationResult(status="created", paths=result.shard_paths)
+    return RecoverySheetCreationResult(status="created", paths=paths)
 
 
 __all__ = [
@@ -250,8 +243,7 @@ __all__ = [
     "prepare_review",
     "AddFilesAssessment",
     "AddFilesExecutionResult",
-    "AddFilesIssue",
     "AddFilesRequest",
-    "AddFilesWorkflowError",
+    "AddFilesError",
     "RecoverySheetCreationResult",
 ]

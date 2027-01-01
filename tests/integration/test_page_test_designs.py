@@ -15,7 +15,7 @@ from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
 from ethernity.app.desk.printing.page_test import PageTest, check_page
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.backup.service import create_backup
-from ethernity.jobs.shared.defaults import state_from_saved_defaults
+from ethernity.jobs.defaults import request_from_saved_defaults
 from tests.support.samples import DESIGNS
 
 
@@ -37,7 +37,7 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     records = tmp_path / "records.bin"
     records.write_bytes(random.Random(4471).randbytes(9000))
-    backup = state_from_saved_defaults(BackupRequest, {}, {}, None)
+    backup = request_from_saved_defaults(BackupRequest, {}, {}, None)
     backup.design = design
     backup.input_paths = [records]
     backup.output_dir = tmp_path / "backup"

@@ -15,8 +15,8 @@ from ethernity.app.desk.execution.endings import RunStory, StoryText
 from ethernity.app.desk.execution.outcome import RunFailure, SuccessKind
 from ethernity.app.desk.execution.progress import RunProgress
 from ethernity.app.desk.opening.open_backup import OpenBackupSnapshot
-from ethernity.app.desk.panels.rebuild_facts import NewSheets, sheets_to_make
 from ethernity.app.desk.printing.page_plan import PagePlan
+from ethernity.jobs.rebuild.policy import RebuildSheets
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.backup_facts import BackupResult
@@ -57,7 +57,7 @@ class RebuildStories:
     """The words for one rebuilt backup. ``version`` is the newest one, which it is made of."""
 
     made: BackupStories
-    sheets: NewSheets
+    sheets: RebuildSheets
     version: str
 
     # The result has paths. The run reports checked PDFs through progress.
@@ -71,15 +71,15 @@ class RebuildStories:
 
         if state.output_dir is None or snapshot.newest is None:
             raise ValueError("Open a backup and choose a folder first.")
-        sheets = sheets_to_make(snapshot)
-        old = (state.backup_folder, *state.source_paths, *state.recovery_documents)
+        sheets = snapshot.rebuild_sheets
+        old = (state.backup_folder, *state.inputs.source_paths, *state.inputs.recovery_documents)
         made = BackupStories(
             plan=plan,
             measure=None,
             recovery=sheets.recovery,
             own_passphrase=True,
             back=endings.BACK_TO_BACKUP,
-            marked=tuple(path for path in (*old, *state.recovery_payload_files) if path),
+            marked=tuple(path for path in (*old, *state.inputs.recovery_payload_files) if path),
             folder=planned_backup_output(state.output_dir).expanduser().absolute(),
         )
         return cls(made, sheets, snapshot.newest.name)
@@ -139,15 +139,14 @@ class RebuildStories:
         return replace(story, reason=reason, buttons=(endings.BACK_TO_BACKUP, endings.TRY_AGAIN))
 
     def done(self, kind: SuccessKind, result: BackupResult, progress: RunProgress) -> RunStory:
-        story = self.made.done(kind, result, progress)
         if kind in ("partly_done", "save_unknown", "saved_not_found"):
-            return story
+            return self.made.done(kind, result, progress)
         pdfs = format_count(len(progress.finished), "PDF")
         pages = format_count(sum(document.pages or 0 for document in progress.finished), "page")
+        story = self.made.ready(result, progress, f"{pdfs}, {pages}")
         return replace(
             story,
             title="Your new backup is ready",
-            sentence=f"{pdfs}, {pages}, all checked",
             notes=(*self._what_to_know(), *story.notes),
             careful=self.sheets.passphrase_is_printed,
         )

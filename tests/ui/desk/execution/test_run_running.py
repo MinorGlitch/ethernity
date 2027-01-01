@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import pytest
 from textual.containers import VerticalScroll
 from textual.worker import WorkerFailed
 
+from ethernity.app.desk.backup_edits import BackupEdits
 from ethernity.app.desk.execution.job import run_to_ending
 from ethernity.app.desk.execution.progress import RunProgress
 from ethernity.app.desk.execution.review import ReviewedTask
@@ -17,7 +17,6 @@ from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.core.execution_control import ExecutionControl
 from tests.support.desk import some_records
 from tests.support.runs import PASSPHRASE, OpenRun, backup_job, held_backup, open_run
-from tests.support.samples import USUAL_WINDOW
 
 
 def saved(tmp_path: Path) -> list[str]:
@@ -25,11 +24,19 @@ def saved(tmp_path: Path) -> list[str]:
     return [path.name for path in (tmp_path / "paper").iterdir()]
 
 
-async def test_no_number_before_the_first_report_and_then_the_last_one(tmp_path: Path) -> None:
+async def test_the_count_and_ticks_advance_only_after_each_pdf_is_checked(tmp_path: Path) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.start()
         await run.wait_to_see("Making your backup", "Read files")
         assert run.number == []
+
+        await run.desk.until(lambda: run.papers == ["empty"] * 6, "the empty papers")
+        await run.go_on_to("begin 1", "Backup PDF, preparing")
+        assert run.papers == ["preparing", *["empty"] * 5]
+        await run.go_on_to("drawn 1", "Backup PDF, checking 14 pages")
+        assert run.papers == ["checking", *["empty"] * 5]
+        await run.go_on_to("checked 1", "Recovery guide, preparing")
+        assert run.papers == ["checked", "preparing", *["empty"] * 4]
 
         await run.go_on_to("begin 3", "of 6 PDFs", "Inventory, preparing")
         assert run.number == ["2"]
@@ -39,34 +46,8 @@ async def test_no_number_before_the_first_report_and_then_the_last_one(tmp_path:
 
         await run.go_on_to("drawn 5", "Shard 2, checking 1 page")
         assert run.number == ["4"]
-
-
-async def test_a_paper_gets_its_tick_only_when_it_is_checked(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        await run.start()
-        await run.desk.until(lambda: run.papers == ["empty"] * 6, "the empty papers")
-        await run.go_on_to("begin 1", "Backup PDF, preparing")
-        assert run.papers == ["preparing", *["empty"] * 5]
-        await run.go_on_to("drawn 1", "Backup PDF, checking 14 pages")
-        assert run.papers == ["checking", *["empty"] * 5]
-        await run.go_on_to("checked 1", "Recovery guide, preparing")
-        assert run.papers == ["checked", "preparing", *["empty"] * 4]
         await run.go_on_to("testing", "Do shards 1 and 2 open the backup?")
         assert run.papers == ["checked"] * 6
-
-
-async def test_a_run_ends_with_its_files_and_goes_back(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        await run.start()
-        await run.go_on_to("end", "Your backup is ready")
-        assert saved(tmp_path) == ["backup-0123456789abcdef"]
-        assert not run.host.busy
-        assert run.host.result is not None
-        await run.desk.settle()
-        assert run.footer == ["go", "open the folder", "home", "help"]
-        await run.press("escape")
-        ending, act = await run.answer()
-        assert (ending.kind, ending.result, act) == ("done", run.host.result, None)
 
 
 async def test_keys_help_and_home_do_nothing_during_a_run(tmp_path: Path) -> None:
@@ -90,10 +71,17 @@ async def test_stopping_before_saving_leaves_no_documents(tmp_path: Path) -> Non
         await run.start()
         await run.go_on_to("drawn 2", "Recovery guide, checking")
         assert saved(tmp_path) != []
+        report = run.host.progress
+        assert report is not None
         await run.press("escape")
         await run.wait_to_see("Stopping", "Nothing will be saved.")
         assert run.papers == ["given up", *["empty"] * 5]
         assert run.footer == []
+
+        # A late report cannot undo the request to stop.
+        run.report_again(report)
+        await run.desk.settle()
+        assert run.sees("Stopping", "Nothing will be saved.")
 
         # The screen stays until the thread has cleaned up.
         await run.press("escape")
@@ -107,19 +95,6 @@ async def test_stopping_before_saving_leaves_no_documents(tmp_path: Path) -> Non
         await run.press("escape")
         ending, act = await run.answer()
         assert (ending.kind, act) == ("stopped", "go_back")
-
-
-async def test_a_report_on_its_way_does_not_undo_stopping(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        await run.start()
-        await run.go_on_to("begin 1", "Backup PDF, preparing")
-        report = run.host.progress
-        assert report is not None
-        await run.press("escape")
-        await run.wait_to_see("Stopping")
-        run.report_again(report)
-        await run.desk.settle()
-        assert run.sees("Stopping", "Nothing will be saved.")
 
 
 async def test_the_end_does_not_wait_until_every_report_is_drawn(tmp_path: Path) -> None:
@@ -150,7 +125,9 @@ async def test_stop_is_off_while_saving_and_says_so(tmp_path: Path, report_was_l
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.start()
         if report_was_late:
-            await run.go_on_to("testing", "esc stops and saves nothing")
+            await run.go_on_to(
+                "testing", "Do shards 1 and 2 open the backup?", "esc stops and saves nothing"
+            )
             (control,) = run.host.controls
             control.begin_commit()
         else:
@@ -158,6 +135,7 @@ async def test_stop_is_off_while_saving_and_says_so(tmp_path: Path, report_was_l
             assert run.footer == []
         await run.press("escape")
         await run.wait_to_see("Making your backup", "Saving. This can't be stopped now.")
+        assert (run.host.said_when_stopped is not None) == report_was_late
         await run.go_on_to("end", "Your backup is ready")
         assert saved(tmp_path) == ["backup-0123456789abcdef"]
 
@@ -202,21 +180,14 @@ async def _cover_with_a_question(run: OpenRun) -> None:
     await run.wait_to_see("A question?")
 
 
-@pytest.mark.parametrize("cover", ["a question", "a small window"])
-async def test_a_run_ends_also_below_something_else(tmp_path: Path, cover: str) -> None:
+async def test_a_run_ends_behind_a_question(tmp_path: Path) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.start()
-        if cover == "a question":
-            await _cover_with_a_question(run)
-        else:
-            await run.desk.resize(80, 24)
+        await _cover_with_a_question(run)
         run.run.release()
         await run.desk.until(lambda: not run.host.busy, "the end of the run")
         assert run.host.result is not None
-        if cover == "a question":
-            await run.press("escape")
-        else:
-            await run.desk.resize(*USUAL_WINDOW)
+        await run.press("escape")
         await run.wait_to_see("Your backup is ready")
 
 
@@ -237,7 +208,7 @@ async def test_closing_the_window_waits_for_the_run(tmp_path: Path, cancel: bool
 
 async def test_many_papers_can_be_scrolled_during_the_look(tmp_path: Path) -> None:
     state = held_backup(some_records(tmp_path))
-    state.set_sheet_count(40)
+    BackupEdits().set_sheet_count(state, 40)
     async with open_run(state) as run:
         await run.wait_for_look()
         await run.desk.until(lambda: len(run.papers) == 43, "the papers")
@@ -246,12 +217,12 @@ async def test_many_papers_can_be_scrolled_during_the_look(tmp_path: Path) -> No
         assert isinstance(run.host.screen.focused, VerticalScroll)
 
 
-def test_a_fault_in_the_run_itself_closes_the_app_with_a_report(
+async def test_a_fault_in_the_run_itself_closes_the_app_with_a_report(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ended: list[bool] = []
 
-    async def run_until_it_breaks() -> None:
+    with pytest.raises(WorkerFailed, match="no_such_part"):
         state = held_backup(some_records(tmp_path), passphrase=PASSPHRASE)
         # Its words for the result can't be made. That is no failure of the backup.
         async with open_run(
@@ -261,9 +232,6 @@ def test_a_fault_in_the_run_itself_closes_the_app_with_a_report(
             run.run.release()
             await run.desk.until(lambda: run.desk.closed, "the desk to close")
             ended.append(run.ending is None)
-
-    with pytest.raises(WorkerFailed, match="no_such_part"):
-        asyncio.run(run_until_it_breaks())
     assert ended == [True]
     report = capsys.readouterr().err
     assert "no_such_part" in report

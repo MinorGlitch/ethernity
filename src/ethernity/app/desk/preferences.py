@@ -38,7 +38,7 @@ from ethernity.encoding.chunking import DEFAULT_CHUNK_SIZE
 from ethernity.formats.extension_constants import MIN_EXTENSION_CHUNK_SIZE
 from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY
 from ethernity.jobs.shared.file_summary import display_path
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.page_layout import (
     BACKUP_RENDER_DOC_TYPES,
     KIT_RENDER_DOC_TYPES,
@@ -388,7 +388,7 @@ class SettingsTaskState(BaseModel):
 
         return self.config_path or user_config_file_path()
 
-    def errors(self) -> tuple[TaskIssue, ...]:
+    def errors(self) -> tuple[JobIssue, ...]:
         """What can't be used in here. While there is anything, nothing can be saved."""
 
         _, errors = assess_config_values(self.values)
@@ -432,7 +432,7 @@ class SettingsTaskState(BaseModel):
 
     # Each of these gives changed settings that can be saved, or why there are none.
 
-    def stepped(self, key: str, step: int) -> Self | TaskIssue:
+    def stepped(self, key: str, step: int) -> Self | JobIssue:
         """Go to a value after (1) or before (-1) the one that ``key`` has."""
 
         changed = self.model_copy(deep=True)
@@ -440,7 +440,7 @@ class SettingsTaskState(BaseModel):
         issue = CANNOT_STEP if steps is None else steps.go(step)
         return issue or changed._if_usable()
 
-    def with_words(self, words: Mapping[str, str]) -> Self | TaskIssue:
+    def with_words(self, words: Mapping[str, str]) -> Self | JobIssue:
         """Take values that are chosen from a list, all of them together."""
 
         changed = self.model_copy(deep=True)
@@ -451,7 +451,7 @@ class SettingsTaskState(BaseModel):
             changed.set_setting_value(key, word)
         return changed._if_usable()
 
-    def with_number(self, key: str, typed: str) -> Self | TaskIssue:
+    def with_number(self, key: str, typed: str) -> Self | JobIssue:
         """Take a number that the user typed."""
 
         lowest, highest = self._number_limits(key)
@@ -464,22 +464,22 @@ class SettingsTaskState(BaseModel):
         changed._set_number(key, number)
         return changed._if_usable()
 
-    def with_folder(self, key: str, folder: Path | None) -> Self | TaskIssue:
+    def with_folder(self, key: str, folder: Path | None) -> Self | JobIssue:
         """Take a folder, which need not exist yet. None goes back to having none."""
 
         changed = self.model_copy(deep=True)
         changed.set_setting_value(key, None if folder is None else str(folder))
         return changed._if_usable()
 
-    def with_group_back(self, group: str) -> Self | TaskIssue:
+    def with_group_back(self, group: str) -> Self | JobIssue:
         """Put one group of rows back to the built-in settings."""
 
         return self._with_defaults(_ROW_GROUPS[group])
 
-    def with_everything_back(self) -> Self | TaskIssue:
+    def with_everything_back(self) -> Self | JobIssue:
         return self._with_defaults(SETTINGS)
 
-    def with_wrong_values_back(self) -> Self | TaskIssue:
+    def with_wrong_values_back(self) -> Self | JobIssue:
         """Put back only what can't be used, and what makes sense only together with it."""
 
         changed = self.model_copy(deep=True)
@@ -494,18 +494,18 @@ class SettingsTaskState(BaseModel):
                     changed.clear_setting(key)
         return changed._if_usable()
 
-    def _with_defaults(self, keys: Iterable[str]) -> Self | TaskIssue:
+    def _with_defaults(self, keys: Iterable[str]) -> Self | JobIssue:
         changed = self.model_copy(deep=True)
         for key in keys:
             changed.clear_setting(key)
         return changed._if_usable()
 
-    def _if_usable(self) -> Self | TaskIssue:
+    def _if_usable(self) -> Self | JobIssue:
         if errors := self.errors():
             return errors[0]
         return self._if_printable()
 
-    def _if_printable(self) -> Self | TaskIssue:
+    def _if_printable(self) -> Self | JobIssue:
         if not _can_print(self.design, self.paper_size):
             return _refused("This design can't be printed on this paper.", "page_size")
         return self
@@ -699,7 +699,7 @@ class SettingsFile:
     """
 
     settings: SettingsTaskState
-    problem: TaskIssue | None = None
+    problem: JobIssue | None = None
 
 
 def read_settings_file(
@@ -758,7 +758,7 @@ class SavedSettings:
 
     settings: SettingsTaskState
     notes: tuple[str, ...] = ()
-    problem: TaskIssue | None = None
+    problem: JobIssue | None = None
 
 
 def save_settings(settings: SettingsTaskState) -> SavedSettings:
@@ -793,8 +793,8 @@ def _reason(error: Exception) -> str:
     return (error.strerror if isinstance(error, OSError) else None) or str(error)
 
 
-def _refused(words: str, key: str | None) -> TaskIssue:
-    return TaskIssue(code="SETTINGS_CHANGE_REFUSED", message=words, section=key)
+def _refused(words: str, key: str | None) -> JobIssue:
+    return JobIssue(code="SETTINGS_CHANGE_REFUSED", message=words, section=key)
 
 
 def _can_print(design: str, paper_size: str) -> bool:
@@ -860,7 +860,7 @@ def _path_or_none(value: object) -> Path | None:
     return None
 
 
-def _setting_issue(issue: ConfigIssue) -> TaskIssue:
+def _setting_issue(issue: ConfigIssue) -> JobIssue:
     path = tuple(issue.field.split("."))
     key = next(
         (key for key, setting in SETTINGS.items() if setting.path[: len(path)] == path), None
@@ -874,7 +874,7 @@ def _setting_issue(issue: ConfigIssue) -> TaskIssue:
         "chunking": "SETTINGS_EXTENSION_CHUNKING_INVALID",
     }
     title = SETTINGS[key].title if key else "Settings"
-    return TaskIssue(
+    return JobIssue(
         code=codes.get(issue.reason, "SETTINGS_INVALID_VALUE"),
         message=f"{title} {issue.message}.",
         section=key or "config",

@@ -40,8 +40,9 @@ def test_backup_estimate_counts_nested_files_and_uses_compression_without_encryp
     (nested / "b.txt").write_bytes(b"b" * 4000)
 
     def forbidden(*args: object, **kwargs: object) -> None:
-        raise AssertionError("Print estimation must not encrypt, generate secrets, or write PDFs")
+        raise AssertionError("Page counts need no encryption, secrets, QR payloads or PDFs")
 
+    monkeypatch.setattr(RenderService, "build_qr_payloads", forbidden)
     monkeypatch.setattr("ethernity.crypto.age_runtime._encrypt_with_pyrage", forbidden)
     monkeypatch.setattr("ethernity.crypto.signing.generate_signing_keypair", forbidden)
     monkeypatch.setattr("ethernity.render.direct_pdf.surface.FpdfSurface.output", forbidden)
@@ -53,6 +54,7 @@ def test_backup_estimate_counts_nested_files_and_uses_compression_without_encryp
 
     assert estimate.backup_pages == 1
     assert estimate.qr_count == 2
+    assert estimate.encrypted_bytes is not None and 0 < estimate.encrypted_bytes < 9000
     assert sorted(path.name for path in nested.iterdir()) == ["a.txt", "b.txt"]
 
 
@@ -84,25 +86,7 @@ def test_estimate_has_the_pages_that_the_real_codes_need(
     real = plan_document_summary(replace(inputs, qr_payloads=codes))
     assert estimate.backup_pages == real.page_count > 1
     assert estimate.qr_count == len(codes)
-
-
-def test_estimate_tells_the_size_after_encryption_and_makes_no_real_codes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def forbidden(*args: object, **kwargs: object) -> None:
-        raise AssertionError("Counting pages must not build every code")
-
-    path = tmp_path / "note.txt"
-    path.write_text("note")
-    monkeypatch.setattr(RenderService, "build_qr_payloads", forbidden)
-    request = BackupRequest(input_paths=[path]).estimate_request()
-    assert request is not None
-
-    estimate = _estimate(request)
-
-    assert estimate.backup_pages == 1
-    assert estimate.encrypted_bytes is not None
-    assert estimate.encrypted_bytes > path.stat().st_size
+    assert estimate.encrypted_bytes is not None and estimate.encrypted_bytes > path.stat().st_size
 
 
 def test_an_oversized_backup_never_reaches_qr_layout(tmp_path: Path) -> None:
@@ -200,11 +184,8 @@ def test_a_kept_size_is_not_used_for_a_backup_that_is_packed_another_way(
     assert _estimate(other, kept) == _estimate(other) != first
 
 
-def test_a_kept_size_does_not_hide_a_choice_that_is_not_allowed(tmp_path: Path) -> None:
-    kept = KeptSize()
-    request = _marked(tmp_path)
-    _estimate(request, kept)
-
+def test_backup_rejects_invalid_print_and_shard_settings_on_assignment() -> None:
+    request = BackupRequest()
     with pytest.raises(ValueError, match="QR chunk size"):
         request.model_copy().qr_chunk_size = 0
     with pytest.raises(ValueError, match="recovery document threshold"):

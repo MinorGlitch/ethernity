@@ -8,22 +8,10 @@ from dataclasses import dataclass
 from ethernity.app.desk.defaults import changed_fields
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.task_types import TaskKey, TaskState
+from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.shared.file_summary import format_count
-
-# Fields that every task names the same way. Whatever is not here is a choice.
-_OPENED_BACKUP = {
-    "source_paths",
-    "backup_folder",
-    "recovery_text",
-    "recovery_text_file",
-    "payloads_file",
-}
-_LOADED_SHEETS = {
-    "recovery_documents",
-    "recovery_payload_files",
-    "signing_key_recovery_payload_files",
-}
+from ethernity.jobs.shared.recovery.source_assessment import RecoveryJobRequest
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,29 +51,36 @@ def _things(state: TaskState, touched: set[str]) -> tuple[str, ...]:
     if not touched:
         return ()
     if isinstance(state, BackupRequest):
-        words = [
-            format_count(len(paths), noun)
-            for paths, noun in (
-                (state.input_dirs, "marked folder"),
-                (state.input_paths, "marked file"),
-            )
-            if paths
-        ]
+        words = _marked(state, "marked")
         if state.passphrase is not None:
             words.append("a typed passphrase")
         return tuple(words) or ("changed choices",)
 
     things = []
-    if touched & _OPENED_BACKUP:
-        things.append("an opened backup")
-    if touched & _LOADED_SHEETS:
-        things.append("loaded shards")
-    for name, noun in (("input_dirs", "new folder"), ("input_paths", "new file")):
-        if name in touched:
-            things.append(format_count(len(getattr(state, name)), noun))
-    if "passphrase" in touched:
-        things.append("a typed passphrase")
+    if isinstance(state, RecoveryJobRequest):
+        inputs = state.inputs
+        if inputs.has_source or "backup_folder" in touched:
+            things.append("an opened backup")
+        if (
+            inputs.recovery_documents
+            or inputs.recovery_payload_files
+            or "signing_key_recovery_payload_files" in touched
+            or "signing_key_recovery_documents" in touched
+        ):
+            things.append("loaded shards")
+        if isinstance(state, AddFilesRequest):
+            things.extend(_marked(state, "new"))
+        if inputs.passphrase is not None:
+            things.append("a typed passphrase")
     return tuple(things) or ("changed choices",)
+
+
+def _marked(request: BackupRequest | AddFilesRequest, prefix: str) -> list[str]:
+    return [
+        format_count(len(paths), f"{prefix} {noun}")
+        for paths, noun in ((request.input_dirs, "folder"), (request.input_paths, "file"))
+        if paths
+    ]
 
 
 __all__ = [

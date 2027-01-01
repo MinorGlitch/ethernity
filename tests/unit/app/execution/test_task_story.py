@@ -15,6 +15,7 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.shared.backup_facts import SheetQuorum
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from tests.support.samples import DESIGNS
 
 USUAL = SheetQuorum(required=2, total=3)
@@ -144,8 +145,8 @@ def test_the_short_words_are_the_first_thing_that_a_task_holds(tmp_path) -> None
     settings = load_saved_settings(DEFAULT_CONFIG_PATH)
     backup = BackupRequest(input_paths=[tmp_path / f"{n}" for n in range(1234)])
     backup.passphrase = "example words only"
-    update = AddFilesRequest(source_paths=[tmp_path])
-    update.passphrase = "example words only"
+    update = AddFilesRequest(inputs=RecoveryInputs(source_paths=[tmp_path]))
+    update.inputs.passphrase = "example words only"
     held = held_work({"backup": backup, "add_files": update}, settings)
     assert [work.words for work in held] == [
         "1234 marked files, a typed passphrase",

@@ -62,15 +62,15 @@ class ReplaceStories:
 
         if approved.output_dir is None:
             raise ValueError("Choose a folder first.")
-        texts = (approved.recovery_text_file, approved.payloads_file)
+        texts = (approved.inputs.recovery_text_file, approved.inputs.payloads_file)
         return cls(
             sheets=sheets,
             pages=pages,
             backup_id=backup_id,
             marked=(
-                *approved.source_paths,
-                *approved.recovery_documents,
-                *approved.recovery_payload_files,
+                *approved.inputs.source_paths,
+                *approved.inputs.recovery_documents,
+                *approved.inputs.recovery_payload_files,
                 *approved.signing_key_recovery_documents,
                 *approved.signing_key_recovery_payload_files,
                 *(path for path in texts if path is not None),

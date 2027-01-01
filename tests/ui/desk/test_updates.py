@@ -16,7 +16,7 @@ from ethernity.app.desk.preferences import SavedSettings, read_settings_file
 from ethernity.app.desk.update_check import UpdateCheck
 from ethernity.app.desk.update_ways import UpdateWay
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.desk import Desk, open_desk, quick_clock
 from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW
 from tests.support.waiting import wait_for_the_test
@@ -146,7 +146,7 @@ async def test_a_yes_that_can_not_be_saved_is_told_and_asked_again(
     computer: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(settings):
-        problem = TaskIssue(code="DISK_FULL", message="The disk is full.")
+        problem = JobIssue(code="DISK_FULL", message="The disk is full.")
         return SavedSettings(settings.not_saved_yet(), problem=problem)
 
     with monkeypatch.context() as patched:

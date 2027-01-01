@@ -6,22 +6,20 @@ The pages are made up, and the run does without a core.
 from __future__ import annotations
 
 import errno
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, Never
 from unittest import mock
 
-from ethernity.app.desk.execution.outcome import RunEnding
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
 from ethernity.app.desk.panels import add as add_panel, replace as replace_panel
 from ethernity.app.desk.panels.add_facts import (
     UpdateCount,
     UpdateFolderCheck,
     check_update_folder,
-    measure_update,
     update_documents,
 )
 from ethernity.app.desk.panels.replace_facts import (
@@ -29,9 +27,6 @@ from ethernity.app.desk.panels.replace_facts import (
     NewSheets,
     check_new_sheets_folder,
 )
-from ethernity.app.desk.panels.task import TaskPanel
-from ethernity.app.desk.screens.run import RunScreen
-from ethernity.app.desk.task_types import TaskModels
 from ethernity.jobs.add_files import service as update_job
 from ethernity.jobs.add_files.models import PublishedExtensionResult
 from ethernity.jobs.add_files.request import AddFilesRequest
@@ -47,14 +42,13 @@ from ethernity.jobs.shared.events import (
     report,
     report_render_page,
 )
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.render.errors import RenderValidationError
 from tests.support.desk import Host
 from tests.support.opened_backup import (
     ID,
     MadeUp,
-    OpenedBackup,
-    Pages,
+    TaskDesk,
     fingerprint_of,
     open_backup,
     open_snapshot,
@@ -67,7 +61,6 @@ UPDATE_FOLDER = f"backup-{ID}-update-03"
 FINGERPRINT = "5ad07c13e96b4f2288c1d0b7f3a6915e4c7be2190ad86f35b1e47092cd58a3f6"
 _PAGES: Mapping[DocumentKind, int] = {"backup": 5, "guide": 2, "sheet": 1}
 
-Measure = Callable[[AddFilesRequest], UpdateCount]
 Count = Callable[[AddFilesRequest, OpenBackupSnapshot, UpdateCount], UpdateCount]
 
 
@@ -160,7 +153,7 @@ def saved_without_sheets(
     )
 
 
-def update_refused_at_the_end(state: AddFilesRequest) -> update_job.AddFilesExecutionResult:
+def save_refused_at_the_end(state: AddFilesRequest | ReplacementRecoveryRequest) -> Never:
     """A run that gets as far as saving, where the disk refuses the folder."""
 
     report(Phase.PREPARE)
@@ -193,52 +186,25 @@ def files_to_add(folder: Path) -> Path:
 def held_leaving_out() -> Iterator[Event]:
     """Hold back the work of leaving files out, until the event is set."""
 
-    end, leave_out = Event(), AddFilesRequest.leave_out
+    end, edit = Event(), add_panel.edit_update_files
 
-    def held(state: AddFilesRequest, paths: Iterable[Path]) -> TaskIssue | None:
+    def held(state: AddFilesRequest, paths: tuple[Path, ...], include: bool) -> JobIssue | None:
         wait_for_the_test(end, "leaving out the files")
-        return leave_out(state, paths)
+        return edit(state, paths, include)
 
-    with mock.patch.object(AddFilesRequest, "leave_out", held):
+    with mock.patch.object(add_panel, "edit_update_files", held):
         try:
             yield end
         finally:
             end.set()
 
 
-class AddHost(Host):
-    """The desk with files that were added before the backup came on screen."""
-
-    def __init__(self, added: Sequence[Path] = ()) -> None:
-        self.added = tuple(added)
-        super().__init__()
-
-    @property
-    def tasks(self) -> TaskModels:
-        return self._tasks
-
-    @tasks.setter
-    def tasks(self, tasks: TaskModels) -> None:
-        folders = [path for path in self.added if path.is_dir()]
-        if self.added:
-            tasks.add_files.input_dirs = folders
-            tasks.add_files.input_paths = [path for path in self.added if path not in folders]
-        self._tasks = tasks
-
-
-class AddDesk(OpenedBackup):
+class AddDesk(TaskDesk):
     """An opened backup with Add files in front."""
-
-    pages: Pages
 
     @property
     def state(self) -> AddFilesRequest:
         return self.host.tasks.add_files
-
-    @property
-    def ending(self) -> RunEnding | None:
-        screen = self.host.screen
-        return screen.ending if isinstance(screen, RunScreen) else None
 
     async def add(self, *names: str) -> None:
         """Mark files and folders in the picker, which opens beside those that were added last."""
@@ -258,31 +224,15 @@ class AddDesk(OpenedBackup):
             await self.press("enter")
         await self.wait_until_gone(question)
 
-    async def say_newest(self) -> None:
-        """Answer that no newer update was printed."""
-
-        await self.wait_to_see("Did you ever print")
-        await self.press("n")
-        await self.wait_to_see("You said")
-
     async def last_look(self) -> None:
-        """Go on to the last look, and wait until the run can be started."""
-
-        await self.wait_to_see("Review pages  r")
-        await self.press("r")
-        await self.wait_to_see("Create update", "enter go")
+        await self.review_pages("Create update")
 
     async def run(self, *words: str) -> None:
         """Make the update, and wait for words of the ending."""
 
         await self.last_look()
         await self.press("enter")
-        await self.desk.until(lambda: self.ending is not None, "the ending")
-        await self.wait_to_see(*words, "enter go")
-
-    async def options(self) -> None:
-        await self.press("m")
-        await self.wait_to_see("More options", "esc close")
+        await self.wait_for_ending(*words)
 
 
 @asynccontextmanager
@@ -290,11 +240,9 @@ async def open_add(
     folder: Path,
     *found: OpenBackupSnapshot,
     source: BackupSource | None = None,
-    measure: Measure = measure_update,
     count: Count = made_up_update_count,
     check_folder: Callable[[Path], UpdateFolderCheck] = check_update_folder,
     run: Callable[[AddFilesRequest], update_job.AddFilesExecutionResult] = update_saved_at_once,
-    panels: Mapping[Any, Callable[..., TaskPanel]] | None = None,
     added: Sequence[Path] = (),
     animated: bool = True,
     **options: Any,
@@ -305,33 +253,28 @@ async def open_add(
     find no pages.
     """
 
-    host = AddHost(added)
+    host = Host()
     if not animated:
         host.animation_level = "none"
-    pages = Pages()
     with (
         mock.patch.multiple(
             add_panel,
-            measure_update=measure,
             count_update=lambda *args, kept: count(*args),
             check_update_folder=check_folder,
         ),
-        mock.patch.object(AddFilesRequest, "assess_source", pages.look),
+        mock.patch.object(AddFilesRequest, "assess_source", lambda _state: None),
         mock.patch.multiple(update_job, prepare_review=lambda _state: (), add_files=run),
     ):
         async with open_backup(
             folder,
             task="add_files",
+            view=AddDesk,
             read=MadeUp(*found or (backup_with_updates(),)),
             source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
-            panels=panels,
+            added=added,
             host=host,
             **options,
-        ) as opened:
-            # What comes after a run starts with nothing.
-            host.added = ()
-            desk = AddDesk(opened.desk, host)
-            desk.screen, desk.pages = opened.screen, pages
+        ) as desk:
             yield desk
 
 
@@ -372,36 +315,16 @@ def shards_saved_at_once(state: ReplacementRecoveryRequest) -> replacement.Repla
     )
 
 
-def shards_refused_at_the_end(state: ReplacementRecoveryRequest) -> replacement.ReplacementResult:
-    """A run that gets as far as saving, where the disk refuses the folder."""
-    report(Phase.PREPARE)
-    emit_finalizing()
-    raise PermissionError(errno.EACCES, "Permission denied", str(state.output_dir))
-
-
-class ReplaceDesk(OpenedBackup):
+class ReplaceDesk(TaskDesk):
     """An opened backup with Replace sheets in front."""
-
-    pages: Pages
 
     @property
     def state(self) -> ReplacementRecoveryRequest:
         return self.host.tasks.replace_recovery_docs
 
-    @property
-    def ending(self) -> RunEnding | None:
-        screen = self.host.screen
-        return screen.ending if isinstance(screen, RunScreen) else None
-
     async def last_look(self) -> None:
         """Go on to the last look, and wait until the run can be started or refused."""
-        await self.wait_to_see("Review pages  r")
-        await self.press("r")
-        await self.wait_to_see("Go back", "enter go")
-
-    async def options(self) -> None:
-        await self.press("m")
-        await self.wait_to_see("More options", "esc close")
+        await self.review_pages("Go back")
 
 
 @asynccontextmanager
@@ -423,29 +346,25 @@ async def open_replace(
     the core, which would find no pages.
     """
 
-    pages = Pages()
     with (
         mock.patch.multiple(
             replace_panel, count_new_sheets=count, check_new_sheets_folder=check_folder
         ),
         mock.patch.multiple(
-            ReplacementRecoveryRequest, assess_source=pages.look, issues=lambda _state: ()
+            ReplacementRecoveryRequest, assess_source=lambda _state: None, issues=lambda _state: ()
         ),
         mock.patch.object(replacement, "replace_recovery_docs", run),
     ):
         async with open_backup(
             folder,
             task="replace_recovery_docs",
+            view=ReplaceDesk,
             read=MadeUp(*found or (open_snapshot(),)),
             source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
             **options,
-        ) as opened:
-            desk = ReplaceDesk(opened.desk, opened.host)
-            desk.screen, desk.pages = opened.screen, pages
+        ) as desk:
             if answered:
-                await desk.wait_to_see("Did you ever print")
-                await desk.press("n")
-                await desk.wait_to_see("You said")
+                await desk.say_newest()
             yield desk
 
 
@@ -463,10 +382,9 @@ __all__ = [
     "made_up_update_count",
     "open_add",
     "open_replace",
+    "save_refused_at_the_end",
     "saved_without_sheets",
-    "shards_refused_at_the_end",
     "shards_saved_at_once",
     "unreadable_codes",
-    "update_refused_at_the_end",
     "update_saved_at_once",
 ]

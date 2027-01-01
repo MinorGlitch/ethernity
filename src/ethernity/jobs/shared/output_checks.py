@@ -5,9 +5,8 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from ethernity.jobs.shared.file_scan import absolute_path
-from ethernity.jobs.shared.file_summary import display_path
-from ethernity.jobs.shared.issues import TaskIssue, TaskIssueSeverity
+from ethernity.jobs.shared.file_summary import absolute_path, display_path
+from ethernity.jobs.shared.issues import IssueSeverity, JobIssue
 from ethernity.jobs.shared.outputs import backup_output_path
 
 ExistingOutputTarget = Literal["pdf_file", "html_file"]
@@ -22,12 +21,12 @@ def planned_backup_output(parent: Path | None) -> Path:
     return backup_output_path(parent, "<id>")
 
 
-def backup_destination_issues(parent: Path | None) -> tuple[TaskIssue, ...]:
+def backup_destination_issues(parent: Path | None) -> tuple[JobIssue, ...]:
     directory = planned_backup_output(parent).parent
     for ancestor in (directory, *directory.parents):
         if ancestor.exists() and not ancestor.is_dir():
             return (
-                TaskIssue(
+                JobIssue(
                     code="BACKUP_DESTINATION_NOT_DIRECTORY",
                     message=f"Choose a folder; this path is a file: {display_path(ancestor)}",
                     section="output",
@@ -36,7 +35,7 @@ def backup_destination_issues(parent: Path | None) -> tuple[TaskIssue, ...]:
     return ()
 
 
-def check_save_folder(path: Path, *, must_be_new: bool = False) -> TaskIssue | None:
+def check_save_folder(path: Path, *, must_be_new: bool = False) -> JobIssue | None:
     """Look at the disk to tell what is wrong with a folder to save in, in a few words.
 
     ``must_be_new`` is for a folder that the task makes itself and never writes over.
@@ -78,10 +77,8 @@ def _is_possible(path: Path) -> bool:
     return True
 
 
-def _save_folder_issue(
-    reason: str, message: str, *, severity: TaskIssueSeverity = "error"
-) -> TaskIssue:
-    return TaskIssue(
+def _save_folder_issue(reason: str, message: str, *, severity: IssueSeverity = "error") -> JobIssue:
+    return JobIssue(
         code=f"SAVE_FOLDER_{reason}", message=message, severity=severity, section="output"
     )
 
@@ -91,11 +88,11 @@ def existing_output_warning(
     *,
     code: str,
     target: ExistingOutputTarget,
-) -> tuple[TaskIssue, ...]:
+) -> tuple[JobIssue, ...]:
     if path is None or not path.exists():
         return ()
     return (
-        TaskIssue(
+        JobIssue(
             code=code,
             message=_EXISTING_OUTPUT_WORDS[target],
             severity="warning",

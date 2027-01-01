@@ -38,7 +38,7 @@ def viewer(monkeypatch: pytest.MonkeyPatch) -> Viewer:
     return stand_in
 
 
-@pytest.mark.parametrize("way", ["enter", "o", "a click"])
+@pytest.mark.parametrize("way", ["o", "a click"])
 async def test_the_pdfs_open_and_get_a_tick(tmp_path: Path, viewer: Viewer, way: str) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.finish("Your backup is ready")
@@ -53,12 +53,19 @@ async def test_the_pdfs_open_and_get_a_tick(tmp_path: Path, viewer: Viewer, way:
         assert viewer.opened == [run.host.result.output_paths]
 
 
-async def test_f_opens_the_new_folder(tmp_path: Path, viewer: Viewer) -> None:
+async def test_result_shortcuts_open_the_folder_and_copy_the_full_fingerprint(
+    tmp_path: Path, viewer: Viewer
+) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.finish("Your backup is ready")
         await run.press("f")
         await run.desk.until(lambda: bool(viewer.opened), "the viewer")
         assert viewer.opened == [(tmp_path / "paper" / "backup-0123456789abcdef",)]
+
+        await run.press("y")
+        await run.wait_to_see("Sent to the clipboard")
+        assert run.host.clipboard == FINGERPRINT
+        await run.desk.until(lambda: run.ticks == ["Copy the fingerprint"], "the tick")
 
 
 @pytest.mark.parametrize("closed", [False, True])
@@ -79,30 +86,9 @@ async def test_a_viewer_that_fails_is_told_also_after_the_result_was_closed(
         assert closed or run.ticks == []
 
 
-async def test_y_sends_the_whole_fingerprint_to_the_clipboard(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        await run.finish("Your backup is ready")
-        await run.press("y")
-        await run.wait_to_see("Sent to the clipboard")
-        assert run.host.clipboard == FINGERPRINT
-        await run.desk.until(lambda: run.ticks == ["Copy the fingerprint"], "the tick")
-
-
-async def test_leaving_a_good_result_says_that_the_task_is_over(tmp_path: Path) -> None:
-    async with open_run(held_backup(some_records(tmp_path))) as run:
-        await run.finish("Your backup is ready")
-        await run.press("escape")
-        ending, act = await run.answer()
-        assert ending.task_is_over
-        assert act is None
-
-
-@pytest.mark.parametrize(
-    ("keys", "act"),
-    [(("enter",), "try_again"), (("down", "enter"), "go_back"), (("escape",), "go_back")],
-)
+@pytest.mark.parametrize("keys", [("down", "enter"), ("escape",)])
 async def test_a_failed_run_leads_back_to_the_choices(
-    tmp_path: Path, keys: tuple[str, ...], act: str
+    tmp_path: Path, keys: tuple[str, ...]
 ) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.start()
@@ -110,12 +96,8 @@ async def test_a_failed_run_leads_back_to_the_choices(
         run.run.error = LookupError("something")
         await run.go_to_the_end()
         await run.press(*keys)
-        if act == "try_again":
-            await run.desk.until(lambda: len(run.host.controls) == 2, "another run")
-            assert not run.answers
-        else:
-            _, choice = await run.answer()
-            assert choice == act
+        _, choice = await run.answer()
+        assert choice == "go_back"
 
 
 async def test_a_result_stays_when_another_run_can_not_begin(

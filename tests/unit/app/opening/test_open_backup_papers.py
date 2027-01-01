@@ -24,7 +24,7 @@ from ethernity.app.desk.opening.read_files import (
     PagesRead,
     ReadFiles,
 )
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet, SheetFault
+from ethernity.app.desk.opening.sheets import CheckedSheet, SheetFault
 
 PHOTOS = tuple(Path(f"IMG_{number}.jpg") for number in (1, 2, 3))
 SHARDS = tuple(Path(f"shard-{number}.jpg") for number in (1, 2, 3))
@@ -94,41 +94,37 @@ def names(facts: PapersFacts) -> list[str]:
     return [paper.file.stem if paper.file else paper.words[0] for paper in facts.papers]
 
 
-def test_the_papers_fill_in_with_every_step() -> None:
+def test_the_desk_asks_for_pages_then_shards_as_they_arrive() -> None:
     backup = OpenBackup()
+    start = backup.papers("nothing")
+    assert start.needed is not None
+    assert (start.needed.pages, start.needed.shards) == ("Every page", "Shards")
+    assert start.needed.passphrase == "Passphrase"
+    assert start == PapersFacts(title="Open a backup", needed=start.needed)
+
     backup.load(BackupSource("files", PHOTOS))
-    seen = [[paper.state for paper in backup.papers("reading").papers]]
-
-    for step in (Expected(PHOTOS), Began(PHOTOS[0]), photo(1)):
+    assert backup.papers("reading") == PapersFacts(doing="Still reading it")
+    for step, expected in [
+        (Expected(PHOTOS), ["waiting", "waiting", "waiting"]),
+        (Began(PHOTOS[0]), ["reading", "waiting", "waiting"]),
+        (photo(1), ["read", "waiting", "waiting"]),
+    ]:
         backup.note(step)
-        seen.append([paper.state for paper in backup.papers("reading").papers])
-
-    assert seen == [
-        [],
-        ["waiting", "waiting", "waiting"],
-        ["reading", "waiting", "waiting"],
-        ["read", "waiting", "waiting"],
-    ]
+        facts = backup.papers("reading")
+        assert facts.needed is None
+        assert [paper.state for paper in facts.papers] == expected
     assert backup.papers("reading").fact == "3 of 8 codes"
 
-
-def test_a_locked_backup_is_gathered_and_waits_for_a_shard() -> None:
-    backup = opened(1, 2, 3)
+    for step in (photo(2), photo(3), PagesRead((PageLayout(3, 3),))):
+        backup.note(step)
     store(backup, LOCKED)
-
     facts = backup.papers("locked")
-
+    assert facts.needed is None
     assert (facts.gathered, facts.pages, facts.title) == (True, 3, "Unlock")
     assert facts.places == ("any shard",)
 
-
-def test_the_pages_stay_gathered_while_a_shard_is_read() -> None:
-    backup = opened(1, 2, 3)
-    store(backup, LOCKED)
-
     backup.load_sheets([SHARDS[0]])
     facts = backup.papers("reading")
-
     assert backup.snapshot is None
     assert facts.gathered
     assert names(facts) == ["IMG_1", "IMG_2", "IMG_3", "shard-1"]
@@ -266,7 +262,11 @@ def test_a_wrong_shard_gives_way_to_the_next_one() -> None:
     store(backup, OpenBackupSnapshot(phase="locked", form="files", sheets=(wrong,)))
 
     refused = backup.papers("locked")
+    assert backup.reading().read_before.found_in(SHARDS[0]) is not None
     load_shard(backup, 2)
+    retained = backup.reading().read_before
+    assert retained.found_in(SHARDS[0]) is None
+    assert retained.found_in(PHOTOS[0]) == photo(1)
     then = backup.papers("reading")
 
     assert (names(refused)[-1], refused.papers[-1].tone) == ("shard-1", "wrong")
@@ -315,20 +315,6 @@ def test_no_other_problem_shows_papers(code: str) -> None:
     assert backup.papers("problem") == PapersFacts()
 
 
-def test_the_reader_gets_what_was_read_of_the_files_that_are_still_loaded() -> None:
-    backup = opened(1, 2, 3)
-    store(backup, LOCKED)
-    wrong = load_shard(backup, 1, "another_backup")
-    store(backup, OpenBackupSnapshot(phase="locked", form="files", sheets=(wrong,)))
-    assert backup.reading().read_before.found_in(SHARDS[0]) is not None
-
-    backup.load_sheets([SHARDS[1]])
-    before = backup.reading().read_before
-
-    assert before.found_in(SHARDS[0]) is None
-    assert before.found_in(PHOTOS[0]) == photo(1)
-
-
 def test_a_step_does_not_make_a_new_reading_necessary() -> None:
     backup = opened(1, 2, 3)
     store(backup, LOCKED)
@@ -337,36 +323,6 @@ def test_a_step_does_not_make_a_new_reading_necessary() -> None:
 
     assert not backup.needs_reading
     assert backup.snapshot is LOCKED
-
-
-def test_a_closed_backup_leaves_no_papers_behind() -> None:
-    backup = opened(1, 2, 3)
-    store(backup, LOCKED)
-
-    backup.close()
-
-    assert backup.papers("nothing") == TO_OPEN
-
-
-def test_nothing_open_shows_what_a_backup_needs() -> None:
-    facts = OpenBackup().papers("nothing")
-
-    assert facts.needed is not None
-    assert (facts.needed.pages, facts.needed.shards) == ("Every page", "Shards")
-    assert facts.needed.passphrase == "Passphrase"
-    assert facts == PapersFacts(title="Open a backup", needed=facts.needed)
-
-
-def test_what_a_backup_needs_is_not_shown_once_one_is_loaded() -> None:
-    backup = OpenBackup()
-    backup.load(BackupSource("files", PHOTOS))
-    assert backup.papers("reading") == PapersFacts(doing="Still reading it")
-
-    for step in (Expected(PHOTOS), photo(1)):
-        backup.note(step)
-        assert backup.papers("reading").needed is None
-    store(backup, LOCKED)
-    assert backup.papers("locked").needed is None
 
 
 @pytest.mark.parametrize("closed_between", [False, True])
@@ -379,6 +335,7 @@ def test_the_next_backup_begins_without_the_papers_of_the_last(closed_between: b
 
     if closed_between:
         backup.close()
+        assert backup.papers("nothing") == TO_OPEN
     backup.load(BackupSource("files", (Path("other.jpg"),)))
 
     # No paper, no place, no pile, no word and no count of the last one.

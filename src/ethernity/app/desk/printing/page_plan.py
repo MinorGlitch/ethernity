@@ -14,6 +14,11 @@ from tempfile import TemporaryDirectory
 from typing import ClassVar
 
 from ethernity.app.desk.file_rows import format_size
+from ethernity.app.desk.file_scan import (
+    InputMeasure,
+    InputProblem,
+    measure_inputs,
+)
 from ethernity.app.desk.printing.backup_estimate import (
     BackupEstimate,
     lay_out_codes,
@@ -33,14 +38,8 @@ from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.backup.service import settled_backup_request
 from ethernity.jobs.shared.backup_facts import SheetQuorum
 from ethernity.jobs.shared.documents import DocumentKind
-from ethernity.jobs.shared.file_scan import (
-    InputMeasure,
-    InputProblem,
-    absolute_path,
-    measure_inputs,
-)
-from ethernity.jobs.shared.file_summary import format_count
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.file_summary import absolute_path, format_count
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.qr.capacity import fits_qr_payload
 from ethernity.render.backend_dispatch import plan_document_summary
@@ -145,7 +144,7 @@ class BackupCount:
     measure: InputMeasure | None = None
     packed_bytes: int | None = None
     plan: PagePlan | None = None
-    problem: TaskIssue | None = None
+    problem: JobIssue | None = None
     problem_paths: tuple[Path, ...] = ()
     limit_bytes: ClassVar[int] = MAX_CIPHERTEXT_BYTES
 
@@ -483,39 +482,39 @@ def _pages(kind: DocumentKind, inputs: RenderInputs) -> int:
     raise PagesDoNotFit(kind)
 
 
-_SETTINGS_PROBLEM = TaskIssue(
+_SETTINGS_PROBLEM = JobIssue(
     code="SETTINGS_FILE_UNUSABLE", message="Your settings file can't be used", section="settings"
 )
-_FILES_PROBLEM = TaskIssue(
+_FILES_PROBLEM = JobIssue(
     code="BACKUP_FILES_UNREADABLE",
     message="These files can't be read for a backup",
     section="files",
 )
-_PASSPHRASE_PROBLEM = TaskIssue(
+_PASSPHRASE_PROBLEM = JobIssue(
     code="BACKUP_PASSPHRASE_TOO_LONG",
     message="Your passphrase is too long for a shard",
     section="recovery",
 )
-_WORDS_PROBLEM = TaskIssue(
+_WORDS_PROBLEM = JobIssue(
     code="BACKUP_PASSPHRASE_UNUSABLE",
     message="Your passphrase has a character that can't be used",
     section="recovery",
 )
-_COUNT_PROBLEM = TaskIssue(
+_COUNT_PROBLEM = JobIssue(
     code="BACKUP_PAGES_NOT_COUNTED",
     message="The pages of this backup can't be counted",
     section="print",
 )
-_LAYOUT_PROBLEM = TaskIssue(
+_LAYOUT_PROBLEM = JobIssue(
     code="BACKUP_PAGES_DO_NOT_FIT",
     message="This doesn't fit on the pages of this design",
     section="print",
 )
 
 
-def _too_large(size: int) -> TaskIssue:
+def _too_large(size: int) -> JobIssue:
     over_by = size - MAX_CIPHERTEXT_BYTES
-    return TaskIssue(
+    return JobIssue(
         code="BACKUP_TOO_LARGE",
         message=f"{format_size(over_by)} too much. "
         f"One backup holds {format_size(MAX_CIPHERTEXT_BYTES)} after packing.",
@@ -523,7 +522,7 @@ def _too_large(size: int) -> TaskIssue:
     )
 
 
-def _input_problem(state: BackupRequest, measure: InputMeasure) -> TaskIssue | None:
+def _input_problem(state: BackupRequest, measure: InputMeasure) -> JobIssue | None:
     if measure.problem is None:
         return None
     code, message = _INPUT_PROBLEMS[measure.problem]
@@ -533,7 +532,7 @@ def _input_problem(state: BackupRequest, measure: InputMeasure) -> TaskIssue | N
         be="is" if count == 1 else "are",
         links=format_count(count, "link"),
     )
-    return TaskIssue(code=code, message=words, section="files")
+    return JobIssue(code=code, message=words, section="files")
 
 
 _INPUT_PROBLEMS: dict[InputProblem, tuple[str, str]] = {
@@ -561,7 +560,7 @@ def _kind_of_paths(state: BackupRequest, paths: tuple[Path, ...]) -> str:
     return "folder" if len(folders) == len(paths) else "marked item"
 
 
-def _base_dir_problem(state: BackupRequest) -> TaskIssue | None:
+def _base_dir_problem(state: BackupRequest) -> JobIssue | None:
     """Check that every marked file has a path below the folder to keep paths from."""
 
     if state.base_dir is None:
@@ -580,15 +579,15 @@ def _base_dir_problem(state: BackupRequest) -> TaskIssue | None:
     folder = base_dir.resolve()
     if all(path.expanduser().resolve().is_relative_to(folder) for path in state.marked):
         return None
-    return TaskIssue(
+    return JobIssue(
         code="BACKUP_OUTSIDE_BASE_DIR",
         message="Some files are outside the folder to keep paths from",
         section="advanced",
     )
 
 
-def _base_dir_issue(reason: str, words: str) -> TaskIssue:
-    return TaskIssue(
+def _base_dir_issue(reason: str, words: str) -> JobIssue:
+    return JobIssue(
         code=f"BACKUP_BASE_DIR_{reason}",
         message=f"The folder to keep paths from {words}",
         section="advanced",

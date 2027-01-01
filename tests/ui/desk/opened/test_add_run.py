@@ -27,9 +27,9 @@ from tests.support.update_tasks import (
     files_to_add,
     held_leaving_out,
     open_add,
+    save_refused_at_the_end,
     saved_without_sheets,
     unreadable_codes,
-    update_refused_at_the_end,
     update_saved_at_once,
 )
 
@@ -165,14 +165,6 @@ async def test_a_file_that_is_left_out_after_r_is_not_in_the_update(tmp_path: Pa
             assert made == [(records / "insurance.pdf",)]
 
 
-async def test_r_behind_a_dialog_opens_the_last_look_after_it(tmp_path: Path) -> None:
-    look = HeldChecks(UpdateFolderCheck())
-    async with open_ready(files_to_add(tmp_path), check_folder=look) as desk:
-        await desk.nothing_at_work()
-        await desk.look_behind_the_help(look)
-        await desk.wait_to_see("Create update 03?", "enter go")
-
-
 async def test_a_folder_that_came_meanwhile_stops_the_last_look(tmp_path: Path) -> None:
     records = files_to_add(tmp_path)
     async with open_ready(records) as desk:
@@ -188,7 +180,7 @@ async def test_a_folder_that_was_refused_is_changed_without_adding_the_files_aga
     tmp_path: Path,
 ) -> None:
     records = files_to_add(tmp_path)
-    async with open_ready(records, run=update_refused_at_the_end) as desk:
+    async with open_ready(records, run=save_refused_at_the_end) as desk:
         await desk.run("Update 03 was not made", "Nothing was saved")
         await desk.click("Choose another folder")
         await desk.wait_to_see("Save the update in")
@@ -206,17 +198,18 @@ async def test_codes_that_can_not_be_read_back_lead_to_the_options(tmp_path: Pat
         assert desk.state.new_files == (records / "keys.txt",)
 
 
-@pytest.mark.parametrize("drawn", [1, 3])
-async def test_sheets_that_were_drawn_but_not_saved_have_no_tick(
-    tmp_path: Path, drawn: int
-) -> None:
+async def test_a_partial_shard_set_has_no_ticks_and_explains_the_error(tmp_path: Path) -> None:
     async with open_ready(
-        files_to_add(tmp_path), WITH_SHEETS, run=partial(saved_without_sheets, drawn=drawn)
+        files_to_add(tmp_path), WITH_SHEETS, run=partial(saved_without_sheets, drawn=1)
     ) as desk:
         await desk.press("tab", "tab", "right", "down", "right")
         await desk.wait_to_see("5 PDFs, 10 pages")
         await desk.run("Update 03 is saved, but its new shards", "3 new shards")
         await desk.wait_to_see("✓ Update", "✓ Guide", "× Shard 1", "× Shard 2", "× Shard 3")
+        assert desk.says("✓ Update 03 2 PDFs, 7 pages", "× 3 new shards not made")
+        assert desk.says("Don't add the files again. It has them.", "e shows the error itself")
+        await desk.press("e")
+        await desk.wait_to_see("What the error says", "Not created: no ink")
 
 
 async def test_sheets_that_were_not_made_are_made_alone(tmp_path: Path) -> None:

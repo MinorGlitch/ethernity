@@ -14,11 +14,13 @@ from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.widgets import ListView, Tree
 
+from ethernity.app.desk.backup_edits import edit_files, set_own_passphrase
 from ethernity.app.desk.execution.backup_ending import BackupStories
 from ethernity.app.desk.execution.endings import StoryAct, place_name
 from ethernity.app.desk.execution.job import RunJob
 from ethernity.app.desk.execution.outcome import RunEnding
 from ethernity.app.desk.file_rows import can_be_marked
+from ethernity.app.desk.file_scan import measure_inputs
 from ethernity.app.desk.printing.choices import step_print_choice
 from ethernity.app.desk.printing.drawing import backup_drawing
 from ethernity.app.desk.printing.page_plan import (
@@ -59,9 +61,7 @@ from ethernity.app.desk.widgets.parts import (
 from ethernity.app.desk.widgets.picker import FolderLine, Picker
 from ethernity.app.desk.widgets.print_preview import PrintPreview
 from ethernity.core.execution_control import ExecutionControl
-from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.shared.file_scan import measure_inputs
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.backup.request import BackupRequest, full_path
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.jobs.shared.output_checks import check_save_folder
 
@@ -109,17 +109,6 @@ class KeyPanel(Vertical):
     def explain(self) -> None:
         item = self.values.highlighted_child
         self.hint.words = (item.choice.hint or "") if isinstance(item, ValueRow) else ""
-
-
-def _edit_files(
-    request: BackupRequest, paths: tuple[Path, ...], include: bool | None
-) -> TaskIssue | None:
-    for path in paths:
-        add = include if include is not None else request.mark_state(path) != "yes"
-        issue = request.mark(path) if add else request.unmark(path)
-        if issue:
-            return issue
-    return None
 
 
 def _check(request: BackupRequest, count: BackupCount) -> Readiness:
@@ -257,9 +246,9 @@ class Backup(TaskScreen):
         self._display_count(await control.run_in_thread(calculate))
 
     def _display_count(self, result: BackupCount) -> None:
-        state = self.tasks.backup
-        if result.key != self.count.key:
+        if result.key != self.count.key or not self.files.is_attached:
             return
+        state = self.tasks.backup
         self.count = result
         counting = is_counting(state, result)
         if not counting:
@@ -383,7 +372,7 @@ class Backup(TaskScreen):
         """One writer, in key order. Preserve any other choices made during disk access."""
         while self.edits:
             request = self.tasks.backup.model_copy(deep=True)
-            issue = await asyncio.to_thread(_edit_files, request, *self.edits[0])
+            issue = await asyncio.to_thread(edit_files, request, *self.edits[0])
             self.tasks.backup.input_paths = request.input_paths
             self.tasks.backup.input_dirs = request.input_dirs
             self.edits.popleft()
@@ -415,7 +404,11 @@ class Backup(TaskScreen):
     @on(ValueRow.Changed)
     def change_key(self, event: ValueRow.Changed) -> None:
         issue = backup_choices.step_choice(
-            self.tasks.backup, event.choice.key, event.step, self.tasks.settings
+            self.tasks.backup,
+            self.tasks.backup_edits,
+            event.choice.key,
+            event.step,
+            self.tasks.settings,
         )
         if issue:
             self.tell(issue.message)
@@ -425,7 +418,7 @@ class Backup(TaskScreen):
         def accept(value: str | None) -> None:
             if own and value is None:
                 return
-            issue = self.tasks.backup.set_own_passphrase(value)
+            issue = set_own_passphrase(self.tasks.backup, value)
             if issue:
                 self.tell(issue.message)
             self.show_task()
@@ -453,14 +446,16 @@ class Backup(TaskScreen):
         request, settings = self.tasks.backup, self.tasks.settings
 
         def store_base(_key: str, paths: tuple[Path, ...]) -> None:
-            request.set_base_dir(paths[0] if paths else None)
+            request.base_dir = full_path(paths[0] if paths else None)
 
         self.ask(
             OptionsDialog(
                 "More options",
                 "most backups need none of these",
                 rows=lambda: backup_choices.option_rows(request, settings),
-                step=lambda key, step: backup_choices.step_choice(request, key, step, settings),
+                step=lambda key, step: backup_choices.step_choice(
+                    request, self.tasks.backup_edits, key, step, settings
+                ),
                 ask=lambda _: Picker(
                     "Keep paths from",
                     takes="folders",

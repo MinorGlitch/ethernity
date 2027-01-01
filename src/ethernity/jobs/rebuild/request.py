@@ -18,10 +18,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import ConfigDict, PrivateAttr, model_validator
+from pydantic import ConfigDict, StrictBool, model_validator
 
 from ethernity.jobs.shared.issues import (
-    TaskIssue,
+    JobIssue,
     qr_density_warnings,
     stale_source_warnings,
 )
@@ -32,16 +32,14 @@ from ethernity.jobs.shared.page_layout import (
     ValidatedPaperSizeName,
     validate_backup_print_options,
 )
-from ethernity.jobs.shared.recovery.recovery_inputs import has_unlock_inputs
 from ethernity.jobs.shared.recovery.source_assessment import (
-    RecoveryTaskState,
+    RecoveryJobRequest,
     SourceSelection,
-    folder_or_scans_source_selection,
 )
 from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME
 
 
-class RebuildRequest(RecoveryTaskState):
+class RebuildRequest(RecoveryJobRequest):
     """Inputs to rebuild a backup from its latest recoverable state."""
 
     model_config = ConfigDict(validate_assignment=True, extra="forbid", hide_input_in_errors=True)
@@ -52,36 +50,26 @@ class RebuildRequest(RecoveryTaskState):
     paper_size: ValidatedPaperSizeName = DEFAULT_PAPER_SIZE_NAME
     design: str = "sentinel"
     qr_chunk_size: int | None = None
-    layout_debug_dir: Path | None = None
-    # The newest version for which the user agreed to a guide with the passphrase in it.
-    _agreed_for: str | None = PrivateAttr(default=None)
-
-    def agree_to_print_passphrase(self, fingerprint: str | None) -> None:
-        """The user knows that the new guide alone opens the backup. Another backup asks again."""
-
-        self._agreed_for = fingerprint
-
-    def may_print_passphrase(self, fingerprint: str | None) -> bool:
-        return fingerprint is not None and self._agreed_for == fingerprint
+    allow_printed_passphrase: StrictBool = False
 
     @model_validator(mode="after")
     def _validate_qr_chunk_size(self) -> RebuildRequest:
         validate_backup_print_options(self.design, self.paper_size, self.qr_chunk_size)
         return self
 
-    def issues(self) -> tuple[TaskIssue, ...]:
-        issues: list[TaskIssue] = []
+    def issues(self) -> tuple[JobIssue, ...]:
+        issues: list[JobIssue] = []
         if not self._has_exactly_one_source():
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REBUILD_SOURCE_REQUIRED",
                     message="Choose a backup folder or scanned pages.",
                     section="source",
                 )
             )
-        if not has_unlock_inputs(self):
+        if not self.has_unlock_inputs:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REBUILD_UNLOCK_REQUIRED",
                     message="Enter a passphrase or load shards or exported recovery data.",
                     section="unlock",
@@ -93,7 +81,7 @@ class RebuildRequest(RecoveryTaskState):
             and not self.allow_stale_head
         ):
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REBUILD_HEAD_TRUST_REQUIRED",
                     message=(
                         "Enter the expected latest fingerprint, or accept the newest loaded "
@@ -104,7 +92,7 @@ class RebuildRequest(RecoveryTaskState):
             )
         if self.output_dir is None:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REBUILD_OUTPUT_REQUIRED",
                     message="Choose where rebuilt backup documents will be saved.",
                     section="output",
@@ -115,28 +103,27 @@ class RebuildRequest(RecoveryTaskState):
         return self.source_assessment_issues(issues)
 
     def source_selection(self) -> SourceSelection | None:
-        return folder_or_scans_source_selection(
-            session=self.recovery_session,
-            backup_folder=self.backup_folder,
-            scan_paths=self.source_paths,
-            config_path=self.config_path,
-            auth_text_file=self.auth_text_file,
-            auth_payloads_file=self.auth_payloads_file,
-        )
+        if not self._has_exactly_one_source():
+            return None
+        if self.backup_folder is not None:
+            return self.selected_source("backup_folder", folder=self.backup_folder)
+        return self.selected_source("scanned_pages")
 
-    def warnings(self) -> tuple[TaskIssue, ...]:
+    def warnings(self) -> tuple[JobIssue, ...]:
         return (
             *stale_source_warnings(self.allow_stale_head, "REBUILD_STALE_SOURCE_ACCEPTED"),
             *qr_density_warnings(self.qr_chunk_size, "REBUILD_CUSTOM_QR_DENSITY"),
         )
 
     def _has_exactly_one_source(self) -> bool:
-        return (self.backup_folder is not None) != bool(self.source_paths)
+        return not (
+            self.inputs.recovery_text or self.inputs.recovery_text_file or self.inputs.payloads_file
+        ) and (self.backup_folder is not None) != bool(self.inputs.source_paths)
 
-    def _advanced_issues(self) -> tuple[TaskIssue, ...]:
-        if self.auth_text_file is not None and self.auth_payloads_file is not None:
+    def _advanced_issues(self) -> tuple[JobIssue, ...]:
+        if self.inputs.auth_text_file is not None and self.inputs.auth_payloads_file is not None:
             return (
-                TaskIssue(
+                JobIssue(
                     code="REBUILD_SIGNATURE_SOURCE_CONFLICT",
                     message="Choose either signature text or a signature payload, not both.",
                     section="advanced",

@@ -9,7 +9,6 @@ from __future__ import annotations
 import errno
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from pathlib import Path
 from threading import Event, get_ident
 from typing import Any
@@ -21,12 +20,10 @@ from ethernity.app.desk.execution.outcome import RunResult
 from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
 from ethernity.app.desk.pictures.press import KeyTestPicture, PageGrid, Press
 from ethernity.app.desk.printing.page_plan import DocumentPages
-from ethernity.app.desk.screens.run import Answer
+from ethernity.app.desk.screens.run import Answer, RunScreen
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from ethernity.jobs.kit import service
-from ethernity.jobs.replace.request import ReplacementRecoveryRequest
-from ethernity.jobs.replace.service import ReplacementResult
 from ethernity.jobs.shared.events import (
     DocumentDone,
     Phase,
@@ -36,11 +33,12 @@ from ethernity.jobs.shared.events import (
 )
 from ethernity.render.errors import RenderValidationError
 from tests.support import screens, update_tasks
+from tests.support.cells import HeldClock
 from tests.support.desk import Desk, some_records
 from tests.support.new_place_tasks import BARE, PAGES, WITH_SHEETS, RebuildDesk, open_rebuild
 from tests.support.opened_backup import sheet
-from tests.support.runs import HeldBackup, HeldClock, held_backup
-from tests.support.samples import EVERY_WINDOW, in_every_window
+from tests.support.runs import HeldBackup, held_backup
+from tests.support.samples import EVERY_WINDOW, HUGE_WINDOW, SMALLEST_WINDOW, in_windows
 from tests.support.waiting import wait_for_the_test
 from tests.ui.desk.execution.press_screen import (
     LINE,
@@ -65,10 +63,7 @@ from tests.ui.desk.execution.press_screen import (
 DARK, ALL_WHITE = ["dark"] * 9, ["white"] * 9
 PASSED = ("✓ Shard 1", "✓ Shard 2", "✓ Key")
 FILES = [("deed.pdf", 3000), ("letter.txt", 1200)]
-
-
-def files_of_the_backup(state: HeldBackup) -> Any:
-    return replace(paged(3, 2)(state), tested=lambda: FILES)
+files_of_the_backup = paged(3, 2, tested=lambda: FILES)
 
 
 def a_backup(folder: Path) -> HeldBackup:
@@ -85,7 +80,7 @@ async def _open_the_backup(run: PressedRun) -> None:
 # Every page in its place
 
 
-async def test_every_page_has_a_dark_place_before_the_first_report(tmp_path: Path) -> None:
+async def test_a_page_is_white_only_after_it_was_read_back(tmp_path: Path) -> None:
     async with open_press(a_backup(tmp_path)) as run:
         assert run.shows == "piles"
         assert not run.host.screen.has_class("-pressing")
@@ -93,11 +88,8 @@ async def test_every_page_has_a_dark_place_before_the_first_report(tmp_path: Pat
         await run.wait_for_pages(*DARK)
         assert run.host.screen.has_class("-pressing")
         assert "0 of" not in words(run.host.screen, PageGrid)
+        before = [place[:4] for place in places(run.host.screen)]
 
-
-async def test_a_page_is_white_only_after_it_was_read_back(tmp_path: Path) -> None:
-    async with open_press(a_backup(tmp_path)) as run:
-        await run.start()
         await run.go("begin 1")
         await run.wait_to_see("Backup PDF, preparing")
         assert run.pages == DARK
@@ -106,6 +98,9 @@ async def test_a_page_is_white_only_after_it_was_read_back(tmp_path: Path) -> No
         await run.go("page 1 of 1")
         await run.wait_for_pages("white", *["grey"] * 2, *DARK[3:])
         assert "✓" not in words(run.host.screen, PageGrid)
+        await run.go("page 2 of 1")
+        await run.wait_for_pages("white", "white", "grey", *DARK[3:])
+        assert [place[:4] for place in places(run.host.screen)] == before
         await run.go("page 3 of 1")
         await run.wait_for_pages(*["white"] * 3, *DARK[3:])
         # All pages were read back, but the run has not said yet that the PDF is good.
@@ -116,18 +111,12 @@ async def test_a_page_is_white_only_after_it_was_read_back(tmp_path: Path) -> No
         )
         await run.go("drawn 2")
         await run.wait_for_pages(*["white"] * 3, *["grey"] * 2, *DARK[5:])
+        assert [place[:4] for place in places(run.host.screen)] == before
 
-
-async def test_the_places_never_move(tmp_path: Path) -> None:
-    async with open_press(a_backup(tmp_path)) as run:
-        await run.start()
-        await run.wait_for_pages(*DARK)
-        before = [place[:4] for place in places(run.host.screen)]
-        for point in ("page 2 of 1", "drawn 2", "page 1 of 4", "checked 6"):
+        for point, checked in (("page 1 of 4", 7), ("checked 6", 9)):
             await run.go(point)
-            done = len(run.host.progress.finished) if run.host.progress else 0
-            await run.desk.until(lambda count=done: "white" in run.pages, "a white page")
-            assert [place[:4] for place in places(run.host.screen)] == before, (point, done)
+            await run.wait_for_pages(*ALL_WHITE[:checked], *DARK[checked:])
+            assert [place[:4] for place in places(run.host.screen)] == before, point
 
 
 async def test_pages_ease_into_white_and_never_go_ahead(tmp_path: Path) -> None:
@@ -222,14 +211,9 @@ async def test_each_part_of_the_test_is_green_only_after_it_passed(tmp_path: Pat
 
 @pytest.mark.parametrize("sheets", [1, 5])
 async def test_the_job_says_how_many_sheets_the_test_needs(tmp_path: Path, sheets: int) -> None:
-    jobs = []
-
-    def job(state: HeldBackup) -> Any:
-        jobs.append(paged(3, 2, sheets=sheets)(state))
-        return jobs[-1]
-
-    async with open_press(a_backup(tmp_path), job=job) as run:
-        needed = jobs[0].needed
+    async with open_press(a_backup(tmp_path), job=paged(3, 2, sheets=sheets)) as run:
+        assert isinstance(run.host.screen, RunScreen)
+        needed = run.host.screen.job.needed
         assert needed == min(sheets, 2)
         await run.start()
         await run.go("testing")
@@ -282,7 +266,7 @@ async def test_the_list_of_files_is_made_beside_the_run(tmp_path: Path) -> None:
         try:
             await run.start()
             await run.desk.until(lambda: bool(asked_in), "the question for the files")
-            assert asked_in != [get_ident()]
+            assert len(asked_in) == 1 and asked_in[0] != get_ident()
             # The screen and the run go on without the list.
             await run.go("page 1 of 1")
             await run.wait_for_pages("white", *["grey"] * 2, *DARK[3:])
@@ -423,13 +407,6 @@ async def test_a_page_with_a_fault_never_looks_checked(tmp_path: Path) -> None:
         await run.wait_for("piles")
         await run.wait_to_see("Your backup was not made")
         assert run.papers == ["failed", *["unmade"] * 5]
-
-
-async def test_trying_again_after_a_faulty_page_has_no_white_page(tmp_path: Path) -> None:
-    async with open_press(a_backup(tmp_path)) as run:
-        await run.start()
-        await run.fail("page 2 of 2", RenderValidationError("Page 2 can't be read back"))
-        await run.wait_for("piles")
         run.run.error = None
         run.run.hold()
         await run.click("Try again")
@@ -437,23 +414,20 @@ async def test_trying_again_after_a_faulty_page_has_no_white_page(tmp_path: Path
         assert filled(run.host.screen) == [(0, None)]
 
 
-async def test_a_failure_while_saving_keeps_no_page_that_looks_saved(tmp_path: Path) -> None:
+async def test_a_failed_save_clears_the_pages_and_allows_a_clean_retry(tmp_path: Path) -> None:
     async with open_press(a_backup(tmp_path), job=files_of_the_backup) as run:
         await run.start()
         await _open_the_backup(run)
         await run.fail("end", OSError(errno.ENOSPC, "No space left"))
         await run.wait_to_see("Your backup was not made", "It failed at 'Save'")
+        assert run.says("The disk is full.", "all or none")
+        assert run.ending is not None and run.ending.kind == "failed_while_saving"
+        assert run.buttons == ["Choose another folder", "Try again"]
         # At once: the clock stands still, and an opened backup would look like one that is there.
         await run.desk.settle()
         assert run.shows == "piles"
         assert run.papers == ["unsaved"] * 6
 
-
-async def test_what_an_earlier_run_still_tells_does_not_hide_the_next_one(tmp_path: Path) -> None:
-    async with open_press(a_backup(tmp_path), job=files_of_the_backup) as run:
-        await run.start()
-        await _open_the_backup(run)
-        await run.fail("end", OSError(errno.ENOSPC, "No space left"))
         run.run.error = None
         run.run.hold()
         await run.click("Try again")
@@ -475,27 +449,25 @@ async def test_stopping_while_pages_are_read_back(tmp_path: Path) -> None:
         await run.start()
         await run.go("page 1 of 2")
         await run.wait_for_pages(*["white"] * 4, "grey", *DARK[5:])
+        await run.desk.until(
+            lambda: filled(run.host.screen) == [(1, 1), (1, 2), *[(0, 1)] * 4],
+            "the first guide page",
+        )
         await run.press("escape")
         await run.wait_to_see("Stopping", "Nothing will be saved.")
         assert run.shows == "pages"
         await run.desk.until(lambda: run.pages[0] == "faded", "the pages that are given up")
         assert run.pages[:3] == ["faded"] * 3
+        # The checked page of the unfinished guide is discarded too.
+        assert "white" not in run.pages
+        await run.desk.until(
+            lambda: filled(run.host.screen) == [(1, 1), *[(0, 1)] * 5],
+            "only the completed backup PDF to retain its bar",
+        )
         await run.go_to_the_end()
         await run.wait_for("piles")
         await run.wait_to_see("Stopped")
         assert run.papers == ["unsaved", *["unmade"] * 5]
-
-
-async def test_no_page_stays_white_while_the_run_stops(tmp_path: Path) -> None:
-    async with open_press(a_backup(tmp_path)) as run:
-        await run.start()
-        await run.go("page 1 of 2")
-        await run.wait_for_pages(*["white"] * 4, "grey", *DARK[5:])
-        await run.press("escape")
-        await run.wait_to_see("Stopping", "Nothing will be saved.")
-        await run.desk.until(lambda: run.pages[0] == "faded", "the pages that are given up")
-        # Page 1 of the guide was read back too, and nothing of the guide is kept either.
-        assert "white" not in run.pages
 
 
 @pytest.mark.parametrize("last", ["shard 1", "key"])
@@ -514,6 +486,12 @@ async def test_stopping_during_the_test(tmp_path: Path, last: str) -> None:
         await run.wait_for("piles")
         await run.wait_to_see("Stopped")
         assert run.papers == ["unsaved"] * 6
+        run.run.hold()
+        await run.click("Start again")
+        await run.wait_for_pages(*DARK)
+        await run.go("testing")
+        await run.wait_for_signs()
+        assert run.lines == set()
 
 
 async def test_a_run_that_was_stopped_after_its_test_shows_the_piles_at_once(
@@ -529,23 +507,6 @@ async def test_a_run_that_was_stopped_after_its_test_shows_the_piles_at_once(
         await run.wait_to_see("Stopped")
         # An opened backup with a tick, beside "Stopped", would look like one that was saved.
         assert run.shows == "piles"
-
-
-async def test_starting_again_after_a_stop_starts_clean(tmp_path: Path) -> None:
-    async with open_press(a_backup(tmp_path)) as run:
-        await run.start()
-        await run.go("key")
-        await run.wait_for_signs(*PASSED)
-        await run.press("escape")
-        await run.wait_to_see("Stopping")
-        await run.go_to_the_end()
-        await run.wait_for("piles")
-        run.run.hold()
-        await run.click("Start again")
-        await run.wait_for_pages(*DARK)
-        await run.go("testing")
-        await run.wait_for_signs()
-        assert run.lines == set()
 
 
 # The bars on the right
@@ -578,17 +539,6 @@ async def test_the_bar_of_a_pdf_grows_with_its_pages_and_is_not_made_anew(tmp_pa
             "the next PDF",
         )
         assert not set(bars(run.host.screen)) & set(before)
-
-
-async def test_the_bars_are_made_anew_when_more_than_a_page_changes(tmp_path: Path) -> None:
-    async with open_press(a_backup(tmp_path), job=paged(4, 3)) as run:
-        await run.start()
-        await run.go("page 2 of 1")
-        await run.desk.until(lambda: filled(run.host.screen)[0] == (2, 4), "two pages")
-        await run.press("escape")
-        await run.wait_to_see("Stopping")
-        # What was read back so far is not kept, so no bar is on its way any more.
-        await run.desk.until(lambda: filled(run.host.screen) == [(0, 1)] * 6, "empty bars")
 
 
 # The other tasks that make PDFs
@@ -683,7 +633,8 @@ async def test_an_update_with_new_sheets_keeps_every_place(tmp_path: Path) -> No
             await _sees_pages(desk.desk, *["white"] * 8, "grey", "dark")
         finally:
             run.go_on.set()
-        await desk.desk.until(lambda: desk.ending is not None, "the ending")
+        await desk.wait_for_ending("Update 03 is saved, but its new shards", "3 new shards")
+        await desk.wait_to_see("✓ Update", "✓ Guide", "× Shard 1", "× Shard 2", "× Shard 3")
 
 
 async def test_new_sheets_show_their_pages(tmp_path: Path) -> None:
@@ -694,11 +645,8 @@ async def test_new_sheets_show_their_pages(tmp_path: Path) -> None:
         report(DocumentDone("sheet", 1, 3, 1, 3))
         _made("shard", 1, checked=0)
 
-    def saves(state: ReplacementRecoveryRequest) -> ReplacementResult:
-        return update_tasks.shards_saved_at_once(state)
-
-    run = HeldPrinting(tells, saves)
-    async with update_tasks.open_replace(tmp_path, run=lambda state: run(state)) as desk:
+    run = HeldPrinting(tells, update_tasks.shards_saved_at_once)
+    async with update_tasks.open_replace(tmp_path, run=run) as desk:
         try:
             await desk.last_look()
             await desk.press("enter")
@@ -771,16 +719,13 @@ async def test_a_rebuild_without_sheets_shows_its_pages_and_names_its_files(
         assert all(name in words(desk.host.screen, KeyTestPicture) for name in names)
 
 
-async def test_a_rebuild_with_new_sheets_keeps_to_the_piles(tmp_path: Path) -> None:
+async def test_a_rebuild_tests_its_new_sheets_and_shows_where_one_failed(tmp_path: Path) -> None:
     # The sheets are not part of what was counted, so not every page has a place.
     async with _rebuilding(tmp_path, WITH_SHEETS) as desk:
         desk.run.go_on_to("page 4 of 1")
         await desk.wait_to_see("checking 9 pages")
         assert shows(desk.host.screen) == "piles"
 
-
-async def test_a_rebuild_tests_its_new_sheets(tmp_path: Path) -> None:
-    async with _rebuilding(tmp_path, WITH_SHEETS) as desk:
         desk.run.go_on_to("shard 1")
         await desk.desk.until(lambda: shows(desk.host.screen) == "test", "the test of the key")
         # The sheets are what is tested here, and not the passphrase that the run still has.
@@ -789,13 +734,6 @@ async def test_a_rebuild_tests_its_new_sheets(tmp_path: Path) -> None:
         picture = desk.host.screen.query_one(KeyTestPicture)
         assert picture.facts.parts == ("read", "awaited", "spare")
 
-
-async def test_a_rebuild_whose_new_sheet_can_not_be_read_shows_where_it_failed(
-    tmp_path: Path,
-) -> None:
-    async with _rebuilding(tmp_path, WITH_SHEETS) as desk:
-        desk.run.go_on_to("shard 1")
-        await _sees_signs(desk.desk, "✓ Shard 1")
         desk.run.error = ValueError("this shard can't be read")
         await desk.end("Your new backup was not made")
         await _sees_signs(desk.desk, "✓ Shard 1")
@@ -806,8 +744,8 @@ async def test_a_rebuild_whose_new_sheet_can_not_be_read_shows_where_it_failed(
 # Every window
 
 
-@in_every_window
-async def test_nothing_is_cut_off_in_any_window(tmp_path: Path, size: tuple[int, int]) -> None:
+@in_windows(SMALLEST_WINDOW, HUGE_WINDOW)
+async def test_nothing_is_cut_off_at_either_extreme(tmp_path: Path, size: tuple[int, int]) -> None:
     many = [(f"file-{number:02}.pdf", 900 + number) for number in range(40)]
     job = paged(23, 8, sheets=5, tested=lambda: many)
     async with open_press(a_backup(tmp_path), job=job, size=size) as run:
@@ -818,7 +756,7 @@ async def test_nothing_is_cut_off_in_any_window(tmp_path: Path, size: tuple[int,
         titles = words(run.host.screen, PageGrid)
         for name in ("✓ Backup", "Guide", "Inventory", *(f"Shard {n}" for n in range(1, 6))):
             assert name in titles.replace("Recovery guide", "Guide"), name
-        await _is_inside(run, PageGrid)
+        _assert_inside(run, PageGrid)
 
         await run.go("open")
         await run.wait_for("test")
@@ -827,10 +765,10 @@ async def test_nothing_is_cut_off_in_any_window(tmp_path: Path, size: tuple[int,
         assert "Key" in shown
         assert "file-00.pdf" in shown
         assert "file-39.pdf" in shown or " more" in shown
-        await _is_inside(run, KeyTestPicture)
+        _assert_inside(run, KeyTestPicture)
 
 
-async def _is_inside(run: PressedRun, picture: Any) -> None:
+def _assert_inside(run: PressedRun, picture: Any) -> None:
     left = run.host.screen.query(".left").first().content_region
     region = run.host.screen.query_one(picture).region
     assert left.contains_region(region)

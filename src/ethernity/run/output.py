@@ -24,7 +24,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ethernity.jobs.shared.file_summary import display_path, format_count
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.run.context import RunContext
 
 console = Console()
@@ -77,10 +77,10 @@ def confirm(
     yes: bool,
     job: str,
     sections: Iterable[tuple[str, str, str]],
-    issues: tuple[TaskIssue, ...],
+    issues: tuple[JobIssue, ...],
     title: str,
     items: Iterable[tuple[str, str]],
-    warnings: tuple[TaskIssue, ...],
+    warnings: tuple[JobIssue, ...],
 ) -> bool:
     """Print the review and return whether the command may proceed. Always show warnings."""
 

@@ -18,6 +18,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+
 from ethernity.core.paths import expand_user_path, expand_user_paths
 from ethernity.crypto.sharding import KEY_TYPE_PASSPHRASE, decode_shard_payload
 from ethernity.encoding.fallback_text import format_fallback_error
@@ -28,11 +34,84 @@ from ethernity.jobs.shared.recovery.constants import (
     RECOVERY_QR_TEXT_LABEL,
     RECOVERY_SCAN_LABEL,
 )
-from ethernity.jobs.shared.requests import RecoveryRequest
+
+
+@dataclass(frozen=True)
+class ParsedRecoveryText:
+    text: str | None = field(repr=False)
+    allow_unsigned: bool
+    frames: tuple[Frame, ...] = field(default=(), repr=False)
+    error: str | None = None
+
+    @classmethod
+    def parse(cls, text: str | None, *, allow_unsigned: bool = False) -> ParsedRecoveryText:
+        if not text:
+            return cls(text, allow_unsigned)
+        try:
+            result = frame_inputs.frames_from_fallback_text(text, allow_invalid_auth=allow_unsigned)
+        except ValueError as exc:
+            return cls(text, allow_unsigned, error=str(exc))
+        return cls(text, allow_unsigned, frames=tuple(result.frames))
+
+    def require_frames(self) -> tuple[Frame, ...]:
+        if self.error is not None:
+            raise ValueError(self.error)
+        return self.frames
+
+
+class RecoveryInputs(BaseModel):
+    """The sources and credentials selected for opening an existing backup."""
+
+    model_config = ConfigDict(validate_assignment=True, extra="forbid", hide_input_in_errors=True)
+
+    source_paths: list[Path] = Field(default_factory=list)
+    recovery_text: str | None = Field(default=None, repr=False)
+    recovery_text_file: Path | None = None
+    payloads_file: Path | None = None
+    auth_text_file: Path | None = None
+    auth_payloads_file: Path | None = None
+    passphrase: str | None = Field(default=None, repr=False)
+    recovery_documents: list[Path] = Field(default_factory=list)
+    recovery_payload_files: list[Path] = Field(default_factory=list)
+
+    _parsed_text: ParsedRecoveryText | None = PrivateAttr(default=None)
+
+    @property
+    def has_source(self) -> bool:
+        return bool(
+            self.source_paths or self.recovery_text or self.recovery_text_file or self.payloads_file
+        )
+
+    @property
+    def source_files_by_role(self) -> tuple[Path | None, ...]:
+        """Keep empty slots so using the same path for a different purpose invalidates caches."""
+        return (
+            self.recovery_text_file,
+            self.payloads_file,
+            self.auth_text_file,
+            self.auth_payloads_file,
+            *self.source_paths,
+        )
+
+    def parsed_recovery_text(self, *, allow_unsigned: bool = False) -> ParsedRecoveryText:
+        parsed = self._parsed_text
+        if parsed is None or (parsed.text, parsed.allow_unsigned) != (
+            self.recovery_text,
+            allow_unsigned,
+        ):
+            parsed = ParsedRecoveryText.parse(self.recovery_text, allow_unsigned=allow_unsigned)
+            self._parsed_text = parsed
+        return parsed
+
+    def prefer_pasted_text(self) -> RecoveryInputs:
+        """Restore and Replace use pasted text instead of its original file."""
+        if self.recovery_text and self.recovery_text_file is not None:
+            return self.model_copy(update={"recovery_text_file": None})
+        return self
 
 
 def load_recovery_frames(
-    args: RecoveryRequest,
+    args: RecoveryInputs,
     *,
     allow_unsigned: bool,
     include_recovery_sheets: bool = False,
@@ -42,17 +121,12 @@ def load_recovery_frames(
     report(Phase.SOURCE)
     fallback_file = expand_user_path(args.recovery_text_file)
     payloads_file = expand_user_path(args.payloads_file)
-    scan = expand_user_paths(args.scan_paths)
+    scan = expand_user_paths(args.source_paths)
     sources: list[tuple[str, str, list[Frame]]] = []
 
-    if args.frames:
-        sources.append(
-            (
-                "Pasted recovery text",
-                "in memory",
-                list(args.frames),
-            )
-        )
+    pasted = args.parsed_recovery_text(allow_unsigned=allow_unsigned).require_frames()
+    if pasted:
+        sources.append(("Pasted recovery text", "in memory", list(pasted)))
     if fallback_file:
         sources.append(
             (
@@ -153,7 +227,7 @@ def document_sheet_frames(frames: list[Frame], *, key_type: str) -> list[Frame]:
 
 
 def load_extra_auth_frames(
-    args: RecoveryRequest,
+    args: RecoveryInputs,
     *,
     allow_unsigned: bool,
 ) -> list[Frame]:
@@ -162,9 +236,7 @@ def load_extra_auth_frames(
     report(Phase.AUTHENTICATION)
     auth_fallback_file = expand_user_path(args.auth_text_file)
     auth_payloads_file = expand_user_path(args.auth_payloads_file)
-    if auth_fallback_file and auth_payloads_file:
-        raise ValueError("use either --auth-fallback-file or --auth-payloads-file, not both")
-    extra_auth_frames: list[Frame] = list(args.auth_frames or [])
+    extra_auth_frames: list[Frame] = []
     if auth_fallback_file:
         try:
             extra_auth_frames.extend(
@@ -181,21 +253,13 @@ def load_extra_auth_frames(
     return extra_auth_frames
 
 
-def load_shard_frames(
-    args: RecoveryRequest,
-) -> tuple[list[Frame], list[str], list[str], list[str]]:
-    """Load shard frames from shard fallback, payload, and scan inputs."""
+def load_shard_frames(payload_files: Sequence[Path], documents: Sequence[Path]) -> list[Frame]:
+    """Load explicitly selected shards from exported payloads and scanned pages."""
 
     report(Phase.UNLOCK)
-    shard_fallback_files = expand_user_paths(args.shard_text_files)
-    shard_payloads_file = expand_user_paths(args.shard_payload_files)
-    shard_scan = expand_user_paths(args.shard_scan_paths)
-    shard_frames: list[Frame] = list(args.shard_frames or [])
-    for path in shard_fallback_files:
-        try:
-            shard_frames.append(frame_inputs.frame_from_fallback(path))
-        except ValueError as exc:
-            raise ValueError(format_fallback_error(exc, context="Shard recovery text")) from exc
+    shard_payloads_file = expand_user_paths(payload_files)
+    shard_scan = expand_user_paths(documents)
+    shard_frames: list[Frame] = []
     for path in shard_payloads_file:
         try:
             shard_frames.extend(frame_inputs.frames_from_payloads(path, label="shard text lines"))
@@ -211,14 +275,14 @@ def load_shard_frames(
             )
         except ValueError as exc:
             raise ValueError(frame_inputs.format_shard_input_error(exc)) from exc
-    if (
-        args.shard_frames or shard_fallback_files or shard_payloads_file or shard_scan
-    ) and not shard_frames:
+    if (shard_payloads_file or shard_scan) and not shard_frames:
         raise ValueError("no shard text lines found; check shard inputs and try again")
-    return shard_frames, shard_fallback_files, shard_payloads_file, shard_scan
+    return shard_frames
 
 
 __all__ = [
+    "RecoveryInputs",
+    "ParsedRecoveryText",
     "load_extra_auth_frames",
     "load_recovery_frames",
     "load_shard_frames",

@@ -14,6 +14,7 @@ from ethernity.app.desk.execution.outcome import FailureReason, RunFailure, Save
 from ethernity.app.desk.execution.progress import RunProgress
 from ethernity.app.desk.screens.kit_ending import KitStories
 from ethernity.jobs.kit.service import KitResult
+from tests.support.runs import button_actions
 
 FILE = Path("/home/ada/paper/recovery_kit_qr.pdf")
 NEW = KitStories(folder=FILE, pages=5, replaces=False, own_density=False)
@@ -34,10 +35,6 @@ def failed(
 ) -> RunStory:
     failure = RunFailure(reason=reason, saved=saved, stage="Save", code="X")
     return stories.failed(replace(failure, **more), SAVING)
-
-
-def acts(story: RunStory) -> list[str]:
-    return [button.act for button in story.buttons]
 
 
 def test_a_new_kit_is_created_with_the_first_button() -> None:
@@ -77,14 +74,14 @@ def test_a_stopped_kit_can_be_started_again() -> None:
     assert story.outcomes == (
         StoryText("Nothing was saved", "The file that was here is unchanged."),
     )
-    assert acts(story) == ["go_back", "start_again"]
+    assert button_actions(story) == ["go_back", "start_again"]
 
 
 def test_a_finished_kit_says_how_to_keep_it() -> None:
     story = NEW.done("done", RESULT, SAVING)
     assert (story.title, story.sentence) == ("Your kit is ready", "1 PDF, 5 pages, checked")
     assert (story.folder, story.place) == (FILE, "file")
-    assert acts(story) == ["open_pdfs"]
+    assert button_actions(story) == ["open_pdfs"]
     words = " ".join(f"{step.text} {step.detail}" for step in story.steps)
     assert "100%" in words
     assert "Scan it once and see that it opens" in words
@@ -101,10 +98,10 @@ def test_a_kit_that_is_not_seen_after_saving_keeps_the_task(kind: SuccessKind) -
     story = NEW.done(kind, replace(RESULT, pages=None), SAVING)
     assert story.reason is not None
     if kind == "save_unknown":
-        assert acts(story) == ["open_folder", "go_back"]
+        assert button_actions(story) == ["open_folder", "go_back"]
         assert story.folder_to_open == FILE.parent
     else:
-        assert acts(story) == ["go_back"]
+        assert button_actions(story) == ["go_back"]
         assert story.folder_to_open is None
     assert story.buttons[-1].label == "Back to the kit"
 
@@ -122,7 +119,7 @@ def test_a_kit_that_may_be_there_is_looked_for_in_its_folder(
     story: RunStory, has_reason: bool
 ) -> None:
     assert (story.first_button, story.buttons[0].label) == ("open_folder", "Open the folder")
-    assert acts(story) == ["open_folder", "go_back"]
+    assert button_actions(story) == ["open_folder", "go_back"]
     assert story.folder == FILE
     assert (story.reason is not None) == has_reason
 
@@ -131,8 +128,8 @@ def test_a_kit_that_may_be_there_is_looked_for_in_its_folder(
 def test_every_failure_has_a_reason_and_a_way_on(reason: FailureReason) -> None:
     story = failed(reason)
     assert story.reason is not None
-    assert story.first_button in acts(story)
-    assert len(acts(story)) == 2
+    assert story.first_button in button_actions(story)
+    assert len(button_actions(story)) == 2
 
 
 def test_a_folder_that_refuses_the_file_leads_to_another_one() -> None:
@@ -151,10 +148,10 @@ def test_a_file_that_appeared_meanwhile_is_looked_at_again_and_never_just_tried_
     assert story.title == "The kit was not made"
     assert story.reason is not None
     assert story.reason.text == "There is now a file with this name."
-    assert acts(story) == ["look_again", "go_back"]
+    assert button_actions(story) == ["look_again", "go_back"]
 
 
 def test_codes_that_can_not_be_read_back_lead_to_the_density_when_it_was_chosen() -> None:
-    assert acts(failed("document_unreadable")) == ["try_again", "go_back"]
+    assert button_actions(failed("document_unreadable")) == ["try_again", "go_back"]
     chosen = failed("document_unreadable", stories=replace(NEW, own_density=True))
-    assert acts(chosen) == ["larger_codes", "try_again"]
+    assert button_actions(chosen) == ["larger_codes", "try_again"]

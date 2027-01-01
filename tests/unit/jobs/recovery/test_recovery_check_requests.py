@@ -10,24 +10,27 @@ from ethernity.app.desk.execution.recovery_check_requests import (
 )
 from ethernity.app.desk.execution.review import ReviewedTask
 from ethernity.app.desk.opening.backup_snapshot import LoadedVersion, OpenBackupSnapshot
+from ethernity.app.desk.opening.sheets import CheckedSheet
 from ethernity.jobs.add_files.models import PublishedExtensionResult
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import AddFilesExecutionResult, RecoverySheetCreationResult
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.backup_facts import BackupResult
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 
 
 def test_generated_update_check_keeps_ancestry_and_pins_new_head(tmp_path: Path) -> None:
     parent_hash = "11" * 32
     new_hash = "22" * 32
     state = AddFilesRequest(
-        source_paths=[tmp_path / "original.pdf"],
-        payloads_file=tmp_path / "updates.bin",
-        recovery_documents=[tmp_path / "root-sheet.pdf"],
-        auth_text_file=tmp_path / "signature.txt",
-        passphrase="remembered phrase",
+        inputs=RecoveryInputs(
+            source_paths=[tmp_path / "original.pdf"],
+            payloads_file=tmp_path / "updates.bin",
+            recovery_documents=[tmp_path / "root-sheet.pdf"],
+            auth_text_file=tmp_path / "signature.txt",
+            passphrase="remembered phrase",
+        ),
         expected_head_doc_hash=parent_hash,
     )
     reviewed = _reviewed(state)
@@ -45,12 +48,8 @@ def test_generated_update_check_keeps_ancestry_and_pins_new_head(tmp_path: Path)
     request = generated_recovery_request(reviewed, result)
     assert request.documents == (tmp_path / "update.pdf", tmp_path / "sheet.pdf")
     assert request.expected_head_doc_hash == new_hash
-    assert request.base_request is not None
-    assert request.base_request.scan_paths == (tmp_path / "original.pdf",)
-    assert request.base_request.payloads_file == state.payloads_file
-    assert request.base_request.auth_text_file == state.auth_text_file
-    assert request.base_request.shard_scan_paths == tuple(state.recovery_documents)
-    assert request.base_request.expected_head_doc_hash is None
+    assert request.base_inputs == state.inputs
+    assert request.base_inputs.passphrase == "remembered phrase"
 
 
 def test_generated_check_requires_explicit_carriers_without_filename_fallback(
@@ -113,7 +112,7 @@ def _opened(*sheets: CheckedSheet) -> OpenBackupSnapshot:
 
 def test_an_update_is_checked_with_the_sheets_of_the_original_that_opened_it() -> None:
     scans = [Path("three.pdf"), Path("one.pdf")]
-    state = AddFilesRequest(recovery_documents=scans)
+    state = AddFilesRequest(inputs=RecoveryInputs(recovery_documents=scans))
     sheets = older_sheets_of(state, _opened(_sheet(3, scans[0]), _sheet(1, scans[1])))
     assert sheets is not None
     assert (sheets.loaded, sheets.needed, sheets.total) == ((1, 3), 2, 3)
@@ -129,7 +128,7 @@ def test_an_update_is_checked_with_the_sheets_of_the_original_that_opened_it() -
 def test_an_update_is_checked_with_the_passphrase_when_no_sheet_opened_it(
     sheet: CheckedSheet | None,
 ) -> None:
-    state = AddFilesRequest(passphrase="plum orbit")
+    state = AddFilesRequest(inputs=RecoveryInputs(passphrase="plum orbit"))
     assert older_sheets_of(state, _opened(*(() if sheet is None else (sheet,)))) is None
 
 

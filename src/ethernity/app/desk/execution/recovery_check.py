@@ -16,14 +16,15 @@ from ethernity.core.execution_control import cancellation_point
 from ethernity.crypto.sharding import recover_passphrase
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.inspection import BlockingIssue
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.models import RecoveryInspection
 from ethernity.jobs.shared.recovery.planning import (
+    checked_expected_head,
     inspect_from_request as inspect_recovery,
     plan_from_inspection,
 )
 from ethernity.jobs.shared.recovery.service import execute_recover_plan
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.requests import RecoveryRequest
 
 __all__ = [
     "FailedCheck",
@@ -50,7 +51,7 @@ class GeneratedRecoveryCheckRequest:
     config_path: Path | None = None
     expected_head_doc_hash: str | None = None
     # It can hold a passphrase as well.
-    base_request: RecoveryRequest | None = field(default=None, repr=False)
+    base_inputs: RecoveryInputs = field(default_factory=RecoveryInputs, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +107,7 @@ def explain_failed_check(
 
     detail = None
     if isinstance(error, _EXPECTED):
-        used = (request.passphrase, _earlier(request).passphrase) if request is not None else ()
+        used = (request.passphrase, request.base_inputs.passphrase) if request is not None else ()
         detail = error_words(error, (typed, *used))
     if (obstacle := _obstacle(error, request)) is not None:
         return FailedCheck(obstacle, detail, not_tested=True)
@@ -124,7 +125,7 @@ def _obstacle(
         if lost:
             what = shown_text(lost[0]) if len(lost) == 1 else f"{len(lost)} of the PDFs"
             return f"{what} can't be read any more. Is the drive still connected?"
-        if not all(os.access(path, os.R_OK) for path in _earlier(request).scan_paths):
+        if not all(os.access(path, os.R_OK) for path in request.base_inputs.source_paths):
             return (
                 "The PDFs of the backup before this update are needed too, "
                 "and some can't be read any more."
@@ -142,10 +143,6 @@ def _reason(error: BaseException | None) -> str:
     if getattr(error, "code", None) == issue_codes.RECOVERY_HEAD_UNTRUSTED:
         return "The PDFs hold another version than the one that was just saved."
     return "The backup can't be opened with these PDFs."
-
-
-def _earlier(request: GeneratedRecoveryCheckRequest) -> RecoveryRequest:
-    return request.base_request or RecoveryRequest()
 
 
 def _tell_nobody(_: KeyTest) -> None:
@@ -168,29 +165,20 @@ def check_generated_recovery(
         raise ValueError("Choose backup documents to check.")
     cancellation_point()
     session = session or RecoverySession()
-    base = _earlier(request)
-    config_path = request.config_path if request.config_path is not None else base.config_path
-    expected_head = (
-        request.expected_head_doc_hash
-        if request.expected_head_doc_hash is not None
-        else base.expected_head_doc_hash
+    expected_head = checked_expected_head(request.expected_head_doc_hash)
+    base = request.base_inputs.prefer_pasted_text()
+    inputs = base.model_copy(
+        update={"source_paths": [*base.source_paths, *request.documents], "passphrase": None}
     )
-    inspection_request = replace(
-        base,
-        config_path=config_path,
-        scan_paths=(*base.scan_paths, *request.documents),
-        passphrase=None,
-        expected_head_doc_hash=expected_head,
-        output_path=None,
-        allow_unsigned=False,
-    )
-    inspection = inspect_recovery(inspection_request, session=session)
+    inspection = inspect_recovery(inputs, config_path=request.config_path, session=session)
     has_sheets = inspection.unlock.mode == "shards"
     passphrase = request.passphrase if request.passphrase is not None else base.passphrase
     if not has_sheets and passphrase:
         with _telling_a_wrong_passphrase():
             inspection = inspect_recovery(
-                replace(inspection_request, passphrase=passphrase), session=session
+                inputs.model_copy(update={"passphrase": passphrase}),
+                config_path=request.config_path,
+                session=session,
             )
             _require_ready_inspection(inspection)
     else:
@@ -208,7 +196,8 @@ def check_generated_recovery(
     with TemporaryDirectory(prefix="ethernity-recovery-check-") as temporary_directory:
         plan = plan_from_inspection(
             inspection,
-            replace(inspection_request, output_path=Path(temporary_directory) / "recovered"),
+            expected_head_doc_hash=expected_head,
+            output_path=Path(temporary_directory) / "recovered",
         )
         with _telling_a_wrong_passphrase():
             recovered = execute_recover_plan(plan, session=session)

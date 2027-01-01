@@ -79,7 +79,7 @@ The final-write boundary still refuses pending cancellation before publication a
 cancellation after publication begins.
 
 The regression tests in `test_recover_plan_auth.py`, `test_recovery_preparation_state.py`,
-`test_resource_worker.py`, and `tests/unit/test_open_backup.py` cover reuse, invalidation,
+`test_resource_worker.py`, and `tests/unit/app/opening/test_open_backup.py` cover reuse, invalidation,
 authentication policy changes, cancellation isolation, and stale completion handling.
 
 ## Browser collection

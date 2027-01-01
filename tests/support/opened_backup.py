@@ -11,7 +11,6 @@ signature.
 from __future__ import annotations
 
 import asyncio
-import errno
 from collections.abc import (
     AsyncIterator,
     Callable,
@@ -21,7 +20,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import asynccontextmanager, chdir, contextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, chdir, contextmanager
 from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
@@ -64,9 +63,9 @@ from ethernity.app.desk.opening.read_files import (
     PagesRead,
     ReadStep,
 )
+from ethernity.app.desk.opening.sheets import CheckedSheet, SheetFault
 from ethernity.app.desk.panels import task as task_panel
 from ethernity.app.desk.panels.restore_facts import chosen_version
-from ethernity.app.desk.panels.task import TaskPanel
 from ethernity.app.desk.panels.versions import VersionItem, VersionList
 from ethernity.app.desk.pictures.papers import Papers, PaperSketches, SeenDesign, sketch_papers
 from ethernity.app.desk.preferences import SettingsTaskState
@@ -74,7 +73,6 @@ from ethernity.app.desk.screens import opened as open_screen
 from ethernity.app.desk.screens.opened import OpenDesk
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet, SheetFault
 from tests.support.backups import PASSPHRASE
 from tests.support.cells import Drawing, drawing
 from tests.support.desk import Host, OpenDialog, open_desk
@@ -144,31 +142,34 @@ def open_snapshot(updates: int = 2, **changes: Any) -> OpenBackupSnapshot:
 
 def locked_snapshot(*sheets: CheckedSheet, **changes: Any) -> OpenBackupSnapshot:
     """What reading a locked backup finds, made up."""
-    facts: dict[str, Any] = {"phase": "locked", "versions": (), "newest_works": False}
-    return open_snapshot(**facts | {"sheets": sheets} | changes)
+    facts: dict[str, Any] = {
+        "phase": "locked",
+        "versions": (),
+        "newest_works": False,
+        "sheets": sheets,
+    }
+    return open_snapshot(**facts | changes)
 
 
 def sheet(
     number: int,
     words: str = "",
     *,
-    fits: bool = True,
     file: str | Path = "",
     needed: int = 2,
     total: int = 3,
     fault: SheetFault | None = None,
 ) -> CheckedSheet:
     """A made-up recovery sheet of 3, of which 2 are needed. One with a ``fault`` doesn't fit."""
-    fits = fits and fault is None
     return CheckedSheet(
         file=Path(file) if file else None,
         kind="passphrase",
         number=number,
         needed=needed,
         total=total,
-        fits=fits,
+        fits=fault is None,
         words=words or f"Shard {number}",
-        belongs_to=fingerprint_of(0) if fits else None,
+        belongs_to=fingerprint_of(0) if fault is None else None,
         fault=fault,
     )
 
@@ -235,97 +236,29 @@ class HeldChecks:
         assert await asyncio.to_thread(self.begun.wait, PATIENCE), f"Nobody looked at {self._at}"
 
 
-@contextmanager
-def held_signatures() -> Iterator[HeldLook[SignatureFile]]:
-    """Hold back what a panel finds out about a chosen file with signatures."""
-    with _held("signatures_in", HeldLook(signatures_in)) as look:
-        yield look
+def held_signatures() -> AbstractContextManager[HeldLook[SignatureFile]]:
+    return _held(signatures_in)
+
+
+def held_sources() -> AbstractContextManager[HeldLook[BackupSource]]:
+    return _held(source_from_files)
 
 
 @contextmanager
-def held_sources() -> Iterator[HeldLook[BackupSource]]:
-    """Hold back what a panel finds out about files that are to be opened instead."""
-    with _held("source_from_files", HeldLook(source_from_files)) as look:
-        yield look
-
-
-@contextmanager
-def _held(name: str, look: HeldLook[_Found]) -> Iterator[HeldLook[_Found]]:
-    with mock.patch(f"ethernity.app.desk.panels.task.{name}", look):
+def _held(check: Callable[[Sequence[Path]], _Found]) -> Iterator[HeldLook[_Found]]:
+    look = HeldLook(check)
+    with mock.patch.object(task_panel, check.__name__, look):
         try:
             yield look
         finally:
             look.end.set()
 
 
-class Pages(HeldChecks):
-    """The pages on the disk, which are looked at once more before a run.
-
-    ``error`` is what that raises, like a drive that was unplugged.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(at="the pages")
-        self.error: OSError | None = None
-
-    def __deepcopy__(self, memo: object) -> Pages:
-        # The state is copied for the run. All copies look at the same pages.
-        return self
-
-    def look(self) -> None:
-        self()
-        if self.error is not None:
-            raise self.error
-
-
-class LateKeys:
-    """Keys that come at a moment which is too short for a test to wait for."""
-
-    def __init__(self, host: Host) -> None:
-        self._host = host
-        self._when: Callable[[], bool] | None = None
-        self._keys: tuple[str, ...] = ()
-        self._in_turn: list[tuple[int, str]] = []
-        # Each key with what had the focus when it was sent, for the one who reads a failure.
-        self.sent: list[str] = []
-
-    @property
-    def came(self) -> bool:
-        return self._when is None and not self._in_turn
-
-    def press(self, *keys: str, when: Callable[[], bool]) -> None:
-        """Press the keys, all at once, as soon as ``when`` is true."""
-        self._keys, self._when = keys, when
-
-    def press_in_turn(self, first: str, *keys: tuple[int, str]) -> None:
-        """Press a key now, and each other one after so many messages since the one before."""
-        self._send(first)
-        self._in_turn = list(keys)
-
-    def look(self, _message: Message) -> None:
-        """Called for every message in the app."""
-        if self._in_turn:
-            (wait, key), *rest = self._in_turn
-            self._in_turn = [(wait - 1, key), *rest] if wait else rest
-            if not wait:
-                self._send(key)
-        if self._when is not None and self._when():
-            self._when = None
-            for key in self._keys:
-                self._send(key)
-
-    def _send(self, key: str) -> None:
-        self.sent.append(f"{key} to {self._host.screen.focused!r}")
-        event = events.Key(key, None)
-        # It is made in the middle of the work of some widget, which would else count as its sender.
-        self._host.post_message(event.set_sender(self._host))
-
-
 class OpenedBackup(OpenDialog):
     """An opened backup on screen."""
 
     screen: OpenDesk
-    late: LateKeys
+    _queued: list[str]
     # What the papers showed, from before the first picture of the screen on.
     papers_so_far: list[PapersFacts]
 
@@ -338,18 +271,16 @@ class OpenedBackup(OpenDialog):
         """The task on top. None while a dialog lies over it."""
         return self.desk.open_task
 
+    async def options(self) -> None:
+        await self.press("m")
+        await self.wait_to_see("More options", "esc close")
+
     async def pick(self, question: str, *names: str) -> None:
         """Mark files and folders in the picker that is on screen, and take them."""
         await self.wait_to_see(question)
         for count, name in enumerate(names, start=1):
             await self.wait_to_see(name)
-            await self.press("home")
-            for _ in range(30):
-                if self.lit == name:
-                    break
-                await self.press("down")
-            else:
-                raise AssertionError(f"{name!r} is not in the list. Screen:\n{self.desk.text}")
+            await self.desk.light(name)
             await self.press("space")
             await self.wait_to_see(f"{count} marked")
         await self.press("enter")
@@ -415,40 +346,15 @@ class OpenedBackup(OpenDialog):
         """Everything the papers show from now on, also what is there for a moment only."""
         shown: list[PapersFacts] = []
 
-        def note(facts: PapersFacts) -> None:
-            shown.append(facts)
-
-        self.screen.watch(self.screen.query_one(Papers), "facts", note, init=False)
+        self.screen.watch(
+            self.screen.query_one(Papers), "facts", lambda facts: shown.append(facts), init=False
+        )
         return shown
 
     async def go_home(self) -> None:
         """Leave the backup for Home, where it stays open."""
         await self.press("escape")
         await self.wait_to_see("backups that live on paper")
-
-    async def look_behind_the_help(self, look: HeldChecks) -> None:
-        """Go on with r, and open and close the help while the folder is looked at."""
-        look.hold()
-        try:
-            await self.press("r")
-            await look.begin()
-            await self.press("question_mark")
-            await self.desk.until(lambda: self.task is None, "the help")
-        finally:
-            look.end.set()
-        await self.nothing_at_work()
-        await self.press("escape")
-
-    async def refuse_unreadable_pages(self, pages: Pages, last_look: str) -> None:
-        """Go on while the pages can't be read, and once more when they can be."""
-        pages.error = TimeoutError(errno.ETIMEDOUT, "quokka lantern")
-        await self.press("r")
-        await self.wait_to_see("The pages can't be read")
-        assert not self.sees("quokka")
-        assert self.task is not None
-        pages.error = None
-        await self.press("r")
-        await self.wait_to_see(last_look, "enter go")
 
     async def type_passphrase(self, words: str = PASSPHRASE) -> None:
         await self.press("p")
@@ -475,21 +381,11 @@ class OpenedBackup(OpenDialog):
         version = chosen_version(self.tasks.restore, snapshot) if snapshot is not None else None
         return version.name if version is not None else ""
 
-    @property
-    def _versions_come(self) -> bool:
-        """Whether the list is about to have versions to choose from, and none is lit yet."""
-        return self.screen.query_one(VersionList).choosing and not self.lit_version
-
     async def press_while_versions_come(self, first: str, *keys: str) -> None:
         """Press a key that fills the list of versions again, and the others while it does so."""
-        self.late.press(*keys, when=lambda: self._versions_come)
+        self._queued.extend(keys)
         await self.press(first)
-        await self.desk.until(lambda: self.late.came, "the list of versions to be filled again")
-
-    async def press_in_between(self, first: str, *keys: tuple[int, str]) -> None:
-        """Press a key, and the others while the app is still at work with the ones before."""
-        self.late.press_in_turn(first, *keys)
-        await self.desk.until(lambda: self.late.came, "the other keys")
+        await self.desk.until(lambda: not self._queued, "the versions to reload")
 
     async def go_to(self, key: str, task: OpenTask) -> None:
         await self.press(key)
@@ -508,6 +404,27 @@ class OpenedBackup(OpenDialog):
         return focused is not None and focused.region.area > 0
 
 
+class TaskDesk(OpenedBackup):
+    """A task whose pages are supplied by the test."""
+
+    async def say_newest(self) -> None:
+        await self.wait_to_see("Did you ever print")
+        await self.press("n")
+        await self.wait_to_see("You said")
+
+    async def review_pages(self, title: str) -> None:
+        await self.wait_to_see("Review pages  r")
+        await self.press("r")
+        await self.wait_to_see(title, "enter go")
+
+    async def wait_for_ending(self, *words: str) -> None:
+        await self.desk.until(lambda: self.ending is not None, "the ending")
+        await self.wait_to_see(*words, "enter go")
+
+
+_View = TypeVar("_View", bound=OpenedBackup)
+
+
 def _all_can_join(paths: Sequence[Path]) -> PagesToAdd:
     """What looking at more pages finds when the backup is made up too."""
     return PagesToAdd(tuple(paths))
@@ -518,25 +435,37 @@ async def open_backup(
     folder: Path,
     *,
     task: OpenTask = "restore",
+    view: type[_View] = OpenedBackup,
     read: Reader = read_backup,
     check: Checker | None = None,
     source: BackupSource | None = None,
-    panels: Mapping[OpenTask, Callable[..., TaskPanel]] | None = None,
+    added: Sequence[Path] = (),
     read_folder: Callable[[Path], FolderListing] = list_folder,
     size: tuple[int, int] = (120, 36),
     host: Host | None = None,
     seen: SeenDesign | None = None,
     sketch: Callable[[str, str], PaperSketches] = sketch_papers,
-) -> AsyncIterator[OpenedBackup]:
+) -> AsyncIterator[_View]:
     """Start the desk in ``folder`` and go to a task on an opened backup.
 
-    ``source`` was opened before. ``panels`` stand in for those of the tasks. ``check`` looks at
-    more pages. Without one, all of them can join a made-up backup.
+    ``source`` was opened before. Without ``check``, any new pages may join a made-up backup.
     """
     made_up = _all_can_join if isinstance(read, MadeUp) else check_pages
     host = host or Host()
-    late = LateKeys(host)
+    queued: list[str] = []
+
+    def during_reload(_message: Message) -> None:
+        # Wait for the gap between removing old version rows and highlighting the new ones.
+        if queued and opened.screen.query_one(VersionList).choosing and not opened.lit_version:
+            for key in queued:
+                host.post_message(events.Key(key, None).set_sender(host))
+            queued.clear()
+
     host.tasks = TaskModels.fresh(SettingsTaskState.from_current(DEFAULT_CONFIG_PATH))
+    if added:
+        folders = [path for path in added if path.is_dir()]
+        host.tasks.add_files.input_dirs = folders
+        host.tasks.add_files.input_paths = [path for path in added if path not in folders]
     if source is not None:
         host.opened_backup.load(source)
     with (
@@ -546,24 +475,24 @@ async def open_backup(
             read_backup=read,
             check_pages=check or made_up,
             sketch_papers=sketch,
-            PANELS={**open_screen.PANELS, **(panels or {})},
         ),
         mock.patch.object(task_panel, "list_folder", read_folder),
     ):
-        async with open_desk(host, size=size, watch=late.look) as desk:
-            opened = OpenedBackup(desk, host)
-            opened.late = late
+        async with open_desk(host, size=size, watch=during_reload) as desk:
+            opened = view(desk, host)
+            opened._queued = queued
             opened.screen = OpenDesk(host.tasks, host.opened_backup, task, seen=seen)
             shown = opened.papers_so_far = [opened.screen.papers]
-
-            def note(papers: PapersFacts) -> None:
-                shown.append(papers)
-
-            host.watch(opened.screen, "papers", note, init=False)
-            host.call_later(host.push_screen, opened.screen, opened.answers.append)
-            # A dialog can lie over it at once, when what is open has a problem.
-            await opened.wait_to_see("›", "Replace shards", "Backup")
-            yield opened
+            host.watch(opened.screen, "papers", lambda facts: shown.append(facts), init=False)
+            try:
+                host.call_later(host.push_screen, opened.screen, opened.answers.append)
+                # A dialog can lie over it at once, when what is open has a problem.
+                await opened.wait_to_see("›", "Replace shards", "Backup")
+                yield opened
+            finally:
+                # Cancelling the worker waits for the reader's thread to finish.
+                if isinstance(read, MadeUp):
+                    read.end.set()
 
 
 def with_versions(*versions: Mapping[str, int], **changes: Any) -> OpenBackupSnapshot:
@@ -598,12 +527,12 @@ PAGES_MISSING = OpenProblem(
 )
 
 
-def photo(number: int, *, codes: int | None = None, document: bytes = BACKUP) -> FileCodes:
+def photo(number: int, *, codes: int | None = None) -> FileCodes:
     """A photo of a page. With ``codes``, only so many of its codes could be read."""
     start = _ON_A_PAGE * (number - 1)
     places = frozenset(range(start, min(CODES, start + _ON_A_PAGE))[:codes])
-    found = DocumentCodes(document, CODES, places)
-    signatures = frozenset({document} if number == PAGES else ())
+    found = DocumentCodes(BACKUP, CODES, places)
+    signatures = frozenset({BACKUP} if number == PAGES else ())
     file = Path(f"/photos/photo-{number}.jpg")
     return FileCodes(file, len(places) + len(signatures), (found,), signatures=signatures)
 
@@ -626,16 +555,14 @@ def one_pdf(codes: int = CODES) -> FileCodes:
     return FileCodes(Path("/photos/backup.pdf"), codes, (found,), one_page=False)
 
 
-def shard_in(
-    file: Path, number: int, *, needed: int = 2, total: int = 3, backup: bytes = BACKUP
-) -> FileCodes:
+def shard_in(file: Path, number: int, *, backup: bytes = BACKUP) -> FileCodes:
     """A file with one shard, as the shard names itself. It is for the backup it names."""
     named = CheckedSheet(
         file=file,
         kind="passphrase",
         number=number,
-        needed=needed,
-        total=total,
+        needed=2,
+        total=3,
         words=f"Shard {number} of another backup",
         fault="another_backup",
         backup_id=backup.hex(),
@@ -687,8 +614,8 @@ __all__ = [
     "OpenedBackup",
     "PAGES",
     "PAGES_MISSING",
-    "Pages",
     "Reader",
+    "TaskDesk",
     "WRONG_PASSPHRASE",
     "fingerprint_of",
     "held_signatures",

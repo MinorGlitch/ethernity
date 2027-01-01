@@ -13,19 +13,17 @@ from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.printing.qr_density import saved_density
 from ethernity.config import get_config_snapshot
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.jobs.add_files.request import AddFilesRequest
-from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.kit.service import KitRequest
-from ethernity.jobs.restore.service import RestoreRequest
-from ethernity.jobs.shared import defaults
-from ethernity.jobs.shared.defaults import (
+from ethernity.jobs import defaults
+from ethernity.jobs.backup.request import BackupRequest, full_path
+from ethernity.jobs.defaults import (
+    request_from_saved_defaults,
     saved_default_values,
-    state_from_saved_defaults,
     validated_request,
 )
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.kit.service import KitRequest
+from ethernity.jobs.shared.issues import JobIssue
 
-TaskStateModel = TypeVar("TaskStateModel", bound=BaseModel)
+RequestModel = TypeVar("RequestModel", bound=BaseModel)
 
 # Fields that are checked against each other, so a task takes over all of them or none.
 _CHECKED_TOGETHER = (
@@ -43,7 +41,7 @@ def load_saved_settings(config_path: Path | None = None) -> SettingsTaskState:
 
 def load_saved_settings_or_problem(
     config_path: Path | None = None,
-) -> tuple[SettingsTaskState, TaskIssue | None]:
+) -> tuple[SettingsTaskState, JobIssue | None]:
     """Read saved settings. When the file can't be used, return the built-in ones and say so."""
 
     try:
@@ -53,7 +51,7 @@ def load_saved_settings_or_problem(
     return (
         # Keeps the path of the broken file: that is where changed settings are saved.
         SettingsTaskState.from_snapshot(built_in, config_path=config_path),
-        TaskIssue(
+        JobIssue(
             code="SETTINGS_FILE_UNUSABLE",
             message="Your settings file can't be used. You see the built-in settings instead.",
             severity="warning",
@@ -63,8 +61,8 @@ def load_saved_settings_or_problem(
 
 
 def follow_saved_settings(
-    state: TaskStateModel, before: SettingsTaskState, after: SettingsTaskState
-) -> TaskStateModel:
+    state: RequestModel, before: SettingsTaskState, after: SettingsTaskState
+) -> RequestModel:
     """Return the state that goes on under changed settings.
 
     ``before`` are the settings the state was made under. ``after`` must be settings that
@@ -74,28 +72,25 @@ def follow_saved_settings(
     settings do not go together with what the user set.
 
     The result is another object without the private data of the old one, such as an estimate or an
-    opened backup. Add files still knows which backup its answers are for. The settings themselves
-    are returned as they are.
+    opened backup. The settings themselves are returned as they are.
     """
 
     values = saved_default_values(type(state), after.values, after.config_path)
     if not values:
         return state
     if not changed_fields(state, before):
-        return state_from_saved_defaults(type(state), {}, after.values, after.config_path)
+        return request_from_saved_defaults(type(state), {}, after.values, after.config_path)
     followed = state
     for together in _checked_together(values):
         with suppress(ValidationError):
             followed = _with_inherited(followed, together)
-    if isinstance(state, AddFilesRequest) and isinstance(followed, AddFilesRequest):
-        followed.follow_backup_of(state)
     return followed
 
 
 def changed_fields(state: BaseModel, settings: SettingsTaskState) -> set[str]:
     """Name the fields that the user filled in and that differ from a new task."""
 
-    fresh = state_from_saved_defaults(type(state), {}, settings.values, settings.config_path)
+    fresh = request_from_saved_defaults(type(state), {}, settings.values, settings.config_path)
     # These can differ only because the settings changed after the task started.
     inherited = (
         saved_default_values(type(state), settings.values, settings.config_path).keys()
@@ -111,10 +106,21 @@ def changed_fields(state: BaseModel, settings: SettingsTaskState) -> set[str]:
 
 def _comparable_values(state: BaseModel, settings: SettingsTaskState) -> dict[str, object]:
     if isinstance(state, BackupRequest):
-        return state.comparable_values(saved_density(settings))
-    if isinstance(state, (RestoreRequest, KitRequest)):
+        # Compare effective choices even when one uses the saved value implicitly.
+        signing = state.facts().signing_recovery
+        return {
+            **state.model_dump(exclude={"passphrase"}),
+            "base_dir": full_path(state.base_dir),
+            "output_dir": state.destination().parent,
+            "passphrase": state.passphrase is not None,
+            "passphrase_words": state.words_to_make,
+            "qr_chunk_size": state.qr_chunk_size or saved_density(settings),
+            "signing_key_shard_threshold": signing.required if signing else None,
+            "signing_key_shard_count": signing.total if signing else None,
+        }
+    if isinstance(state, KitRequest):
         return state.comparable_values()
-    return {name: getattr(state, name) for name in type(state).model_fields}
+    return state.model_dump()
 
 
 def _checked_together(values: Mapping[str, object]) -> Iterator[dict[str, object]]:
@@ -127,7 +133,7 @@ def _checked_together(values: Mapping[str, object]) -> Iterator[dict[str, object
             yield together
 
 
-def _with_inherited(state: TaskStateModel, values: Mapping[str, object]) -> TaskStateModel:
+def _with_inherited(state: RequestModel, values: Mapping[str, object]) -> RequestModel:
     explicit_fields = set(state.model_fields_set)
     inherited_values = {
         field: value for field, value in values.items() if field not in explicit_fields

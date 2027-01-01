@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from functools import partial
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
-from ethernity.app.desk.execution.endings import RunStory, StoryAct
+from ethernity.app.desk.execution.endings import RunStory
 from ethernity.app.desk.execution.outcome import (
     FailureReason,
     RunFailure,
@@ -16,45 +17,23 @@ from ethernity.app.desk.execution.outcome import (
     ending_from_error,
     ending_from_result,
 )
-from ethernity.app.desk.execution.progress import RunProgress
-from ethernity.app.desk.opening.open_backup import LoadedVersion, OpenBackupSnapshot
+from ethernity.app.desk.opening.open_backup import OpenBackupSnapshot
 from ethernity.app.desk.panels.rebuild_ending import RebuildStories
 from ethernity.app.desk.printing.page_plan import DocumentPages, PagePlan
 from ethernity.crypto.age_runtime import AgeError, PassphraseAuthenticationError
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.events import CommandError
-from ethernity.jobs.shared.issues import TaskIssue
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
+from ethernity.jobs.shared.issues import JobIssue
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
+from tests.support.opened_backup import open_snapshot, sheet
+from tests.support.runs import button_actions, progress_at
 
 OLD, OUT = Path("/home/ada/scans"), Path("/home/ada/paper")
 SECRET = "zulu marmalade 4471"
 STAGES = ("Open backup", "Encrypt backup", "Create and check PDFs", "Test the key", "Save")
-ORIGINAL = LoadedVersion(index=0, name="original", state="usable", fingerprint="aa")
-NEWEST = LoadedVersion(index=2, name="update 02", state="usable", fingerprint="cc", is_newest=True)
-BARE = OpenBackupSnapshot(
-    phase="open",
-    form="folder",
-    signatures="verified",
-    newest_works=True,
-    versions=(ORIGINAL, NEWEST),
-)
-SHEETS = replace(
-    BARE,
-    sheets=tuple(
-        CheckedSheet(
-            file=None,
-            kind="passphrase",
-            number=number,
-            needed=2,
-            total=3,
-            fits=True,
-            words="",
-            belongs_to="aa",
-        )
-        for number in (1, 2)
-    ),
-)
+BARE = open_snapshot(by_passphrase=True)
+SHEETS = open_snapshot(sheets=(sheet(1), sheet(2)))
 PLAN = PagePlan(
     documents=(
         DocumentPages(kind="backup", pages=9),
@@ -64,26 +43,16 @@ PLAN = PagePlan(
     exact=False,
 )
 MADE = tuple(DocumentPages(kind="sheet", pages=1, number=number, total=3) for number in (1, 2, 3))
-KINDS: tuple[SuccessKind, ...] = (
-    "done",
-    "done_with_notes",
-    "done_uncounted",
-    "partly_done",
-    "save_unknown",
-    "saved_not_found",
-)
 
 
 def stories(snapshot: OpenBackupSnapshot = SHEETS) -> RebuildStories:
-    state = RebuildRequest(backup_folder=OLD, output_dir=OUT, passphrase=SECRET)
+    state = RebuildRequest(
+        inputs=RecoveryInputs(passphrase=SECRET), backup_folder=OLD, output_dir=OUT
+    )
     return RebuildStories.of(state, snapshot, PLAN)
 
 
-def at(stage: str | None, **facts: object) -> RunProgress:
-    """The moment at which ``stage`` runs."""
-
-    index = STAGES.index(stage) if stage is not None else -1
-    return RunProgress(stages=STAGES, stage_index=index, **facts)
+at = partial(progress_at, STAGES)
 
 
 def failure(
@@ -106,16 +75,11 @@ def result() -> BackupResult:
         kit_index_path=folder / "inventory.pdf",
         shard_paths=tuple(folder / f"shard-{n}.pdf" for n in (1, 2, 3)),
         signing_key_shard_paths=(),
-        signing_key_preserved=True,
     )
 
 
 def done(snapshot: OpenBackupSnapshot, kind: SuccessKind = "done", **facts: object) -> RunStory:
     return stories(snapshot).done(kind, result(), at(None, **facts))
-
-
-def acts(story: RunStory) -> list[StoryAct]:
-    return [button.act for button in story.buttons]
 
 
 def words(story: RunStory) -> str:
@@ -172,16 +136,16 @@ def test_the_result_says_which_paper_holds_the_passphrase() -> None:
 
 
 def test_it_tells_what_the_run_reported() -> None:
-    warning = TaskIssue(code="X", message="Codes are smaller", severity="warning")
+    warning = JobIssue(code="X", message="Codes are smaller", severity="warning")
 
     assert "Codes are smaller" in words(done(SHEETS, "done_with_notes", warnings=(warning,)))
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", get_args(SuccessKind))
 def test_every_ending_that_saved_has_a_way_on(kind: SuccessKind) -> None:
     story = done(SHEETS, kind)
 
-    assert story.first_button in acts(story)
+    assert story.first_button in button_actions(story)
     if not kind.startswith("done"):
         # Another run would make a second backup, so the task stays as it is.
         assert "go_back" in story.offered
@@ -219,7 +183,7 @@ def test_a_backup_that_does_not_open_again_says_why(code: str, expected: str) ->
 
     assert story.reason is not None and expected in story.reason.text
     assert story.reason.detail
-    assert acts(story) == ["go_back", "try_again"]
+    assert button_actions(story) == ["go_back", "try_again"]
     assert story.buttons[0].label == "Back to the backup"
 
 
@@ -248,7 +212,7 @@ def test_a_failure_after_saving_never_offers_another_run(saved: SavedState) -> N
         failure("RECOVERY_HEAD_UNTRUSTED", saved=saved, stage="Save"), at("Save")
     )
 
-    assert acts(story) == ["open_folder", "go_back"]
+    assert button_actions(story) == ["open_folder", "go_back"]
     assert story.buttons[1].label == "Back to the backup"
 
 
@@ -257,7 +221,7 @@ def test_it_stops_with_nothing_saved() -> None:
 
     assert story.outcomes[0].text == "Nothing was saved"
     assert story.sentence == "while opening the old backup"
-    assert acts(story) == ["go_back", "start_again"]
+    assert button_actions(story) == ["go_back", "start_again"]
 
 
 def test_the_run_is_about_a_new_backup() -> None:

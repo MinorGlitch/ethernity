@@ -16,7 +16,7 @@ from ethernity.core.execution_control import (
 from ethernity.jobs.kit import service
 from ethernity.jobs.kit.service import KitRequest, create_kit
 from ethernity.jobs.shared import events
-from ethernity.jobs.shared.issues import TaskValidationError
+from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.qr.codec import QrConfig
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.errors import RenderValidationError
@@ -56,7 +56,7 @@ def test_a_file_cannot_be_replaced_without_consent(tmp_path: Path, filename: str
     request = KitRequest(output_path=tmp_path / "kit.pdf", save_html=True)
     path = tmp_path / filename
     path.write_bytes(b"old")
-    with pytest.raises(TaskValidationError, match="There is now a file"):
+    with pytest.raises(JobValidationError, match="There is now a file"):
         create_kit(request)
     assert path.read_bytes() == b"old"
     assert list(tmp_path.iterdir()) == [path]
@@ -73,7 +73,7 @@ def test_an_unchecked_copy_cannot_grant_overwrite_consent(tmp_path: Path) -> Non
 
 def test_an_invalid_output_is_refused_before_any_files_are_created(tmp_path: Path) -> None:
     request = KitRequest(output_path=tmp_path / "new" / "kit.txt")
-    with pytest.raises(TaskValidationError, match="Use a .pdf file name"):
+    with pytest.raises(JobValidationError, match="Use a .pdf file name"):
         create_kit(request)
     assert list(tmp_path.iterdir()) == []
 
@@ -91,7 +91,7 @@ def test_a_file_appearing_before_publication_is_not_replaced(
 
     with (
         events.event_session(another_writer),
-        pytest.raises(TaskValidationError, match="There is now a file"),
+        pytest.raises(JobValidationError, match="There is now a file"),
     ):
         create_kit(KitRequest(output_path=destination, save_html=True))
     assert destination.read_bytes() == b"arrived while printing"
@@ -102,7 +102,7 @@ def test_an_unknown_destination_is_refused_even_when_replacement_is_allowed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(service, "_look_at_file", lambda _: "unknown")
-    with pytest.raises(TaskValidationError, match="can't be opened"):
+    with pytest.raises(JobValidationError, match="can't be opened"):
         create_kit(KitRequest(output_path=tmp_path / "kit.pdf", may_replace=True))
     assert list(tmp_path.iterdir()) == []
 

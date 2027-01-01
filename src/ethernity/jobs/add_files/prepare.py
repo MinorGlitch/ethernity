@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 from ethernity.crypto import encrypt_bytes_with_passphrase
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
@@ -32,72 +31,40 @@ from ethernity.extensions.staging import (
     create_extension_staging_paths,
     extension_output_directory_name,
 )
-from ethernity.jobs.add_files.errors import AddFilesIssue, AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.models import (
     EncryptedExtension,
     ExtensionPublication,
     PreparedAddFilesRun,
 )
-from ethernity.jobs.add_files.planning import ResolvedAddFilesState, resolve_add_files_state
+from ethernity.jobs.add_files.planning import check_changes, open_update_source
 from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.add_files.scope import load_selected_scope
 from ethernity.jobs.shared import issue_codes
 
 
 def prepare_add_files_run(request: AddFilesRequest) -> PreparedAddFilesRun:
     """Validate an Add Files request and retain its authenticated chain state."""
 
-    if not request.input_paths and not request.input_dirs:
-        raise AddFilesWorkflowError(
+    try:
+        selected_input = load_selected_scope(request)
+    except FileNotFoundError as exc:
+        raise AddFilesError(
+            code=issue_codes.NOT_FOUND, message=str(exc), details={"path": exc.filename}
+        ) from exc
+    except ValueError as exc:
+        raise AddFilesError(code=issue_codes.INVALID_INPUT, message=str(exc)) from exc
+    if selected_input is None:
+        raise AddFilesError(
             code=issue_codes.ADD_FILES_INPUT_REQUIRED,
             message="Add Files requires at least one explicit file or folder selection",
         )
-    return prepare_add_files_run_from_state(request, resolve_add_files_state(request))
-
-
-def prepare_add_files_run_from_state(
-    request: AddFilesRequest,
-    resolved: ResolvedAddFilesState,
-) -> PreparedAddFilesRun:
-    """Prepare Add Files from an already resolved planning state."""
-
-    if resolved.blocking_issues:
-        _raise_planning_issue(resolved.blocking_issues[0])
-    plan = resolved.plan
-    if plan is None:
-        raise AddFilesWorkflowError(
-            code=issue_codes.RUNTIME_ERROR,
-            message="Add Files planning did not produce a publishable update plan",
-        )
-
-    diff = plan.diff
-
-    if not diff.changed_paths and not diff.new_paths:
-        raise AddFilesWorkflowError(
-            code=issue_codes.ADD_FILES_NO_CHANGES,
-            message="selected files match the current backup; there is nothing to update",
-        )
-
-    selected_input = resolved.selected_input
-    if selected_input is None:
-        raise AddFilesWorkflowError(
-            code=issue_codes.RUNTIME_ERROR,
-            message="Add Files planning did not retain the selected input",
-        )
-    validated_chain = resolved.validated_chain
-    if validated_chain is None:
-        raise AddFilesWorkflowError(
-            code=issue_codes.RUNTIME_ERROR,
-            message="Add Files planning did not retain the authenticated backup state",
-        )
-    if not resolved.resolved_passphrase:
-        raise AddFilesWorkflowError(
-            code=issue_codes.RUNTIME_ERROR,
-            message="Add Files planning did not retain the backup passphrase",
-        )
+    source = open_update_source(request)
+    diff = check_changes(source.chain, selected_input)
 
     # Keep only the reviewed choices, independent of later edits and session caches.
     output_dir = request.output_dir or Path.cwd() / extension_output_directory_name(
-        plan.parent.root_doc_hash, plan.parent.head_index + 1
+        source.chain.root_doc_hash, source.chain.head_index + 1
     )
     reviewed = AddFilesRequest.model_validate(
         {
@@ -109,22 +76,7 @@ def prepare_add_files_run_from_state(
     )
 
     return PreparedAddFilesRun(
-        request=reviewed,
-        plan=plan,
-        selected_input=selected_input,
-        validated_chain=validated_chain,
-        chain_document_count=resolved.chain_document_count,
-        chain_ciphertext_bytes=resolved.chain_ciphertext_bytes,
-        chain_decoded_chunk_bytes=resolved.chain_decoded_chunk_bytes,
-        encryption_passphrase=resolved.resolved_passphrase,
-    )
-
-
-def _raise_planning_issue(issue: AddFilesIssue) -> None:
-    raise AddFilesWorkflowError(
-        code=issue.code,
-        message=issue.message,
-        details=cast(dict[str, object], issue.details),
+        request=reviewed, source=source, selected_input=selected_input, diff=diff
     )
 
 
@@ -134,16 +86,16 @@ def assemble_prepared_extension_document(
     """Assemble an extension document from a prepared Add Files request."""
 
     require_chain_resource_limits(
-        document_count=prepared.chain_document_count + 1,
-        total_ciphertext_bytes=prepared.chain_ciphertext_bytes,
+        document_count=prepared.source.document_count + 1,
+        total_ciphertext_bytes=prepared.source.ciphertext_bytes,
         operation="extension append",
     )
     try:
         return build_extension(
-            prepared.validated_chain, prepared.selected_input, update_mode=prepared.plan.update_mode
+            prepared.source.chain, prepared.selected_input, update_mode=prepared.source.update_mode
         )
     except ValueError as exc:
-        raise AddFilesWorkflowError(
+        raise AddFilesError(
             code=issue_codes.CHAIN_INVALID,
             message=f"extension candidate verification failed: {exc}",
         ) from exc
@@ -157,18 +109,18 @@ def encrypt_prepared_extension_document(
     built = assemble_prepared_extension_document(prepared)
     require_decoded_chunk_resource_limit(
         decoded_chunk_bytes=(
-            prepared.chain_decoded_chunk_bytes + built.document.inline_chunk_raw_bytes
+            prepared.source.chain.decoded_chunk_bytes + built.document.inline_chunk_raw_bytes
         ),
         operation="extension append",
     )
     plaintext = built.document.encode()
     ciphertext, _passphrase = encrypt_bytes_with_passphrase(
         plaintext,
-        passphrase=prepared.encryption_passphrase,
+        passphrase=prepared.source.passphrase,
     )
     require_chain_resource_limits(
-        document_count=prepared.chain_document_count + 1,
-        total_ciphertext_bytes=prepared.chain_ciphertext_bytes + len(ciphertext),
+        document_count=prepared.source.document_count + 1,
+        total_ciphertext_bytes=prepared.source.ciphertext_bytes + len(ciphertext),
         operation="extension append",
     )
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
@@ -191,7 +143,7 @@ def prepare_extension_publish(
 
     destination = prepared.request.output_dir
     if not destination:
-        raise AddFilesWorkflowError(
+        raise AddFilesError(
             code=issue_codes.RUNTIME_ERROR,
             message="Add Files requires an output directory",
         )
@@ -211,7 +163,6 @@ def prepare_extension_publish(
 __all__ = [
     "assemble_prepared_extension_document",
     "encrypt_prepared_extension_document",
-    "prepare_add_files_run_from_state",
     "prepare_add_files_run",
     "prepare_extension_publish",
 ]

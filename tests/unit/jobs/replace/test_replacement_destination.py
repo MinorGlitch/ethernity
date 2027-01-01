@@ -7,17 +7,17 @@ import pytest
 from ethernity.jobs.replace import service
 from ethernity.jobs.replace.request import (
     ReplacementRecoveryRequest,
-    require_replacement_recovery_output_available,
 )
-from ethernity.jobs.shared.issues import TaskValidationError
+from ethernity.jobs.shared.issues import JobValidationError
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.session import RecoverySession
+from ethernity.jobs.shared.recovery_sheets import require_unused_sheet_folder
 from tests.support.commands import run_command
 
 
 def _state(output: Path | None) -> ReplacementRecoveryRequest:
     return ReplacementRecoveryRequest(
-        source_paths=[Path("scan.pdf")],
-        passphrase="secret",
+        inputs=RecoveryInputs(source_paths=[Path("scan.pdf")], passphrase="secret"),
         allow_stale_head=True,
         output_dir=output,
     )
@@ -47,12 +47,13 @@ def test_existing_destination_blocks_review_and_execution(tmp_path, kind, monkey
     assert issue.code == "REPLACE_RECOVERY_OUTPUT_EXISTS"
     assert issue.severity == "error"
     assert issue.section == "output"
+    assert "output directory already exists" in issue.message
     assert "choose a new folder" in issue.message
     assert not any(warning.section == "output" for warning in state.warnings())
     assert not any("may be replaced" in warning.message for warning in state.warnings())
 
     with pytest.raises(ValueError) as workflow_error:
-        require_replacement_recovery_output_available(output)
+        require_unused_sheet_folder(output)
     assert str(workflow_error.value) == issue.message
 
     monkeypatch.setattr(
@@ -60,11 +61,13 @@ def test_existing_destination_blocks_review_and_execution(tmp_path, kind, monkey
         "load",
         lambda *_a, **_kw: pytest.fail("Blocked destination reached source loading"),
     )
-    with pytest.raises(TaskValidationError) as task_error:
+    with pytest.raises(JobValidationError) as task_error:
         service.replace_recovery_docs(state)
     assert task_error.value.code == issue.code
     assert task_error.value.section == "output"
-    if kind == "populated":
+    if kind == "empty":
+        assert not list(output.iterdir())
+    elif kind == "populated":
         assert (output / "keep.txt").read_text() == "original"
     elif kind == "file":
         assert output.read_text() == "original"
@@ -75,7 +78,7 @@ def test_unused_destination_is_ready_without_creating_directories(tmp_path) -> N
     state = _state(output)
 
     assert state.issues() == ()
-    assert require_replacement_recovery_output_available(output) == output
+    assert require_unused_sheet_folder(output) == output
     assert not output.parent.exists()
     output.parent.mkdir()
     output.mkdir()

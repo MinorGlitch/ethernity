@@ -18,23 +18,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
-from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
 from ethernity.crypto import sharding as sharding_module
 from ethernity.crypto.document_identity import doc_id_from_doc_hash
 from ethernity.crypto.signing import derive_public_key
 from ethernity.encoding.framing import Frame, FrameType
 from ethernity.extensions.errors import ExtensionRecoveryError
+from ethernity.extensions.recovery import ChainRecoveryResult
+from ethernity.jobs.rebuild.policy import RebuildSheets
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared import issue_codes
-from ethernity.jobs.shared.backup import backup_config, run_backup
-from ethernity.jobs.shared.backup_facts import BackupResult
-from ethernity.jobs.shared.events import CommandError as ApiCommandError, Phase, report
+from ethernity.jobs.shared.backup import backup_config, document_plan, run_backup
+from ethernity.jobs.shared.backup_facts import BackupResult, SheetKind, SheetQuorum
+from ethernity.jobs.shared.events import CommandError, Phase, report
 from ethernity.jobs.shared.file_inputs import InputFile
-from ethernity.jobs.shared.issues import TaskValidationError
+from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.jobs.shared.recovery.keys import (
     DecodedShard,
     InsufficientShardError,
@@ -43,7 +44,6 @@ from ethernity.jobs.shared.recovery.keys import (
 )
 from ethernity.jobs.shared.recovery.planning import plan_from_request as plan_recovery_request
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.render.types import DocumentOrigin
 
 
@@ -60,16 +60,16 @@ def _validated_rebuild_root_dir(root_dir_value: Path) -> Path:
 
 def _reject_rebuild_paths_inside_root(root_dir: Path, request: RebuildRequest) -> None:
     root = root_dir.resolve()
-    for name, path in (("output", request.output_dir), ("layout debug", request.layout_debug_dir)):
-        if path is not None and path.expanduser().resolve().is_relative_to(root):
-            raise ValueError(
-                f"rebuild {name} directory must not be the source folder or inside it: {path}"
-            )
+    path = request.output_dir
+    if path is not None and path.expanduser().resolve().is_relative_to(root):
+        raise ValueError(
+            f"rebuild output directory must not be the source folder or inside it: {path}"
+        )
 
 
 def _translate_rebuild_head_untrusted(
-    exc: ApiCommandError | ExtensionRecoveryError,
-) -> ApiCommandError:
+    exc: CommandError | ExtensionRecoveryError,
+) -> CommandError:
     head_label = "requested" if exc.details.get("explicit_selection") else "latest supplied"
     message = f"{head_label} rebuild head could not be trusted; no rebuilt backup was created"
     failure_message = exc.details.get("failure_message")
@@ -77,13 +77,13 @@ def _translate_rebuild_head_untrusted(
         message = f"{message}: {failure_message}"
     details = dict(exc.details)
     details["backup_created"] = False
-    return ApiCommandError(code=exc.code, message=message, details=details)
+    return CommandError(code=exc.code, message=message, details=details)
 
 
-def _recover_rebuild_chain(recover_plan, *, session: RecoverySession):
+def _recover_rebuild_chain(recover_plan, *, session: RecoverySession) -> ChainRecoveryResult:
     try:
         return session.recover_chain(recover_plan, debug=False)
-    except (ApiCommandError, ExtensionRecoveryError) as exc:
+    except (CommandError, ExtensionRecoveryError) as exc:
         if exc.code != issue_codes.RECOVERY_HEAD_UNTRUSTED:
             raise
         raise _translate_rebuild_head_untrusted(exc) from exc
@@ -98,7 +98,8 @@ def _infer_recovery_sheet_settings(
     passphrase_shard_frames: Sequence[Frame] = (),
     selected_extension_doc_hash: str | None = None,
     validated_shards: Sequence[DecodedShard] = (),
-) -> tuple[ShardingConfig | None, ShardingConfig | None]:
+    sealed: bool = False,
+) -> RebuildSheets:
     frames = dict.fromkeys((*source_key_frames, *passphrase_shard_frames))
     retained = {item.frame: item for item in validated_shards}
     sheets: list[DecodedShard] = []
@@ -109,66 +110,52 @@ def _infer_recovery_sheet_settings(
             sheets.append(retained[frame] if frame in retained else DecodedShard.decode(frame))
         except ValueError as exc:
             if sign_pub is not None and frame.doc_id == root_doc_id:
-                raise ApiCommandError(
+                raise CommandError(
                     code=issue_codes.REBUILD_INVALID_POLICY,
                     message=f"invalid root shard payload: {exc}",
                     details={"stage": "root_shard_policy"},
                 ) from exc
 
-    root_sheets = [
-        item
-        for item in sheets
-        if item.frame.doc_id == root_doc_id and item.payload.doc_hash == root_doc_hash
-    ]
-    root_trust = RecoveryTrust(root_doc_id, root_doc_hash, sign_pub)
-    passphrase_policy = _sheet_policy(
-        root_sheets,
-        key_type=sharding_module.KEY_TYPE_PASSPHRASE,
-        secret_label="passphrase",
-        trust=root_trust,
-        require_quorum=True,
-        stage="root_shard_policy",
-        validated=validated_shards,
-    )
-    signing_policy = _sheet_policy(
-        root_sheets,
-        key_type=sharding_module.KEY_TYPE_SIGNING_SEED,
-        secret_label="signing key",
-        trust=root_trust,
-        require_quorum=True,
-        stage="root_shard_policy",
-        validated=validated_shards,
-    )
-    if selected_extension_doc_hash:
-        selected_hash = bytes.fromhex(selected_extension_doc_hash)
-        selected_id = doc_id_from_doc_hash(selected_hash)
-        selected_sheets = [
+    def quorum(fingerprint: str, kind: SheetKind) -> SheetQuorum | None:
+        doc_hash = bytes.fromhex(fingerprint)
+        root = doc_hash == root_doc_hash
+        doc_id = root_doc_id if root else doc_id_from_doc_hash(doc_hash)
+        signing = kind == "signing_key"
+        key_type = (
+            sharding_module.KEY_TYPE_SIGNING_SEED
+            if signing
+            else sharding_module.KEY_TYPE_PASSPHRASE
+        )
+        selected = tuple(
             item
             for item in sheets
-            if item.payload.doc_hash == selected_hash
-            and item.payload.key_type == sharding_module.KEY_TYPE_PASSPHRASE
-        ]
-        if any(item.frame.doc_id != selected_id for item in selected_sheets):
-            raise ApiCommandError(
+            if item.payload.doc_hash == doc_hash
+            and item.payload.key_type == key_type
+            and (not root or item.frame.doc_id == root_doc_id)
+        )
+        if not root and any(item.frame.doc_id != doc_id for item in selected):
+            raise CommandError(
                 code=issue_codes.REBUILD_INVALID_POLICY,
                 message="source passphrase shard frame doc_id does not match selected document",
                 details={"stage": "source_shard_policy"},
             )
-        if selected_sheets:
-            passphrase_policy = _sheet_policy(
-                selected_sheets,
-                trust=RecoveryTrust(selected_id, selected_hash, sign_pub),
-                key_type=sharding_module.KEY_TYPE_PASSPHRASE,
-                secret_label="passphrase",
-                require_quorum=False,
-                stage="source_shard_policy",
-                validated=validated_shards,
-            )
-    return passphrase_policy, signing_policy
+        return _sheet_policy(
+            selected,
+            trust=RecoveryTrust(doc_id, doc_hash, sign_pub),
+            key_type=key_type,
+            secret_label="signing key" if signing else "passphrase",
+            require_quorum=root,
+            stage="root_shard_policy" if root else "source_shard_policy",
+            validated=validated_shards,
+        )
+
+    return RebuildSheets.inherit(
+        root_doc_hash.hex(), selected_extension_doc_hash, sealed=sealed, quorum=quorum
+    )
 
 
 def _sheet_policy(
-    sheets: Sequence[DecodedShard],
+    selected: Sequence[DecodedShard],
     *,
     trust: RecoveryTrust,
     key_type: str,
@@ -176,12 +163,11 @@ def _sheet_policy(
     require_quorum: bool,
     stage: str,
     validated: Sequence[DecodedShard],
-) -> ShardingConfig | None:
-    selected = tuple(item for item in sheets if item.payload.key_type == key_type)
+) -> SheetQuorum | None:
     if not selected:
         return None
     if trust.sign_pub is None:
-        raise ApiCommandError(
+        raise CommandError(
             code=issue_codes.REBUILD_INVALID_POLICY,
             message="rebuild cannot inherit shard policy without a verified root signing key",
             details={"stage": stage},
@@ -208,7 +194,7 @@ def _sheet_policy(
                 require_quorum=require_quorum,
             )
     except InsufficientShardError as exc:
-        raise ApiCommandError(
+        raise CommandError(
             code=issue_codes.REBUILD_INVALID_POLICY,
             message=(
                 f"root {secret_label} shards are under quorum; "
@@ -216,21 +202,29 @@ def _sheet_policy(
             ),
         ) from exc
     except ValueError as exc:
-        raise ApiCommandError(
+        raise CommandError(
             code=issue_codes.REBUILD_INVALID_POLICY,
             message=str(exc),
             details={"stage": stage},
         ) from exc
     first = selected[0].payload
-    return ShardingConfig(first.threshold, first.share_count)
+    return SheetQuorum(first.threshold, first.share_count)
 
 
-def rebuild(request: RebuildRequest) -> BackupResult:
+@dataclass(frozen=True, slots=True)
+class RebuildResult:
+    backup: BackupResult
+    signing_key_preserved: bool
+
+
+def rebuild(
+    request: RebuildRequest, *, confirm_printed_passphrase: Callable[[], bool] | None = None
+) -> RebuildResult:
     """Recover the chosen chain and publish its latest state as a standalone backup."""
 
     request = request.validated_snapshot()
     if issues := request.issues():
-        raise TaskValidationError(issues[0])
+        raise JobValidationError(issues[0])
 
     session = request.recovery_session
     report(Phase.SOURCE)
@@ -242,13 +236,10 @@ def rebuild(request: RebuildRequest) -> BackupResult:
     report(Phase.OUTPUT)
     if root_dir is not None:
         _reject_rebuild_paths_inside_root(root_dir, request)
-
-    recovery_request = RecoveryRequest(
-        scan_paths=(root_dir,) if root_dir is not None else tuple(request.source_paths),
-        expected_head_doc_hash=request.expected_head_doc_hash,
-        **request.unlock_request_fields(),
+        request.inputs.source_paths = [root_dir]
+    recover_plan = plan_recovery_request(
+        request.inputs, expected_head_doc_hash=request.expected_head_doc_hash, session=session
     )
-    recover_plan = plan_recovery_request(recovery_request, session=session)
     chain = _recover_rebuild_chain(recover_plan, session=session)
     manifest = chain.manifest
 
@@ -257,31 +248,28 @@ def rebuild(request: RebuildRequest) -> BackupResult:
         if manifest.signing_seed is not None
         else (recover_plan.auth_payload.sign_pub if recover_plan.auth_payload is not None else None)
     )
-    selected_extension_doc_hash = getattr(chain, "selected_extension_doc_hash", None)
-    recovery, signing = _infer_recovery_sheet_settings(
+    sheets = _infer_recovery_sheet_settings(
+        sealed=manifest.sealed,
         source_key_frames=recover_plan.loaded_source.sheet_frames,
         root_doc_id=recover_plan.doc_id,
         root_doc_hash=recover_plan.doc_hash,
         sign_pub=sign_pub,
         passphrase_shard_frames=recover_plan.shard_frames,
-        selected_extension_doc_hash=selected_extension_doc_hash,
+        selected_extension_doc_hash=chain.selected_extension_doc_hash,
         validated_shards=(
             recover_plan.unlock.validated_shards if not recover_plan.allow_unsigned else ()
         ),
     )
-    if manifest.sealed:
-        signing = None
+    recovery, signing = sheets.recovery, sheets.signing_key
     if signing and recovery is None:
         raise ValueError(
             "root backup signing-key shards require passphrase shards; "
             "rebuild cannot preserve an invalid shard policy"
         )
-    backup_plan = DocumentPlan(
-        sealed=manifest.sealed,
-        sharding=recovery,
-        signing_seed_mode=SigningSeedMode.SHARDED if signing else SigningSeedMode.EMBEDDED,
-        signing_seed_sharding=signing,
-    )
+    if sheets.passphrase_is_printed and not request.allow_printed_passphrase:
+        if confirm_printed_passphrase is None or not confirm_printed_passphrase():
+            raise ValueError("Printing the passphrase in the recovery guide requires consent.")
+    backup_plan = document_plan(recovery, signing, sealed=manifest.sealed)
     config = backup_config(
         request.config_path, request.paper_size, request.design, request.qr_chunk_size
     )
@@ -297,7 +285,6 @@ def rebuild(request: RebuildRequest) -> BackupResult:
     result = run_backup(
         input_files=input_files,
         output_dir=request.output_dir,
-        layout_debug_dir=request.layout_debug_dir,
         input_origin=manifest.input_origin,
         input_roots=manifest.input_roots,
         plan=backup_plan,
@@ -308,4 +295,4 @@ def rebuild(request: RebuildRequest) -> BackupResult:
         render_origin=DocumentOrigin(kind="rebuilt_backup"),
         publication_durability="required",
     )
-    return replace(result, signing_key_preserved=not manifest.sealed)
+    return RebuildResult(backup=result, signing_key_preserved=not manifest.sealed)

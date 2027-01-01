@@ -8,7 +8,7 @@ from ethernity.extensions.recovery import (
     RECONSTRUCTED_STATE_INPUT_ROOTS,
 )
 from ethernity.formats.manifest import BackupFile
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.models import PreparedAddFilesRun
 from ethernity.jobs.shared import issue_codes, standalone
 
@@ -26,13 +26,13 @@ def require_rebuildable_result(
     try:
         return standalone.require_standalone_capacity(
             parts,
-            signing_seed=prepared.signing_seed,
-            passphrase=prepared.encryption_passphrase,
+            signing_seed=prepared.source.signing_seed,
+            passphrase=prepared.source.passphrase,
             input_origin=RECONSTRUCTED_STATE_INPUT_ORIGIN,
             input_roots=RECONSTRUCTED_STATE_INPUT_ROOTS,
         )
     except ValueError as exc:
-        raise AddFilesWorkflowError(
+        raise AddFilesError(
             code=issue_codes.ADD_FILES_NOT_REBUILDABLE,
             message=(
                 "The updated backup cannot fit a standalone Rebuild backup. "

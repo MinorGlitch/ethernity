@@ -12,13 +12,13 @@ from pathlib import Path
 from typing import Literal
 
 from ethernity.app.desk.opening.page_layouts import PageLayout
-from ethernity.encoding.framing import Frame, FrameType
-from ethernity.jobs.shared.recovery.recovery_inputs import (
+from ethernity.app.desk.opening.sheets import (
     CheckedSheet,
     SheetFault,
     SheetsIn,
     check_sheets,
 )
+from ethernity.encoding.framing import Frame, FrameType
 
 FileState = Literal["waiting", "reading", "read"]
 

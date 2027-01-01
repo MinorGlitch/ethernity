@@ -16,7 +16,7 @@ from ethernity.app.desk.opening.backup_snapshot import (
     OpenStep,
     Way,
 )
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
+from ethernity.app.desk.opening.sheets import CheckedSheet
 from tests.support.desk import Host
 from tests.support.opened_backup import (
     PAGES_MISSING,

@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
-from threading import Event
-from typing import TYPE_CHECKING, ClassVar, Literal, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Generic, Literal, TypeVar
 
 from textual import on, work
 from textual.containers import Vertical
 from textual.message import Message
+from textual.reactive import Initialize, var
 from textual.worker import Worker
 
 from ethernity.app.desk.execution.attempt import Attempt
@@ -38,9 +39,10 @@ from ethernity.app.desk.widgets.dialogs import DeskDialog, OptionsDialog, Review
 from ethernity.app.desk.widgets.parts import BarButton
 from ethernity.app.desk.widgets.paste import PasteDialog
 from ethernity.app.desk.widgets.picker import Picker
-from ethernity.core.execution_control import ExecutionControl, cancellation_point
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.core.execution_control import ExecutionControl
+from ethernity.jobs.shared.issues import JobIssue
 
+_Request = TypeVar("_Request")
 _Answer = TypeVar("_Answer")
 _Check = TypeVar("_Check")
 
@@ -52,7 +54,7 @@ if TYPE_CHECKING:
     from ethernity.app.desk.screens.opened import OpenDesk
 
 
-class TaskPanel(Vertical):
+class OpenedPanel(Vertical, Generic[_Request]):
     """The active tab reads the opened backup and writes directly to its review bar."""
 
     desk: OpenDesk
@@ -83,7 +85,6 @@ class TaskPanel(Vertical):
         self._options: OptionsDialog | None = None
         # What the look at the folder was for.
         self._looked_at: tuple[Hashable, int] | None = None
-        self._rescan: Event | None = None
         self._review = ReviewRequest()
 
     @property
@@ -93,10 +94,24 @@ class TaskPanel(Vertical):
         changes = (each for each in self.workers if each.node is self and each.group in _CHANGES)
         return any(not (change.is_finished or change.is_cancelled) for change in changes)
 
-    # For the panel to override
+    request: var[_Request] = var(
+        Initialize(lambda panel: panel.current_request()), init=False, always_update=True
+    )
 
-    def show_inputs(self) -> None:
-        """Show the task as it is now. The backup may be closed, locked or still being read."""
+    def current_request(self) -> _Request:
+        raise NotImplementedError
+
+    @contextmanager
+    def edit(self) -> Iterator[_Request]:
+        """Publish one edit, even when it changes several fields of the job."""
+        yield self.request
+        if self.desk.tab == self.id:
+            self.mutate_reactive(OpenedPanel.request)
+
+    def on_mount(self) -> None:
+        # A panel's watch_request invalidates stale results before these watchers run.
+        self.watch(self, "request", self.show_bar, init=False)
+        self.watch(self, "request", self.review_again, init=False)
 
     def show_bar(self) -> None:
         """Show the current actions without starting any more work."""
@@ -109,7 +124,7 @@ class TaskPanel(Vertical):
 
         return ()
 
-    def step_option(self, key: str, step: int) -> TaskIssue | None:
+    def step_option(self, key: str, step: int) -> JobIssue | None:
         """Change the option with this key to the value after it (1) or before it (-1)."""
 
     def ask_option(self, key: str) -> DeskDialog[tuple[Path, ...]]:
@@ -135,7 +150,7 @@ class TaskPanel(Vertical):
             describe=describe_backup_files,
         )
 
-    def store_option(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
+    def store_option(self, key: str, paths: tuple[Path, ...]) -> JobIssue | None:
         """Without a file, take signatures from the backup or let the user paste the backup."""
 
         opened = self.desk.opened
@@ -194,52 +209,19 @@ class TaskPanel(Vertical):
         wanted: Hashable,
         look: Callable[[], _Answer],
         take: Callable[[_Answer | None], None],
-        *,
-        around: Callable[[Callable[[], _Answer]], Callable[[], _Answer]] | None = None,
     ) -> None:
-        """Check once per destination and visit. Only Add files needs to reuse scanned pages."""
+        """Check once per destination and visit."""
         key = wanted, self.desk.visit
-        if key == self._looked_at:
-            return
-        previous, self._looked_at = self._looked_at, key
-        take(None)
-        if around is not None and previous and previous[0] == wanted and self._rescan:
-            self._rescan.set()
-            return
-        self._rescan = Event() if around else None
-        self._check_folder(look, take, around, self._rescan)
+        if key != self._looked_at:
+            self._looked_at = key
+            take(None)
+            self._check_folder(look, take)
 
     @work(group="folder", exclusive=True, description="Look at the folder to save in")
     async def _check_folder(
-        self,
-        look: Callable[[], _Answer],
-        take: Callable[[_Answer], None],
-        around: Callable[[Callable[[], _Answer]], Callable[[], _Answer]] | None,
-        repeat: Event | None,
+        self, look: Callable[[], _Answer], take: Callable[[_Answer], None]
     ) -> None:
-        control = ExecutionControl()
-        if around is None or repeat is None:
-            take(await control.run_in_thread(look))
-            return
-
-        def scan() -> _Answer:
-            # Retry a refused file in the same scan store when returning from another screen.
-            while True:
-                cancellation_point()
-                repeat.clear()
-                result = look()
-                if not repeat.is_set():
-                    return result
-
-        try:
-            while True:
-                found = await control.run_in_thread(around(scan))
-                if not repeat.is_set():
-                    take(found)
-                    return
-        finally:
-            if self._rescan is repeat:
-                self._rescan = None
+        take(await ExecutionControl().run_in_thread(look))
 
     def _review_when(self, ready: Readiness | None) -> Literal["now", "later", "no"]:
         """Add files and Replace need a count. Rebuild can proceed while counting."""
@@ -367,20 +349,13 @@ class TaskPanel(Vertical):
 
     # How it works
 
-    def activate(self, *, resumed: bool) -> None:
+    def activate(self, *, resumed: bool = False) -> None:
         """The desk has attached the current backup to this tab's request."""
         if resumed:
             self._review.resume()
-        self.show_task()
+        self.request = self.current_request()
         if self._options is not None:
             self._options.rows = self.option_rows()
-
-    def show_task(self) -> None:
-        if self.desk.tab != self.id:
-            return
-        self.show_inputs()
-        self.show_bar()
-        self.review_again()
 
     def _forget_options(self, _answer: None) -> None:
         self._options = None
@@ -415,4 +390,4 @@ def list_backups(folder: Path, *, adding_to: tuple[Path, ...] | None = None) -> 
     return mark_backup_files(list_folder(folder), adding_to or (), only_scans=adding_to is not None)
 
 
-__all__ = ["TaskPanel", "list_backups"]
+__all__ = ["OpenedPanel", "list_backups"]

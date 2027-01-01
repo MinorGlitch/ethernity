@@ -3,41 +3,28 @@
 from __future__ import annotations
 
 import random
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
 import pypdfium2 as pdfium
 import pytest
-from click.testing import CliRunner
 from textual import constants
 
 from ethernity.app.desk.opening.backup_reader import read_backup
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.app.desk.opening.papers import Asked, PapersFacts
+from ethernity.app.desk.opening.scanned_files import ScannedFiles
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.shared.recovery.service import RestoreResult
-from ethernity.run.cli import cli
+from tests.support.commands import backup_folder
 from tests.support.desk import contents
 from tests.support.opened_backup import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability
 
 PASSPHRASE = "Violet7 orchard Lantern42"
-
-
-def back_up(tmp_path: Path, *options: str) -> dict[str, bytes]:
-    """Back up a folder with ``ethernity run backup``, into the folder "backup"."""
-
-    records = tmp_path / "records"
-    (records / "legal").mkdir(parents=True)
-    (records / "legal" / "will.pdf").write_bytes(bytes(range(256)) * 4)
-    (records / "notes.txt").write_bytes(b"The key is under the third pot.\n")
-    command = ["backup", "--input-dir", str(records), "--base-dir", str(records)]
-    command += ["--output-dir", str(tmp_path / "backup"), *options, "--yes"]
-    result = CliRunner().invoke(cli, command)
-    assert result.exit_code == 0, result.output
-    return contents(records)
 
 
 async def restore(desk: OpenedBackup) -> None:
@@ -69,11 +56,10 @@ async def restore_with_sheets(backup: Path, names: tuple[str, str]) -> None:
 
 
 async def test_a_backup_is_restored_on_the_desk_with_two_of_its_sheets(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path, desk_records: Path
 ) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
-    before = back_up(tmp_path)
-    [backup] = (tmp_path / "backup").glob("backup-*")
+    before = contents(desk_records)
+    backup = backup_folder(desk_records, tmp_path / "backup")
     first, _, third = sorted(path.name for path in backup.glob("shard-*.pdf"))
 
     await restore_with_sheets(backup, (first, third))
@@ -108,12 +94,15 @@ async def restore_with_passphrase(folder: Path, said: list[str]) -> None:
 
 
 async def test_a_backup_is_restored_on_the_desk_with_a_passphrase_that_nothing_tells(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, desk_records: Path
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
     log = tmp_path / "textual.log"
     monkeypatch.setattr(constants, "LOG_FILE", str(log))
-    before = back_up(tmp_path, "--recovery-count", "0", "--passphrase", PASSPHRASE)
+    before = contents(desk_records)
+    backup_folder(
+        desk_records, tmp_path / "backup", "--recovery-count", "0", "--passphrase", PASSPHRASE
+    )
     said: list[str] = []
 
     await restore_with_passphrase(tmp_path / "backup", said)
@@ -137,10 +126,11 @@ def photograph(document: Path, folder: Path) -> tuple[Path, ...]:
     return tuple(pictures)
 
 
-def look_at(photos: list[Path]) -> PapersFacts:
+def look_at(photos: tuple[Path, ...], scans: ScannedFiles) -> PapersFacts:
     opened = OpenBackup()
     opened.load(BackupSource.from_paths(photos))
     reading = opened.reading()
+    reading.session.scans = scans
     found = read_backup(replace(reading, tell=opened.note))
     assert opened.store(reading, found)
     return opened.papers("problem" if found.problem else "locked")
@@ -148,20 +138,17 @@ def look_at(photos: list[Path]) -> PapersFacts:
 
 @pytest.mark.parametrize(("design", "paper"), [("forge", "A4"), ("archive", "A5")])
 def test_the_page_that_is_missing_from_a_printed_backup_is_named(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, design: str, paper: str
+    tmp_path: Path, desk_records: Path, design: str, paper: str
 ) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
-    (tmp_path / "records").mkdir()
     # Bytes without order do not get smaller, so the backup has several pages.
-    (tmp_path / "records" / "photo.raw").write_bytes(random.Random(5).randbytes(20_000))
-    back_up(tmp_path, "--design", design, "--paper", paper)
-    [backup] = (tmp_path / "backup").glob("backup-*")
+    (desk_records / "photo.raw").write_bytes(random.Random(5).randbytes(20_000))
+    backup = backup_folder(desk_records, tmp_path / "backup", "--design", design, "--paper", paper)
     photos = photograph(backup / "qr_document.pdf", tmp_path / "photos")
     assert len(photos) >= 4
-    assert look_at(list(photos)).pages == len(photos)
-
-    for number in range(1, len(photos) + 1):
-        papers = look_at([photo for page, photo in enumerate(photos, 1) if page != number])
-
-        assert papers.asked == Asked(f"Page {number} is missing", f"Add page {number}")
-        assert papers.papers[number - 1].number == number
+    # Decode each photograph once. Each selection still opens a fresh backup.
+    with closing(ScannedFiles()) as scans:
+        assert look_at(photos, scans).pages == len(photos)
+        for number in range(1, len(photos) + 1):
+            papers = look_at(photos[: number - 1] + photos[number:], scans)
+            assert papers.asked == Asked(f"Page {number} is missing", f"Add page {number}")
+            assert papers.papers[number - 1].number == number

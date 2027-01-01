@@ -19,8 +19,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
-from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -30,13 +28,11 @@ from pydantic import ConfigDict, Field, PrivateAttr, field_validator, model_vali
 from ethernity.config import load_cli_defaults, resolve_config_snapshot_path
 from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.jobs.add_files.errors import AddFilesIssue
-from ethernity.jobs.shared import file_scan, issue_codes
+from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.backup_facts import SheetQuorum
-from ethernity.jobs.shared.issues import TaskIssue, qr_density_warnings, stale_source_warnings
+from ethernity.jobs.shared.issues import JobIssue, qr_density_warnings, stale_source_warnings
 from ethernity.jobs.shared.page_layout import ValidatedPaperSizeName, validate_backup_print_options
-from ethernity.jobs.shared.recovery.recovery_inputs import has_recovery_source, has_unlock_inputs
-from ethernity.jobs.shared.recovery.source_assessment import ContentRecoveryTaskState
+from ethernity.jobs.shared.recovery.source_assessment import ContentRecoveryJobRequest
 
 if TYPE_CHECKING:
     from ethernity.jobs.add_files.service import AddFilesAssessment
@@ -57,11 +53,11 @@ def validate_recovery_sheet_counts(threshold: int, sheet_count: int) -> None:
 class _AssessmentCache:
     key: bytes
     assessment: AddFilesAssessment | None = None
-    issue: TaskIssue | None = None
+    issue: JobIssue | None = None
     prepared_key: bytes | None = None
 
 
-class AddFilesRequest(ContentRecoveryTaskState):
+class AddFilesRequest(ContentRecoveryJobRequest):
     """Add files to an existing backup with a verified update."""
 
     model_config = ConfigDict(validate_assignment=True, extra="forbid", hide_input_in_errors=True)
@@ -72,7 +68,6 @@ class AddFilesRequest(ContentRecoveryTaskState):
     base_dir: Path | None = None
     # Without a base_dir the saved one is used. The desk shows None as "automatic" and turns it off.
     use_saved_base_dir: bool = True
-    layout_debug_directory: Path | None = None
     allow_stale_head: bool = False
     update_mode: UpdateMode | None = None
     paper_size: ValidatedPaperSizeName | None = None
@@ -83,8 +78,6 @@ class AddFilesRequest(ContentRecoveryTaskState):
     recovery_sheet_count: int = 3
 
     _assessment_cache: _AssessmentCache | None = PrivateAttr(default=None)
-    # Which opened backup ``update_mode`` is for. None until the task was given one.
-    _backup_number: int | None = PrivateAttr(default=None)
 
     @field_validator("expected_head_doc_hash")
     @classmethod
@@ -100,16 +93,6 @@ class AddFilesRequest(ContentRecoveryTaskState):
         validate_backup_print_options(self.design, self.paper_size, self.qr_chunk_size)
         validate_recovery_sheet_counts(self.recovery_threshold, self.recovery_sheet_count)
         return self
-
-    def follow_backup(self, number: int) -> None:
-        if self._backup_number not in (None, number):
-            self.update_mode = None
-        self._backup_number = number
-
-    def follow_backup_of(self, state: AddFilesRequest) -> None:
-        """Stay with the backup of the state that this one was made from."""
-
-        self._backup_number = state._backup_number
 
     @property
     def new_files(self) -> tuple[Path, ...]:
@@ -129,44 +112,13 @@ class AddFilesRequest(ContentRecoveryTaskState):
             return None
         return SheetQuorum(required=self.recovery_threshold, total=self.recovery_sheet_count)
 
-    def add_new_files(self, paths: Iterable[Path]) -> TaskIssue | None:
-        """Add files and folders. A folder takes over what is inside it. Looks at the disk."""
-
-        marked = self.new_files
-        for path in paths:
-            marked = file_scan.add_mark(marked, path)
-        return self._store_new_files(marked)
-
-    def leave_out(self, paths: Iterable[Path]) -> TaskIssue | None:
-        """Take files and folders away, also from inside an added folder. Looks at the disk."""
-
-        marked = self.new_files
-        try:
-            for path in paths:
-                marked = file_scan.remove_mark(marked, path)
-        except (OSError, ValueError):
-            return TaskIssue(
-                code="ADD_FILES_FOLDER_UNREADABLE",
-                message="The folder around it can't be opened. Remove the whole folder.",
-                section="files",
-            )
-        return self._store_new_files(marked)
-
-    def _store_new_files(self, marked: tuple[Path, ...]) -> TaskIssue | None:
-        # One that is gone stays what it was.
-        known = set(self.input_dirs)
-        folders = {path for path in marked if path in known or os.path.isdir(path)}
-        self.input_paths = [path for path in marked if path not in folders]
-        self.input_dirs = [path for path in marked if path in folders]
-        return None
-
-    def issues(self) -> tuple[TaskIssue, ...]:
+    def issues(self) -> tuple[JobIssue, ...]:
         issues = self._basic_issues()
         if not issues and (issue := self.assessment_issue) is not None:
             issues = (issue,)
         return self.source_assessment_issues(issues)
 
-    def warnings(self) -> tuple[TaskIssue, ...]:
+    def warnings(self) -> tuple[JobIssue, ...]:
         return (
             *stale_source_warnings(self.allow_stale_head, "ADD_FILES_STALE_SOURCE_ACCEPTED"),
             *qr_density_warnings(self.qr_chunk_size, "ADD_FILES_CUSTOM_QR_DENSITY"),
@@ -187,28 +139,28 @@ class AddFilesRequest(ContentRecoveryTaskState):
             update={"base_dir": self.resolved_base_dir(), "use_saved_base_dir": False}
         )
 
-    def _basic_issues(self) -> tuple[TaskIssue, ...]:
-        issues: list[TaskIssue] = []
-        has_source = has_recovery_source(self)
+    def _basic_issues(self) -> tuple[JobIssue, ...]:
+        issues: list[JobIssue] = []
+        has_source = self.inputs.has_source
         if not has_source:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="ADD_FILES_SOURCE_REQUIRED",
                     message="Load backup documents, paste printed text, or load exported data.",
                     section="source",
                 )
             )
-        if self.recovery_text and self.parsed_recovery_text().error is not None:
+        if self.inputs.recovery_text and self.inputs.parsed_recovery_text().error is not None:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="ADD_FILES_RECOVERY_TEXT_INVALID",
                     message="Could not read the pasted text. Copy the full MAIN and AUTH blocks.",
                     section="source",
                 )
             )
-        if self.auth_text_file is not None and self.auth_payloads_file is not None:
+        if self.inputs.auth_text_file is not None and self.inputs.auth_payloads_file is not None:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="ADD_FILES_SIGNATURE_SOURCE_CONFLICT",
                     message="Choose either signature text or a signature payload, not both.",
                     section="advanced",
@@ -216,15 +168,15 @@ class AddFilesRequest(ContentRecoveryTaskState):
             )
         if not self.new_files:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code=issue_codes.ADD_FILES_INPUT_REQUIRED,
                     message="Choose at least one file or folder to add.",
                     section="files",
                 )
             )
-        if not has_unlock_inputs(self):
+        if not self.has_unlock_inputs:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="ADD_FILES_UNLOCK_REQUIRED",
                     message="Enter a passphrase or load shards or exported recovery data.",
                     section="unlock",
@@ -232,7 +184,7 @@ class AddFilesRequest(ContentRecoveryTaskState):
             )
         if has_source and not self.answered:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="ADD_FILES_HEAD_TRUST_REQUIRED",
                     message=(
                         "Enter the expected latest fingerprint, or accept the newest loaded "
@@ -257,7 +209,7 @@ class AddFilesRequest(ContentRecoveryTaskState):
         return cache.assessment if cache else None
 
     @property
-    def assessment_issue(self) -> TaskIssue | None:
+    def assessment_issue(self) -> JobIssue | None:
         cache = self._current_review()
         return cache.issue if cache else None
 
@@ -275,19 +227,12 @@ class AddFilesRequest(ContentRecoveryTaskState):
             issue = (
                 assessment.issues[0]
                 if assessment.issues
-                else AddFilesIssue(
+                else JobIssue(
                     code=issue_codes.RUNTIME_ERROR,
                     message="Add Files must pass assessment before execution.",
                 )
             )
-            self._assessment_cache = _AssessmentCache(
-                key=key,
-                issue=TaskIssue(
-                    code=issue.code,
-                    message=issue.message,
-                    section=_assessment_issue_section(issue),
-                ),
-            )
+            self._assessment_cache = _AssessmentCache(key=key, issue=issue)
             return
         self._assessment_cache = _AssessmentCache(
             key=key, assessment=assessment, prepared_key=assessment.prepared_key()
@@ -314,30 +259,8 @@ class AddFilesRequest(ContentRecoveryTaskState):
         assessment = self.assessment
         assessed = assessment.assessed if assessment else None
         if assessed is not None:
-            return assessed.prepared.plan.update_mode
+            return assessed.prepared.source.update_mode
         source = self.current_source_assessment()
         if source is not None and source.has_updates:
             return None
         return self.update_mode or UpdateMode.CUMULATIVE
-
-
-def _assessment_issue_section(issue: AddFilesIssue) -> str:
-    code = issue.code
-    if code in {
-        "DELETE_NOT_SUPPORTED",
-        issue_codes.ADD_FILES_INPUT_REQUIRED,
-        issue_codes.ADD_FILES_NO_CHANGES,
-        issue_codes.ADD_FILES_NOT_REBUILDABLE,
-        issue_codes.EXTENSION_TOO_LARGE,
-        issue_codes.ADD_FILES_RECOVERY_OUTPUT_EXISTS,
-    }:
-        return "advanced" if code == issue_codes.ADD_FILES_RECOVERY_OUTPUT_EXISTS else "files"
-    if code in {issue_codes.EXTENSION_PUBLISH_TARGET_INVALID, issue_codes.OUTPUT_REQUIRED}:
-        return "output"
-    if code == "ADD_FILES_HEAD_TRUST_REQUIRED":
-        return "freshness"
-    if code == issue_codes.RECOVERY_HEAD_UNTRUSTED and (
-        "expected_head_doc_hash" in issue.details or "freshness_scope" in issue.details
-    ):
-        return "freshness"
-    return "source"

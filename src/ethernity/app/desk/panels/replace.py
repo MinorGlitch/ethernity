@@ -45,7 +45,7 @@ from ethernity.app.desk.widgets.picker import Picker
 from ethernity.app.desk.widgets.print_preview import PrintPreview
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 if TYPE_CHECKING:
     from ethernity.app.desk.screens.opened import OpenDesk
@@ -97,7 +97,7 @@ class ReplacePanel(PrintPanel[ReplacementRecoveryRequest, CountedSheets]):
 
     def watch_request(self) -> None:
         state, snapshot = self.request, self._usable
-        self.choices = replace_choices(state, self.desk.opened)
+        self.choices = replace_choices(state, self.desk.opened, self.desk.tasks.replace_edits)
         if snapshot is None:
             self.cancel_review()
             return
@@ -185,16 +185,18 @@ class ReplacePanel(PrintPanel[ReplacementRecoveryRequest, CountedSheets]):
     def option_rows(self) -> tuple[ChoiceRow, ...]:
         return self.choices.options
 
-    def step_option(self, key: str, step: int) -> TaskIssue | None:
+    def step_option(self, key: str, step: int) -> JobIssue | None:
         with self.edit() as state:
-            return step_replace_choice(state, self.desk.opened, key, step)
+            return step_replace_choice(
+                state, self.desk.opened, self.desk.tasks.replace_edits, key, step
+            )
 
     def ask_option(self, key: str) -> DeskDialog[tuple[Path, ...]]:
         return Picker(
             "Load signing-key shards", takes="files", several=True, start=self.desk.folder
         )
 
-    def store_option(self, key: str, paths: tuple[Path, ...]) -> TaskIssue | None:
+    def store_option(self, key: str, paths: tuple[Path, ...]) -> JobIssue | None:
         self.desk.opened.load_sheets(paths, signing_key=True)
         self.post_message(self.BackupChanged())
         return None
@@ -239,7 +241,7 @@ def replace_job(
         folder=desk.folder,
         state=run,
         stories=stories,
-        secrets=(run.passphrase,),
+        secrets=(run.inputs.passphrase,),
         plan=counted.plan,
         draw=_drawing(run, sheets),
         # The answer that was just given, and that no signing-key sheets are made: the list of the

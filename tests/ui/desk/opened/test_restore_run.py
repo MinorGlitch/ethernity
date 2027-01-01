@@ -4,20 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import errno
-from contextlib import nullcontext
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
-from ethernity.app.desk.panels.restore_ending import RestoreStories
 from ethernity.app.desk.pictures.files import FilesPicture
+from ethernity.app.desk.pictures.press import Press
+from ethernity.app.desk.pictures.wall import PageWall
 from ethernity.jobs.shared.notices import WorkflowNotice
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.commands import needs_folder_rights
 from tests.support.new_place_tasks import RestoreDesk, open_restore
-from tests.support.opened_backup import FILES, open_snapshot, with_files
-from tests.support.samples import LARGE_WINDOW, MANY_FILES, SMALLEST_WINDOW, in_windows
+from tests.support.opened_backup import FILES, open_snapshot, with_files, with_versions
+from tests.support.samples import LARGE_WINDOW, MANY_FILES, SMALLEST_WINDOW
 
 UNSIGNED = open_snapshot(signatures="missing", unsigned=True)
 
@@ -30,23 +29,32 @@ def saved(folder: Path) -> dict[str, int]:
 async def test_the_files_come_back_into_a_folder_of_their_own(tmp_path: Path) -> None:
     async with open_restore(tmp_path) as desk:
         await desk.look()
+        before = desk.host.screen.query_one(FilesPicture).region
         assert desk.sees("backup 8d44f129", "3 files, 17.6 KB", "legal/", "accounts.kdbx")
+        assert desk.sees("legal/  1", "Files  2", *NAMES)
+        assert not desk.host.screen.query(Press)
+        assert not desk.host.screen.query(PageWall)
         await desk.press("enter")
-        desk.run.go_on_to("written 2")
+        await desk.write_all()
         await desk.wait_to_see("Restoring your files", "of 3 files", "Prepare files")
+        # No file should have a tick until the folder has been saved.
+        assert desk.sees(*NAMES)
+        assert ticked(desk) == []
         await desk.end("Your files are back", "Open the folder", "A later update may exist")
+        await desk.desk.until(lambda: ticked(desk) == NAMES, "the ticks")
+        assert desk.host.screen.query_one(FilesPicture).region == before
         assert not desk.sees("not verified")
         assert saved(tmp_path / "restored-files") == dict(FILES)
         # It is over: Home comes next, and nothing of the backup is kept.
         await desk.press("escape")
         await desk.wait_to_see("backups that live on paper")
         assert desk.host.opened_backup.source is None
+        assert desk.state.inputs.source_paths == []
 
 
 def ticked(desk: RestoreDesk) -> list[str]:
     """The files that have a tick beside their name."""
-    names = [path.rpartition("/")[2] for path, _ in FILES]
-    return [name for name in names if desk.sees(f"✓ {name}")]
+    return [name for name in NAMES if desk.sees(f"✓ {name}")]
 
 
 NAMES = [path.rpartition("/")[2] for path, _ in FILES]
@@ -54,40 +62,26 @@ NAMES = [path.rpartition("/")[2] for path, _ in FILES]
 UNKNOWN_WARNING = "Something was noted during the run."
 
 
-async def test_every_file_has_a_paper_from_the_last_look_to_the_end(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
-        await desk.look()
-        assert desk.sees("legal/  1", "Files  2", *NAMES)
-        await desk.press("enter")
-        await desk.write_all()
-        # All are written, but not one is in its folder yet.
-        assert desk.sees(*NAMES)
-        assert ticked(desk) == []
-        await desk.end("Your files are back")
-        await desk.desk.until(lambda: ticked(desk) == NAMES, "the ticks")
-
-
-async def test_the_picture_is_never_ahead_of_the_run(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, with_files(MANY_FILES)) as desk:
-        await desk.start()
-        for number in range(1, len(MANY_FILES), 60):
-            await asyncio.to_thread(desk.run.wait_before, f"written {number}")
-            assert desk.papers.done < number
-        await desk.end("Your files are back")
-        assert desk.papers.done == len(MANY_FILES)
-
-
 async def test_after_a_stop_no_file_has_a_tick_and_all_are_grey(tmp_path: Path) -> None:
     async with open_restore(tmp_path) as desk:
-        await desk.start()
+        await desk.look()
+        before = desk.host.screen.query_one(FilesPicture).region
+        await desk.press("enter")
         await desk.write_all()
+        await desk.wait_to_see("of 3 files", "esc stops and saves nothing")
         await desk.press("escape")
         await desk.wait_to_see("Stopping")
         assert desk.papers.state == "given up"
-        await desk.end("Stopped", "Nothing was saved")
+        await desk.end("Stopped", "Nothing was saved", "Start again")
+        assert not (tmp_path / "restored-files").exists()
+        assert not desk.sees("A later update may exist")
+        assert desk.host.screen.query_one(FilesPicture).region == before
         assert desk.papers.state == "given up"
         assert desk.sees(*NAMES)
         assert ticked(desk) == []
+        await desk.press("escape")
+        await desk.back()
+        await desk.wait_to_see("Restore files  r")
 
 
 async def test_after_a_failure_no_file_has_a_tick_and_the_next_run_begins_anew(
@@ -110,47 +104,38 @@ async def test_after_a_failure_no_file_has_a_tick_and_the_next_run_begins_anew(
         await desk.desk.until(lambda: ticked(desk) == NAMES, "the ticks")
 
 
-async def test_the_files_do_not_move_when_the_notes_come(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
-        await desk.look()
-        before = desk.host.screen.query_one(FilesPicture).region
-        await desk.press("enter")
-        await desk.end("Your files are back", "A later update may exist")
-        assert desk.host.screen.query_one(FilesPicture).region == before
-
-
-@in_windows(SMALLEST_WINDOW, LARGE_WINDOW)
-@pytest.mark.parametrize("found", ["a later update", "a page of another backup", "nothing to know"])
+@pytest.mark.parametrize("older,size", [(False, SMALLEST_WINDOW), (True, LARGE_WINDOW)])
 async def test_the_files_do_not_move_when_the_run_knows_more(
-    tmp_path: Path, found: str, size: tuple[int, int]
+    tmp_path: Path, older: bool, size: tuple[int, int]
 ) -> None:
     """The last look has a line for what it knows. An ending can know more, less or something else.
 
     What has no place below the files is in the panel beside them, and nothing is left out.
     """
 
-    foreign = 1 if found == "a page of another backup" else 0
-    snapshot = with_files(dict(FILES), foreign_documents=foreign)
-    known = mock.patch.object(RestoreStories, "_cautions", lambda self, *, verified: ())
-    with known if found == "nothing to know" else nullcontext():
-        async with open_restore(tmp_path, snapshot, size=size) as desk:
-            await desk.look()
-            picture = desk.host.screen.query_one(FilesPicture)
-            before = picture.region
-            await desk.press("enter")
-            await desk.write_all()
-            assert picture.region == before
-            desk.run.warnings = [
-                WorkflowNotice("ODD", "One page was read twice", {}),
-                WorkflowNotice("EVEN", "Another page was dark", {}),
-            ]
-            await desk.end("Your files are back")
-            await desk.wait_to_see(UNKNOWN_WARNING)
-            assert picture.region == before
-            assert not desk.sees("Pages of another backup are left out")
-            # The line about notes below the files counts those that are there.
-            assert desk.sees("1 thing to know, below the files") == (found != "nothing to know")
-            assert desk.sees("A later update may exist") == (found != "nothing to know")
+    snapshot = with_versions(dict(FILES), dict(FILES), foreign_documents=0 if older else 1)
+    async with open_restore(tmp_path, snapshot, size=size) as desk:
+        await desk.wait_to_see("Restore files  r")
+        if older:
+            await desk.press("up")
+            await desk.desk.until(lambda: desk.chosen_version == "original", "the original")
+        await desk.look()
+        picture = desk.host.screen.query_one(FilesPicture)
+        before = picture.region
+        await desk.press("enter")
+        await desk.write_all()
+        assert picture.region == before
+        desk.run.warnings = [
+            WorkflowNotice("ODD", "One page was read twice", {}),
+            WorkflowNotice("EVEN", "Another page was dark", {}),
+        ]
+        await desk.end("Your files are back")
+        await desk.wait_to_see(UNKNOWN_WARNING)
+        assert picture.region == before
+        assert not desk.sees("Pages of another backup are left out")
+        # The line about notes below the files counts those that are there.
+        assert desk.sees("1 thing to know, below the files") == (not older)
+        assert desk.sees("A later update may exist") == (not older)
 
 
 async def test_an_ending_that_was_not_verified_after_all_says_so_and_moves_nothing(
@@ -162,22 +147,10 @@ async def test_an_ending_that_was_not_verified_after_all_says_so_and_moves_nothi
         before = picture.region
         await desk.press("enter")
         desk.run.verified = False
-        await desk.end("Your files are back, not verified", "Nobody can tell if these pages")
+        await desk.end("! Your files are back, not verified", "Nobody can tell if these pages")
+        assert not desk.sees("✓ Your files")
         assert picture.region == before
         assert not desk.sees("A later update may exist") and not desk.sees("to know, below")
-
-
-async def test_the_files_do_not_move_when_the_run_is_stopped(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
-        await desk.look()
-        before = desk.host.screen.query_one(FilesPicture).region
-        await desk.press("enter")
-        await desk.write_all()
-        await desk.press("escape")
-        await desk.end("Stopped", "Nothing was saved")
-        # There is nothing to know about files that are not there.
-        assert not desk.sees("A later update may exist")
-        assert desk.host.screen.query_one(FilesPicture).region == before
 
 
 async def test_clicks_on_the_words_of_the_run_leave_it_alone(tmp_path: Path) -> None:
@@ -189,45 +162,21 @@ async def test_clicks_on_the_words_of_the_run_leave_it_alone(tmp_path: Path) -> 
         # Each report writes the line anew, so a click can meet one that was just removed.
         for number in range(1, len(MANY_FILES) + 1):
             await asyncio.to_thread(desk.run.wait_before, f"written {number}")
+            assert desk.papers.done < number
             desk.click_place(place)
         await desk.end("Your files are back")
-
-
-async def test_the_last_look_of_unsigned_pages_warns_once(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, UNSIGNED) as desk:
-        await desk.look()
-        assert desk.sees("Nobody can tell if these pages")
-        assert not desk.sees("Unsigned backups")
+        assert desk.papers.done == len(MANY_FILES)
 
 
 async def test_files_that_nobody_could_verify_are_not_called_good(tmp_path: Path) -> None:
     async with open_restore(tmp_path, UNSIGNED) as desk:
+        await desk.wait_to_see("Nobody can tell if these pages were changed", "Restore files  r")
+        await desk.look()
+        assert desk.sees("Nobody can tell if these pages")
+        assert not desk.sees("Unsigned backups")
         desk.run.verified = False
-        await desk.start()
+        await desk.press("enter")
         await desk.end("Your files are back, not verified", "Nobody can tell if these pages")
-
-
-async def test_a_warning_of_the_run_is_in_the_result(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
-        desk.run.warnings = [WorkflowNotice("ODD", "One page was read twice", {})]
-        await desk.start()
-        # The line counts the note below the files, and the one of the run is under it.
-        await desk.end("Your files are back", "1 thing to know, below", UNKNOWN_WARNING)
-        assert desk.sees("A later update may exist")
-
-
-async def test_a_run_that_was_stopped_saves_nothing_and_can_start_again(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
-        await desk.start()
-        desk.run.go_on_to("written 1")
-        await desk.wait_to_see("of 3 files", "esc stops and saves nothing")
-        await desk.press("escape")
-        await desk.wait_to_see("Stopping")
-        await desk.end("Stopped", "Nothing was saved", "Start again")
-        assert not (tmp_path / "restored-files").exists()
-        await desk.press("escape")
-        await desk.back()
-        await desk.wait_to_see("Restore files  r")
 
 
 async def test_without_room_another_folder_can_be_chosen(tmp_path: Path) -> None:

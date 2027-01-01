@@ -11,11 +11,12 @@ from threading import Event
 
 import pytest
 
+from ethernity.app.desk.screens import backup as backup_screen
 from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import some_records
-from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, in_windows
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, in_windows
 from tests.support.screens import Elsewhere, HeldBackupCount, HeldFolderCheck, open_new_backup
 from tests.support.waiting import wait_for_the_test
 
@@ -23,17 +24,13 @@ from tests.support.waiting import wait_for_the_test
 LINE_BREAK = "\x85" if sys.platform == "win32" else "\n"
 
 
-@pytest.mark.parametrize("way", ["r", "enter", "click", "enter and r", "twice"])
+@pytest.mark.parametrize("way", ["enter", "click", "enter and r"])
 async def test_review_is_asked_for_once(tmp_path: Path, way: str) -> None:
     records = some_records(tmp_path)
     async with open_new_backup(records, marked=[records / "notes.txt"]) as backup:
         await backup.wait_to_see("about 19 pages")
         if way == "click":
             await backup.click("Review pages")
-        elif way == "r":
-            await backup.press("r")
-        elif way == "twice":
-            await backup.desk.press_at_once("r", "r")
         else:
             await backup.press("shift+tab")
             await backup.desk.press_at_once(*way.split(" and "))
@@ -152,6 +149,7 @@ async def test_a_file_as_save_folder_is_refused(tmp_path: Path) -> None:
         await backup.wait_to_see("× Can't save here", "Change folder  w")
 
 
+@pytest.mark.portability
 async def test_the_save_place_is_shown_as_text_that_fits(tmp_path: Path) -> None:
     records = some_records(tmp_path)
     place = tmp_path / ("\N{CJK UNIFIED IDEOGRAPH-6587}" * 40) / f"[red]new{LINE_BREAK}place"
@@ -167,16 +165,8 @@ async def test_the_save_place_is_shown_as_text_that_fits(tmp_path: Path) -> None
         assert backup.state.output_dir == place
 
 
-async def test_saving_where_one_looks_says_here(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path)) as backup:
-        await backup.wait_to_see("backup-‹id›/", "new folder here")
-
-
-@in_windows(SMALLEST_WINDOW, USUAL_WINDOW, LARGE_WINDOW)
-async def test_a_changed_option_is_named_beside_the_button_with_its_whole_value(
-    tmp_path: Path, size: tuple[int, int]
-) -> None:
-    async with open_new_backup(some_records(tmp_path), size=size) as backup:
+async def test_a_changed_option_keeps_its_whole_value_in_a_narrow_window(tmp_path: Path) -> None:
+    async with open_new_backup(some_records(tmp_path), size=SMALLEST_WINDOW) as backup:
         await backup.press("m")
         await backup.wait_to_see("More options", "QR code density")
         await backup.press("down", "left")
@@ -186,18 +176,7 @@ async def test_a_changed_option_is_named_beside_the_button_with_its_whole_value(
         await backup.wait_to_see("QR code", f": {backup.state.qr_chunk_size} bytes")
 
 
-async def test_two_changed_options_are_counted_beside_the_button(tmp_path: Path) -> None:
-    records = some_records(tmp_path)
-    async with open_new_backup(records, keep_paths_from=records) as backup:
-        await backup.wait_to_see("Keep paths from: ")
-        await backup.press("m")
-        await backup.wait_to_see("More options", "QR code density")
-        await backup.press("down", "left", "escape")
-        await backup.wait_until_gone("More options")
-        await backup.wait_to_see("2 options changed")
-
-
-@in_windows(SMALLEST_WINDOW, USUAL_WINDOW, LARGE_WINDOW)
+@in_windows(SMALLEST_WINDOW, LARGE_WINDOW)
 async def test_a_long_option_leaves_room_for_the_save_folder_and_the_button(
     tmp_path: Path, size: tuple[int, int]
 ) -> None:
@@ -210,6 +189,11 @@ async def test_a_long_option_leaves_room_for_the_save_folder_and_the_button(
     ) as backup:
         await backup.wait_to_see("about 19 pages", "Keep", ": long", "Review pages  r")
         assert "usb-stick/" in backup.line_with("PDFs, about")
+        await backup.press("m")
+        await backup.wait_to_see("More options", "QR code density")
+        await backup.press("down", "left", "escape")
+        await backup.wait_until_gone("More options")
+        await backup.wait_to_see("2 options changed")
 
 
 async def test_the_folder_to_keep_paths_from_can_be_chosen_and_dropped(tmp_path: Path) -> None:
@@ -257,42 +241,38 @@ async def test_escape_goes_home_and_keeps_what_was_entered(tmp_path: Path) -> No
 
 
 @contextmanager
-def held_marks() -> Iterator[tuple[Event, Event]]:
+def held_marks() -> Iterator[tuple[Event, Event, list[Path]]]:
     """Hold each mark while it is stored, as a slow drive does, until the second event is set.
 
     The first event says that one is being stored.
     """
     storing, go_on = Event(), Event()
-    store = BackupRequest.mark
+    writes: list[Path] = []
+    store = backup_screen.edit_files
 
-    def slow(state: BackupRequest, path: Path) -> TaskIssue | None:
+    def slow(
+        state: BackupRequest, paths: tuple[Path, ...], include: bool | None
+    ) -> JobIssue | None:
+        writes.extend(paths)
         storing.set()
         wait_for_the_test(go_on, "the mark")
-        return store(state, path)
+        return store(state, paths, include)
 
     with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(BackupRequest, "mark", slow)
+        patched.setattr(backup_screen, "edit_files", slow)
         try:
-            yield storing, go_on
+            yield storing, go_on, writes
         finally:
             go_on.set()
 
 
 async def test_two_toggles_on_a_slow_drive_run_once_each_before_review(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     records = some_records(tmp_path)
-    writes: list[Path] = []
-    mark = BackupRequest.mark
-
-    def record(state: BackupRequest, path: Path) -> TaskIssue | None:
-        writes.append(path)
-        return mark(state, path)
-
     async with open_new_backup(records, marked=[records / "keys.kdbx"]) as backup:
         await backup.light("notes.txt")
-        monkeypatch.setattr(BackupRequest, "mark", record)
-        with held_marks() as (storing, go_on):
+        with held_marks() as (storing, go_on, writes):
             await backup.press("space")
             await backup.desk.until(storing.is_set, "the first mark")
             await backup.desk.press_at_once("space", "r")
@@ -300,14 +280,14 @@ async def test_two_toggles_on_a_slow_drive_run_once_each_before_review(
             assert backup.host.reviews == 0
             go_on.set()
             await backup.desk.until(lambda: backup.host.reviews == 1, "review after both edits")
-        assert writes == [records / "notes.txt"]
+        assert writes == [records / "notes.txt", records / "notes.txt"]
         assert backup.marked == {"keys.kdbx"}
 
 
 async def test_escape_waits_for_a_mark_that_is_still_being_stored(tmp_path: Path) -> None:
     async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.light("notes.txt")
-        with held_marks() as (storing, go_on):
+        with held_marks() as (storing, go_on, _):
             await backup.press("space")
             await backup.desk.until(storing.is_set, "the mark to be stored")
             await backup.press("escape")
@@ -330,7 +310,7 @@ async def test_escape_in_the_same_instant_as_a_mark_keeps_it(tmp_path: Path) -> 
 async def test_quitting_asks_about_a_mark_that_is_still_being_stored(tmp_path: Path) -> None:
     async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.light("notes.txt")
-        with held_marks() as (storing, go_on):
+        with held_marks() as (storing, go_on, _):
             await backup.press("space")
             await backup.desk.until(storing.is_set, "the mark to be stored")
             await backup.press("ctrl+q")

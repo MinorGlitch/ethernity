@@ -4,9 +4,9 @@ import hashlib
 import os
 import stat
 from collections.abc import Iterable
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Self, TypedDict
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, PrivateAttr
 
@@ -16,12 +16,11 @@ from ethernity.encoding.framing import FrameType
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.file_summary import display_path
 from ethernity.jobs.shared.inspection import BlockingIssue
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.models import RecoveryInspection
 from ethernity.jobs.shared.recovery.planning import inspect_from_request as inspect_recovery
-from ethernity.jobs.shared.recovery.recovery_inputs import ParsedRecoveryText
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.jobs.shared.source_files import source_files_version
 
 _UNLOCK_ONLY_BLOCKERS = frozenset(
@@ -40,44 +39,18 @@ SourceKind = Literal[
 
 @dataclass(frozen=True, slots=True)
 class SourceSelection:
-    """Immutable user selections. Capturing these performs no filesystem reads."""
+    """Detached source inputs without any separately supplied unlock credentials."""
 
     source_kind: SourceKind
-    backup_folder: Path | None = None
-    scan_paths: tuple[Path, ...] = ()
-    recovery_text_file: Path | None = None
-    payloads_file: Path | None = None
-    auth_text_file: Path | None = None
-    auth_payloads_file: Path | None = None
-    config_path: Path | None = None
-    allow_unsigned: bool = False
-    parsed_text: ParsedRecoveryText | None = field(default=None, repr=False)
-    session: RecoverySession = field(default_factory=RecoverySession, repr=False, compare=False)
+    inputs: RecoveryInputs = field(repr=False)
+    config_path: Path | None
+    allow_unsigned: bool
+    session: RecoverySession = field(repr=False, compare=False)
 
     def snapshot(self) -> SourceAssessmentRequest:
-        """Resolve the current disk revision on the calling thread."""
-        return SourceAssessmentRequest(
-            **{f.name: getattr(self, f.name) for f in fields(SourceSelection)}
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class SourceAssessmentRequest(SourceSelection):
-    """A source selection pinned to file and configuration revisions."""
-
-    key: str = field(init=False)
-
-    def __post_init__(self) -> None:
-        # Distinguish the role of each path, including an empty slot. Identical reviewed
-        # configuration files at different temporary paths must still share a revision.
-        paths = (
-            self.backup_folder,
-            *self.scan_paths,
-            self.recovery_text_file,
-            self.payloads_file,
-            self.auth_text_file,
-            self.auth_payloads_file,
-        )
+        """Pin the source to the current file and configuration revisions."""
+        paths = self.inputs.source_files_by_role
+        # Identical reviewed configuration files at different temporary paths share a revision.
         try:
             config = resolve_config_snapshot_path(self.config_path).read_bytes()
         except OSError as exc:
@@ -85,19 +58,25 @@ class SourceAssessmentRequest(SourceSelection):
         selected = (
             self.source_kind,
             paths,
-            self.parsed_text.text if self.parsed_text else None,
+            self.inputs.recovery_text,
             self.allow_unsigned,
             _files_version(paths),
             hashlib.sha256(config).digest(),
         )
-        object.__setattr__(self, "key", hashlib.sha256(repr(selected).encode()).hexdigest())
+        return SourceAssessmentRequest(self, hashlib.sha256(repr(selected).encode()).hexdigest())
+
+
+@dataclass(frozen=True, slots=True)
+class SourceAssessmentRequest:
+    selection: SourceSelection
+    key: str
 
 
 @dataclass(frozen=True, slots=True)
 class SourceAssessment:
     """Decoded source details and errors found without writing any data."""
 
-    issue: TaskIssue | None = None
+    issue: JobIssue | None = None
     unlock_ready: bool = False
     has_updates: bool = False
 
@@ -108,40 +87,15 @@ class _SourceAssessmentCache:
     assessment: SourceAssessment
 
 
-class RecoveryUnlockRequestFields(TypedDict):
-    passphrase: str | None
-    shard_scan_paths: tuple[Path, ...]
-    shard_payload_files: tuple[Path, ...]
-    auth_text_file: Path | None
-    auth_payloads_file: Path | None
-
-
-class RecoveryTaskState(BaseModel):
+class RecoveryJobRequest(BaseModel):
     """Input selections shared by tasks that read and unlock an existing backup."""
 
-    source_paths: list[Path] = Field(default_factory=list)
+    inputs: RecoveryInputs = Field(default_factory=RecoveryInputs)
     config_path: Path | None = None
-    passphrase: str | None = Field(default=None, repr=False)
-    recovery_documents: list[Path] = Field(default_factory=list)
-    recovery_payload_files: list[Path] = Field(default_factory=list)
     expected_head_doc_hash: str | None = None
-    auth_text_file: Path | None = None
-    auth_payloads_file: Path | None = None
 
     _source_assessment_cache: _SourceAssessmentCache | None = PrivateAttr(default=None)
     _recovery_session: RecoverySession = PrivateAttr(default_factory=RecoverySession)
-
-    def follow_backup(self, number: int) -> None:
-        """Drop what was chosen for another backup. Each one that is opened has its own number."""
-
-    def unlock_request_fields(self) -> RecoveryUnlockRequestFields:
-        return RecoveryUnlockRequestFields(
-            passphrase=self.passphrase,
-            shard_scan_paths=tuple(self.recovery_documents),
-            shard_payload_files=tuple(self.recovery_payload_files),
-            auth_text_file=self.auth_text_file,
-            auth_payloads_file=self.auth_payloads_file,
-        )
 
     @property
     def recovery_session(self) -> RecoverySession:
@@ -154,6 +108,7 @@ class RecoveryTaskState(BaseModel):
         """Check mutable fields once and keep them independent of later progress callbacks."""
 
         snapshot = self.model_validate(self.model_dump(warnings=False), strict=True)
+        snapshot.inputs._parsed_text = self.inputs._parsed_text
         snapshot._recovery_session = self._recovery_session
         snapshot._source_assessment_cache = self._source_assessment_cache
         return snapshot
@@ -161,9 +116,33 @@ class RecoveryTaskState(BaseModel):
     def source_selection(self) -> SourceSelection | None:
         raise NotImplementedError
 
+    def selected_source(
+        self, kind: SourceKind, *, allow_unsigned: bool = False, folder: Path | None = None
+    ) -> SourceSelection:
+        self.inputs.parsed_recovery_text(allow_unsigned=allow_unsigned)
+        inputs = self.inputs.model_copy(
+            update={
+                "source_paths": [folder] if folder is not None else self.inputs.source_paths.copy(),
+                "passphrase": None,
+                "recovery_documents": [],
+                "recovery_payload_files": [],
+            }
+        )
+        return SourceSelection(
+            kind, inputs, self.config_path, allow_unsigned, self.recovery_session
+        )
+
     def source_assessment_request(self) -> SourceAssessmentRequest | None:
         selection = self.source_selection()
         return selection.snapshot() if selection is not None else None
+
+    @property
+    def has_unlock_inputs(self) -> bool:
+        inputs = self.inputs
+        if inputs.passphrase or inputs.recovery_documents or inputs.recovery_payload_files:
+            return True
+        assessment = self.current_source_assessment()
+        return assessment is not None and assessment.unlock_ready
 
     def current_source_assessment(self) -> SourceAssessment | None:
         cache = self._source_assessment_cache
@@ -204,8 +183,8 @@ class RecoveryTaskState(BaseModel):
 
     def source_assessment_issues(
         self,
-        issues: tuple[TaskIssue, ...] | list[TaskIssue],
-    ) -> tuple[TaskIssue, ...]:
+        issues: tuple[JobIssue, ...] | list[JobIssue],
+    ) -> tuple[JobIssue, ...]:
         """Append the current source issue without duplicating an existing task issue."""
 
         merged = list(issues)
@@ -216,43 +195,19 @@ class RecoveryTaskState(BaseModel):
         return tuple(merged)
 
 
-class ContentRecoveryTaskState(RecoveryTaskState):
+class ContentRecoveryJobRequest(RecoveryJobRequest):
     """Recovery tasks supporting scanned pages, fallback text, and exported payloads."""
-
-    recovery_text: str | None = Field(default=None, repr=False)
-    recovery_text_file: Path | None = None
-    payloads_file: Path | None = None
-    _parsed_text: ParsedRecoveryText | None = PrivateAttr(default=None)
-
-    def validated_snapshot(self) -> Self:
-        snapshot = super().validated_snapshot()
-        snapshot._parsed_text = self._parsed_text
-        return snapshot
-
-    def parsed_recovery_text(self, *, allow_unsigned: bool = False) -> ParsedRecoveryText:
-        parsed = self._parsed_text
-        if parsed is None or (parsed.text, parsed.allow_unsigned) != (
-            self.recovery_text,
-            allow_unsigned,
-        ):
-            parsed = ParsedRecoveryText.parse(self.recovery_text, allow_unsigned=allow_unsigned)
-            self._parsed_text = parsed
-        return parsed
-
-    @property
-    def external_recovery_text_file(self) -> Path | None:
-        return self.recovery_text_file if not self.recovery_text else None
 
     def recovery_text_issues(
         self, code: str, *, allow_unsigned: bool = False
-    ) -> tuple[TaskIssue, ...]:
+    ) -> tuple[JobIssue, ...]:
         if (
-            not self.recovery_text
-            or self.parsed_recovery_text(allow_unsigned=allow_unsigned).error is None
+            not self.inputs.recovery_text
+            or self.inputs.parsed_recovery_text(allow_unsigned=allow_unsigned).error is None
         ):
             return ()
         return (
-            TaskIssue(
+            JobIssue(
                 code=code,
                 message="Pasted recovery text is not valid recovery text.",
                 section="source",
@@ -264,62 +219,37 @@ class ContentRecoveryTaskState(RecoveryTaskState):
 
     def content_source_selection(self, *, allow_unsigned: bool) -> SourceSelection | None:
         kinds: list[SourceKind] = []
-        if self.source_paths:
+        if self.inputs.source_paths:
             kinds.append("scanned_pages")
-        if self.recovery_text:
+        if self.inputs.recovery_text:
             kinds.append("recovery_text")
-        if self.recovery_text_file is not None:
+        if self.inputs.recovery_text_file is not None:
             kinds.append("recovery_text")
-        if self.payloads_file is not None:
+        if self.inputs.payloads_file is not None:
             kinds.append("payload_files")
         if not kinds:
             return None
-        return SourceSelection(
-            source_kind=kinds[0] if len(kinds) == 1 else "recovery_inputs",
-            scan_paths=tuple(self.source_paths),
-            recovery_text_file=self.recovery_text_file,
-            payloads_file=self.payloads_file,
-            auth_text_file=self.auth_text_file,
-            auth_payloads_file=self.auth_payloads_file,
-            config_path=self.config_path,
-            allow_unsigned=allow_unsigned,
-            parsed_text=self.parsed_recovery_text(allow_unsigned=allow_unsigned),
-            session=self.recovery_session,
+        return self.selected_source(
+            kinds[0] if len(kinds) == 1 else "recovery_inputs", allow_unsigned=allow_unsigned
         )
-
-
-def folder_or_scans_source_selection(
-    *,
-    backup_folder: Path | None,
-    scan_paths: list[Path] | tuple[Path, ...],
-    config_path: Path | None = None,
-    auth_text_file: Path | None = None,
-    auth_payloads_file: Path | None = None,
-    session: RecoverySession | None = None,
-) -> SourceSelection | None:
-    """Normalize the folder-or-scans source shape used by maintenance tasks."""
-
-    paths = tuple(scan_paths)
-    if (backup_folder is not None) == bool(paths):
-        return None
-    return SourceSelection(
-        source_kind="backup_folder" if backup_folder is not None else "scanned_pages",
-        backup_folder=backup_folder,
-        scan_paths=paths,
-        auth_text_file=auth_text_file,
-        auth_payloads_file=auth_payloads_file,
-        config_path=config_path,
-        session=session or RecoverySession(),
-    )
 
 
 def assess_source_request(request: SourceAssessmentRequest) -> SourceAssessment:
     """Inspect source documents through the existing recovery and extension planners."""
 
     try:
-        _require_permission(request)
+        selection = request.selection
+        parsed = selection.inputs._parsed_text
+        if parsed is not None and parsed.allow_unsigned != selection.allow_unsigned:
+            raise ValueError("Parsed recovery text does not match the current policy.")
+        _require_permission(selection.inputs)
         with recovery_kdf_budget():
-            inspection = inspect_recovery(_recovery_request(request), session=request.session)
+            inspection = inspect_recovery(
+                selection.inputs,
+                config_path=selection.config_path,
+                allow_unsigned=selection.allow_unsigned,
+                session=selection.session,
+            )
             return _assessment_from_recovery(inspection)
     except PermissionError as exc:
         name = display_path(exc.filename) if exc.filename else "these files"
@@ -355,31 +285,13 @@ def require_access(*paths: Path | None) -> None:
             path.open("rb").close()
 
 
-def _require_permission(request: SourceAssessmentRequest) -> None:
+def _require_permission(inputs: RecoveryInputs) -> None:
     try:
-        require_access(request.backup_folder, *request.scan_paths)
+        require_access(*inputs.source_paths)
     except PermissionError:
         raise
     except OSError:
         return  # The core has its own words for a file that is gone or damaged.
-
-
-def _recovery_request(request: SourceAssessmentRequest) -> RecoveryRequest:
-    frames = ()
-    if parsed := request.parsed_text:
-        if parsed.allow_unsigned != request.allow_unsigned:
-            raise ValueError("Parsed recovery text does not match the current policy.")
-        frames = parsed.require_frames()
-    return RecoveryRequest(
-        config_path=request.config_path,
-        frames=frames,
-        recovery_text_file=request.recovery_text_file,
-        payloads_file=request.payloads_file,
-        scan_paths=(request.backup_folder,) if request.backup_folder else request.scan_paths,
-        auth_text_file=request.auth_text_file,
-        auth_payloads_file=request.auth_payloads_file,
-        allow_unsigned=request.allow_unsigned,
-    )
 
 
 def _assessment_from_recovery(inspection: RecoveryInspection) -> SourceAssessment:
@@ -394,11 +306,11 @@ def _assessment_from_recovery(inspection: RecoveryInspection) -> SourceAssessmen
     )
 
 
-def _first_source_issue(blockers: tuple[BlockingIssue, ...]) -> TaskIssue | None:
+def _first_source_issue(blockers: tuple[BlockingIssue, ...]) -> JobIssue | None:
     blocker = next((item for item in blockers if item.code not in _UNLOCK_ONLY_BLOCKERS), None)
     if blocker is None:
         return None
-    return TaskIssue(
+    return JobIssue(
         code=blocker.code or "SOURCE_ASSESSMENT_FAILED",
         message=blocker.message or "The selected backup source is not usable.",
         section="source",
@@ -407,7 +319,7 @@ def _first_source_issue(blockers: tuple[BlockingIssue, ...]) -> TaskIssue | None
 
 def _failed_assessment(*, code: str, message: str) -> SourceAssessment:
     return SourceAssessment(
-        issue=TaskIssue(
+        issue=JobIssue(
             code=code,
             message=message or "The selected backup source could not be assessed.",
             section="source",

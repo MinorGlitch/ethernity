@@ -16,9 +16,9 @@ from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.restore.service import RestoreRequest
 from ethernity.jobs.shared.inspection import BlockingIssue
 from ethernity.jobs.shared.recovery import source_assessment
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.models import RecoveryUnlockStatus
 from ethernity.jobs.shared.recovery.source_state import LoadedRecoverySource
-from ethernity.jobs.shared.requests import RecoveryRequest
 from tests.support.backups import frame
 
 FRAME = frame(doc_id=b"\x12" * 8)
@@ -47,25 +47,29 @@ def _inspection(*issues: BlockingIssue) -> SimpleNamespace:
 def test_a_locked_backup_is_identified_and_is_no_problem(monkeypatch: pytest.MonkeyPatch) -> None:
     inspection = _inspection(BlockingIssue("PASSPHRASE_REQUIRED", "unlock later"))
     monkeypatch.setattr(source_assessment, "inspect_recovery", lambda *_, **__: inspection)
-    assessment = RestoreRequest(source_paths=[Path("backup.pdf")]).assess_source()
+    assessment = RestoreRequest(
+        inputs=RecoveryInputs(source_paths=[Path("backup.pdf")])
+    ).assess_source()
 
     assert assessment is not None
     assert assessment.issue is None
 
 
 def test_every_kind_of_source_is_read_together(monkeypatch: pytest.MonkeyPatch) -> None:
-    requests: list[RecoveryRequest] = []
+    requests: list[RecoveryInputs] = []
 
-    def inspect(request: RecoveryRequest, **_options: object) -> SimpleNamespace:
+    def inspect(request: RecoveryInputs, **_options: object) -> SimpleNamespace:
         requests.append(request)
         return _inspection()
 
     monkeypatch.setattr(source_assessment, "inspect_recovery", inspect)
     state = RestoreRequest(
-        source_paths=[Path("renamed.pdf")],
-        recovery_text=encode_zbase32(encode_frame(FRAME)),
-        recovery_text_file=Path("transcribed.txt"),
-        payloads_file=Path("payloads.txt"),
+        inputs=RecoveryInputs(
+            source_paths=[Path("renamed.pdf")],
+            recovery_text=encode_zbase32(encode_frame(FRAME)),
+            recovery_text_file=Path("transcribed.txt"),
+            payloads_file=Path("payloads.txt"),
+        ),
     )
 
     assessment = state.assess_source()
@@ -73,8 +77,8 @@ def test_every_kind_of_source_is_read_together(monkeypatch: pytest.MonkeyPatch) 
     assert assessment is not None
     assert assessment.issue is None
     (request,) = requests
-    assert request.scan_paths == (Path("renamed.pdf"),)
-    assert request.frames == (FRAME,)
+    assert request.source_paths == [Path("renamed.pdf")]
+    assert request.parsed_recovery_text().require_frames() == (FRAME,)
     assert request.recovery_text_file == Path("transcribed.txt")
     assert request.payloads_file == Path("payloads.txt")
 
@@ -83,28 +87,31 @@ def test_replacement_source_tracks_the_signature_file_and_its_role(tmp_path: Pat
     signature = tmp_path / "signature.txt"
     signature.write_bytes(b"first")
     state = ReplacementRecoveryRequest(
-        source_paths=[tmp_path / "backup.pdf"], auth_text_file=signature
+        inputs=RecoveryInputs(source_paths=[tmp_path / "backup.pdf"], auth_text_file=signature)
     )
     request = state.source_assessment_request()
     assert request is not None
-    assert request.auth_text_file == signature
-    assert not request.allow_unsigned
+    assert request.selection.inputs.auth_text_file == signature
+    assert not request.selection.allow_unsigned
     assert state.store_source_assessment(request, source_assessment.SourceAssessment())
 
-    state.auth_text_file = None
-    state.auth_payloads_file = signature
+    state.inputs.auth_text_file = None
+    state.inputs.auth_payloads_file = signature
     assert state.current_source_assessment() is None
 
     request = state.source_assessment_request()
     assert request is not None
-    assert request.auth_payloads_file == signature
+    assert request.selection.inputs.auth_payloads_file == signature
     assert state.store_source_assessment(request, source_assessment.SourceAssessment())
     signature.write_bytes(b"new signature")
     assert state.current_source_assessment() is None
 
 
 def test_a_stricter_policy_rejects_reuse_of_previously_parsed_unsigned_text() -> None:
-    state = RestoreRequest(recovery_text=encode_zbase32(encode_frame(FRAME)), allow_unsigned=True)
+    state = RestoreRequest(
+        inputs=RecoveryInputs(recovery_text=encode_zbase32(encode_frame(FRAME))),
+        allow_unsigned=True,
+    )
     selection = state.source_selection()
     assert selection is not None
     assessment = source_assessment.assess_source_request(
@@ -122,11 +129,10 @@ def test_a_problem_of_the_source_stops_the_task_until_the_source_changes(
     )
     monkeypatch.setattr(source_assessment, "inspect_recovery", lambda *_, **__: inspection)
     state = AddFilesRequest(
-        source_paths=[Path("renamed-root.pdf")],
+        inputs=RecoveryInputs(source_paths=[Path("renamed-root.pdf")], passphrase="secret"),
         output_dir=Path("update-out"),
         allow_stale_head=True,
         input_paths=[Path("new.txt")],
-        passphrase="secret",
     )
     assert state.issues() == ()
 
@@ -135,7 +141,7 @@ def test_a_problem_of_the_source_stops_the_task_until_the_source_changes(
         ("MAIN_DOCUMENTS_INVALID", "source")
     ]
 
-    state.source_paths = [Path("different-scan.png")]
+    state.inputs.source_paths = [Path("different-scan.png")]
     assert state.current_source_assessment() is None
     assert state.issues() == ()
 
@@ -160,16 +166,14 @@ def test_a_source_that_was_never_assessed_is_not_looked_at_to_check_a_task(
     looks: list[tuple[Path | None, ...]],
 ) -> None:
     update = AddFilesRequest(
-        source_paths=[Path("backup.pdf")],
+        inputs=RecoveryInputs(source_paths=[Path("backup.pdf")], passphrase="secret"),
         output_dir=Path("update-out"),
         allow_stale_head=True,
         input_paths=[Path("new.txt")],
-        passphrase="secret",
     )
     restore = RestoreRequest(
-        source_paths=[Path("backup.pdf")],
+        inputs=RecoveryInputs(source_paths=[Path("backup.pdf")], passphrase="secret"),
         output_path=Path("restored"),
-        passphrase="secret",
     )
 
     for state in (update, restore):
@@ -185,7 +189,9 @@ def test_an_assessed_source_is_still_looked_at_each_time_it_is_asked_for(
     monkeypatch.setattr(source_assessment, "inspect_recovery", lambda *_, **__: _inspection())
     page = tmp_path / "backup.png"
     page.write_bytes(b"first")
-    state = RestoreRequest(source_paths=[page], output_path=tmp_path / "restored")
+    state = RestoreRequest(
+        inputs=RecoveryInputs(source_paths=[page]), output_path=tmp_path / "restored"
+    )
     state.assess_source()
     assert state.current_source_assessment() is not None
 
@@ -204,8 +210,7 @@ def test_a_source_that_takes_too_much_work_to_unlock_stops_restore(
 
     monkeypatch.setattr(source_assessment, "inspect_recovery", refuse)
     state = RestoreRequest(
-        source_paths=[tmp_path / "backup.pdf"],
-        passphrase="test passphrase",
+        inputs=RecoveryInputs(source_paths=[tmp_path / "backup.pdf"], passphrase="test passphrase"),
         output_path=tmp_path / "output",
     )
     assert state.issues() == ()

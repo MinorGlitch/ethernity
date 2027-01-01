@@ -8,8 +8,8 @@ import click
 from pydantic import BaseModel, ValidationError
 
 from ethernity.crypto.age_runtime import AgeError
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
-from ethernity.jobs.shared.defaults import state_from_saved_defaults
+from ethernity.jobs.add_files.errors import AddFilesError
+from ethernity.jobs.defaults import request_from_saved_defaults
 from ethernity.qr.scan import QrScanError
 from ethernity.run.context import RunContext
 from ethernity.security.resource_worker import DisposableWorkerError
@@ -26,7 +26,7 @@ def request_with_defaults(
         raise run.settings
     explicit = {name: value for name, value in options.items() if value is not None}
     explicit["config_path"] = run.config_path
-    return state_from_saved_defaults(request_type, explicit, run.settings.values, run.config_path)
+    return request_from_saved_defaults(request_type, explicit, run.settings.values, run.config_path)
 
 
 @contextmanager
@@ -40,7 +40,7 @@ def command_errors() -> Iterator[None]:
     except (
         ValueError,
         OSError,
-        AddFilesWorkflowError,
+        AddFilesError,
         AgeError,
         QrScanError,
         DisposableWorkerError,

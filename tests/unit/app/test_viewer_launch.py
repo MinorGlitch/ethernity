@@ -54,6 +54,7 @@ def test_launcher_status_decides_whether_opening_failed(
     assert next(launchers, "all started") == "all started"
 
 
+@pytest.mark.portability
 @pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX launcher script")
 def test_open_viewer_is_not_waited_for_or_allowed_to_write_to_the_terminal(
     monkeypatch, tmp_path, capfd

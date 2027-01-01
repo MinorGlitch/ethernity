@@ -22,12 +22,11 @@ the commands of the app when a test asks for the first one.
 
 from __future__ import annotations
 
-import io
 import os
 import shlex
 import sys
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -65,19 +64,6 @@ def home_environment(home: Path) -> dict[str, str]:
     return environment
 
 
-@contextmanager
-def temp_env(overrides: dict[str, str], *, clear: bool = False):
-    with mock.patch.dict(os.environ, overrides, clear=clear):
-        yield
-
-
-def build_cli_env(*, overrides: dict[str, str] | None = None) -> dict[str, str]:
-    env = os.environ.copy()
-    if overrides:
-        env.update(overrides)
-    return env
-
-
 def cli_subprocess_timeout_seconds() -> float:
     raw = os.environ.get("ETHERNITY_TEST_CLI_TIMEOUT_SECONDS")
     if raw is None:
@@ -87,14 +73,6 @@ def cli_subprocess_timeout_seconds() -> float:
     except ValueError:
         return 300.0
     return timeout if timeout > 0 else 300.0
-
-
-@contextmanager
-def suppress_output():
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    with redirect_stdout(stdout), redirect_stderr(stderr):
-        yield
 
 
 def run_command(
@@ -115,48 +93,54 @@ def run_command(
     from ethernity.run.cli import cli
 
     words = [str(arg) for arg in args]
-    result = CliRunner().invoke(cli, words, input=input, env=env)
-    if result.exit_code != expect:
-        raise AssertionError(_wrong_ending(words, result, expect)) from _defect(result)
+    result = CliRunner(catch_exceptions=False).invoke(cli, words, input=input, env=env)
+    assert result.exit_code == expect, (
+        f"ethernity run {shlex.join(words)} ended with exit code {result.exit_code}, "
+        f"not {expect}\n{result.output}"
+    )
     return result
 
 
-def _wrong_ending(words: list[str], result: Result, expect: int) -> str:
-    return (
-        f"ethernity run {shlex.join(words)}\n"
-        f"ended with exit code {result.exit_code}, not {expect}\n"
-        f"exception: {result.exception!r}\n"
-        f"output:\n{result.output}"
+def backup_folder(records: Path, destination: Path, *options: str) -> Path:
+    """Create a real backup of records for a desk workflow and return its printed folder."""
+    run_command(
+        [
+            "backup",
+            "--input-dir",
+            records,
+            "--base-dir",
+            records,
+            "--output-dir",
+            destination,
+            *options,
+            "--yes",
+        ]
     )
+    [backup] = destination.glob("backup-*")
+    return backup
 
 
-def _defect(result: Result) -> BaseException | None:
-    """The error whose traceback says more than the output. Click ends commands with SystemExit."""
-
-    return None if isinstance(result.exception, SystemExit) else result.exception
-
-
-def asked_of_the_task(
-    monkeypatch: pytest.MonkeyPatch,
-    module: str,
-    args: Sequence[str | Path],
-    *,
+def capture_request(
+    command: str,
+    *options: str | Path,
+    config: Path | None = None,
     input: str | None = None,
     expect: int = 0,
 ) -> tuple[Result, Any]:
-    """Run a command up to its task, and give back the state that the task would have run with.
-
-    ``module`` is the one of ``ethernity.run.commands`` that holds the command. The state is
-    ``None`` when the command ended before it asked for the task.
-    """
+    """Stop at review and return the CLI result and request, or None for a refusal before review."""
     __tracebackhide__ = True
-    states: list[Any] = []
-    monkeypatch.setattr(
-        f"ethernity.run.commands.{module}._confirm_{module}",
-        lambda state, **_options: states.append(state),
-    )
-    result = run_command(args, input=input, expect=expect)
-    return result, (states[0] if states else None)
+    module = "kit" if command == "print-kit" else command.replace("-", "_")
+    args = [command, *options]
+    if config is not None:
+        args = ["--config", config, *args]
+    with mock.patch(
+        f"ethernity.run.commands.{module}._confirm_{module}", return_value=None
+    ) as review:
+        result = run_command(args, input=input, expect=expect)
+    if not review.called:
+        return result, None
+    review.assert_called_once()
+    return result, review.call_args.args[0]
 
 
 # For a test that closes a folder with its rights. Windows keeps such a folder open, and so does
@@ -183,13 +167,10 @@ def locked_folder(parent: Path) -> Iterator[Path]:
 
 __all__ = [
     "app_folders",
-    "asked_of_the_task",
-    "build_cli_env",
+    "capture_request",
     "cli_subprocess_timeout_seconds",
     "home_environment",
     "locked_folder",
     "needs_folder_rights",
     "run_command",
-    "suppress_output",
-    "temp_env",
 ]

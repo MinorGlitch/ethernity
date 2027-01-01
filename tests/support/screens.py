@@ -28,11 +28,13 @@ from textual.widgets import Label
 
 from ethernity.app.desk import setup as setup_screen
 from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.backup_edits import edit_files
 from ethernity.app.desk.execution.progress import KeyTest, TellKeyTest
 from ethernity.app.desk.execution.recovery_check import (
     GeneratedRecoveryCheckRequest,
     GeneratedRecoveryCheckResult,
 )
+from ethernity.app.desk.file_scan import measure_inputs
 from ethernity.app.desk.pictures.page import Document
 from ethernity.app.desk.pictures.press import KeyTestPicture, TestFacts
 from ethernity.app.desk.pictures.scan import ScanFacts, ScanPicture
@@ -72,8 +74,7 @@ from ethernity.jobs.kit.service import (
     look_at_kit_place,
 )
 from ethernity.jobs.shared.events import Phase, emit_finalizing, report
-from ethernity.jobs.shared.file_scan import measure_inputs
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.output_checks import check_save_folder
 from ethernity.jobs.shared.recovery.session import RecoverySession
 from ethernity.render.types import ShardPosition
@@ -141,7 +142,7 @@ class HeldFolderCheck:
         self.end = Event()
         self._only = only
 
-    def __call__(self, folder: Path) -> TaskIssue | None:
+    def __call__(self, folder: Path) -> JobIssue | None:
         if self._only in (None, folder):
             wait_for_the_test(self.end, "the look at the save folder")
         return check_save_folder(folder)
@@ -192,23 +193,10 @@ class NewBackup(OpenDialog):
         return {path.name for path in self.state.marked}
 
     async def light(self, name: str) -> None:
-        """Go down the list to a file or folder. It has to be there."""
-        await self.press("home")
-        for _ in range(50):
-            if self.lit == name:
-                return
-            await self.press("down")
-        raise AssertionError(f"{name!r} is not in the list. Screen:\n{self.desk.text}")
+        await self.desk.light(name)
 
     async def mark(self, *names: str) -> None:
-        """Mark files and folders, or take their marks away, and wait for it."""
-        for name in names:
-            before = self.state.marked
-            await self.light(name)
-            await self.press("space")
-            await self.desk.until(
-                lambda before=before: self.state.marked != before, f"the mark of {name!r}"
-            )
+        await self.desk.mark(*names)
 
     async def click_again(self, words: str) -> None:
         """Click on the loud button once more. Just after a click it takes no other one."""
@@ -247,7 +235,7 @@ async def open_new_backup(
     save_in: Path | None = None,
     keep_paths_from: Path | None = None,
     count: Callable[[BackupRequest], BackupCount] | None = made_up_backup_count,
-    check_folder: Callable[[Path], TaskIssue | None] = check_save_folder,
+    check_folder: Callable[[Path], JobIssue | None] = check_save_folder,
     open_pdfs: Callable[[tuple[Path, ...]], None] | None = None,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[NewBackup]:
@@ -256,10 +244,9 @@ async def open_new_backup(
     Without a ``count`` the screen counts as it does for a user.
     """
     host = BackupHost()
-    for path in marked:
-        host.tasks.backup.mark(path)
+    edit_files(host.tasks.backup, tuple(marked), True)
     host.tasks.backup.output_dir = save_in
-    host.tasks.backup.set_base_dir(keep_paths_from)
+    host.tasks.backup.base_dir = keep_paths_from
     counting = (
         nullcontext()
         if count is None

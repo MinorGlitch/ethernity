@@ -16,6 +16,7 @@ from textual.containers import Horizontal, Vertical
 from textual.reactive import reactive
 from textual.widgets import ContentSwitcher, Input, Label, ProgressBar, Tree
 
+from ethernity.app.desk import file_scan
 from ethernity.app.desk.file_rows import (
     FileRow,
     format_size,
@@ -24,6 +25,7 @@ from ethernity.app.desk.file_rows import (
     measured_row,
     with_shares,
 )
+from ethernity.app.desk.file_scan import InputMeasure, files_in, measure_input
 from ethernity.app.desk.printing.page_plan import BackupCount
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.app.desk.widgets.dialogs import NO_CODES
@@ -32,7 +34,6 @@ from ethernity.app.path_selection import picker_root
 from ethernity.core.bounds import MAX_MANIFEST_FILES
 from ethernity.core.execution_control import ExecutionControl
 from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.shared.file_scan import InputMeasure, files_in, measure_input
 from ethernity.jobs.shared.file_summary import display_path, format_count
 
 Folders = Mapping[str, tuple[FileRow, ...]]
@@ -79,7 +80,7 @@ def marked_rows(
     sizes: Mapping[str, InputMeasure],
 ) -> dict[str, tuple[FileRow, ...]]:
     """Compare file sizes across all open folders, keeping each row under its parent."""
-    marks = request.mark_lookup()
+    marks = file_scan.MarkLookup(request.marked)
     problem = count.measure.problem if count and count.measure else None
     affected = set(count.problem_paths) if problem and count else set()
 
@@ -174,7 +175,7 @@ class FilePane(Vertical):
     @work(exclusive=True, group="measure")
     async def measure_folders(self) -> None:
         """Never scan a whole home directory just because it is visible."""
-        lookup = self.tasks.backup.mark_lookup()
+        lookup = file_scan.MarkLookup(self.tasks.backup.marked)
         control = ExecutionControl()
         for rows in tuple(self.opened.values()):
             for row in rows:

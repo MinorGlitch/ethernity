@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.encoding.framing import Frame
-from ethernity.jobs.shared.recovery.recovery_inputs import (
+from ethernity.app.desk.opening.sheets import (
     CheckedSheet,
     SheetsIn,
     SheetTarget,
     check_sheets,
     count_sheets,
 )
+from ethernity.encoding.framing import Frame
 from tests.support.backups import SmallBackup, small_backup
 
 
@@ -65,7 +65,6 @@ def test_with_too_few_sheets_it_says_which_ones_help(backup: SmallBackup) -> Non
     assert count.missing == 1
     assert count.others == (2, 3)
     assert count.words == "1 more shard needed: 2 or 3"
-    assert count.shard_words == "1 more shard needed: 2 or 3"
 
 
 def test_the_same_sheet_twice_counts_once(backup: SmallBackup) -> None:
@@ -123,7 +122,6 @@ def test_signing_key_sheets_are_counted_on_their_own(backup: SmallBackup) -> Non
     assert sheets[1].words == "Signing-key shard 1 of 2"
     assert signing is not None
     assert signing.words == "1 more signing-key shard needed: 2"
-    assert signing.shard_words == "1 more signing-key shard needed: 2"
 
 
 def test_a_sheet_that_can_not_be_read_says_so(backup: SmallBackup) -> None:

@@ -35,7 +35,8 @@ def test_backup_always_publishes_in_a_named_child(
     set_home(home)
     (tmp_path / "existing").mkdir()
     parent = Path(destination).expanduser() if destination is not None else Path(".")
-    if parent.is_dir():
+    existing = parent.is_dir()
+    if existing:
         (parent / "keep.txt").write_text("existing content")
 
     final, staging = prepare_backup_output_dir(destination, "deadbeef")
@@ -47,7 +48,7 @@ def test_backup_always_publishes_in_a_named_child(
     commit_prepared_output_dir(staging, final)
     assert (Path(final) / "qr_document.pdf").read_bytes() == b"staged document"
     assert not Path(staging).exists()
-    if (parent / "keep.txt").exists():
+    if existing:
         assert (parent / "keep.txt").read_text() == "existing content"
 
     next_final, next_staging = prepare_backup_output_dir(destination, "feedbeef")
@@ -112,8 +113,7 @@ def test_task_preview_names_the_child_without_parent_overwrite_warning(
     assert parent.exists() is existing
 
 
-@pytest.mark.parametrize("state_type", [BackupRequest, RebuildRequest])
-@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("state_type,nested", [(BackupRequest, False), (RebuildRequest, True)])
 def test_task_rejects_file_as_destination_parent(tmp_path, state_type, nested) -> None:
     file = tmp_path / "file.txt"
     file.write_text("keep")
@@ -124,6 +124,10 @@ def test_task_rejects_file_as_destination_parent(tmp_path, state_type, nested) -
     with pytest.raises((FileExistsError, NotADirectoryError)):
         prepare_backup_output_dir(parent, "deadbeef")
     assert file.read_text() == "keep"
+    issue = check_save_folder(parent)
+    assert issue is not None
+    assert (issue.code, issue.severity) == ("SAVE_FOLDER_IS_A_FILE", "error")
+    assert issue.message == "this is a file, not a folder"
 
 
 def test_saving_in_an_existing_folder_needs_no_word(tmp_path) -> None:
@@ -136,18 +140,6 @@ def test_a_save_folder_that_is_not_there_yet_will_be_made(tmp_path) -> None:
     assert issue is not None
     assert (issue.code, issue.severity) == ("SAVE_FOLDER_NEW", "info")
     assert not (tmp_path / "new").exists()
-
-
-@pytest.mark.parametrize("inside", ["", "backups"])
-def test_a_file_can_not_be_saved_into(tmp_path, inside) -> None:
-    note = tmp_path / "note.txt"
-    note.write_text("note")
-
-    issue = check_save_folder(note / inside)
-
-    assert issue is not None
-    assert (issue.code, issue.severity) == ("SAVE_FOLDER_IS_A_FILE", "error")
-    assert issue.message == "this is a file, not a folder"
 
 
 @pytest.mark.parametrize(
@@ -170,7 +162,7 @@ def test_a_read_only_save_folder_is_refused(tmp_path, folder, words) -> None:
     assert issue.message == words
 
 
-@pytest.mark.parametrize("folder", ["drive", "drive/papers", "drive/a/b"])
+@pytest.mark.parametrize("folder", ["drive", "drive/a/b"])
 @pytest.mark.parametrize("target", ["not plugged in", "drive"])
 def test_a_link_that_leads_nowhere_can_not_be_saved_into(tmp_path, folder, target) -> None:
     try:

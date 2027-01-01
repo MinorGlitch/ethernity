@@ -5,11 +5,13 @@ from __future__ import annotations
 from ethernity.app.desk.execution.recovery_check import GeneratedRecoveryCheckRequest
 from ethernity.app.desk.execution.review import ReviewedTask
 from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
+from ethernity.app.desk.opening.sheets import SheetCount, count_sheets
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import AddFilesExecutionResult
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.backup_facts import BackupResult
-from ethernity.jobs.shared.recovery.recovery_inputs import SheetCount, count_sheets
-from ethernity.jobs.shared.requests import RecoveryRequest
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 
 
 def generated_recovery_request(
@@ -17,24 +19,18 @@ def generated_recovery_request(
     result: BackupResult | AddFilesExecutionResult,
 ) -> GeneratedRecoveryCheckRequest:
     state = reviewed.state_snapshot
-    ancestry = None
-    if isinstance(state, AddFilesRequest):
-        ancestry = RecoveryRequest(
-            frames=state.parsed_recovery_text().require_frames(),
-            recovery_text_file=state.recovery_text_file if not state.recovery_text else None,
-            payloads_file=state.payloads_file,
-            scan_paths=tuple(state.source_paths),
-            shard_scan_paths=tuple(state.recovery_documents),
-            shard_payload_files=tuple(state.recovery_payload_files),
-            auth_text_file=state.auth_text_file,
-            auth_payloads_file=state.auth_payloads_file,
-        )
+    ancestry = state.inputs if isinstance(state, AddFilesRequest) else RecoveryInputs()
+    passphrase = None
+    if isinstance(state, BackupRequest):
+        passphrase = state.passphrase
+    elif isinstance(state, RebuildRequest):
+        passphrase = state.inputs.passphrase
     return GeneratedRecoveryCheckRequest(
         documents=result.recovery_check_paths,
-        passphrase=getattr(state, "passphrase", None),
+        passphrase=passphrase,
         config_path=state.config_path,
         expected_head_doc_hash=_result_head(result),
-        base_request=ancestry,
+        base_inputs=ancestry,
     )
 
 
@@ -47,7 +43,7 @@ def older_sheets_of(state: AddFilesRequest, snapshot: OpenBackupSnapshot) -> She
 
     if not snapshot.versions:
         return None
-    files = {*state.recovery_documents, *state.recovery_payload_files}
+    files = {*state.inputs.recovery_documents, *state.inputs.recovery_payload_files}
     sheets = tuple(sheet for sheet in snapshot.sheets if sheet.file is None or sheet.file in files)
     original = snapshot.versions[0].fingerprint
     return count_sheets(sheets, "passphrase", belonging_to=original) if original else None

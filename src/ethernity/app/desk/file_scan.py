@@ -11,6 +11,7 @@ from typing import Literal
 
 from ethernity.core.bounds import MAX_DECOMPRESSED_PAYLOAD_BYTES, MAX_MANIFEST_FILES
 from ethernity.core.execution_control import cancellation_point
+from ethernity.jobs.shared.file_summary import absolute_path
 
 MarkState = Literal["yes", "part", "no"]
 InputProblem = Literal["too_large", "too_many_files", "missing", "link", "unreadable", "empty"]
@@ -41,15 +42,6 @@ class ScannedFile:
     path: Path
     size: int = 0
     problem: InputProblem | None = None
-
-
-def absolute_path(path: Path) -> Path:
-    """Return the full path without looking at the disk, so links in it stay as they are.
-
-    A home folder of somebody who isn't there ("~nobody") is taken for an ordinary name.
-    """
-
-    return Path(os.path.abspath(os.path.expanduser(path)))
 
 
 class MarkLookup:

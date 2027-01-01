@@ -150,29 +150,21 @@ async def test_a_see_through_desk_leaves_only_the_ground_out(
         assert without and without <= with_ground - {ground}
 
 
-async def test_a_dialog_darkens_the_desk_and_not_the_terminal(tmp_path: Path) -> None:
-    async def colours(*, see_through: bool) -> set[str]:
+async def test_stacked_dialogs_darken_only_the_desk(tmp_path: Path) -> None:
+    async def backgrounds(see_through: bool) -> tuple[set[str], set[str]]:
         async with _themed(tmp_path, "ethernity", see_through=see_through) as desk:
             await desk.until(lambda: desk.fan is not None, "the papers")
             desk.tasks.kit.output_path = tmp_path / "kit.pdf"
             await desk.press("ctrl+c")
             await desk.until(lambda: desk.sees("Quit"), "the question")
             await desk.settle()
-            return _behind(desk)
-
-    assert await colours(see_through=True) == await colours(see_through=False) - {"#0e1017"}
-
-
-async def test_a_dialog_over_a_dialog_leaves_only_the_ground_out(tmp_path: Path) -> None:
-    async def colours(*, see_through: bool) -> set[str]:
-        async with _themed(tmp_path, "ethernity", see_through=see_through) as desk:
-            await desk.until(lambda: desk.fan is not None, "the papers")
-            for losses in (4, 1):
-                await desk.show(QuitDialog([("New backup", "its files")] * losses))
+            first = _behind(desk)
+            await desk.show(QuitDialog([("New backup", "its files")]))
             await desk.settle()
-            return _behind(desk)
+            return first, _behind(desk)
 
-    assert await colours(see_through=True) == await colours(see_through=False) - {"#0e1017"}
+    solid, stacked = await backgrounds(False)
+    assert await backgrounds(True) == (solid - {"#0e1017"}, stacked - {"#0e1017"})
 
 
 async def test_a_desk_without_colours_can_be_see_through_too(

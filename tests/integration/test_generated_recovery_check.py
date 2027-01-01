@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,10 +37,10 @@ from ethernity.encoding.framing import Frame, FrameType
 from ethernity.formats.document_codec import build_single_file_manifest, encode_backup_document
 from ethernity.jobs.shared.recovery import frame_inputs, keys, root_selection
 from ethernity.jobs.shared.recovery.frame_inputs import frames_from_payloads
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.planning import RecoveryPlan
-from ethernity.jobs.shared.recovery.service import RestoreResult, execute_recover_plan
+from ethernity.jobs.shared.recovery.service import RestoreResult
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.jobs.shared.requests import RecoveryRequest
 from tests.support.backups import auth_frame, shard_frame
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -83,7 +84,7 @@ def signed_frames() -> tuple[tuple[Frame, ...], tuple[Frame, ...], Frame]:
 
 
 @pytest.fixture
-def temporary_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+def temporary_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Path]]:
     paths: list[Path] = []
 
     def temporary_directory(*, prefix: str) -> TemporaryDirectory[str]:
@@ -92,7 +93,14 @@ def temporary_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Pa
         return directory
 
     monkeypatch.setattr(recovery_check, "TemporaryDirectory", temporary_directory)
-    return paths
+    yield paths
+    for path in paths:
+        assert not path.exists(), f"Recovery storage left behind at {path}"
+
+
+@pytest.fixture
+def document() -> GeneratedRecoveryCheckRequest:
+    return GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),))
 
 
 def _scan_frames(monkeypatch: pytest.MonkeyPatch, frames: tuple[Frame, ...]) -> None:
@@ -104,12 +112,7 @@ def test_generated_check_recovers_using_only_minimum_quorum_and_removes_plaintex
 ) -> None:
     main, sheets, signing_sheet = signed_frames
     _scan_frames(monkeypatch, (*main, sheets[2], *sheets, signing_sheet))
-    requests: list[RecoveryPlan] = []
-
-    def recover(request: RecoveryPlan, **options):
-        requests.append(request)
-        return execute_recover_plan(request, **options)
-
+    recover = mock.Mock(wraps=recovery_check.execute_recover_plan)
     monkeypatch.setattr(recovery_check, "execute_recover_plan", recover)
     result = check_generated_recovery(
         GeneratedRecoveryCheckRequest(
@@ -121,41 +124,37 @@ def test_generated_check_recovers_using_only_minimum_quorum_and_removes_plaintex
     assert result.file_count == 1
     assert result.total_bytes == len(_PAYLOAD)
     assert result.recovery_sheet_count == 2
-    assert requests[0].shard_frames == sheets[:2]
-    assert requests[0].passphrase == _PASSPHRASE
-    assert (*requests[0].main_frames, *requests[0].auth_frames) == main
+    recover.assert_called_once()
+    plan = recover.call_args.args[0]
+    assert plan.shard_frames == sheets[:2]
+    assert plan.passphrase == _PASSPHRASE
+    assert (*plan.main_frames, *plan.auth_frames) == main
     assert temporary_checks
-    assert all(not path.exists() for path in temporary_checks)
 
 
 def test_generated_check_requires_deliberate_passphrase_when_no_sheets_are_supplied(
-    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks
+    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks, document
 ) -> None:
     main, _, signing_sheet = signed_frames
     _scan_frames(monkeypatch, (*main, signing_sheet))
 
     with pytest.raises(GeneratedRecoveryPassphraseRequired, match="printed"):
-        check_generated_recovery(GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),)))
+        check_generated_recovery(document)
 
     assert not temporary_checks
-    result = check_generated_recovery(
-        GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),), passphrase=_PASSPHRASE)
-    )
+    result = check_generated_recovery(replace(document, passphrase=_PASSPHRASE))
     assert result.file_count == 1
     assert result.recovery_sheet_count == 0
-    assert all(not path.exists() for path in temporary_checks)
 
 
 def test_generated_check_rejects_under_quorum_even_when_a_cached_phrase_is_available(
-    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks
+    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks, document
 ) -> None:
     main, sheets, _ = signed_frames
     _scan_frames(monkeypatch, (*main, sheets[0]))
 
     with pytest.raises(ValueError, match="at least 2"):
-        check_generated_recovery(
-            GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),), passphrase=_PASSPHRASE)
-        )
+        check_generated_recovery(replace(document, passphrase=_PASSPHRASE))
 
     assert not temporary_checks
 
@@ -175,11 +174,10 @@ def test_printed_check_rejects_another_valid_backup_and_removes_temporary_storag
         )
 
     assert temporary_checks
-    assert all(not path.exists() for path in temporary_checks)
 
 
 def test_generated_check_rejects_tampered_extra_sheet_before_choosing_a_quorum(
-    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks
+    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks, document
 ) -> None:
     main, sheets, _ = signed_frames
     payload = decode_shard_payload(sheets[2].data)
@@ -189,13 +187,13 @@ def test_generated_check_rejects_tampered_extra_sheet_before_choosing_a_quorum(
     )
 
     with pytest.raises(ValueError, match="invalid shard signature"):
-        check_generated_recovery(GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),)))
+        check_generated_recovery(document)
 
     assert not temporary_checks
 
 
 def test_generated_check_rejects_authentication_failure_instead_of_prompting_for_passphrase(
-    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks
+    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks, document
 ) -> None:
     main, _, _ = signed_frames
     payload = decode_auth_payload(main[-1].data)
@@ -209,38 +207,28 @@ def test_generated_check_rejects_authentication_failure_instead_of_prompting_for
     _scan_frames(monkeypatch, (*main[:-1], tampered_auth))
 
     with pytest.raises(ValueError, match="invalid auth signature"):
-        check_generated_recovery(GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),)))
+        check_generated_recovery(document)
 
     assert not temporary_checks
 
 
-def _fail_after_write(error: BaseException):
-    def recover(request: RecoveryPlan, **options):
+@pytest.mark.parametrize("error", [ValueError("failed file validation"), OperationCancelled()])
+def test_generated_check_removes_partial_plaintext_when_recovery_does_not_finish(
+    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks, document, error
+) -> None:
+    main, sheets, _ = signed_frames
+    _scan_frames(monkeypatch, (*main, *sheets))
+
+    def fail_after_write(request: RecoveryPlan, **options):
         assert request.output_path is not None
         Path(request.output_path).write_bytes(b"partial recovered plaintext")
         raise error
 
-    return recover
-
-
-def test_generated_check_removes_partial_plaintext_when_recovery_does_not_finish(
-    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks
-) -> None:
-    main, sheets, _ = signed_frames
-    _scan_frames(monkeypatch, (*main, *sheets))
-    request = GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),))
-
-    for error, message in (
-        (ValueError("failed file validation"), "failed file validation"),
-        (OperationCancelled(), None),
-    ):
-        temporary_checks.clear()
-        monkeypatch.setattr(recovery_check, "execute_recover_plan", _fail_after_write(error))
-        with pytest.raises(type(error), match=message):
-            check_generated_recovery(request)
-
-        assert temporary_checks, repr(error)
-        assert all(not path.exists() for path in temporary_checks), repr(error)
+    monkeypatch.setattr(recovery_check, "execute_recover_plan", fail_after_write)
+    with pytest.raises(type(error)) as raised:
+        check_generated_recovery(document)
+    assert raised.value is error
+    assert temporary_checks
 
 
 def test_generated_check_preserves_root_and_update_ancestry_from_payload_inputs(
@@ -250,18 +238,22 @@ def test_generated_check_preserves_root_and_update_ancestry_from_payload_inputs(
     snapshot = json.loads((chain / "snapshot.json").read_text(encoding="utf-8"))
     new_frames = tuple(frames_from_payloads(str(chain / "extension_02_payloads.txt")))
     _scan_frames(monkeypatch, new_frames)
-    base_frames = tuple(frames_from_payloads(str(chain / "extension_01_payloads.txt")))
-    sheets = tuple(frames_from_payloads(str(chain / "root_shard_payloads_threshold.txt")))
-    permanent_destination = tmp_path / "user-output"
+    earlier = tmp_path / "earlier.txt"
+    earlier.write_text(
+        "\n".join(
+            (chain / file).read_text(encoding="utf-8")
+            for file in ("root_payloads.txt", "extension_01_payloads.txt")
+        ),
+        encoding="utf-8",
+    )
+    original_contents = earlier.read_bytes()
 
     result = check_generated_recovery(
         GeneratedRecoveryCheckRequest(
             documents=(Path("new-update.pdf"),),
-            base_request=RecoveryRequest(
-                frames=base_frames,
-                payloads_file=chain / "root_payloads.txt",
-                shard_frames=sheets,
-                output_path=permanent_destination,
+            base_inputs=RecoveryInputs(
+                payloads_file=earlier,
+                recovery_payload_files=[chain / "root_shard_payloads_threshold.txt"],
             ),
             expected_head_doc_hash=snapshot["extension_doc_hashes"]["extension_02"],
         )
@@ -270,8 +262,8 @@ def test_generated_check_preserves_root_and_update_ancestry_from_payload_inputs(
     assert result.file_count == 3
     assert result.total_bytes == 40960 + 20480 + 28672
     assert result.recovery_sheet_count == 2
-    assert not permanent_destination.exists()
-    assert all(not path.exists() for path in temporary_checks)
+    assert list(tmp_path.iterdir()) == [earlier]
+    assert earlier.read_bytes() == original_contents
 
 
 def test_generated_check_requires_document_paths(temporary_checks) -> None:
@@ -282,24 +274,19 @@ def test_generated_check_requires_document_paths(temporary_checks) -> None:
 
 
 def test_generated_check_cleans_temporary_storage_after_wrong_passphrase(
-    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks
+    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks, document
 ) -> None:
     main, _, _ = signed_frames
     _scan_frames(monkeypatch, main)
 
     with pytest.raises(GeneratedRecoveryPassphraseRefused, match="^decryption failed$"):
-        check_generated_recovery(
-            GeneratedRecoveryCheckRequest(
-                documents=(Path("document.pdf"),), passphrase="incorrect phrase"
-            )
-        )
+        check_generated_recovery(replace(document, passphrase="incorrect phrase"))
 
     assert temporary_checks
-    assert all(not path.exists() for path in temporary_checks)
 
 
 def test_generated_check_rejects_empty_recovery_results_and_removes_temporary_storage(
-    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks
+    monkeypatch: pytest.MonkeyPatch, signed_frames, temporary_checks, document
 ) -> None:
     main, sheets, _ = signed_frames
     _scan_frames(monkeypatch, (*main, *sheets))
@@ -312,19 +299,18 @@ def test_generated_check_rejects_empty_recovery_results_and_removes_temporary_st
     )
 
     with pytest.raises(ValueError, match="No files were recovered"):
-        check_generated_recovery(GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),)))
+        check_generated_recovery(document)
 
     assert temporary_checks
-    assert all(not path.exists() for path in temporary_checks)
 
 
 def test_prompt_retry_reuses_scanning_and_authentication_with_a_fresh_check_session(
     signed_frames,
     temporary_checks,
+    document,
 ) -> None:
     main, _, _ = signed_frames
     session = RecoverySession()
-    request = GeneratedRecoveryCheckRequest(documents=(Path("document.pdf"),))
     with (
         mock.patch.object(frame_inputs, "frames_from_scan", return_value=list(main)) as scan,
         mock.patch.object(
@@ -335,13 +321,15 @@ def test_prompt_retry_reuses_scanning_and_authentication_with_a_fresh_check_sess
         mock.patch.object(keys, "verify_auth", wraps=keys.verify_auth) as auth,
     ):
         with pytest.raises(GeneratedRecoveryPassphraseRequired):
-            check_generated_recovery(request, session=session)
-        result = check_generated_recovery(replace(request, passphrase=_PASSPHRASE), session=session)
+            check_generated_recovery(document, session=session)
+        result = check_generated_recovery(
+            replace(document, passphrase=_PASSPHRASE), session=session
+        )
         assert result.file_count == 1
         assert scan.call_count == 1
         assert imports.call_count == 1
         assert auth.call_count == 1
-    assert temporary_checks and all(not path.exists() for path in temporary_checks)
+    assert temporary_checks
 
 
 def test_generated_check_recovers_renamed_frozen_pdfs_and_keeps_sources_unchanged(
@@ -369,5 +357,4 @@ def test_generated_check_recovers_renamed_frozen_pdfs_and_keeps_sources_unchange
     assert result.recovery_sheet_count == 2
     assert [hashlib.sha256(path.read_bytes()).digest() for path in supplied] == original_hashes
     assert temporary_checks
-    assert all(not path.exists() for path in temporary_checks)
     assert set(tmp_path.iterdir()) == set(supplied)

@@ -24,11 +24,10 @@ from pathlib import Path
 from ethernity.config import AppConfig, QrPayloadCodec
 from ethernity.encoding.framing import Frame
 from ethernity.extensions.build import VerifiedExtensionCandidate
-from ethernity.extensions.chain import ValidatedChainState
 from ethernity.extensions.staging import StagedExtensionPaths
-from ethernity.jobs.add_files.planning import ResolvedAddFilesPlan
+from ethernity.jobs.add_files.planning import UpdateSource
 from ethernity.jobs.add_files.request import AddFilesRequest
-from ethernity.jobs.add_files.scope import SelectedInputScope
+from ethernity.jobs.add_files.scope import InputScopeDiff, SelectedInputScope
 from ethernity.render.types import FallbackSummary
 
 
@@ -37,37 +36,13 @@ class PreparedAddFilesRun:
     """Validated state required to publish one Add Files update."""
 
     request: AddFilesRequest
-    plan: ResolvedAddFilesPlan
+    source: UpdateSource
     selected_input: SelectedInputScope
-    validated_chain: ValidatedChainState
-    chain_document_count: int
-    chain_ciphertext_bytes: int
-    chain_decoded_chunk_bytes: int
-    encryption_passphrase: str
-
-    @property
-    def root_doc_hash(self) -> bytes:
-        return self.plan.parent.root_doc_hash
+    diff: InputScopeDiff
 
     @property
     def next_index(self) -> int:
-        return self.plan.parent.head_index + 1
-
-    @property
-    def signing_seed(self) -> bytes:
-        return self.plan.signing_key.signing_seed
-
-    @property
-    def changed_paths(self) -> tuple[str, ...]:
-        return self.plan.diff.changed_paths
-
-    @property
-    def new_paths(self) -> tuple[str, ...]:
-        return self.plan.diff.new_paths
-
-    @property
-    def unchanged_paths(self) -> tuple[str, ...]:
-        return self.plan.diff.unchanged_paths
+        return self.source.chain.head_index + 1
 
 
 @dataclass(frozen=True)
@@ -117,7 +92,6 @@ class ExtensionOutputSettings:
     config: AppConfig
     qr_chunk_size: int
     qr_payload_codec: QrPayloadCodec
-    layout_debug_dir: str | None
     sign_pub: bytes
 
 

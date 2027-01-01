@@ -3,85 +3,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from ethernity.crypto.sharding import KEY_TYPE_PASSPHRASE, KEY_TYPE_SIGNING_SEED, ShardPayload
 from ethernity.encoding.framing import Frame, FrameType
+from ethernity.jobs.shared.backup_facts import SheetKind
 from ethernity.jobs.shared.file_summary import format_count
-from ethernity.jobs.shared.recovery.frame_inputs import frames_from_fallback_text
 from ethernity.jobs.shared.recovery.keys import DecodedShard, validate_decoded_shards
 
-if TYPE_CHECKING:
-    from ethernity.jobs.shared.recovery.source_assessment import (
-        ContentRecoveryTaskState,
-        RecoveryTaskState,
-    )
-
-__all__ = [
-    "CheckedSheet",
-    "SheetCount",
-    "SheetFault",
-    "SheetKind",
-    "SheetTarget",
-    "SheetsIn",
-    "check_sheets",
-    "count_sheets",
-    "has_recovery_source",
-    "has_unlock_inputs",
-    "ParsedRecoveryText",
-]
-
-
-def has_unlock_inputs(inputs: RecoveryTaskState) -> bool:
-    if inputs.passphrase or inputs.recovery_documents or inputs.recovery_payload_files:
-        return True
-    assessment = inputs.current_source_assessment()
-    return assessment is not None and assessment.unlock_ready
-
-
-def has_recovery_source(inputs: ContentRecoveryTaskState) -> bool:
-    return bool(
-        inputs.source_paths
-        or inputs.recovery_text
-        or inputs.recovery_text_file
-        or inputs.payloads_file
-    )
-
-
-@dataclass(frozen=True)
-class ParsedRecoveryText:
-    text: str | None = field(repr=False)
-    allow_unsigned: bool
-    frames: tuple[Frame, ...] = field(default=(), repr=False)
-    error: str | None = None
-
-    @classmethod
-    def parse(cls, text: str | None, *, allow_unsigned: bool = False) -> ParsedRecoveryText:
-        if not text:
-            return cls(text, allow_unsigned)
-        try:
-            result = frames_from_fallback_text(text, allow_invalid_auth=allow_unsigned)
-        except ValueError as exc:
-            return cls(text, allow_unsigned, error=str(exc))
-        return cls(text, allow_unsigned, frames=tuple(result.frames))
-
-    def require_frames(self) -> tuple[Frame, ...]:
-        if self.error is not None:
-            raise ValueError(self.error)
-        return self.frames
-
-
-SheetKind = Literal["passphrase", "signing_key"]
 _KEY_TYPES: dict[SheetKind, str] = {
     "passphrase": KEY_TYPE_PASSPHRASE,
     "signing_key": KEY_TYPE_SIGNING_SEED,
 }
 _SHEET_NAMES: dict[SheetKind, str] = {
-    "passphrase": "shard",
-    "signing_key": "signing-key shard",
-}
-# What the screen of an opened backup calls them, as their papers do.
-_SHARD_NAMES: dict[SheetKind, str] = {
     "passphrase": "shard",
     "signing_key": "signing-key shard",
 }
@@ -160,15 +94,7 @@ class SheetCount:
 
     @property
     def words(self) -> str:
-        return self._words_with(_SHEET_NAMES[self.kind])
-
-    @property
-    def shard_words(self) -> str:
-        """The same for the screen of an opened backup."""
-
-        return self._words_with(_SHARD_NAMES[self.kind])
-
-    def _words_with(self, name: str) -> str:
+        name = _SHEET_NAMES[self.kind]
         if self.complete:
             return f"{len(self.loaded)} of {format_count(self.needed, name)} needed"
         *first, last = map(str, self.others)
@@ -330,5 +256,5 @@ def _kind_of(payload: ShardPayload) -> SheetKind:
 
 
 def _sheet_name(sheet: CheckedSheet) -> str:
-    name = _SHARD_NAMES[sheet.kind or "passphrase"]
+    name = _SHEET_NAMES[sheet.kind or "passphrase"]
     return f"{name[0].upper()}{name[1:]} {sheet.number}"

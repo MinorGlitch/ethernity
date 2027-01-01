@@ -32,7 +32,6 @@ class BackupResult:
     shard_paths: tuple[Path, ...]
     signing_key_shard_paths: tuple[Path, ...]
     kit_index_path: Path | None = None
-    signing_key_preserved: bool | None = None
     doc_hash: bytes | None = None
 
     @property
@@ -51,9 +50,7 @@ class BackupResult:
 
     @cached_property
     def documents(self) -> tuple[CreatedDocument, ...]:
-        """Read a new backup's PDFs once. Rebuild only reports file paths."""
-        if self.signing_key_preserved is not None:
-            return ()
+        """Read the saved PDFs once, on demand."""
         return saved_documents(
             self.output_paths,
             (
@@ -66,6 +63,7 @@ class BackupResult:
         )
 
 
+SheetKind = Literal["passphrase", "signing_key"]
 RecoveryMethod = Literal["recommended_shards", "single_phrase", "custom_shards"]
 SigningKeyMode = Literal["embedded", "sharded"]
 

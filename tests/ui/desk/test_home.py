@@ -162,7 +162,7 @@ async def test_the_sentence_and_the_sheets_follow_the_saved_settings(
 async def test_a_backup_without_sheets_shows_none(monkeypatch: pytest.MonkeyPatch) -> None:
     # The settings can't say this today, but a backup can.
     alone = BackupRequest(recovery_method="single_phrase")
-    monkeypatch.setattr(home, "state_from_saved_defaults", lambda *_: alone)
+    monkeypatch.setattr(home, "request_from_saved_defaults", lambda *_: alone)
 
     async with desk() as opened:
         await opened.until(
@@ -207,7 +207,7 @@ async def test_a_task_that_holds_something_says_so_and_nothing_secret() -> None:
         await opened.press("n")
         await _is_open(opened, "New backup")
         opened.tasks.backup.input_paths = [Path(f"/records/{n}.pdf") for n in range(8)]
-        opened.tasks.add_files.passphrase = SECRET
+        opened.tasks.add_files.inputs.passphrase = SECRET
         await opened.press("escape")
         await opened.until(
             lambda: opened.sees("8 marked files", "a typed passphrase"), "what the tasks hold"
@@ -228,14 +228,14 @@ async def test_what_a_task_holds_is_never_cut() -> None:
     """The room for it is the same in every window, so the smallest one shows it."""
     tasks = TaskModels.fresh(_settings())
     for state in (tasks.add_files, tasks.replace_recovery_docs, tasks.rebuild, tasks.restore):
-        state.passphrase = SECRET
+        state.inputs.passphrase = SECRET
     tasks.backup.input_dirs = [Path(f"/records/{n}") for n in range(1000)]
     tasks.backup.input_paths = [Path(f"/records/{n}.pdf") for n in range(1000)]
     tasks.backup.passphrase = SECRET
-    tasks.add_files.source_paths = [Path("/backup")]
+    tasks.add_files.inputs.source_paths = [Path("/backup")]
     tasks.add_files.input_paths = [Path("/records/will.pdf")]
-    tasks.replace_recovery_docs.recovery_documents = [Path("/sheet.pdf")]
-    tasks.rebuild.source_paths = [Path("/backup")]
+    tasks.replace_recovery_docs.inputs.recovery_documents = [Path("/sheet.pdf")]
+    tasks.rebuild.inputs.source_paths = [Path("/backup")]
     tasks.kit.paper_size = "LETTER"
 
     async with desk(tasks=tasks, size=SMALLEST_WINDOW) as opened:

@@ -14,53 +14,59 @@
 # If not, see <https://www.gnu.org/licenses/>.
 
 import runpy
-import unittest
-from unittest import mock
+import sys
+from unittest.mock import patch
+
+import pytest
 
 from ethernity import main as root
+from ethernity.app.desk.app import DeskApp
+from ethernity.core.app_paths import user_config_file_path
 
 
-class TestMainEntrypoints(unittest.TestCase):
-    @mock.patch("ethernity.main.main")
-    def test_package_main_dispatches_to_root_main(self, root_main: mock.MagicMock) -> None:
-        root_main.return_value = 0
-        with self.assertRaises(SystemExit) as ctx:
-            runpy.run_module("ethernity.__main__", run_name="__main__")
-        self.assertEqual(ctx.exception.code, 0)
-        root_main.assert_called_once_with()
-
-    @mock.patch("ethernity.main.main")
-    def test_package_main_import_path_does_not_dispatch(self, root_main: mock.MagicMock) -> None:
+def test_importing_the_package_entrypoint_does_not_run_it() -> None:
+    with patch.object(root, "main") as main:
         runpy.run_module("ethernity.__main__", run_name="ethernity.__main__")
-        root_main.assert_not_called()
-
-    def test_the_app_can_ask_the_terminal_for_its_colours(self) -> None:
-        stand_ins = ("DeskApp", "bootstrap", "migrate_existing_user_config")
-        with mock.patch.multiple(root, **dict.fromkeys(stand_ins, mock.DEFAULT)) as made:
-            self.assertEqual(root.main([]), 0)
-        self.assertIs(made["DeskApp"].call_args.kwargs["terminal"], root.ask_terminal)
-
-    def test_ctrl_c_while_the_terminal_is_asked_just_ends(self) -> None:
-        with (
-            mock.patch.multiple(
-                root,
-                migrate_existing_user_config=mock.DEFAULT,
-                DeskApp=mock.Mock(side_effect=KeyboardInterrupt),
-            ),
-            mock.patch("ethernity.app.bootstrap.run_app") as run,
-            self.assertRaises(SystemExit) as ended,
-        ):
-            root.main([])
-        self.assertEqual(ended.exception.code, 130)
-        run.assert_not_called()
-
-    @mock.patch("ethernity.main.ask_terminal")
-    def test_a_script_never_asks_the_terminal(self, ask_terminal: mock.MagicMock) -> None:
-        with self.assertRaises(SystemExit) as ctx:
-            root.main(["run", "--help"])
-        self.assertEqual(ctx.exception.code, 0)
-        ask_terminal.assert_not_called()
+    main.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_package_rejects_old_commands_without_asking_the_terminal(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(sys, "argv", ["ethernity", "backup"])
+    with patch.object(root, "ask_terminal") as ask, pytest.raises(SystemExit) as ended:
+        runpy.run_module("ethernity.__main__", run_name="__main__")
+    assert ended.value.code == 2
+    assert "unknown command 'backup'" in capsys.readouterr().err
+    ask.assert_not_called()
+
+
+def test_script_help_never_asks_the_terminal() -> None:
+    with patch.object(root, "ask_terminal") as ask, pytest.raises(SystemExit) as ended:
+        root.main(["run", "--help"])
+    assert ended.value.code == 0
+    ask.assert_not_called()
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_terminal_colours_are_asked_before_startup(interrupt) -> None:
+    config = user_config_file_path()
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('[ui]\ntheme = "terminal"\n', encoding="utf-8")
+    with (
+        patch.object(
+            root,
+            "ask_terminal",
+            return_value=None,
+            side_effect=KeyboardInterrupt if interrupt else None,
+        ) as ask,
+        patch.object(root.bootstrap, "run_app") as run,
+    ):
+        if interrupt:
+            with pytest.raises(SystemExit) as ended:
+                root.main([])
+            assert ended.value.code == 130
+            run.assert_not_called()
+        else:
+            assert root.main([]) == 0
+            run.assert_called_once()
+            assert isinstance(run.call_args.args[0], DeskApp)
+    ask.assert_called_once_with()

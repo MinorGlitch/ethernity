@@ -13,7 +13,7 @@ from ethernity.app.desk.printing.page_plan import (
 )
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.shared.file_summary import format_count
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 ReadinessKind = Literal["ready", "counting", "asks", "wrong"]
 WayOutKey = Literal["show_biggest", "leave_out", "change_folder"]
@@ -48,7 +48,7 @@ class Readiness:
 _SHOW_BIGGEST = WayOut("show_biggest", "Show the biggest")
 _CHANGE_FOLDER = WayOut("change_folder", "Change folder")
 
-_SAVE_FOLDER_UNUSABLE = TaskIssue(
+_SAVE_FOLDER_UNUSABLE = JobIssue(
     code="SAVE_FOLDER_UNUSABLE", message="this folder can't be opened", section="output"
 )
 
@@ -72,7 +72,7 @@ _SHORT_WORDS = {
 
 
 def backup_readiness(
-    state: BackupRequest, count: BackupCount | None, destination_check: TaskIssue | None
+    state: BackupRequest, count: BackupCount | None, destination_check: JobIssue | None
 ) -> Readiness:
     """Say whether a new backup can be reviewed.
 
@@ -131,7 +131,7 @@ def review_waits_for_count(
     return last is not None and last.problem is not None and is_counting(state, count)
 
 
-def _count_problem(count: BackupCount, problem: TaskIssue) -> Readiness:
+def _count_problem(count: BackupCount, problem: JobIssue) -> Readiness:
     way_out = None
     if count.problem_paths:
         label = "Leave it out" if len(count.problem_paths) == 1 else "Leave them out"
@@ -148,7 +148,7 @@ def _count_problem(count: BackupCount, problem: TaskIssue) -> Readiness:
     )
 
 
-def cannot_save(issue: TaskIssue) -> Readiness:
+def cannot_save(issue: JobIssue) -> Readiness:
     """What a task says when its save place can't be used. ``issue`` says why."""
 
     return Readiness(
@@ -156,7 +156,7 @@ def cannot_save(issue: TaskIssue) -> Readiness:
     )
 
 
-def _wrong_choice(issue: TaskIssue) -> Readiness:
+def _wrong_choice(issue: JobIssue) -> Readiness:
     if issue.section == "output" or issue.code.startswith("SAVE_FOLDER_"):
         return cannot_save(issue)
     return Readiness("Check your choices", "wrong", blocks=True, detail=issue.message)

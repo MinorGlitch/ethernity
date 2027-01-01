@@ -12,6 +12,15 @@ from unittest.mock import patch
 import pytest
 from pypdf import PdfReader
 
+from ethernity.app.desk.backup_edits import (
+    BackupEdits,
+    edit_files,
+    set_own_passphrase,
+    set_passphrase_words,
+)
+from ethernity.app.desk.defaults import _comparable_values
+from ethernity.app.desk.file_scan import files_in, measure_inputs
+from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.printing.backup_estimate import BackupEstimate, lay_out_codes, packed_size
 from ethernity.app.desk.printing.page_plan import (
     BackupCount,
@@ -39,7 +48,6 @@ from ethernity.jobs.backup.service import create_backup, settled_backup_request
 from ethernity.jobs.shared.backup import backup_config
 from ethernity.jobs.shared.backup_facts import SheetQuorum
 from ethernity.jobs.shared.documents import DocumentKind
-from ethernity.jobs.shared.file_scan import files_in, measure_inputs
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.service import RenderService
@@ -102,12 +110,13 @@ def _expected(plan: PagePlan) -> Counter[tuple[DocumentKind, int | None]]:
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.slow
 def test_a_real_backup_has_exactly_the_planned_pages(state: BackupRequest, design: str) -> None:
+    edits = BackupEdits()
     state.design = design
-    state.set_sheet_count(2)
-    state.set_signing_key("sharded")
+    edits.set_sheet_count(state, 2)
+    edits.set_signing_key(state, "sharded")
     if design == "sentinel":
         # Enough of them to give its inventory a third page.
-        assert state.set_signing_sheet_count(3) is None
+        assert edits.set_signing_sheet_count(state, 3) is None
     if design == "maritime":
         # Enough codes for several pages of its backup.
         state.input_paths[0].write_bytes(Random(11).randbytes(6000))
@@ -128,8 +137,8 @@ def test_a_real_backup_has_exactly_the_planned_pages(state: BackupRequest, desig
 def test_a_real_backup_that_prints_a_long_passphrase_has_the_planned_pages(
     state: BackupRequest,
 ) -> None:
-    state.set_sheet_count(0)
-    state.set_own_passphrase((SECRET + " ") * 60)
+    BackupEdits().set_sheet_count(state, 0)
+    set_own_passphrase(state, (SECRET + " ") * 60)
     plan = _planned(count_backup(state))
 
     result = create_backup(state)
@@ -138,12 +147,13 @@ def test_a_real_backup_that_prints_a_long_passphrase_has_the_planned_pages(
 
 
 def test_the_guide_grows_with_a_passphrase_that_it_prints(state: BackupRequest) -> None:
+    edits = BackupEdits()
     state.input_paths[0].write_bytes(Random(11).randbytes(3000))
-    state.set_sheet_count(0)
+    edits.set_sheet_count(state, 0)
 
     pages = []
     for own in (None, "k" * 600, "k" * 3000):
-        state.set_own_passphrase(own)
+        set_own_passphrase(state, own)
         plan = _planned(count_backup(state))
         pages += [document.pages for document in plan.documents if document.kind == "guide"]
 
@@ -154,15 +164,20 @@ def test_the_guide_does_not_grow_with_a_passphrase_that_lives_in_the_sheets(
     state: BackupRequest,
 ) -> None:
     made_up = _planned(count_backup(state))
-    state.set_own_passphrase("k" * 600)
+    set_own_passphrase(state, "k" * 600)
 
     assert _planned(count_backup(state)) == made_up
 
 
 def test_documents_come_in_the_order_they_are_kept(state: BackupRequest) -> None:
-    state.set_signing_key("sharded")
-
+    edits = BackupEdits()
+    edits.set_signing_key(state, "sharded")
+    before = documents_to_make(state)
+    assert before.documents[0].codes is None
     plan = _planned(count_backup(state))
+    assert [doc.kind for doc in before.documents] == [doc.kind for doc in plan.documents]
+    assert (before.pdfs, before.pages) == (plan.pdfs, None)
+    assert plan.pages == sum(doc.pages or 0 for doc in plan.documents)
 
     assert [(document.kind, document.number, document.total) for document in plan.documents] == [
         ("backup", None, None),
@@ -175,17 +190,6 @@ def test_documents_come_in_the_order_they_are_kept(state: BackupRequest) -> None
         ("signing_sheet", 2, 3),
         ("signing_sheet", 3, 3),
     ]
-
-
-def test_the_documents_are_known_before_their_pages(state: BackupRequest) -> None:
-    documents = documents_to_make(state)
-    plan = _planned(count_backup(state))
-
-    assert [document.kind for document in documents.documents] == [
-        document.kind for document in plan.documents
-    ]
-    assert (documents.pdfs, documents.pages) == (plan.pdfs, None)
-    assert plan.pages == sum(document.pages or 0 for document in plan.documents)
 
 
 def test_one_count_reads_settings_once(state: BackupRequest) -> None:
@@ -203,7 +207,7 @@ def test_early_measurement_saves_a_walk_but_does_not_replace_file_checks(
     state: BackupRequest,
 ) -> None:
     kept = KeptSize()
-    with patch("ethernity.jobs.shared.file_scan.files_in", wraps=files_in) as walk:
+    with patch("ethernity.app.desk.file_scan.files_in", wraps=files_in) as walk:
         measured = measure_inputs(state.marked)
         first = count_backup(state, measured=measured, kept=kept)
     walk.assert_called_once_with(state.marked)
@@ -243,10 +247,6 @@ def test_the_last_page_of_a_planned_backup_has_the_codes_that_are_left(
     assert 0 < codes[-1] < codes[-2]
 
 
-def test_the_codes_of_a_backup_are_not_known_before_it_is_counted(state: BackupRequest) -> None:
-    assert documents_to_make(state).documents[0].codes is None
-
-
 def test_the_pile_has_one_row_for_all_sheets_of_a_kind() -> None:
     sheets = [
         DocumentPages(kind=kind, pages=2, number=number, total=3)
@@ -275,7 +275,8 @@ def test_the_pile_has_one_row_for_all_sheets_of_a_kind() -> None:
 
 
 def test_a_document_that_is_not_made_has_no_row(state: BackupRequest) -> None:
-    state.set_sheet_count(0)
+    edits = BackupEdits()
+    edits.set_sheet_count(state, 0)
     state.design = next(
         name
         for name, design in list_design_definitions().items()
@@ -371,7 +372,7 @@ def test_more_than_2048_files_names_that_limit(state: BackupRequest) -> None:
     folder = state.input_paths[0].parent
     for number in range(MAX_MANIFEST_FILES):
         (folder / f"{number}.txt").touch()
-    state.mark(folder)
+    edit_files(state, (folder,), True)
 
     problem = count_backup(state).problem
 
@@ -385,7 +386,7 @@ def test_files_that_are_gone_are_counted_and_can_be_left_out(state: BackupReques
     gone = (folder / "trust.pdf", folder / "will.pdf")
     for path in gone:
         path.touch()
-        state.mark(path)
+        edit_files(state, (path,), True)
         path.unlink()
 
     count = count_backup(state)
@@ -394,14 +395,14 @@ def test_files_that_are_gone_are_counted_and_can_be_left_out(state: BackupReques
     assert (count.problem.code, count.problem.message) == ("BACKUP_FILES_GONE", "2 files are gone")
     assert count.problem_paths == gone
     for path in count.problem_paths:
-        assert state.unmark(path) is None
+        assert edit_files(state, (path,), False) is None
     assert count_backup(state).problem is None
 
 
 def test_a_folder_that_is_gone_is_called_a_folder(state: BackupRequest, tmp_path: Path) -> None:
     folder = tmp_path / "legal"
     folder.mkdir()
-    state.mark(folder)
+    edit_files(state, (folder,), True)
     folder.rmdir()
 
     problem = count_backup(state).problem
@@ -413,8 +414,8 @@ def test_a_folder_that_is_gone_is_called_a_folder(state: BackupRequest, tmp_path
 def test_an_empty_folder_and_a_link_say_what_is_wrong(state: BackupRequest, tmp_path: Path) -> None:
     folder = tmp_path / "legal"
     folder.mkdir()
-    state.unmark(state.input_paths[0])
-    state.mark(folder)
+    edit_files(state, (state.input_paths[0],), False)
+    edit_files(state, (folder,), True)
     empty = count_backup(state).problem
     try:
         (folder / "copy").symlink_to(tmp_path)
@@ -433,9 +434,9 @@ def test_files_outside_the_folder_to_keep_paths_from_are_refused(
 ) -> None:
     other = tmp_path / "other"
     other.mkdir()
-    state.set_base_dir(other)
+    state.base_dir = other
     outside = count_backup(state).problem
-    state.set_base_dir(tmp_path)
+    state.base_dir = tmp_path
 
     assert outside is not None
     assert outside.code == "BACKUP_OUTSIDE_BASE_DIR"
@@ -443,7 +444,7 @@ def test_files_outside_the_folder_to_keep_paths_from_are_refused(
 
 
 def test_a_locked_folder_to_keep_paths_from_is_named(state: BackupRequest, locked: Path) -> None:
-    state.set_base_dir(locked / "inside")
+    state.base_dir = locked / "inside"
 
     problem = count_backup(state).problem
 
@@ -455,7 +456,7 @@ def test_a_locked_folder_to_keep_paths_from_is_named(state: BackupRequest, locke
 def test_a_folder_to_keep_paths_from_that_is_gone_is_named(
     state: BackupRequest, tmp_path: Path
 ) -> None:
-    state.set_base_dir(tmp_path / "nowhere")
+    state.base_dir = tmp_path / "nowhere"
 
     problem = count_backup(state).problem
 
@@ -471,7 +472,7 @@ def test_a_link_as_the_folder_to_keep_paths_from_is_named(
         link.symlink_to(state.input_paths[0].parent)
     except (NotImplementedError, OSError) as exc:
         pytest.skip(f"links are unavailable: {exc}")
-    state.set_base_dir(link)
+    state.base_dir = link
 
     problem = count_backup(state).problem
 
@@ -481,10 +482,10 @@ def test_a_link_as_the_folder_to_keep_paths_from_is_named(
 
 
 def test_a_path_that_no_disk_can_have_is_named(state: BackupRequest, tmp_path: Path) -> None:
-    state.set_base_dir(tmp_path / "bad\0name")
+    state.base_dir = tmp_path / "bad\0name"
     base = count_backup(state).problem
-    state.set_base_dir(None)
-    state.mark(tmp_path / "bad\0name")
+    state.base_dir = None
+    edit_files(state, (tmp_path / "bad\0name",), True)
     marked = count_backup(state)
 
     assert base is not None
@@ -528,7 +529,7 @@ def test_a_fault_while_counting_is_not_blamed_on_the_settings(
 def test_a_passphrase_that_no_sheet_can_hold_is_refused_before_the_run(
     state: BackupRequest,
 ) -> None:
-    state.set_own_passphrase(SECRET * 150)
+    set_own_passphrase(state, SECRET * 150)
 
     problem = count_backup(state).problem
 
@@ -548,6 +549,7 @@ def test_a_broken_settings_file_is_named_not_the_files(state: BackupRequest) -> 
 
 
 def test_the_key_tells_an_old_count_from_a_current_one(state: BackupRequest) -> None:
+    edits = BackupEdits()
     key = count_backup(state).key
     state.output_dir = Path("elsewhere")
     assert backup_count_key(state) == key
@@ -558,14 +560,14 @@ def test_the_key_tells_an_old_count_from_a_current_one(state: BackupRequest) -> 
     state.paper_size = "LETTER"
     keys.add(backup_count_key(state))
     for change in (
-        lambda: state.set_sheet_count(5),
-        lambda: state.set_sheet_count(0),
-        lambda: state.set_passphrase_words(12),
-        lambda: state.set_own_passphrase("one"),
-        lambda: state.set_own_passphrase("two"),
-        lambda: state.set_density(640),
-        lambda: state.set_base_dir(Path("/")),
-        lambda: state.unmark(state.input_paths[0]),
+        lambda: edits.set_sheet_count(state, 5),
+        lambda: edits.set_sheet_count(state, 0),
+        lambda: set_passphrase_words(state, 12),
+        lambda: set_own_passphrase(state, "one"),
+        lambda: set_own_passphrase(state, "two"),
+        lambda: setattr(state, "qr_chunk_size", 640),
+        lambda: setattr(state, "base_dir", Path("/")),
+        lambda: edit_files(state, (state.input_paths[0],), False),
     ):
         assert change() is None
         keys.add(backup_count_key(state))
@@ -574,14 +576,15 @@ def test_the_key_tells_an_old_count_from_a_current_one(state: BackupRequest) -> 
 
 
 def test_sheets_can_hold_a_passphrase_that_can_not_be_printed(state: BackupRequest) -> None:
-    assert state.set_own_passphrase("two\nlines") is None
+    assert set_own_passphrase(state, "two\nlines") is None
 
     assert _planned(count_backup(state)).pages
 
 
 def test_nothing_that_is_counted_holds_the_passphrase(state: BackupRequest) -> None:
-    state.set_sheet_count(0)
-    state.set_own_passphrase(SECRET)
+    edits = BackupEdits()
+    edits.set_sheet_count(state, 0)
+    set_own_passphrase(state, SECRET)
     samples = PageSamples(
         backup_config(DEFAULT_CONFIG_PATH, "A4", "sentinel", None),
         recovery=None,
@@ -593,7 +596,7 @@ def test_nothing_that_is_counted_holds_the_passphrase(state: BackupRequest) -> N
     for thing in (state, samples, count, count.plan, count.measure, documents_to_make(state)):
         assert SECRET not in repr(thing)
         assert SECRET not in str(thing)
-    assert SECRET not in repr(state.comparable_values())
+    assert SECRET not in repr(_comparable_values(state, SettingsTaskState()))
     assert SECRET not in count.key
     assert count.key not in repr(count)
 

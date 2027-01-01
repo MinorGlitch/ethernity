@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 ChoiceKind = Literal["step", "pick"]
 
@@ -45,19 +45,19 @@ class ChoiceSteps:
 
     values: Iterable[int]
     current: int
-    store: Callable[[int], TaskIssue | None]
+    store: Callable[[int], JobIssue | None]
 
     def can_go(self, step: int) -> bool:
         return step_through(self.values, self.current, step) is not None
 
-    def go(self, step: int) -> TaskIssue | None:
+    def go(self, step: int) -> JobIssue | None:
         """Store the value that many steps away. A step past the end changes nothing."""
 
         value = step_through(self.values, self.current, step)
         return CANNOT_STEP if value is None else self.store(value)
 
 
-CANNOT_STEP = TaskIssue(
+CANNOT_STEP = JobIssue(
     code="CHOICE_CANNOT_STEP", message="This choice can't go any further this way."
 )
 

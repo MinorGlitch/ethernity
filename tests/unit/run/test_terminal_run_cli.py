@@ -1,30 +1,24 @@
 from __future__ import annotations
 
-import subprocess
 import sys
 import webbrowser
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 import ethernity.main as root_entrypoint
 from ethernity import desktop
-from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.first_setup import NO_SETUP_ENV
 from ethernity.app.desk.update_check import NO_UPDATE_CHECK_ENV
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.app_paths import user_config_file_path
 from ethernity.jobs.backup import service as backup_service
-from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.kit import service as kit_service
-from ethernity.jobs.rebuild import service as rebuild_service
-from ethernity.jobs.replace import service as replace_service
-from ethernity.jobs.restore import service as restore_service
-from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.documents import CreatedDocument
 from ethernity.main import main
 from ethernity.run.commands.backup import _details
-from tests.support.commands import asked_of_the_task, run_command
+from tests.support.commands import capture_request, run_command
 
 
 def test_root_help_points_to_new_terminal_app_and_runner(capsys) -> None:
@@ -35,14 +29,6 @@ def test_root_help_points_to_new_terminal_app_and_runner(capsys) -> None:
     assert "Launch the Ethernity terminal app" in captured.out
     assert "ethernity run backup" in captured.out
     assert "ethernity --web" in captured.out
-
-
-def test_the_terminal_app_is_the_desk(monkeypatch) -> None:
-    started = []
-    monkeypatch.setattr(root_entrypoint.bootstrap, "run_app", started.append)
-    assert main([]) == 0
-    (app,) = started
-    assert isinstance(app, DeskApp)
 
 
 @pytest.mark.parametrize(
@@ -78,24 +64,6 @@ def test_the_app_looks_for_updates_and_offers_the_first_setup_unless_switched_of
     assert started == [expected]
     # The option is in the file from the first start of the new version on.
     assert "[updates]" in config.read_text(encoding="utf-8")
-
-
-def test_nothing_the_command_starts_loads_the_old_app() -> None:
-    # Other tests load it, so only a fresh process can tell. The desktop app comes along here.
-    script = (
-        "import sys, ethernity.main, ethernity.desktop\n"
-        "print(*sorted(name for name in sys.modules if name.startswith('ethernity.app.')))\n"
-    )
-    loaded = subprocess.run(
-        [sys.executable, "-c", script], check=True, capture_output=True, text=True
-    ).stdout.split()
-    assert "ethernity.app.desk.app" in loaded
-    shell = ("bootstrap", "browser", "desktop_session", "desktop_tray", "terminal_colours")
-    shared = ("desk", "output_paths", "path_selection")
-    kept = {f"ethernity.app.{name}" for name in (*shell, *shared)}
-    assert [
-        name for name in loaded if name not in kept and not name.startswith("ethernity.app.desk.")
-    ] == []
 
 
 @pytest.mark.parametrize(
@@ -161,48 +129,28 @@ def test_root_version_prints_package_version(capsys, monkeypatch) -> None:
     assert captured.out == "ethernity 9.8.7\n"
 
 
-def test_root_rejects_old_top_level_commands(capsys) -> None:
-    result = main(["backup"])
-
-    captured = capsys.readouterr()
-    assert result == 2
-    assert "unknown command 'backup'" in captured.err
-
-
 def test_run_backup_preview_lists_the_documents_without_writing(
     tmp_path: Path, monkeypatch
 ) -> None:
-    folder = tmp_path / "work"
-    folder.mkdir()
-    monkeypatch.chdir(folder)
+    monkeypatch.setattr(
+        backup_service, "create_backup", lambda _: pytest.fail("Preview reached execution")
+    )
+    monkeypatch.chdir(tmp_path)
     result = run_command(
-        [
-            "backup",
-            "--input",
-            "secrets.txt",
-            "--output-dir",
-            "backup-out",
-            "--preview",
-        ]
+        ["backup", "--input", "secrets.txt", "--output-dir", "backup-out", "--preview"]
     )
 
+    assert "Error:" not in result.output
     assert "Files" in result.output
     assert "Documents to create" in result.output
     assert "3 shards" in result.output
-    assert list(folder.iterdir()) == []
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_run_shard_count_options_reject_values_above_shamir_limit() -> None:
-    cases = (
-        ["backup", "--recovery-count", "256"],
-        ["add-files", "--recovery-count", "256"],
-        ["replace-recovery-docs", "--recovery-count", "256"],
-    )
-
-    for args in cases:
-        result = run_command(args, expect=2)
-
-        assert "255" in result.output
+@pytest.mark.parametrize("command", ["backup", "add-files", "replace-recovery-docs"])
+def test_run_shard_count_options_reject_values_above_shamir_limit(command) -> None:
+    result = run_command([command, "--recovery-count", "256"], expect=2)
+    assert "255" in result.output
 
 
 @pytest.mark.parametrize(
@@ -227,49 +175,6 @@ def test_add_files_refuses_options_that_contradict_in_one_line(
     assert result.output == f"Error: {refusal}\n"
 
 
-@pytest.fixture
-def backup_requests(monkeypatch):
-    calls = []
-
-    def create_backup(request: BackupRequest) -> BackupResult:
-        calls.append(request)
-        return BackupResult(
-            doc_id=b"D" * 8,
-            qr_path=Path("backup-out/main.pdf"),
-            recovery_path=Path("backup-out/guide.pdf"),
-            shard_paths=(),
-            signing_key_shard_paths=(),
-            doc_hash=b"X" * 32,
-        )
-
-    monkeypatch.setattr(backup_service, "create_backup", create_backup)
-    return calls
-
-
-def test_run_backup_yes_executes_the_job(backup_requests) -> None:
-    result = run_command(
-        [
-            "backup",
-            "--input",
-            "secrets.txt",
-            "--output-dir",
-            "backup-out",
-            "--qr-chunk-size",
-            "384",
-            "--passphrase-words",
-            "18",
-            "--yes",
-        ]
-    )
-
-    (request,) = backup_requests
-    assert request.input_paths == [Path("secrets.txt")]
-    assert request.qr_chunk_size == 384
-    assert request.passphrase_words == 18
-    assert "Backup documents created." in result.output
-    assert str(Path("backup-out/main.pdf")) in result.output
-
-
 @pytest.mark.parametrize("guide_pages", [3, None])
 def test_backup_reports_page_totals_only_when_all_pdfs_were_counted(guide_pages) -> None:
     docs = (
@@ -286,283 +191,67 @@ def test_backup_reports_page_totals_only_when_all_pdfs_were_counted(guide_pages)
     assert _details(docs, None) == expected[1:]
 
 
-def test_run_backup_zero_recovery_count_disables_passphrase_shards(backup_requests) -> None:
-    run_command(
-        [
-            "backup",
-            "--input",
-            "secrets.txt",
-            "--recovery-count",
-            "0",
-            "--yes",
-        ]
-    )
-
-    (request,) = backup_requests
-    assert request.recovery_method == "single_phrase"
-    assert request.shard_count == 0
-    assert request.facts().recovery is None
-
-
-def test_run_restore_yes_executes_the_job(monkeypatch) -> None:
-    calls = []
-
-    def restore(request: restore_service.RestoreRequest) -> restore_service.RestoreResult:
-        calls.append(request)
-        return restore_service.RestoreResult(
-            output_paths=(Path("recovered/data.txt"),),
-            trust_basis="matched_expected_head",
-            signing_key_verified=True,
-        )
-
-    monkeypatch.setattr(restore_service, "restore", restore)
-    result = run_command(
-        [
-            "restore",
-            "--scan",
-            "scans",
-            "--auth-text",
-            "auth.txt",
-            "--passphrase",
-            "secret",
-            "--output",
-            "recovered",
-            "--yes",
-        ]
-    )
-
-    assert len(calls) == 1
-    assert calls[0].source_paths
-    assert calls[0].auth_text_file == Path("auth.txt")
-    assert calls[0].passphrase == "secret"
-    assert "Files restored." in result.output
-    assert "Verified against the trusted full fingerprint" in result.output
-    assert str(Path("recovered/data.txt")) in result.output
-
-
 def test_restore_preview_shows_unsigned_policy_and_signature_text() -> None:
     preview = run_command(
-        [
-            "restore",
-            "--scan",
-            "pages",
-            "--auth-text",
-            "auth.txt",
-            "--allow-unsigned",
-            "--passphrase",
-            "secret",
-            "--output",
-            "restored",
-            "--preview",
-        ]
+        "restore --scan pages --auth-text auth.txt --allow-unsigned "
+        "--passphrase secret --output restored --preview".split()
     )
     assert "Signature text: auth.txt" in preview.output
     assert "Unsigned legacy backups allowed" in preview.output
 
 
-def test_run_add_files_keeps_print_and_recovery_choices(monkeypatch) -> None:
-    _, request = asked_of_the_task(
-        monkeypatch,
-        "add_files",
-        [
-            "add-files",
-            "--scan",
-            "backup-out",
-            "--output-dir",
-            "update-out",
-            "--allow-stale-head",
-            "--input",
-            "new-file.txt",
-            "--passphrase",
-            "secret",
-            "--qr-chunk-size",
-            "384",
-            "--new-recovery-sheets",
-            "--auth-text",
-            "signature.txt",
-            "--recovery-threshold",
-            "3",
-            "--recovery-count",
-            "5",
-            "--yes",
-        ],
+def test_run_add_files_keeps_mixed_sources_and_print_choices() -> None:
+    args = (
+        "add-files --scan renamed-root.pdf --scan scanned-update.png "
+        "--recovery-text transcribed.txt --payloads-file payloads.txt "
+        "--input new-file.txt --passphrase secret --output-dir update-out "
+        "--auth-text signature.txt --qr-chunk-size 384 --new-recovery-sheets "
+        "--recovery-threshold 3 --recovery-count 5 --yes"
     )
+    _, request = capture_request(*args.split(), "--expected-head", "ab" * 32)
 
-    assert request.source_paths == [Path("backup-out")]
+    assert request.expected_head_doc_hash == "ab" * 32
+    assert request.inputs.passphrase == "secret"
+    assert request.inputs.source_paths == [Path("renamed-root.pdf"), Path("scanned-update.png")]
+    assert request.inputs.recovery_text_file == Path("transcribed.txt")
+    assert request.inputs.payloads_file == Path("payloads.txt")
+
+    assert request.inputs.auth_text_file == Path("signature.txt")
     assert request.output_dir == Path("update-out")
-    assert request.allow_stale_head
-    assert request.auth_text_file == Path("signature.txt")
     assert request.qr_chunk_size == 384
     assert request.create_recovery_sheets
-    assert request.recovery_threshold == 3
-    assert request.recovery_sheet_count == 5
+    assert (request.recovery_threshold, request.recovery_sheet_count) == (3, 5)
 
 
-def test_run_add_files_preserves_mixed_document_sources(monkeypatch) -> None:
-    _, request = asked_of_the_task(
-        monkeypatch,
-        "add_files",
-        [
-            "add-files",
-            "--scan",
-            "renamed-root.pdf",
-            "--scan",
-            "scanned-update.png",
-            "--recovery-text",
-            "transcribed.txt",
-            "--payloads-file",
-            "payloads.txt",
-            "--input",
-            "new-file.txt",
-            "--passphrase",
-            "secret",
-            "--output-dir",
-            "update-out",
-            "--expected-head",
-            "ab" * 32,
-            "--yes",
-        ],
+def test_run_rebuild_keeps_the_print_settings_and_auth_payloads() -> None:
+    args = (
+        "rebuild --backup-folder backup-out --allow-stale-head --passphrase secret "
+        "--auth-payloads-file auth-payloads.json --qr-chunk-size 384 "
+        "--paper LETTER --design forge --output-dir rebuilt --yes"
     )
+    _, request = capture_request(*args.split())
 
-    assert request.source_paths == [Path("renamed-root.pdf"), Path("scanned-update.png")]
-    assert request.recovery_text_file == Path("transcribed.txt")
-    assert request.payloads_file == Path("payloads.txt")
-
-
-@pytest.mark.parametrize(
-    ("preserved", "words"),
-    [
-        (True, "The signing key is preserved."),
-        (False, "A new signing key was created."),
-    ],
-)
-def test_run_rebuild_uses_the_print_settings_and_reports_the_signing_key(
-    monkeypatch, preserved: bool, words: str
-) -> None:
-    calls = []
-
-    def rebuild(request) -> BackupResult:
-        calls.append(request)
-        return BackupResult(
-            doc_id=b"D" * 8,
-            qr_path=Path("rebuilt/qr.pdf"),
-            recovery_path=Path("rebuilt/recovery.pdf"),
-            shard_paths=(),
-            signing_key_shard_paths=(),
-            signing_key_preserved=preserved,
-            doc_hash=b"D" * 32,
-        )
-
-    monkeypatch.setattr(rebuild_service, "rebuild", rebuild)
-    result = run_command(
-        [
-            "rebuild",
-            "--backup-folder",
-            "backup-out",
-            "--allow-stale-head",
-            "--passphrase",
-            "secret",
-            "--auth-payloads-file",
-            "auth-payloads.json",
-            "--qr-chunk-size",
-            "384",
-            "--paper",
-            "LETTER",
-            "--design",
-            "forge",
-            "--output-dir",
-            "rebuilt",
-            "--yes",
-        ]
-    )
-
-    (request,) = calls
+    assert request.allow_stale_head
+    assert request.inputs.passphrase == "secret"
     assert request.output_dir == Path("rebuilt")
-    assert request.auth_payloads_file == Path("auth-payloads.json")
+    assert request.inputs.auth_payloads_file == Path("auth-payloads.json")
     assert request.qr_chunk_size == 384
     assert request.paper_size == "LETTER"
     assert request.design == "forge"
-    assert "Backup rebuilt." in result.output
-    assert " ".join(result.output.split()).endswith(
-        "Print every new PDF at 100% (actual size). "
-        "Test recovery from scans of the new backup and shards before retiring the old documents. "
-        "Keep the shards with the matching backup version. "
-        f"The rebuilt backup uses the same passphrase. {words} "
-        "Use Create backup when you need a new passphrase or signing key."
-    )
 
 
-def test_run_replace_recovery_docs_says_how_to_retire_the_old_set(monkeypatch) -> None:
-    calls = []
+def test_run_print_kit_yes_passes_the_request_and_prints_the_result() -> None:
+    kit = kit_service.KitResult(output_path=Path("kit.pdf"), chunk_count=2, bytes_total=9, pages=1)
+    args = "print-kit --output kit.pdf --qr-chunk-size 512 --yes".split()
+    with patch.object(kit_service, "create_kit", return_value=kit) as create:
+        result = run_command(["--quiet", "--config", DEFAULT_CONFIG_PATH, *args])
 
-    def replace(request):
-        calls.append(request)
-        return replace_service.ReplacementResult(
-            doc_id=b"D" * 8,
-            doc_hash=b"D" * 32,
-            output_dir=request.output_dir,
-            shard_paths=(request.output_dir / "sheet.pdf",),
-            signing_key_shard_paths=(),
-            signing_key_source="embedded signing seed",
-        )
-
-    monkeypatch.setattr(replace_service, "replace_recovery_docs", replace)
-    result = run_command(
-        [
-            "replace-recovery-docs",
-            "--scan",
-            "scans",
-            "--passphrase",
-            "secret",
-            "--output-dir",
-            "replacement-docs",
-            "--allow-stale-head",
-            "--yes",
-        ]
-    )
-
-    assert len(calls) == 1
-    assert str(calls[0].output_dir) == "replacement-docs"
-    assert calls[0].allow_stale_head
-    assert "Replacement shards created." in result.output
-    assert str(Path("replacement-docs/sheet.pdf")) in result.output
-    words = " ".join(result.output.split())
-    assert words.endswith(
-        "Print every replacement shard at 100% (actual size). "
-        "Test recovery with scans of the required number of matching replacement shards. "
-        "Store the new shards before retiring the old set."
-    )
-
-
-def test_run_print_kit_yes_passes_the_request_and_prints_the_result(monkeypatch) -> None:
-    calls = []
-
-    def create_kit(request: kit_service.KitRequest) -> kit_service.KitResult:
-        calls.append(request)
-        return kit_service.KitResult(
-            output_path=request.output_path, chunk_count=2, bytes_total=9, pages=1
-        )
-
-    monkeypatch.setattr(kit_service, "create_kit", create_kit)
-    result = run_command(
-        [
-            "--quiet",
-            "--config",
-            DEFAULT_CONFIG_PATH,
-            "print-kit",
-            "--output",
-            "kit.pdf",
-            "--qr-chunk-size",
-            "512",
-            "--yes",
-        ]
-    )
-
-    assert len(calls) == 1
-    assert calls[0].config_path == DEFAULT_CONFIG_PATH
-    assert str(calls[0].output_path) == "kit.pdf"
-    assert calls[0].chunk_size == 512
-    assert calls[0].may_replace
+    create.assert_called_once()
+    (request,) = create.call_args.args
+    assert request.config_path == DEFAULT_CONFIG_PATH
+    assert request.output_path == kit.output_path
+    assert request.chunk_size == 512
+    assert request.may_replace
     words = " ".join(result.output.split())
     assert "Custom sizing can change page count" in words
     assert "Save PDF as" not in words

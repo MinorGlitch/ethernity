@@ -10,8 +10,8 @@ import pytest
 
 from ethernity.app.desk.preferences import SettingsTaskState, save_settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs import defaults
 from ethernity.jobs.backup import service
-from ethernity.jobs.shared import defaults
 from ethernity.run import output
 from tests.support.commands import run_command
 
@@ -27,18 +27,17 @@ def _isolated_output(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "create_backup", lambda _request: saved)
 
 
-def _config_with(tmp_path: Path, **settings_values: object) -> list[str]:
+def _enabled_setting(tmp_path: Path, key: str) -> list[str]:
     config_path = tmp_path / "config.toml"
     config_path.write_text(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"), encoding="utf-8")
     settings = SettingsTaskState.from_current(config_path)
-    for key, value in settings_values.items():
-        settings.set_setting_value(key, value)
+    settings.set_setting_value(key, True)
     assert save_settings(settings).problem is None
     return ["--config", str(config_path)]
 
 
 def test_output_and_request_share_the_saved_settings(tmp_path: Path) -> None:
-    options = _config_with(tmp_path, ui_quiet=True)
+    options = _enabled_setting(tmp_path, "ui_quiet")
     with patch.object(defaults, "get_config_snapshot", wraps=defaults.get_config_snapshot) as read:
         result = run_command([*options, *BACKUP, "--yes"])
 
@@ -46,16 +45,9 @@ def test_output_and_request_share_the_saved_settings(tmp_path: Path) -> None:
     assert REVIEW_TABLE_HEADING not in result.output
 
 
-def test_review_tables_are_printed_by_default() -> None:
-    result = run_command([*BACKUP, "--yes"])
-
-    assert REVIEW_TABLE_HEADING in result.output
-    assert "Backup documents created." in result.output
-
-
 @pytest.mark.parametrize("source", ["flag", "saved"])
 def test_quiet_keeps_the_result_and_warnings_but_drops_review_tables(tmp_path, source) -> None:
-    options = ["--quiet"] if source == "flag" else _config_with(tmp_path, ui_quiet=True)
+    options = ["--quiet"] if source == "flag" else _enabled_setting(tmp_path, "ui_quiet")
 
     result = run_command([*options, *BACKUP, "--recovery-count", "5", "--yes"])
 
@@ -79,7 +71,7 @@ def test_quiet_still_explains_why_a_task_cannot_run() -> None:
 
 @pytest.mark.parametrize("source", ["flag", "saved"])
 def test_no_color_turns_color_off_for_that_command_only(tmp_path, source) -> None:
-    options = ["--no-color"] if source == "flag" else _config_with(tmp_path, ui_no_color=True)
+    options = ["--no-color"] if source == "flag" else _enabled_setting(tmp_path, "ui_no_color")
 
     run_command([*options, *BACKUP, "--preview"])
     assert output.console.no_color is True

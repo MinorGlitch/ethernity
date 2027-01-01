@@ -23,13 +23,13 @@ from typing import Literal
 
 from ethernity.config import AppConfig
 from ethernity.core.execution_control import cancellation_point
-from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
+from ethernity.core.models import DocumentPlan
 from ethernity.jobs.backup.request import BackupRequest
-from ethernity.jobs.shared.backup import backup_config, run_backup
+from ethernity.jobs.shared.backup import backup_config, document_plan, run_backup
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.events import LoadedFiles, Phase, report
 from ethernity.jobs.shared.file_inputs import InputFile, load_input_files
-from ethernity.jobs.shared.issues import TaskValidationError
+from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.render.types import DocumentOrigin
 
 
@@ -52,14 +52,7 @@ def settled_backup_request(request: BackupRequest) -> tuple[AppConfig, DocumentP
         request.config_path, request.paper_size, request.design, request.qr_chunk_size
     )
     facts = request.facts()
-    recovery = facts.recovery
-    signing = facts.signing_recovery
-    return config, DocumentPlan(
-        sealed=False,
-        sharding=ShardingConfig(recovery.required, recovery.total) if recovery else None,
-        signing_seed_mode=SigningSeedMode.SHARDED if signing else SigningSeedMode.EMBEDDED,
-        signing_seed_sharding=ShardingConfig(signing.required, signing.total) if signing else None,
-    )
+    return config, document_plan(facts.recovery, facts.signing_recovery, sealed=False)
 
 
 def prepare_backup_run(request: BackupRequest, *, writing: bool = False) -> PreparedBackupRun:
@@ -69,7 +62,7 @@ def prepare_backup_run(request: BackupRequest, *, writing: bool = False) -> Prep
     request = BackupRequest.model_validate(request.model_dump(warnings=False), strict=True)
     issues = request.issues() if writing else request.advanced_issues()
     if issues:
-        raise TaskValidationError(issues[0])
+        raise JobValidationError(issues[0])
 
     report(Phase.CONFIGURATION)
     config, plan = settled_backup_request(request)

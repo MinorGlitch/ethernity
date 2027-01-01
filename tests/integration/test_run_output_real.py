@@ -5,20 +5,21 @@ restore, one command after the other. ``run_output_rebuild_and_kit.txt`` holds t
 ``rebuild`` and ``print-kit``, each in a folder of its own. ``run_output_more_runs.txt`` holds many
 more runs of every command but ``rebuild``, refusals too, with what each did to the files, and what
 is in the files: the words of a restored file, and of a PDF its paper, its design and its codes. As
-with ``tests/unit/test_run_output_is_unchanged.py``, do not refresh them to make these tests pass.
+with the unit command transcript, never refresh them to make a test pass.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
 import shutil
 import sys
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from functools import cache
 from importlib.resources import files
-from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -37,8 +38,6 @@ from ethernity.run.cli import cli
 from tests.support.backups import FILES, PASSPHRASE, small_backup, write_codes, write_scans
 
 RECORDED_OUTPUT = Path(__file__).with_name("run_output_real.txt")
-RECORDED_REBUILDS_AND_KITS = Path(__file__).with_name("run_output_rebuild_and_kit.txt")
-RECORDED_MORE_RUNS = Path(__file__).with_name("run_output_more_runs.txt")
 TERMINAL_WIDTH = 120
 WIDE_TERMINAL = 280  # Nothing is cut or wrapped, not even a path from the root of the disk.
 PAPERS = {(420, 595): "A5", (595, 842): "A4", (612, 792): "LETTER"}  # In points.
@@ -57,429 +56,36 @@ REBUILT_FINGERPRINT = "new-fingerprint".ljust(64, ".")
 # The many runs work in a folder whose path from the root of the disk is always this long.
 FOLDER = "/the/working/folder".ljust(170, ".")
 
-_OLD = "--backup-folder old --passphrase tiny-test-passphrase --output-dir rebuilt"
-_SCAN = "--scan old/qr_document.pdf --passphrase tiny-test-passphrase --output-dir rebuilt"
-# These pages have no signature, so only the file of the option can give it.
-_UNSIGNED = "--scan pages --passphrase-file passphrase.txt --output-dir rebuilt --allow-stale-head"
-_SIGNATURE_TEXT = "--auth-text signature-text.txt"
-_SIGNATURE_CODES = "--auth-payloads-file signature-codes.txt"
-# The fixed words in a command stand for the fingerprint of the old backup, and for that of an
-# update which is not among its documents.
+
+def _recorded(filename: str) -> dict[str, str]:
+    """The first line of each transcript entry is the command to run."""
+    text = Path(__file__).with_name(filename).read_text(encoding="utf-8")
+    entries = re.split(r"^(?=\$ ethernity run )", text, flags=re.MULTILINE)[1:]
+    records = {
+        entry.partition("\n")[0].removeprefix("$ ethernity run "): entry for entry in entries
+    }
+    assert len(records) == len(entries), f"Duplicate recorded command in {filename}"
+    return records
+
+
+MORE_RUNS = _recorded("run_output_more_runs.txt")
+REBUILDS_AND_KITS = _recorded("run_output_rebuild_and_kit.txt")
+KITS = [cmd for cmd in REBUILDS_AND_KITS if "print-kit" in cmd.split()]
 REBUILDS = [
-    f"rebuild {_OLD} --allow-stale-head --yes",
-    f"--quiet rebuild {_OLD} --allow-stale-head --yes",
-    f"rebuild {_OLD} --allow-stale-head --qr-chunk-size 384 --yes",
-    f"rebuild {_SCAN} --allow-stale-head --yes",
-    f"rebuild {_OLD} --expected-head {FINGERPRINT} --yes",
-    f"rebuild {_UNSIGNED} {_SIGNATURE_TEXT} --yes",
-    f"rebuild {_UNSIGNED} {_SIGNATURE_CODES} --yes",
+    cmd
+    for cmd, text in REBUILDS_AND_KITS.items()
+    if "rebuild" in cmd.split() and text.endswith("--- exit 0\n")
 ]
 REFUSED_REBUILDS = [
-    f"rebuild {_OLD} --expected-head {UPDATE_FINGERPRINT} --yes",
-    f"rebuild {_OLD} --scan old/qr_document.pdf --allow-stale-head --yes",
-    f"rebuild {_UNSIGNED} {_SIGNATURE_TEXT} {_SIGNATURE_CODES} --yes",
-    f"rebuild {_OLD} --yes",
-]
-KITS = [
-    "print-kit --output kit.pdf --yes",
-    "print-kit --output kit.pdf --variant scanner --yes",
-    "--quiet print-kit --output kit.pdf --yes",
-    "print-kit --output kit.pdf --save-html --qr-chunk-size 1024 --yes",
+    cmd
+    for cmd, text in REBUILDS_AND_KITS.items()
+    if "rebuild" in cmd.split() and text.endswith("--- exit 1\n")
 ]
 
 
 def _fingerprint_words(name: str) -> str:
     return f"{name}-fingerprint".ljust(64, ".")
 
-
-# What the runs below read is made by ``samples``. Each backup and update in it has words of its
-# own, so that a mix-up of two shows. What a run makes is "new".
-_NEW = "--input secret.txt --passphrase tiny-test-passphrase --output-dir made"
-_NEW_FROM = "--passphrase tiny-test-passphrase --output-dir made"
-_SAVED = "--config saved.toml"
-_NOT_AS_SAVED = "--paper A5 --design ledger --qr-chunk-size 100"
-BACKUPS = [
-    f"--quiet backup {_NEW} --yes",
-    "backup --input secret.txt --output-dir made --yes",
-    "backup --input secret.txt --passphrase-words 12 --recovery-count 0 --output-dir made --yes",
-    f"backup --input-dir papers --input secret.txt --base-dir . {_NEW_FROM}"
-    " --recovery-threshold 3 --recovery-count 5 --signing-key-mode sharded"
-    " --signing-key-threshold 1 --signing-key-count 2 --paper LETTER --design archive"
-    " --qr-chunk-size 384 --yes",
-    f"backup {_NEW} --qr-chunk-size 5000 --yes",
-    # There is a backup in this folder already.
-    "backup --input secret.txt --passphrase tiny-test-passphrase --output-dir kept --yes",
-    f"backup --input papers {_NEW_FROM} --yes",
-    f"backup --input secret.txt --input papers/deed.txt {_NEW_FROM} --yes",
-    f"backup {_NEW} --paper A5 --yes",
-    f"backup {_NEW} --preview",
-    # Only one of the two counts, or none of the kind that the mode has.
-    f"backup {_NEW} --recovery-count 2 --yes",
-    f"backup {_NEW} --recovery-threshold 3 --yes",
-    f"backup {_NEW} --recovery-threshold 1 --recovery-count 1 --yes",
-    f"backup {_NEW} --recovery-count 0 --yes",
-    f"backup {_NEW} --recovery-threshold 2 --recovery-count 0 --yes",
-    f"backup {_NEW} --signing-key-mode embedded --yes",
-    f"backup {_NEW} --signing-key-mode sharded --yes",
-    f"{_SAVED} backup --input papers/deed.txt --passphrase tiny-test-passphrase --yes",
-    f"{_SAVED} backup --input papers/deed.txt {_NEW_FROM} --base-dir . {_NOT_AS_SAVED}"
-    " --recovery-threshold 2 --recovery-count 4 --signing-key-threshold 3 --signing-key-count 3"
-    " --yes",
-    # Refused from here on.
-    f"backup {_NEW}",
-    f"backup --input missing.txt {_NEW_FROM} --yes",
-    f"backup --input - {_NEW_FROM} --yes",
-    f"backup --input-dir missing {_NEW_FROM} --yes",
-    f"backup --input-dir empty {_NEW_FROM} --yes",
-    f"backup --input secret.txt --input secret.txt {_NEW_FROM} --yes",
-    f"backup {_NEW} --base-dir missing --yes",
-    f"backup {_NEW} --base-dir papers --yes",
-    f"backup {_NEW} --signing-key-count 2 --yes",
-    f"backup {_NEW} --signing-key-threshold 1 --signing-key-count 2 --yes",
-    f"backup {_NEW} --signing-key-mode sharded --recovery-count 0 --yes",
-    f"backup {_NEW} --signing-key-mode sharded --signing-key-threshold 3 --signing-key-count 2"
-    " --yes",
-    f"backup {_NEW} --recovery-threshold 4 --recovery-count 3 --yes",
-    f"backup {_NEW} --passphrase-words 12 --yes",
-    f"backup {_NEW} --design unknown --yes",
-    "backup --input secret.txt --passphrase= --output-dir made --yes",
-    "backup --input secret.txt --passphrase-file tab.txt --recovery-count 0 --output-dir made"
-    " --yes",
-    "backup --input secret.txt --passphrase tiny-test-passphrase --output-dir added.txt --yes",
-    "backup --input secret.txt --passphrase tiny-test-passphrase --output-dir added.txt/made --yes",
-    # How a passphrase is read is the same for every command.
-    f"backup {_NEW} --passphrase-file passphrase.txt --yes",
-    "backup --input secret.txt --passphrase-file missing.txt --output-dir made --yes",
-    "backup --input secret.txt --passphrase-file empty.txt --output-dir made --yes",
-    "backup --input secret.txt --passphrase-file two-lines.txt --output-dir made --yes",
-    "backup --input - --passphrase-file - --output-dir made --yes",
-    "backup --input secret.txt --passphrase-file not-utf-8.txt --output-dir made --yes",
-    f"--config missing.toml backup {_NEW} --yes",
-    f"--config broken.toml backup {_NEW} --yes",
-    f"backup --input link.txt {_NEW_FROM} --yes",
-    f"backup --input-dir link-folder {_NEW_FROM} --yes",
-    f"backup {_NEW} --base-dir added.txt --yes",
-    f"backup {_NEW} --recovery-threshold 4 --yes",
-    f"backup {_NEW} --signing-key-mode sharded --signing-key-count 2 --yes",
-    f"backup {_NEW} --signing-key-mode sharded --signing-key-threshold 1 --yes",
-    # The saved counts of the key shards do not go with a key that has no shards.
-    f"{_SAVED} backup --input papers/deed.txt {_NEW_FROM} --signing-key-mode embedded --yes",
-]
-
-_OLD_SCAN = "--scan old --passphrase tiny-test-passphrase"
-_WORDS = "--passphrase-file passphrase.txt"
-_SIGNED = f"--scan signed {_WORDS}"
-_TWO_SHARDS = "--recovery-document shards/shard-1.png --recovery-document shards/shard-2.png"
-_OTHER_SHARDS = _TWO_SHARDS.replace("shards/", "other-shards/")
-# What a real run of ``add-files`` made for the old backup.
-_OLD_AND_UPDATE = f"{_OLD_SCAN} --scan old-update"
-_ROOT = _fingerprint_words("small")
-_UPDATE_1, _UPDATE_2 = _fingerprint_words("update-1"), _fingerprint_words("update-2")
-_RESTORED = "--output restored --yes"
-RESTORES = [
-    f"--quiet restore {_OLD_SCAN} --output restored --yes",
-    f"restore {_OLD_SCAN} --expected-head {FINGERPRINT} --output restored --yes",
-    f"restore --scan signed {_TWO_SHARDS} --output restored --yes",
-    "restore --scan signed --recovery-payloads-file shard-codes.txt --output restored --yes",
-    "restore --scan signed --passphrase-file - --output restored --yes",
-    f"restore --scan mixed {_WORDS} --output restored --yes",
-    f"restore --recovery-text recovery-text.txt {_WORDS} --output restored --yes",
-    f"restore --payloads-file codes.txt {_WORDS} --output empty --yes",
-    f"restore --scan updated {_WORDS} --output restored --yes",
-    f"restore --scan updated {_WORDS} --extension-index 0 --output restored --yes",
-    f"restore --scan updated {_WORDS} --extension-index 1 --output restored --yes",
-    f"restore --scan updated {_WORDS} --extension-doc-hash {_fingerprint_words('update-1')}"
-    " --output restored --yes",
-    f"restore {_OLD_AND_UPDATE} --output restored --yes",
-    f"restore --scan pages {_WORDS} --allow-unsigned --output restored --yes",
-    f"restore --scan pages {_WORDS} {_SIGNATURE_TEXT} --output restored --yes",
-    f"restore --scan pages {_WORDS} {_SIGNATURE_CODES} --output restored --yes",
-    f"restore --scan pages {_WORDS} --auth-fallback-file signature-text.txt {_RESTORED}",
-    f"restore --scan sealed {_WORDS} {_RESTORED}",
-    f"restore --scan updated {_TWO_SHARDS} {_RESTORED}",
-    f"restore --scan signed --payloads-file codes.txt {_WORDS} {_RESTORED}",
-    "restore --scan signed --recovery-document shards/shard-1.png"
-    f" --recovery-payloads-file shard-codes.txt {_RESTORED}",
-    f"restore --scan updated {_WORDS} --expected-head {_UPDATE_2} {_RESTORED}",
-    f"restore --scan without-update-1 {_WORDS} --extension-index 0 {_RESTORED}",
-    f"restore {_SIGNED} --allow-unsigned {_RESTORED}",
-    f"restore --scan pages {_WORDS} --auth-text other-signature-text.txt --allow-unsigned"
-    f" {_RESTORED}",
-    f"restore --scan pages {_WORDS} --allow-unsigned --expected-head {_ROOT} {_RESTORED}",
-    f"{_SAVED} restore {_SIGNED} --yes",
-    f"{_SAVED} restore {_SIGNED} {_RESTORED}",
-    # Refused from here on.
-    f"restore {_SIGNED} --output restored",
-    f"restore --scan pages {_WORDS} --output restored --yes",
-    f"restore --scan pages {_WORDS} --auth-text other-signature-text.txt --output restored --yes",
-    f"restore --scan pages {_WORDS} {_SIGNATURE_TEXT} {_SIGNATURE_CODES} --output restored --yes",
-    f"restore --scan updated-pages {_WORDS} --allow-unsigned --output restored --yes",
-    f"restore {_OLD_SCAN} --expected-head {UPDATE_FINGERPRINT} --output restored --yes",
-    f"restore {_SIGNED} --expected-head abc --output restored --yes",
-    "restore --scan signed --passphrase-file wrong.txt --output restored --yes",
-    "restore --scan signed --recovery-document shards/shard-1.png --output restored --yes",
-    f"restore --scan signed {_OTHER_SHARDS} --output restored --yes",
-    "restore --scan signed --recovery-payloads-file key-codes.txt --output restored --yes",
-    f"restore {_SIGNED} {_TWO_SHARDS} --output restored --yes",
-    "restore --scan mixed --output restored --yes",
-    f"restore --scan updated {_WORDS} --extension-index 9 --output restored --yes",
-    f"restore --scan updated {_WORDS} --extension-doc-hash {UPDATE_FINGERPRINT}"
-    " --output restored --yes",
-    f"restore --scan updated {_WORDS} --extension-index 1 --extension-doc-hash"
-    f" {_fingerprint_words('update-1')} --output restored --yes",
-    f"restore --scan without-update-1 {_WORDS} --output restored --yes",
-    f"restore --scan signed --scan other {_WORDS} --output restored --yes",
-    f"restore --scan signed/page-1.png {_WORDS} --output restored --yes",
-    f"restore --scan missing {_WORDS} --output restored --yes",
-    f"restore --scan papers {_WORDS} --output restored --yes",
-    f"restore --recovery-text missing.txt {_WORDS} --output restored --yes",
-    f"restore --recovery-text added.txt {_WORDS} --output restored --yes",
-    f"restore --payloads-file added.txt {_WORDS} --output restored --yes",
-    f"restore {_SIGNED} --output taken --yes",
-    f"restore {_SIGNED} --output added.txt --yes",
-    f"restore {_SIGNED} --output added.txt/restored --yes",
-    f"restore {_SIGNED} --output link-folder --yes",
-    f"restore --scan updated {_WORDS} --expected-head {_ROOT} {_RESTORED}",
-    f"restore --scan updated {_WORDS} --extension-index 1 --expected-head {_UPDATE_2} {_RESTORED}",
-    f"restore --scan updated {_WORDS} --extension-doc-hash abc {_RESTORED}",
-    f"restore {_SIGNED} --extension-index 3 {_RESTORED}",
-    f"restore {_SIGNED} --extension-doc-hash {_UPDATE_1} {_RESTORED}",
-    # Shards that are missing or no shards: a scan, codes and other text.
-    f"restore --scan signed --recovery-document missing.png {_RESTORED}",
-    f"restore --scan signed --recovery-document blank.png {_RESTORED}",
-    f"restore --scan signed --recovery-document signed {_RESTORED}",
-    f"restore --scan signed --recovery-payloads-file missing.txt {_RESTORED}",
-    f"restore --scan signed --recovery-payloads-file codes.txt {_RESTORED}",
-    f"restore --scan signed --recovery-payloads-file added.txt {_RESTORED}",
-    "restore --scan signed --recovery-document shards/shard-1.png"
-    f" --recovery-document shards/shard-1.png {_RESTORED}",
-    f"restore --scan pages {_WORDS} --auth-text missing.txt {_RESTORED}",
-    f"restore --scan pages {_WORDS} --auth-text added.txt {_RESTORED}",
-    f"restore --scan pages {_WORDS} --auth-payloads-file missing.txt {_RESTORED}",
-    f"restore --scan pages {_WORDS} --auth-payloads-file codes.txt {_RESTORED}",
-    f"restore --scan pages {_WORDS} --auth-payloads-file added.txt {_RESTORED}",
-    f"restore --payloads-file missing.txt {_WORDS} {_RESTORED}",
-    f"restore --payloads-file empty.txt {_WORDS} {_RESTORED}",
-    f"restore --recovery-text empty.txt {_WORDS} {_RESTORED}",
-    f"restore --recovery-text not-utf-8.txt {_WORDS} {_RESTORED}",
-    f"restore --recovery-text link-text.txt {_WORDS} {_RESTORED}",
-    f"restore --scan blank.png {_WORDS} {_RESTORED}",
-    f"restore --scan broken.pdf {_WORDS} {_RESTORED}",
-    f"restore --scan added.txt {_WORDS} {_RESTORED}",
-    f"restore --scan shards {_WORDS} {_RESTORED}",
-    f"--config missing.toml restore {_SIGNED} {_RESTORED}",
-    f"--config broken.toml restore {_SIGNED} {_RESTORED}",
-]
-
-_ADDED = "--input added.txt --output-dir update"
-_NEWEST = "--allow-stale-head"
-UPDATES = [
-    f"add-files {_OLD_SCAN} {_ADDED} {_NEWEST} --yes",
-    f"--quiet add-files {_OLD_SCAN} {_ADDED} {_NEWEST} --yes",
-    f"add-files {_OLD_SCAN} {_ADDED} --expected-head {FINGERPRINT} --yes",
-    f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets --recovery-threshold 2"
-    f" --recovery-count 3 {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --update-mode incremental {_NEWEST} --yes",
-    f"add-files --scan updated {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files {_OLD_AND_UPDATE} --input papers/deed.txt --output-dir update {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input changed/notes.txt --base-dir changed --output-dir update"
-    f" {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input-dir papers --base-dir . --paper LETTER --design archive"
-    f" --qr-chunk-size 384 --output-dir update {_NEWEST} --yes",
-    f"add-files --scan signed {_TWO_SHARDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --payloads-file codes.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --recovery-text recovery-text.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan pages {_SIGNATURE_TEXT} {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input added.txt {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --qr-chunk-size 5000 {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets --recovery-threshold 3"
-    f" --recovery-count 5 {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets --recovery-count 5 {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets --recovery-threshold 3 {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --no-new-recovery-sheets {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --update-mode cumulative {_NEWEST} --yes",
-    f"add-files --scan incremental {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan updated {_WORDS} {_ADDED} --expected-head {_UPDATE_2} --yes",
-    f"add-files {_SIGNED} {_ADDED} --expected-head {_ROOT} {_NEWEST} --yes",
-    f"add-files --scan signed --recovery-payloads-file shard-codes.txt {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan mixed {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan pages {_SIGNATURE_CODES} {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan signed --payloads-file codes.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"{_SAVED} add-files {_SIGNED} --input papers/letters/will.txt --output-dir update"
-    f" --new-recovery-sheets {_NEWEST} --yes",
-    f"{_SAVED} add-files {_SIGNED} --input papers/letters/will.txt --base-dir ."
-    f" --output-dir update {_NOT_AS_SAVED} --new-recovery-sheets {_NEWEST} --yes",
-    # A file is where the folder of the shards would be: the update is made, the shards are not.
-    f"add-files {_SIGNED} --input added.txt --output-dir half --new-recovery-sheets {_NEWEST}"
-    " --yes",
-    # Refused from here on.
-    f"add-files {_SIGNED} {_ADDED} {_NEWEST}",
-    f"add-files {_SIGNED} {_ADDED} --yes",
-    f"add-files {_OLD_SCAN} {_ADDED} --expected-head {UPDATE_FINGERPRINT} --yes",
-    f"add-files {_SIGNED} {_ADDED} --expected-head abc --yes",
-    f"add-files --scan sealed {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan pages {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan pages {_SIGNATURE_TEXT} {_SIGNATURE_CODES} {_WORDS} {_ADDED} {_NEWEST}"
-    " --yes",
-    f"add-files --scan signed --passphrase-file wrong.txt {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan signed --recovery-document shards/shard-1.png {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan missing {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input missing.txt --output-dir update {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input same/notes.txt --base-dir same --output-dir update {_NEWEST}"
-    " --yes",
-    f"add-files {_OLD_AND_UPDATE} {_ADDED} {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input legal/will.txt --output-dir update {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input-dir legal --base-dir . --output-dir update {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input clash/legal --base-dir clash --output-dir update {_NEWEST} --yes",
-    f"add-files --scan updated {_WORDS} {_ADDED} --update-mode incremental {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input added.txt --output-dir taken {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input added.txt --output-dir added.txt/update {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --design unknown {_NEWEST} --yes",
-    f"add-files --scan incremental {_WORDS} {_ADDED} --update-mode cumulative {_NEWEST} --yes",
-    f"add-files --scan updated {_WORDS} {_ADDED} --expected-head {_ROOT} --yes",
-    f"add-files --scan updated {_WORDS} {_ADDED} --expected-head {_ROOT} {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_TWO_SHARDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan signed {_OTHER_SHARDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan signed --recovery-payloads-file key-codes.txt {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan mixed {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan signed --scan other {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan without-update-1 {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan signed/page-1.png {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --scan pages --auth-text other-signature-text.txt {_WORDS} {_ADDED} {_NEWEST}"
-    " --yes",
-    f"add-files --payloads-file missing.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --payloads-file added.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --recovery-text missing.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files --recovery-text added.txt {_WORDS} {_ADDED} {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --base-dir missing {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --base-dir papers {_NEWEST} --yes",
-    f"add-files {_SIGNED} {_ADDED} --input added.txt {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input-dir empty --output-dir update {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input-dir missing --output-dir update {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input link.txt --output-dir update {_NEWEST} --yes",
-    f"add-files {_SIGNED} --input-dir link-folder --output-dir update {_NEWEST} --yes",
-    f"--config missing.toml add-files {_SIGNED} {_ADDED} {_NEWEST} --yes",
-    f"--config broken.toml add-files {_SIGNED} {_ADDED} {_NEWEST} --yes",
-]
-
-_PRINTED = f"--output-dir new-shards {_NEWEST}"
-_KEY_CODES = "--signing-key-payloads-file key-codes.txt"
-_ONE_KEY_SHARD = "--signing-key-replacement-count 1 --signing-key-payloads-file"
-REPLACEMENTS = [
-    f"replace-recovery-docs {_OLD_SCAN} {_PRINTED} --yes",
-    f"--quiet replace-recovery-docs {_OLD_SCAN} {_PRINTED} --yes",
-    f"replace-recovery-docs {_OLD_SCAN} --output-dir new-shards --expected-head {FINGERPRINT}"
-    " --yes",
-    f"replace-recovery-docs {_SIGNED} --signing-key-threshold 1 --signing-key-count 2"
-    f" --recovery-threshold 3 --recovery-count 5 --paper LETTER --design archive {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --no-passphrase-recovery --signing-key-recovery {_PRINTED}"
-    " --yes",
-    f"replace-recovery-docs --scan signed {_TWO_SHARDS} --passphrase-replacement-count 1"
-    f" {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --signing-key-replacement-count 1"
-    f" --signing-key-payloads-file key-codes.txt {_PRINTED} --yes",
-    f"replace-recovery-docs --scan sealed {_WORDS} --signing-key-payloads-file"
-    f" sealed-key-codes.txt {_PRINTED} --yes",
-    f"replace-recovery-docs --scan updated {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --recovery-text recovery-text.txt {_WORDS} {_PRINTED} --yes",
-    "replace-recovery-docs --payloads-file codes.txt --recovery-payloads-file shard-codes.txt"
-    f" {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --signing-key-recovery {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --passphrase-recovery {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --no-passphrase-recovery --signing-key-threshold 1"
-    f" --signing-key-count 2 {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} {_TWO_SHARDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --scan signed {_TWO_SHARDS} --passphrase-replacement-count 1"
-    f" {_ONE_KEY_SHARD} key-codes.txt {_PRINTED} --yes",
-    f"replace-recovery-docs --scan updated {_WORDS} --output-dir new-shards"
-    f" --expected-head {_UPDATE_2} --yes",
-    # Codes of a backup without updates need no word on the newest version.
-    f"replace-recovery-docs --payloads-file codes.txt {_WORDS} --output-dir new-shards --yes",
-    f"replace-recovery-docs --scan signed --payloads-file codes.txt {_WORDS} {_PRINTED} --yes",
-    f"--no-color --quiet replace-recovery-docs {_SIGNED} --paper A5 {_PRINTED} --yes",
-    f"{_SAVED} replace-recovery-docs {_SIGNED} {_PRINTED} --yes",
-    f"{_SAVED} replace-recovery-docs {_SIGNED} --paper A5 --design ledger {_PRINTED} --yes",
-    # Refused from here on.
-    f"replace-recovery-docs {_SIGNED} {_PRINTED}",
-    f"replace-recovery-docs {_SIGNED} --output-dir new-shards --yes",
-    f"replace-recovery-docs --payloads-file updated-codes.txt {_WORDS} --output-dir new-shards"
-    " --yes",
-    f"replace-recovery-docs {_OLD_SCAN} --output-dir new-shards --expected-head"
-    f" {UPDATE_FINGERPRINT} --yes",
-    f"replace-recovery-docs --scan sealed {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --scan sealed {_WORDS} --signing-key-payloads-file key-codes.txt"
-    f" {_PRINTED} --yes",
-    f"replace-recovery-docs --scan sealed {_WORDS} --signing-key-payloads-file"
-    f" sealed-key-code-1.txt {_PRINTED} --yes",
-    f"replace-recovery-docs --scan pages {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --scan signed --passphrase-file wrong.txt {_PRINTED} --yes",
-    f"replace-recovery-docs --scan signed --recovery-document shards/shard-1.png {_PRINTED} --yes",
-    f"replace-recovery-docs --scan missing {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --recovery-document shards/shard-1.png"
-    f" --passphrase-replacement-count 1 {_PRINTED} --yes",
-    f"replace-recovery-docs --scan signed {_TWO_SHARDS} --passphrase-replacement-count 2"
-    f" {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --passphrase-replacement-count 1 {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --signing-key-replacement-count 1 {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --no-passphrase-recovery {_PRINTED} --yes",
-    f"replace-recovery-docs --scan signed {_TWO_SHARDS} --no-passphrase-recovery"
-    f" --signing-key-recovery --passphrase-replacement-count 1 {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --signing-key-count 2 {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --signing-key-threshold 3 --signing-key-count 2"
-    f" {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --recovery-threshold 4 --recovery-count 3 {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --design unknown {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} {_NEWEST} --yes",
-    f"replace-recovery-docs {_SIGNED} --output-dir taken {_NEWEST} --yes",
-    f"replace-recovery-docs {_SIGNED} --output-dir added.txt/new-shards {_NEWEST} --yes",
-    f"replace-recovery-docs {_SIGNED} --output-dir added.txt {_NEWEST} --yes",
-    f"replace-recovery-docs {_SIGNED} --signing-key-replacement-count 2 {_KEY_CODES} {_PRINTED}"
-    " --yes",
-    f"replace-recovery-docs {_SIGNED} {_ONE_KEY_SHARD} key-code-1.txt {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} {_ONE_KEY_SHARD} sealed-key-codes.txt {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} {_ONE_KEY_SHARD} shard-codes.txt {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} {_ONE_KEY_SHARD} missing.txt {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} --signing-key-count 2 {_ONE_KEY_SHARD} key-codes.txt"
-    f" {_PRINTED} --yes",
-    "replace-recovery-docs --scan signed --recovery-payloads-file shard-codes.txt"
-    f" --passphrase-replacement-count 1 {_PRINTED} --yes",
-    f"replace-recovery-docs --scan signed {_OTHER_SHARDS} {_PRINTED} --yes",
-    f"replace-recovery-docs {_SIGNED} {_OTHER_SHARDS} --passphrase-replacement-count 1"
-    f" {_PRINTED} --yes",
-    f"replace-recovery-docs --scan signed {_PRINTED} --yes",
-    f"replace-recovery-docs --scan mixed {_PRINTED} --yes",
-    f"replace-recovery-docs --scan updated {_WORDS} --output-dir new-shards"
-    f" --expected-head {_ROOT} --yes",
-    # The answer names another option than the one that is wrong.
-    f"replace-recovery-docs {_SIGNED} --output-dir new-shards --expected-head abc --yes",
-    f"replace-recovery-docs --scan signed --scan other {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --scan without-update-1 {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --scan updated-pages {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --recovery-text missing.txt {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --recovery-text added.txt {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --payloads-file missing.txt {_WORDS} {_PRINTED} --yes",
-    f"replace-recovery-docs --payloads-file added.txt {_WORDS} {_PRINTED} --yes",
-    f"--config missing.toml replace-recovery-docs {_SIGNED} {_PRINTED} --yes",
-    f"--config broken.toml replace-recovery-docs {_SIGNED} {_PRINTED} --yes",
-]
-
-MORE_KITS = [
-    "print-kit --yes",
-    "print-kit --output old-kit.pdf --yes",
-    "print-kit --output old-web.pdf --save-html --yes",
-    "print-kit --output new/kit.pdf --paper LETTER --design archive --yes",
-    f"{_SAVED} print-kit --output kit.pdf --yes",
-    # Refused from here on.
-    "print-kit --output kit.pdf",
-    "print-kit --output kit-folder.pdf --yes",
-    "print-kit --output added.txt/kit.pdf --yes",
-    "print-kit --output web.pdf --save-html --yes",
-    "print-kit --output kit.pdf --qr-chunk-size 5000 --yes",
-    "print-kit --output kit.pdf --design unknown --yes",
-    "--config missing.toml print-kit --output kit.pdf --yes",
-    "--config broken.toml print-kit --output kit.pdf --yes",
-]
-MORE_RUNS = [*BACKUPS, *RESTORES, *UPDATES, *REPLACEMENTS, *MORE_KITS]
 
 # The settings that are not the built-in ones, for the runs with ``--config saved.toml``.
 SAVED_SETTINGS = """\
@@ -507,33 +113,34 @@ output = "saved-restored"
 LINKS = {"link.txt": "secret.txt", "link-text.txt": "recovery-text.txt", "link-folder": "papers"}
 
 
-class RunSession:
-    """Runs commands one after the other and keeps what they print. Stdin holds a passphrase."""
+def _run(command: str) -> str:
+    """Capture a command exactly as in the transcript. Stdin holds a passphrase."""
+    args = command.split()
+    result = CliRunner(catch_exceptions=False).invoke(
+        cli,
+        args,
+        prog_name="ethernity run",
+        input=PASSPHRASE,
+        terminal_width=HELP_WIDTH,
+    )
+    printed = (
+        f"$ ethernity run {command}\n{result.stdout}"
+        f"--- errors\n{result.stderr}--- exit {result.exit_code}\n"
+    )
+    if "print-kit" in args:
+        # The bundle changes with each build. Match its actual byte count before normalizing.
+        kit = "recovery_kit.scanner" if "scanner" in args else "recovery_kit"
+        built = files("ethernity.resources").joinpath("kit", f"{kit}.bundle.html").read_bytes()
+        numbers = rf"\b\d+ QR codes from {len(built)} bytes"
+        printed = re.sub(numbers, "N QR codes from SIZE bytes", printed)
+    return printed
 
-    def __init__(self) -> None:
-        self.printed = ""
 
-    def run(self, command: str) -> None:
-        result = CliRunner().invoke(
-            cli,
-            command.split(),
-            prog_name="ethernity run",
-            input=PASSPHRASE,
-            terminal_width=HELP_WIDTH,
-        )
-        if not isinstance(result.exception, SystemExit | None):
-            raise AssertionError(f"{command} crashed") from result.exception
-        self.printed += (
-            f"$ ethernity run {command}\n{result.stdout}"
-            f"--- errors\n{result.stderr}--- exit {result.exit_code}\n"
-        )
-
-    def printed_with_fixed_words(self, backup_id: str, rebuilt_id: str | None = None) -> str:
-        text = _name_backup(self.printed, backup_id, BACKUP_ID, FINGERPRINT)
-        if rebuilt_id is not None:
-            text = _name_backup(text, rebuilt_id, REBUILT_ID, REBUILT_FINGERPRINT)
-        text = re.sub(r"\b[0-9a-f]{64}\b", UPDATE_FINGERPRINT, text)
-        return text.replace("\\", "/")
+def _fixed_words(text: str, backup_id: str, rebuilt_id: str | None = None) -> str:
+    text = _name_backup(text, backup_id, BACKUP_ID, FINGERPRINT)
+    if rebuilt_id is not None:
+        text = _name_backup(text, rebuilt_id, REBUILT_ID, REBUILT_FINGERPRINT)
+    return re.sub(r"\b[0-9a-f]{64}\b", UPDATE_FINGERPRINT, text).replace("\\", "/")
 
 
 def _name_backup(text: str, backup_id: str, id_words: str, fingerprint_words: str) -> str:
@@ -583,6 +190,7 @@ class ToRebuild(NamedTuple):
 
     folder: Path
     fingerprint: str
+    printed: str
 
 
 @pytest.fixture(scope="module")
@@ -591,13 +199,12 @@ def to_rebuild(tmp_path_factory: pytest.TempPathFactory) -> ToRebuild:
 
     folder = tmp_path_factory.mktemp("to-rebuild")
     (folder / "secret.txt").write_bytes(CONTENT)
-    session = RunSession()
     with pytest.MonkeyPatch.context() as patch:
         _work_in(folder, patch)
-        session.run("backup --input secret.txt --passphrase tiny-test-passphrase --yes")
-    assert session.printed.endswith("--- exit 0\n"), session.printed
+        printed = _run("backup --input secret.txt --passphrase tiny-test-passphrase --yes")
+    assert printed.endswith("--- exit 0\n"), printed
     [backup] = folder.glob("backup-*")
-    [fingerprint] = re.findall(r"\b[0-9a-f]{64}\b", session.printed)
+    [fingerprint] = re.findall(r"\b[0-9a-f]{64}\b", printed)
     assert backup.name == f"backup-{fingerprint[:16]}"
     # Under one name for every run, so that a command is the key of its record.
     backup.rename(folder / "old")
@@ -608,7 +215,7 @@ def to_rebuild(tmp_path_factory: pytest.TempPathFactory) -> ToRebuild:
     signature_text = unsigned.text[unsigned.text.index("=== AUTH FRAME") :]
     (folder / "signature-text.txt").write_text(signature_text, encoding="utf-8")
     (folder / "passphrase.txt").write_text(PASSPHRASE, encoding="utf-8")
-    return ToRebuild(folder, fingerprint)
+    return ToRebuild(folder, fingerprint, printed)
 
 
 class Samples(NamedTuple):
@@ -616,6 +223,22 @@ class Samples(NamedTuple):
 
     folder: Path
     fingerprints: Mapping[str, str]
+
+    def copy_inputs(self, command: str, folder: Path) -> None:
+        """Isolate a run with just its inputs and existing output conflicts."""
+        names = {word.partition("/")[0] for word in command.split()}
+        # Sidecars can block a write even when only the primary output was named.
+        names.update(("half-recovery-sheets", "old-web.html", "web.html"))
+        for link, target in LINKS.items():
+            if link in names:
+                names.add(target)
+                (folder / link).symlink_to(target)
+        for source in self.folder.iterdir():
+            if source.name in names:
+                if source.is_dir():
+                    shutil.copytree(source, folder / source.name)
+                else:
+                    shutil.copy2(source, folder)
 
 
 @pytest.fixture(scope="module")
@@ -684,14 +307,14 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
     (folder / "not-utf-8.txt").write_bytes(b"\xff\xfe")
     Image.new("RGB", (200, 200), "white").save(folder / "blank.png")
     shutil.copytree(folder / "old", folder / "kept" / f"backup-{to_rebuild.fingerprint[:16]}")
-    session = RunSession()
     with pytest.MonkeyPatch.context() as patch:
         _work_in(folder, patch)
-        session.run(
-            f"add-files {_OLD_SCAN} --input added.txt --output-dir old-update {_NEWEST} --yes"
+        printed = _run(
+            "add-files --scan old --passphrase tiny-test-passphrase --input added.txt "
+            "--output-dir old-update --allow-stale-head --yes"
         )
-    assert session.printed.endswith("--- exit 0\n"), session.printed
-    [old_update] = set(re.findall(r"\b[0-9a-f]{64}\b", session.printed)) - {to_rebuild.fingerprint}
+    assert printed.endswith("--- exit 0\n"), printed
+    [old_update] = set(re.findall(r"\b[0-9a-f]{64}\b", printed)) - {to_rebuild.fingerprint}
 
     # A file is only the same as in the backup when it is as old as well.
     os.utime(folder / "same" / "notes.txt", (1, 1))
@@ -713,68 +336,16 @@ def samples(to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory) -> 
     return Samples(folder, fingerprints)
 
 
-@cache
-def _recorded(record: Path) -> dict[str, str]:
-    """Return the record of each run by its command, which is also its first line."""
-
-    text = record.read_text(encoding="utf-8")
-    entries = re.split(r"^(?=\$ ethernity run )", text, flags=re.MULTILINE)[1:]
-    records = {entry.split("\n", 1)[0].removeprefix("$ ethernity run "): entry for entry in entries}
-    assert len(records) == len(entries), "Duplicate recorded command"
-    return records
-
-
 def _run_rebuild(command: str, source: ToRebuild, folder: Path) -> tuple[str, list[Path]]:
     """Return what a rebuild prints, with fixed words, and the backups that it made."""
 
     shutil.copytree(source.folder, folder, dirs_exist_ok=True)
-    session = RunSession()
-    session.run(
+    printed = _run(
         command.replace(UPDATE_FINGERPRINT, "0" * 64).replace(FINGERPRINT, source.fingerprint)
     )
     made = list((folder / "rebuilt").glob("*"))
     rebuilt_id = made[0].name.removeprefix("backup-") if made else None
-    return session.printed_with_fixed_words(source.fingerprint[:16], rebuilt_id), made
-
-
-def _run_kit(command: str) -> str:
-    """Return what a kit prints, without the numbers that change with every build of the kit."""
-
-    printed = _run(command)
-    kit = "recovery_kit.scanner" if "scanner" in command else "recovery_kit"
-    built = files("ethernity.resources").joinpath("kit", f"{kit}.bundle.html").read_bytes()
-    numbers = rf"\b\d+ QR codes from {len(built)} bytes"
-    return re.sub(numbers, "N QR codes from SIZE bytes", printed)
-
-
-def _run_one_of_many(command: str, samples: Samples, folder: Path) -> str:
-    """Return what a run prints and what it did to the files, with fixed words."""
-
-    shutil.copytree(samples.folder, folder, dirs_exist_ok=True)
-    for link, target in LINKS.items():
-        (folder / link).symlink_to(target)
-    before = _files_in(folder)
-    typed = command
-    for name, fingerprint in samples.fingerprints.items():
-        typed = typed.replace(_fingerprint_words(name), fingerprint)
-    printed = _run_kit(typed) if "print-kit" in typed else _run(typed)
-
-    text = f"{printed}--- files\n{_file_changes(before, _files_in(folder))}"
-    text = text.replace(folder.as_posix(), FOLDER)
-    for name, fingerprint in samples.fingerprints.items():
-        text = _name_sample(text, name, fingerprint)
-    made = set(re.findall(r"\b[0-9a-f]{64}\b", text))
-    assert len(made) <= 1, f"More than one unknown fingerprint in {text}"
-    for fingerprint in made:
-        text = _name_sample(text, "new", fingerprint)
-    assert not re.search(r"\b[0-9a-f]{16}\b", text), f"An unknown id in {text}"
-    return text
-
-
-def _run(command: str) -> str:
-    session = RunSession()
-    session.run(command)
-    return session.printed
+    return _fixed_words(printed, source.fingerprint[:16], rebuilt_id), made
 
 
 def _name_sample(text: str, name: str, fingerprint: str) -> str:
@@ -849,7 +420,12 @@ def _design_of(pages: Iterable[PageObject]) -> str:
     Small paper has some colors that are the same in every design.
     """
 
-    drawn = "".join(page.get_contents().get_data().decode("latin-1") for page in pages)
+    streams = []
+    for page in pages:
+        content = page.get_contents()
+        assert content is not None, "A printed page has no content"
+        streams.append(content.get_data().decode("latin-1"))
+    drawn = "".join(streams)
     used = {
         "#" + "".join(f"{round(float(part) * 255):02x}" for part in color)
         for color in re.findall(r"([\d.]+) ([\d.]+) ([\d.]+) rg", drawn)
@@ -867,23 +443,22 @@ def _colors_of_designs() -> dict[str, set[str]]:
     colors: dict[str, set[str]] = {}
     for folder in files("ethernity.resources").joinpath("designs").iterdir():
         if folder.is_dir():
-            texts = [file.read_text("utf-8") for file in folder.iterdir() if _is_json(file)]
+            texts = [
+                file.read_text("utf-8") for file in folder.iterdir() if file.name.endswith(".json")
+            ]
             colors[folder.name] = set(re.findall(r"#[0-9a-f]{6}\b", "".join(texts).lower()))
     return colors
-
-
-def _is_json(file: Traversable) -> bool:
-    return file.name.endswith(".json")
 
 
 def _frames_in(pages: Iterable[PageObject]) -> list[Frame]:
     """Return what the codes on these pages hold."""
 
+    qr = zxingcpp.BarcodeFormats(zxingcpp.BarcodeFormat.QRCode)
     return [
         decode_frame(code.bytes)
         for page in pages
         for image in page.images
-        for code in zxingcpp.read_barcodes(image.image, zxingcpp.BarcodeFormat.QRCode)
+        for code in zxingcpp.read_barcodes(image.image, qr)
     ]
 
 
@@ -899,33 +474,69 @@ def _shards_of(pdfs: Iterable[Path]) -> list[ShardPayload]:
     return [shard for pdf in pdfs for shard in _shards_in(_frames_in(PdfReader(pdf).pages))]
 
 
-def test_backup_update_preview_and_restore_print_what_was_recorded(working_folder: Path) -> None:
+def test_backup_update_preview_and_restore_print_what_was_recorded(
+    working_folder: Path, to_rebuild: ToRebuild
+) -> None:
+    # Continue the recorded session with a private copy of the real backup.
+    backup_id = to_rebuild.fingerprint[:16]
+    backup = working_folder / f"backup-{backup_id}"
+    shutil.copytree(to_rebuild.folder / "old", backup)
     (working_folder / "secret.txt").write_bytes(CONTENT)
     (working_folder / "added.txt").write_bytes(b"a later secret\n")
-    session = RunSession()
-
-    session.run("backup --input secret.txt --passphrase tiny-test-passphrase --yes")
-    assert session.printed.endswith("--- exit 0\n"), session.printed
-    [backup] = working_folder.glob("backup-*")
     opened = f"--scan {backup.name} --passphrase tiny-test-passphrase"
-    # The preview of an update opens the backup, so only here can it show an update that is ready.
-    session.run(
+    preview = _run(
         f"add-files {opened} --input added.txt --output-dir update --allow-stale-head --preview"
     )
-    session.run(f"restore {opened} --output restored --yes")
-
-    printed = session.printed_with_fixed_words(backup.name.removeprefix("backup-"))
+    restore = _run(f"restore {opened} --output restored --yes")
+    printed = _fixed_words(to_rebuild.printed + preview + restore, backup_id)
     assert printed == RECORDED_OUTPUT.read_text(encoding="utf-8")
     assert (working_folder / "restored" / "secret.txt").read_bytes() == CONTENT
 
 
+def test_rebuild_requires_separate_permission_to_print_the_passphrase(
+    working_folder: Path,
+) -> None:
+    class Terminal(io.BytesIO):
+        def isatty(self) -> bool:
+            return True
+
+    write_scans(working_folder / "pages", page=small_backup(sealed=True).signed)
+    command = [
+        "rebuild",
+        "--scan",
+        "pages",
+        "--passphrase",
+        PASSPHRASE,
+        "--output-dir",
+        "rebuilt",
+        "--allow-stale-head",
+        "--yes",
+    ]
+    runner = CliRunner(catch_exceptions=False)
+    piped = runner.invoke(cli, command, input="y\n")
+    assert piped.exit_code == 1 and "--allow-printed-passphrase" in piped.stderr
+    assert "Print it?" not in piped.stdout
+    refused = runner.invoke(cli, command, input=Terminal(b"\n"))
+    assert refused.exit_code == 1 and "Print it? [y/N]" in refused.stdout
+    assert "Printing the passphrase in the recovery guide requires consent." in refused.stderr
+    assert not (working_folder / "rebuilt").exists()
+
+    agreed = runner.invoke(cli, command, input=Terminal(b"y\n"))
+    assert agreed.exit_code == 0, agreed.output
+    assert "A new signing key was created." in agreed.stdout
+    assert "The guide contains the passphrase." in agreed.stdout
+    assert PASSPHRASE not in piped.output + refused.output + agreed.output
+    assert len(list((working_folder / "rebuilt").glob("backup-*"))) == 1
+
+
+@pytest.mark.usefixtures("remember_decryption")
 @pytest.mark.parametrize("command", REBUILDS)
 def test_a_rebuild_prints_what_was_recorded(
     command: str, to_rebuild: ToRebuild, working_folder: Path
 ) -> None:
     printed, made = _run_rebuild(command, to_rebuild, working_folder)
 
-    assert printed == _recorded(RECORDED_REBUILDS_AND_KITS)[command]
+    assert printed == REBUILDS_AND_KITS[command]
     assert len(made) == 1
 
 
@@ -935,52 +546,96 @@ def test_a_refused_rebuild_prints_what_was_recorded_and_makes_nothing(
 ) -> None:
     printed, made = _run_rebuild(command, to_rebuild, working_folder)
 
-    assert printed == _recorded(RECORDED_REBUILDS_AND_KITS)[command]
+    assert printed == REBUILDS_AND_KITS[command]
     assert made == []
 
 
 @pytest.mark.parametrize("command", KITS)
 def test_a_kit_prints_what_was_recorded(command: str, working_folder: Path) -> None:
-    assert _run_kit(command) == _recorded(RECORDED_REBUILDS_AND_KITS)[command]
+    assert _run(command) == REBUILDS_AND_KITS[command]
     assert (working_folder / "kit.pdf").is_file()
 
 
 def test_every_recorded_rebuild_and_kit_is_run() -> None:
-    assert list(_recorded(RECORDED_REBUILDS_AND_KITS)) == [*REBUILDS, *REFUSED_REBUILDS, *KITS]
+    assert (len(REBUILDS), len(REFUSED_REBUILDS), len(KITS)) == (7, 4, 4)
+    assert list(REBUILDS_AND_KITS) == [*REBUILDS, *REFUSED_REBUILDS, *KITS]
+    assert hashlib.sha256("\n".join(REBUILDS_AND_KITS).encode()).hexdigest() == (
+        "1e6dce9c5657d8f5d7b180ec677fd01d00889f29e5c186271039ea02196c3f95"
+    )
 
 
 # Not on Windows: some of the recorded words are those of the system, which has others there, making
 # a link needs a right of its own, and the paths are longer than Windows takes by default.
 @pytest.mark.skipif(sys.platform == "win32", reason="the record holds words and paths of POSIX")
-@pytest.mark.parametrize("command", MORE_RUNS)
+# Reopen the same frozen inputs across CLI variations. Invalid credentials still run
+# through the real decryptor, as do the independent end-to-end recovery checks.
+@pytest.mark.usefixtures("remember_decryption")
+@pytest.mark.parametrize("command", tuple(MORE_RUNS))
 def test_a_run_prints_and_writes_what_was_recorded(
     command: str, samples: Samples, folder_with_a_long_path: Path
 ) -> None:
-    printed = _run_one_of_many(command, samples, folder_with_a_long_path)
+    folder = folder_with_a_long_path
+    samples.copy_inputs(command, folder)
+    before = _files_in(folder)
+    typed = command
+    for name, fingerprint in samples.fingerprints.items():
+        typed = typed.replace(_fingerprint_words(name), fingerprint)
+    printed = _run(typed)
 
-    assert printed == _recorded(RECORDED_MORE_RUNS)[command]
+    text = f"{printed}--- files\n{_file_changes(before, _files_in(folder))}"
+    text = text.replace(folder.as_posix(), FOLDER)
+    for name, fingerprint in samples.fingerprints.items():
+        text = _name_sample(text, name, fingerprint)
+    made = set(re.findall(r"\b[0-9a-f]{64}\b", text))
+    assert len(made) <= 1, f"More than one unknown fingerprint in {text}"
+    for fingerprint in made:
+        text = _name_sample(text, "new", fingerprint)
+    assert not re.search(r"\b[0-9a-f]{16}\b", text), f"An unknown id in {text}"
+    assert text == MORE_RUNS[command]
 
 
-def test_every_recorded_run_of_the_many_is_run() -> None:
-    assert list(_recorded(RECORDED_MORE_RUNS)) == MORE_RUNS
+def test_recorded_commands_cover_each_operation() -> None:
+    # The counts identify a truncated group. Pin the ordered command lines too so that
+    # a different command cannot silently replace a case. Output-only edits leave this intact.
+    expected = {
+        "backup": 53,
+        "restore": 84,
+        "add-files": 74,
+        "replace-recovery-docs": 69,
+        "print-kit": 13,
+    }
+    assert (
+        Counter(next(word for word in cmd.split() if word in expected) for cmd in MORE_RUNS)
+        == expected
+    )
+    assert hashlib.sha256("\n".join(MORE_RUNS).encode()).hexdigest() == (
+        "188d5dfad51f9449b6e5abb17cff9d39a368a8bc0b021a7b2a0fc0910e4a58c8"
+    )
 
 
 @pytest.mark.parametrize(
     ("command", "passphrase", "backup", "restored"),
     [
         (
-            f"backup {_NEW}",
+            "backup --input secret.txt --passphrase tiny-test-passphrase --output-dir made",
             "tiny-test-passphrase",
             "made/*/qr_document.pdf",
             {"secret.txt": CONTENT},
         ),
         (
-            f"add-files {_SIGNED} {_ADDED} --new-recovery-sheets {_NEWEST}",
+            "add-files --scan signed --passphrase-file passphrase.txt --input added.txt "
+            "--output-dir update --new-recovery-sheets --allow-stale-head",
             PASSPHRASE,
             "signed",
             FILES,
         ),
-        (f"replace-recovery-docs {_SIGNED} {_PRINTED}", PASSPHRASE, "signed", FILES),
+        (
+            "replace-recovery-docs --scan signed --passphrase-file passphrase.txt "
+            "--output-dir new-shards --allow-stale-head",
+            PASSPHRASE,
+            "signed",
+            FILES,
+        ),
     ],
 )
 def test_the_shards_of_a_run_restore_with_the_number_that_was_asked_for(
@@ -991,7 +646,7 @@ def test_the_shards_of_a_run_restore_with_the_number_that_was_asked_for(
     samples: Samples,
     working_folder: Path,
 ) -> None:
-    shutil.copytree(samples.folder, working_folder, dirs_exist_ok=True)
+    samples.copy_inputs(command, working_folder)
     made = _run(f"{command} --recovery-threshold 3 --recovery-count 5 --yes")
     assert made.endswith("--- exit 0\n"), made
     [scan] = working_folder.glob(backup)

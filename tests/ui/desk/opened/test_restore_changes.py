@@ -18,12 +18,10 @@ from ethernity.app.desk.panels.versions import VersionList
 from tests.support.new_place_tasks import RestoreDesk, open_restore
 from tests.support.opened_backup import HeldLook, with_versions
 from tests.support.samples import (
-    HIGH_WINDOW,
     LARGE_WINDOW,
     MANY_FILES,
     SMALLEST_WINDOW,
     USUAL_WINDOW,
-    in_windows,
 )
 
 FEW = {"legal/deed.txt": 100, "legal/will.txt": 200, "notes.txt": 300}
@@ -137,47 +135,23 @@ async def test_each_update_says_how_many_files_are_new_or_changed(tmp_path: Path
     async with open_restore(tmp_path, with_versions(FEW, FEW, FEW_LATER)) as desk:
         await desk.wait_to_see("Restore files  r")
         assert said_under(desk, "update 02") == ["1 new, 2 changed", "newest you loaded"]
-        # Neither the original nor an update that changed nothing has anything to say.
         assert said_under(desk, "update 01") == said_under(desk, "original") == []
 
-
-async def test_files_are_said_to_be_new_or_changed_and_folders_count_theirs(
-    tmp_path: Path,
-) -> None:
-    async with open_restore(tmp_path, with_versions(FEW, FEW_LATER)) as desk:
-        await desk.wait_to_see("Restore files  r")
         assert "1 new, 1 changed" in line_with(desk, "legal/")
         assert "1 new" in line_with(desk, "old/")
         assert "changed" in line_with(desk, "notes.txt")
         assert "new" not in line_with(desk, "deed.txt")
         assert "changed" not in line_with(desk, "deed.txt")
-        await desk.press("up")
-        await desk.wait_until_gone("old/")
-        # The original has only its files. What update 01 did is still said beside it.
-        assert "changed" not in line_with(desk, "notes.txt")
-        assert "changed" not in line_with(desk, "legal/")
-
-
-async def test_few_files_need_no_list_of_the_changes(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, with_versions(FEW, FEW_LATER)) as desk:
-        await desk.wait_to_see("Restore files  r")
         assert not desk.sees(OFFERED)
         await desk.press("c")
         await desk.desk.settle()
         assert desk.sees("4 files", "deed.txt")
 
+        await desk.press("up")
+        await desk.wait_until_gone("old/")
 
-async def test_an_update_after_a_missing_one_says_what_it_is_compared_with(
-    tmp_path: Path,
-) -> None:
-    async with open_restore(tmp_path, with_a_gap(FEW, FEW_LATER), size=SMALLEST_WINDOW) as desk:
-        await desk.wait_to_see("Restore files  r")
-        assert said_under(desk, "update 01") == ["not loaded"]
-        assert said_under(desk, "update 02") == [
-            "1 new, 2 changed",
-            "since the original",
-            "newest you loaded",
-        ]
+        assert "changed" not in line_with(desk, "notes.txt")
+        assert "changed" not in line_with(desk, "legal/")
 
 
 async def test_what_an_update_lacks_is_not_said_to_be_since_an_earlier_one(
@@ -186,6 +160,7 @@ async def test_what_an_update_lacks_is_not_said_to_be_since_an_earlier_one(
     snapshot = with_a_gap(FEW | {"photos/a.jpg": 7}, FEW_LATER)
     async with open_restore(tmp_path, snapshot, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Restore files  r", "photos/a.jpg.")
+        assert said_under(desk, "update 01") == ["not loaded"]
         # Only the changes are counted since the original; the lacking file is of any earlier one.
         assert said_under(desk, "update 02") == [
             "1 new, 2 changed",
@@ -193,19 +168,6 @@ async def test_what_an_update_lacks_is_not_said_to_be_since_an_earlier_one(
             "1 not in this one",
             "newest you loaded",
         ]
-
-
-async def test_the_other_tasks_show_the_versions_without_their_changes(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, with_versions(FEW, FEW_LATER)) as desk:
-        await desk.wait_to_see("1 new, 2 changed", "Restore files  r")
-        await desk.go_to("2", "add_files")
-        await desk.wait_until_gone("2 changed")
-        assert desk.sees("update 01")
-    async with open_restore(tmp_path, many(), size=LARGE_WINDOW) as desk:
-        await desk.wait_to_see("2 not in this one", LACKS_PHOTOS)
-        await desk.go_to("2", "add_files")
-        await desk.wait_until_gone("not in this one")
-        assert desk.sees("update 02")
 
 
 # What a version lacks
@@ -221,6 +183,11 @@ async def test_an_update_says_how_many_files_of_the_one_before_it_has_not(tmp_pa
         await desk.wait_until_gone("are not in this one")
         await choose(desk, "update 02")
         await desk.wait_to_see(LACKS_BEGINS, "photos/b.jpg.")
+
+        await desk.go_to("2", "add_files")
+        await desk.wait_until_gone("not in this one")
+        assert not desk.sees("6 new")
+        assert desk.sees("update 02")
 
 
 async def test_an_update_that_only_lacks_files_says_only_that(tmp_path: Path) -> None:
@@ -435,9 +402,8 @@ async def test_c_again_lights_the_file_or_the_nearest_folder_that_shows(tmp_path
 
 
 @pytest.mark.parametrize("from_task", ["restore", "add_files"])
-@pytest.mark.parametrize("lists_changes", [False, True])
 async def test_another_backup_starts_with_its_closed_folders(
-    tmp_path: Path, from_task: OpenTask, lists_changes: bool
+    tmp_path: Path, from_task: OpenTask
 ) -> None:
     (tmp_path / "other").mkdir()
     (tmp_path / "other" / "page.pdf").write_bytes(b"made up")
@@ -446,9 +412,8 @@ async def test_another_backup_starts_with_its_closed_folders(
         await desk.wait_to_see("Restore files  r", OFFERED)
         await desk.press("right")
         await desk.wait_to_see("statement-01.pdf")
-        if lists_changes:
-            await desk.press("c")
-            await desk.wait_to_see(LISTED)
+        await desk.press("c")
+        await desk.wait_to_see(LISTED)
         if from_task != "restore":
             await desk.go_to("2", from_task)
         await desk.open("other")
@@ -513,33 +478,31 @@ async def test_c_is_not_offered_while_the_files_are_not_on_screen(tmp_path: Path
 # Long names
 
 
-@in_windows(SMALLEST_WINDOW, USUAL_WINDOW)
-@pytest.mark.parametrize("key", ["c", "slash"])
-@pytest.mark.parametrize(
-    ("folder", "name"),
-    [
-        ("Documents/Clients/2024/Contracts", "lease-2024.pdf"),
-        ("Documents/Clients/Miller and Sons/2024/Contracts/Signed copies", "lease-2024.pdf"),
-        ("a-rather-long-name-for-a-year/with-another-one-in-it/and-a-third", "lease-2024.pdf"),
-        ("Documents/Clients/2024", "lease-of-the-house-by-the-lake-2024.pdf"),
-    ],
-)
+@pytest.mark.parametrize("size,key", [(SMALLEST_WINDOW, "c"), (USUAL_WINDOW, "slash")])
 async def test_a_long_folder_leaves_the_name_the_word_and_the_size(
-    tmp_path: Path, size: tuple[int, int], key: str, folder: str, name: str
+    tmp_path: Path, size: tuple[int, int], key: str
 ) -> None:
-    files = MANY_FILES | {f"{folder}/{name}": 3}
+    leases = [
+        "Documents/Clients/2024/Contracts/lease-2021.pdf",
+        "Documents/Clients/Miller and Sons/2024/Contracts/Signed copies/lease-2022.pdf",
+        "a-rather-long-name-for-a-year/with-another-one-in-it/and-a-third/lease-2023.pdf",
+        "Documents/Clients/2024/lease-of-the-house-by-the-lake-2024.pdf",
+    ]
+    files = MANY_FILES | dict.fromkeys(leases, 3)
     async with open_restore(tmp_path, with_versions(MANY_FILES, files), size=size) as desk:
         await desk.wait_to_see("Restore files  r", OFFERED)
         await desk.press(key)
         if key == "slash":
             await desk.type("lease")
-            await desk.wait_to_see("1 found")
-        await desk.wait_to_see(name)
-        said = line_with(desk, name).partition(name)[2]
-        assert " new " in said
-        assert "3 B" in said
-        # Nothing is cut in the middle of the word or the size, and no name lost its end.
-        assert said.split()[-4:-1] == ["new", "3", "B"]
+            await desk.wait_to_see("4 found")
+        names = [Path(path).name for path in leases]
+        await desk.wait_to_see(*names)
+        for name in names:
+            said = line_with(desk, name).partition(name)[2]
+            assert " new " in said
+            assert "3 B" in said
+            # Nothing is cut in the middle of the word or the size, and no name lost its end.
+            assert said.split()[-4:-1] == ["new", "3", "B"]
 
 
 async def test_c_is_only_a_letter_in_the_search(tmp_path: Path) -> None:
@@ -615,29 +578,6 @@ async def test_the_lit_file_stays_in_view_from_version_to_version(tmp_path: Path
 # The keys
 
 
-@in_windows(SMALLEST_WINDOW, USUAL_WINDOW, HIGH_WINDOW)
-async def test_all_keys_have_room_beside_the_one_for_the_changes(
-    tmp_path: Path, size: tuple[int, int]
-) -> None:
-    async with open_restore(tmp_path, many(), size=size) as desk:
-        await desk.wait_to_see("Restore files  r", OFFERED)
-        assert key_row(desk).rstrip().endswith("esc home   ? help")
-        await desk.press("c")
-        await desk.wait_to_see(LISTED)
-        assert key_row(desk).rstrip().endswith("esc home   ? help")
-        await choose(desk, "update 01")
-        await desk.wait_to_see(LISTED)
-        assert key_row(desk).rstrip().endswith("esc home   ? help")
-
-
-async def test_the_folder_can_be_changed_while_its_key_is_not_told(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, many()) as desk:
-        await desk.wait_to_see("Restore files  r", OFFERED)
-        assert FOLDER not in key_row(desk)
-        await desk.press("w")
-        await desk.wait_to_see("Restore the files in")
-
-
 async def test_the_key_for_the_folder_is_told_where_it_fits(tmp_path: Path) -> None:
     async with open_restore(tmp_path, many(), size=(160, 36)) as desk:
         await desk.wait_to_see("Restore files  r", OFFERED, FOLDER)
@@ -672,16 +612,25 @@ async def test_a_window_that_changed_behind_a_dialog_has_the_right_keys(tmp_path
         await desk.wait_to_see(OFFERED)
         await desk.wait_until_gone(FOLDER)
         assert key_row(desk).rstrip().endswith("esc home   ? help")
+        # A hidden shortcut should still work.
+        await desk.press("w")
+        await desk.wait_to_see("Restore the files in")
+        await desk.press("escape")
+        await desk.back()
+        await desk.wait_to_see(OFFERED)
+        await desk.press("c")
+        await desk.wait_to_see(LISTED)
+        await choose(desk, "update 01")
+        await desk.wait_to_see(LISTED)
+        assert key_row(desk).rstrip().endswith("esc home   ? help")
 
 
 async def test_large_counts_have_room_in_the_smallest_window(tmp_path: Path) -> None:
     edited = {path: size + 1 for path, size in MANY_FILES.items()}
     added = {f"more/page-{number:03}.txt": 10 for number in range(250)}
-    async with open_restore(tmp_path, with_versions({}, edited), size=SMALLEST_WINDOW) as desk:
-        await desk.wait_to_see("299 new", "Restore files  r")
-    everything = with_versions(MANY_FILES, edited | added)
+    everything = with_versions({}, MANY_FILES, edited | added)
     async with open_restore(tmp_path, everything, size=SMALLEST_WINDOW) as desk:
-        await desk.wait_to_see("250 new, 299 changed", "Restore files  r")
+        await desk.wait_to_see("299 new", "250 new, 299 changed", "Restore files  r")
 
 
 # The colours

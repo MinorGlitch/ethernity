@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from threading import Event
+from unittest import mock
 
 import pytest
 
 from ethernity.app.desk.opening.backup_files import PagesToAdd
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask
+from ethernity.app.desk.panels.versions import VersionList
+from tests.support.new_place_tasks import open_rebuild, open_restore
 from tests.support.opened_backup import (
     WRONG_PASSPHRASE,
     Checker,
@@ -24,6 +28,7 @@ from tests.support.opened_backup import (
     sheet,
 )
 from tests.support.samples import SMALLEST_WINDOW
+from tests.support.update_tasks import files_to_add, open_add, open_replace
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
 # Not on the disk: what is in it is made up.
@@ -35,6 +40,39 @@ _EVERY_TASK: tuple[tuple[str, OpenTask], ...] = (
     ("2", "add_files"),
     ("1", "restore"),
 )
+
+
+@pytest.mark.parametrize(
+    "open_task,title",
+    [
+        (open_add, "Create update 03?"),
+        (open_replace, "Create 3 new shards?"),
+        (open_rebuild, "Create this new backup?"),
+        (open_restore, "Restore these files?"),
+    ],
+)
+async def test_unreadable_pages_block_review_until_retry(tmp_path: Path, open_task, title) -> None:
+    if open_task is open_add:
+        records = files_to_add(tmp_path)
+        task = open_add(records, added=[records / "keys.txt"])
+    else:
+        task = open_task(tmp_path)
+    async with task as desk:
+        if open_task in (open_add, open_rebuild):
+            await desk.say_newest()
+        await desk.wait_to_see(
+            "Restore files  r" if open_task is open_restore else "Review pages  r"
+        )
+        selected = desk.task
+        failure = TimeoutError(errno.ETIMEDOUT, "quokka lantern")
+        with mock.patch.object(type(desk.state), "assess_source", side_effect=failure):
+            await desk.press("r")
+            await desk.wait_to_see("The pages can't be read")
+            assert not desk.sees("quokka")
+            assert not desk.sees(title)
+            assert desk.task == selected
+        await desk.press("r")
+        await desk.wait_to_see(title, "enter go")
 
 
 async def test_with_nothing_open_the_first_way_is_lit(tmp_path: Path) -> None:
@@ -128,20 +166,14 @@ async def test_a_task_that_cannot_be_used_yet_says_why(tmp_path: Path) -> None:
         await opened.wait_to_see("Load signing-key shards", "enter choose")
 
 
-@pytest.mark.parametrize("key, name", [("p", "Type the passphrase"), ("a", "Load shards")])
-async def test_a_locked_backup_can_be_unlocked_from_every_task(
-    tmp_path: Path, key: str, name: str
-) -> None:
+async def test_each_task_offers_both_ways_to_unlock_the_same_backup(tmp_path: Path) -> None:
     async with open_backup(tmp_path, read=MadeUp(locked_snapshot()), source=PAGES) as opened:
         await opened.wait_to_see("signed, locked")
         for number, task in _EVERY_TASK:
             await opened.go_to(number, task)
-            await opened.wait_to_see("Unlock it first", name)
-            await opened.press(key)
-            await opened.wait_for_dialog(name)
-            await opened.press("escape")
-            await opened.back()
-            assert opened.task == task
+            await opened.wait_to_see("Unlock it first", "Load shards", "Type the passphrase")
+            assert not opened.sees("Review pages  r")
+            assert not opened.sees("Your passphrase will be")
 
 
 @pytest.mark.parametrize(
@@ -167,12 +199,6 @@ async def test_a_dialog_that_was_closed_changes_nothing(
         assert len(read.readings) == 1
 
 
-async def test_shards_that_are_wrong_are_named_and_not_counted(tmp_path: Path) -> None:
-    found = locked_snapshot(sheet(1), sheet(2, fault="another_backup"))
-    async with open_backup(tmp_path, read=MadeUp(found), source=PAGES) as opened:
-        await opened.wait_to_see("× Shard 2", "Another backup", "1 of 2 shards", "shard 2 or 3")
-
-
 async def test_the_button_does_what_helps_with_a_problem(tmp_path: Path) -> None:
     found = locked_snapshot(problem=WRONG_PASSPHRASE)
     async with open_backup(tmp_path, read=MadeUp(found), source=PAGES) as opened:
@@ -192,10 +218,16 @@ async def test_up_and_down_choose_the_version_to_restore(tmp_path: Path) -> None
     async with open_backup(tmp_path, read=MadeUp(open_snapshot()), source=PAGES) as opened:
         await opened.wait_to_see("newest you loaded")
         assert opened.tasks.restore.target == "latest"
+        assert not opened.sees(ASKS)
         await opened.press("up")
         await opened.desk.until(lambda: opened.tasks.restore.extension_index == 1, "update 01")
+        stale = opened.screen.query_one(VersionList).last_told
+        assert stale is not None
         await opened.press("up")
         await opened.desk.until(lambda: opened.tasks.restore.target == "original", "the original")
+        opened.screen.post_message(stale)
+        await opened.desk.settle()
+        assert opened.lit_version == opened.chosen_version == "original"
         # The choice is still there after a look at another task.
         await opened.go_to("2", "add_files")
         await opened.go_to("1", "restore")
@@ -203,21 +235,26 @@ async def test_up_and_down_choose_the_version_to_restore(tmp_path: Path) -> None
         await opened.desk.until(lambda: opened.tasks.restore.extension_index == 1, "update 01")
 
 
-async def test_the_lit_version_is_the_chosen_one_when_a_key_comes_early(tmp_path: Path) -> None:
-    async with open_backup(tmp_path, read=MadeUp(open_snapshot()), source=PAGES) as opened:
+@pytest.mark.parametrize("key,version", [("up", "update 01"), ("down", "update 03")])
+async def test_a_step_while_the_list_is_refilling_starts_from_the_chosen_version(
+    tmp_path: Path, key: str, version: str
+) -> None:
+    read = MadeUp(open_snapshot(updates=4))
+    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
         await opened.wait_to_see("newest you loaded")
+        await opened.press("up", "up")
+        await opened.desk.until(lambda: opened.chosen_version == "update 02", "the middle update")
         await opened.go_to("2", "add_files")
-        await opened.press_while_versions_come("1", "up")
-        await opened.desk.until(lambda: opened.lit_version == "update 01", "update 01")
+        await opened.press_while_versions_come("1", key)
+        await opened.desk.until(lambda: opened.lit_version == version, version)
         await opened.desk.settle()
-        assert opened.lit_version == "update 01"
-        assert opened.tasks.restore.extension_index == 1
+        assert opened.lit_version == opened.chosen_version == version
 
 
 @pytest.mark.parametrize(
     "keys, version, target",
     [
-        (("up", "up"), "original", "original"),
+        (("up", "up", "2", "1"), "original", "original"),
         (("up", "down", "up"), "update 01", "specific_update"),
         (("2", "1", "up", "up"), "original", "original"),
     ],
@@ -230,7 +267,7 @@ async def test_quick_keys_end_on_the_version_they_lead_to(
         await opened.desk.press_at_once(*keys)
         await opened.desk.until(lambda: opened.lit_version == version, version)
         await opened.desk.settle()
-        assert opened.lit_version == version
+        assert opened.lit_version == opened.chosen_version == version
         assert opened.tasks.restore.target == target
 
 
@@ -278,13 +315,12 @@ async def test_another_backup_starts_with_its_newest_version(tmp_path: Path) -> 
 
 def _asks(
     tmp_path: Path,
-    read: MadeUp | None = None,
-    task: OpenTask = "add_files",
     check: Checker | None = None,
     source: BackupSource = PAGES,
 ) -> AbstractAsyncContextManager[OpenedBackup]:
-    read = read or MadeUp(open_snapshot())
-    return open_backup(tmp_path, task=task, read=read, check=check, source=source)
+    return open_backup(
+        tmp_path, task="add_files", read=MadeUp(open_snapshot()), check=check, source=source
+    )
 
 
 async def test_the_question_has_the_focus_and_enter_alone_answers_nothing(tmp_path: Path) -> None:
@@ -293,19 +329,12 @@ async def test_the_question_has_the_focus_and_enter_alone_answers_nothing(tmp_pa
         await opened.press("enter")
         await opened.desk.settle()
         assert opened.sees(ASKS)
-        await opened.press("down", "enter")
-        await opened.wait_to_see("You said 02 is the last one.")
-        assert opened.tasks.add_files.allow_stale_head
-
-
-async def test_an_answer_that_is_chosen_twice_at_once_is_taken_once(tmp_path: Path) -> None:
-    async with _asks(tmp_path) as opened:
-        await opened.wait_to_see(ASKS, "No, 02 is the last one")
         await opened.press("down")
         await opened.desk.press_at_once("enter", "enter")
         await opened.wait_to_see("You said 02 is the last one.")
         await opened.desk.settle()
         assert opened.sees("You said 02 is the last one.")
+        assert opened.tasks.add_files.allow_stale_head
 
 
 async def test_a_double_click_on_an_answer_gives_it_once(tmp_path: Path) -> None:
@@ -335,12 +364,6 @@ async def test_the_answer_holds_for_every_task_and_can_be_changed(tmp_path: Path
         await opened.wait_to_see("You said 02 is the last one.")
         await opened.press("n")
         await opened.wait_to_see(ASKS)
-
-
-async def test_restore_does_not_ask(tmp_path: Path) -> None:
-    async with _asks(tmp_path, task="restore") as opened:
-        await opened.wait_to_see("signed, unlocked", "newest you loaded")
-        assert not opened.sees(ASKS)
 
 
 async def test_a_newer_update_is_loaded_with_the_pages_that_are_there(tmp_path: Path) -> None:

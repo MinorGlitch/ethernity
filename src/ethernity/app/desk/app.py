@@ -65,7 +65,7 @@ from ethernity.app.desktop_session import (
     request_desktop_quit,
 )
 from ethernity.core.execution_control import ExecutionControl
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.security.resource_worker import prepare_disposable_worker_runtime
 
 
@@ -142,7 +142,7 @@ class DeskApp(ScreensApp):
         self.theme = DESK_THEME.name
         self._clock = clock
 
-        self._settings_problem: TaskIssue | None = None
+        self._settings_problem: JobIssue | None = None
         if tasks is None:
             settings, self._settings_problem = load_saved_settings_or_problem(settings_file)
             self.tasks = TaskModels.fresh(settings)
@@ -311,7 +311,7 @@ class DeskApp(ScreensApp):
         if end == "restore":
             # Home takes this once it is on top again.
             self.post_message(Home.Opened("restore"))
-        elif isinstance(end, TaskIssue):
+        elif isinstance(end, JobIssue):
             self.notify(end.message, severity="warning", markup=False)
         elif end is not None:
             self.take_settings(end.not_saved_yet())
@@ -459,7 +459,7 @@ class DeskApp(ScreensApp):
             self.notify("Ethernity stays offline. Settings can change that.")
             return
         changed = self.tasks.settings.stepped("check_for_updates", 1)
-        if isinstance(changed, TaskIssue):
+        if isinstance(changed, JobIssue):
             self.notify(changed.message, severity="warning", markup=False)
             return
         self.take_settings(changed.not_saved_yet())

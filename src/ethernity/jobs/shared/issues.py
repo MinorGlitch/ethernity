@@ -20,32 +20,32 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-TaskIssueSeverity = Literal["info", "warning", "error"]
+IssueSeverity = Literal["info", "warning", "error"]
 
 
-class TaskIssue(BaseModel):
+class JobIssue(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     code: str
     message: str
-    severity: TaskIssueSeverity = "error"
+    severity: IssueSeverity = "error"
     section: str | None = None
 
 
-class TaskValidationError(ValueError):
+class JobValidationError(ValueError):
     """A task issue with an explicit editing destination."""
 
-    def __init__(self, issue: TaskIssue) -> None:
+    def __init__(self, issue: JobIssue) -> None:
         super().__init__(issue.message)
         self.code = issue.code
         self.section = issue.section
 
 
-def qr_density_warnings(chunk_size: int | None, code: str) -> tuple[TaskIssue, ...]:
+def qr_density_warnings(chunk_size: int | None, code: str) -> tuple[JobIssue, ...]:
     if chunk_size is None:
         return ()
     return (
-        TaskIssue(
+        JobIssue(
             code=code,
             message="Custom QR density can change page count and make codes harder to scan.",
             severity="warning",
@@ -54,11 +54,11 @@ def qr_density_warnings(chunk_size: int | None, code: str) -> tuple[TaskIssue, .
     )
 
 
-def stale_source_warnings(accepted: bool, code: str) -> tuple[TaskIssue, ...]:
+def stale_source_warnings(accepted: bool, code: str) -> tuple[JobIssue, ...]:
     if not accepted:
         return ()
     return (
-        TaskIssue(
+        JobIssue(
             code=code,
             message="The loaded documents may omit a newer backup version.",
             severity="warning",

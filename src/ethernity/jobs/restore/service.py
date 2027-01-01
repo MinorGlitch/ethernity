@@ -19,26 +19,27 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import ConfigDict, PrivateAttr
+from pydantic import ConfigDict
 
-from ethernity.jobs.shared.issues import TaskIssue, TaskValidationError
+from ethernity.core.execution_control import cancellation_point
+from ethernity.crypto.age_policy import recovery_kdf_budget
+from ethernity.jobs.shared.events import Phase, report
+from ethernity.jobs.shared.issues import JobIssue, JobValidationError
 from ethernity.jobs.shared.outputs import validate_recovery_directory
-from ethernity.jobs.shared.recovery.recovery_inputs import has_recovery_source, has_unlock_inputs
+from ethernity.jobs.shared.recovery.planning import plan_from_request
 from ethernity.jobs.shared.recovery.service import (
     RestoreResult,
     execute_recover_plan,
-    prepare_recover_plan,
 )
 from ethernity.jobs.shared.recovery.source_assessment import (
-    ContentRecoveryTaskState,
+    ContentRecoveryJobRequest,
     SourceSelection,
 )
-from ethernity.jobs.shared.requests import RecoveryRequest
 
 RestoreTarget = Literal["latest", "original", "specific_update"]
 
 
-class RestoreRequest(ContentRecoveryTaskState):
+class RestoreRequest(ContentRecoveryJobRequest):
     """The source, version, unlock inputs and destination to restore."""
 
     model_config = ConfigDict(validate_assignment=True, extra="forbid", hide_input_in_errors=True)
@@ -49,27 +50,11 @@ class RestoreRequest(ContentRecoveryTaskState):
     output_path: Path | None = None
     allow_unsigned: bool = False
 
-    _default_folder: Path | None = PrivateAttr(default=None)
-
-    def take_default_folder(self, folder: Path) -> None:
-        """Restore to this folder, which nobody chose, unless the user chose another one."""
-
-        if self.output_path in (None, self._default_folder):
-            self._default_folder = self.output_path = folder
-
-    def comparable_values(self) -> dict[str, object]:
-        """The fields, without a folder that the user did not choose."""
-
-        values = self.model_dump()
-        if self.output_path == self._default_folder:
-            values["output_path"] = None
-        return values
-
-    def issues(self) -> tuple[TaskIssue, ...]:
-        issues: list[TaskIssue] = []
-        if not has_recovery_source(self):
+    def issues(self) -> tuple[JobIssue, ...]:
+        issues: list[JobIssue] = []
+        if not self.inputs.has_source:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="RESTORE_SOURCE_REQUIRED",
                     message="Choose backup documents.",
                     section="source",
@@ -80,9 +65,9 @@ class RestoreRequest(ContentRecoveryTaskState):
                 "RESTORE_RECOVERY_TEXT_INVALID", allow_unsigned=self.allow_unsigned
             )
         )
-        if not has_unlock_inputs(self):
+        if not self.has_unlock_inputs:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="RESTORE_UNLOCK_REQUIRED",
                     message="Enter a passphrase or load shards or exported recovery data.",
                     section="unlock",
@@ -90,7 +75,7 @@ class RestoreRequest(ContentRecoveryTaskState):
             )
         if self.output_path is None:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="RESTORE_OUTPUT_REQUIRED",
                     message="Choose where recovered files will be written.",
                     section="output",
@@ -104,15 +89,15 @@ class RestoreRequest(ContentRecoveryTaskState):
             and self.extension_doc_hash is None
         ):
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="RESTORE_UPDATE_REQUIRED",
                     message="Choose the backup update to restore.",
                     section="target",
                 )
             )
-        if self.auth_text_file is not None and self.auth_payloads_file is not None:
+        if self.inputs.auth_text_file is not None and self.inputs.auth_payloads_file is not None:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="RESTORE_SIGNATURE_SOURCE_CONFLICT",
                     message="Choose either signature text or a signature payload, not both.",
                     section="source",
@@ -123,11 +108,11 @@ class RestoreRequest(ContentRecoveryTaskState):
     def source_selection(self) -> SourceSelection | None:
         return self.content_source_selection(allow_unsigned=self.allow_unsigned)
 
-    def warnings(self) -> tuple[TaskIssue, ...]:
+    def warnings(self) -> tuple[JobIssue, ...]:
         if not self.allow_unsigned:
             return ()
         return (
-            TaskIssue(
+            JobIssue(
                 code="RESTORE_UNSIGNED_ALLOWED",
                 message="Unsigned backups are allowed. Their authenticity cannot be checked.",
                 severity="warning",
@@ -135,36 +120,20 @@ class RestoreRequest(ContentRecoveryTaskState):
             ),
         )
 
-    def _destination_issue(self) -> TaskIssue | None:
+    def _destination_issue(self) -> JobIssue | None:
         if self.output_path is None:
             return None
         try:
             validate_recovery_directory(self.output_path)
         except (OSError, ValueError) as exc:
-            return TaskIssue(
+            return JobIssue(
                 code="RESTORE_DESTINATION_INVALID",
                 message=str(exc),
                 section="output",
             )
         return None
 
-    def to_recovery_request(self) -> RecoveryRequest:
-        return RecoveryRequest(
-            config_path=self.config_path,
-            frames=self.parsed_recovery_text(allow_unsigned=self.allow_unsigned).require_frames(),
-            recovery_text_file=self.external_recovery_text_file,
-            payloads_file=self.payloads_file,
-            scan_paths=tuple(self.source_paths),
-            **self.unlock_request_fields(),
-            extension_index=self._recover_extension_index(),
-            extension_doc_hash=self.extension_doc_hash,
-            expected_head_doc_hash=self.expected_head_doc_hash,
-            output_path=self.output_path,
-            output_is_directory=True,
-            allow_unsigned=self.allow_unsigned,
-        )
-
-    def _recover_extension_index(self) -> int | None:
+    def recovery_index(self) -> int | None:
         if self.target == "original":
             return 0
         if self.target == "specific_update":
@@ -178,10 +147,23 @@ def restore(request: RestoreRequest) -> RestoreResult:
     request = request.validated_snapshot()
     for issue in request.issues():
         if issue.severity == "error":
-            raise TaskValidationError(issue)
+            raise JobValidationError(issue)
 
     session = request.recovery_session
-    plan = prepare_recover_plan(request.to_recovery_request(), session=session)
+    with recovery_kdf_budget():
+        report(Phase.PLAN)
+        plan = plan_from_request(
+            request.inputs.prefer_pasted_text(),
+            config_path=request.config_path,
+            allow_unsigned=request.allow_unsigned,
+            extension_index=request.recovery_index(),
+            extension_doc_hash=request.extension_doc_hash,
+            expected_head_doc_hash=request.expected_head_doc_hash,
+            output_path=request.output_path,
+            output_is_directory=True,
+            session=session,
+        )
+        cancellation_point()
     return execute_recover_plan(plan, session=session)
 
 

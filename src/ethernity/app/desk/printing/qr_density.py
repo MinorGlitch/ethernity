@@ -8,7 +8,7 @@ from ethernity.encoding.chunking import DEFAULT_CHUNK_SIZE
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.rebuild.request import RebuildRequest
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 
 _Request = BackupRequest | AddFilesRequest | RebuildRequest
 
@@ -23,18 +23,15 @@ def saved_density(settings: SettingsTaskState) -> int:
 def _steps(state: _Request, saved: int) -> ChoiceSteps:
     """Include the saved density even when it lies between the usual steps."""
 
-    def store(density: int) -> TaskIssue | None:
+    def store(density: int) -> JobIssue | None:
         # Back at the saved value, follow any later change in the settings.
-        chosen = None if density == saved else density
-        if isinstance(state, BackupRequest):
-            return state.set_density(chosen)
-        state.qr_chunk_size = chosen
+        state.qr_chunk_size = None if density == saved else density
         return None
 
     return ChoiceSteps({*QR_DENSITIES, saved}, state.qr_chunk_size or saved, store)
 
 
-def step_density(state: _Request, step: int, settings: SettingsTaskState) -> TaskIssue | None:
+def step_density(state: _Request, step: int, settings: SettingsTaskState) -> JobIssue | None:
     return _steps(state, saved_density(settings)).go(step)
 
 

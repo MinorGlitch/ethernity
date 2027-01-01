@@ -189,6 +189,8 @@ Options:
   --expected-head TEXT            Expected latest backup fingerprint.
   --allow-stale-head              Accept that the loaded documents may omit a
                                   newer version.
+  --allow-printed-passphrase      Allow printing the passphrase in the guide
+                                  if no shards are inherited.
   --paper [A4|LETTER|A5]          Paper size. Defaults to the saved setting.
   --design TEXT                   Built-in render style. Defaults to the saved
                                   setting.
@@ -370,8 +372,9 @@ $ ethernity run rebuild --backup-folder scans --passphrase words --output-dir re
 │ Verification source      │ Loaded backup                                   │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
 --- errors
@@ -518,8 +521,9 @@ Choose where rebuilt backup documents will be saved.
 │ Verification source      │ Loaded backup                                           │
 │ Destination              │ Not selected                                            │
 │ Existing backup files    │ Left unchanged                                          │
-│ Credentials              │ Same passphrase; embedded signing key preserved         │
-│ New documents            │ Backup, recovery guide, and shards                      │
+│ Credentials              │ Same passphrase, new signing key only if sealed         │
+│ New documents            │ Backup, recovery guide and any inherited shards         │
+│ Passphrase in guide      │ Needs consent if no shards are inherited                │
 └──────────────────────────┴─────────────────────────────────────────────────────────┘
 --- errors
 Error: Rebuild is not ready.

@@ -22,24 +22,9 @@ class RecoverySourceFields:
     main_frames: tuple[Frame, ...]
     auth_frames: tuple[Frame, ...]
     shard_frames: tuple[Frame, ...]
-    shard_fallback_files: tuple[str, ...]
-    shard_payloads_file: tuple[str, ...]
-    shard_scan: tuple[str, ...]
 
-    def with_shards(
-        self,
-        frames: Sequence[Frame],
-        fallback_files: Sequence[str],
-        payload_files: Sequence[str],
-        scan_paths: Sequence[str],
-    ) -> RecoverySourceFields:
-        return replace(
-            self,
-            shard_frames=tuple(frames),
-            shard_fallback_files=tuple(fallback_files),
-            shard_payloads_file=tuple(payload_files),
-            shard_scan=tuple(scan_paths),
-        )
+    def with_shards(self, frames: Sequence[Frame]) -> RecoverySourceFields:
+        return replace(self, shard_frames=tuple(frames))
 
 
 @dataclass(frozen=True)
@@ -90,9 +75,6 @@ class LoadedRecoverySource:
 class LoadedRecoveryInputs:
     source: LoadedRecoverySource
     shard_frames: tuple[Frame, ...] = ()
-    shard_fallback_files: tuple[str, ...] = ()
-    shard_payload_files: tuple[str, ...] = ()
-    shard_scan: tuple[str, ...] = ()
 
 
 def recovery_source_fields(
@@ -101,9 +83,6 @@ def recovery_source_fields(
     main_frames: Sequence[Frame],
     auth_frames: Sequence[Frame],
     shard_frames: Sequence[Frame] = (),
-    shard_fallback_files: Sequence[str] = (),
-    shard_payloads_file: Sequence[str] = (),
-    shard_scan: Sequence[str] = (),
 ) -> RecoverySourceFields:
     return RecoverySourceFields(
         input_label=input_label,
@@ -111,9 +90,6 @@ def recovery_source_fields(
         main_frames=tuple(main_frames),
         auth_frames=tuple(auth_frames),
         shard_frames=tuple(shard_frames),
-        shard_fallback_files=tuple(shard_fallback_files),
-        shard_payloads_file=tuple(shard_payloads_file),
-        shard_scan=tuple(shard_scan),
     )
 
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 from contextlib import chdir
 from pathlib import Path
 
-import pytest
 from pypdf import PdfReader
 
 from ethernity.app.desk.app import DeskApp
@@ -56,9 +55,8 @@ async def make_kit(folder: Path, pages: int) -> None:
 
 
 async def test_a_kit_made_on_the_desk_has_the_pages_of_the_one_from_the_command(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
     folder = tmp_path.resolve() / "paper"
     folder.mkdir()
     (folder / NAME).write_bytes(b"old")

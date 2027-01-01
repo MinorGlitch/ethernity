@@ -1,28 +1,41 @@
-"""Descriptions of recovery inputs for command reviews."""
+"""Recovery options and descriptions for command reviews."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import click
+
 from ethernity.jobs.shared.file_summary import display_path, format_count
-from ethernity.jobs.shared.recovery.source_assessment import RecoveryTaskState, SourceSelection
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
+from ethernity.jobs.shared.recovery.source_assessment import SourceSelection
+from ethernity.run.passphrase import resolve_passphrase
+
+
+def recovery_options(
+    ctx: click.Context, passphrase: str | None, passphrase_file: Path | None, **options: object
+) -> dict[str, object]:
+    """Group recovery flags into the inputs shared by all four jobs."""
+    values = {key: options.pop(key) for key in RecoveryInputs.model_fields.keys() & options.keys()}
+    values["passphrase"] = resolve_passphrase(ctx, passphrase, passphrase_file)
+    return {**options, "inputs": RecoveryInputs.model_validate(values)}
 
 
 def source_summary(selection: SourceSelection) -> str:
     sources = []
-    if paths := selection.scan_paths:
+    if paths := selection.inputs.source_paths:
         first = display_path(paths[0])
         sources.append(
             first if len(paths) == 1 else f"{len(paths)} items: {first} and {len(paths) - 1} more"
         )
-    if selection.recovery_text_file is not None:
-        sources.append(display_path(selection.recovery_text_file))
-    if selection.payloads_file is not None:
-        sources.append(display_path(selection.payloads_file))
+    if selection.inputs.recovery_text_file is not None:
+        sources.append(display_path(selection.inputs.recovery_text_file))
+    if selection.inputs.payloads_file is not None:
+        sources.append(display_path(selection.inputs.payloads_file))
     return "; ".join(sources)
 
 
-def unlock_input_summary(inputs: RecoveryTaskState) -> str:
+def unlock_input_summary(inputs: RecoveryInputs) -> str:
     if inputs.passphrase:
         return "Passphrase"
     if inputs.recovery_documents:

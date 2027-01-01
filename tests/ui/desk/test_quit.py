@@ -23,7 +23,7 @@ QUIT_KEYS = ["q", "ctrl+c", "ctrl+q"]
 def _held() -> TaskModels:
     tasks = TaskModels.fresh(load_saved_settings(DEFAULT_CONFIG_PATH))
     tasks.backup.input_paths = [Path(f"/records/{n}.pdf") for n in range(8)]
-    tasks.add_files.passphrase = SECRET
+    tasks.add_files.inputs.passphrase = SECRET
     return tasks
 
 
@@ -195,7 +195,7 @@ async def test_in_a_tiny_window_the_question_the_losses_and_quit_are_in_view(
 def _everything_held() -> TaskModels:
     tasks = _held()
     for state in (tasks.restore, tasks.replace_recovery_docs, tasks.rebuild):
-        state.source_paths = [Path("/backup")]
+        state.inputs.source_paths = [Path("/backup")]
     tasks.kit.paper_size = "LETTER"
     tasks.settings.save_pending = True
     return tasks

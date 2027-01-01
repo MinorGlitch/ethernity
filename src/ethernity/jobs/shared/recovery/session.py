@@ -12,49 +12,23 @@ from ethernity.extensions import recovery as chain_recovery
 from ethernity.jobs.shared.recovery import frame_inputs, inputs, root_selection
 from ethernity.jobs.shared.recovery.models import RecoveryInspection
 from ethernity.jobs.shared.recovery.source_state import LoadedRecoveryInputs, LoadedRecoverySource
-from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.jobs.shared.source_files import source_files_version
 from ethernity.qr.scan import ScanStore
 
 
-def _path(value: str | Path | None) -> str | None:
-    return str(Path(value).expanduser()) if value is not None else None
-
-
 @dataclass(frozen=True)
 class _SourceSelection:
-    frames: tuple[Frame, ...]
-    fallback_file: str | None
-    payloads_file: str | None
-    scans: tuple[str, ...]
-    auth_frames: tuple[Frame, ...]
-    auth_text_file: str | None
-    auth_payloads_file: str | None
+    recovery_text: str | None = field(repr=False)
+    files: tuple[Path | None, ...]
     allow_unsigned: bool
     files_version: str
 
     @classmethod
-    def capture(cls, request: RecoveryRequest) -> _SourceSelection:
-        scans = tuple(str(Path(path).expanduser()) for path in request.scan_paths)
-        return cls(
-            tuple(request.frames),
-            _path(request.recovery_text_file),
-            _path(request.payloads_file),
-            scans,
-            tuple(request.auth_frames),
-            _path(request.auth_text_file),
-            _path(request.auth_payloads_file),
-            request.allow_unsigned,
-            source_files_version(
-                (
-                    request.recovery_text_file,
-                    request.payloads_file,
-                    *scans,
-                    request.auth_text_file,
-                    request.auth_payloads_file,
-                )
-            ),
+    def capture(cls, request: inputs.RecoveryInputs, allow_unsigned: bool) -> _SourceSelection:
+        files = tuple(
+            path.expanduser() if path is not None else None for path in request.source_files_by_role
         )
+        return cls(request.recovery_text, files, allow_unsigned, source_files_version(files))
 
 
 @dataclass(frozen=True)
@@ -75,31 +49,21 @@ class _LoadedSource:
 
 @dataclass(frozen=True)
 class _ShardSelection:
-    frames: tuple[Frame, ...]
-    text_files: tuple[str, ...]
-    payload_files: tuple[str, ...]
-    scans: tuple[str, ...]
+    payload_files: tuple[Path, ...]
+    scans: tuple[Path, ...]
     files_version: str
 
     @classmethod
-    def capture(cls, request: RecoveryRequest) -> _ShardSelection:
-        text = tuple(str(Path(p).expanduser()) for p in request.shard_text_files)
-        payloads = tuple(str(Path(p).expanduser()) for p in request.shard_payload_files)
-        scans = tuple(str(Path(p).expanduser()) for p in request.shard_scan_paths)
-        return cls(
-            tuple(request.shard_frames),
-            text,
-            payloads,
-            scans,
-            source_files_version((*text, *payloads, *scans)),
-        )
+    def capture(cls, request: inputs.RecoveryInputs) -> _ShardSelection:
+        payloads = tuple(p.expanduser() for p in request.recovery_payload_files)
+        scans = tuple(p.expanduser() for p in request.recovery_documents)
+        return cls(payloads, scans, source_files_version((*payloads, *scans)))
 
 
 @dataclass(frozen=True)
 class _PreparedInputs:
     loaded: LoadedRecoveryInputs
-    passphrase: str | None
-    allow_unsigned: bool
+    passphrase: str | None = field(repr=False)
     inspection: RecoveryInspection
 
 
@@ -108,7 +72,7 @@ class _ChainSelection:
     ciphertext: bytes
     doc_id: bytes
     doc_hash: bytes
-    passphrase: str
+    passphrase: str = field(repr=False)
     auth_payload: AuthPayload | None
     auth_status: str
     allow_unsigned: bool
@@ -155,39 +119,47 @@ class RecoverySession:
         default=None, repr=False
     )
 
-    def source_frames(self, request: RecoveryRequest) -> tuple[Frame, ...]:
+    def source_frames(
+        self, request: inputs.RecoveryInputs, *, allow_unsigned: bool = False
+    ) -> tuple[Frame, ...]:
         """Read the frames of the source once, sheets included.
 
         ``load_source`` assembles the documents from the same frames. They stay here when it
         can't, so nobody has to read the source again to find out why.
         """
         cancellation_point()
-        return self._read_frames(request, _SourceSelection.capture(request)).frames
+        return self._read_frames(request, _SourceSelection.capture(request, allow_unsigned)).frames
 
-    def _read_frames(self, request: RecoveryRequest, selection: _SourceSelection) -> _ReadFrames:
+    def _read_frames(
+        self, request: inputs.RecoveryInputs, selection: _SourceSelection
+    ) -> _ReadFrames:
         previous = self._frames
         if previous is not None and previous.selection == selection:
             return previous
         with frame_inputs.scan_store(self.scans):
             frames, label, detail = inputs.load_recovery_frames(
                 request,
-                allow_unsigned=request.allow_unsigned,
+                allow_unsigned=selection.allow_unsigned,
                 include_recovery_sheets=True,
             )
         cancellation_point()
         self._frames = _ReadFrames(selection, tuple(frames), label, detail)
         return self._frames
 
-    def load_source(self, request: RecoveryRequest) -> LoadedRecoverySource:
+    def load_source(
+        self, request: inputs.RecoveryInputs, *, allow_unsigned: bool = False
+    ) -> LoadedRecoverySource:
         cancellation_point()
-        selection = _SourceSelection.capture(request)
+        if request.auth_text_file is not None and request.auth_payloads_file is not None:
+            raise ValueError("use either --auth-fallback-file or --auth-payloads-file, not both")
+        selection = _SourceSelection.capture(request, allow_unsigned)
         previous = self._loaded
         if previous is not None and previous.selection == selection:
             return previous.source
         self._prepared = None
         self._recovered = None
         read = self._read_frames(request, selection)
-        auth = inputs.load_extra_auth_frames(request, allow_unsigned=request.allow_unsigned)
+        auth = inputs.load_extra_auth_frames(request, allow_unsigned=allow_unsigned)
         recovery_frames = [
             frame for frame in read.frames if frame.frame_type != FrameType.KEY_DOCUMENT
         ]
@@ -195,7 +167,7 @@ class RecoverySession:
             recovery_frames, auth, source_label=read.detail or read.label or "content import"
         )
         cancellation_point()
-        if _SourceSelection.capture(request) != selection:
+        if _SourceSelection.capture(request, allow_unsigned) != selection:
             raise ValueError("Backup sources changed while they were being read. Load them again.")
         source = LoadedRecoverySource(read.frames, tuple(auth), documents, read.label, read.detail)
         self._loaded = _LoadedSource(selection, source)
@@ -204,32 +176,37 @@ class RecoverySession:
         self._recovered = None
         return source
 
-    def load(self, request: RecoveryRequest) -> LoadedRecoveryInputs:
-        source = self.load_source(request)
+    def load(
+        self, request: inputs.RecoveryInputs, *, allow_unsigned: bool = False
+    ) -> LoadedRecoveryInputs:
+        source = self.load_source(request, allow_unsigned=allow_unsigned)
         selection = _ShardSelection.capture(request)
         previous = self._shards
         if previous is not None and previous[0] == selection and previous[1].source == source:
             return previous[1]
         with frame_inputs.scan_store(self.scans):
-            shards, fallback_files, payload_files, scans = inputs.load_shard_frames(request)
+            shards = inputs.load_shard_frames(selection.payload_files, selection.scans)
         cancellation_point()
         if _ShardSelection.capture(request) != selection:
             raise ValueError("Shards changed while they were being read. Load them again.")
-        loaded = LoadedRecoveryInputs(
-            source, tuple(shards), tuple(fallback_files), tuple(payload_files), tuple(scans)
-        )
+        loaded = LoadedRecoveryInputs(source, tuple(shards))
         self._shards = (selection, loaded)
         return loaded
 
     def prepared(
-        self, loaded: LoadedRecoveryInputs, request: RecoveryRequest, *, strict: bool
+        self,
+        loaded: LoadedRecoveryInputs,
+        request: inputs.RecoveryInputs,
+        *,
+        strict: bool,
+        allow_unsigned: bool,
     ) -> RecoveryInspection | None:
         cancellation_point()
         previous = self._prepared
         if previous is None or (
             previous.loaded != loaded
             or previous.passphrase != request.passphrase
-            or previous.allow_unsigned != request.allow_unsigned
+            or previous.inspection.allow_unsigned != allow_unsigned
         ):
             self._recovered = None
             return None
@@ -240,10 +217,13 @@ class RecoverySession:
         return result
 
     def remember_preparation(
-        self, loaded: LoadedRecoveryInputs, request: RecoveryRequest, result: RecoveryInspection
+        self,
+        loaded: LoadedRecoveryInputs,
+        request: inputs.RecoveryInputs,
+        result: RecoveryInspection,
     ) -> None:
         cancellation_point()
-        self._prepared = _PreparedInputs(loaded, request.passphrase, request.allow_unsigned, result)
+        self._prepared = _PreparedInputs(loaded, request.passphrase, result)
 
     def authenticated_document(
         self, source: LoadedRecoverySource, doc_hash: bytes, *, allow_unsigned: bool
@@ -252,7 +232,7 @@ class RecoverySession:
         if (
             previous is not None
             and previous.loaded.source == source
-            and previous.allow_unsigned == allow_unsigned
+            and previous.inspection.allow_unsigned == allow_unsigned
             and previous.inspection.doc_hash == doc_hash
             and previous.inspection.auth_status == "verified"
             and previous.inspection.auth_payload is not None

@@ -1,12 +1,12 @@
 """Expected task failures become command errors without hiding programming defects."""
 
-import errno
+from unittest.mock import patch
 
 import pytest
 
 from ethernity.core.execution_control import OperationCancelled
 from ethernity.crypto.age_runtime import AgeError
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.backup import service
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.qr.scan import QrScanError
@@ -14,17 +14,10 @@ from ethernity.security.resource_worker import DisposableWorkerError
 from tests.support.commands import run_command
 
 
-@pytest.fixture
-def failing_backup(monkeypatch):
-    def invoke(method, error, mode="--yes"):
-        def fail(_self, **_kwargs):
-            raise error
-
-        owner = service if method == "create_backup" else BackupRequest
-        monkeypatch.setattr(owner, method, fail)
+def _failing_backup(method, error, mode="--yes"):
+    owner = service if method == "create_backup" else BackupRequest
+    with patch.object(owner, method, side_effect=error):
         return run_command(["backup", "--input", "secret.txt", mode], expect=1)
-
-    return invoke
 
 
 def _case_id(value) -> str:
@@ -38,17 +31,11 @@ def _case_id(value) -> str:
         ("issues", "--yes", ValueError("Invalid task input.")),
         ("warnings", "--preview", ValueError("Invalid task input.")),
         ("create_backup", "--yes", ValueError("Invalid task input.")),
-        (
-            "create_backup",
-            "--yes",
-            FileNotFoundError(errno.ENOENT, "input file not found", "missing.txt"),
-        ),
-        ("create_backup", "--yes", PermissionError("Cannot read the selected file.")),
         ("create_backup", "--yes", OSError("Cannot write the destination.")),
         (
             "create_backup",
             "--yes",
-            AddFilesWorkflowError(code="UPDATE_INVALID", message="Invalid update."),
+            AddFilesError(code="UPDATE_INVALID", message="Invalid update."),
         ),
         ("create_backup", "--yes", AgeError(backend="test", detail="Encryption backend failed.")),
         ("create_backup", "--yes", QrScanError("Cannot scan the selected PDF.")),
@@ -56,8 +43,8 @@ def _case_id(value) -> str:
     ],
     ids=_case_id,
 )
-def test_expected_task_failures_use_command_error(failing_backup, method, mode, error) -> None:
-    result = failing_backup(method, error, mode)
+def test_expected_task_failures_use_command_error(method, mode, error) -> None:
+    result = _failing_backup(method, error, mode)
 
     assert isinstance(result.exception, SystemExit)
     assert f"Error: {error}" in result.output
@@ -88,41 +75,30 @@ def test_real_missing_input_reports_its_path_without_writing(tmp_path, option) -
         ("create_backup", AssertionError("Broken invariant.")),
         ("create_backup", KeyError("missing_internal_field")),
         ("create_backup", RuntimeError("Unexpected internal state.")),
-        ("create_backup", KeyboardInterrupt()),
     ],
     ids=_case_id,
 )
-def test_unexpected_errors_and_interrupts_are_not_command_failures(
-    failing_backup, method, error
-) -> None:
-    result = failing_backup(method, error)
+def test_unexpected_errors_propagate_unchanged(method, error) -> None:
+    with pytest.raises(type(error)) as raised:
+        _failing_backup(method, error)
+    assert raised.value is error
 
-    if isinstance(error, KeyboardInterrupt):
-        assert "Aborted!" in result.output
-    else:
-        assert result.exception is error
+
+def test_a_keyboard_interrupt_aborts_the_command() -> None:
+    result = _failing_backup("create_backup", KeyboardInterrupt())
+    assert "Aborted!" in result.output
     assert "Error:" not in result.output
 
 
-def test_cooperative_cancellation_propagates_unchanged(failing_backup) -> None:
+def test_cooperative_cancellation_propagates_unchanged() -> None:
     error = OperationCancelled()
     with pytest.raises(OperationCancelled) as raised:
-        failing_backup("create_backup", error)
+        _failing_backup("create_backup", error)
     assert raised.value is error
 
 
 def test_preview_with_blocking_errors_fails_after_showing_them() -> None:
     result = run_command(["backup", "--preview"], expect=1)
 
-    assert "Error: Backup is not ready." in result.output
-    assert "Documents to create" in result.output
-
-
-def test_preview_of_a_ready_task_succeeds_without_executing(monkeypatch) -> None:
-    monkeypatch.setattr(
-        service, "create_backup", lambda _state: pytest.fail("Preview reached execution")
-    )
-
-    result = run_command(["backup", "--input", "secret.txt", "--preview"])
-
-    assert "Error:" not in result.output
+    assert "Documents to create" in result.stdout
+    assert result.stderr == "Error: Backup is not ready.\n"

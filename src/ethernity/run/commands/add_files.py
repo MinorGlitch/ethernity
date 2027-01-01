@@ -10,17 +10,18 @@ from ethernity.jobs.add_files import service
 from ethernity.jobs.add_files.execution import AssessedAddFilesRun
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.shared.file_summary import display_path
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.page_sizes import resolve_paper_size
 from ethernity.run import output
 from ethernity.run.commands import flags
 from ethernity.run.commands.recovery_inputs import (
+    recovery_options,
     signature_source_summary,
     source_summary,
     unlock_input_summary,
 )
 from ethernity.run.execution import command_errors
-from ethernity.run.passphrase import passphrase_options, resolve_passphrase
+from ethernity.run.passphrase import passphrase_options
 
 
 @click.command("add-files")
@@ -157,9 +158,8 @@ def add_files(
     with command_errors():
         request = AddFilesRequest.model_validate(
             {
-                **options,
+                **recovery_options(ctx, passphrase, passphrase_file, **options),
                 "config_path": ctx.obj.config_path,
-                "passphrase": resolve_passphrase(ctx, passphrase, passphrase_file),
                 "update_mode": UpdateMode(update_mode) if update_mode is not None else None,
                 "paper_size": resolve_paper_size(paper_size).name
                 if paper_size is not None
@@ -193,7 +193,7 @@ def _confirm_add_files(
         base_dir=assessed.prepared.request.base_dir if assessed else request.base_dir,
         empty_label="No files selected.",
     )
-    unlock = unlock_input_summary(request)
+    unlock = unlock_input_summary(request.inputs)
     mode = request.resolved_update_mode()
     if request.expected_head_doc_hash is not None:
         freshness = "Latest fingerprint provided"
@@ -218,7 +218,9 @@ def _confirm_add_files(
         ("Backup version", freshness),
         (
             "Verification source",
-            signature_source_summary(request.auth_text_file, request.auth_payloads_file),
+            signature_source_summary(
+                request.inputs.auth_text_file, request.inputs.auth_payloads_file
+            ),
         ),
         ("Shards", shards),
         ("Update mode", mode.value.capitalize() if mode else "Detected from existing series"),
@@ -260,7 +262,7 @@ def _confirm_add_files(
     return assessed
 
 
-def _statuses(request: AddFilesRequest, issues: tuple[TaskIssue, ...]) -> dict[str, str]:
+def _statuses(request: AddFilesRequest, issues: tuple[JobIssue, ...]) -> dict[str, str]:
     codes = {issue.code for issue in issues}
     statuses = {
         "source": "missing" if "ADD_FILES_SOURCE_REQUIRED" in codes else "ready",
@@ -293,14 +295,14 @@ def _plan_rows(assessed: AssessedAddFilesRun, destination: Path | None) -> list[
     config = settings.config
     return [
         ("Next update", f"{prepared.next_index:02d}"),
-        ("Recovery chain", _chain(prepared.plan.update_mode, prepared.next_index)),
+        ("Recovery chain", _chain(prepared.source.update_mode, prepared.next_index)),
         (
             "File changes",
-            f"{len(prepared.changed_paths)} changed, {len(prepared.new_paths)} new, "
-            f"{len(prepared.unchanged_paths)} unchanged",
+            f"{len(prepared.diff.changed_paths)} changed, {len(prepared.diff.new_paths)} new, "
+            f"{len(prepared.diff.unchanged_paths)} unchanged",
         ),
         ("Chunk reuse", f"{stats.new_chunks} new, {stats.reused_chunks} reused"),
-        ("Parent fingerprint", prepared.plan.parent.head_doc_hash.hex()),
+        ("Parent fingerprint", prepared.source.chain.head_doc_hash.hex()),
         ("New fingerprint", encrypted.doc_hash.hex()),
         ("Update folder", str(destination)),
         (
@@ -327,18 +329,18 @@ def _print_update(
     result = execution.executed
     prepared, encrypted = assessed.prepared, assessed.encrypted
     stats = encrypted.built.stats
-    mode = prepared.plan.update_mode
+    mode = prepared.source.update_mode
     details = [
         ("Update mode", mode.value),
         ("Update index", str(result.index)),
         ("Document ID", result.doc_id.hex()),
         ("New full fingerprint", execution.doc_hash),
-        ("Parent update index", str(prepared.plan.parent.head_index)),
-        ("Parent full fingerprint", prepared.plan.parent.head_doc_hash.hex()),
+        ("Parent update index", str(prepared.source.chain.head_index)),
+        ("Parent full fingerprint", prepared.source.chain.head_doc_hash.hex()),
         ("Update output folder", str(result.final_dir)),
-        ("Changed paths", str(len(prepared.changed_paths))),
-        ("New paths", str(len(prepared.new_paths))),
-        ("Unchanged selected paths", str(len(prepared.unchanged_paths))),
+        ("Changed paths", str(len(prepared.diff.changed_paths))),
+        ("New paths", str(len(prepared.diff.new_paths))),
+        ("Unchanged selected paths", str(len(prepared.diff.unchanged_paths))),
         ("Included file bytes", str(stats.file_bytes)),
         ("New chunks", str(stats.new_chunks)),
         ("Reused chunks", str(stats.reused_chunks)),

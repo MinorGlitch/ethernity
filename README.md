@@ -98,7 +98,9 @@ already have open it too.
 </p>
 
 To restore, keep the original backup and the newest update. Rebuild combines them into one new backup
-when you want a single set of pages.
+when you want a single set of pages. If there are no recovery shards to inherit, Rebuild asks
+before printing the passphrase in the guide. See [Rebuild a standalone backup](docs/advanced_operations.md#rebuild-a-standalone-backup)
+for command-line use.
 
 ## Restore without Ethernity
 

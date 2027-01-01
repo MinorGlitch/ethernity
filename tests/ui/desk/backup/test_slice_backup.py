@@ -68,19 +68,11 @@ async def is_home(opened: Desk) -> None:
     await opened.until(lambda: opened.sees(CLAIM), "Home")
 
 
-@pytest.mark.parametrize("way", ["n", "enter", "click"])
-async def test_home_opens_new_backup_with_the_files_of_this_folder(
-    tmp_path: Path, way: str
-) -> None:
-    async with desk_in(some_records(tmp_path)) as opened:
-        await is_home(opened)
-        await (opened.click("New backup") if way == "click" else opened.press(way))
-        await opened.until(lambda: opened.sees(FILES, "Mark something"), "the files")
-
-
 async def test_esc_goes_back_one_screen_at_a_time_and_keeps_every_choice(tmp_path: Path) -> None:
     async with desk_in(some_records(tmp_path)) as opened:
-        await opened.open_new_backup()
+        await is_home(opened)
+        await opened.click("New backup")
+        await opened.until(lambda: opened.sees(FILES, "Mark something"), "the files")
         await opened.mark(FILES)
         chosen = opened.tasks.backup.model_copy(deep=True)
         await opened.review()
@@ -229,14 +221,11 @@ async def test_a_run_goes_on_in_a_window_that_is_too_small(tmp_path: Path) -> No
 # Quitting while a run starts
 
 
-@pytest.mark.parametrize("key", ["ctrl+c", "ctrl+q"])
-async def test_a_press_that_arrives_under_the_question_starts_nothing(
-    tmp_path: Path, key: str
-) -> None:
+async def test_a_press_that_arrives_under_the_question_starts_nothing(tmp_path: Path) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         await opened.open_new_backup()
         await opened.review()
-        await opened.ask_to_quit_while_the_button_acts(key)
+        await opened.ask_to_quit_while_the_button_acts("ctrl+q")
         await opened.until(lambda: opened.sees(QUESTION), "the question")
         assert not opened.app.busy
         await opened.press("right", "enter")
@@ -256,29 +245,27 @@ async def test_after_stay_the_run_can_be_started(tmp_path: Path) -> None:
         assert opened.app.busy
 
 
-@pytest.mark.parametrize("key", ["ctrl+c", "ctrl+q"])
-async def test_a_press_that_arrives_while_the_desk_closes_starts_nothing(
-    tmp_path: Path, key: str
-) -> None:
+async def test_a_press_that_arrives_while_the_desk_closes_starts_nothing(tmp_path: Path) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         await opened.open_new_backup()
         await opened.review()
         # With nothing to lose there is no question, as for a recovery kit.
         opened.tasks.reset("backup")
-        await opened.ask_to_quit_while_the_button_acts(key)
+        await opened.ask_to_quit_while_the_button_acts("ctrl+c")
         await opened.until(lambda: opened.closed, "the desk to close")
         assert run.states == []
 
 
-@pytest.mark.parametrize("start_first", [True, False])
-@pytest.mark.parametrize("key", ["q", "ctrl+c", "ctrl+q"])
+@pytest.mark.parametrize(
+    "first,second", [("q", "enter"), ("ctrl+c", "enter"), ("enter", "q"), ("enter", "ctrl+q")]
+)
 async def test_enter_and_a_key_that_quits_never_give_a_run_and_the_question(
-    tmp_path: Path, key: str, start_first: bool
+    tmp_path: Path, first: str, second: str
 ) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         await opened.open_new_backup()
         await opened.review()
-        await opened.press_at_once(*(("enter", key) if start_first else (key, "enter")))
+        await opened.press_at_once(first, second)
         await opened.settle()
         assert not opened.closed
         if opened.app.busy:

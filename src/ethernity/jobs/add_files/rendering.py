@@ -22,13 +22,12 @@ from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
 from ethernity.crypto.signing import encode_auth_payload, sign_auth
 from ethernity.encoding.chunking import chunk_payload
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.events import report_checked_page, report_render_page
 from ethernity.qr.capacity import choose_frame_chunk_size
 from ethernity.render import backend_dispatch
 from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL, MAIN_FALLBACK_LABEL
-from ethernity.render.layout_debug import layout_debug_json_path
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.service import RenderService
 from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
@@ -48,7 +47,7 @@ def extension_inputs(
 ) -> tuple[RenderInputs, RenderInputs]:
     """Prepare both documents from the same approved extension."""
     if len(plan.encrypted.ciphertext) > MAX_CIPHERTEXT_BYTES:
-        raise AddFilesWorkflowError(
+        raise AddFilesError(
             code=issue_codes.EXTENSION_TOO_LARGE,
             message=(
                 "extension ciphertext exceeds MAX_CIPHERTEXT_BYTES "
@@ -63,7 +62,7 @@ def extension_inputs(
         kind="extension",
         extension_index=plan.prepared.next_index,
         update_mode=plan.encrypted.built.document.header.update_mode,
-        root_doc_id=plan.prepared.root_doc_hash[:DOC_ID_LEN].hex(),
+        root_doc_id=plan.prepared.source.chain.root_doc_hash[:DOC_ID_LEN].hex(),
     )
     frames, auth_frame, qr_frames, qr_payloads = _build_main_qr_payloads(
         plan,
@@ -74,9 +73,6 @@ def extension_inputs(
         qr_frames,
         plan.paths.qr_document_path,
         qr_payloads=qr_payloads,
-        layout_debug_json_path=layout_debug_json_path(
-            output_settings.layout_debug_dir, "qr_document"
-        ),
         origin=origin,
     )
     recovery_inputs = _build_recovery_inputs(
@@ -156,7 +152,7 @@ def _build_extension_auth_frame(
     auth_signature = sign_auth(
         plan.encrypted.doc_hash,
         sign_pub=output_settings.sign_pub,
-        sign_priv=plan.prepared.signing_seed,
+        sign_priv=plan.prepared.source.signing_seed,
     )
     auth_payload = encode_auth_payload(
         plan.encrypted.doc_hash,
@@ -208,9 +204,5 @@ def _build_recovery_inputs(
         plan.paths.recovery_document_path,
         recovery_meta=recovery_meta,
         fallback_sections=fallback_sections,
-        layout_debug_json_path=layout_debug_json_path(
-            output_settings.layout_debug_dir,
-            "recovery_document",
-        ),
         origin=origin,
     )

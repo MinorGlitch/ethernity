@@ -17,8 +17,9 @@ $ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --
 │ Verification source      │ Loaded backup                                   │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
 Backup rebuilt.
@@ -88,8 +89,9 @@ $ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --
 │ Verification source      │ Loaded backup                                   │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
 │ QR density               │ 384 bytes                                       │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
@@ -117,7 +119,7 @@ The rebuilt backup uses the same passphrase. The signing key is preserved.
 Use Create backup when you need a new passphrase or signing key.
 --- errors
 --- exit 0
-$ ethernity run rebuild --scan old/qr_document.pdf --passphrase tiny-test-passphrase --output-dir rebuilt --allow-stale-head --yes
+$ ethernity run rebuild --scan old/qr_document.pdf --passphrase tiny-test-passphrase --output-dir rebuilt --allow-stale-head --allow-printed-passphrase --yes
 ┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Section                ┃ Status   ┃ Summary                         ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
@@ -136,8 +138,9 @@ $ ethernity run rebuild --scan old/qr_document.pdf --passphrase tiny-test-passph
 │ Verification source      │ Loaded backup                                   │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Approved if no shards are inherited             │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
 Backup rebuilt.
@@ -154,8 +157,8 @@ Backup rebuilt.
 │ rebuilt/backup-new-id........../recovery_kit_index.pdf │
 └────────────────────────────────────────────────────────┘
 Print every new PDF at 100% (actual size).
-Test recovery from scans of the new backup and shards before retiring the old documents.
-Keep the shards with the matching backup version.
+Test recovery from scans of the new backup before retiring the old documents.
+The guide contains the passphrase. Store it separately from the backup.
 The rebuilt backup uses the same passphrase. The signing key is preserved.
 Use Create backup when you need a new passphrase or signing key.
 --- errors
@@ -179,8 +182,9 @@ $ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --
 │ Verification source      │ Loaded backup                                   │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 Backup rebuilt.
 ┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
@@ -205,7 +209,7 @@ The rebuilt backup uses the same passphrase. The signing key is preserved.
 Use Create backup when you need a new passphrase or signing key.
 --- errors
 --- exit 0
-$ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-dir rebuilt --allow-stale-head --auth-text signature-text.txt --yes
+$ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-dir rebuilt --allow-stale-head --auth-text signature-text.txt --allow-printed-passphrase --yes
 ┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Section                ┃ Status   ┃ Summary                                              ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
@@ -224,8 +228,9 @@ $ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-d
 │ Verification source      │ Signature text: signature-text.txt              │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Approved if no shards are inherited             │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
 Backup rebuilt.
@@ -242,13 +247,13 @@ Backup rebuilt.
 │ rebuilt/backup-new-id........../recovery_kit_index.pdf │
 └────────────────────────────────────────────────────────┘
 Print every new PDF at 100% (actual size).
-Test recovery from scans of the new backup and shards before retiring the old documents.
-Keep the shards with the matching backup version.
+Test recovery from scans of the new backup before retiring the old documents.
+The guide contains the passphrase. Store it separately from the backup.
 The rebuilt backup uses the same passphrase. The signing key is preserved.
 Use Create backup when you need a new passphrase or signing key.
 --- errors
 --- exit 0
-$ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-dir rebuilt --allow-stale-head --auth-payloads-file signature-codes.txt --yes
+$ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-dir rebuilt --allow-stale-head --auth-payloads-file signature-codes.txt --allow-printed-passphrase --yes
 ┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Section                ┃ Status   ┃ Summary                                                  ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
@@ -267,8 +272,9 @@ $ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-d
 │ Verification source      │ Signature payload: signature-codes.txt          │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Approved if no shards are inherited             │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
 Backup rebuilt.
@@ -285,8 +291,8 @@ Backup rebuilt.
 │ rebuilt/backup-new-id........../recovery_kit_index.pdf │
 └────────────────────────────────────────────────────────┘
 Print every new PDF at 100% (actual size).
-Test recovery from scans of the new backup and shards before retiring the old documents.
-Keep the shards with the matching backup version.
+Test recovery from scans of the new backup before retiring the old documents.
+The guide contains the passphrase. Store it separately from the backup.
 The rebuilt backup uses the same passphrase. The signing key is preserved.
 Use Create backup when you need a new passphrase or signing key.
 --- errors
@@ -310,8 +316,9 @@ $ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --
 │ Verification source      │ Loaded backup                                   │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 --- errors
 Error: latest supplied rebuild head could not be trusted; no rebuilt backup was created
@@ -336,8 +343,9 @@ Choose a backup folder or scanned pages.
 │ Verification source      │ Loaded backup                                   │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
 --- errors
@@ -363,8 +371,9 @@ Choose either signature text or a signature payload, not both.
 │ Verification source      │ Signature text: signature-text.txt              │
 │ Destination              │ rebuilt/backup-<id>                             │
 │ Existing backup files    │ Left unchanged                                  │
-│ Credentials              │ Same passphrase; embedded signing key preserved │
-│ New documents            │ Backup, recovery guide, and shards              │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
 └──────────────────────────┴─────────────────────────────────────────────────┘
 The loaded documents may omit a newer backup version.
 --- errors
@@ -390,8 +399,9 @@ Enter the expected latest fingerprint, or accept the newest loaded version.
 │ Verification source      │ Loaded backup                                           │
 │ Destination              │ rebuilt/backup-<id>                                     │
 │ Existing backup files    │ Left unchanged                                          │
-│ Credentials              │ Same passphrase; embedded signing key preserved         │
-│ New documents            │ Backup, recovery guide, and shards                      │
+│ Credentials              │ Same passphrase, new signing key only if sealed         │
+│ New documents            │ Backup, recovery guide and any inherited shards         │
+│ Passphrase in guide      │ Needs consent if no shards are inherited                │
 └──────────────────────────┴─────────────────────────────────────────────────────────┘
 --- errors
 Error: Rebuild is not ready.

@@ -45,52 +45,25 @@ from ethernity.app.desk.widgets.choices import CANNOT_STEP, ChoiceRow
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES
 from ethernity.core.execution_control import cancellation_point
 from ethernity.formats.manifest import BackupFile, BackupManifest
+from ethernity.jobs.rebuild.policy import RebuildSheets
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.backup import backup_config
-from ethernity.jobs.shared.backup_facts import SheetQuorum
 from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.file_summary import format_count
 from ethernity.jobs.shared.issues import (
-    TaskIssue,
+    JobIssue,
 )
 from ethernity.jobs.shared.kept_size import COUNTED_AS_MADE_AT, KeptSize
 from ethernity.jobs.shared.output_checks import (
     check_save_folder,
 )
 from ethernity.jobs.shared.recovery.planning import plan_from_request
-from ethernity.jobs.shared.recovery.recovery_inputs import SheetKind
-from ethernity.jobs.shared.requests import RecoveryRequest
 from ethernity.jobs.shared.standalone import (
     encode_standalone_backup,
     standalone_ciphertext_bytes,
 )
 from ethernity.render.recovery_kit_index import supports_recovery_kit_index_style
 from ethernity.render.types import DocumentOrigin
-
-
-@dataclass(frozen=True, slots=True)
-class NewSheets:
-    """The sheets that the new backup gets, by those that the old one has.
-
-    Without recovery sheets the passphrase is printed in the guide.
-    """
-
-    recovery: SheetQuorum | None = None
-    signing_key: SheetQuorum | None = None
-
-    @property
-    def passphrase_is_printed(self) -> bool:
-        return self.recovery is None
-
-
-def sheets_to_make(snapshot: OpenBackupSnapshot) -> NewSheets:
-    """Find the sheets that the core makes new ones of, as the opened backup counts them."""
-
-    def quorum(kind: SheetKind) -> SheetQuorum | None:
-        count = snapshot.sheets_for_rebuild(kind)
-        return SheetQuorum(count.needed, count.total) if count is not None else None
-
-    return NewSheets(quorum("passphrase"), None if snapshot.sealed else quorum("signing_key"))
 
 
 def newest_fingerprint(snapshot: OpenBackupSnapshot) -> str | None:
@@ -118,7 +91,7 @@ class RebuildCount:
     """
 
     plan: PagePlan | None = None
-    problem: TaskIssue | None = None
+    problem: JobIssue | None = None
 
     @property
     def can_be_tried_again(self) -> bool:
@@ -137,7 +110,7 @@ def rebuild_count_key(
 
     return (
         newest_fingerprint(snapshot),
-        sheets_to_make(snapshot),
+        snapshot.rebuild_sheets,
         state.design,
         state.paper_size,
         state.qr_chunk_size or saved_density(settings),
@@ -161,11 +134,11 @@ def read_contents(state: RebuildRequest) -> RebuiltContents:
     It uses the session of the opened backup, so hold ``OpenBackup.turn`` meanwhile.
     """
 
-    pages = state.source_paths or tuple(filter(None, (state.backup_folder,)))
+    inputs = state.inputs
+    if state.backup_folder is not None:
+        inputs = inputs.model_copy(update={"source_paths": [state.backup_folder]})
     session = state.recovery_session
-    plan = plan_from_request(
-        RecoveryRequest(scan_paths=pages, **state.unlock_request_fields()), session=session
-    )
+    plan = plan_from_request(inputs, session=session)
     newest = session.recover_chain(plan)
     return RebuiltContents(
         newest.head.doc_hash.hex(),
@@ -187,7 +160,7 @@ def count_rebuild(
     Give every count of one panel the same ``kept``, and each version is packed only once.
     """
 
-    sheets = sheets_to_make(snapshot)
+    sheets = snapshot.rebuild_sheets
     try:
         config = backup_config(
             state.config_path, state.paper_size, state.design, state.qr_chunk_size
@@ -228,14 +201,14 @@ def _packed_bytes(contents: RebuiltContents) -> int:
     return standalone_ciphertext_bytes(len(document))
 
 
-TOO_LARGE = TaskIssue(code="REBUILD_TOO_LARGE", message="Too much for one backup", section="source")
-DOES_NOT_FIT = TaskIssue(
+TOO_LARGE = JobIssue(code="REBUILD_TOO_LARGE", message="Too much for one backup", section="source")
+DOES_NOT_FIT = JobIssue(
     code="REBUILD_PAGES_DO_NOT_FIT", message="Doesn't fit this design", section="advanced"
 )
-BACKUP_NOT_READ = TaskIssue(
+BACKUP_NOT_READ = JobIssue(
     code="REBUILD_BACKUP_NOT_READ", message="Pages can't be counted", section="source"
 )
-PAGES_NOT_COUNTED = TaskIssue(
+PAGES_NOT_COUNTED = JobIssue(
     code="REBUILD_PAGES_NOT_COUNTED", message="Pages can't be counted", section="advanced"
 )
 
@@ -258,14 +231,14 @@ def documents_to_rebuild(state: RebuildRequest) -> PagePlan:
 _GUIDE_NAME, _GUIDE_CHIP = "Guide with", "passphrase"
 
 
-def rebuilt_names(sheets: NewSheets) -> dict[DocumentKind, str]:
+def rebuilt_names(sheets: RebuildSheets) -> dict[DocumentKind, str]:
     """What is printed under another name than usual."""
 
     return {"guide": f"{_GUIDE_NAME} {_GUIDE_CHIP}"} if sheets.passphrase_is_printed else {}
 
 
 def rebuild_preview(
-    plan: PagePlan, sheets: NewSheets, *, counting: bool
+    plan: PagePlan, sheets: RebuildSheets, *, counting: bool
 ) -> tuple[tuple[DocumentRow, ...], tuple[DocumentPages, ...]]:
     """Show one sample per new set, keeping the run's count limited to the known PDFs."""
 
@@ -298,13 +271,13 @@ def rebuild_choices(
 
 def step_rebuild_choice(
     state: RebuildRequest, key: str, step: int, settings: SettingsTaskState
-) -> TaskIssue | None:
+) -> JobIssue | None:
     """Change an option of the kind "step". The signatures are picked in a dialog."""
 
     return step_density(state, step, settings) if key == "qr_chunk_size" else CANNOT_STEP
 
 
-def check_rebuild_folder(state: RebuildRequest, folder: Path) -> TaskIssue | None:
+def check_rebuild_folder(state: RebuildRequest, folder: Path) -> JobIssue | None:
     """Tell what is wrong with the folder to save in. Looks at the disk."""
 
     issue = check_save_folder(folder)
@@ -313,18 +286,18 @@ def check_rebuild_folder(state: RebuildRequest, folder: Path) -> TaskIssue | Non
     old = state.backup_folder
     if old is None or not folder.expanduser().resolve().is_relative_to(old.expanduser().resolve()):
         return None
-    return TaskIssue(
+    return JobIssue(
         code="SAVE_FOLDER_IN_BACKUP", message="the old backup is in this folder", section="output"
     )
 
 
 def rebuild_readiness(
-    state: RebuildRequest,
     snapshot: OpenBackupSnapshot | None,
     count: RebuildCount | None,
     *,
+    agreed_for: str | None,
     asks_newest: bool,
-    folder_check: TaskIssue | None,
+    folder_check: JobIssue | None,
 ) -> Readiness:
     """Say whether the new backup can be reviewed. ``count`` is None until there is one."""
 
@@ -339,9 +312,9 @@ def rebuild_readiness(
     if count is not None and count.problem is not None:
         about = _ABOUT_PROBLEMS.get(count.problem.code)
         return Readiness(count.problem.message, "wrong", blocks=True, detail=about)
-    sheets = sheets_to_make(snapshot)
-    asks_passphrase = sheets.passphrase_is_printed and not state.may_print_passphrase(
-        newest_fingerprint(snapshot)
+    sheets = snapshot.rebuild_sheets
+    asks_passphrase = sheets.passphrase_is_printed and (
+        not agreed_for or agreed_for != newest_fingerprint(snapshot)
     )
     if questions := asks_newest + asks_passphrase:
         return Readiness(f"{format_count(questions, 'question')} left", "asks", blocks=True)

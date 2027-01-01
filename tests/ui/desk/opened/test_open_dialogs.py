@@ -70,18 +70,13 @@ async def test_a_wrong_passphrase_is_hidden_until_it_is_asked_for() -> None:
         assert not opened.sees("marmalade")
         # The backup has it already, so quitting does not lose it.
         assert opened.host.screen.just_typed == ""  # type: ignore[attr-defined]
-        await opened.press("ctrl+r")
-        await opened.wait_to_see("zulu marmalade")
+        await opened.press("x", "ctrl+r")
+        await opened.wait_to_see("zulu marmaladex")
 
 
-@pytest.mark.parametrize("fast", [False, True], ids=["later", "at once"])
-async def test_what_is_typed_while_a_wrong_passphrase_opens_is_kept(fast: bool) -> None:
+async def test_what_is_typed_while_a_wrong_passphrase_opens_is_kept() -> None:
     async with open_dialog(lambda: WrongPassphrase(WRONG_PASSPHRASE, "zulu marmalade")) as opened:
-        if fast:
-            await opened.desk.press_at_once("x", "ctrl+r")
-        else:
-            await opened.wait_to_see("ctrl+r show")
-            await opened.press("x", "ctrl+r")
+        await opened.desk.press_at_once("x", "ctrl+r")
         await opened.wait_to_see("zulu marmaladex")
         await opened.press("enter")
         assert await opened.answer() == "zulu marmaladex"

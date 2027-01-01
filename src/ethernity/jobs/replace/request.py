@@ -18,10 +18,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from ethernity.jobs.shared.issues import (
-    TaskIssue,
+    JobIssue,
 )
 from ethernity.jobs.shared.page_layout import (
     BACKUP_RENDER_DOC_TYPES,
@@ -33,11 +33,8 @@ from ethernity.jobs.shared.quorum import (
     RecoveryDocumentCount,
     validate_required_shard_count,
 )
-from ethernity.jobs.shared.recovery.recovery_inputs import (
-    has_recovery_source,
-    has_unlock_inputs,
-)
-from ethernity.jobs.shared.recovery.source_assessment import ContentRecoveryTaskState
+from ethernity.jobs.shared.recovery.source_assessment import ContentRecoveryJobRequest
+from ethernity.jobs.shared.recovery_sheets import require_unused_sheet_folder
 from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME
 
 SIGNING_KEY_RECOVERY_OFF_WARNING = (
@@ -45,7 +42,7 @@ SIGNING_KEY_RECOVERY_OFF_WARNING = (
 )
 
 
-class ReplacementRecoveryRequest(ContentRecoveryTaskState):
+class ReplacementRecoveryRequest(ContentRecoveryJobRequest):
     """Inputs for replacing recovery sheets."""
 
     model_config = ConfigDict(validate_assignment=True, extra="forbid", hide_input_in_errors=True)
@@ -67,10 +64,6 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
 
     extension_index: int | None = None
     extension_doc_hash: str | None = None
-    layout_debug_dir: Path | None = None
-
-    # How many sheets were needed before there were fewer of them than that.
-    _needed_before: int | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _validate_recovery_document_counts(self) -> ReplacementRecoveryRequest:
@@ -121,17 +114,6 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             or self.signing_key_recovery_count is not None
         )
 
-    def set_sheet_count(self, count: int) -> None:
-        """Make this many sheets. As many are needed as before, as far as there are enough."""
-
-        needed = self._needed_before or self.recovery_threshold
-        self.set_recovery_quorum(min(needed, count), count)
-        self._needed_before = needed if needed > count else None
-
-    def set_needed(self, needed: int) -> None:
-        self.set_recovery_quorum(needed, self.recovery_document_count)
-        self._needed_before = None
-
     def set_signing_key_sheets(self, make: bool) -> None:
         """Make sheets for the signing key, as many as recovery sheets, or none."""
 
@@ -148,20 +130,20 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
         self.signing_key_recovery_threshold = min(needed, count)
         self.signing_key_recovery_count = count
 
-    def issues(self) -> tuple[TaskIssue, ...]:
-        issues: list[TaskIssue] = []
-        if not has_recovery_source(self):
+    def issues(self) -> tuple[JobIssue, ...]:
+        issues: list[JobIssue] = []
+        if not self.inputs.has_source:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_SOURCE_REQUIRED",
                     message="Choose backup documents.",
                     section="source",
                 )
             )
         issues.extend(self.recovery_text_issues("REPLACE_RECOVERY_TEXT_INVALID"))
-        if not has_unlock_inputs(self):
+        if not self.has_unlock_inputs:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_UNLOCK_REQUIRED",
                     message=(
                         "Enter a passphrase or load current shards or exported recovery data."
@@ -169,9 +151,13 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
                     section="unlock",
                 )
             )
-        if self.source_paths and self.expected_head_doc_hash is None and not self.allow_stale_head:
+        if (
+            self.inputs.source_paths
+            and self.expected_head_doc_hash is None
+            and not self.allow_stale_head
+        ):
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_HEAD_TRUST_REQUIRED",
                     message=(
                         "Enter a separately saved fingerprint, or accept that "
@@ -184,20 +170,20 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
         issues.extend(self.replacement_option_issues())
         return self.source_assessment_issues(issues)
 
-    def _output_issues(self) -> tuple[TaskIssue, ...]:
+    def _output_issues(self) -> tuple[JobIssue, ...]:
         if self.output_dir is None:
             return (
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_OUTPUT_REQUIRED",
                     message="Choose where replacement shards will be saved.",
                     section="output",
                 ),
             )
         try:
-            require_replacement_recovery_output_available(self.output_dir)
+            require_unused_sheet_folder(self.output_dir)
         except ValueError as exc:
             return (
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_OUTPUT_EXISTS",
                     message=str(exc),
                     section="output",
@@ -205,8 +191,8 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             )
         return ()
 
-    def replacement_option_issues(self) -> list[TaskIssue]:
-        issues: list[TaskIssue] = []
+    def replacement_option_issues(self) -> list[JobIssue]:
+        issues: list[JobIssue] = []
         if (
             self.signing_key_recovery_threshold is not None
             or self.signing_key_recovery_count is not None
@@ -214,7 +200,7 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             self.signing_key_recovery_threshold is None or self.signing_key_recovery_count is None
         ):
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_SIGNING_KEY_QUORUM_REQUIRED",
                     message="Set both required and total key-shard counts.",
                     section="signature",
@@ -222,7 +208,7 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             )
         if not self.create_passphrase_recovery and not self.makes_signing_key_sheets:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_DOCUMENT_TYPE_REQUIRED",
                     message="Choose at least one replacement shard type.",
                     section="recovery",
@@ -230,17 +216,17 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             )
         if self.passphrase_replacement_count is not None and not self.create_passphrase_recovery:
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_PASSPHRASE_REPLACEMENT_DISABLED",
                     message="Choose passphrase recovery before setting a replacement count.",
                     section="recovery",
                 )
             )
         if self.passphrase_replacement_count is not None and not (
-            self.recovery_documents or self.recovery_payload_files
+            self.inputs.recovery_documents or self.inputs.recovery_payload_files
         ):
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_PASSPHRASE_REPLACEMENT_INPUT_REQUIRED",
                     message="Load the existing shards before replacing them.",
                     section="unlock",
@@ -252,7 +238,7 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             and not self.signing_key_recovery_documents
         ):
             issues.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_SIGNING_KEY_REPLACEMENT_INPUT_REQUIRED",
                     message="Load exported signing-key data before replacing key shards.",
                     section="signature",
@@ -260,13 +246,13 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             )
         return issues
 
-    def warnings(self) -> tuple[TaskIssue, ...]:
-        warnings: list[TaskIssue] = []
+    def warnings(self) -> tuple[JobIssue, ...]:
+        warnings: list[JobIssue] = []
         warnings.extend(self._freshness_warnings())
         warnings.extend(self._recovery_warnings())
         if not self.makes_signing_key_sheets:
             warnings.append(
-                TaskIssue(
+                JobIssue(
                     code="REPLACE_RECOVERY_SIGNING_KEY_RECOVERY_OFF",
                     message=SIGNING_KEY_RECOVERY_OFF_WARNING,
                     severity="warning",
@@ -281,11 +267,11 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             self.signing_key_recovery_count or self.recovery_document_count,
         )
 
-    def _recovery_warnings(self) -> tuple[TaskIssue, ...]:
+    def _recovery_warnings(self) -> tuple[JobIssue, ...]:
         if self.recovery_threshold == 2 and self.recovery_document_count == 3:
             return ()
         return (
-            TaskIssue(
+            JobIssue(
                 code="REPLACE_RECOVERY_CUSTOM_QUORUM",
                 message=f"Keep at least {self.recovery_threshold} of the "
                 f"{self.recovery_document_count} shards.",
@@ -294,26 +280,14 @@ class ReplacementRecoveryRequest(ContentRecoveryTaskState):
             ),
         )
 
-    def _freshness_warnings(self) -> tuple[TaskIssue, ...]:
-        if not self.source_paths or not self.allow_stale_head:
+    def _freshness_warnings(self) -> tuple[JobIssue, ...]:
+        if not self.inputs.source_paths or not self.allow_stale_head:
             return ()
         return (
-            TaskIssue(
+            JobIssue(
                 code="REPLACE_RECOVERY_STALE_SOURCE_ACCEPTED",
                 message="These scans may not contain the latest backup version.",
                 severity="warning",
                 section="freshness",
             ),
         )
-
-
-def require_replacement_recovery_output_available(path: str | Path) -> Path:
-    """Return an unused replacement-recovery output path or raise."""
-
-    resolved = Path(path).expanduser()
-    if resolved.exists() or resolved.is_symlink():
-        raise ValueError(
-            f"output directory already exists: {resolved}; "
-            "choose a new folder for replacement shards"
-        )
-    return resolved

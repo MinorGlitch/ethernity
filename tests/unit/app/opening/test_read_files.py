@@ -19,8 +19,8 @@ from ethernity.app.desk.opening.read_files import (
     ReadStep,
     codes_in,
 )
+from ethernity.app.desk.opening.sheets import CheckedSheet
 from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
-from ethernity.jobs.shared.recovery.recovery_inputs import CheckedSheet
 from tests.support.backups import SmallBackup, frame, small_backup
 
 ONE, TWO = b"\x01" * DOC_ID_LEN, b"\x02" * DOC_ID_LEN

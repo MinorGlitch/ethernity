@@ -18,6 +18,7 @@ from ethernity.crypto.age_policy import (
     recovery_kdf_budget,
 )
 from ethernity.jobs.restore.service import RestoreRequest, restore
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.security.resource_worker import DisposableWorkerError
 from tests import PROJECT_ROOT
 from tests.support.backups import frame, write_codes
@@ -303,8 +304,7 @@ def test_restore_preserves_resource_failure_and_writes_nothing(
     with pytest.raises(RecoveryResourceLimitError, match="hard limit"):
         restore(
             RestoreRequest(
-                payloads_file=source,
-                passphrase="test passphrase",
+                inputs=RecoveryInputs(payloads_file=source, passphrase="test passphrase"),
                 allow_unsigned=True,
                 target="original",
                 output_path=destination,

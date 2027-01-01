@@ -10,9 +10,13 @@ from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.shared.file_summary import display_path, format_count
 from ethernity.run import output
 from ethernity.run.commands import flags
-from ethernity.run.commands.recovery_inputs import source_summary, unlock_input_summary
+from ethernity.run.commands.recovery_inputs import (
+    recovery_options,
+    source_summary,
+    unlock_input_summary,
+)
 from ethernity.run.execution import command_errors, request_with_defaults
-from ethernity.run.passphrase import passphrase_options, resolve_passphrase
+from ethernity.run.passphrase import passphrase_options
 
 
 @click.command("replace-recovery-docs")
@@ -135,8 +139,7 @@ def replace_recovery_docs(
         request = request_with_defaults(
             ctx.obj,
             ReplacementRecoveryRequest,
-            passphrase=resolve_passphrase(ctx, passphrase, passphrase_file),
-            **options,
+            **recovery_options(ctx, passphrase, passphrase_file, **options),
         )
         if not _confirm_replace_recovery_docs(request, preview=preview, yes=yes):
             return
@@ -161,10 +164,10 @@ def _confirm_replace_recovery_docs(
     if selection is None:
         source = "Choose backup documents."
     elif selection.source_kind == "scanned_pages":
-        source = format_count(len(request.source_paths), "scanned page")
+        source = format_count(len(request.inputs.source_paths), "scanned page")
     else:
         source = source_summary(selection)
-    unlock = unlock_input_summary(request)
+    unlock = unlock_input_summary(request.inputs)
     folder = display_path(request.output_dir) if request.output_dir is not None else None
     if folder is None:
         destination = "missing"
@@ -238,7 +241,7 @@ def _signing_key_shards(request: ReplacementRecoveryRequest) -> str:
 
 
 def _scan_version(request: ReplacementRecoveryRequest) -> tuple[str, str, str]:
-    if not request.source_paths:
+    if not request.inputs.source_paths:
         return "Scan version", "ready", "Recovery text or backup payload"
     if request.expected_head_doc_hash is not None:
         return "Scan version", "ready", "Latest fingerprint provided"

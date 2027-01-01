@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from ethernity.app.desk.execution.endings import RunStory, StoryAct
+from ethernity.app.desk.execution.endings import RunStory
 from ethernity.app.desk.execution.outcome import (
     FailureReason,
     RunFailure,
@@ -31,9 +32,11 @@ from ethernity.app.desk.panels.restore_facts import restore_to_run
 from ethernity.core.execution_control import ExecutionControl, execution_session
 from ethernity.jobs.restore.service import RestoreRequest, restore
 from ethernity.jobs.shared.events import event_session
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.backups import PASSPHRASE, small_backup, write_codes
+from tests.support.runs import button_actions, progress_at
 
 PAGES = Path("/home/ada/scans")
 # With the drive that Windows adds to it, because a story names its whole place.
@@ -66,16 +69,14 @@ WRONG = replace(SNAPSHOT, signatures="wrong", unsigned=True)
 def stories(
     snapshot: OpenBackupSnapshot = SNAPSHOT, *, index: int = 1, answer=None
 ) -> RestoreStories:
-    state = RestoreRequest(source_paths=[PAGES], output_path=OUT, passphrase=SECRET)
+    state = RestoreRequest(
+        inputs=RecoveryInputs(source_paths=[PAGES], passphrase=SECRET), output_path=OUT
+    )
     set_restore_target(state, index)
     return RestoreStories.of(state, snapshot, answer)
 
 
-def at(stage: str | None, **facts: object) -> RunProgress:
-    """The moment at which ``stage`` runs."""
-
-    index = STAGES.index(stage) if stage is not None else -1
-    return RunProgress(stages=STAGES, stage_index=index, **facts)
+at = partial(progress_at, STAGES)
 
 
 VERIFIED = RestoreResult(
@@ -102,10 +103,6 @@ GAP = replace(
         ),
     ),
 )
-
-
-def acts(story: RunStory) -> list[StoryAct]:
-    return [button.act for button in story.buttons]
 
 
 def notes(story: RunStory) -> list[str]:
@@ -150,7 +147,7 @@ def test_a_verified_restore_says_that_a_later_update_may_exist() -> None:
     assert (story.title, story.sentence) == ("Your files are back", "2 files, 56.8 KB")
     assert notes(story) == ["A later update may exist on paper"]
     assert not story.careful
-    assert acts(story) == ["open_folder"]
+    assert button_actions(story) == ["open_folder"]
 
 
 def test_nothing_is_said_about_later_updates_when_the_answer_is_known() -> None:
@@ -226,7 +223,7 @@ def test_the_word_of_the_run_counts_when_it_verified_nothing() -> None:
 
 
 def test_warnings_of_the_run_reach_the_result() -> None:
-    warning = TaskIssue(code="X", message="A page was read twice.", severity="warning")
+    warning = JobIssue(code="X", message="A page was read twice.", severity="warning")
     progress = at("Save files", warnings=(warning,))
 
     for kind in ("done_with_notes", "partly_done", "save_unknown", "saved_not_found"):
@@ -248,7 +245,7 @@ def test_a_doubtful_save_never_offers_another_run(
 
     assert story.title == title
     assert story.reason is not None
-    assert acts(story) == offered
+    assert button_actions(story) == offered
 
 
 @pytest.mark.parametrize("saved", ["there", "unknown"])
@@ -257,7 +254,7 @@ def test_a_failure_after_something_was_saved_never_offers_another_run(saved: Sav
 
     story = stories().failed(failure, at("Save files"))
 
-    assert acts(story) == ["open_folder", "go_back"]
+    assert button_actions(story) == ["open_folder", "go_back"]
     assert story.folder == OUT
 
 
@@ -287,7 +284,7 @@ def test_every_failure_has_a_reason_and_a_way_on(
     assert story.reason is not None
     assert story.reason.text == text
     assert story.first_button == first
-    assert "try_again" in acts(story)
+    assert "try_again" in button_actions(story)
     assert story.outcomes[0].text == "Nothing was saved"
 
 
@@ -296,7 +293,7 @@ def test_a_stop_saves_nothing_and_can_start_again() -> None:
 
     assert (story.title, story.sentence) == ("Stopped", "with 1 of 2 files ready")
     assert story.outcomes[0].text == "Nothing was saved"
-    assert acts(story) == ["go_back", "start_again"]
+    assert button_actions(story) == ["go_back", "start_again"]
 
 
 def test_no_ending_repeats_the_passphrase() -> None:

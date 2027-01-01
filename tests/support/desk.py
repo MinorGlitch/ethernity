@@ -19,7 +19,7 @@ from shutil import copyfile
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from textual import events
+from textual import events, on
 from textual._context import message_hook
 from textual.keys import _character_to_key
 from textual.message import Message
@@ -28,13 +28,14 @@ from textual.screen import Screen
 from textual.widgets import Button, Footer, Input, Label
 
 from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.execution.outcome import RunResult
+from ethernity.app.desk.execution.outcome import RunEnding, RunResult
 from ethernity.app.desk.help import Help
 from ethernity.app.desk.pictures.fan import Fan, PageFan
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.screens.backup import Backup
 from ethernity.app.desk.screens.kit import Kit
 from ethernity.app.desk.screens.opened import OpenDesk
+from ethernity.app.desk.screens.run import RunScreen
 from ethernity.app.desk.settings import Settings
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.app.desk.widgets.controls import FileTree
@@ -109,20 +110,26 @@ class Desk:
 
     async def open_new_backup(self) -> None:
         await self.press("n")
-        await self.until(lambda: self._lit_file is not None, "the files of New backup")
+        await self.until(lambda: self.lit_file is not None, "the files of New backup")
 
-    async def mark(self, name: str) -> None:
-        """Go down the list to a file or folder of New backup, and mark it."""
+    async def light(self, name: str) -> None:
+        """Move the cursor to a file or folder in the current tree."""
         await self.press("home")
         for _ in range(50):
-            if self._lit_file == name:
-                break
+            if self.lit_file == name:
+                return
             await self.press("down")
-        else:
-            raise AssertionError(f"{name!r} is not in the list. Screen:\n{self.text}")
-        marked = self.tasks.backup.marked
-        await self.press("space")
-        await self.until(lambda: self.tasks.backup.marked != marked, f"the mark of {name!r}")
+        raise AssertionError(f"{name!r} is not in the list. Screen:\n{self.text}")
+
+    async def mark(self, *names: str) -> None:
+        """Toggle each mark on New backup and wait for the task to change."""
+        for name in names:
+            await self.light(name)
+            marked = self.tasks.backup.marked
+            await self.press("space")
+            await self.until(
+                lambda marked=marked: self.tasks.backup.marked != marked, f"the mark of {name!r}"
+            )
 
     async def review(self) -> None:
         """Go on to the last look, and wait until the run can be started."""
@@ -147,7 +154,7 @@ class Desk:
         await self.pilot.pause()
 
     @property
-    def _lit_file(self) -> str | None:
+    def lit_file(self) -> str | None:
         trees = self.app.screen.query(FileTree)
         node = trees.first().cursor_node if trees else None
         return node.data.name if node is not None and node.data is not None else None
@@ -370,13 +377,10 @@ class Host(DeskApp):
         super().__init__(TaskModels.fresh(SettingsTaskState()), clock=clock or quick_clock())
         self.overheard: list[Message] = []
 
-    def on_input_changed(self, event: Input.Changed) -> None:
-        self.overheard.append(event)
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        self.overheard.append(event)
-
-    def on_input_blurred(self, event: Input.Blurred) -> None:
+    @on(Input.Changed)
+    @on(Input.Submitted)
+    @on(Input.Blurred)
+    def note_input(self, event: Input.Changed | Input.Submitted | Input.Blurred) -> None:
         self.overheard.append(event)
 
 
@@ -387,6 +391,11 @@ class OpenDialog:
         self.desk = desk
         self.host = host
         self.answers: list[Any] = []
+
+    @property
+    def ending(self) -> RunEnding | None:
+        screen = self.host.screen
+        return screen.ending if isinstance(screen, RunScreen) else None
 
     async def press(self, *keys: str) -> None:
         await self.desk.press(*keys)
@@ -470,8 +479,7 @@ class OpenDialog:
     @property
     def lit(self) -> str | None:
         """The name of the file or folder under the cursor."""
-        node = self.host.screen.query_one(FileTree).cursor_node
-        return node.data.name if node is not None and node.data is not None else None
+        return self.desk.lit_file
 
     async def wait_to_light(self, name: str) -> None:
         await self.desk.until(lambda: self.lit == name, f"{name!r} to be lit")

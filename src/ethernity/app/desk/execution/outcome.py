@@ -26,7 +26,7 @@ from ethernity.jobs.replace.service import ReplacementResult
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.documents import DocumentKind
-from ethernity.jobs.shared.issues import TaskValidationError
+from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from ethernity.render.errors import RenderValidationError
 from ethernity.security import DisposableWorkerError
@@ -187,7 +187,7 @@ class RunStories(Protocol[_Result]):
 
     ``marked`` is what the task reads, as the user chose it. ``folder`` is the new folder or file
     that it makes. An error only blames one of them when it names a path that belongs to it.
-    ``reports_pdfs`` is True when the task fills ``documents`` in its result. Then a PDF that is
+    ``reports_pdfs`` selects whether to check the saved PDFs. Then a PDF that is
     not in there is gone.
 
     ``done`` gets a kind that is already decided. Its title, lines and buttons follow from that
@@ -324,7 +324,7 @@ def _success_kind(
     - Some PDFs are gone, or the task says that it only did a part.
     """
 
-    documents = () if isinstance(result, RestoreResult) else result.documents
+    documents = result.documents if reports_pdfs and not isinstance(result, RestoreResult) else ()
     gone = len(result.output_paths) - len(documents) if reports_pdfs else 0
     if saved == "nothing":
         return "saved_not_found"
@@ -397,7 +397,7 @@ def _explained(
 ) -> RunFailure | None:
     """What ``error`` says about the failure. None when it says nothing and its cause may."""
 
-    if isinstance(error, TaskValidationError):
+    if isinstance(error, JobValidationError):
         return replace(failure, reason="not_ready", message=str(error))
     if isinstance(error, RenderValidationError):
         return None if _was_not_checked(error) else replace(failure, reason="document_unreadable")

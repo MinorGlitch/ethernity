@@ -12,6 +12,7 @@ import pytest
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.restore.service import RestoreRequest
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that can be closed"
@@ -33,7 +34,7 @@ def page(tmp_path: Path) -> Iterator[Path]:
 
 @pytest.mark.parametrize("make", [RestoreRequest, AddFilesRequest, RebuildRequest])
 def test_a_page_in_a_closed_folder_becomes_an_issue(page: Path, make) -> None:
-    state = make(source_paths=[page])
+    state = make(inputs=RecoveryInputs(source_paths=[page]))
 
     assessment = state.assess_source()
 
@@ -54,7 +55,7 @@ def test_a_closed_backup_folder_becomes_an_issue(page: Path) -> None:
 
 
 def test_it_is_read_again_once_the_folder_is_open(page: Path) -> None:
-    state = RestoreRequest(source_paths=[page])
+    state = RestoreRequest(inputs=RecoveryInputs(source_paths=[page]))
     state.assess_source()
 
     page.parent.chmod(0o700)

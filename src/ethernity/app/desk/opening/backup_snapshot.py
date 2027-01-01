@@ -13,15 +13,17 @@ from pathlib import Path
 from typing import Literal, NamedTuple
 
 from ethernity.app.desk.opening.read_files import ReadFiles, ReadStep
-from ethernity.app.desk.shown_text import shown_text
-from ethernity.formats.extension_mode import UpdateMode
-from ethernity.jobs.shared.file_summary import display_path, format_count
-from ethernity.jobs.shared.recovery.recovery_inputs import (
+from ethernity.app.desk.opening.sheets import (
     CheckedSheet,
     SheetCount,
-    SheetKind,
     count_sheets,
 )
+from ethernity.app.desk.shown_text import shown_text
+from ethernity.formats.extension_mode import UpdateMode
+from ethernity.jobs.rebuild.policy import RebuildSheets
+from ethernity.jobs.shared.backup_facts import SheetKind, SheetQuorum
+from ethernity.jobs.shared.file_summary import display_path, format_count
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.session import RecoverySession
 
 OpenTask = Literal["restore", "add_files", "replace_recovery_docs", "rebuild"]
@@ -71,6 +73,17 @@ class BackupSource:
         if len(self.paths) == 1:
             return display_path(self.paths[0])
         return format_count(len(self.paths), "file")
+
+    def recovery_inputs(self) -> RecoveryInputs:
+        """Use the same sources for reading the backup and running the chosen job."""
+        return RecoveryInputs(
+            source_paths=list(self.paths) if self.takes_files else [],
+            recovery_text=self.text,
+            recovery_text_file=self.paths[0] if self.form == "text_file" else None,
+            payloads_file=self.paths[0] if self.form == "export" else None,
+            auth_text_file=self.signature_text,
+            auth_payloads_file=self.signature_codes,
+        )
 
     def with_files(self, paths: Iterable[Path]) -> BackupSource:
         """The same backup with more pages. Only a folder or files can grow."""
@@ -373,7 +386,7 @@ class OpenBackupSnapshot:
         count = self.sheet_count("passphrase")
         if count is None:
             return "Type the passphrase or load shards"
-        return count.shard_words
+        return count.words
 
     def version(self, index: int) -> LoadedVersion | None:
         found = (item for item in self.versions if item.index == index and item.fingerprint)
@@ -384,39 +397,26 @@ class OpenBackupSnapshot:
 
         return count_sheets(_usable_sheets(self.sheets, among_pages_only=among_pages_only), kind)
 
-    def sheets_for_rebuild(self, kind: SheetKind) -> SheetCount | None:
-        """Count the sheets that a rebuild makes new ones of. None when it makes none.
-
-        The core takes those of the newest update, or else those of the original, never those in
-        between. Those among the pages count even when a passphrase opened the backup. The ones
-        loaded beside a passphrase don't, and signing-key sheets only when they are among the pages
-        and belong to the original.
-        """
-
-        wrong = {sheet.file for sheet in self.sheets if not sheet.fits}
-        used = [
-            sheet
-            for sheet in self.sheets
-            if sheet.fits
-            and (
-                sheet.file is None
-                or not (self.by_passphrase or sheet.kind == "signing_key" or sheet.file in wrong)
-            )
-        ]
-        original = self.versions[0].fingerprint if self.versions else None
-        newest = self.newest.fingerprint if self.newest is not None else None
-        for document in (newest, original) if kind == "passphrase" else (original,):
-            if document is not None:
-                count = count_sheets(used, kind, belonging_to=document)
-                if count is not None:
-                    return count
-        return None
+    def _rebuild_inputs(self, *, by_passphrase: bool) -> list[CheckedSheet]:
+        """Only pages and files actually used to unlock the backup reach the job."""
+        unlock, _ = files_to_use(
+            files_with(self.sheets, "passphrase"), self.sheets, by_passphrase=by_passphrase
+        )
+        return [sheet for sheet in self.sheets if sheet.file is None or sheet.file in unlock]
 
     @property
-    def rebuild_prints_passphrase(self) -> bool:
-        """Whether a rebuilt backup has no recovery sheets, so its guide has the passphrase."""
+    def rebuild_sheets(self) -> RebuildSheets:
+        sheets = self._rebuild_inputs(by_passphrase=self.by_passphrase)
+        original = self.versions[0].fingerprint if self.versions else None
+        if original is None:
+            return RebuildSheets()
 
-        return self.sheets_for_rebuild("passphrase") is None
+        def quorum(document: str, kind: SheetKind) -> SheetQuorum | None:
+            count = count_sheets(sheets, kind, belonging_to=document)
+            return SheetQuorum(count.needed, count.total) if count else None
+
+        newest = self.newest.fingerprint if self.newest is not None else None
+        return RebuildSheets.inherit(original, newest, sealed=bool(self.sealed), quorum=quorum)
 
     def needs_newest(self, task: OpenTask) -> bool:
         """Whether the task has to know that nothing newer than what is loaded was printed."""
@@ -490,7 +490,7 @@ class OpenBackupSnapshot:
             words = "This backup is sealed. New shards need its signing-key shards."
             return Refusal(words, (_SIGNING_SHEETS,))
         if not count.complete:
-            return Refusal(f"This backup is sealed. {count.shard_words}.", (_SIGNING_SHEETS,))
+            return Refusal(f"This backup is sealed. {count.words}.", (_SIGNING_SHEETS,))
         # The core takes every signing-key sheet it finds among the pages.
         if any(
             sheet.file is None and sheet.kind != "passphrase" and not sheet.fits
@@ -507,8 +507,8 @@ class OpenBackupSnapshot:
         original = self.versions[0].fingerprint
         sheets = [
             sheet
-            for sheet in _usable_sheets(self.sheets)
-            if sheet.belongs_to == original and (sheet.kind == "passphrase" or sheet.file is None)
+            for sheet in self._rebuild_inputs(by_passphrase=False)
+            if sheet.belongs_to == original
         ]
         if not all(sheet.fits for sheet in sheets):
             return Refusal(
@@ -523,8 +523,8 @@ class OpenBackupSnapshot:
                 if loaded is not None and not loaded.complete:
                     return _too_few_sheets(sheets, loaded)
                 return _too_few_sheets(used, count)
-        signing = any(sheet.kind == "signing_key" for sheet in sheets)
-        if signing and not self.sealed and self.rebuild_prints_passphrase:
+        inherited = self.rebuild_sheets
+        if inherited.signing_key and inherited.passphrase_is_printed:
             waiting = count_sheets(sheets, "passphrase")
             if waiting is not None:
                 return _too_few_sheets(sheets, waiting)

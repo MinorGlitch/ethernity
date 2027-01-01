@@ -24,7 +24,6 @@ from ethernity.app.desk.panels.rebuild_ending import RebuildStories
 from ethernity.app.desk.panels.rebuild_facts import (
     BACKUP_NOT_READ,
     PAGES_NOT_COUNTED,
-    NewSheets,
     RebuildCount,
     check_rebuild_folder,
     count_rebuild,
@@ -38,7 +37,6 @@ from ethernity.app.desk.panels.rebuild_facts import (
     rebuild_readiness,
     rebuild_to_run,
     rebuilt_names,
-    sheets_to_make,
     step_rebuild_choice,
 )
 from ethernity.app.desk.panels.restore_facts import FilesInside, files_inside
@@ -52,24 +50,25 @@ from ethernity.app.desk.widgets.parts import BarButton, Words, slab_head
 from ethernity.app.desk.widgets.picker import Picker
 from ethernity.app.desk.widgets.print_preview import PrintPreview
 from ethernity.core.execution_control import ExecutionControl
+from ethernity.jobs.rebuild.policy import RebuildSheets
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.backup_facts import RECOMMENDED_RECOVERY
 from ethernity.jobs.shared.file_summary import format_count
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.jobs.shared.output_checks import planned_backup_output
 
 if TYPE_CHECKING:
     from ethernity.app.desk.screens.opened import OpenDesk
 
-_WITH_SHEETS = NewSheets(RECOMMENDED_RECOVERY)
+_WITH_SHEETS = RebuildSheets(RECOMMENDED_RECOVERY)
 
 
 class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
     """What goes into the new backup, and what is printed.
 
     ``bare`` is True when the old backup has no sheets. Then the passphrase is printed in the new
-    guide, and the user has to agree to that first. The answer is kept in the task.
+    guide, and the user has to agree to that first. The answer applies to this version only.
     """
 
     BINDINGS = [
@@ -78,7 +77,7 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
     ]
 
     bare: reactive[bool] = reactive(False, toggle_class="-bare", bindings=True)
-    agreed: reactive[bool] = reactive(False, toggle_class="-agreed", bindings=True)
+    agreed_for: reactive[str | None] = reactive(None, toggle_class="-agreed", bindings=True)
     old_sheets: reactive[str] = reactive("")
 
     contents: reactive[FilesInside] = reactive(FilesInside)
@@ -119,7 +118,7 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Offer the answers about the passphrase only while there is a question."""
 
-        fits = {"load_old_sheet": self.bare, "print_in_guide": self.bare and not self.agreed}
+        fits = {"load_old_sheet": self.bare, "print_in_guide": self.bare and not self.agreed_for}
         return fits.get(action, True) and super().check_action(action, parameters)
 
     def current_request(self) -> RebuildRequest:
@@ -142,7 +141,8 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
             self.left_out = left_out_note(snapshot)
             waiting = snapshot.sheet_count("passphrase")
             self.old_sheets = waiting.words if waiting is not None else "no old shards"
-            self.agreed = state.may_print_passphrase(newest_fingerprint(snapshot))
+        if snapshot is None or newest_fingerprint(snapshot) != self.agreed_for:
+            self.agreed_for = None
         if (usable := self._usable) is not None:
             self.layout_key = rebuild_count_key(state, usable, self._settings)
         if desk.opened.source is not None:
@@ -159,8 +159,8 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
         return snapshot if snapshot is not None and snapshot.refusal("rebuild") is None else None
 
     @property
-    def _sheets(self) -> NewSheets:
-        return sheets_to_make(self._usable) if self._usable is not None else _WITH_SHEETS
+    def _sheets(self) -> RebuildSheets:
+        return self._usable.rebuild_sheets if self._usable is not None else _WITH_SHEETS
 
     @property
     def _plan(self) -> PagePlan:
@@ -182,9 +182,9 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
     def _readiness(self) -> Readiness:
         desk = self.desk
         return rebuild_readiness(
-            self.request,
             desk.opened.snapshot,
             self.count,
+            agreed_for=self.agreed_for,
             asks_newest=desk.opened.asks_newest("rebuild"),
             folder_check=self.folder_issue,
         )
@@ -194,7 +194,7 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
         refusal = (ready.detail or "") if ready.kind == "wrong" else ""
         button = None
         if ready.way_out is None and self._counts_again:
-            button = BarButton("Count again", "r", self.show_task)
+            button = BarButton("Count again", "r", self.activate)
         self.show_actions(
             ready,
             button=button,
@@ -225,9 +225,9 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
         self.post_message(self.SheetsAsked())
 
     def action_print_in_guide(self) -> None:
-        if self._usable is not None:
-            with self.edit() as state:
-                state.agree_to_print_passphrase(newest_fingerprint(self._usable))
+        if self.bare and self._usable is not None:
+            self.agreed_for = newest_fingerprint(self._usable)
+            self.show_bar()
 
     # The files
 
@@ -272,7 +272,7 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
     def option_rows(self) -> tuple[ChoiceRow, ...]:
         return rebuild_choices(self.request, self.desk.opened, self._settings)
 
-    def step_option(self, key: str, step: int) -> TaskIssue | None:
+    def step_option(self, key: str, step: int) -> JobIssue | None:
         with self.edit() as state:
             return step_rebuild_choice(state, key, step, self._settings)
 
@@ -280,9 +280,14 @@ class RebuildPanel(PrintPanel[RebuildRequest, RebuildCount]):
 
     async def last_look(self) -> RunJob | None:
         desk = self.desk
-        state, snapshot, plan = self.request.model_copy(), self._usable, self._plan
+        state, snapshot, plan = self.request.validated_snapshot(), self._usable, self._plan
         if snapshot is None:
             return None
+        # A reviewed set of shards can disappear before execution. Never authorize that
+        # fallback, and pin a consented guide to the reviewed version.
+        if self.agreed_for and self.agreed_for == newest_fingerprint(snapshot) and self.bare:
+            state.allow_printed_passphrase = True
+            state.expected_head_doc_hash = self.agreed_for
         folder = state.output_dir or desk.folder
         run = await self.look_once_more(
             partial(check_rebuild_folder, state, folder),
@@ -303,13 +308,13 @@ def rebuild_job(
 ) -> RunJob:
     """What the run screen needs to look at this backup once more and to make it."""
 
-    sheets = sheets_to_make(snapshot)
+    sheets = snapshot.rebuild_sheets
     return RunJob(
         task="rebuild",
         folder=desk.folder,
         state=run,
         stories=RebuildStories.of(run, snapshot, plan),
-        secrets=(run.passphrase,),
+        secrets=(run.inputs.passphrase,),
         plan=plan,
         draw=_drawing(run, sheets),
         told=frozenset({"REBUILD_STALE_SOURCE_ACCEPTED"}),
@@ -332,7 +337,7 @@ def _by_size(file: tuple[str, int]) -> tuple[int, str]:
     return -file[1], file[0]
 
 
-def _drawing(state: RebuildRequest, sheets: NewSheets) -> DrawPage:
+def _drawing(state: RebuildRequest, sheets: RebuildSheets) -> DrawPage:
     """What draws a PDF of this backup, with the design and the paper of now."""
 
     return DrawPage(

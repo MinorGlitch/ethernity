@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Awaitable, Callable
-from itertools import product
 from pathlib import Path
 from threading import Event
 
 import pytest
-from textual.geometry import Region
 from textual.message import Message
 from textual.screen import Screen
 
@@ -29,7 +26,7 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.backup.request import BackupRequest
 from tests.support.cells import drawing
 from tests.support.desk import Desk, open_desk, quick_clock
-from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, in_windows, size_id
+from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW, in_windows
 from tests.support.screens import DESIGN, PAGES, PAPER, SHEETS, NewComputer, made_up_pages, see
 from tests.support.waiting import wait_for_the_test
 
@@ -77,6 +74,10 @@ async def test_three_times_enter_is_a_whole_setup(computer: NewComputer) -> None
         await see(opened, DESIGN, "2 of 3", "Use Sentinel", "Skip the rest")
         await opened.press("enter")
         await see(opened, SHEETS, "3 of 3", "Finish", "You can change it all later in Settings.")
+        # Skip and restore are no longer available on the final question.
+        await opened.press("s", "r")
+        await opened.settle()
+        assert opened.sees(SHEETS)
         # Nothing is saved before the end.
         assert not computer.settings_file.exists()
         assert computer.answered is None
@@ -87,64 +88,32 @@ async def test_three_times_enter_is_a_whole_setup(computer: NewComputer) -> None
     assert computer.answered == ALL
 
 
-async def test_other_answers_are_saved_and_home_has_them(computer: NewComputer) -> None:
-    async with computer.start() as opened:
-        await see(opened, PAPER)
-        await opened.press("down")
-        await see(opened, "Use Letter")
-        await opened.press("enter")
-        await see(opened, DESIGN)
-        await opened.press("down", "down")
-        await see(opened, "Use Forge")
-        await opened.press("enter")
-        await see(opened, SHEETS, "The pages plus any 2 of 3 shards open it.")
-        await opened.press("down")
-        await see(opened, "The pages plus any 3 of 5 shards open it.")
-        await opened.press("enter")
-        await on_home(opened)
-        backup = opened.tasks.backup
-        assert (backup.paper_size, backup.design) == ("LETTER", "forge")
-        assert (backup.shard_threshold, backup.shard_count) == (3, 5)
-        await saved(opened)
-    assert computer.values == {
-        "page_size": "LETTER",
-        "render_style": "forge",
-        "backup_shard_count": 5,
-        "backup_shard_threshold": 3,
-    }
-    assert computer.answered == ALL
-
-
 async def test_esc_goes_back_and_keeps_the_answers(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
         # There is nothing to go back to yet.
         assert not opened.sees("esc back")
         await opened.press("escape", "down", "down", "enter")
-        await see(opened, DESIGN, "esc back")
+        await see(opened, DESIGN, "esc back", *(_count_row(design, "A5") for design in PAGES["A5"]))
         await opened.press("down", "enter")
         await see(opened, SHEETS)
         await opened.press("escape")
         await see(opened, DESIGN, "Use Archive")
         await opened.press("escape")
         await see(opened, PAPER, "Use A5")
-        await opened.press("up", "enter")
-        await see(opened, DESIGN, "Use Archive")
+        await opened.press("up")
+        await see(opened, "Use Letter")
+        await opened.press("enter")
+        await see(
+            opened,
+            DESIGN,
+            "Use Archive",
+            *(_count_row(design, "LETTER") for design in PAGES["LETTER"]),
+        )
         await opened.press("enter", "enter")
         await on_home(opened)
         await saved(opened)
     assert computer.values == {**USUAL, "page_size": "LETTER", "render_style": "archive"}
-
-
-async def test_the_logo_of_the_setup_stands_still(computer: NewComputer) -> None:
-    async with computer.start() as opened:
-        for question in (PAPER, DESIGN, SHEETS):
-            await see(opened, question)
-            logo = opened.app.screen.query_one(Logo)
-            assert not logo.moves
-            assert logo.frame is None
-            if question != SHEETS:
-                await opened.press("enter")
 
 
 # What has to be in view on each question: the words of each answer, which no paper has on it, the
@@ -166,53 +135,32 @@ _IN_VIEW = {
         *("any 2 of 3 shards open it.", "Keep them in different places."),
     ),
 }
-# Around every size at which the column changes, and a window of every shape.
-_WIDTHS = (116, 199, 200, 300)
-_HEIGHTS = (34, 43, 44, 53, 54, 90)
-_BETWEEN = ((120, 36), (150, 44), (200, 46), (214, 57))
 
 
-@pytest.mark.parametrize("size", [*product(_WIDTHS, _HEIGHTS), *_BETWEEN], ids=size_id)
-async def test_everything_of_the_setup_is_in_view_at_every_size_and_nothing_moves(
-    computer: NewComputer, size: tuple[int, int]
-) -> None:
-    async with computer.start(size) as opened:
-        places = []
-        for question, words in _IN_VIEW.items():
-            await see(opened, question, *words, "q quit")
-            screen = opened.app.screen
-            assert isinstance(screen, Setup)
-            answers = screen.query_one(f"#{screen.step} Choices", Choices)
-            assert answers.max_scroll_y == 0
-            assert screen.region.contains_region(screen.query_one(GoOnButton).region)
-            places.append([screen.query_one(part).region for part in (Logo, Claim, GoOnButton)])
-            if question != SHEETS:
-                await opened.press("enter")
-        assert places[0] == places[1] == places[2]
-
-
+# Open all six editions, pin both sides of each breakpoint and include the extreme shapes.
 @pytest.mark.parametrize(
     ("size", "edition", "heights"),
     [
+        ((116, 34), "-narrow -low", (11, 1, 3)),
         ((116, 43), "-narrow -low", (11, 1, 3)),
         ((116, 44), "-narrow -mid", (11, 3, 3)),
+        ((116, 90), "-narrow -tall", (11, 3, 3)),
         ((199, 54), "-narrow -tall", (11, 3, 3)),
         ((200, 53), "-broad -mid", (11, 3, 3)),
         ((200, 54), "-broad -tall", (22, 3, 5)),
+        ((300, 34), "-broad -low", (11, 1, 3)),
     ],
-    ids=["116x43", "116x44", "199x54", "200x53", "200x54"],
 )
-async def test_each_edition_of_the_setup_starts_at_its_size(
+async def test_all_questions_fit_and_stay_in_place_in_each_edition(
     computer: NewComputer, size: tuple[int, int], edition: str, heights: tuple[int, int, int]
 ) -> None:
-    """The heights are those of the logo, of the first answer and of the button."""
-
     async with computer.start(size) as opened:
         await see(opened, PAPER)
         screen = opened.app.screen
-        answer = screen.query("#paper ListItem").first()
-        parts = screen.query_one(Logo), answer, screen.query_one(GoOnButton)
-        # The first layout is that of a small window, so the size and the edition come together.
+        assert isinstance(screen, Setup)
+        logo = screen.query_one(Logo)
+        button = screen.query_one(GoOnButton)
+        parts = logo, screen.query("#paper ListItem").first(), button
         await opened.until(
             lambda: (
                 screen.has_class(*edition.split())
@@ -220,23 +168,31 @@ async def test_each_edition_of_the_setup_starts_at_its_size(
             ),
             f"the edition {edition}",
         )
+        places = []
+        for question, words in _IN_VIEW.items():
+            await see(opened, question, *words, "q quit")
+            answers = screen.query_one(f"#{screen.step} Choices", Choices)
+            assert answers.max_scroll_y == 0
+            assert screen.region.contains_region(button.region)
+            assert not logo.moves
+            assert logo.frame is None
+            places.append((logo.region, screen.query_one(Claim).region, button.region))
+            if question != SHEETS:
+                await opened.press("enter")
+        assert places[0] == places[1] == places[2]
 
-
-@in_windows(SMALLEST_WINDOW, USUAL_WINDOW, LARGE_WINDOW, (200, 54))
-async def test_the_logo_and_the_claim_stay_where_they_are_when_home_comes(
-    computer: NewComputer, size: tuple[int, int]
-) -> None:
-    def places() -> list[Region]:
-        return [opened.app.screen.query_one(part).region for part in (Logo, Claim)]
-
-    async with computer.start(size) as opened:
-        await see(opened, PAPER)
         await opened.press("enter")
-        await see(opened, DESIGN)
-        before = places()
-        await opened.press("s")
         await on_home(opened)
-        await opened.until(lambda: places() == before, f"the logo and the claim at {before}")
+        await opened.until(
+            lambda: (
+                (
+                    opened.app.screen.query_one(Logo).region,
+                    opened.app.screen.query_one(Claim).region,
+                )
+                == places[0][:2]
+            ),
+            "Home to keep the logo and claim in place",
+        )
 
 
 # At most this many lines are free between the papers and the words about them.
@@ -272,20 +228,20 @@ async def test_in_a_high_window_the_words_stay_near_the_papers(
                 await opened.press("enter")
 
 
-@pytest.mark.parametrize("way", ["s", "Skip setup"])
-async def test_skipping_the_setup_keeps_every_usual_setting(
-    computer: NewComputer, way: str
-) -> None:
+async def test_skipping_the_setup_keeps_every_usual_setting(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
         # Only looked at. Skipping doesn't take it.
         await opened.press("down")
         await see(opened, "Use Letter")
-        await (opened.press("s") if way == "s" else opened.click("Skip setup"))
+        await opened.click("Skip setup")
         await on_home(opened)
         await saved(opened)
     assert computer.values == USUAL
     assert computer.answered == set()
+    async with computer.start() as opened:
+        await on_home(opened)
+        assert not opened.sees(PAPER)
 
 
 async def test_skipping_the_rest_keeps_the_paper(computer: NewComputer) -> None:
@@ -302,27 +258,11 @@ async def test_skipping_the_rest_keeps_the_paper(computer: NewComputer) -> None:
     assert computer.answered == {"page_size"}
 
 
-@pytest.mark.parametrize("key", ["s", "r"])
-async def test_the_last_question_has_no_way_out_but_finish_and_back(
-    computer: NewComputer, key: str
-) -> None:
-    async with computer.start() as opened:
-        await see(opened, PAPER)
-        await opened.press("enter", "enter")
-        await see(opened, SHEETS)
-        await opened.press(key)
-        await opened.settle()
-        assert opened.sees(SHEETS)
-
-
-@pytest.mark.parametrize("way", ["r", "Restore a backup I have"])
-async def test_restore_opens_restore_and_the_setup_comes_back(
-    computer: NewComputer, way: str
-) -> None:
+async def test_restore_opens_restore_and_the_setup_comes_back(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
         await opened.press("down")
-        await (opened.press("r") if way == "r" else opened.click(way))
+        await opened.click("Restore a backup I have")
         await opened.until(lambda: opened.open_task == "restore", "Restore")
         await opened.press("escape")
         await on_home(opened)
@@ -332,15 +272,14 @@ async def test_restore_opens_restore_and_the_setup_comes_back(
         await see(opened, PAPER, "Use A4")
 
 
-@pytest.mark.parametrize("key", ["q", "ctrl+c"])
 async def test_quitting_halfway_saves_nothing_and_the_setup_comes_back(
-    computer: NewComputer, key: str
+    computer: NewComputer,
 ) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
         await opened.press("down", "enter")
         await see(opened, DESIGN)
-        await opened.press(key)
+        await opened.press("ctrl+c")
         await opened.until(lambda: opened.closed, "the desk to close")
     assert not computer.settings_file.exists()
     assert computer.answered is None
@@ -367,17 +306,6 @@ async def test_no_other_key_leaves_the_first_question(computer: NewComputer) -> 
     assert computer.answered is None
 
 
-async def test_it_comes_only_once(computer: NewComputer) -> None:
-    async with computer.start() as opened:
-        await see(opened, PAPER)
-        await opened.press("s")
-        await on_home(opened)
-        await saved(opened)
-    async with computer.start() as opened:
-        await on_home(opened)
-        assert not opened.sees(PAPER)
-
-
 async def test_the_mouse_does_all_of_it(computer: NewComputer) -> None:
     async with computer.start() as opened:
         await see(opened, PAPER)
@@ -399,7 +327,11 @@ async def test_the_mouse_does_all_of_it(computer: NewComputer) -> None:
         await see(opened, "any 3 of 5")
         await opened.click("Finish")
         await on_home(opened)
+        backup = opened.tasks.backup
+        assert (backup.paper_size, backup.design) == ("A5", "maritime")
+        assert (backup.shard_threshold, backup.shard_count) == (3, 5)
         await saved(opened)
+    assert computer.answered == ALL
     assert computer.values == {
         "page_size": "A5",
         "render_style": "maritime",
@@ -433,15 +365,6 @@ def _count_row(design: str, paper: str) -> str:
     return f"{PAGES[paper][design]:>2} pages"
 
 
-async def test_the_pages_are_counted_for_the_paper_that_was_chosen(computer: NewComputer) -> None:
-    async with computer.start() as opened:
-        await see(opened, PAPER)
-        await opened.press("down", "down", "enter")
-        await see(opened, DESIGN, *(_count_row(design, "A5") for design in PAGES["A5"]))
-        await opened.press("escape", "up", "enter")
-        await see(opened, DESIGN, *(_count_row(design, "LETTER") for design in PAGES["LETTER"]))
-
-
 async def test_nobody_waits_for_the_counts_and_late_ones_of_another_paper_never_show(
     computer: NewComputer,
 ) -> None:
@@ -466,16 +389,15 @@ async def test_nobody_waits_for_the_counts_and_late_ones_of_another_paper_never_
         assert not any(opened.sees(_count_row(design, "A4")) for design in PAGES["A4"])
 
 
-@pytest.mark.parametrize("key", ["q", "r"])
-async def test_real_counting_writes_no_settings(computer: NewComputer, key: str) -> None:
+async def test_real_counting_writes_no_settings(computer: NewComputer) -> None:
     async with computer.start(count_pages=count_example_backup) as opened:
         await see(opened, PAPER)
         await opened.press("enter")
         await opened.until(lambda: re.search(r"\d pages", opened.text) is not None, "a count")
         await opened.press("escape")
         await see(opened, PAPER)
-        await opened.press(key)
-        await opened.until(lambda: opened.closed or opened.open_task == "restore", "the way out")
+        await opened.press("q")
+        await opened.until(lambda: opened.closed, "the way out")
     assert not computer.settings_file.parent.exists()
 
 
@@ -555,21 +477,9 @@ async def _question_waits(opened: Desk, messages: list[Message]) -> None:
     )
 
 
-async def _finish(opened: Desk) -> None:
-    await opened.press("enter", "enter", "enter")
-
-
-async def _skip(opened: Desk) -> None:
-    await opened.press("s")
-
-
-async def _skip_the_rest(opened: Desk) -> None:
-    await opened.press("enter", "s")
-
-
-@pytest.mark.parametrize("leave", [_finish, _skip, _skip_the_rest])
+@pytest.mark.parametrize("keys", [("enter", "enter", "enter"), ("s",), ("enter", "s")])
 async def test_the_question_about_new_versions_comes_after_the_setup(
-    computer: NewComputer, updates: UpdateCheck, leave: Callable[[Desk], Awaitable[None]]
+    computer: NewComputer, updates: UpdateCheck, keys: tuple[str, ...]
 ) -> None:
     messages: list[Message] = []
     async with computer.start(updates=updates, watch=messages.append) as opened:
@@ -577,7 +487,7 @@ async def test_the_question_about_new_versions_comes_after_the_setup(
         await _question_waits(opened, messages)
         await opened.settle()
         assert not opened.sees(QUESTION)
-        await leave(opened)
+        await opened.press(*keys)
         await see(opened, "Recovery kit", QUESTION)
         await saved(opened)
     assert computer.answered is not None

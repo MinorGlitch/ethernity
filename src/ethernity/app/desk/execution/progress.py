@@ -14,7 +14,7 @@ from ethernity.core.execution_control import ExecutionControl
 from ethernity.jobs.shared import events, issue_codes
 from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.events import Phase
-from ethernity.jobs.shared.issues import TaskIssue
+from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.notices import WorkflowNotice
 
 # What a recovery sheet has to do with the test of the key: it was read back, it is one of those
@@ -128,7 +128,7 @@ class RunProgress:
     test: KeyTest = KeyTest()
     finished: tuple[DocumentPages, ...] = ()
     pdfs: int | None = None
-    warnings: tuple[TaskIssue, ...] = ()
+    warnings: tuple[JobIssue, ...] = ()
     folder: Path | None = None
     can_stop: bool = True
     stopping: bool = False
@@ -488,18 +488,18 @@ def _without_document(progress: RunProgress) -> RunProgress:
     return replace(progress, document=None, document_number=None, page=0, pages=None, checked=0)
 
 
-def _warning(event: events.QrReduced | WorkflowNotice) -> TaskIssue:
+def _warning(event: events.QrReduced | WorkflowNotice) -> JobIssue:
     """Never repeat raw notices, which can include paths or text copied from an error."""
 
     if isinstance(event, WorkflowNotice):
         code = event.code if event.code in issue_codes.__all__ else issue_codes.WARNING
-        return TaskIssue(
+        return JobIssue(
             code=code, message="Something was noted during the run.", severity="warning"
         )
     code = issue_codes.BACKUP_QR_CHUNK_SIZE_REDUCED
     if event.effective >= event.encrypted_bytes:
-        return TaskIssue(code=code, message="Everything fits in one QR code.", severity="info")
-    return TaskIssue(
+        return JobIssue(code=code, message="Everything fits in one QR code.", severity="info")
+    return JobIssue(
         code=code,
         message=(
             f"{event.effective} bytes, not {event.requested}. "

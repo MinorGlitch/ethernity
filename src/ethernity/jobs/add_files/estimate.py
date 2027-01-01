@@ -10,12 +10,11 @@ from ethernity.core.execution_control import cancellation_point
 from ethernity.crypto import signing
 from ethernity.encoding.chunking import chunk_payload
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
-from ethernity.extensions.chain import ValidatedChainState
-from ethernity.formats.extension_mode import UpdateMode, resolve_update_mode
+from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files.capacity import require_rebuildable_result
-from ethernity.jobs.add_files.errors import AddFilesWorkflowError
+from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.add_files.output_settings import resolve_qr_chunk_size
-from ethernity.jobs.add_files.planning import resolve_add_files_state
+from ethernity.jobs.add_files.planning import UpdateSource, open_update_source
 from ethernity.jobs.add_files.prepare import (
     encrypt_prepared_extension_document,
     prepare_add_files_run,
@@ -77,12 +76,10 @@ def _make(request: AddFilesRequest, kept: KeptSize | None, files: Hashable) -> M
     encrypted = encrypt_prepared_extension_document(prepared)
     require_rebuildable_result(prepared, encrypted.built)
     size = len(encrypted.ciphertext)
-    chain = prepared.validated_chain
     # Of files that have changed meanwhile, nobody knows which ones were read.
     if kept is not None and _version_of_files(request) == files:
-        documents = prepared.chain_document_count, prepared.chain_ciphertext_bytes
-        kept.keep(_name_of_update(request, files, chain, documents), size)
-    return _made(request, chain, size, prepared.encryption_passphrase)
+        kept.keep(_name_of_update(request, files, prepared.source), size)
+    return _made(prepared.source, size)
 
 
 def _made_before(request: AddFilesRequest, kept: KeptSize, files: Hashable) -> MadeUpdate | None:
@@ -95,28 +92,20 @@ def _made_before(request: AddFilesRequest, kept: KeptSize, files: Hashable) -> M
     if kept.is_empty:
         return None
     try:
-        found = resolve_add_files_state(
-            request.model_copy(update={"input_paths": [], "input_dirs": []})
-        )
-    except (AddFilesWorkflowError, OSError, RuntimeError, ValueError):
+        source = open_update_source(request)
+    except (AddFilesError, OSError, RuntimeError, ValueError):
         return None
-    chain, passphrase = found.validated_chain, found.resolved_passphrase
-    if found.blocking_issues or chain is None or not passphrase:
-        return None
-    documents = found.chain_document_count, found.chain_ciphertext_bytes
-    size = kept.size_of(_name_of_update(request, files, chain, documents))
-    return None if size is None else _made(request, chain, size, passphrase)
+    size = kept.size_of(_name_of_update(request, files, source))
+    return None if size is None else _made(source, size)
 
 
-def _made(
-    request: AddFilesRequest, chain: ValidatedChainState, size: int, passphrase: str
-) -> MadeUpdate:
+def _made(source: UpdateSource, size: int) -> MadeUpdate:
     return MadeUpdate(
         encrypted_bytes=size,
-        index=chain.head_index + 1,
-        root_doc_hash=chain.root_doc_hash,
-        update_mode=resolve_update_mode(chain.update_mode, request.update_mode),
-        passphrase=passphrase,
+        index=source.chain.head_index + 1,
+        root_doc_hash=source.chain.root_doc_hash,
+        update_mode=source.update_mode,
+        passphrase=source.passphrase,
     )
 
 
@@ -132,11 +121,11 @@ def _version_of_files(request: AddFilesRequest) -> Hashable:
 def _name_of_update(
     request: AddFilesRequest,
     files: Hashable,
-    chain: ValidatedChainState,
-    documents: tuple[int, int],
+    source: UpdateSource,
 ) -> Hashable:
     """Everything that decides the size, and whether the update can be made. Nothing secret."""
 
+    chain = source.chain
     return (
         files,
         tuple(request.input_paths),
@@ -151,7 +140,8 @@ def _name_of_update(
         chain.update_mode,
         chain.chunking,
         chain.decoded_chunk_bytes,
-        documents,
+        source.document_count,
+        source.ciphertext_bytes,
     )
 
 

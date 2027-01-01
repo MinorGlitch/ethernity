@@ -7,24 +7,23 @@ import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.extensions.recovery import ChainRecoveryResult
-from ethernity.jobs.shared.recovery.source_assessment import RecoveryTaskState
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from tests.support.backups import PASSPHRASE, small_backup, write_scans
 from tests.support.opened_backup import open_backup
 
 
 def _kept() -> tuple[int, int]:
-    """How many tasks with the passphrase are alive, and how many decrypted backups."""
+    """How many sets of credentials and decrypted backups remain in memory."""
 
     gc.collect()
     alive = gc.get_objects()
-    tasks = [
-        task
-        for task in alive
-        if isinstance(task, RecoveryTaskState) and task.passphrase == PASSPHRASE
+    inputs = [
+        item for item in alive if isinstance(item, RecoveryInputs) and item.passphrase == PASSPHRASE
     ]
-    return len(tasks), sum(1 for found in alive if type(found) is ChainRecoveryResult)
+    return len(inputs), sum(1 for found in alive if type(found) is ChainRecoveryResult)
 
 
+@pytest.mark.portability
 @pytest.mark.parametrize("goes_on", [False, True], ids=["same task", "another task"])
 @pytest.mark.parametrize("task", ["restore", "rebuild"])
 async def test_nothing_of_a_backup_stays_when_another_one_is_opened(

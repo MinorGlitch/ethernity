@@ -20,13 +20,13 @@ from ethernity.app.desk.execution.outcome import (
 )
 from ethernity.app.desk.execution.progress import Publish, RunEvents, RunProgress
 from ethernity.app.desk.execution.review import ReviewedTask
+from ethernity.app.desk.opening.sheets import SheetCount
 from ethernity.app.desk.printing.drawing import DrawPage
 from ethernity.app.desk.printing.page_plan import PagePlan
 from ethernity.app.desk.task_types import JobRequest, TaskKey
 from ethernity.core.execution_control import ExecutionControl, OperationCancelled, execution_session
 from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.events import event_session
-from ethernity.jobs.shared.recovery.recovery_inputs import SheetCount
 
 
 class TaskStories(RunStories, Protocol):

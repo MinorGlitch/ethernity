@@ -5,7 +5,7 @@ from typing import cast
 
 import click
 
-from ethernity.jobs.shared.defaults import load_saved_settings
+from ethernity.jobs.defaults import load_saved_settings
 from ethernity.run import output
 from ethernity.run.command_registry import RUN_COMMANDS
 from ethernity.run.context import RunContext

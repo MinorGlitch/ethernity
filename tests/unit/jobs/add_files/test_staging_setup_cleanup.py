@@ -1,4 +1,4 @@
-"""Staging ownership begins before render and debug setup can fail."""
+"""Staging ownership begins before renderer setup can fail."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,20 +10,17 @@ from ethernity.config import AppConfig
 from ethernity.core.execution_control import OperationCancelled
 from ethernity.core.models import DocumentPlan
 from ethernity.crypto.signing import derive_public_key
-from ethernity.jobs.replace import service as replacement
-from ethernity.jobs.replace.request import ReplacementRecoveryRequest
-from ethernity.jobs.shared import backup
+from ethernity.jobs.shared import backup, recovery_sheets
 from ethernity.jobs.shared.file_inputs import InputFile
 from ethernity.jobs.shared.recovery.keys import RecoveryTrust
 from ethernity.qr.codec import QrConfig
 from ethernity.render.types import DocumentOrigin
 
 
-def _create_backup(parent: Path, config: AppConfig, debug_dir: Path | None = None):
+def _create_backup(parent: Path, config: AppConfig):
     return backup.run_backup(
         input_files=[InputFile(None, "sample.txt", b"sample", 0)],
         output_dir=parent,
-        layout_debug_dir=debug_dir,
         plan=DocumentPlan(sealed=False),
         passphrase="test passphrase",
         config=config,
@@ -46,46 +43,34 @@ def staged_workflow(request, tmp_path, monkeypatch, backup_config):
     parent = tmp_path / "outputs"
     parent.mkdir()
     (parent / "keep.txt").write_text("unrelated output")
-    debug_file = tmp_path / "debug-file"
-    debug_file.write_text("existing debug file")
     if request.param == "backup":
         module = backup
 
-        def run(debug_dir=None):
-            return _create_backup(parent, backup_config, debug_dir)
+        def run():
+            return _create_backup(parent, backup_config)
     else:
-        module = replacement
+        module = recovery_sheets
         seed = b"s" * 32
-        material = replacement.ReplacementRecoveryMaterial(
+        credentials = recovery_sheets.SheetCredentials(
             trust=RecoveryTrust(b"d" * 8, b"h" * 32, derive_public_key(seed)),
             passphrase="test passphrase",
             signing_seed=seed,
-            signing_key_source="embedded signing seed",
         )
 
-        def run(debug_dir=None):
-            return replacement.create_replacement_documents(
-                material,
+        def run():
+            return recovery_sheets.publish_shards(
+                credentials.passphrase_shards(threshold=2, count=3),
+                doc_id=credentials.trust.doc_id,
                 config=backup_config,
-                args=ReplacementRecoveryRequest(
-                    output_dir=parent / "replacement",
-                    layout_debug_dir=debug_dir,
-                ),
+                output_dir=parent / "replacement",
             )
 
-    return SimpleNamespace(run=run, module=module, parent=parent, debug_file=debug_file)
+    return SimpleNamespace(run=run, module=module, parent=parent)
 
 
 def _assert_clean(workflow) -> None:
     assert list(workflow.parent.iterdir()) == [workflow.parent / "keep.txt"]
     assert (workflow.parent / "keep.txt").read_text() == "unrelated output"
-    assert workflow.debug_file.read_text() == "existing debug file"
-
-
-def test_invalid_debug_destination_removes_staging(staged_workflow) -> None:
-    with pytest.raises(ValueError, match="layout debug directory must be a directory"):
-        staged_workflow.run(staged_workflow.debug_file)
-    _assert_clean(staged_workflow)
 
 
 def test_a_stop_during_renderer_setup_removes_staged_content(staged_workflow, monkeypatch) -> None:
