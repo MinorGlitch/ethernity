@@ -8885,7 +8885,7 @@ $ ethernity run replace-recovery-docs --scan signed --passphrase-file passphrase
 └──────────────────────────────┴───────────────────┘
 No separate signing-key shards will be created. The replacement documents remain signed.
 --- errors
-Error: --extension-doc-hash must be lowercase hex
+Error: --expected-head must be lowercase hex
 --- exit 1
 --- files
 $ ethernity run replace-recovery-docs --scan signed --scan other --passphrase-file passphrase.txt --output-dir new-shards --allow-stale-head --yes

@@ -713,7 +713,7 @@ def _ensure_expected_head_satisfied(
         return
     expected = parse_doc_hash_hex(
         expected_head_doc_hash,
-        option="--extension-doc-hash",
+        option="--expected-head",
     ).hex()
     validated_head_index = selected_extension_index if selected_extension_index is not None else 0
     validated_head_doc_hash = selected_extension_doc_hash or plan.doc_hash.hex()
