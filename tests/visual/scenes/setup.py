@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Awaitable, Callable
-from unittest import mock
 
 from tests.support.samples import DOUBLE_WINDOW, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
 from tests.support.screens import DESIGN, PAPER, SHEETS, NewComputer, see
@@ -16,14 +14,12 @@ def _after(*keys: str, sees: str) -> Callable[[Size], Awaitable[str]]:
     """The setup of a new user who pressed these keys. The page counts are made up."""
 
     async def take(size: Size) -> str:
-        with home_with({}) as records:
-            folder = {"XDG_CONFIG_HOME": str(records.parent / "settings")}
-            with mock.patch.dict(os.environ, folder):
-                async with NewComputer().start(size) as opened:
-                    await see(opened, PAPER)
-                    await opened.press(*keys)
-                    await see(opened, sees)
-                    return await photograph(opened)
+        with home_with({}):
+            async with NewComputer().start(size) as opened:
+                await see(opened, PAPER)
+                await opened.press(*keys)
+                await see(opened, sees)
+                return await photograph(opened)
 
     return take
 

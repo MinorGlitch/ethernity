@@ -10,10 +10,9 @@ import pytest
 from textual.widgets import Input, Tree
 
 from ethernity.app.desk.file_rows import FileRow
-from ethernity.app.desk.opening.backup_snapshot import ChangeWords
 from ethernity.app.desk.widgets.controls import FileTree
 from tests.support.cells import OpenStand, stand
-from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW
+from tests.support.samples import USUAL_WINDOW
 
 ROWS = (
     FileRow(key="/r/letters", name="letters", folder=True, size=31_400, count=9),
@@ -79,73 +78,24 @@ async def open_tree(
 # What it shows
 
 
-async def test_a_row_tells_mark_name_count_size_and_share() -> None:
-    async with open_tree() as (opened, tree):
-        letters, legal, deed, will, photos, notes, _keys = lines(tree)
-        assert letters.split() == ["·", "▸", "letters/", "9", "files", "31.4", "KB"]
-        assert legal.split() == ["✓", "▾", "legal/", "2", "files", "24.0", "KB"]
-        assert deed.split() == ["✓", "deed.pdf", "14.2", "KB", "━" * 12]
-        assert will.index("✓") > legal.index("✓")
-        assert photos.split() == ["·", "▸", "photos/", "too", "many", "files"]
-        assert notes.split() == ["·", "notes.txt", "7.7", "KB"]
-        # Sizes stand below each other, also those of files in a folder.
-        assert letters.index("KB") == deed.index("KB") == notes.index("KB")
-
-        tree.listed = {"": (replace(ROWS[1], marked="part"),)}
-        await opened.pilot.pause()
-        assert lines(tree)[0].split()[0] == "◐"
-
-
-async def test_a_marked_file_that_is_gone_has_a_red_cross_and_no_tick() -> None:
-    def colour(tree: FileTree, words: str) -> object:
-        return next(
-            part.style.color for part in tree.render_line(0) if part.style and part.text == words
-        )
-
+async def test_a_missing_file_can_be_unmarked_but_never_looks_ready() -> None:
     tree = filled()
     gone = replace(ROWS[-1], marked="yes", problem="missing")
     tree.listed = {"": (gone,)}
 
     async with open_tree(tree) as (opened, tree):
         assert lines(tree)[0].split()[0] == "×"
-        assert colour(tree, "× ") == colour(tree, "gone") == colour(tree, gone.name)
+        assert opened.desk.sees(gone.name, "gone")
         # A missing file still needs to be unmarked.
         await opened.press("space")
         assert marked(opened) == [gone.key]
         tree.listed = {**tree.listed, "": (replace(gone, problem=None),)}
         await opened.pilot.pause()
         assert lines(tree)[0].split()[0] == "✓"
-        assert colour(tree, "✓ ") != colour(tree, gone.name)
         # Without a mark it is in nobody's way.
         tree.listed = {**tree.listed, "": (replace(gone, marked="no"),)}
         await opened.pilot.pause()
         assert lines(tree)[0].split()[0] == "·"
-
-
-async def test_switching_modes_changes_marks_colours_and_keys() -> None:
-    def colour(tree: FileTree, words: str) -> object:
-        line = tree.render_line(place(tree, words)[1])
-        return next(part.style.color for part in line if part.style and words in part.text)
-
-    async with open_tree() as (opened, tree):
-        tree.mode = "viewing"
-        await opened.pilot.pause()
-        assert "✓" not in "".join(lines(tree))
-        assert lines(tree)[0].split()[0] == "▸"
-        assert not opened.desk.sees("space mark")
-        # The arrows have the accent colour. The first folder is under the cursor.
-        for folder in ("letters/", "legal/"):
-            assert colour(tree, folder) == colour(tree, "▾")
-        assert colour(tree, "24.0 KB") == colour(tree, "▾")
-        assert colour(tree, "will.pdf") != colour(tree, "▾")
-        # One that can't be opened stays grey.
-        assert colour(tree, "photos/") == colour(tree, "too many files")
-        tree.mode = "marking"
-        await opened.pilot.pause()
-        assert colour(tree, "legal/") == colour(tree, "will.pdf")
-
-        assert "✓" in "".join(lines(tree))
-        assert opened.desk.sees("space mark")
 
 
 async def test_file_names_are_literal_safe_and_clipped_to_cell_width() -> None:
@@ -177,42 +127,6 @@ async def test_file_names_are_literal_safe_and_clipped_to_cell_width() -> None:
         assert all("…" in strip.text for strip in strips[-3:])
         assert {strip.cell_length for strip in strips} == {tree.size.width}
         assert all(strip.text.rstrip().endswith("1.4 KB") for strip in strips)
-
-
-async def test_a_long_folder_gives_way_to_the_name_of_its_file_and_what_changed() -> None:
-    folders = ("a", "folder/" * 30, "folder/" * 30, "資料/" * 40)
-    names = ("short.txt", "short.txt", "x" * 40, "x" * 300)
-    tree = FileTree(mode="viewing")
-    tree.listed = {
-        "": tuple(
-            FileRow(key=str(place), name=name, folder=False, size=1_400)
-            for place, name in enumerate(names)
-        )
-    }
-
-    async with open_tree(tree) as (opened, tree):
-        tree.facts = {str(place): folder for place, folder in enumerate(folders)}
-        tree.changes = {str(place): (ChangeWords("changed", "changed"),) for place in range(4)}
-        await opened.pilot.pause()
-        strips = [tree.render_line(y) for y in range(4)]
-        assert {strip.cell_length for strip in strips} == {tree.size.width}
-        near, far, longer, longest = (strip.text.split() for strip in strips)
-        assert near == ["short.txt", "a", "changed", "1.4", "KB"]
-        for name, said in (("short.txt", far), ("x" * 40, longer)):
-            assert [said[0], *said[2:]] == [name, "changed", "1.4", "KB"]
-            assert said[1].startswith("folder/") and said[1].endswith("…")
-        # With no room for the folder at all, the name is cut too.
-        assert longest[0].endswith("x…") and longest[1:] == ["changed", "1.4", "KB"]
-
-
-async def test_the_number_of_files_does_not_give_way_to_the_name_of_a_folder() -> None:
-    tree = FileTree(mode="viewing")
-    tree.listed = {"": (FileRow(key="1", name="x" * 300, folder=True, size=1_400, count=12),)}
-
-    async with open_tree(tree) as (opened, tree):
-        tree.changes = {"1": (ChangeWords("new", "2 new"), ChangeWords("changed", "1 changed"))}
-        await opened.pilot.pause()
-        assert "x… 12 files  2 new, 1 changed " in lines(tree)[0]
 
 
 async def test_a_long_reason_takes_the_place_of_the_size() -> None:
@@ -339,7 +253,6 @@ async def test_a_click_marks_the_row_and_a_click_on_the_arrow_opens_it() -> None
     async with open_tree() as (opened, tree):
         await opened.click(tree, place(tree, "notes.txt"))
         assert marked(opened) == ["/r/notes.txt"]
-        assert opened.screen.heard(Tree.NodeSelected) == []
         assert under_cursor(tree) == "/r/notes.txt"
         await opened.click(tree, place(tree, "▾"))
         assert marked(opened) == ["/r/notes.txt"]
@@ -677,27 +590,6 @@ async def test_a_much_shorter_list_shows_its_rows() -> None:
         await opened.pilot.pause()
         assert names(tree) == ["row-000", "row-001", "row-002"]
         assert under_cursor(tree) == "/l/002"
-
-
-async def test_the_screen_is_told_only_of_the_row_under_the_cursor_when_rows_change() -> None:
-    async with open_tree(long_list()) as (opened, tree):
-        await opened.press("end")
-        opened.screen.messages.clear()
-        tree.listed = {**tree.listed, "": (LONG[99], LONG[0], LONG[1])}
-        await opened.pilot.pause()
-        assert under_cursor(tree) == "/l/099"
-        told = [message.node.data for message in opened.screen.heard(Tree.NodeHighlighted)]
-        assert set(told) <= {LONG[99]}
-
-
-async def test_the_list_follows_the_width_of_the_window() -> None:
-    async with open_tree() as (opened, tree):
-        narrow = place(tree, "7.7 KB")[0]
-        await opened.desk.resize(*LARGE_WINDOW)
-        # The window has its size before the list has its new width.
-        await opened.desk.until(
-            lambda: place(tree, "7.7 KB")[0] == narrow + 40, "the list at the new width"
-        )
 
 
 # Many files

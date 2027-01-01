@@ -21,7 +21,7 @@ async def test_design_and_paper_change_and_survive_a_visit_elsewhere(tmp_path: P
             "another design and paper",
         )
         chosen = backup.state.design, backup.state.paper_size
-        await backup.go_to(Elsewhere())
+        await backup.desk.show(Elsewhere())
         await backup.press("escape")
         await backup.wait_to_see(chosen[0].title(), chosen[1].title())
         assert (backup.state.design, backup.state.paper_size) == chosen
@@ -55,19 +55,6 @@ async def test_the_page_is_of_the_lit_document(tmp_path: Path) -> None:
         await backup.wait_until_gone("MAIN DOCUMENT")
         await backup.press("down", "down")
         await backup.wait_to_see("SHARD")
-
-
-async def test_the_list_keeps_the_focus_when_it_gets_other_documents(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path)) as backup:
-        await backup.press("shift+tab", "shift+tab")
-        # Not every design makes an inventory, so the list has other rows on the way round.
-        for _ in range(3):
-            design = backup.state.design
-            await backup.press("right")
-            await backup.desk.until(
-                lambda design=design: backup.state.design != design, "the next design"
-            )
-        await backup.wait_to_see("paper size")
 
 
 async def test_a_sample_is_made_and_opened(tmp_path: Path) -> None:

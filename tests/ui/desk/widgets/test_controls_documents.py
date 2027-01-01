@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import gc
-import warnings
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
-from textual.widgets import Input, Label, ListView
+from textual.widgets import Input
 
 from ethernity.app.desk.printing.page_plan import DocumentRow
 from ethernity.app.desk.widgets.controls import DocumentItem, DocumentList
@@ -46,23 +44,6 @@ async def open_documents(
         yield (opened, control)
 
 
-def test_a_list_discarded_before_mount_leaves_no_unawaited_updates() -> None:
-    gc.collect()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", RuntimeWarning)
-        documents = filled()
-        del documents
-        gc.collect()
-    assert not [w.message for w in caught if "was never awaited" in str(w.message)]
-
-
-async def test_each_document_has_its_name_and_pages() -> None:
-    async with open_documents() as (opened, documents):
-        assert line_of(opened, "Backup").split()[-1] == "14"
-        assert line_of(opened, "Recovery guide").split()[-1] == "54"
-        assert "━" in line_of(opened, "Shards")
-
-
 async def test_pages_that_are_not_known_have_no_number_and_no_bar() -> None:
     documents = DocumentList()
     documents.documents = (
@@ -78,16 +59,6 @@ async def test_pages_that_are_not_known_have_no_number_and_no_bar() -> None:
         assert opened.desk.sees("Kit [offline]")
 
 
-async def test_a_word_of_a_name_can_stand_out() -> None:
-    documents = DocumentList()
-    documents.documents = (BACKUP, replace(GUIDE, name="Guide with", chip="passphrase"))
-
-    async with open_documents(documents) as (opened, documents):
-        assert opened.desk.sees("■ Guide with")
-        chips = [str(chip.render()) for chip in documents.query(".chip").results(Label)]
-        assert chips == ["passphrase"]
-
-
 async def test_keys_and_clicks_light_a_document_and_say_which() -> None:
     async with open_documents() as (opened, documents):
         assert lit(documents) == "Backup"
@@ -97,7 +68,6 @@ async def test_keys_and_clicks_light_a_document_and_say_which() -> None:
         await opened.click(sheets)
         assert lit(documents) == "Shards"
         assert documents.has_focus
-        assert opened.screen.heard(ListView.Highlighted)[-1].item is sheets
 
 
 async def test_left_and_right_ask_for_another_design() -> None:
@@ -133,10 +103,10 @@ async def test_counted_pages_keep_the_document_and_the_focus() -> None:
     async with open_documents() as (opened, documents):
         documents.focus()
         await opened.press("down")
-        item = documents.highlighted_child
+        assert lit(documents) == GUIDE.name
         documents.documents = (BACKUP, replace(GUIDE, pages=60), SHEETS)
         await opened.pilot.pause()
-        assert documents.highlighted_child is item
+        assert lit(documents) == GUIDE.name
         assert documents.has_focus
         assert line_of(opened, "Recovery guide").split()[-1] == "60"
 

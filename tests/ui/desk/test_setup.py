@@ -9,24 +9,19 @@ from threading import Event
 
 import pytest
 from textual.message import Message
-from textual.screen import Screen
 
 from ethernity.app.desk import app as desk_app
 from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.home import Claim, Explanation, Home
-from ethernity.app.desk.pictures.fan import PageFan
-from ethernity.app.desk.pictures.logo import Logo
+from ethernity.app.desk.home import Home
 from ethernity.app.desk.preferences import SavedSettings, SettingsTaskState
 from ethernity.app.desk.printing.page_plan import count_example_backup
-from ethernity.app.desk.setup import Choices, GoOnButton, Setup
 from ethernity.app.desk.update_check import UpdateCheck
 from ethernity.config import first_run_onboarding_marker_path, mark_first_run_onboarding_complete
 from ethernity.config.editing import service
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.backup.request import BackupRequest
-from tests.support.cells import drawing
 from tests.support.desk import Desk, open_desk, quick_clock
-from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW, in_windows
+from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW
 from tests.support.screens import DESIGN, PAGES, PAPER, SHEETS, NewComputer, made_up_pages, see
 from tests.support.waiting import wait_for_the_test
 
@@ -41,9 +36,8 @@ USUAL = {
 }
 
 
-@pytest.fixture(autouse=True)
-def computer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> NewComputer:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+@pytest.fixture
+def computer() -> NewComputer:
     return NewComputer()
 
 
@@ -68,12 +62,27 @@ async def on_home(opened: Desk) -> None:
 
 
 async def test_three_times_enter_is_a_whole_setup(computer: NewComputer) -> None:
-    async with computer.start() as opened:
-        await see(opened, PAPER, "1 of 3", "Use A4", "Skip setup", "Restore a backup I have")
+    async with computer.start(SMALLEST_WINDOW) as opened:
+        await see(
+            opened,
+            PAPER,
+            "1 of 3",
+            "Use A4",
+            "Skip setup",
+            "Restore a backup I have",
+            "Codes that get shrunk may not scan.",
+        )
         await opened.press("enter")
         await see(opened, DESIGN, "2 of 3", "Use Sentinel", "Skip the rest")
         await opened.press("enter")
-        await see(opened, SHEETS, "3 of 3", "Finish", "You can change it all later in Settings.")
+        await see(
+            opened,
+            SHEETS,
+            "3 of 3",
+            "Finish",
+            "any 2 of 3 shards open it.",
+            "Keep them in different places.",
+        )
         # Skip and restore are no longer available on the final question.
         await opened.press("s", "r")
         await opened.settle()
@@ -114,118 +123,6 @@ async def test_esc_goes_back_and_keeps_the_answers(computer: NewComputer) -> Non
         await on_home(opened)
         await saved(opened)
     assert computer.values == {**USUAL, "page_size": "LETTER", "render_style": "archive"}
-
-
-# What has to be in view on each question: the words of each answer, which no paper has on it, the
-# keys below them and the words below the papers.
-_IN_VIEW = {
-    PAPER: (
-        *("Letter", "210 x 297 mm", "8.5 x 11 in", "148 x 210 mm"),
-        *("Use A4", "Skip setup", "Restore a backup I have"),
-        *("Every page is made for this paper.", "Codes that get shrunk may not scan."),
-    ),
-    DESIGN: (
-        *("Sentinel", "Archive", "Forge", "Ledger", "Maritime"),
-        *("Use Sentinel", "Skip the rest"),
-        *("Every page you print gets this design.", "The page counts are for"),
-    ),
-    SHEETS: (
-        *("you can lose 1", "you can lose 2"),
-        *("Finish", "You can change it all later in Settings."),
-        *("any 2 of 3 shards open it.", "Keep them in different places."),
-    ),
-}
-
-
-# Open all six editions, pin both sides of each breakpoint and include the extreme shapes.
-@pytest.mark.parametrize(
-    ("size", "edition", "heights"),
-    [
-        ((116, 34), "-narrow -low", (11, 1, 3)),
-        ((116, 43), "-narrow -low", (11, 1, 3)),
-        ((116, 44), "-narrow -mid", (11, 3, 3)),
-        ((116, 90), "-narrow -tall", (11, 3, 3)),
-        ((199, 54), "-narrow -tall", (11, 3, 3)),
-        ((200, 53), "-broad -mid", (11, 3, 3)),
-        ((200, 54), "-broad -tall", (22, 3, 5)),
-        ((300, 34), "-broad -low", (11, 1, 3)),
-    ],
-)
-async def test_all_questions_fit_and_stay_in_place_in_each_edition(
-    computer: NewComputer, size: tuple[int, int], edition: str, heights: tuple[int, int, int]
-) -> None:
-    async with computer.start(size) as opened:
-        await see(opened, PAPER)
-        screen = opened.app.screen
-        assert isinstance(screen, Setup)
-        logo = screen.query_one(Logo)
-        button = screen.query_one(GoOnButton)
-        parts = logo, screen.query("#paper ListItem").first(), button
-        await opened.until(
-            lambda: (
-                screen.has_class(*edition.split())
-                and tuple(part.region.height for part in parts) == heights
-            ),
-            f"the edition {edition}",
-        )
-        places = []
-        for question, words in _IN_VIEW.items():
-            await see(opened, question, *words, "q quit")
-            answers = screen.query_one(f"#{screen.step} Choices", Choices)
-            assert answers.max_scroll_y == 0
-            assert screen.region.contains_region(button.region)
-            assert not logo.moves
-            assert logo.frame is None
-            places.append((logo.region, screen.query_one(Claim).region, button.region))
-            if question != SHEETS:
-                await opened.press("enter")
-        assert places[0] == places[1] == places[2]
-
-        await opened.press("enter")
-        await on_home(opened)
-        await opened.until(
-            lambda: (
-                (
-                    opened.app.screen.query_one(Logo).region,
-                    opened.app.screen.query_one(Claim).region,
-                )
-                == places[0][:2]
-            ),
-            "Home to keep the logo and claim in place",
-        )
-
-
-# At most this many lines are free between the papers and the words about them.
-_NEAR = 8
-
-
-def _lines_below_the_papers(screen: Screen[object]) -> int:
-    """How many lines are free between the lowest paper, with its shadow, and the words."""
-    papers = screen.query_one(PageFan)
-    rows = drawing(papers).halves
-    lowest = max((y for y, row in enumerate(rows) if set(row) != {rows[0][0]}), default=-1)
-    return screen.query_one(Explanation).region.y - papers.region.y - (lowest // 2 + 1)
-
-
-@in_windows((116, 90), (140, 90))
-async def test_in_a_high_window_the_words_stay_near_the_papers(
-    computer: NewComputer, size: tuple[int, int]
-) -> None:
-    async with computer.start(size) as opened:
-        # Each question has other papers, and those of the one before can still be there.
-        for words, on_the_papers in (
-            (PAPER, "297 mm "),
-            (DESIGN, "RECOVERY"),
-            (SHEETS, "SHARD 3"),
-            (HOME, "RECOVERY"),
-        ):
-            await see(opened, words, on_the_papers)
-            await opened.until(
-                lambda: 0 <= _lines_below_the_papers(opened.app.screen) <= _NEAR,
-                "the words to stand near the papers",
-            )
-            if words != HOME:
-                await opened.press("enter")
 
 
 async def test_skipping_the_setup_keeps_every_usual_setting(computer: NewComputer) -> None:

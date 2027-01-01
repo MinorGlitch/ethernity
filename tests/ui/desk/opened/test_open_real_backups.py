@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 from unittest import mock
@@ -124,9 +125,10 @@ async def test_a_missing_page_can_be_added_with_one_scan_per_file(tmp_path: Path
         async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
             # No printed page holds one code, so which page is missing is not known.
             await opened.wait_to_see(
-                "2 of 3 codes", "Some pages are missing", "Add the missing pages"
+                "2 of 3 codes", "Some pages are missing", "Add the missing pages  a"
             )
-            assert not opened.sees("page 2")
+            assert opened.panel == "papers"
+            assert re.search(r"[Pp]ages? \d", opened.desk.text) is None
             await opened.press("a")
             await opened.pick("Load more pages", "found.png")
             await opened.wait_to_see("signed, locked", "✓ Backup", "No shards yet")

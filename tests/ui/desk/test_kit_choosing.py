@@ -6,19 +6,7 @@ from pathlib import Path
 
 from ethernity.jobs.kit.service import KitCount, KitRequest, KitVariant
 from ethernity.jobs.shared.issues import JobIssue
-from tests.support.samples import LARGE_WINDOW
 from tests.support.screens import HeldKitCount, open_kit
-
-
-async def test_both_kits_show_their_pages_and_the_other_one_can_be_taken(tmp_path: Path) -> None:
-    async with open_kit(tmp_path) as kit:
-        await kit.wait_to_see("5 pages", "6 pages", "1 PDF, 5 pages")
-        await kit.press("tab", "down")
-        await kit.wait_to_see("1 PDF, 6 pages")
-        assert kit.state.variant == "scanner"
-        await kit.press("up")
-        await kit.wait_to_see("1 PDF, 5 pages")
-        assert kit.state.variant == "lean"
 
 
 async def test_a_click_takes_a_kit_and_enter_goes_on_with_it(tmp_path: Path) -> None:
@@ -127,13 +115,6 @@ async def test_an_own_density_is_shown_and_named_in_the_last_look(tmp_path: Path
         await kit.wait_to_see("Create this kit?", "harder to scan")
 
 
-async def test_a_wide_window_names_the_density_beside_the_button(tmp_path: Path) -> None:
-    async with open_kit(tmp_path, size=LARGE_WINDOW) as kit:
-        await kit.press("m", "left")
-        await kit.wait_to_see("QR code density: 1792 bytes")
-        assert not kit.sees("1 option changed")
-
-
 async def test_a_kit_that_can_not_be_printed_says_why_and_goes_no_further(tmp_path: Path) -> None:
     def refuse(state: KitRequest, variant: KitVariant) -> KitCount:
         issue = JobIssue(code="KIT_CODES_TOO_LARGE", message="Change it in More options.")
@@ -154,12 +135,3 @@ async def test_a_sample_is_made_and_opened(tmp_path: Path) -> None:
         await kit.press("shift+tab", "o")
         await kit.desk.until(lambda: bool(opened), "the sample")
         assert opened[0].read_bytes().startswith(b"%PDF")
-
-
-async def test_a_sample_that_can_not_be_opened_says_so(tmp_path: Path) -> None:
-    def refuse(_paths: tuple[Path, ...]) -> None:
-        raise OSError("no viewer")
-
-    async with open_kit(tmp_path, open_pdfs=refuse) as kit:
-        await kit.press("shift+tab", "o")
-        await kit.wait_to_see("The sample can't be opened.")

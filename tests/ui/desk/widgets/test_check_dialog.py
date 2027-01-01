@@ -41,7 +41,9 @@ def check() -> Iterator[Check]:
 
 async def test_it_asks_what_to_test_and_starts_nothing_by_itself(check: Check) -> None:
     async with open_check() as dialog:
-        await dialog.wait_to_see("What do you want to test?", "A printed page or a shard")
+        await dialog.wait_to_see(
+            "What do you want to test?", "A printed page or a shard", "esc close"
+        )
         assert dialog.keys == "↑↓ choose enter test esc close"
         await dialog.press("escape")
         assert await dialog.answer() is False

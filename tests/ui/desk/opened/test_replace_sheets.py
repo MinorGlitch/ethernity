@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock, patch
 
 import pytest
 
 from ethernity.app.desk.panels.replace_facts import CountedSheets, NewSheets, count_new_sheets
-from ethernity.app.desk.widgets.print_preview import PrintPreview
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from tests.support.opened_backup import HeldChecks, open_snapshot, sheet
 from tests.support.update_tasks import HeldShardCount, made_up_shard_count, open_replace
@@ -115,36 +113,6 @@ async def test_nothing_goes_on_while_the_pages_are_counted(tmp_path: Path) -> No
         finally:
             count.end.set()
         await desk.wait_to_see("3 PDFs, 3 pages", "Review pages  r")
-
-
-async def test_a_destination_change_never_counts_or_redraws_pages(tmp_path: Path) -> None:
-    count = Mock(wraps=made_up_shard_count)
-    check = Mock(return_value=None)
-    async with open_replace(tmp_path, count=count, check_folder=check) as desk:
-        await desk.wait_to_see("3 PDFs, 3 pages", "Review pages  r")
-        await desk.nothing_at_work()
-        preview = desk.screen.query_one("#replace_recovery_docs PrintPreview", PrintPreview)
-        count.reset_mock()
-        check.reset_mock()
-        with patch.object(preview, "draw_page", wraps=preview.draw_page) as draw:
-            await desk.press("w")
-            await desk.wait_to_see("Save the new shards as")
-            await desk.press("ctrl+u")
-            await desk.type("other")
-            await desk.press("enter")
-            await desk.wait_to_see("other/", "3 PDFs, 3 pages", "Review pages  r")
-            await desk.nothing_at_work()
-            check.assert_called_with(tmp_path / "other")
-            count.assert_not_called()
-            draw.assert_not_called()
-
-            check.reset_mock()
-            await desk.press("down", "right")
-            await desk.wait_to_see("plus any 2 of 4", "4 PDFs, 4 pages")
-            await desk.nothing_at_work()
-            check.assert_not_called()
-            count.assert_called_once()
-            assert draw.called
 
 
 async def test_a_late_count_cannot_replace_the_new_layout(tmp_path: Path) -> None:

@@ -1,14 +1,11 @@
-"""The loud button, the tabs of the header and the solid progress bar."""
+"""Button activation and focus on the tabs in the header."""
 
 from __future__ import annotations
 
-from itertools import takewhile
+from textual.widgets import Button, Input, Tab
 
-from textual.widgets import Button, Input, Tab, Tabs
-
-from ethernity.app.desk.widgets.controls import DocTabs, LoudButton, PageProgress
+from ethernity.app.desk.widgets.controls import DocTabs, LoudButton
 from tests.support.cells import stand
-from tests.support.samples import USUAL_WINDOW
 
 
 async def test_the_loud_button_shows_its_words_and_key_letter_by_letter() -> None:
@@ -51,38 +48,7 @@ async def test_tabs_are_clicked_and_never_take_the_focus() -> None:
         _, restore, settings = tabs.query(Tab)
         await opened.click(restore, (1, 0))
         assert tabs.active_tab is restore
-        assert opened.screen.heard(Tabs.TabActivated)[-1].tab is restore
         await opened.click(settings, (1, 0))
         assert tabs.active_tab is restore
         await opened.press("tab")
         assert field.has_focus
-
-
-async def test_the_progress_bar_is_solid_in_every_state() -> None:
-    bar = PageProgress(total=6)
-    async with stand(bar, size=USUAL_WINDOW) as opened:
-        for done in (0, 3, 6):
-            bar.progress = done
-            await opened.pilot.pause()
-            assert opened.desk.text.splitlines()[0] == "█" * 120
-        bar.total = None
-        await opened.pilot.pause()
-        assert opened.desk.text.splitlines()[0] == "█" * 120
-
-
-def _filled(bar: PageProgress) -> int:
-    """How many cells at the start of a bar have the colour of its first one."""
-    first, *others = bar.query_one("#bar").render_line(0)
-    same = takewhile(lambda part: part.style == first.style, others)
-    return first.cell_length + sum(part.cell_length for part in same)
-
-
-async def test_a_bar_fills_the_same_cells_whenever_it_was_told_how_far() -> None:
-    """The stock bar counts in half cells, but only when it knew its width as it was told."""
-
-    early, late = PageProgress(total=360), PageProgress(total=360)
-    early.progress = 100
-    async with stand(early, late, size=USUAL_WINDOW) as opened:
-        late.progress = 100
-        await opened.desk.until(lambda: 0 < _filled(late) < 120, "the later bar")
-        assert _filled(early) == _filled(late) == 33

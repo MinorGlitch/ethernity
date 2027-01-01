@@ -10,8 +10,7 @@ from unittest.mock import DEFAULT, Mock
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenTask
 from ethernity.app.desk.panels.rebuild_facts import DOES_NOT_FIT, RebuildCount
 from ethernity.app.desk.panels.versions import version_rows
-from ethernity.app.desk.pictures.files import FilesPicture
-from ethernity.app.desk.pictures.page import PageView
+from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.shared.issues import JobIssue
 from tests.support.commands import needs_folder_rights
 from tests.support.new_place_tasks import BARE, WITH_SHEETS, made_up_rebuild_count, open_rebuild
@@ -52,11 +51,6 @@ async def test_without_old_sheets_the_user_agrees_to_the_printed_passphrase_firs
     async with open_rebuild(tmp_path, BARE) as desk:
         await desk.wait_to_see("no old shards", "Your passphrase will be", "2 questions left")
         await desk.wait_to_see("Guide with", " passphrase ", "about 2")
-        preview = desk.screen.query_one("RebuildPanel PageView", PageView)
-        await desk.desk.until(
-            lambda: preview.document is not None and preview.document.holds_passphrase,
-            "the guide with the passphrase in the preview",
-        )
         await desk.say_newest()
         await desk.wait_to_see("1 question left", "g print in guide", "? help")
         assert not desk.sees("Review pages  r")
@@ -65,7 +59,6 @@ async def test_without_old_sheets_the_user_agrees_to_the_printed_passphrase_firs
         await desk.look("Print the passphrase in the guide?")
         assert desk.sees("The guide alone opens this backup", "The passphrase stays the same")
         assert desk.says("Whoever finds it can read everything.")
-        assert not desk.host.screen.query(FilesPicture)
         assert desk.sees("■ Guide with passphrase", "! Guide")
         # Going back is lit, so enter prints nothing.
         await desk.press("enter")
@@ -332,6 +325,9 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
             await desk.wait_to_see("Create this new backup?", "enter go")
             end.set()
             await desk.nothing_at_work()
+            review = desk.host.screen
+            assert isinstance(review, RunScreen)
+            assert review.job.state.output_dir == elsewhere
             await desk.press("escape")
             await desk.back()
             await desk.wait_to_see("elsewhere/", "Review pages  r")

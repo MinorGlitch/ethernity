@@ -2,7 +2,7 @@
 
 New backup, Recovery kit and Settings open in a folder or on a file of the test's own. The first
 setup opens on a computer that never had the app, and the dialog that tests what a task saved over
-an empty Home. What they count is made up, or waits for the test.
+Home. What they count is made up, or waits for the test.
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ from ethernity.app.desk.execution.recovery_check import (
     GeneratedRecoveryCheckResult,
 )
 from ethernity.app.desk.file_scan import measure_inputs
-from ethernity.app.desk.pictures.page import Document
 from ethernity.app.desk.pictures.press import KeyTestPicture, TestFacts
 from ethernity.app.desk.pictures.scan import ScanFacts, ScanPicture
 from ethernity.app.desk.pictures.wall import Pile
@@ -48,7 +47,6 @@ from ethernity.app.desk.printing.page_plan import (
     backup_count_key,
     documents_to_make,
 )
-from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
 from ethernity.app.desk.screens import backup, check_dialog
 from ethernity.app.desk.screens.check_dialog import CheckDialog, CheckPapers
 from ethernity.app.desk.screens.kit import Kit
@@ -73,13 +71,13 @@ from ethernity.jobs.kit.service import (
     KitVariant,
     look_at_kit_place,
 )
+from ethernity.jobs.shared.backup_facts import SheetQuorum
 from ethernity.jobs.shared.events import Phase, emit_finalizing, report
 from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.output_checks import check_save_folder
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from ethernity.render.types import ShardPosition
 from tests.support.cells import pile
-from tests.support.desk import Desk, Host, OpenDialog, open_desk, open_dialog, quick_clock
+from tests.support.desk import Desk, Host, OpenDialog, ScreenHost, open_desk, quick_clock
 from tests.support.waiting import wait_for_the_test
 
 
@@ -148,25 +146,19 @@ class HeldFolderCheck:
         return check_save_folder(folder)
 
 
-class BackupHost(Host):
+class BackupHost(ScreenHost):
     """The desk. It keeps what New backup asks of the app."""
 
     def __init__(self) -> None:
         super().__init__()
         self.tasks = TaskModels.fresh(SettingsTaskState.from_current(DEFAULT_CONFIG_PATH))
         self.reviews = 0
-        self.asked_for_help = 0
 
     @on(TaskScreen.RunAsked)
     def note_review(self, message: TaskScreen.RunAsked) -> None:
         # The app would open the last look. These tests stay on New backup.
         message.prevent_default()
         self.reviews += 1
-
-    @on(TaskScreen.HelpAsked)
-    def note_help(self, message: TaskScreen.HelpAsked) -> None:
-        message.prevent_default()
-        self.asked_for_help += 1
 
 
 class Elsewhere(DeskScreen[None]):
@@ -218,10 +210,6 @@ class NewBackup(OpenDialog):
             f"{number} counts at work",
         )
 
-    async def go_to(self, screen: DeskScreen[None]) -> None:
-        self.host.call_later(self.host.push_screen, screen)
-        await self.desk.until(lambda: self.host.screen is screen, "the other screen")
-
     def line_with(self, words: str) -> str:
         """The first line on screen with these words in it."""
         return next((line for line in self.desk.text.splitlines() if words in line), "")
@@ -233,7 +221,6 @@ async def open_new_backup(
     *,
     marked: Iterable[Path] = (),
     save_in: Path | None = None,
-    keep_paths_from: Path | None = None,
     count: Callable[[BackupRequest], BackupCount] | None = made_up_backup_count,
     check_folder: Callable[[Path], JobIssue | None] = check_save_folder,
     open_pdfs: Callable[[tuple[Path, ...]], None] | None = None,
@@ -246,7 +233,6 @@ async def open_new_backup(
     host = BackupHost()
     edit_files(host.tasks.backup, tuple(marked), True)
     host.tasks.backup.output_dir = save_in
-    host.tasks.backup.base_dir = keep_paths_from
     counting = (
         nullcontext()
         if count is None
@@ -267,8 +253,7 @@ async def open_new_backup(
             try:
                 opened = NewBackup(desk, host)
                 screen = backup.Backup(host.tasks)
-                host.call_later(host.push_screen, screen, opened.answers.append)
-                await desk.until(lambda: host.screen is screen, "New backup")
+                await desk.show(screen, opened.answers.append)
                 await desk.until(lambda: opened.lit is not None, "the files")
                 yield opened
             finally:
@@ -356,7 +341,7 @@ async def open_kit(
 
     ``prepare`` chooses something before. ``shown_folder`` is where the screen says that it is.
     """
-    host = Host()
+    host = ScreenHost()
     host.tasks = TaskModels.fresh(SettingsTaskState.from_current(DEFAULT_CONFIG_PATH))
     if prepare is not None:
         prepare(host.tasks.kit)
@@ -375,8 +360,7 @@ async def open_kit(
                 screen = Kit(host.tasks)
                 if shown_folder is not None:
                     screen.folder = shown_folder
-                host.call_later(host.push_screen, screen, opened.answers.append)
-                await desk.until(lambda: host.screen is screen, "Recovery kit")
+                await desk.show(screen, opened.answers.append)
                 await opened.wait_to_see("esc home")
                 yield opened
             finally:
@@ -566,24 +550,16 @@ def scan_of(scan: Path, *pages: tuple[Path, int]) -> None:
     writer.write(scan)
 
 
-def _drawn(document: DocumentPages, /, page: int = 1) -> Document:
-    """In the design with which the backup above was made."""
-
-    place = None
-    if document.kind == "sheet":
-        place = ShardPosition(index=document.number or 1, total=3, threshold=2)
-    printed = PrintedDocument(document.kind, "backup", sheet=place, codes=document.codes)
-    look = page_sketch("forge", "A4", printed, page, document.pages)
-    name = "BACKUP" if place is None else f"SHARD {place.index}"
-    return Document(kind=document.kind, name=name, page=look, pages=document.pages)
+_SAMPLE_DESIGN = DrawPage("forge", "A4", "backup", recovery=SheetQuorum(required=2, total=3))
 
 
 def _pile_of(document: DocumentPages) -> Pile:
     stand_in = pile(document.kind, document.pages or 1, number=document.number)
-    return replace(stand_in, document=_drawn(document))
+    page = _SAMPLE_DESIGN(document).page
+    return replace(stand_in, document=replace(stand_in.document, page=page))
 
 
-def papers_of(*sheets: int, draw: DrawPage = _drawn) -> CheckPapers:
+def papers_of(*sheets: int, draw: DrawPage = _SAMPLE_DESIGN) -> CheckPapers:
     """The papers of the backup above. ``sheets`` are the numbers of those that open it."""
 
     return CheckPapers(
@@ -707,14 +683,15 @@ async def open_check(
     *,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[OpenCheck]:
-    """Open the dialog over an empty Home, for the PDFs that ``make_request`` gives.
+    """Open the dialog over Home, for the PDFs that ``make_request`` gives.
 
     ``papers`` are for its pictures.
     """
 
-    async with open_dialog(lambda: CheckDialog(make_request, papers), size=size) as opened:
-        dialog = OpenCheck(opened.desk, opened.host)
-        dialog.answers = opened.answers
+    host = Host()
+    async with open_desk(host, size=size) as desk:
+        dialog = OpenCheck(desk, host)
+        await desk.show(CheckDialog(make_request, papers), dialog.answers.append)
         yield dialog
 
 

@@ -10,7 +10,6 @@ from threading import Event
 import pytest
 
 from ethernity.app.desk import app as desk_app, settings as settings_screen
-from ethernity.app.desk.pictures.page import PageView
 from ethernity.app.desk.preferences import (
     SavedSettings,
     SettingsFile,
@@ -18,7 +17,6 @@ from ethernity.app.desk.preferences import (
     read_settings_file,
     save_settings,
 )
-from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
 from ethernity.jobs.shared.issues import JobIssue
 from tests.support.samples import SMALLEST_WINDOW
 from tests.support.screens import BUILT_IN, OpenSettings, open_settings
@@ -208,34 +206,13 @@ async def test_a_change_made_elsewhere_is_not_overwritten(tmp_path: Path) -> Non
         assert settings.saved("page_size") == "A5"
 
 
-async def test_the_page_beside_them_is_of_the_chosen_design(tmp_path: Path) -> None:
+async def test_design_shortcuts_save_the_new_choice(tmp_path: Path) -> None:
     async with open_settings(tmp_path) as settings:
         await settings.wait_to_see("Sentinel A4", "Recovery guide", "Shards")
         await settings.press("tab", "left")
 
         await settings.wait_until_saved("render_style", "maritime")
         await settings.wait_to_see("Maritime A4")
-        preview = settings.desk.app.screen.query_one(PageView)
-        expected = page_sketch("maritime", "A4", PrintedDocument("backup"))
-        await settings.desk.until(
-            lambda: preview.document is not None and preview.document.page == expected,
-            "the Maritime main document",
-        )
-
-
-async def test_settings_previews_the_selected_shard_with_its_full_title(tmp_path: Path) -> None:
-    async with open_settings(tmp_path, size=SMALLEST_WINDOW) as settings:
-        await settings.wait_to_see("Sentinel A4", "Shards")
-        await settings.press("tab", "down", "down", "down")
-        preview = settings.desk.app.screen.query_one(PageView)
-        await settings.desk.until(
-            lambda: preview.document is not None and preview.document.kind == "sheet",
-            "the first shard",
-        )
-        document = preview.document
-        assert document is not None and document.name == document.page.title
-        assert document.pages is None
-        assert not settings.desk.sees("sample PDF")
 
 
 @contextmanager

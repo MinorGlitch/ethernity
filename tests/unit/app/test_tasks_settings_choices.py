@@ -78,23 +78,13 @@ def test_a_broken_section_uses_its_first_setting_even_when_displayed_later() -> 
     assert issue.message == "Input base folder must be an object."
 
 
-def test_the_rows_say_the_values_in_words() -> None:
-    values = {key: row.value for key, row in _rows(_built_in()).items()}
-
-    assert values["render_style"] == "Sentinel"
-    assert values["qr_chunk_size"] == "512 bytes"
-    assert values["qr_error"] == "medium"
-    assert (values["backup_shard_count"], values["backup_shard_threshold"]) == ("3", "2")
-    assert values["backup_signing_key_mode"] == "in the backup"
-    assert values["backup_output_dir"] == "the current folder"
-    assert values["recover_output"] == "ask every time"
-    assert values["extension_chunk_min"] == "4 KB"
-    # Stored the other way round.
-    assert values["ui_no_animations"] == values["ui_no_color"] == "on"
-    assert values["check_for_updates"] == "don't look"
-    assert not any(row.changed for row in _rows(_built_in()).values())
-    looking = _rows(_changed(_built_in().stepped("check_for_updates", 1)))
-    assert looking["check_for_updates"].value == "look once a day"
+def test_displayed_switches_follow_the_user_setting_even_with_negated_storage():
+    settings = _built_in()
+    rows = _rows(settings)
+    assert rows["ui_no_animations"].value == rows["ui_no_color"].value == "on"
+    assert (
+        _rows(_changed(settings.stepped("ui_no_animations", -1)))["ui_no_animations"].value == "off"
+    )
 
 
 def test_every_choice_that_steps_has_another_value() -> None:

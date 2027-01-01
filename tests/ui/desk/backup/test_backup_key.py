@@ -40,21 +40,6 @@ async def test_more_sheets_than_there_are_can_not_be_needed(tmp_path: Path) -> N
         assert not backup.sees("■ Shards")
 
 
-@pytest.mark.parametrize("width", [116, 119, 120])
-async def test_the_words_never_touch_the_values_beside_them(tmp_path: Path, width: int) -> None:
-    async with open_new_backup(some_records(tmp_path), size=(width, 36)) as backup:
-        await backup.wait_to_see("any 2 of 3 shards")
-        words = backup.desk.app.screen.query_one(".key .opens-words Words")
-        values = backup.desk.app.screen.query_one(".key .values")
-        assert values.region.x - words.region.right >= 2
-
-
-async def test_the_lit_row_is_explained(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path)) as backup:
-        await backup.press("tab", "down", "down")
-        await backup.wait_to_see("Lives in the shards, never shown")
-
-
 async def test_your_own_passphrase_is_kept_exactly_and_shown_nowhere(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

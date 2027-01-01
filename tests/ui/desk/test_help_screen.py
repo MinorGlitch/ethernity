@@ -12,7 +12,7 @@ from ethernity.app.desk.task_types import TaskModels
 from tests.support.desk import Desk, desk
 from tests.support.new_place_tasks import open_restore
 from tests.support.opened_backup import with_versions
-from tests.support.samples import LARGE_WINDOW, MANY_FILES, SMALLEST_WINDOW, in_every_window
+from tests.support.samples import LARGE_WINDOW, MANY_FILES, SMALLEST_WINDOW
 
 TROUBLES = (
     "A page won't scan",
@@ -61,6 +61,10 @@ async def test_over_home_it_has_the_keys_of_home() -> None:
         del line["?"]
         # Home has a key that quits, so ctrl+c is not said again.
         assert in_the_help(opened) == line | {"ctrl+p": "commands"}
+        for words in ("Copy selected text", "Focus", "palette"):
+            assert not opened.sees(words)
+        await opened.press("escape")
+        await opened.until(lambda: not opened.shows_help and opened.sees("q quit"), "Home")
 
 
 async def test_over_a_task_it_has_the_keys_of_that_task_as_its_line_names_them(
@@ -79,57 +83,25 @@ async def test_over_a_task_it_has_the_keys_of_that_task_as_its_line_names_them(
         await open_help(opened)
         del line["?"]
         assert in_the_help(opened) == line | ALWAYS
-
-
-async def test_a_key_that_has_no_room_in_the_line_is_in_the_help(tmp_path: Path) -> None:
-    async with open_restore(tmp_path, VERSIONS, size=SMALLEST_WINDOW) as restore:
-        opened = restore.desk
-        await restore.wait_to_see("Restore files  r", "c changes", "? help")
-        line = in_the_line(opened)
-        assert "w" not in line
-        await open_help(opened)
-        told = in_the_help(opened)
-        assert told["w"] == "change folder"
-        del line["?"]
-        assert told == line | {"w": "change folder"} | ALWAYS
-
-
-async def test_it_has_no_words_of_textuals_own() -> None:
-    async with desk() as opened:
-        await open_help(opened, "home")
-        assert not opened.sees("Copy selected text")
-        assert not opened.sees("Focus")
-        assert not opened.sees("palette")
-
-
-@in_every_window
-async def test_all_of_it_is_on_one_page_in_every_window(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
-) -> None:
-    """Nothing in it can be scrolled with the keys, so what is below the edge would be lost."""
-    monkeypatch.setattr("ethernity.app.desk.help.get_ethernity_version", lambda: "9.8.7")
-    async with open_restore(tmp_path, VERSIONS, size=size) as restore:
-        opened = restore.desk
-        await restore.wait_to_see("Restore files  r", "c changes", "? help")
-        await open_help(opened)
-        assert opened.sees(*TROUBLES, "keep every update.", "Ethernity 9.8.7")
-        assert list(in_the_help(opened))[-2:] == ["ctrl+p", "ctrl+c"]
-        assert in_the_help(opened)["w"] == "change folder"
-
-
-async def test_from_home_esc_leads_home_and_from_a_task_back_to_it(tmp_path: Path) -> None:
-    file = tmp_path / "will.pdf"
-    file.write_bytes(b"x")
-    tasks = TaskModels.fresh(SettingsTaskState())
-    tasks.backup.input_paths = [file]
-    async with desk(tasks=tasks) as opened:
-        await open_help(opened, "home")
-        await opened.press("escape")
-        await opened.until(lambda: not opened.shows_help and opened.sees("q quit"), "Home")
-
-        await opened.open_new_backup()
-        await open_help(opened)
         await opened.press("escape")
         await opened.until(lambda: opened.open_task == "backup", "New backup")
         assert opened.tasks.backup.input_paths == [file]
         assert not opened.shows_help
+
+
+async def test_the_smallest_help_includes_shortcuts_hidden_on_the_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing in it can be scrolled with the keys, so what is below the edge would be lost."""
+    monkeypatch.setattr("ethernity.app.desk.help.get_ethernity_version", lambda: "9.8.7")
+    async with open_restore(tmp_path, VERSIONS, size=SMALLEST_WINDOW) as restore:
+        opened = restore.desk
+        await restore.wait_to_see("Restore files  r", "c changes", "? help")
+        line = in_the_line(opened)
+        await open_help(opened)
+        assert "w" not in line
+        del line["?"]
+        assert in_the_help(opened) == line | {"w": "change folder"} | ALWAYS
+        assert opened.sees(*TROUBLES, "keep every update.", "Ethernity 9.8.7")
+        assert list(in_the_help(opened))[-2:] == ["ctrl+p", "ctrl+c"]
+        assert in_the_help(opened)["w"] == "change folder"

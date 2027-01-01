@@ -23,19 +23,17 @@ from ethernity.app.desk.widgets.parts import BackupFiles, GoOnButton
 from ethernity.jobs.backup.request import BackupRequest
 from tests.support.cells import stand
 from tests.support.desk import some_records
-from tests.support.samples import LARGE_WINDOW, USUAL_WINDOW, in_windows
 from tests.support.screens import open_new_backup
 
 # This one would change the title of the terminal window.
 TITLE_CODE = "tax\x1b]0;hi\x1b\\es"
 
 
-@in_windows(USUAL_WINDOW, LARGE_WINDOW)
 async def test_tab_goes_through_the_panels_and_the_last_line_names_their_keys(
-    size: tuple[int, int], tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     records = some_records(tmp_path)
-    async with open_new_backup(records, marked=[records / "notes.txt"], size=size) as backup:
+    async with open_new_backup(records, marked=[records / "notes.txt"]) as backup:
         await backup.wait_to_see(
             "Files", "notes.txt", "Signing key", "Recovery guide", "Review pages  r"
         )

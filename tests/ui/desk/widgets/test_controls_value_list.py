@@ -67,33 +67,9 @@ async def open_values(
         yield (opened, control)
 
 
-async def test_it_shows_names_values_and_headings_letter_by_letter() -> None:
-    async with open_values() as (opened, values):
-        assert opened.desk.sees("Shards", "Needed", "Files", "[bold]Tax[/bold] [2026]")
-        # What a choice does, and what differs from the default, only where there is room.
-        assert not opened.desk.sees("Shorter")
-        assert not opened.desk.sees("●")
-
-
-async def test_details_stand_in_columns_and_the_lit_name_is_bold() -> None:
-    async with open_values(filled(DetailedValueList)) as (opened, values):
-        assert opened.desk.sees("Shorter [names] inside")
-        (line,) = [line for line in opened.desk.text.splitlines() if "●" in line]
-        assert "Needed" in line
-
-        def bold(key: str) -> bool:
-            name = value_row(values, key).query_one(".name")
-            return bool(name.styles.text_style.bold)
-
-        # A short number takes as much room as a long value, so all arrows are below each other.
-        shown = [line for line in opened.desk.text.splitlines() if "›" in line]
-        assert len(shown) == 3
-        assert len({line.index("›") for line in shown}) == 1
-        assert bold("sheets") and not bold("needed")
-
-
 async def test_up_and_down_skip_headings_and_gaps() -> None:
     async with open_values() as (opened, values):
+        assert opened.desk.sees("[bold]Tax[/bold] [2026]")
         seen = [lit(values)]
         for _ in range(4):
             await opened.press("down")

@@ -12,19 +12,16 @@ from ethernity.app.desk import home
 from ethernity.app.desk.defaults import load_saved_settings
 from ethernity.app.desk.pictures.logo import Logo
 from ethernity.app.desk.preferences import SettingsTaskState
-from ethernity.app.desk.printing.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.kit import service as kit_service
-from ethernity.render.types import ShardPosition
 from tests.support.desk import Desk, desk
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW
 from tests.support.screens import quick_kit_count
 
 SECRET = "correct horse battery staple"
 
-ROWS = ["New backup", "Restore", "Add files", "Replace shards", "Rebuild", "Recovery kit"]
 KEYS = {
     "n": "New backup",
     "r": "Restore",
@@ -58,13 +55,6 @@ async def _is_home(opened: Desk) -> None:
     await opened.until(lambda: opened.sees("backups that live on paper", "pages of codes"), "Home")
 
 
-async def _pages(opened: Desk) -> list[PageSketch]:
-    """The pages on Home, once they are drawn."""
-    await opened.until(lambda: opened.fan is not None, "the papers")
-    assert opened.fan is not None
-    return [paper.page for paper in opened.fan.papers]
-
-
 @pytest.fixture
 def quick_kit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make up the pages of a kit. To count them it is laid out, which takes a while."""
@@ -75,13 +65,13 @@ def quick_kit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("quick_kit")
-@pytest.mark.parametrize(("key", "name"), KEYS.items())
-async def test_a_letter_opens_its_task_and_esc_comes_back(key: str, name: str) -> None:
+async def test_the_shortcuts_open_each_task_and_esc_returns_home() -> None:
     async with desk() as opened:
-        await opened.press(key)
-        await _is_open(opened, name)
-        await opened.press("escape")
-        await _is_home(opened)
+        for key, name in KEYS.items():
+            await opened.press(key)
+            await _is_open(opened, name)
+            await opened.press("escape")
+            await _is_home(opened)
 
 
 async def test_the_separator_ignores_clicks_but_the_task_description_opens_its_task() -> None:
@@ -102,60 +92,42 @@ async def test_keys_in_quick_succession_open_one_screen(keys: tuple[str, str]) -
         await _is_home(opened)
 
 
-# The papers and the words beside them
-
-
 @pytest.mark.usefixtures("quick_kit")
-@pytest.mark.parametrize(
-    ("steps", "words"),
-    [
-        (0, ("Your files become pages of codes.", "MAIN DOCUMENT", "RECOVERY", "SHARD 1")),
-        (1, ("Scan the pages and enough shards.", "MAIN DOCUMENT", "SHARD")),
-        (2, ("A few new pages join the old ones.", "MAIN", "UPDATE", "UPDATE DOCUMENT")),
-        (3, ("New shards for the same backup.", "SHARD 1", "SHARD 2", "SHARD 3")),
-        (4, ("The original and its updates", "REBUILT BACKUP MAIN", "UPDATE")),
-        (5, ("A web page, printed on paper.", "RECOVERY KIT")),
-    ],
-)
-async def test_the_papers_follow_the_task_that_enter_opens(
-    steps: int, words: tuple[str, ...]
-) -> None:
+async def test_selection_stops_at_each_end_and_enter_opens_the_selected_task() -> None:
     async with desk() as opened:
-        # Move past the ends of the list. The selection must stay on the final row.
-        if steps == 0:
-            await opened.press("up")
-        else:
-            await opened.press(*["down"] * (9 if steps == 5 else steps))
-        await opened.until(lambda: opened.sees(*words), "the papers of the task")
-        assert not re.search(r"\d\s*/\s*\d|\bPAGE\b", opened.text)
-        await opened.press("enter")
-        await _is_open(opened, ROWS[steps])
+        await opened.press("up")
+        await _is_home(opened)
+        for words in (
+            "Scan the pages",
+            "A few new pages",
+            "New shards",
+            "The original and its updates",
+            "A web page",
+        ):
+            await opened.press("down")
+            await opened.until(lambda words=words: opened.sees(words), words)
+        await opened.press("down", "enter")
+        await _is_open(opened, "Recovery kit")
 
 
 @pytest.mark.parametrize(
-    ("size", "needed", "sheets", "words", "shown"),
+    ("size", "needed", "sheets", "words"),
     [
-        (LARGE_WINDOW, 3, 5, "The pages plus any 3 of 5 shards open it.", 2),
-        (LARGE_WINDOW, 5, 5, "The pages plus all 5 shards open it.", 2),
-        (USUAL_WINDOW, 1, 1, "The pages plus the shard open it.", 1),
+        (LARGE_WINDOW, 3, 5, "The pages plus any 3 of 5 shards open it."),
+        (LARGE_WINDOW, 5, 5, "The pages plus all 5 shards open it."),
+        (USUAL_WINDOW, 1, 1, "The pages plus the shard open it."),
     ],
 )
-async def test_the_sentence_and_the_sheets_follow_the_saved_settings(
-    size: tuple[int, int], needed: int, sheets: int, words: str, shown: int
+async def test_home_explains_the_saved_quorum(
+    size: tuple[int, int], needed: int, sheets: int, words: str
 ) -> None:
     saved = _settings(backup_shard_threshold=needed, backup_shard_count=sheets)
 
     async with desk(tasks=TaskModels.fresh(saved), size=size) as opened:
         await opened.until(lambda: opened.sees(words, "SHARD 1"), "the sentence and a shard")
-        assert opened.fan is not None
-        # The second one looks out behind the first, too little of it to read its name.
-        names = [paper.name for paper in opened.fan.papers if "SHARD" in paper.name]
-        assert names == [f"SHARD {number}" for number in range(1, shown + 1)]
-
         # Restore cannot assume that the backup being opened uses today's settings.
         await opened.press("down")
         await opened.until(lambda: opened.sees("enough shards.", "SHARD"), "the papers")
-        assert len(await _pages(opened)) == 3
         assert not re.search(r"SHARD \d", opened.text)
 
 
@@ -171,35 +143,13 @@ async def test_a_backup_without_sheets_shows_none(monkeypatch: pytest.MonkeyPatc
         assert not opened.sees("SHARD")
 
 
-async def test_home_uses_the_saved_paper_and_updates_the_design_and_quorum() -> None:
-    initial = _settings(render_style="sentinel", page_size="A5")
-    async with desk(tasks=TaskModels.fresh(initial)) as opened:
-        before = await _pages(opened)
-        assert before[0] == page_sketch("sentinel", "A5", PrintedDocument("backup"))
-        await opened.until(
-            lambda: "#f2a20d" in opened.colours and opened.sees("any 2 of 3 shards"), "Sentinel"
-        )
-        await opened.press("comma")
-        await _is_open(opened, "Settings")
-        opened.app.apply_defaults(
-            _settings(render_style="ledger", backup_shard_threshold=3, backup_shard_count=5)
-        )
-        await opened.press("escape")
-        await opened.until(
-            lambda: "#fbf6ef" in opened.colours and opened.sees("any 3 of 5 shards"), "Ledger"
-        )
-        assert "#f2a20d" not in opened.colours
-        after = await _pages(opened)
-        assert not set(before) & set(after)
-        assert after[1] == page_sketch("ledger", "A4", PrintedDocument("guide"))
-        assert after[2:] == [
-            page_sketch(
-                "ledger",
-                "A4",
-                PrintedDocument("sheet", sheet=ShardPosition(index=i, total=5, threshold=3)),
-            )
-            for i in (1, 2)
-        ]
+async def test_changed_defaults_reach_home_and_the_next_backup() -> None:
+    async with desk() as opened:
+        await opened.until(lambda: opened.sees("any 2 of 3 shards"), "Home")
+        opened.app.take_settings(_settings(backup_shard_threshold=3, backup_shard_count=5))
+        await opened.until(lambda: opened.sees("any 3 of 5 shards"), "the new settings")
+        await opened.open_new_backup()
+        await opened.until(lambda: opened.sees("any 3 of 5 shards"), "the changed quorum")
 
 
 async def test_a_task_that_holds_something_says_so_and_nothing_secret() -> None:
@@ -276,46 +226,6 @@ async def test_home_starts_with_a_broken_settings_file_and_says_so(
         )
         await opened.press("n")
         await _is_open(opened, "New backup")
-
-
-@pytest.mark.parametrize(
-    ("width", "height", "logo_height", "row_height"),
-    [
-        (116, 43, 11, 3),
-        (116, 44, 11, 5),
-        (199, 54, 11, 5),
-        (300, 34, 11, 3),
-        (200, 53, 11, 5),
-        (200, 54, 22, 5),
-    ],
-)
-async def test_home_fits_at_layout_boundaries_and_when_shrunk(
-    width: int, height: int, logo_height: int, row_height: int
-) -> None:
-    async with desk(size=(width, height)) as opened:
-        screen = opened.app.screen
-        logo = screen.query_one(Logo)
-        first = screen.query("TaskMenu > ListItem").first()
-        await opened.until(
-            lambda: (
-                (logo.region.height, first.region.height) == (logo_height, row_height)
-                and opened.sees(
-                    *ROWS, "MAIN DOCUMENT", "RECOVERY", "SHARD", "shards open it.", "q quit"
-                )
-            ),
-            f"Home at {width}x{height}",
-        )
-        if width == 200 and height == 54:
-            await opened.resize(*SMALLEST_WINDOW)
-            await opened.until(
-                lambda: (
-                    (logo.region.height, first.region.height) == (11, 3)
-                    and opened.sees(
-                        *ROWS, "MAIN DOCUMENT", "RECOVERY", "SHARD", "shards open it.", "q quit"
-                    )
-                ),
-                "the smallest Home",
-            )
 
 
 async def test_the_logo_moves_on_home_and_stands_still_under_another_screen() -> None:

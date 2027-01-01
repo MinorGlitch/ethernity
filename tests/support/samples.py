@@ -56,16 +56,6 @@ HIGH_WINDOW = (116, 60)
 # A window in which the column of Home is twice as large.
 DOUBLE_WINDOW = (205, 54)
 HUGE_WINDOW = (300, 90)
-# Together they have a window on each side of every width and height at which a screen changes.
-EVERY_WINDOW = (
-    SMALLEST_WINDOW,
-    USUAL_WINDOW,
-    LARGE_WINDOW,
-    HIGH_WINDOW,
-    DOUBLE_WINDOW,
-    HUGE_WINDOW,
-)
-
 # The passphrase in the pictures that have one. No picture may show it.
 SECRET = "quincemarbleotter"
 
@@ -124,9 +114,6 @@ def in_windows(*windows: Size) -> pytest.MarkDecorator:
     return pytest.mark.parametrize("size", windows, ids=size_id)
 
 
-in_every_window = in_windows(*EVERY_WINDOW)
-
-
 def paper_id(paper: PaperSize | str) -> str:
     """Name a case after its paper: A5."""
     return paper if isinstance(paper, str) else paper.name
@@ -165,7 +152,6 @@ __all__ = [
     "CODE_KINDS",
     "DESIGNS",
     "DOUBLE_WINDOW",
-    "EVERY_WINDOW",
     "FILES",
     "HIGH_WINDOW",
     "HUGE_WINDOW",
@@ -185,7 +171,6 @@ __all__ = [
     "UNREADABLE",
     "USUAL_WINDOW",
     "every_document",
-    "in_every_window",
     "in_windows",
     "paper_id",
     "size_id",

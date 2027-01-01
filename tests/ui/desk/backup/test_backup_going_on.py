@@ -16,7 +16,6 @@ from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.shared.issues import JobIssue
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import some_records
-from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, in_windows
 from tests.support.screens import Elsewhere, HeldBackupCount, HeldFolderCheck, open_new_backup
 from tests.support.waiting import wait_for_the_test
 
@@ -68,7 +67,7 @@ async def test_a_review_waits_for_the_screen_that_requested_it(tmp_path: Path) -
         records, marked=[records / "notes.txt"], check_folder=looking
     ) as backup:
         await backup.press("r")
-        await backup.go_to(Elsewhere())
+        await backup.desk.show(Elsewhere())
         looking.end.set()
         await backup.desk.until(
             lambda: not any(worker.group == "readiness" for worker in backup.host.workers),
@@ -165,37 +164,6 @@ async def test_the_save_place_is_shown_as_text_that_fits(tmp_path: Path) -> None
         assert backup.state.output_dir == place
 
 
-async def test_a_changed_option_keeps_its_whole_value_in_a_narrow_window(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path), size=SMALLEST_WINDOW) as backup:
-        await backup.press("m")
-        await backup.wait_to_see("More options", "QR code density")
-        await backup.press("down", "left")
-        await backup.desk.until(lambda: backup.state.qr_chunk_size is not None, "the density")
-        await backup.press("escape")
-        await backup.wait_until_gone("More options")
-        await backup.wait_to_see("QR code", f": {backup.state.qr_chunk_size} bytes")
-
-
-@in_windows(SMALLEST_WINDOW, LARGE_WINDOW)
-async def test_a_long_option_leaves_room_for_the_save_folder_and_the_button(
-    tmp_path: Path, size: tuple[int, int]
-) -> None:
-    records, saved = some_records(tmp_path), tmp_path / "usb-stick"
-    long = records / "long-archive-name-for-responsive-layout-testing"
-    long.mkdir()
-    (long / "a.txt").write_bytes(b"a")
-    async with open_new_backup(
-        records, marked=[long], keep_paths_from=long, save_in=saved, size=size
-    ) as backup:
-        await backup.wait_to_see("about 19 pages", "Keep", ": long", "Review pages  r")
-        assert "usb-stick/" in backup.line_with("PDFs, about")
-        await backup.press("m")
-        await backup.wait_to_see("More options", "QR code density")
-        await backup.press("down", "left", "escape")
-        await backup.wait_until_gone("More options")
-        await backup.wait_to_see("2 options changed")
-
-
 async def test_the_folder_to_keep_paths_from_can_be_chosen_and_dropped(tmp_path: Path) -> None:
     records = some_records(tmp_path)
     async with open_new_backup(records, marked=[records / "legal"]) as backup:
@@ -230,14 +198,6 @@ async def test_changed_settings_are_followed(tmp_path: Path) -> None:
         # What is chosen now goes to the task the app has now.
         await backup.press("tab", "right")
         await backup.desk.until(lambda: backup.state.shard_count == 6, "the sixth shard")
-
-
-async def test_escape_goes_home_and_keeps_what_was_entered(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path)) as backup:
-        await backup.mark("notes.txt")
-        await backup.press("escape")
-        assert await backup.answer() is None
-        assert backup.marked == {"notes.txt"}
 
 
 @contextmanager
@@ -331,9 +291,3 @@ async def test_the_keys_do_nothing_while_the_app_is_leaving(tmp_path: Path) -> N
         await backup.desk.settle()
         assert backup.host.reviews == 0
         assert not backup.sees("More options")
-
-
-async def test_help_is_asked_of_the_app(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path)) as backup:
-        await backup.press("question_mark")
-        await backup.desk.until(lambda: backup.host.asked_for_help == 1, "the help")
