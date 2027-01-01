@@ -129,31 +129,6 @@ class TestReleaseResources(unittest.TestCase):
                 {"module.py", "resources/config.toml"},
             )
 
-    def test_main_fails_for_missing_package_entries(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            package_root = temp_path / "src" / "ethernity"
-            package_root.mkdir(parents=True)
-            (package_root / "module.py").write_text("x = 1\n", encoding="utf-8")
-            (package_root / "resources").mkdir()
-            (package_root / "resources" / "config").mkdir()
-            (package_root / "resources" / "config" / "defaults.toml").write_text(
-                "name='x'\n", encoding="utf-8"
-            )
-
-            wheel_path = temp_path / "sample.whl"
-            with zipfile.ZipFile(wheel_path, "w") as archive:
-                archive.writestr("ethernity/module.py", "x = 1\n")
-
-            argv = [
-                "release_resources",
-                "--package-root",
-                str(package_root),
-                str(wheel_path),
-            ]
-            with unittest.mock.patch("sys.argv", argv):
-                self.assertEqual(_MODULE.main(), 1)
-
 
 @pytest.fixture
 def bundle_directory(tmp_path: Path) -> Path:
@@ -220,6 +195,7 @@ def _write_package(path: Path, entries: dict[str, bytes]) -> None:
     [
         (".whl", None),
         (".whl", "missing"),
+        (".whl", "config"),
         (".whl", "small"),
         (".whl", "extra"),
         (".whl", "source_missing"),
@@ -246,6 +222,10 @@ def test_archive_uses_bundle_policy(
             source_path = package_root / entry
             source_path.parent.mkdir(parents=True, exist_ok=True)
             source_path.write_bytes(b"x" * 1000)
+    if problem == "config":
+        config = package_root / "resources/config/defaults.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("name='x'\n", encoding="utf-8")
     archive = tmp_path / f"sample{suffix}"
     _write_package(archive, entries)
     monkeypatch.setattr(
@@ -253,11 +233,13 @@ def test_archive_uses_bundle_policy(
     )
     assert _MODULE.main() == (0 if problem is None else 1)
     if problem is not None:
-        message = "missing" if problem == "source_missing" else problem
-        if problem == "small":
-            message = "too small"
-        elif problem == "extra":
-            message = "unexpected"
+        message = {
+            "missing": "missing",
+            "source_missing": "missing",
+            "config": "missing: ethernity/resources/config/defaults.toml",
+            "small": "too small",
+            "extra": "unexpected",
+        }[problem]
         assert message in capsys.readouterr().err
 
 
