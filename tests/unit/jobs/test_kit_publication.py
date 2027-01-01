@@ -151,17 +151,64 @@ def test_a_kit_that_can_not_be_drawn_leaves_the_old_one_and_nothing_else(tmp_pat
     assert set(tmp_path.iterdir()) == {destination}
 
 
+def test_a_folder_appearing_at_the_html_path_is_left_in_place(tmp_path: Path) -> None:
+    html = tmp_path / "kit.html"
+
+    def another_writer(event: events.Event) -> None:
+        if event is events.Phase.SAVE:
+            html.mkdir()
+
+    with events.event_session(another_writer), pytest.raises(IsADirectoryError):
+        _create_kit(tmp_path / "kit.pdf", save_html=True)
+    assert list(tmp_path.iterdir()) == [html]
+    assert html.is_dir()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("busy", ["kit.pdf", "kit.html"])
+def test_failed_publication_leaves_both_destinations_unchanged(
+    tmp_path: Path, existing: bool, busy: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
+    before = {pdf: b"old PDF", html: b"old web page"} if existing else {}
+    for path, data in before.items():
+        path.write_bytes(data)
+    publish = Path.replace
+
+    def refuse_publication(path: Path, target: Path) -> Path:
+        if path.parent != tmp_path and target.name == busy:
+            raise PermissionError("file is busy")
+        return publish(path, target)
+
+    monkeypatch.setattr(Path, "replace", refuse_publication)
+    with pytest.raises(PermissionError, match="file is busy"):
+        _create_kit(pdf, save_html=True)
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
 def test_a_validated_kit_replaces_the_older_pdf_and_web_page(
     tmp_path: Path, older_kit: tuple[Path, Path]
 ) -> None:
     destination, html = older_kit
-    result = _create_kit(destination, save_html=True)
+    heard: list[events.Event] = []
+    with events.event_session(heard.append):
+        result = _create_kit(destination, save_html=True)
+    pages = len(PdfReader(destination).pages)
+    assert heard == [
+        events.Phase.PREPARE,
+        events.Phase.OUTPUT,
+        events.Phase.RENDER,
+        *(events.PageDrawn("kit", page, pages) for page in range(pages + 1)),
+        events.Phase.VERIFY,
+        *(events.PageChecked("kit", page, pages) for page in range(1, pages + 1)),
+        events.Phase.SAVE,
+    ]
     assert result.output_path == destination
     assert result.html_path == html
     assert result.output_paths == (destination, html)
     # Three codes, and the two startup codes once more.
     assert result.chunk_count == 5
-    assert result.pages == len(PdfReader(destination).pages) > 0
+    assert result.pages == pages > 1
     (document,) = result.documents
     assert document.path == destination and document.pages == result.pages
     assert html.read_bytes() == b"test bundle"
@@ -202,7 +249,10 @@ def test_a_kit_prints_spares_and_both_startup_codes_twice(
         return render_frames_to_pdf(inputs)
 
     with mock.patch.object(service, "render_frames_to_pdf", render):
-        create_kit(KitRequest(output_path=tmp_path / "kit.pdf", chunk_size=1200))
+        result = create_kit(KitRequest(output_path=tmp_path / "kit.pdf", chunk_size=1200))
+    assert result.output_paths == (tmp_path / "kit.pdf",)
+    assert len(result.documents) == 1
+    assert result.documents[0].pages == len(PdfReader(result.output_path).pages)
     (inputs,) = seen
     codes = inputs.qr_payloads
     assert codes[:2] == codes[-2:]
@@ -257,29 +307,6 @@ def test_cancelled_kit_preserves_existing_output_and_removes_staging(tmp_path: P
             _create_kit(destination)
     assert destination.read_bytes() == b"original"
     assert set(tmp_path.iterdir()) == {destination}
-
-
-def test_every_page_of_a_kit_is_told_when_drawn_and_again_when_checked(tmp_path: Path) -> None:
-    destination, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
-    heard: list[events.Event] = []
-
-    with events.event_session(heard.append):
-        result = _create_kit(destination, save_html=True)
-
-    pages = len(PdfReader(destination).pages)
-    assert pages > 1
-    assert heard == [
-        events.Phase.PREPARE,
-        events.Phase.OUTPUT,
-        events.Phase.RENDER,
-        *(events.PageDrawn("kit", page, pages) for page in range(pages + 1)),
-        events.Phase.VERIFY,
-        *(events.PageChecked("kit", page, pages) for page in range(1, pages + 1)),
-        events.Phase.SAVE,
-    ]
-    assert result.html_path == html
-    assert html.read_bytes() == b"test bundle"
-    assert set(tmp_path.iterdir()) == {destination, html}
 
 
 def test_a_kit_with_unreadable_codes_keeps_the_older_one_and_tells_no_checked_page(

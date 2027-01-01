@@ -30,6 +30,7 @@ from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -330,6 +331,8 @@ def _require_permission(output_path: Path, html_path: Path | None, may_replace: 
         found = _look_at_file(path)
         if found == "unknown":
             raise JobValidationError(_PLACE_UNKNOWN)
+        if found == "folder":
+            raise IsADirectoryError(path)
         if found == "taken" and not may_replace:
             raise JobValidationError(_FILE_APPEARED)
 
@@ -368,9 +371,10 @@ def create_kit(request: KitRequest) -> KitResult:
         emit_finalizing()
         # A file can appear during rendering, verification or the final progress callback.
         _require_permission(output_path, html_path, may_replace)
-        if html_path is not None:
-            staged_html.replace(html_path)
-        staged_path.replace(output_path)
+        if html_path is None:
+            staged_path.replace(output_path)
+        else:
+            _publish_pair(staged_path, output_path, staged_html, html_path, may_replace)
 
     return KitResult(
         output_path=output_path,
@@ -379,6 +383,27 @@ def create_kit(request: KitRequest) -> KitResult:
         pages=None if _look_at_file(output_path) == "free" else result.document_summary.page_count,
         html_path=html_path,
     )
+
+
+def _publish_pair(pdf: Path, destination: Path, html: Path, web: Path, may_replace: bool) -> None:
+    """Keep the original web page recoverable until the PDF has been published."""
+    # Outside the staging folder so even a failed rollback cannot discard the old file.
+    previous = None
+    if may_replace and _look_at_file(web) == "taken":
+        previous = web.replace(web.with_name(f".ethernity-previous-{uuid4().hex}.html"))
+    published = False
+    try:
+        html.replace(web)
+        published = True
+        pdf.replace(destination)
+    except BaseException:
+        if previous is not None:
+            previous.replace(web)
+        elif published:
+            web.unlink(missing_ok=True)
+        raise
+    if previous is not None:
+        previous.unlink()
 
 
 def _kit_inputs(
