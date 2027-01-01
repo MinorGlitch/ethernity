@@ -15,15 +15,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import struct
-import subprocess
-import sys
 import tempfile
-import tomllib
 import unittest
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -31,30 +26,27 @@ from typing import Any, cast
 
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.crypto.sharding import decode_shard_payload
-from ethernity.encoding.framing import decode_frame, encode_frame
-from ethernity.encoding.qr_payloads import (
-    QR_PAYLOAD_CODEC_BASE64,
-    decode_qr_payload,
-    encode_qr_payload,
-)
+from ethernity.encoding.framing import Frame, decode_frame, encode_frame
+from ethernity.encoding.qr_payloads import decode_qr_payload
 from ethernity.qr.scan import scan_qr_payloads
+from tests.e2e._cli import invoke, run_task
+from tests.e2e._frozen_files import (
+    directory_hashes,
+    profile_config_path,
+    read_binary_payload_file,
+    sha256_file,
+)
 from tests.e2e._replacement_fixture_support import (
+    CASES,
+    EMBEDDED,
+    EXTERNAL,
     REPLACEMENT_SNAPSHOT_FILENAME,
     ReplacementFrozenCase,
-    replacement_cases_for_scenario,
     replacement_cli_args,
 )
-from tests.support.commands import build_cli_env, cli_subprocess_timeout_seconds
+from tests.support.backups import write_codes
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = DEFAULT_CONFIG_PATH
-_BINARY_PAYLOADS_MAGIC = b"EQPB"
-_BINARY_PAYLOADS_VERSION = 1
-
-
-def _run_cli_subprocess(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-    kwargs.setdefault("timeout", cli_subprocess_timeout_seconds())
-    return subprocess.run(*args, **kwargs)
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 @cache
@@ -104,37 +96,36 @@ class FrozenProfileTestCase(unittest.TestCase):
     __test__ = False
     FIXTURE_VERSION = "v1_0"
     PROFILE_NAME = ""
-    QR_PAYLOAD_CODEC = ""
-    INCLUDE_SHARD_SET_FIELDS = False
-    # For the snapshots that do not say what their sheets hold.
     FROZEN_SHEETS: Mapping[str, FrozenSheets] = {}
 
     @classmethod
     def setUpClass(cls) -> None:
-        if not cls.PROFILE_NAME or cls.QR_PAYLOAD_CODEC not in {"raw", "base64"}:
-            raise AssertionError("PROFILE_NAME and QR_PAYLOAD_CODEC must be configured")
-        index_path = cls._golden_root() / cls.PROFILE_NAME / "index.json"
-        cls._index = json.loads(index_path.read_text(encoding="utf-8"))
-        cls._passphrase = str(cls._index["passphrase"])
-        cls._prepared_output_context = tempfile.TemporaryDirectory(
-            prefix=f"ethernity-{cls.FIXTURE_VERSION}-{cls.PROFILE_NAME}-"
+        cls.root = _FIXTURES / cls.FIXTURE_VERSION / "golden" / cls.PROFILE_NAME
+        index = json.loads((cls.root / "index.json").read_text(encoding="utf-8"))
+        assert index["profile"] == index["qr_payload_codec"] == cls.PROFILE_NAME
+        expected = {"sharded_embedded", "sharded_signing_sharded"}
+        if cls.FIXTURE_VERSION == "v1_0":
+            expected.update({"file_no_shard", "directory_no_shard", "mixed_no_shard"})
+        assert sorted((row["id"], row["path"]) for row in index["scenarios"]) == sorted(
+            (name, f"{name}/snapshot.json") for name in expected
         )
-        cls._prepared_output_root = Path(cls._prepared_output_context.name)
+        cls._passphrase = index["passphrase"]
+        cls.snapshots = {
+            row["id"]: json.loads((cls.root / row["path"]).read_text(encoding="utf-8"))
+            for row in index["scenarios"]
+        }
+        cls._prepared_output_root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.config = profile_config_path(cls._prepared_output_root, cls.PROFILE_NAME)
         cls._prepared_replacements: dict[tuple[str, str], Path] = {}
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls._prepared_output_context.cleanup()
-
-    @classmethod
-    def _golden_root(cls) -> Path:
-        return _REPO_ROOT / "tests" / "fixtures" / cls.FIXTURE_VERSION / "golden"
+    @property
+    def includes_set_ids(self) -> bool:
+        return self.FIXTURE_VERSION == "v1_1"
 
     def test_frozen_file_hashes_match_snapshots(self) -> None:
-        for scenario in self._scenarios():
-            with self.subTest(scenario=scenario["id"]):
-                snapshot = self._snapshot(scenario)
-                scenario_root = self._profile_root() / str(scenario["id"])
+        for scenario, snapshot in self.snapshots.items():
+            with self.subTest(scenario=scenario):
+                scenario_root = self.root / scenario
                 for rel_path, expected_hash in snapshot["file_hashes"].items():
                     if rel_path.endswith((".txt", ".bin")):
                         file_path = scenario_root / rel_path
@@ -144,38 +135,20 @@ class FrozenProfileTestCase(unittest.TestCase):
                         file_path.exists(),
                         msg=f"missing file: {file_path}",
                     )
-                    self.assertEqual(self._sha256_file(file_path), expected_hash)
+                    self.assertEqual(sha256_file(file_path), expected_hash)
 
     def test_frozen_shard_inventory_matches_snapshots(self) -> None:
-        expected_version = 2 if self.INCLUDE_SHARD_SET_FIELDS else 1
-        for scenario in self._scenarios():
-            with self.subTest(scenario=scenario["id"]):
-                snapshot = self._snapshot(scenario)
-                scenario_root = self._profile_root() / str(scenario["id"])
-                backup_shard_pdfs = self._backup_shard_pdfs(scenario_root)
+        expected_version = 2 if self.includes_set_ids else 1
+        for scenario, snapshot in self.snapshots.items():
+            with self.subTest(scenario=scenario):
+                scenario_root = self.root / scenario
+                names = self._check_sheet_inventory(scenario_root / "backup", snapshot)
                 expected_shard_details = self._expected_shard_details(scenario, snapshot)
-                self.assertEqual(
-                    {path.name for path in backup_shard_pdfs},
-                    set(expected_shard_details),
-                )
-                self.assertEqual(
-                    len([path for path in backup_shard_pdfs if path.name.startswith("shard-")]),
-                    int(snapshot["expected_shard_pdfs"]),
-                )
-                self.assertEqual(
-                    len(
-                        [
-                            path
-                            for path in backup_shard_pdfs
-                            if path.name.startswith("signing-key-shard-")
-                        ]
-                    ),
-                    int(snapshot["expected_signing_key_shard_pdfs"]),
-                )
+                self.assertEqual(names, set(expected_shard_details))
                 for shard_records in expected_shard_details.values():
                     self.assertGreaterEqual(len(shard_records), 1)
                     for shard_record in shard_records:
-                        if self.INCLUDE_SHARD_SET_FIELDS:
+                        if self.includes_set_ids:
                             self.assertEqual(shard_record["version"], expected_version)
                             self.assertIsNotNone(shard_record["set_id"])
                         else:
@@ -183,69 +156,45 @@ class FrozenProfileTestCase(unittest.TestCase):
                             self.assertNotIn("set_id", shard_record)
 
     def test_recover_from_frozen_backups(self) -> None:
-        for scenario in self._scenarios():
-            with self.subTest(scenario=scenario["id"]):
-                snapshot = self._snapshot(scenario)
-                scenario_root = self._profile_root() / str(scenario["id"])
-                main_payloads = scenario_root / "main_payloads.txt"
-                shard_payload_count = int(snapshot["shard_payload_count"])
-
+        for scenario, snapshot in self.snapshots.items():
+            with self.subTest(scenario=scenario):
+                scenario_root = self.root / scenario
+                unlock = (
+                    ("--recovery-payloads-file", scenario_root / "shard_payloads_threshold.txt")
+                    if int(snapshot["shard_payload_count"]) > 0
+                    else ("--passphrase", self._passphrase)
+                )
                 with tempfile.TemporaryDirectory() as tmpdir:
-                    tmp_path = Path(tmpdir)
-                    env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-                    expected_files = dict(snapshot["expected_file_sha256"])
-                    is_single_file = len(expected_files) == 1
-                    output_path = tmp_path / ("restored.bin" if is_single_file else "restored")
+                    self._restore(Path(tmpdir), scenario_root, *unlock, config=DEFAULT_CONFIG_PATH)
 
-                    cmd = self._run_task_args(
-                        _CONFIG_PATH,
-                        "restore",
-                        "--payloads-file",
-                        main_payloads,
-                        "--output",
-                        output_path,
-                        "--yes",
-                    )
-                    if shard_payload_count > 0:
-                        cmd.extend(
-                            [
-                                "--recovery-payloads-file",
-                                str(scenario_root / "shard_payloads_threshold.txt"),
-                            ]
-                        )
-                    else:
-                        cmd.extend(["--passphrase", self._passphrase])
-
-                    result = _run_cli_subprocess(
-                        cmd,
-                        cwd=_REPO_ROOT,
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
-                    self.assertEqual(
-                        result.returncode,
-                        0,
-                        msg=result.stderr.strip() or result.stdout.strip(),
-                    )
-                    self._assert_recovered_hashes(output_path, expected_files)
+    def _restore(self, workspace: Path, scenario: Path, *unlock: object, config: Path) -> None:
+        expected = self.snapshots[scenario.name]["expected_file_sha256"]
+        output = workspace / ("restored.bin" if len(expected) == 1 else "restored")
+        run_task(
+            workspace,
+            "restore",
+            "--payloads-file",
+            scenario / "main_payloads.txt",
+            *unlock,
+            "--output",
+            output,
+            config=config,
+        )
+        self._assert_recovered_hashes(output, expected)
 
     def _verify_representative_frozen_pdf_backup_recovers(self) -> None:
-        scenario_id = "sharded_signing_sharded"
-        scenario = next(scenario for scenario in self._scenarios() if scenario["id"] == scenario_id)
-        snapshot = self._snapshot(scenario)
-        scenario_root = self._profile_root() / scenario_id
+        scenario_root = self.root / "sharded_signing_sharded"
+        snapshot = self.snapshots[scenario_root.name]
         representative_shards = [
             sorted((scenario_root / "backup").glob("shard-*.pdf"))[0],
             sorted((scenario_root / "backup").glob("signing-key-shard-*.pdf"))[0],
         ]
         representative_frames = [
             decode_frame(
-                self._read_binary_payload_file(scenario_root / "shard_payloads_threshold.bin")[0]
+                read_binary_payload_file(scenario_root / "shard_payloads_threshold.bin")[0]
             ),
             decode_frame(
-                self._read_binary_payload_file(
+                read_binary_payload_file(
                     scenario_root / "signing_key_shard_payloads_threshold.bin"
                 )[0]
             ),
@@ -265,20 +214,16 @@ class FrozenProfileTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             output_path = tmp_path / "restored"
-            env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-            self._run_cli_command(
-                self._run_task_args(
-                    _CONFIG_PATH,
-                    "restore",
-                    "--scan",
-                    scenario_root / "backup" / "qr_document.pdf",
-                    "--recovery-payloads-file",
-                    scenario_root / "shard_payloads_threshold.txt",
-                    "--output",
-                    output_path,
-                    "--yes",
-                ),
-                env=env,
+            run_task(
+                tmp_path,
+                "restore",
+                "--scan",
+                scenario_root / "backup" / "qr_document.pdf",
+                "--recovery-payloads-file",
+                scenario_root / "shard_payloads_threshold.txt",
+                "--output",
+                output_path,
+                config=DEFAULT_CONFIG_PATH,
             )
             self._assert_recovered_hashes(
                 output_path,
@@ -286,12 +231,10 @@ class FrozenProfileTestCase(unittest.TestCase):
             )
 
     def test_binary_payload_fixtures_match_text_frames(self) -> None:
-        for scenario in self._scenarios():
-            with self.subTest(scenario=scenario["id"]):
-                scenario_root = self._profile_root() / str(scenario["id"])
-                binary_payloads = self._read_binary_payload_file(
-                    scenario_root / "main_payloads.bin"
-                )
+        for scenario in self.snapshots:
+            with self.subTest(scenario=scenario):
+                scenario_root = self.root / scenario
+                binary_payloads = read_binary_payload_file(scenario_root / "main_payloads.bin")
                 text_payloads = [
                     decode_qr_payload(line)
                     for line in (scenario_root / "main_payloads.txt")
@@ -304,11 +247,10 @@ class FrozenProfileTestCase(unittest.TestCase):
                     self.assertEqual(encode_frame(decode_frame(payload)), payload)
 
     def test_shard_binary_payload_fixtures_decode_and_match_semantics(self) -> None:
-        expected_version = 2 if self.INCLUDE_SHARD_SET_FIELDS else 1
-        for scenario in self._scenarios():
-            with self.subTest(scenario=scenario["id"]):
-                scenario_root = self._profile_root() / str(scenario["id"])
-                snapshot = self._snapshot(scenario)
+        expected_version = 2 if self.includes_set_ids else 1
+        for scenario, snapshot in self.snapshots.items():
+            with self.subTest(scenario=scenario):
+                scenario_root = self.root / scenario
                 expected_shard_details = self._expected_shard_details(scenario, snapshot)
                 shard_set_labels: dict[str, str] = {}
                 self._assert_shard_binary_fixture_matches_snapshot(
@@ -328,376 +270,163 @@ class FrozenProfileTestCase(unittest.TestCase):
                     shard_set_labels=shard_set_labels,
                 )
 
+    def _replacement_cases(self) -> Iterator[tuple[Path, ReplacementFrozenCase]]:
+        for scenario in self.snapshots:
+            if self.PROFILE_NAME == "raw" or scenario == "sharded_embedded":
+                for case in CASES.get(scenario, ()):
+                    yield self.root / scenario, case
+
     def test_replacement_from_frozen_backups_matches_snapshots(self) -> None:
-        for scenario in self._scenarios():
-            scenario_id = str(scenario["id"])
-            replacement_snapshot = self._replacement_snapshot(scenario_id)
-            if replacement_snapshot is None:
-                continue
-            for case in self._replacement_cases_under_test(scenario_id):
-                with self.subTest(scenario=scenario_id, replacement_case=case.case_id):
-                    output_dir = self._prepared_replacement_output(scenario_id, case)
-                    replacement_cases = cast(
-                        dict[str, dict[str, Any]], replacement_snapshot["mint_cases"]
-                    )
-                    self._assert_replacement_hashes(output_dir, replacement_cases[case.case_id])
+        for scenario, case in self._replacement_cases():
+            with self.subTest(scenario=scenario.name, replacement_case=case.case_id):
+                snapshot = json.loads(
+                    (scenario / REPLACEMENT_SNAPSHOT_FILENAME).read_text(encoding="utf-8")
+                )
+                output = self._prepared_replacement_output(scenario, case)
+                self._assert_replacement_hashes(output, snapshot["mint_cases"][case.case_id])
 
     def test_replacement_passphrase_shards_recover_original_payloads(self) -> None:
-        for scenario in self._scenarios():
-            snapshot = self._snapshot(scenario)
-            scenario_id = str(scenario["id"])
-            if self._replacement_snapshot(scenario_id) is None:
+        for scenario, case in self._replacement_cases():
+            if case.recovery is None:
                 continue
-            cases = [
-                case
-                for case in self._replacement_cases_under_test(scenario_id)
-                if case.create_passphrase_shards
-            ]
-            for case in cases:
-                with self.subTest(scenario=scenario_id, replacement_case=case.case_id):
-                    with tempfile.TemporaryDirectory() as tmpdir:
-                        tmp_path = Path(tmpdir)
-                        env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-                        scenario_root = self._profile_root() / scenario_id
-                        output_dir = self._prepared_replacement_output(scenario_id, case)
-                        shard_payloads_file = tmp_path / "replacement_shard_payloads.txt"
-                        self._write_scanned_payloads(
-                            sorted(output_dir.glob("shard-*.pdf"))[: int(case.shard_threshold)],
-                            shard_payloads_file,
-                        )
-                        expected_files = cast(dict[str, str], snapshot["expected_file_sha256"])
-                        is_single_file = len(expected_files) == 1
-                        recover_output = tmp_path / (
-                            "restored.bin" if is_single_file else "restored"
-                        )
-                        self._run_cli_command(
-                            self._run_task_args(
-                                self._profile_config_path(tmp_path),
-                                "restore",
-                                "--payloads-file",
-                                scenario_root / "main_payloads.txt",
-                                "--recovery-payloads-file",
-                                shard_payloads_file,
-                                "--output",
-                                recover_output,
-                                "--yes",
-                            ),
-                            env=env,
-                        )
-                        self._assert_recovered_hashes(recover_output, expected_files)
+            with self.subTest(scenario=scenario.name, replacement_case=case.case_id):
+                output = self._prepared_replacement_output(scenario, case)
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    workspace = Path(tmpdir)
+                    sheets = sorted(output.glob("shard-*.pdf"))[: case.recovery[0]]
+                    codes = self._write_scanned_payloads(sheets, workspace / "shards.txt")
+                    self._restore(
+                        workspace, scenario, "--recovery-payloads-file", codes, config=self.config
+                    )
 
-    def _verify_replacement_signing_key_shards_allow_followup_replacement(self) -> None:
-        scenario_id = "sharded_signing_sharded"
-        snapshot = self._snapshot({"path": f"{scenario_id}/snapshot.json"})
-        self.assertIsNotNone(self._replacement_snapshot(scenario_id))
-        scenario_root = self._profile_root() / scenario_id
-        followup_case = next(
-            case
-            for case in replacement_cases_for_scenario(scenario_id)
-            if case.case_id == "external_signing_only"
+    def _verify_followup_replacement(self, *, replace_one: bool) -> None:
+        scenario = self.root / "sharded_signing_sharded"
+        first = self._prepared_replacement_output(scenario, EXTERNAL)
+        assert EXTERNAL.signing is not None
+        sheets = sorted(first.glob("signing-key-shard-*.pdf"))[: EXTERNAL.signing[0]]
+        replace_args = (
+            "replace-recovery-docs",
+            "--payloads-file",
+            scenario / "main_payloads.txt",
+            "--recovery-payloads-file",
+            scenario / "shard_payloads_threshold.txt",
+            "--signing-key-payloads-file",
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-            first_output = self._prepared_replacement_output(scenario_id, followup_case)
-            replacement_signing_payloads = tmp_path / "replacement_signing_payloads.txt"
-            self._write_scanned_payloads(
-                sorted(first_output.glob("signing-key-shard-*.pdf"))[
-                    : self._required_int(followup_case.signing_key_shard_threshold)
-                ],
-                replacement_signing_payloads,
-            )
-
-            second_output = tmp_path / "followup-passphrase-replacement"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    "replace-recovery-docs",
-                    "--payloads-file",
-                    scenario_root / "main_payloads.txt",
-                    "--recovery-payloads-file",
-                    scenario_root / "shard_payloads_threshold.txt",
-                    "--signing-key-payloads-file",
-                    replacement_signing_payloads,
-                    "--recovery-threshold",
-                    "2",
-                    "--recovery-count",
-                    "3",
-                    "--output-dir",
-                    second_output,
-                    "--yes",
-                ),
-                env=env,
-            )
-
-            followup_shard_payloads = tmp_path / "followup_shard_payloads.txt"
-            self._write_scanned_payloads(
-                sorted(second_output.glob("shard-*.pdf"))[:2], followup_shard_payloads
-            )
-            recover_output = tmp_path / "restored"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    "restore",
-                    "--payloads-file",
-                    scenario_root / "main_payloads.txt",
-                    "--recovery-payloads-file",
-                    followup_shard_payloads,
-                    "--output",
-                    recover_output,
-                    "--yes",
-                ),
-                env=env,
-            )
-            self._assert_recovered_hashes(
-                recover_output,
-                cast(dict[str, str], snapshot["expected_file_sha256"]),
-            )
-
-    def _verify_replacement_signing_key_replacement_shards_allow_followup_replacement(
-        self,
-    ) -> None:
-        scenario_id = "sharded_signing_sharded"
-        snapshot = self._snapshot({"path": f"{scenario_id}/snapshot.json"})
-        scenario_root = self._profile_root() / scenario_id
-        replacement_case = next(
-            case
-            for case in replacement_cases_for_scenario(scenario_id)
-            if case.case_id == "external_signing_only"
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-            first_output = self._prepared_replacement_output(scenario_id, replacement_case)
-
-            provided_signing_payloads = tmp_path / "provided_signing_payloads.txt"
-            provided_signing_shards = sorted(first_output.glob("signing-key-shard-*.pdf"))[
-                : self._required_int(replacement_case.signing_key_shard_threshold)
-            ]
-            self._write_scanned_payloads(provided_signing_shards, provided_signing_payloads)
-
-            replacement_output = tmp_path / "replacement-signing-rotated"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    "replace-recovery-docs",
-                    "--payloads-file",
-                    scenario_root / "main_payloads.txt",
-                    "--recovery-payloads-file",
-                    scenario_root / "shard_payloads_threshold.txt",
-                    "--signing-key-payloads-file",
-                    provided_signing_payloads,
+            workspace = Path(tmpdir)
+            signing = self._write_scanned_payloads(sheets, workspace / "signing.txt")
+            if replace_one:
+                rotated = workspace / "rotated"
+                run_task(
+                    workspace,
+                    *replace_args,
+                    signing,
                     "--signing-key-replacement-count",
-                    "1",
+                    1,
                     "--no-passphrase-recovery",
                     "--output-dir",
-                    replacement_output,
-                    "--yes",
-                ),
-                env=env,
+                    rotated,
+                    config=self.config,
+                )
+                [new_sheet] = rotated.glob("signing-key-shard-*.pdf")
+                signing = self._write_scanned_payloads(
+                    [sheets[0], new_sheet], workspace / "rotated.txt"
+                )
+
+            followup = workspace / "followup"
+            run_task(
+                workspace,
+                *replace_args,
+                signing,
+                "--recovery-threshold",
+                2,
+                "--recovery-count",
+                3,
+                "--output-dir",
+                followup,
+                config=self.config,
+            )
+            recovery = self._write_scanned_payloads(
+                sorted(followup.glob("shard-*.pdf"))[:2], workspace / "recovery.txt"
+            )
+            self._restore(
+                workspace, scenario, "--recovery-payloads-file", recovery, config=self.config
             )
 
-            replacement_signing_shards = sorted(replacement_output.glob("signing-key-shard-*.pdf"))
-            self.assertEqual(len(replacement_signing_shards), 1)
-
-            replacement_signing_payloads = tmp_path / "replacement_signing_payloads.txt"
-            self._write_scanned_payloads(
-                [provided_signing_shards[0], replacement_signing_shards[0]],
-                replacement_signing_payloads,
-            )
-
-            followup_output = tmp_path / "followup-passphrase-replacement"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    "replace-recovery-docs",
-                    "--payloads-file",
-                    scenario_root / "main_payloads.txt",
-                    "--recovery-payloads-file",
-                    scenario_root / "shard_payloads_threshold.txt",
-                    "--signing-key-payloads-file",
-                    replacement_signing_payloads,
-                    "--recovery-threshold",
-                    "2",
-                    "--recovery-count",
-                    "3",
-                    "--output-dir",
-                    followup_output,
-                    "--yes",
-                ),
-                env=env,
-            )
-
-            followup_shard_payloads = tmp_path / "followup_shard_payloads.txt"
-            self._write_scanned_payloads(
-                sorted(followup_output.glob("shard-*.pdf"))[:2],
-                followup_shard_payloads,
-            )
-            recover_output = tmp_path / "restored-from-replacement-sheets"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    "restore",
-                    "--payloads-file",
-                    scenario_root / "main_payloads.txt",
-                    "--recovery-payloads-file",
-                    followup_shard_payloads,
-                    "--output",
-                    recover_output,
-                    "--yes",
-                ),
-                env=env,
-            )
-            self._assert_recovered_hashes(
-                recover_output,
-                cast(dict[str, str], snapshot["expected_file_sha256"]),
-            )
-
-    def _verify_replacement_signing_key_replacement_shards_reject_exact_threshold_mixed_sets(
-        self,
-    ) -> None:
-        self.assertTrue(self.INCLUDE_SHARD_SET_FIELDS)
-
-        scenario_id = "sharded_signing_sharded"
-        scenario_root = self._profile_root() / scenario_id
-        replacement_case = next(
-            case
-            for case in replacement_cases_for_scenario(scenario_id)
-            if case.case_id == "external_signing_only"
+    def _mixed_shard_payloads(
+        self, workspace: Path, scenario: Path, case: ReplacementFrozenCase, pattern: str
+    ) -> Path:
+        """Take one sheet from each of two independently issued replacement sets."""
+        self.assertTrue(self.includes_set_ids)
+        first = self._prepared_replacement_output(scenario, case)
+        second = workspace / "second"
+        run_task(
+            workspace,
+            *replacement_cli_args(case, scenario, self._passphrase, second),
+            config=self.config,
         )
+        first_shards = sorted(first.glob(pattern))
+        second_shards = sorted(second.glob(pattern))
+        self.assertGreaterEqual(len(first_shards), 2)
+        self.assertGreaterEqual(len(second_shards), 2)
+
+        frames = []
+        ids = []
+        for path in (first_shards[0], second_shards[1]):
+            scanned = self._valid_scanned_frames([path], qr_payload_codec=self.PROFILE_NAME)
+            set_id = self._frame_shard_details(scanned[0])["set_id"]
+            self.assertEqual(len(set_id), 32)
+            ids.append(set_id)
+            frames.extend(scanned)
+        self.assertNotEqual(ids[0], ids[1])
+        return write_codes(workspace / "mixed.txt", frames)
+
+    def _assert_mixed_sets_rejected(self, workspace: Path, *args: object) -> None:
+        result = invoke(workspace, "run", "--config", self.config, *args, "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not mutually compatible", (result.stderr or result.stdout).lower())
+
+    def _reject_mixed_signing_shards(self) -> None:
+        scenario = self.root / "sharded_signing_sharded"
         with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-            first_output = self._prepared_replacement_output(scenario_id, replacement_case)
-            second_output = tmp_path / "replacement-signing-second"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    *self._replacement_args(replacement_case, scenario_root, second_output),
-                ),
-                env=env,
+            workspace = Path(tmpdir)
+            mixed = self._mixed_shard_payloads(
+                workspace, scenario, EXTERNAL, "signing-key-shard-*.pdf"
+            )
+            self._assert_mixed_sets_rejected(
+                workspace,
+                "replace-recovery-docs",
+                "--payloads-file",
+                scenario / "main_payloads.txt",
+                "--recovery-payloads-file",
+                scenario / "shard_payloads_threshold.txt",
+                "--signing-key-payloads-file",
+                mixed,
+                "--signing-key-replacement-count",
+                1,
+                "--no-passphrase-recovery",
+                "--output-dir",
+                workspace / "rejected-signing-replacement",
             )
 
-            first_signing_shards = sorted(first_output.glob("signing-key-shard-*.pdf"))
-            second_signing_shards = sorted(second_output.glob("signing-key-shard-*.pdf"))
-            self.assertGreaterEqual(len(first_signing_shards), 2)
-            self.assertGreaterEqual(len(second_signing_shards), 2)
-
-            first_shard_details = self._frame_shard_details(
-                self._valid_scanned_frames([first_signing_shards[0]])[0]
-            )
-            second_shard_details = self._frame_shard_details(
-                self._valid_scanned_frames([second_signing_shards[0]])[0]
-            )
-            self.assertEqual(len(cast(str, first_shard_details["set_id"])), 32)
-            self.assertEqual(len(cast(str, second_shard_details["set_id"])), 32)
-            self.assertNotEqual(first_shard_details["set_id"], second_shard_details["set_id"])
-
-            mixed_signing_payloads = tmp_path / "mixed_signing_payloads.txt"
-            self._write_scanned_payloads(
-                [first_signing_shards[0], second_signing_shards[1]],
-                mixed_signing_payloads,
-            )
-            replacement_output = tmp_path / "rejected-signing-replacement"
-            result = _run_cli_subprocess(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    "replace-recovery-docs",
-                    "--payloads-file",
-                    scenario_root / "main_payloads.txt",
-                    "--recovery-payloads-file",
-                    scenario_root / "shard_payloads_threshold.txt",
-                    "--signing-key-payloads-file",
-                    mixed_signing_payloads,
-                    "--signing-key-replacement-count",
-                    "1",
-                    "--no-passphrase-recovery",
-                    "--output-dir",
-                    replacement_output,
-                    "--yes",
-                ),
-                cwd=_REPO_ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(
-                "not mutually compatible",
-                (result.stderr or result.stdout).lower(),
-            )
-
-    def _verify_replacement_shards_reject_exact_threshold_mixed_sets(self) -> None:
-        self.assertTrue(self.INCLUDE_SHARD_SET_FIELDS)
-
-        scenario_id = "sharded_embedded"
-        scenario_root = self._profile_root() / scenario_id
-        replacement_case = next(
-            case
-            for case in replacement_cases_for_scenario(scenario_id)
-            if case.case_id == "embedded_from_passphrase_shards_both"
-        )
+    def _reject_mixed_passphrase_shards(self) -> None:
+        scenario = self.root / "sharded_embedded"
         with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-            first_output = self._prepared_replacement_output(scenario_id, replacement_case)
-            second_output = tmp_path / "replacement-second"
-            self._run_cli_command(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    *self._replacement_args(replacement_case, scenario_root, second_output),
-                ),
-                env=env,
+            workspace = Path(tmpdir)
+            mixed = self._mixed_shard_payloads(workspace, scenario, EMBEDDED, "shard-*.pdf")
+            self._assert_mixed_sets_rejected(
+                workspace,
+                "restore",
+                "--payloads-file",
+                scenario / "main_payloads.txt",
+                "--recovery-payloads-file",
+                mixed,
+                "--output",
+                workspace / "rejected-restore",
             )
-
-            first_shards = sorted(first_output.glob("shard-*.pdf"))
-            second_shards = sorted(second_output.glob("shard-*.pdf"))
-            self.assertGreaterEqual(len(first_shards), 2)
-            self.assertGreaterEqual(len(second_shards), 2)
-
-            first_shard_details = self._frame_shard_details(
-                self._valid_scanned_frames([first_shards[0]])[0]
-            )
-            second_shard_details = self._frame_shard_details(
-                self._valid_scanned_frames([second_shards[0]])[0]
-            )
-            self.assertEqual(len(cast(str, first_shard_details["set_id"])), 32)
-            self.assertEqual(len(cast(str, second_shard_details["set_id"])), 32)
-            self.assertNotEqual(first_shard_details["set_id"], second_shard_details["set_id"])
-
-            mixed_payloads = tmp_path / "mixed_shard_payloads.txt"
-            self._write_scanned_payloads([first_shards[0], second_shards[1]], mixed_payloads)
-            recover_output = tmp_path / "rejected-restore"
-            result = _run_cli_subprocess(
-                self._run_task_args(
-                    self._profile_config_path(tmp_path),
-                    "restore",
-                    "--payloads-file",
-                    scenario_root / "main_payloads.txt",
-                    "--recovery-payloads-file",
-                    mixed_payloads,
-                    "--output",
-                    recover_output,
-                    "--yes",
-                ),
-                cwd=_REPO_ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(
-                "not mutually compatible",
-                (result.stderr or result.stdout).lower(),
-            )
-
-    def _profile_root(self) -> Path:
-        return self._golden_root() / self.PROFILE_NAME
 
     def _expected_shard_details(
-        self, scenario: dict[str, object], snapshot: dict[str, object]
+        self, scenario: str, snapshot: dict[str, object]
     ) -> dict[str, list[dict[str, Any]]]:
         """Return what each sheet of a frozen backup holds, by file name."""
         recorded = snapshot.get("backup_shard_projections")
@@ -705,98 +434,31 @@ class FrozenProfileTestCase(unittest.TestCase):
             return cast(dict[str, list[dict[str, Any]]], recorded)
         if not snapshot["expected_shard_pdfs"] and not snapshot["expected_signing_key_shard_pdfs"]:
             return {}
-        sheets = self.FROZEN_SHEETS.get(str(scenario["id"]))
+        sheets = self.FROZEN_SHEETS.get(scenario)
         if sheets is None:
-            self.fail(f"nothing says what the sheets of {scenario['id']} hold")
+            self.fail(f"nothing says what the sheets of {scenario} hold")
         return sheets.details_by_file()
 
-    def _backup_shard_pdfs(self, scenario_root: Path) -> list[Path]:
-        backup_dir = scenario_root / "backup"
-        return sorted(backup_dir.glob("shard-*.pdf")) + sorted(
-            backup_dir.glob("signing-key-shard-*.pdf")
-        )
+    def _check_sheet_inventory(self, folder: Path, snapshot: dict[str, Any]) -> set[str]:
+        recovery = {path.name for path in folder.glob("shard-*.pdf")}
+        signing = {path.name for path in folder.glob("signing-key-shard-*.pdf")}
+        self.assertEqual(len(recovery), int(snapshot["expected_shard_pdfs"]))
+        self.assertEqual(len(signing), int(snapshot["expected_signing_key_shard_pdfs"]))
+        return recovery | signing
 
-    def _replacement_args(
-        self, case: ReplacementFrozenCase, scenario_root: Path, output_dir: Path
-    ) -> list[str]:
-        args = replacement_cli_args(case, scenario_root, self._passphrase)
-        output_index = args.index("--output-dir") + 1
-        args[output_index] = str(output_dir)
-        return args
-
-    def _replacement_cases_under_test(
-        self,
-        scenario_id: str,
-    ) -> tuple[ReplacementFrozenCase, ...]:
-        cases = replacement_cases_for_scenario(scenario_id)
-        if self.PROFILE_NAME == "raw":
-            return cases
-        if scenario_id == "sharded_embedded":
-            return cases
-        return ()
-
-    def _prepared_replacement_output(
-        self,
-        scenario_id: str,
-        case: ReplacementFrozenCase,
-    ) -> Path:
-        key = (scenario_id, case.case_id)
-        prepared = self._prepared_replacements.get(key)
-        if prepared is not None:
-            return prepared
-
-        # A new folder each time. If the command fails, the next test that needs its output fails
-        # for the same reason, and not over what the first try left behind.
-        prefix = f"{scenario_id}-{case.case_id}-"
-        workspace = Path(tempfile.mkdtemp(prefix=prefix, dir=self._prepared_output_root))
-        output_dir = workspace / "replacement"
-        scenario_root = self._profile_root() / scenario_id
-        env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(workspace / "xdg")})
-        self._run_cli_command(
-            self._run_task_args(
-                self._profile_config_path(workspace),
-                *self._replacement_args(case, scenario_root, output_dir),
-            ),
-            env=env,
-        )
-        self._prepared_replacements[key] = output_dir
-        return output_dir
-
-    def _scenarios(self) -> list[dict[str, object]]:
-        return list(self._index["scenarios"])
-
-    def _snapshot(self, scenario: dict[str, object]) -> dict[str, object]:
-        snapshot_path = self._profile_root() / str(scenario["path"])
-        return json.loads(snapshot_path.read_text(encoding="utf-8"))
-
-    def _replacement_snapshot(self, scenario_id: str) -> dict[str, object] | None:
-        snapshot_path = self._profile_root() / scenario_id / REPLACEMENT_SNAPSHOT_FILENAME
-        if not snapshot_path.exists():
-            return None
-        return json.loads(snapshot_path.read_text(encoding="utf-8"))
-
-    def _run_cli_command(self, cmd: list[str], *, env: dict[str, str]) -> None:
-        result = _run_cli_subprocess(
-            cmd,
-            cwd=_REPO_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, msg=result.stderr.strip() or result.stdout.strip())
-
-    @staticmethod
-    def _run_task_args(config_path: Path, *args: object) -> list[str]:
-        return [
-            sys.executable,
-            "-m",
-            "ethernity",
-            "run",
-            "--config",
-            str(config_path),
-            *[str(arg) for arg in args],
-        ]
+    def _prepared_replacement_output(self, scenario: Path, case: ReplacementFrozenCase) -> Path:
+        key = (scenario.name, case.case_id)
+        if key not in self._prepared_replacements:
+            # Retry a failed command in a fresh directory, away from any partial output.
+            workspace = Path(tempfile.mkdtemp(dir=self._prepared_output_root))
+            output = workspace / "replacement"
+            run_task(
+                workspace,
+                *replacement_cli_args(case, scenario, self._passphrase, output),
+                config=self.config,
+            )
+            self._prepared_replacements[key] = output
+        return self._prepared_replacements[key]
 
     def _assert_replacement_hashes(self, output_dir: Path, snapshot: dict[str, Any]) -> None:
         expected_shard_details = cast(
@@ -804,31 +466,15 @@ class FrozenProfileTestCase(unittest.TestCase):
         )
         actual_shard_details = self._shard_details_by_file(
             sorted(output_dir.glob("*.pdf")),
-            qr_payload_codec=self.QR_PAYLOAD_CODEC,
+            qr_payload_codec=self.PROFILE_NAME,
         )
         self.assertEqual(actual_shard_details, expected_shard_details)
-        self.assertEqual(
-            len(list(output_dir.glob("shard-*.pdf"))), int(snapshot["expected_shard_pdfs"])
-        )
-        self.assertEqual(
-            len(list(output_dir.glob("signing-key-shard-*.pdf"))),
-            int(snapshot["expected_signing_key_shard_pdfs"]),
-        )
+        self._check_sheet_inventory(output_dir, snapshot)
 
-    def _write_scanned_payloads(self, pdf_paths: list[Path], destination: Path) -> None:
-        payloads = self._scanned_payloads(pdf_paths)
-        normalized: list[str] = []
-        for payload in payloads:
-            try:
-                frame = self._decode_scanned_frame(
-                    payload,
-                    qr_payload_codec=self.QR_PAYLOAD_CODEC,
-                )
-            except ValueError:
-                continue
-            encoded = encode_qr_payload(encode_frame(frame), codec=QR_PAYLOAD_CODEC_BASE64)
-            normalized.append(encoded.decode("ascii") if isinstance(encoded, bytes) else encoded)
-        destination.write_text("\n".join(normalized), encoding="utf-8")
+    def _write_scanned_payloads(self, pdf_paths: list[Path], destination: Path) -> Path:
+        frames = self._valid_scanned_frames(pdf_paths, qr_payload_codec=self.PROFILE_NAME)
+        self.assertTrue(frames)
+        return write_codes(destination, frames)
 
     def _shard_details_by_file(
         self,
@@ -860,7 +506,7 @@ class FrozenProfileTestCase(unittest.TestCase):
         shard_set_labels: dict[str, str],
     ) -> dict[str, Any]:
         normalized = dict(details)
-        if not self.INCLUDE_SHARD_SET_FIELDS:
+        if not self.includes_set_ids:
             return normalized
         set_id = cast(str | None, normalized.get("set_id"))
         if set_id is None:
@@ -877,7 +523,7 @@ class FrozenProfileTestCase(unittest.TestCase):
         pdf_paths: list[Path],
         *,
         qr_payload_codec: str | None = None,
-    ) -> list[Any]:
+    ) -> list[Frame]:
         payloads = self._scanned_payloads(pdf_paths)
         frames = []
         for payload in payloads:
@@ -893,7 +539,7 @@ class FrozenProfileTestCase(unittest.TestCase):
         payload: bytes | str,
         *,
         qr_payload_codec: str | None = None,
-    ) -> Any:
+    ) -> Frame:
         if qr_payload_codec == "base64":
             return decode_frame(decode_qr_payload(payload))
         if qr_payload_codec == "raw":
@@ -911,10 +557,10 @@ class FrozenProfileTestCase(unittest.TestCase):
         payloads: list[bytes | str] = []
         for path in pdf_paths:
             resolved = path.resolve()
-            payloads.extend(_scan_unchanged_pdf(str(resolved), self._sha256_file(resolved)))
+            payloads.extend(_scan_unchanged_pdf(str(resolved), sha256_file(resolved)))
         return payloads
 
-    def _frame_shard_details(self, frame: Any) -> dict[str, Any]:
+    def _frame_shard_details(self, frame: Frame) -> dict[str, Any]:
         payload = decode_shard_payload(frame.data)
         details: dict[str, Any] = {
             "doc_id": frame.doc_id.hex(),
@@ -926,7 +572,7 @@ class FrozenProfileTestCase(unittest.TestCase):
             "doc_hash": payload.doc_hash.hex(),
             "sign_pub": payload.sign_pub.hex(),
         }
-        if self.INCLUDE_SHARD_SET_FIELDS:
+        if self.includes_set_ids:
             details["version"] = payload.version
             details["set_id"] = None if payload.shard_set_id is None else payload.shard_set_id.hex()
         return details
@@ -945,7 +591,7 @@ class FrozenProfileTestCase(unittest.TestCase):
             self.assertFalse(text_path.exists())
             self.assertEqual(pdf_paths, [])
             return
-        payloads = self._read_binary_payload_file(binary_path)
+        payloads = read_binary_payload_file(binary_path)
         text_payloads = [
             decode_qr_payload(line)
             for line in text_path.read_text(encoding="utf-8").splitlines()
@@ -965,18 +611,18 @@ class FrozenProfileTestCase(unittest.TestCase):
             [expected_shard_details[path.name][0] for path in expected_pdf_paths],
         )
 
-    def _assert_shard_frame_versions(self, frames: list[Any], *, expected_version: int) -> None:
+    def _assert_shard_frame_versions(self, frames: list[Frame], *, expected_version: int) -> None:
         for frame in frames:
             payload = decode_shard_payload(frame.data)
             self.assertEqual(payload.version, expected_version)
-            if self.INCLUDE_SHARD_SET_FIELDS:
+            if self.includes_set_ids:
                 self.assertIsNotNone(payload.shard_set_id)
             else:
                 self.assertIsNone(payload.shard_set_id)
 
     def _shard_details_from_frames(
         self,
-        frames: list[Any],
+        frames: list[Frame],
         *,
         shard_set_labels: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
@@ -989,71 +635,13 @@ class FrozenProfileTestCase(unittest.TestCase):
             for frame in frames
         ]
 
-    @staticmethod
-    def _required_int(value: int | None) -> int:
-        if value is None:
-            raise AssertionError("expected integer value")
-        return value
-
-    def _profile_config_path(self, workspace: Path) -> Path:
-        base = _CONFIG_PATH.read_text(encoding="utf-8")
-        config_text = base.replace(
-            '\nqr_payload_codec = "raw" # required: raw | base64',
-            f'\nqr_payload_codec = "{self.QR_PAYLOAD_CODEC}" # required: raw | base64',
-            1,
-        )
-        configured_codec = tomllib.loads(config_text)["defaults"]["backup"]["qr_payload_codec"]
-        if configured_codec != self.QR_PAYLOAD_CODEC:
-            raise AssertionError(f"failed to configure QR payload codec: {self.QR_PAYLOAD_CODEC}")
-        path = workspace / f"config_{self.PROFILE_NAME}.toml"
-        path.write_text(config_text, encoding="utf-8")
-        return path
-
-    def _read_binary_payload_file(self, path: Path) -> list[bytes]:
-        blob = path.read_bytes()
-        if len(blob) < 9:
-            raise AssertionError(f"invalid binary payload fixture (too short): {path}")
-        if blob[:4] != _BINARY_PAYLOADS_MAGIC:
-            raise AssertionError(f"invalid binary payload fixture magic: {path}")
-        version = blob[4]
-        if version != _BINARY_PAYLOADS_VERSION:
-            raise AssertionError(f"unsupported binary payload fixture version: {version}")
-        count = struct.unpack(">I", blob[5:9])[0]
-        offset = 9
-        payloads: list[bytes] = []
-        for _ in range(count):
-            if offset + 4 > len(blob):
-                raise AssertionError(f"truncated binary payload fixture length table: {path}")
-            payload_len = struct.unpack(">I", blob[offset : offset + 4])[0]
-            offset += 4
-            end = offset + payload_len
-            if end > len(blob):
-                raise AssertionError(f"truncated binary payload fixture payload body: {path}")
-            payloads.append(blob[offset:end])
-            offset = end
-        if offset != len(blob):
-            raise AssertionError(f"extra trailing bytes in binary payload fixture: {path}")
-        return payloads
-
     def _assert_recovered_hashes(self, output_path: Path, expected: dict[str, str]) -> None:
         expected_paths = set(expected.keys())
         if output_path.is_file():
             self.assertEqual(len(expected_paths), 1)
             only_path = next(iter(expected_paths))
-            self.assertEqual(self._sha256_file(output_path), expected[only_path])
+            self.assertEqual(sha256_file(output_path), expected[only_path])
             return
 
         self.assertTrue(output_path.is_dir(), msg=f"missing restored output: {output_path}")
-        found = {
-            str(path.relative_to(output_path).as_posix()): self._sha256_file(path)
-            for path in output_path.rglob("*")
-            if path.is_file()
-        }
-        self.assertEqual(set(found.keys()), expected_paths)
-        for rel_path, expected_hash in expected.items():
-            self.assertEqual(found[rel_path], expected_hash)
-
-    def _sha256_file(self, path: Path) -> str:
-        hasher = hashlib.sha256()
-        hasher.update(path.read_bytes())
-        return hasher.hexdigest()
+        self.assertEqual(directory_hashes(output_path), expected)

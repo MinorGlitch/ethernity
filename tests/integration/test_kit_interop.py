@@ -20,13 +20,13 @@ import hashlib
 import json
 import shutil
 import subprocess
-import tempfile
-import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from ethernity.crypto import encrypt_bytes_with_passphrase
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
+from ethernity.crypto.document_identity import doc_hash_from_ciphertext
 from ethernity.crypto.signing import derive_public_key, sign_auth
 from ethernity.extensions.build import _build_extension_document
 from ethernity.extensions.chain import extract_root_files
@@ -38,257 +38,164 @@ from ethernity.formats.document_codec import (
 from ethernity.formats.extension_chunking import default_extension_chunker
 from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.manifest import BackupFile
+from tests import PROJECT_ROOT, TEST_ROOT
 from tests.support.commands import cli_subprocess_timeout_seconds
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPT_PATH = _PROJECT_ROOT / "kit" / "scripts" / "run_extract_backup.mjs"
-_RECOVER_SCRIPT_PATH = _PROJECT_ROOT / "kit" / "scripts" / "run_recover_documents.mjs"
-_KIT_HASHES_PACKAGE = _PROJECT_ROOT / "kit" / "node_modules" / "@noble" / "hashes" / "package.json"
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node runtime is required")
 
 
-class TestKitInterop(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        if not _KIT_HASHES_PACKAGE.exists():
-            raise RuntimeError(
-                "kit node dependencies are missing; run 'cd kit && npm ci' before "
-                "running tests/integration/test_kit_interop.py"
-            )
+def _run_kit(script: str, source: Path) -> str:
+    result = subprocess.run(
+        ["node", PROJECT_ROOT / "kit" / "scripts" / script, source],
+        cwd=PROJECT_ROOT,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+        timeout=cli_subprocess_timeout_seconds(),
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    return result.stdout
 
-    @unittest.skipIf(shutil.which("node") is None, "node runtime is required")
-    def test_python_backup_with_leading_bom_path_extracts_in_kit(self) -> None:
-        # U+FEFF is ordinary path data; a decoder that strips it rejects the whole manifest.
-        input_files = (
-            BackupFile(path="﻿notes.txt", data=b"\x01\x02\x03", mtime=1700000000),
-            BackupFile(path="plain.txt", data=b"hello", mtime=None),
-        )
-        manifest, payload = build_manifest_and_payload(
-            input_files,
-            sealed=True,
-            input_origin="file",
-            input_roots=(),
-        )
-        self.assertEqual(
-            manifest.to_cbor()["path_encoding"],
+
+def test_kit_parse_vectors() -> None:
+    vectors = TEST_ROOT / "fixtures" / "recovery_parse_vectors.json"
+    assert "parse vectors passed" in _run_kit("run_parse_vectors.mjs", vectors)
+
+
+def _files(result: dict) -> dict[str, bytes]:
+    files = result["files"]
+    decoded = {item["path"]: base64.b64decode(item["data_base64"]) for item in files}
+    assert len(decoded) == len(files), "Duplicate paths in the recovered files"
+    return decoded
+
+
+@pytest.mark.parametrize(
+    "encoding, origin, roots, inputs",
+    [
+        # A leading BOM is part of the filename and must survive UTF-8 decoding.
+        (
             "direct",
-            msg="fixture must exercise direct-mode manifests",
-        )
-        backup_document = encode_backup_document(payload, manifest)
-        extracted = self._extract_files_with_kit(backup_document)
-        self.assertEqual(extracted, {"﻿notes.txt": b"\x01\x02\x03", "plain.txt": b"hello"})
-
-    @unittest.skipIf(shutil.which("node") is None, "node runtime is required")
-    def test_python_backup_extracts_in_kit_prefix_table_mode(self) -> None:
-        input_files = tuple(
-            BackupFile(
-                path=f"vault/customer_{idx:02d}/record_{idx:02d}.txt",
-                data=f"entry-{idx}".encode(),
-                mtime=1700000000 + idx,
-            )
-            for idx in range(10)
-        )
-        manifest, payload = build_manifest_and_payload(
-            input_files,
-            sealed=True,
-            input_origin="directory",
-            input_roots=("vault",),
-        )
-        manifest_map = manifest.to_cbor()
-        self.assertEqual(
-            manifest_map["path_encoding"],
-            "prefix_table",
-            msg="fixture must exercise prefix-table manifests",
-        )
-        backup_document = encode_backup_document(payload, manifest)
-        extracted = self._extract_files_with_kit(backup_document)
-        expected = {part.path: part.data for part in input_files}
-        self.assertEqual(extracted, expected)
-
-    @unittest.skipIf(shutil.which("node") is None, "node runtime is required")
-    def test_python_extension_chain_recovers_in_kit(self) -> None:
-        passphrase = "kit interop passphrase"
-        signing_seed = b"\x42" * 32
-        sign_pub = derive_public_key(signing_seed)
-        root_input_files = (BackupFile(path="plain.txt", data=b"root value", mtime=1_700_000_000),)
-        root_manifest, root_payload = build_manifest_and_payload(
-            root_input_files,
-            sealed=False,
-            signing_seed=signing_seed,
-            input_origin="directory",
-            input_roots=("vault",),
-        )
-        root_plaintext = encode_backup_document(root_payload, root_manifest)
-        root_ciphertext, _ = encrypt_bytes_with_passphrase(
-            root_plaintext,
-            passphrase=passphrase,
-        )
-        _root_doc_id, root_doc_hash = doc_id_and_hash_from_ciphertext(root_ciphertext)
-
-        restored_root_files = extract_root_files(root_manifest, root_payload)
-        chunking = ExtensionChunkingProfile(
-            algorithm_id=1,
-            target_size=16 * 1024,
-            min_size=4 * 1024,
-            max_size=64 * 1024,
-        )
-        existing_chunks: dict[bytes, bytes] = {}
-        for item in restored_root_files:
-            for start, end in default_extension_chunker(item.data, chunking):
-                chunk = item.data[start:end]
-                existing_chunks.setdefault(hashlib.sha256(chunk).digest(), chunk)
-        extension = _build_extension_document(
-            index=1,
-            parent_doc_hash=root_doc_hash,
-            root_doc_hash=root_doc_hash,
-            chunking=chunking,
-            input_files=(
-                SimpleNamespace(relative_path="plain.txt", data=b"updated value", mtime=1),
-                SimpleNamespace(relative_path="extra.txt", data=b"added value", mtime=2),
+            "file",
+            (),
+            (
+                BackupFile(path="\ufeffnotes.txt", data=b"\x01\x02\x03", mtime=1700000000),
+                BackupFile(path="plain.txt", data=b"hello", mtime=None),
             ),
-            existing_file_sizes={item.path: item.size for item in restored_root_files},
-            existing_chunks=existing_chunks,
-            existing_file_bytes=sum(item.size for item in restored_root_files),
-        ).document
-        extension_plaintext = encode_extension_document(extension)
-        extension_ciphertext, _ = encrypt_bytes_with_passphrase(
-            extension_plaintext,
-            passphrase=passphrase,
-        )
-        _extension_doc_id, extension_doc_hash = doc_id_and_hash_from_ciphertext(
-            extension_ciphertext
-        )
-
-        fixture = {
-            "passphrase": passphrase,
-            "documents": [
-                self._document_json(root_ciphertext, root_doc_hash, sign_pub, signing_seed),
-                self._document_json(
-                    extension_ciphertext,
-                    extension_doc_hash,
-                    sign_pub,
-                    signing_seed,
-                ),
-            ],
-        }
-
-        fixture["freshness_unknown_acknowledged"] = True
-        result = self._recover_documents_with_kit(fixture)
-        self._assert_recover_documents_result(
-            result,
-            {
-                "selected_extension_index": 1,
-                "selected_extension_doc_hash": extension_doc_hash.hex(),
-                "freshness_scope": "supplied_carriers_only",
-                "freshness_decision": "supplied_pages_freshness_unknown",
-                "replay_target": "latest",
-                "input_roots": ["reconstructed-state"],
-                "files": {
-                    "extra.txt": b"added value",
-                    "plain.txt": b"updated value",
-                },
-            },
-        )
-
-    def _assert_recover_documents_result(
-        self,
-        result: dict[str, object],
-        expected: dict[str, object],
-    ) -> None:
-        self.assertEqual(
-            result["selected_extension_index"],
-            expected["selected_extension_index"],
-        )
-        self.assertEqual(
-            result["selected_extension_doc_hash"],
-            expected["selected_extension_doc_hash"],
-        )
-        self.assertEqual(result["freshness_scope"], expected["freshness_scope"])
-        self.assertEqual(result["freshness_decision"], expected["freshness_decision"])
-        self.assertEqual(result["replay_target"], expected["replay_target"])
-        self.assertEqual(result["manifest"]["input_origin"], "directory")
-        self.assertEqual(result["manifest"]["input_roots"], expected["input_roots"])
-        recovered = {
-            file_entry["path"]: base64.b64decode(file_entry["data_base64"])
-            for file_entry in result["files"]
-        }
-        self.assertEqual(recovered, expected["files"])
-
-    def _extract_files_with_kit(self, backup_bytes: bytes) -> dict[str, bytes]:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            backup_path = Path(tmp_dir) / "backup_document.bin"
-            backup_path.write_bytes(backup_bytes)
-            result = subprocess.run(
-                ["node", str(_SCRIPT_PATH), str(backup_path)],
-                cwd=_PROJECT_ROOT,
-                text=True,
-                # What node writes. Without this Windows reads it in its own code page.
-                encoding="utf-8",
-                capture_output=True,
-                check=False,
-                timeout=cli_subprocess_timeout_seconds(),
-            )
-            self.assertEqual(
-                result.returncode,
-                0,
-                msg=result.stderr.strip() or result.stdout.strip(),
-            )
-            payload = json.loads(result.stdout)
-            extracted: dict[str, bytes] = {}
-            for file_entry in payload.get("files", []):
-                extracted[file_entry["path"]] = base64.b64decode(file_entry["data_base64"])
-            return extracted
-
-    def _recover_documents_with_kit_raw(
-        self, fixture: dict[str, object]
-    ) -> subprocess.CompletedProcess[str]:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            fixture_path = Path(tmp_dir) / "documents.json"
-            fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
-            return subprocess.run(
-                ["node", str(_RECOVER_SCRIPT_PATH), str(fixture_path)],
-                cwd=_PROJECT_ROOT,
-                text=True,
-                # What node writes. Without this Windows reads it in its own code page.
-                encoding="utf-8",
-                capture_output=True,
-                check=False,
-                timeout=cli_subprocess_timeout_seconds(),
-            )
-
-    def _recover_documents_with_kit(self, fixture: dict[str, object]) -> dict[str, object]:
-        result = self._recover_documents_with_kit_raw(fixture)
-        self.assertEqual(
-            result.returncode,
-            0,
-            msg=result.stderr.strip() or result.stdout.strip(),
-        )
-        payload = json.loads(result.stdout)
-        self.assertIsInstance(payload, dict)
-        return payload
-
-    def _document_json(
-        self,
-        ciphertext: bytes,
-        doc_hash: bytes,
-        sign_pub: bytes,
-        signing_seed: bytes,
-    ) -> dict[str, object]:
-        return {
-            "ciphertext": self._base64(ciphertext),
-            "doc_hash": self._base64(doc_hash),
-            "auth": {
-                "version": 1,
-                "doc_hash": self._base64(doc_hash),
-                "sign_pub": self._base64(sign_pub),
-                "signature": self._base64(
-                    sign_auth(doc_hash, sign_pub=sign_pub, sign_priv=signing_seed)
-                ),
-            },
-        }
-
-    def _base64(self, data: bytes) -> str:
-        return base64.b64encode(data).decode("ascii")
+        ),
+        (
+            "prefix_table",
+            "directory",
+            ("vault",),
+            tuple(
+                BackupFile(
+                    path=f"vault/customer_{idx:02d}/record_{idx:02d}.txt",
+                    data=f"entry-{idx}".encode(),
+                    mtime=1700000000 + idx,
+                )
+                for idx in range(10)
+            ),
+        ),
+    ],
+    ids=["direct-leading-bom", "prefix-table"],
+)
+def test_kit_extracts_python_backup(tmp_path, encoding, origin, roots, inputs):
+    manifest, payload = build_manifest_and_payload(
+        inputs, sealed=True, input_origin=origin, input_roots=roots
+    )
+    assert manifest.to_cbor()["path_encoding"] == encoding
+    path = tmp_path / "backup.bin"
+    path.write_bytes(encode_backup_document(payload, manifest))
+    result = json.loads(_run_kit("run_extract_backup.mjs", path))
+    assert _files(result) == {part.path: part.data for part in inputs}
 
 
-if __name__ == "__main__":
-    unittest.main()
+def _base64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _document(ciphertext: bytes, seed: bytes) -> dict:
+    public = derive_public_key(seed)
+    digest = doc_hash_from_ciphertext(ciphertext)
+    return {
+        "ciphertext": _base64(ciphertext),
+        "doc_hash": _base64(digest),
+        "auth": {
+            "version": 1,
+            "doc_hash": _base64(digest),
+            "sign_pub": _base64(public),
+            "signature": _base64(sign_auth(digest, sign_pub=public, sign_priv=seed)),
+        },
+    }
+
+
+def test_python_extension_chain_recovers_in_kit(tmp_path: Path) -> None:
+    passphrase = "kit interop passphrase"
+    signing_seed = b"\x42" * 32
+    root_input_files = (BackupFile(path="plain.txt", data=b"root value", mtime=1_700_000_000),)
+    root_manifest, root_payload = build_manifest_and_payload(
+        root_input_files,
+        sealed=False,
+        signing_seed=signing_seed,
+        input_origin="directory",
+        input_roots=("vault",),
+    )
+    root_plaintext = encode_backup_document(root_payload, root_manifest)
+    root_ciphertext, _ = encrypt_bytes_with_passphrase(
+        root_plaintext,
+        passphrase=passphrase,
+    )
+    root_doc_hash = doc_hash_from_ciphertext(root_ciphertext)
+
+    restored_root_files = extract_root_files(root_manifest, root_payload)
+    chunking = ExtensionChunkingProfile(
+        algorithm_id=1,
+        target_size=16 * 1024,
+        min_size=4 * 1024,
+        max_size=64 * 1024,
+    )
+    existing_chunks: dict[bytes, bytes] = {}
+    for item in restored_root_files:
+        for start, end in default_extension_chunker(item.data, chunking):
+            chunk = item.data[start:end]
+            existing_chunks.setdefault(hashlib.sha256(chunk).digest(), chunk)
+    extension = _build_extension_document(
+        index=1,
+        parent_doc_hash=root_doc_hash,
+        root_doc_hash=root_doc_hash,
+        chunking=chunking,
+        input_files=(
+            SimpleNamespace(relative_path="plain.txt", data=b"updated value", mtime=1),
+            SimpleNamespace(relative_path="extra.txt", data=b"added value", mtime=2),
+        ),
+        existing_file_sizes={item.path: item.size for item in restored_root_files},
+        existing_chunks=existing_chunks,
+        existing_file_bytes=sum(item.size for item in restored_root_files),
+    ).document
+    extension_plaintext = encode_extension_document(extension)
+    extension_ciphertext, _ = encrypt_bytes_with_passphrase(
+        extension_plaintext,
+        passphrase=passphrase,
+    )
+
+    source = tmp_path / "documents.json"
+    request = {
+        "passphrase": passphrase,
+        "documents": [
+            _document(root_ciphertext, signing_seed),
+            _document(extension_ciphertext, signing_seed),
+        ],
+        "freshness_unknown_acknowledged": True,
+    }
+    source.write_text(json.dumps(request), encoding="utf-8")
+    result = json.loads(_run_kit("run_recover_documents.mjs", source))
+    assert result["selected_extension_index"] == 1
+    assert (
+        result["selected_extension_doc_hash"]
+        == doc_hash_from_ciphertext(extension_ciphertext).hex()
+    )
+    assert result["freshness_scope"] == "supplied_carriers_only"
+    assert result["freshness_decision"] == "supplied_pages_freshness_unknown"
+    assert result["replay_target"] == "latest"
+    assert result["manifest"]["input_origin"] == "directory"
+    assert result["manifest"]["input_roots"] == ["reconstructed-state"]
+    assert _files(result) == {"extra.txt": b"added value", "plain.txt": b"updated value"}
