@@ -288,9 +288,8 @@ def test_reconstruct_rejects_mismatched_chunk_recipe(root) -> None:
         _replay(root, update)
 
 
-def test_reconstruct_rejects_refs_exceeding_declared_size_before_concatenation(root) -> None:
+def test_replay_rechecks_file_size_even_if_construction_was_bypassed(root) -> None:
     file = _file("bad-size.txt", b"ab")
-    # Simulate a malformed file that bypassed the constructor's length check.
     object.__setattr__(file, "size", 1)
     update = _update(file, inline=(b"ab",))
     with pytest.raises(ValueError, match="exceed declared file size"):

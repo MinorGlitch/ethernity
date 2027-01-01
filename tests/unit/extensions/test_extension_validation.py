@@ -235,7 +235,7 @@ def test_inspector_reports_last_replayed_head_on_lineage_failure(
 
 
 @pytest.mark.parametrize("mode", [UpdateMode.INCREMENTAL, UpdateMode.CUMULATIVE])
-def test_inspection_and_recovery_reconstruct_same_state(root_document, mode, monkeypatch):
+def test_inspection_and_recovery_return_the_second_update(root_document, mode, monkeypatch):
     root = root_document
     first = _extension(root, 1, root.doc_hash, update_mode=mode)
     second = _extension(
@@ -245,21 +245,24 @@ def test_inspection_and_recovery_reconstruct_same_state(root_document, mode, mon
         update_mode=mode,
     )
     extensions = [second] if mode == UpdateMode.CUMULATIVE else [first, second]
-    result = _validate(root, extensions)
-    state = result.require_state()
-    assert state.head_index == 2
+    expected = {"a.txt": b"update 2"}
+    assert second.doc_hash is not None
+
     document, files, diagnostic = analysis._inspect_decoded_documents([*reversed(extensions), root])
-    assert {record.path: record.data for record in files} == {
-        item.path: item.data for item in state.files
-    }
-    assert document["latest_state"]["file_count"] == len(state.files)
+    assert {record.path: record.data for record in files} == expected
+    assert document["latest_state"]["file_count"] == len(expected)
     assert diagnostic.status == "ok"
-    assert diagnostic.details["validated_head_doc_hash"] == state.head_doc_hash.hex()
+    assert diagnostic.details["validated_head_index"] == 2
+    assert diagnostic.details["validated_head_doc_hash"] == second.doc_hash.hex()
+
     monkeypatch.setattr(
         "ethernity.extensions.recovery.decrypt_bytes",
         lambda data, *, passphrase, debug=False: data,
     )
     recovered = recover_chain_entries(_plan(root, extensions))
-    assert {entry.path: data for entry, data in recovered.extracted} == {
-        record.path: record.data for record in files
-    }
+    assert {entry.path: data for entry, data in recovered.extracted} == expected
+    assert recovered.selected_extension_index == 2
+    assert recovered.selected_extension_doc_hash == second.doc_hash.hex()
+    assert recovered.validated_chain is not None
+    assert recovered.validated_chain.head_index == 2
+    assert recovered.validated_chain.head_doc_hash == second.doc_hash

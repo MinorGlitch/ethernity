@@ -108,6 +108,14 @@ def test_extension_decoder_rejects_file_ancestor_paths(document, subtests) -> No
                 ExtensionDocument.decode(_encode_sections(header, body))
 
 
+@pytest.mark.parametrize("difference", [-1, 1])
+def test_decoder_rejects_file_size_that_disagrees_with_chunk_refs(document, difference) -> None:
+    header, body = document.to_cbor_sections()
+    body[1][0][1] += difference
+    with pytest.raises(ValueError, match="chunk_refs must sum to file size"):
+        ExtensionDocument.decode(_encode_sections(header, body))
+
+
 def test_extension_index_stops_at_complete_chain_limit() -> None:
     assert _header(127).index == 127
     with pytest.raises(ValueError, match="MAX_EXTENSION_INDEX"):

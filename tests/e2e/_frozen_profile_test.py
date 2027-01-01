@@ -192,7 +192,7 @@ class FrozenProfileTestCase(unittest.TestCase):
 
     def _restore(self, workspace: Path, scenario: Path, *unlock: object, config: Path) -> None:
         expected = self.snapshots[scenario.name]["expected_file_sha256"]
-        output = workspace / ("restored.bin" if len(expected) == 1 else "restored")
+        output = workspace / "restored"
         run_task(
             workspace,
             "restore",
@@ -576,12 +576,5 @@ class FrozenProfileTestCase(unittest.TestCase):
         ]
 
     def _assert_recovered_hashes(self, output_path: Path, expected: dict[str, str]) -> None:
-        expected_paths = set(expected.keys())
-        if output_path.is_file():
-            self.assertEqual(len(expected_paths), 1)
-            only_path = next(iter(expected_paths))
-            self.assertEqual(sha256_file(output_path), expected[only_path])
-            return
-
         self.assertTrue(output_path.is_dir(), msg=f"missing restored output: {output_path}")
         self.assertEqual(directory_hashes(output_path), expected)

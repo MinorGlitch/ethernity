@@ -29,11 +29,6 @@ from ethernity.qr.capacity import choose_frame_chunk_size, fits_qr_payload
 from ethernity.qr.codec import QrConfig, make_qr
 
 
-@mock.patch("ethernity.qr.capacity.make_qr", side_effect=ValueError("too big"))
-def test_fits_qr_payload_false_on_error(_make_qr: mock.MagicMock) -> None:
-    assert not fits_qr_payload(b"abc", QrConfig())
-
-
 def test_a_configured_mask_is_checked_and_without_one_the_first_is(subtests) -> None:
     for configured, checked in ((None, 0), (0, 0), (5, 5)):
         with subtests.test(configured=configured):

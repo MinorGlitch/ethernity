@@ -82,11 +82,8 @@ class TestFraming(unittest.TestCase):
         self.assertTrue(decoded.data == frame.data, "the data came back changed")
 
     def test_max_index_and_total(self) -> None:
-        """Test frame with large index and total values."""
-        decoded = decode_frame(encode_frame(_frame(index=999, total=1000)))
-
-        self.assertEqual(decoded.index, 999)
-        self.assertEqual(decoded.total, 1000)
+        frame = _frame(index=4_095, total=4_096)
+        self.assertEqual(decode_frame(encode_frame(frame)), frame)
 
     def test_a_frame_that_breaks_a_rule_is_not_encoded(self) -> None:
         cases: list[tuple[str, dict[str, Any], str]] = [
