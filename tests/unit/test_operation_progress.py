@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,6 +39,39 @@ def test_cancellation_and_commit_are_mutually_exclusive() -> None:
         worker.join(timeout=2)
         assert outcomes == ["cancelled" if accepted else "committed"]
         assert not control.can_cancel
+
+
+async def test_cancelled_thread_finishes_cleanup_without_reporting_a_background_error() -> None:
+    control = ExecutionControl()
+    loop = asyncio.get_running_loop()
+    errors = []
+    loop.set_exception_handler(lambda _loop, context: errors.append(context["message"]))
+    started = asyncio.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def work() -> None:
+        loop.call_soon_threadsafe(started.set)
+        try:
+            assert release.wait(10)
+            cancellation_point()
+        finally:
+            finished.set()
+
+    task = asyncio.create_task(control.run_in_thread(work))
+    try:
+        await asyncio.wait_for(started.wait(), 10)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0)
+            assert control.cancel_requested
+            assert not task.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+    assert finished.is_set()
+    assert errors == []
 
 
 def test_cancelled_restore_removes_staging_and_preserves_destination(tmp_path: Path) -> None:

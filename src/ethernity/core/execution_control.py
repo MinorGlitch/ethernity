@@ -33,19 +33,21 @@ class ExecutionControl:
                 return result
 
         pending = asyncio.create_task(asyncio.to_thread(run))
+        # wait() leaves the thread task running on cancellation. Unlike shield() on
+        # Python 3.14 it does not log the worker's expected cancellation traceback.
         try:
-            return await asyncio.shield(pending)
+            await asyncio.wait((pending,))
+            return pending.result()
         except asyncio.CancelledError:
             self.request_cancel()
-            while True:
+            while not pending.done():
                 try:
-                    await asyncio.shield(pending)
-                    break
+                    await asyncio.wait((pending,))
                 except asyncio.CancelledError:
-                    if pending.cancelled():
-                        break
-                except (Exception, OperationCancelled):
-                    break
+                    continue
+            if not pending.cancelled():
+                # Observe the worker's outcome before propagating the caller's cancellation.
+                pending.exception()
             raise
 
     @property
