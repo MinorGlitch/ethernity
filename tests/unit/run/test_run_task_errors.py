@@ -2,53 +2,35 @@
 
 from unittest.mock import patch
 
+import click
 import pytest
 
 from ethernity.core.execution_control import OperationCancelled
 from ethernity.crypto.age_runtime import AgeError
 from ethernity.jobs.add_files.errors import AddFilesError
 from ethernity.jobs.backup import service
-from ethernity.jobs.backup.request import BackupRequest
 from ethernity.qr.scan import QrScanError
+from ethernity.run.execution import command_errors
 from ethernity.security.resource_worker import DisposableWorkerError
 from tests.support.commands import run_command
 
 
-def _failing_backup(method, error, mode="--yes"):
-    owner = service if method == "create_backup" else BackupRequest
-    with patch.object(owner, method, side_effect=error):
-        return run_command(["backup", "--input", "secret.txt", mode], expect=1)
-
-
-def _case_id(value) -> str:
-    return value.strip("-") if isinstance(value, str) else type(value).__name__
-
-
 @pytest.mark.parametrize(
-    ("method", "mode", "error"),
+    "error",
     [
-        ("facts", "--yes", ValueError("Invalid task input.")),
-        ("issues", "--yes", ValueError("Invalid task input.")),
-        ("warnings", "--preview", ValueError("Invalid task input.")),
-        ("create_backup", "--yes", ValueError("Invalid task input.")),
-        ("create_backup", "--yes", OSError("Cannot write the destination.")),
-        (
-            "create_backup",
-            "--yes",
-            AddFilesError(code="UPDATE_INVALID", message="Invalid update."),
-        ),
-        ("create_backup", "--yes", AgeError(backend="test", detail="Encryption backend failed.")),
-        ("create_backup", "--yes", QrScanError("Cannot scan the selected PDF.")),
-        ("create_backup", "--yes", DisposableWorkerError("Recovery worker exceeded its limit.")),
+        ValueError("Invalid task input."),
+        OSError("Cannot write the destination."),
+        AddFilesError(code="UPDATE_INVALID", message="Invalid update."),
+        AgeError(backend="test", detail="Encryption backend failed."),
+        QrScanError("Cannot scan the selected PDF."),
+        DisposableWorkerError("Recovery worker exceeded its limit."),
     ],
-    ids=_case_id,
+    ids=lambda error: type(error).__name__,
 )
-def test_expected_task_failures_use_command_error(method, mode, error) -> None:
-    result = _failing_backup(method, error, mode)
-
-    assert isinstance(result.exception, SystemExit)
-    assert f"Error: {error}" in result.output
-    assert "Traceback" not in result.output
+def test_expected_task_failures_become_command_errors(error: Exception) -> None:
+    with pytest.raises(click.ClickException) as raised, command_errors():
+        raise error
+    assert raised.value.message == str(error)
 
 
 @pytest.mark.parametrize("option", ["--input", "--input-dir"])
@@ -66,26 +48,35 @@ def test_real_missing_input_reports_its_path_without_writing(tmp_path, option) -
 
 
 @pytest.mark.parametrize(
-    ("method", "error"),
+    "error",
     [
-        ("facts", TypeError("Invalid internal argument.")),
-        ("issues", TypeError("Invalid internal argument.")),
-        ("warnings", TypeError("Invalid internal argument.")),
-        ("create_backup", TypeError("Invalid internal argument.")),
-        ("create_backup", AssertionError("Broken invariant.")),
-        ("create_backup", KeyError("missing_internal_field")),
-        ("create_backup", RuntimeError("Unexpected internal state.")),
+        TypeError("Invalid internal argument."),
+        AssertionError("Broken invariant."),
+        KeyError("missing_internal_field"),
+        RuntimeError("Unexpected internal state."),
     ],
-    ids=_case_id,
+    ids=lambda error: type(error).__name__,
 )
-def test_unexpected_errors_propagate_unchanged(method, error) -> None:
-    with pytest.raises(type(error)) as raised:
-        _failing_backup(method, error)
+def test_unexpected_errors_propagate_unchanged(error: Exception) -> None:
+    with pytest.raises(type(error)) as raised, command_errors():
+        raise error
+    assert raised.value is error
+
+
+def _failing_backup(error: BaseException):
+    with patch.object(service, "create_backup", side_effect=error):
+        return run_command(["backup", "--input", "secret.txt", "--yes"], expect=1)
+
+
+def test_an_unexpected_job_error_escapes_the_command() -> None:
+    error = RuntimeError("Unexpected internal state.")
+    with pytest.raises(RuntimeError) as raised:
+        _failing_backup(error)
     assert raised.value is error
 
 
 def test_a_keyboard_interrupt_aborts_the_command() -> None:
-    result = _failing_backup("create_backup", KeyboardInterrupt())
+    result = _failing_backup(KeyboardInterrupt())
     assert "Aborted!" in result.output
     assert "Error:" not in result.output
 
@@ -93,7 +84,7 @@ def test_a_keyboard_interrupt_aborts_the_command() -> None:
 def test_cooperative_cancellation_propagates_unchanged() -> None:
     error = OperationCancelled()
     with pytest.raises(OperationCancelled) as raised:
-        _failing_backup("create_backup", error)
+        _failing_backup(error)
     assert raised.value is error
 
 

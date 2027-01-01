@@ -3,9 +3,9 @@
 ``run_output_real.txt`` holds the recorded output of a backup, the preview of an update and a
 restore, one command after the other. ``run_output_rebuild_and_kit.txt`` holds the runs of
 ``rebuild`` and ``print-kit``, each in a folder of its own. ``run_output_more_runs.txt`` holds many
-more runs of every command but ``rebuild``, refusals too, with what each did to the files, and what
-is in the files: the words of a restored file, and of a PDF its paper, its design and its codes. As
-with the unit command transcript, never refresh them to make a test pass.
+more runs of every command but ``rebuild``, refusals too. Check restored text, the design sent to
+the renderer, and the paper and codes of the finished PDF. As with the unit command transcript,
+never refresh them to make a test pass.
 """
 
 from __future__ import annotations
@@ -18,10 +18,10 @@ import shutil
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from functools import cache
 from importlib.resources import files
 from pathlib import Path
 from typing import NamedTuple
+from unittest.mock import patch
 
 import pytest
 import zxingcpp
@@ -30,10 +30,13 @@ from PIL import Image
 from pypdf import PageObject, PdfReader
 from rich.console import Console
 
+from ethernity.crypto.document_identity import doc_hash_from_ciphertext
 from ethernity.crypto.sharding import ShardPayload, decode_shard_payload, recover_passphrase
+from ethernity.encoding.chunking import reassemble_payload
 from ethernity.encoding.framing import Frame, FrameType, decode_frame
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.qr import scan as qr_scan
+from ethernity.render.direct_pdf import document
 from ethernity.run import output
 from ethernity.run.cli import cli
 from tests.support.backups import FILES, PASSPHRASE, small_backup, write_codes, write_scans
@@ -146,18 +149,14 @@ def _run(command: str) -> str:
     return printed
 
 
-def _fixed_words(text: str, backup_id: str, rebuilt_id: str | None = None) -> str:
-    text = _name_backup(text, backup_id, BACKUP_ID, FINGERPRINT)
-    if rebuilt_id is not None:
-        text = _name_backup(text, rebuilt_id, REBUILT_ID, REBUILT_FINGERPRINT)
-    return re.sub(r"\b[0-9a-f]{64}\b", UPDATE_FINGERPRINT, text).replace("\\", "/")
+def _name_backup(text: str, fingerprint: str, id_words: str, fingerprint_words: str) -> str:
+    """Replace only the exact fingerprint and its short ID."""
+    return text.replace(fingerprint, fingerprint_words).replace(fingerprint[:16], id_words)
 
 
-def _name_backup(text: str, backup_id: str, id_words: str, fingerprint_words: str) -> str:
-    """Put fixed words for one backup. Its fingerprint begins with its id."""
-
-    text = re.sub(rf"\b{backup_id}[0-9a-f]{{48}}\b", fingerprint_words, text)
-    return text.replace(backup_id, id_words)
+def _fingerprint(frames: list[Frame]) -> str:
+    ciphertext = reassemble_payload([f for f in frames if f.frame_type == FrameType.MAIN_DOCUMENT])
+    return doc_hash_from_ciphertext(ciphertext).hex()
 
 
 def _work_in(folder: Path, monkeypatch: pytest.MonkeyPatch, width: int = TERMINAL_WIDTH) -> None:
@@ -219,7 +218,8 @@ def to_rebuild(tmp_path_factory: pytest.TempPathFactory) -> ToRebuild:
         printed = _run("backup --input secret.txt --passphrase tiny-test-passphrase --yes")
     assert printed.endswith("--- exit 0\n"), printed
     [backup] = folder.glob("backup-*")
-    [fingerprint] = re.findall(r"\b[0-9a-f]{64}\b", printed)
+    fingerprint = _fingerprint(_frames_in(PdfReader(backup / "qr_document.pdf").pages))
+    assert re.findall(r"\b[0-9a-f]{64}\b", printed) == [fingerprint]
     assert backup.name == f"backup-{fingerprint[:16]}"
     # Under one name for every run, so that a command is the key of its record.
     backup.rename(folder / "old")
@@ -360,7 +360,9 @@ def printed_update(
             "--output-dir old-update --allow-stale-head --yes"
         )
     assert printed.endswith("--- exit 0\n"), printed
-    [old_update] = set(re.findall(r"\b[0-9a-f]{64}\b", printed)) - {to_rebuild.fingerprint}
+    [update] = (folder / "old-update").glob("qr_document-*.pdf")
+    old_update = _fingerprint(_frames_in(PdfReader(update).pages))
+    assert set(re.findall(r"\b[0-9a-f]{64}\b", printed)) == {to_rebuild.fingerprint, old_update}
 
     return Samples(folder, {"old-update": old_update})
 
@@ -373,14 +375,17 @@ def _run_rebuild(command: str, source: ToRebuild, folder: Path) -> tuple[str, li
         command.replace(UPDATE_FINGERPRINT, "0" * 64).replace(FINGERPRINT, source.fingerprint)
     )
     made = list((folder / "rebuilt").glob("*"))
-    rebuilt_id = made[0].name.removeprefix("backup-") if made else None
-    return _fixed_words(printed, source.fingerprint[:16], rebuilt_id), made
+    if made:
+        [backup] = made
+        fingerprint = _fingerprint(_frames_in(PdfReader(backup / "qr_document.pdf").pages))
+        assert backup.name == f"backup-{fingerprint[:16]}"
+        printed = _name_backup(printed, fingerprint, REBUILT_ID, REBUILT_FINGERPRINT)
+    printed = _name_backup(printed, source.fingerprint, BACKUP_ID, FINGERPRINT)
+    return printed.replace("0" * 64, UPDATE_FINGERPRINT).replace("\\", "/"), made
 
 
 def _name_sample(text: str, name: str, fingerprint: str) -> str:
-    return _name_backup(
-        text, fingerprint[:16], f"{name}-id".ljust(16, "."), _fingerprint_words(name)
-    )
+    return _name_backup(text, fingerprint, f"{name}-id".ljust(16, "."), _fingerprint_words(name))
 
 
 def _files_in(folder: Path) -> dict[str, bytes | None]:
@@ -392,7 +397,12 @@ def _files_in(folder: Path) -> dict[str, bytes | None]:
     }
 
 
-def _file_changes(before: Mapping[str, bytes | None], after: Mapping[str, bytes | None]) -> str:
+def _file_changes(
+    before: Mapping[str, bytes | None],
+    after: Mapping[str, bytes | None],
+    designs: Mapping[str, str],
+    printed: str,
+) -> str:
     """Return a line for each file that a run made, changed or took away, with what is in it now.
 
     A new folder only has a line when there is nothing in it.
@@ -401,31 +411,28 @@ def _file_changes(before: Mapping[str, bytes | None], after: Mapping[str, bytes 
     filled = {path.rpartition("/")[0] for path in after}
     made = after.keys() - before.keys() - filled
     changed = {path for path in before.keys() & after if before[path] != after[path]}
-    lines = [f"made {path}{_content(path, after[path])}" for path in made]
-    lines += [f"changed {path}{_content(path, after[path])}" for path in changed]
-    lines += [f"gone {path}" for path in before.keys() - after.keys()]
+    lines = [f"gone {path}" for path in before.keys() - after.keys()]
+    for path in made | changed:
+        data = after[path]
+        line = f"{'made' if path in made else 'changed'} {path}"
+        if data is not None and data.startswith(b"%PDF"):
+            name = Path(path).name
+            line += ": " + _pdf_facts(name, data, designs[name], printed)
+        elif data is not None and not path.endswith(".html"):
+            line += f": {ascii(data.decode())}"
+        lines.append(line)
     return "".join(f"{line}\n" for line in sorted(lines))
 
 
-def _content(path: str, data: bytes | None) -> str:
-    """Say what is in a file, but for the web page of the kit, which changes with every build."""
-
-    if data is None or path.endswith(".html"):
-        return ""
-    return f": {_pdf_facts(path, data) if data.startswith(b'%PDF') else ascii(data.decode())}"
-
-
-def _pdf_facts(path: str, data: bytes) -> str:
-    """Return the paper and the design of a PDF, and what the codes of a backup hold.
-
-    How many pages and codes a kit has changes with every build of the kit.
-    """
-
+def _pdf_facts(name: str, data: bytes, design: str, printed: str) -> str:
+    """Check paper and QR contents on the published PDF and design at the renderer boundary."""
     pages = PdfReader(io.BytesIO(data)).pages
     [size] = {(round(page.mediabox.width), round(page.mediabox.height)) for page in pages}
-    facts = [PAPERS[size], _design_of(pages)]
-    if Path(path).name.startswith(PAGES_OF_A_BACKUP):
+    facts = [PAPERS[size], design]
+    if name.startswith(PAGES_OF_A_BACKUP):
         frames = _frames_in(pages)
+        if name.startswith("qr_document"):
+            assert _fingerprint(frames) in printed
         kinds = [frame.frame_type for frame in frames]
         facts += [
             _count(len(pages), "page"),
@@ -441,42 +448,6 @@ def _pdf_facts(path: str, data: bytes) -> str:
 
 def _count(number: int, word: str) -> str:
     return f"{number} {word}{'' if number == 1 else 's'}"
-
-
-def _design_of(pages: Iterable[PageObject]) -> str:
-    """Name the design of these pages by their colors: no other design has all of them.
-
-    Small paper has some colors that are the same in every design.
-    """
-
-    streams = []
-    for page in pages:
-        content = page.get_contents()
-        assert content is not None, "A printed page has no content"
-        streams.append(content.get_data().decode("latin-1"))
-    drawn = "".join(streams)
-    used = {
-        "#" + "".join(f"{round(float(part) * 255):02x}" for part in color)
-        for color in re.findall(r"([\d.]+) ([\d.]+) ([\d.]+) rg", drawn)
-    }
-    designs = dict(_colors_of_designs())
-    own = used - designs.pop("_shared")
-    [design] = [name for name, colors in designs.items() if own <= colors]
-    return design
-
-
-@cache
-def _colors_of_designs() -> dict[str, set[str]]:
-    """Return the colors that the settings of each design name, and those of ``_shared``."""
-
-    colors: dict[str, set[str]] = {}
-    for folder in files("ethernity.resources").joinpath("designs").iterdir():
-        if folder.is_dir():
-            texts = [
-                file.read_text("utf-8") for file in folder.iterdir() if file.name.endswith(".json")
-            ]
-            colors[folder.name] = set(re.findall(r"#[0-9a-f]{6}\b", "".join(texts).lower()))
-    return colors
 
 
 def _codes_in(pages: Iterable[PageObject]) -> Iterable[bytes]:
@@ -517,7 +488,11 @@ def test_backup_update_preview_and_restore_print_what_was_recorded(
         f"add-files {opened} --input added.txt --output-dir update --allow-stale-head --preview"
     )
     restore = _run(f"restore {opened} --output restored --yes")
-    printed = _fixed_words(to_rebuild.printed + preview + restore, backup_id)
+    # The preview creates no document from which to read the new fingerprint.
+    printed = _name_backup(
+        to_rebuild.printed + preview + restore, to_rebuild.fingerprint, BACKUP_ID, FINGERPRINT
+    )
+    printed = re.sub(r"\b[0-9a-f]{64}\b", UPDATE_FINGERPRINT, printed).replace("\\", "/")
     assert printed == RECORDED_OUTPUT.read_text(encoding="utf-8")
     assert (working_folder / "restored" / "secret.txt").read_bytes() == CONTENT
 
@@ -655,9 +630,15 @@ def _check_transcript(command: str, run_inputs: dict[str, str], folder: Path) ->
     typed = command
     for name, fingerprint in run_inputs.items():
         typed = typed.replace(_fingerprint_words(name), fingerprint)
-    printed = _run(typed)
-
-    text = f"{printed}--- files\n{_file_changes(before, _files_in(folder))}"
+    with patch.object(
+        document, "render_document_plan", wraps=document.render_document_plan
+    ) as render:
+        printed = _run(typed)
+    designs = {
+        Path(inputs.output_path).name: inputs.design_name for (inputs,), _ in render.call_args_list
+    }
+    changes = _file_changes(before, _files_in(folder), designs, printed)
+    text = f"{printed}--- files\n{changes}"
     text = text.replace(folder.as_posix(), FOLDER)
     for name, fingerprint in run_inputs.items():
         text = _name_sample(text, name, fingerprint)
