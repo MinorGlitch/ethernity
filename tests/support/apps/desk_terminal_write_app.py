@@ -16,13 +16,13 @@ from threading import Event
 from unittest import mock
 
 from textual import events, on
-from textual.widgets import Button, Tree
+from textual.widgets import Button
 
 from ethernity.app.bootstrap import run_app
 from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.home import Home
-from ethernity.app.desk.screens.backup import Backup
-from ethernity.app.desk.screens.run import Answer
+from ethernity.app.desk.printing.page_plan import BackupCount
+from ethernity.app.desk.screens.backup import backup_job
+from ethernity.app.desk.screens.run import Answer, RunScreen
 from ethernity.app.desktop_session import DesktopShutdownRequested
 from ethernity.core.execution_control import begin_final_write
 from ethernity.jobs.backup import service
@@ -80,30 +80,23 @@ def _wait_for_release() -> None:
 
 
 class WriteDesk(DeskApp):
-    """The desk. It goes from Home into the run by itself."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.tasks.backup = BackupRequest(
-            input_paths=[DIRECTORY / "input.txt"], output_dir=DIRECTORY / "out"
-        )
+    """Enter the run directly. The interrupted write still uses the real worker and driver."""
 
     def on_ready(self) -> None:
         if PHASE == "idle":
             (DIRECTORY / "started").touch()
-        else:
-            self.screen.post_message(Home.Opened("backup"))
+            return
+        self.tasks.backup = BackupRequest(
+            input_paths=[DIRECTORY / "input.txt"], output_dir=DIRECTORY / "out"
+        )
+        job = backup_job(self.tasks.backup, BackupCount(key=""), DIRECTORY)
+        self.push_screen(RunScreen(job, self))
 
     @on(DesktopShutdownRequested)
     def tell_the_test(self, event: DesktopShutdownRequested) -> None:
         # The server never asks to cancel the write.
         (DIRECTORY / ("told-by-signal" if event.cancel_write else "told-by-server")).touch()
         (DIRECTORY / "ending").touch()
-
-    @on(Tree.NodeHighlighted)
-    def review(self) -> None:
-        if isinstance(self.screen, Backup):
-            self.screen.action_review()
 
     @on(events.DescendantFocus)
     def start(self, event: events.DescendantFocus) -> None:

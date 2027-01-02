@@ -97,20 +97,6 @@ async def test_ending_browser_mode_from_its_terminal_finishes_the_save(tmp_path,
 
 
 @pytest.mark.portability
-async def test_closing_the_browser_tab_finishes_the_write_first(tmp_path) -> None:
-    async with browser_session(tmp_path, "saving") as (session, tab):
-        desks = psutil.Process(session.process.pid).children(recursive=True)
-        assert desks
-        await tab.close()
-        _, alive = await asyncio.to_thread(psutil.wait_procs, desks, 1)
-        assert set(alive) == set(desks)
-        (tmp_path / "release").touch()
-        _, alive = await asyncio.to_thread(psutil.wait_procs, desks, 30)
-        assert not alive
-        assert_saved(tmp_path)
-
-
-@pytest.mark.portability
 async def test_ctrl_c_in_browser_mode_cancels_a_write_that_is_not_yet_saving(tmp_path) -> None:
     async with browser_session(tmp_path, "rendering") as (session, _tab):
         assert list((tmp_path / "out").iterdir())

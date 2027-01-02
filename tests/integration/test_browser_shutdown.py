@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import aiohttp
+import psutil
 import pytest
 from aiohttp import web
 from tooling.release.browser_smoke import expect_screen
@@ -65,6 +66,8 @@ async def test_leaving_browser_mode_finishes_the_write_first(
             (service,) = server.services
             process = service._process
             assert process is not None
+            root = psutil.Process(process.pid)
+            processes = [root, *root.children(recursive=True)]
             if ending == "close-tab":
                 await ws.close()
                 ending_task = tasks.create_task(service.closed.wait())
@@ -77,10 +80,14 @@ async def test_leaving_browser_mode_finishes_the_write_first(
             await asyncio.wait({ending_task}, timeout=STOP_TIMEOUT * 10)
             assert not ending_task.done()
             assert process.returncode is None
+            assert all(child.is_running() for child in processes)
             assert not saved.exists()
             (tmp_path / "release").touch()
             await asyncio.wait_for(ending_task, 10)
             assert process.returncode == 0
+            _, alive = await asyncio.to_thread(psutil.wait_procs, processes, timeout=5)
+            assert not alive
+            assert set((tmp_path / "out").rglob("*")) == {saved.parent, saved}
             assert saved.read_text() == "shard"
             assert not server.services
         finally:

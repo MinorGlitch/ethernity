@@ -48,8 +48,8 @@ async def local_client(
         yield client
 
 
-async def test_browser_launches_app_and_cleans_up_disconnected_tabs(interpreter) -> None:
-    await check_browser([*interpreter, "-m", "ethernity"])
+async def test_browser_launches_app_and_cleans_up_disconnected_tabs() -> None:
+    await check_browser([sys.executable, "-m", "ethernity"])
 
 
 @pytest.mark.skipif(sys.platform not in {"darwin", "win32"}, reason="Native desktop platforms")
@@ -164,12 +164,12 @@ async def unrelated_child():
 
 async def test_stopping_server_closes_active_app(interpreter, unrelated_child) -> None:
     existing_roots, other_child = unrelated_child
-    server = browser.LocalServer(0, command=[*interpreter, "-m", "ethernity"])
+    server = browser.LocalServer(0, command=[*interpreter, str(APPS / "shell_app.py")])
     async with (
         local_client(server) as client,
         client.ws_connect("/ws", origin=server.public_url) as ws,
     ):
-        await expect_screen(ws, "Turn files into pages")
+        await expect_screen(ws, "The app that was asked for")
         (root,) = set(psutil.Process().children()) - existing_roots
         session_processes = [root, *root.children(recursive=True)]
         await asyncio.wait_for(asyncio.gather(client.server.close(), ws.receive()), 15)
