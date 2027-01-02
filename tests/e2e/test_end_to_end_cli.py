@@ -26,6 +26,7 @@ def test_root_help_points_to_terminal_app_and_run_commands(tmp_path: Path) -> No
     assert result.returncode == 0, result.stderr
     assert "Launch the Ethernity terminal app" in result.stdout
     assert "ethernity run backup" in result.stdout
+    assert "ethernity --web" in result.stdout
     assert not (tmp_path / "xdg").exists()
 
 

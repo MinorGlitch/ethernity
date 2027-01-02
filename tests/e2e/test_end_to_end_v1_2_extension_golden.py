@@ -21,8 +21,9 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from tests.e2e._cli import run_task
-from tests.e2e._frozen_files import directory_hashes, frozen_frames, sha256_file
+from tests.e2e._frozen_files import directory_hashes, frozen_frames, restore_files, sha256_file
 
 ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "v1_2" / "extension_golden"
 SCENARIOS = {
@@ -84,21 +85,13 @@ def test_frozen_wire_matrix_recovers_latest_state(
     root = ROOT / profile / scenario
     snapshot = json.loads((root / "snapshot.json").read_bytes())
     shards = snapshot["shard_fixtures"].get("root")
-    unlock = (
-        ("--recovery-payloads-file", root / shards["text"])
-        if shards is not None
-        else ("--passphrase", snapshot["passphrase"])
+    inputs = RecoveryInputs(
+        payloads_file=root / snapshot["payload_fixtures"]["chain"]["text"],
+        recovery_payload_files=[root / shards["text"]] if shards else [],
+        passphrase=None if shards else snapshot["passphrase"],
     )
     output = tmp_path / "recovered"
-    run_task(
-        tmp_path,
-        "restore",
-        "--payloads-file",
-        root / snapshot["payload_fixtures"]["chain"]["text"],
-        "--output",
-        output,
-        *unlock,
-    )
+    restore_files(inputs, output)
     assert directory_hashes(output) == snapshot["states"][max(snapshot["extension_doc_hashes"])]
 
 

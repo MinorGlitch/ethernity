@@ -27,12 +27,15 @@ from ethernity.crypto.document_identity import doc_hash_from_ciphertext, doc_id_
 from ethernity.crypto.sharding import decode_shard_payload, recover_signing_seed
 from ethernity.crypto.signing import AuthPayload, decode_auth_payload, derive_public_key
 from ethernity.encoding.chunking import reassemble_payload
-from ethernity.encoding.framing import FrameType, decode_frame
+from ethernity.encoding.framing import Frame, FrameType, decode_frame
 from ethernity.encoding.qr_payloads import QrPayloadCodec, decode_qr_payload
 from ethernity.formats.document_codec import decode_backup_document
+from ethernity.jobs.backup.request import BackupRequest
+from ethernity.jobs.backup.service import create_backup
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.qr.scan import scan_qr_payloads
-from tests.e2e._cli import run_task
-from tests.e2e._frozen_files import profile_config_path
+from tests.e2e._frozen_files import profile_config_path, restore_files
+from tests.support.backups import write_codes
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FIXTURE_SOURCE = _REPO_ROOT / "tests" / "fixtures" / "v1_0" / "source"
@@ -69,53 +72,41 @@ def test_current_backup_matches_frozen_manifest_and_restores(
     source = tmp_path / "source"
     shutil.copytree(_FIXTURE_SOURCE, source)
     config = DEFAULT_CONFIG_PATH
+    files, directories = [], []
+    base_dir = None
     if scenario == "file_no_shard":
         config = profile_config_path(tmp_path, profile)
-        inputs = ("--input", source / "standalone_secret.txt")
+        files = [source / "standalone_secret.txt"]
         expected = ["standalone_secret.txt"]
     elif scenario in {"directory_no_shard", "sharded_embedded"}:
         source = source / "directory_payload"
-        inputs = ("--input-dir", source)
+        directories = [source]
         expected = _DIRECTORY_EXPECTED
     else:
-        inputs = (
-            "--input",
-            source / "mixed_input.txt",
-            "--input-dir",
-            source / "directory_payload",
-            "--base-dir",
-            source,
-        )
+        files = [source / "mixed_input.txt"]
+        directories = [source / "directory_payload"]
+        base_dir = source
         expected = _MIXED_EXPECTED
 
     sharded = scenario in {"sharded_embedded", "sharded_signing_sharded"}
     signing_shards = scenario == "sharded_signing_sharded"
-    options = ["--recovery-count", "0"]
-    if sharded:
-        options = [
-            "--recovery-threshold",
-            "2",
-            "--recovery-count",
-            "3",
-            "--signing-key-mode",
-            "sharded" if signing_shards else "embedded",
-        ]
-        if signing_shards:
-            options.extend(["--signing-key-threshold", "1", "--signing-key-count", "2"])
-
     output = tmp_path / "backup"
-    run_task(
-        tmp_path,
-        "backup",
-        *inputs,
-        "--output-dir",
-        output,
-        "--passphrase",
-        _TEST_PASSPHRASE,
-        *options,
-        "--design",
-        "forge",
-        config=config,
+    create_backup(
+        BackupRequest(
+            input_paths=files,
+            input_dirs=directories,
+            base_dir=base_dir,
+            config_path=config,
+            output_dir=output,
+            passphrase=_TEST_PASSPHRASE,
+            recovery_method="custom_shards" if sharded else "single_phrase",
+            shard_threshold=2,
+            shard_count=3 if sharded else 0,
+            signing_key_mode="sharded" if signing_shards else "embedded",
+            signing_key_shard_threshold=1 if signing_shards else None,
+            signing_key_shard_count=2 if signing_shards else None,
+            design="forge",
+        )
     )
     [backup] = output.glob("backup-*")
     for name in ("qr_document.pdf", "recovery_document.pdf", "recovery_kit_index.pdf"):
@@ -124,24 +115,16 @@ def test_current_backup_matches_frozen_manifest_and_restores(
     signing = sorted(backup.glob("signing-key-shard-*.pdf"))
     assert len(shards) == (3 if sharded else 0)
     assert len(signing) == (2 if signing_shards else 0)
-    _check_backup(backup, signing, profile=profile, scenario_id=scenario)
+    frames = _check_backup(backup, signing, profile=profile, scenario_id=scenario)
 
-    unlock = (
-        ("--recovery-document", shards[0], "--recovery-document", shards[1])
-        if sharded
-        else ("--passphrase", _TEST_PASSPHRASE)
+    # Reuse the printed codes we just scanned. Sharded backups must unlock from the PDFs alone.
+    inputs = RecoveryInputs(
+        payloads_file=write_codes(tmp_path / "main.txt", frames),
+        recovery_documents=shards[:2],
+        passphrase=None if sharded else _TEST_PASSPHRASE,
     )
     restored = tmp_path / "restored"
-    run_task(
-        tmp_path,
-        "restore",
-        "--scan",
-        backup / "qr_document.pdf",
-        *unlock,
-        "--output",
-        restored,
-        config=config,
-    )
+    restore_files(inputs, restored, config)
     if scenario == "file_no_shard":
         assert sorted(path.name for path in restored.iterdir()) == expected
     assert {
@@ -175,7 +158,7 @@ def _check_backup(
     *,
     profile: QrPayloadCodec,
     scenario_id: str,
-) -> None:
+) -> list[Frame]:
     payloads = scan_qr_payloads([output_dir / "qr_document.pdf"])
     frames = [decode_frame(decode_qr_payload(p, codec=profile)) for p in payloads]
     ciphertext = reassemble_payload([f for f in frames if f.frame_type == FrameType.MAIN_DOCUMENT])
@@ -209,3 +192,4 @@ def _check_backup(
     legacy_projection = dict(snapshot["manifest_projection"])
     assert legacy_projection.pop("version") == 1
     assert details == legacy_projection
+    return frames

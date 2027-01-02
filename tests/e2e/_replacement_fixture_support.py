@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
+
 REPLACEMENT_SNAPSHOT_FILENAME = "mint_snapshot.json"
 SIGNING_KEY_PAYLOADS_TEXT = "signing_key_shard_payloads_threshold.txt"
 SIGNING_KEY_PAYLOADS_BINARY = "signing_key_shard_payloads_threshold.bin"
@@ -38,36 +41,25 @@ CASES = {
 }
 
 
-def replacement_cli_args(
-    case: ReplacementFrozenCase, scenario_root: Path, passphrase: str, output: Path
-) -> list[object]:
-    args: list[object] = [
-        "replace-recovery-docs",
-        "--payloads-file",
-        scenario_root / "main_payloads.txt",
-        "--output-dir",
-        output,
-    ]
-    if scenario_root.name == "file_no_shard":
-        args.extend(["--passphrase", passphrase])
-    else:
-        args.extend(["--recovery-payloads-file", scenario_root / "shard_payloads_threshold.txt"])
-    if scenario_root.name == "sharded_signing_sharded":
-        args.extend(["--signing-key-payloads-file", scenario_root / SIGNING_KEY_PAYLOADS_TEXT])
-    if case.recovery is None:
-        args.append("--no-passphrase-recovery")
-    else:
-        threshold, count = case.recovery
-        args.extend(["--recovery-threshold", threshold, "--recovery-count", count])
-    if case.signing is not None:
-        threshold, count = case.signing
-        args.extend(
-            [
-                "--signing-key-recovery",
-                "--signing-key-threshold",
-                threshold,
-                "--signing-key-count",
-                count,
-            ]
-        )
-    return args
+def replacement_request(
+    case: ReplacementFrozenCase, root: Path, passphrase: str, output: Path, config: Path
+) -> ReplacementRecoveryRequest:
+    sharded = root.name != "file_no_shard"
+    request = ReplacementRecoveryRequest(
+        inputs=RecoveryInputs(
+            payloads_file=root / "main_payloads.txt",
+            recovery_payload_files=[root / "shard_payloads_threshold.txt"] if sharded else [],
+            passphrase=None if sharded else passphrase,
+        ),
+        output_dir=output,
+        config_path=config,
+        create_passphrase_recovery=case.recovery is not None,
+        signing_key_recovery_payload_files=(
+            [root / SIGNING_KEY_PAYLOADS_TEXT] if root.name == "sharded_signing_sharded" else []
+        ),
+    )
+    if case.recovery:
+        request.set_recovery_quorum(*case.recovery)
+    if case.signing:
+        request.set_signing_key_quorum(*case.signing)
+    return request
