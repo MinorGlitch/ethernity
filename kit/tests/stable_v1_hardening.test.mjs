@@ -21,11 +21,8 @@ import {
   buildFrame,
   createTestDocument,
   createTestShardSet,
-  ensureAtob,
   toUnpaddedBase64,
 } from "./protocol_test_data.mjs";
-
-ensureAtob();
 
 function shardPayload(overrides = {}) {
   return {

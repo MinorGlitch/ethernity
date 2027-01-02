@@ -22,12 +22,6 @@ export function setTestCrypto(t, value) {
   });
 }
 
-export function ensureAtob() {
-  if (typeof globalThis.atob !== "function") {
-    globalThis.atob = (value) => Buffer.from(value, "base64").toString("binary");
-  }
-}
-
 export { encodeUvarint };
 export { concatBytes };
 

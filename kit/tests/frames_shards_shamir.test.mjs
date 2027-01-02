@@ -7,7 +7,6 @@ import {
   buildFrame,
   concatBytes,
   encodeZBase32,
-  ensureAtob,
   mutateFrameCrc,
   toUnpaddedBase64,
   primaryDocumentRecord,
@@ -47,8 +46,6 @@ import { blake2b256 } from "../lib/blake2b.js";
 import { bytesToHex, hexToBytes } from "../lib/bytes.js";
 import { getSigningPublicKey, signSigningMessage } from "../lib/ed25519.js";
 import { recoverSecretFromShards } from "../lib/shamir.js";
-
-ensureAtob();
 
 const FIXTURE_PASSPHRASE = "stable-v1-shamir-meaningful";
 const FIXTURE_SHARES = {

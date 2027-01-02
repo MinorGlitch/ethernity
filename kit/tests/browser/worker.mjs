@@ -1,8 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { kitDir, waitForPageState } from "./support.mjs";
+import { kitDir } from "./support.mjs";
 import { minify as terserMinify } from "terser";
 import { gzipCases } from "../gzip_test_data.mjs";
 
@@ -32,13 +31,4 @@ export async function prepareRecoveryWorker(workDir, cases) {
     "utf8",
   );
   return htmlPath;
-}
-
-export async function smokeRecoveryWorker(browser, htmlPath) {
-  await waitForPageState(browser, pathToFileURL(htmlPath).href, {
-    attempts: 1200,
-    isReady: ({ text }) => text.trim() === "worker-ok",
-    failureForState: ({ text }) => (text.trim().startsWith("worker-error:") ? text.trim() : null),
-    timeoutMessage: "Recovery worker did not complete within 120 seconds",
-  });
 }

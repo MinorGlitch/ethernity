@@ -1,32 +1,16 @@
+import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const kitDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-export async function waitForPageState(
-  browser,
-  pageUrl,
-  { attempts, isReady, failureForState, timeoutMessage, onReady },
-) {
+export async function checkTestPage(browser, htmlPath, name, timeout) {
   const page = await browser.newPage();
   try {
     // Local-file loading is intentional: WebKit workers have different Blob behavior here.
-    await page.goto(pageUrl);
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const state = await page.evaluate(() => ({
-        html: document.body?.innerHTML ?? "",
-        text: document.body?.textContent ?? "",
-      }));
-      const failure = failureForState(state);
-      if (failure) throw new Error(failure);
-      if (isReady(state)) {
-        await onReady?.(page);
-        return;
-      }
-      await delay(100);
-    }
-    throw new Error(timeoutMessage);
+    await page.goto(pathToFileURL(htmlPath).href);
+    const result = page.getByText(new RegExp(`^${name}-(ok|error:)`));
+    assert.equal(await result.textContent({ timeout }), `${name}-ok`);
   } finally {
     await page.close();
   }

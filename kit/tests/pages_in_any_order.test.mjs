@@ -15,15 +15,7 @@ import { createInitialState } from "../app/state/initial.js";
 import { selectProgress } from "../app/state/selectors.js";
 import { blake2b256 } from "../lib/blake2b.js";
 import { encodeCbor } from "../lib/cbor.js";
-import {
-  buildFrame,
-  createStore,
-  encodeZBase32,
-  ensureAtob,
-  toUnpaddedBase64,
-} from "./protocol_test_data.mjs";
-
-ensureAtob();
+import { buildFrame, createStore, encodeZBase32, toUnpaddedBase64 } from "./protocol_test_data.mjs";
 
 const PUB = new Uint8Array(32).fill(7);
 

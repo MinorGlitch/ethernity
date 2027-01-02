@@ -17,9 +17,7 @@ import { createInitialState } from "../app/state/initial.js";
 import { reducer } from "../app/state/reducer.js";
 import { decryptAgePassphrase } from "../lib/age_scrypt.js";
 import { bytesToHex } from "../lib/bytes.js";
-import { ensureAtob, primaryDocumentRecord } from "./protocol_test_data.mjs";
-
-ensureAtob();
+import { primaryDocumentRecord } from "./protocol_test_data.mjs";
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_ROOT = path.resolve(testDir, "..", "..", "tests", "fixtures", "v1_0", "golden");

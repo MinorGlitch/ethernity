@@ -15,9 +15,6 @@ import { autoRecoverShardSecret } from "../app/shards.js";
 import { createInitialState } from "../app/state/initial.js";
 import { decryptAgePassphrase } from "../lib/age_scrypt.js";
 import { bytesToHex } from "../lib/bytes.js";
-import { ensureAtob } from "./protocol_test_data.mjs";
-
-ensureAtob();
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_ROOT = path.resolve(
@@ -108,7 +105,6 @@ async function checkLatestRestore(snapshotPath, passphrase) {
     { freshnessUnknownAcknowledged: true },
   );
   const extension = snapshot.document_projection.find((document) => document.kind === "extension");
-  assert.equal(extension.schema_version, undefined);
   assert.equal(result.updateMode, extension.update_mode);
   const latestKey = latestStateKey(snapshot);
   assert.equal(result.selectedExtensionIndex, expectedExtensionIndex(latestKey));

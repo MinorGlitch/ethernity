@@ -8,7 +8,6 @@ import {
   encodeZBase32,
   toUnpaddedBase64,
   createTestDocument,
-  ensureAtob,
   primaryDocumentRecord,
 } from "./protocol_test_data.mjs";
 import {
@@ -41,8 +40,6 @@ import {
 } from "../lib/encoding.js";
 import { validateManifestPath } from "../lib/path_validation.js";
 import { makeZip } from "../lib/zip.js";
-
-ensureAtob();
 
 test("encoding primitives enforce strict payload and varint rules", () => {
   assert.equal(decodePayloadString(""), null);
