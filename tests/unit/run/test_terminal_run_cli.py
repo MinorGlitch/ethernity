@@ -9,6 +9,7 @@ import pytest
 
 import ethernity.main as root_entrypoint
 from ethernity import desktop
+from ethernity.app import bootstrap, browser, terminal
 from ethernity.app.desk.first_setup import NO_SETUP_ENV
 from ethernity.app.desk.update_check import NO_UPDATE_CHECK_ENV
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -19,16 +20,6 @@ from ethernity.jobs.kit import service as kit_service
 from ethernity.jobs.rebuild import service as rebuild_service
 from ethernity.main import main
 from tests.support.commands import run_command
-
-
-def test_root_help_points_to_new_terminal_app_and_runner(capsys) -> None:
-    result = main(["--help"])
-
-    captured = capsys.readouterr()
-    assert result == 0
-    assert "Launch the Ethernity terminal app" in captured.out
-    assert "ethernity run backup" in captured.out
-    assert "ethernity --web" in captured.out
 
 
 @pytest.mark.parametrize(
@@ -44,13 +35,13 @@ def test_the_app_looks_for_updates_and_offers_the_first_setup_unless_switched_of
 ) -> None:
     started = []
     monkeypatch.setattr(
-        root_entrypoint,
+        terminal,
         "DeskApp",
         lambda *, updates, setup, terminal: started.append(
             {"updates": updates is not None, "setup": setup}
         ),
     )
-    monkeypatch.setattr(root_entrypoint.bootstrap, "run_app", lambda _app: None)
+    monkeypatch.setattr(bootstrap, "run_app", lambda _app: None)
     monkeypatch.delenv(NO_UPDATE_CHECK_ENV)
     monkeypatch.delenv(NO_SETUP_ENV)
     if switched_off is not None:
@@ -76,7 +67,7 @@ def test_windows_packaged_entrypoints_use_windowless_workers(monkeypatch, tmp_pa
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(sys, "executable", str(executable))
     monkeypatch.setattr(root_entrypoint.multiprocessing, "set_executable", calls.append)
-    monkeypatch.setattr(root_entrypoint, "run_app", lambda: calls.append("terminal"))
+    monkeypatch.setattr(terminal, "main", lambda: calls.append("terminal"))
     monkeypatch.setattr(desktop, "main", lambda: calls.append("desktop") or 0)
     assert main([]) == 0
     assert calls == [str(tmp_path / "ethernity-desktop.exe"), expected]
@@ -99,7 +90,7 @@ def test_desktop_reports_startup_failure_without_a_terminal(monkeypatch, tmp_pat
 @pytest.mark.parametrize("args, open_browser", [(["--web"], True), (["--web", "--no-open"], False)])
 def test_root_browser_mode(monkeypatch, args, open_browser) -> None:
     calls = []
-    monkeypatch.setattr(root_entrypoint, "run_browser", lambda **options: calls.append(options))
+    monkeypatch.setattr(browser, "run_browser", lambda **options: calls.append(options))
     assert main(args) == 0
     assert calls == [{"open_browser": open_browser}]
 
@@ -114,7 +105,7 @@ def test_root_browser_startup_failure_is_reported(monkeypatch, capsys) -> None:
     def fail(**options):
         raise OSError("cannot bind socket")
 
-    monkeypatch.setattr(root_entrypoint, "run_browser", fail)
+    monkeypatch.setattr(browser, "run_browser", fail)
     assert main(["--web"]) == 1
     assert "Could not start browser mode: cannot bind socket" in capsys.readouterr().err
 

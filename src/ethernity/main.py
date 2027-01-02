@@ -18,20 +18,10 @@ from __future__ import annotations
 
 import argparse
 import multiprocessing
-import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from ethernity import desktop
-from ethernity.app import bootstrap
-from ethernity.app.browser import run_browser
-from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.first_setup import NO_SETUP_ENV
-from ethernity.app.desk.update_check import NO_UPDATE_CHECK_ENV, UpdateCheck
-from ethernity.app.terminal_colours import ask_terminal
-from ethernity.config import migrate_existing_user_config
-from ethernity.run.cli import cli as run_cli
 from ethernity.version import get_ethernity_version
 
 ROOT_HELP = """Usage: ethernity [run] [OPTIONS] COMMAND [ARGS]...
@@ -62,24 +52,8 @@ Examples:
 """
 
 
-def run_app() -> None:
-    """Open the app in this terminal."""
-    migrate_existing_user_config()
-    looks = not os.environ.get(NO_UPDATE_CHECK_ENV)
-    asks = not os.environ.get(NO_SETUP_ENV)
-    try:
-        app = DeskApp(
-            updates=UpdateCheck() if looks else None,
-            setup=asks,
-            terminal=ask_terminal,
-        )
-    except KeyboardInterrupt:
-        # A slow terminal can take seconds to tell its colours. Nothing has started by then.
-        raise SystemExit(130) from None
-    bootstrap.run_app(app)
-
-
 def main(argv: Sequence[str] | None = None) -> int:
+    """Dispatch before importing a frontend, including in spawned workers."""
     multiprocessing.freeze_support()
     if getattr(sys, "frozen", False):
         executable = Path(sys.executable)
@@ -87,10 +61,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             # Use the windowless bootloader so background work does not flash console windows.
             multiprocessing.set_executable(str(executable.with_name("ethernity-desktop.exe")))
         if executable.stem == "ethernity-desktop":
+            from ethernity import desktop
+
             return desktop.main()
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
-        run_app()
+        from ethernity.app import terminal
+
+        terminal.main()
         return 0
 
     command = args[0]
@@ -109,6 +87,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "--no-open", action="store_true", help="Print the link without opening it"
         )
         options = parser.parse_args(args[1:])
+        from ethernity.app.browser import run_browser
+
         try:
             run_browser(open_browser=not options.no_open)
         except OSError as error:
@@ -117,7 +97,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if command == "run":
-        run_cli.main(args=list(args[1:]), prog_name="ethernity run", standalone_mode=True)
+        from ethernity.run.cli import cli
+
+        cli.main(args=args[1:], prog_name="ethernity run", standalone_mode=True)
         return 0
 
     print(f"Error: unknown command '{command}'. Run `ethernity --help`.", file=sys.stderr)

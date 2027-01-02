@@ -14,12 +14,14 @@
 # If not, see <https://www.gnu.org/licenses/>.
 
 import runpy
+import subprocess
 import sys
 from unittest.mock import patch
 
 import pytest
 
 from ethernity import main as root
+from ethernity.app import bootstrap, terminal
 from ethernity.app.desk.app import DeskApp
 from ethernity.core.app_paths import user_config_file_path
 
@@ -32,18 +34,29 @@ def test_importing_the_package_entrypoint_does_not_run_it() -> None:
 
 def test_package_rejects_old_commands_without_asking_the_terminal(monkeypatch, capsys) -> None:
     monkeypatch.setattr(sys, "argv", ["ethernity", "backup"])
-    with patch.object(root, "ask_terminal") as ask, pytest.raises(SystemExit) as ended:
+    with patch.object(terminal, "ask_terminal") as ask, pytest.raises(SystemExit) as ended:
         runpy.run_module("ethernity.__main__", run_name="__main__")
     assert ended.value.code == 2
     assert "unknown command 'backup'" in capsys.readouterr().err
     ask.assert_not_called()
 
 
-def test_script_help_never_asks_the_terminal() -> None:
-    with patch.object(root, "ask_terminal") as ask, pytest.raises(SystemExit) as ended:
-        root.main(["run", "--help"])
-    assert ended.value.code == 0
-    ask.assert_not_called()
+def test_help_loads_only_the_requested_frontend() -> None:
+    # Pytest has already imported both frontends during collection.
+    script = """
+import sys
+from ethernity.main import main
+
+assert main(["--help"]) == 0
+assert "click" not in sys.modules
+try:
+    sys.exit(main(["run", "--help"]))
+finally:
+    assert "ethernity.run" in sys.modules
+    assert "ethernity.app" not in sys.modules
+    assert "textual" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 @pytest.mark.parametrize("interrupt", [False, True])
@@ -53,12 +66,12 @@ def test_terminal_colours_are_asked_before_startup(interrupt) -> None:
     config.write_text('[ui]\ntheme = "terminal"\n', encoding="utf-8")
     with (
         patch.object(
-            root,
+            terminal,
             "ask_terminal",
             return_value=None,
             side_effect=KeyboardInterrupt if interrupt else None,
         ) as ask,
-        patch.object(root.bootstrap, "run_app") as run,
+        patch.object(bootstrap, "run_app") as run,
     ):
         if interrupt:
             with pytest.raises(SystemExit) as ended:
