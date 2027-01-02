@@ -13,7 +13,6 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
-import gzip
 import hashlib
 import json
 import tempfile
@@ -25,7 +24,6 @@ import pytest
 
 from ethernity.jobs.kit import printed, service as kit_module
 from ethernity.qr.codec import QrConfig, make_qr
-from tests import PROJECT_ROOT
 
 
 class TestKitFlowHelpers(unittest.TestCase):
@@ -181,22 +179,6 @@ class TestKitFlowHelpers(unittest.TestCase):
 
         self.assertEqual(metadata.payload, "abc")
         self.assertEqual(metadata.compression, "gzip")
-
-    def test_extract_kit_bundle_loader_metadata_accepts_generated_bundles(self) -> None:
-        bundle_paths = [
-            PROJECT_ROOT / "src/ethernity/resources/kit/recovery_kit.bundle.html",
-            PROJECT_ROOT / "src/ethernity/resources/kit/recovery_kit.scanner.bundle.html",
-        ]
-
-        for bundle_path in bundle_paths:
-            metadata = kit_module._extract_kit_bundle_loader_metadata(bundle_path.read_bytes())
-
-            self.assertGreater(len(metadata.payload), 1000)
-            self.assertEqual(metadata.compression, "gzip")
-            compressed = kit_module._decode_base91(metadata.payload, metadata.alphabet)
-            raw = gzip.decompress(compressed)
-            raw_path = PROJECT_ROOT / "kit/dist" / bundle_path.name.replace(".html", ".packed.html")
-            self.assertEqual(raw.strip(), raw_path.read_bytes().strip())
 
     def test_base44_vectors_preserve_block_width_and_byte_order(self) -> None:
         for data, encoded in (

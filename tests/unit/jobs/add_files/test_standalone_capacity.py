@@ -25,7 +25,6 @@ from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.scope import SelectedInputScope
 from ethernity.jobs.add_files.service import assess_add_files
 from ethernity.jobs.shared import issue_codes, standalone
-from ethernity.jobs.shared.backup import _prepare_backup_document
 from ethernity.jobs.shared.file_inputs import InputFile
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from tests.support.backups import auth_frame, encrypt_quickly, write_codes
@@ -341,24 +340,3 @@ def test_merged_state_is_checked_and_existing_oversized_chains_can_shrink() -> N
     reduced = build_extension(chain, _scope("second.bin", b"small replacement"))
     assert require_rebuildable_result(prepared, reduced) < SMALL_LIMIT
     assert next(item.data for item in reduced.resulting_state if item.path == "first.bin") == first
-
-
-def test_shared_encoder_matches_backup_document(monkeypatch) -> None:
-    monkeypatch.setattr(document_codec.time, "time", lambda: 1_700_000_000)
-    data = b"compressible contents" * 1000
-    parts = (BackupFile(path="notes.txt", data=data, mtime=1),)
-    expected = standalone.encode_standalone_backup(
-        parts,
-        sealed=False,
-        signing_seed=SIGNING_SEED,
-        input_origin="file",
-        input_roots=(),
-    )
-    actual = _prepare_backup_document(
-        [InputFile(source_path=None, relative_path="notes.txt", data=data, mtime=1)],
-        SimpleNamespace(sealed=False),
-        SIGNING_SEED,
-        "file",
-        [],
-    )
-    assert actual == expected

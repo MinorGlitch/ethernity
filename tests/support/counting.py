@@ -96,10 +96,6 @@ def _picture(code: bytes | str) -> Image.Image:
     return Image.open(io.BytesIO(qr_bytes(code, scale=4))).convert("L")
 
 
-# A usual time, in seconds. It takes 8 bytes.
-_MADE_AT = 1_800_000_001
-
-
 def watch_input_files(
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[weakref.ReferenceType[file_inputs.InputFile]]:
@@ -159,18 +155,7 @@ class CountedWork:
         return noted
 
     def note_packs(self, pack: Callable[..., Any]) -> Callable[..., Any]:
-        """Count the packs, all at one time of day.
-
-        The time takes 4 bytes less in one second of 128. Without this, two counts of the same
-        files would now and then not find the same size.
-        """
-
-        def at_one_time(*args: Any, **options: Any) -> Any:
-            if options.get("created_at") is None:
-                options["created_at"] = _MADE_AT
-            return pack(*args, **options)
-
-        return _noted(at_one_time, self._packs)
+        return _noted(pack, self._packs)
 
     def note_keys(self, use_key: Callable[..., Any]) -> Callable[..., Any]:
         return _noted(use_key, self._keys)

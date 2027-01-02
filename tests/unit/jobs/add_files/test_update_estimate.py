@@ -243,25 +243,27 @@ def test_a_kept_size_does_not_hide_that_the_update_can_not_be_made(
 
 def test_changed_files_are_read_again(
     opened: tuple[AddFilesRequest, OpenBackupSnapshot],
-    folder_change: tuple[Path, Callable[[], object]],
+    tmp_path: Path,
     work: CountedWork,
 ) -> None:
     asked, snapshot = opened
-    folder, change = folder_change
+    folder = tmp_path / "new"
+    folder.mkdir()
+    for name in ("a.bin", "b.bin"):
+        (folder / name).write_bytes(Random(name).randbytes(12_000))
     asked.input_paths, asked.input_dirs = [], [folder]
     kept = KeptSize()
     first = _count(asked, snapshot, kept)
     assert first.plan is not None
     assert work.take() == Work({"a.bin": 1, "b.bin": 1}, packs=1, keys=1)
 
-    change()
-    asked.paper_size = "LETTER"
+    (folder / "b.bin").unlink()
     other = _count(asked, snapshot, kept)
-    assert work.take() == Work({path.name: 1 for path in folder.iterdir()}, packs=1, keys=1)
-    assert other.key != first.key
+    assert work.take() == Work({"a.bin": 1}, packs=1, keys=1)
     assert other == _count(asked, snapshot)
     assert other.plan is not None
     assert other.plan.documents[0].pages != first.plan.documents[0].pages
+    assert not other.is_of(asked.model_copy(update={"paper_size": "LETTER"}))
 
 
 def test_a_folder_that_becomes_the_original_changes_the_base(

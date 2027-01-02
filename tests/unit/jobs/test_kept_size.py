@@ -2,11 +2,37 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
 from ethernity.jobs.shared.kept_size import KeptSize
+from ethernity.jobs.shared.source_files import source_files_version
+from tests.support.counting import edit_in_place
+
+
+def test_folder_version_tracks_added_and_removed_files(tmp_path: Path) -> None:
+    source = [tmp_path]
+    folder = tmp_path / "nested"
+    folder.mkdir()
+    before = source_files_version(source)
+    entry = folder / "note"
+    entry.write_bytes(b"first")
+    added = source_files_version(source)
+    assert added != before
+    entry.unlink()
+    assert source_files_version(source) != added
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="ctime is when it was made")
+def test_folder_version_tracks_edits_with_unchanged_size_and_mtime(tmp_path: Path) -> None:
+    entry = tmp_path / "note"
+    entry.write_bytes(b"first")
+    before = source_files_version([tmp_path])
+    edit_in_place(entry, b"other")
+    assert source_files_version([tmp_path]) != before
 
 
 def _never() -> int:

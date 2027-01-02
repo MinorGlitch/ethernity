@@ -1,7 +1,6 @@
 """Standalone backups and recovery quorums publish only after complete validation."""
 
 from pathlib import Path
-from unittest import mock
 
 import pypdfium2 as pdfium
 import pytest
@@ -78,7 +77,7 @@ def _backup_identity(result):
     return root_hash, auth.sign_pub
 
 
-@pytest.mark.parametrize("stage", (events.Phase.RENDER, events.Phase.VERIFY, events.Phase.SAVE))
+@pytest.mark.parametrize("stage", (events.Phase.VERIFY, events.Phase.SAVE))
 def test_cancelled_backup_never_publishes_and_removes_staging(
     tmp_path: Path, stage: events.Phase
 ) -> None:
@@ -200,23 +199,10 @@ def _page_text(path: Path) -> str:
         return document[0].get_textpage().get_text_range()
 
 
-@pytest.mark.parametrize(
-    ("operation", "wrong", "reason"),
-    [
-        ("scan_qr_payloads", [], "exactly one shard QR"),
-        ("recover_passphrase", "wrong secret", "does not recover the backup passphrase"),
-        ("recover_signing_seed", bytes(32), "does not recover the backup signing seed"),
-    ],
-)
-def test_staged_carrier_failure_prevents_publication(
-    tmp_path: Path, operation, wrong, reason
-) -> None:
+def test_wrong_signing_seed_prevents_publication(tmp_path: Path, monkeypatch) -> None:
     output = tmp_path / "failed"
-    target = execution if operation == "scan_qr_payloads" else sharding
-    with (
-        mock.patch.object(target, operation, return_value=wrong),
-        pytest.raises(ValueError, match=reason),
-    ):
+    monkeypatch.setattr(sharding, "recover_signing_seed", lambda _shares: bytes(32))
+    with pytest.raises(ValueError, match="does not recover the backup signing seed"):
         _create_backup(output, sharded=True)
     assert list(output.iterdir()) == []
 

@@ -217,20 +217,6 @@ def test_a_sheet_that_is_refused_is_not_told(
     assert heard.reports == [SheetRead(1, 2, number=1)]
 
 
-@pytest.mark.parametrize("codes", (0, 2))
-def test_a_sheet_without_exactly_one_code_is_not_told(
-    staged: Staged, heard: Heard, monkeypatch: pytest.MonkeyPatch, codes: int
-) -> None:
-    with_sheets = staged.with_sheets(staged.split(needed=1, sheets=1))
-    code = Path(with_sheets.shard_paths[0]).read_bytes()
-    monkeypatch.setattr(execution, "scan_qr_payloads", lambda _paths: [code] * codes)
-
-    with pytest.raises(ValueError, match="exactly one shard QR"):
-        with_sheets.test(heard)
-
-    assert heard.reports == []
-
-
 def test_too_few_sheets_give_no_key(staged: Staged, heard: Heard) -> None:
     with pytest.raises(ValueError, match="complete quorum"):
         staged.with_sheets(staged.split(needed=2, sheets=3)[:1]).test(heard)
@@ -392,7 +378,22 @@ def test_stop_during_key_check_saves_nothing(
     assert backup.output_dir is not None and not list(backup.output_dir.iterdir())
 
 
-def test_a_failed_test_saves_nothing(
+@pytest.mark.parametrize("codes", (0, 2))
+def test_a_sheet_without_exactly_one_code_is_not_told_or_published(
+    backup: BackupRequest, heard: Heard, monkeypatch: pytest.MonkeyPatch, codes: int
+) -> None:
+    monkeypatch.setattr(
+        execution, "scan_qr_payloads", lambda paths: [Path(paths[0]).read_bytes()] * codes
+    )
+    with events.event_session(heard), pytest.raises(ValueError, match="exactly one shard QR"):
+        create_backup(backup)
+
+    assert heard.reports == []
+    assert Phase.SAVE not in heard.phases
+    assert backup.output_dir is not None and not list(backup.output_dir.iterdir())
+
+
+def test_wrong_passphrase_prevents_publication(
     backup: BackupRequest, heard: Heard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sharding, "recover_passphrase", lambda _shares: "another passphrase")
@@ -404,4 +405,5 @@ def test_a_failed_test_saves_nothing(
         create_backup(backup)
 
     assert heard.reports == ALL_REPORTS[:2]
+    assert Phase.SAVE not in heard.phases
     assert backup.output_dir is not None and not list(backup.output_dir.iterdir())

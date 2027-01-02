@@ -290,8 +290,9 @@ def test_insufficient_root_shards_do_not_produce_append_authority(tmp_path: Path
 
 def test_wrong_passphrase_does_not_produce_append_authority() -> None:
     request = _request(passphrase="wrong passphrase")
-    with pytest.raises(AddFilesError):
+    with pytest.raises(AddFilesError) as caught:
         open_update_source(request)
+    assert caught.value.code == "UNLOCK_FAILED"
 
 
 @pytest.mark.parametrize(("existing_path", "selected_path"), [("a", "a/b"), ("a/b", "a")])

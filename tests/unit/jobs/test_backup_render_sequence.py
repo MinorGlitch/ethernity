@@ -13,10 +13,14 @@ from ethernity.core.execution_control import (
     OperationCancelled,
     execution_session,
 )
-from ethernity.crypto import age_runtime, sharding
+from ethernity.crypto import age_runtime, decrypt_bytes, sharding
+from ethernity.encoding.chunking import reassemble_payload
+from ethernity.encoding.framing import FrameType
+from ethernity.formats.document_codec import decode_backup_document, extract_payloads
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.backup.service import create_backup
 from ethernity.jobs.shared import backup as execution, events
+from ethernity.jobs.shared.recovery.frame_inputs import frame_from_scanned_payload
 from ethernity.jobs.shared.recovery.inputs import load_shard_frames
 from ethernity.qr.codec import QrConfig
 from ethernity.qr.scan import scan_qr_payloads
@@ -92,15 +96,28 @@ def test_backup_reports_checked_pages_and_publishes_the_chosen_quorums(
     assert [(item.kind, item.pages) for item in result.documents] == [
         (doc.kind, doc.pages) for doc in plan.documents
     ]
-    assert len(scan_qr_payloads([result.qr_path])) == plan.documents[0].codes
+    codes = scan_qr_payloads([result.qr_path])
+    assert len(codes) == plan.documents[0].codes
     sheets = [
         sharding.decode_shard_payload(frame.data)
         for frame in load_shard_frames([], result.shard_paths)
     ]
-    assert len(sharding.recover_passphrase(sheets).split()) == 18
+    phrase = sharding.recover_passphrase(sheets)
+    assert len(phrase.split()) == 18
     assert [sheet.threshold for sheet in sheets] == [3, 3, 3]
     signing = load_shard_frames([], result.signing_key_shard_paths)
     assert [sharding.decode_shard_payload(frame.data).threshold for frame in signing] == [1, 1]
+
+    frames = [frame_from_scanned_payload(code) for code in codes]
+    ciphertext = reassemble_payload([f for f in frames if f.frame_type == FrameType.MAIN_DOCUMENT])
+    manifest, payload = decode_backup_document(decrypt_bytes(ciphertext, passphrase=phrase))
+    assert manifest.input_origin == "file" and manifest.input_roots == ()
+    assert not manifest.sealed
+    [(entry, contents)] = extract_payloads(manifest, payload)
+    source = backup.input_paths[0]
+    assert entry.path == "sub/note.bin"
+    assert entry.mtime == int(source.stat().st_mtime)
+    assert contents == source.read_bytes()
 
     total = len(result.documents)
     assert events.Documents(total) in heard

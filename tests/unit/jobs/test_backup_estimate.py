@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from random import Random
@@ -16,7 +15,7 @@ from ethernity.app.desk.printing.backup_estimate import (
     lay_out_codes,
     packed_size,
 )
-from ethernity.app.desk.printing.page_plan import count_backup
+from ethernity.app.desk.printing.page_plan import backup_count_key, count_backup
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.core.bounds import MAX_CIPHERTEXT_BYTES, MAX_DECOMPRESSED_PAYLOAD_BYTES
 from ethernity.jobs.backup.request import BackupRequest
@@ -174,22 +173,28 @@ def test_a_kept_size_is_not_used_for_a_backup_that_is_packed_another_way(
         assert first.packed_bytes < 6000 < other.packed_bytes
 
 
-def test_a_changed_folder_is_read_again(
-    folder_change: tuple[Path, Callable[[], object]], work: CountedWork
-) -> None:
-    folder, change = folder_change
-    request = BackupRequest(input_dirs=[folder])
-    kept = KeptSize()
-    first = count_backup(request, kept=kept)
-    assert work.take() == Work({"a.bin": 1, "b.bin": 1}, packs=1)
+def test_packed_size_is_stable_across_timestamp_widths(marked: BackupRequest) -> None:
+    config, plan = settled_backup_request(marked)
+    # The first timestamp takes four fewer bytes when encoded as a CBOR float.
+    with patch("ethernity.formats.document_codec.time") as clock:
+        clock.time.return_value = 1_700_000_000
+        before = packed_size(marked, config, plan)
+        clock.time.return_value += 1
+        assert packed_size(marked, config, plan) == before
 
-    change()
-    request.design = "ledger"
-    other = count_backup(request, kept=kept)
-    assert work.take() == Work({path.name: 1 for path in folder.iterdir()}, packs=1)
-    assert other.key != first.key
-    assert other == count_backup(request)
+
+def test_a_changed_folder_is_read_again(marked: BackupRequest, work: CountedWork) -> None:
+    folder = marked.input_dirs[0]
+    kept = KeptSize()
+    first = count_backup(marked, kept=kept)
+    assert work.take() == Work({"data.bin": 1}, packs=1)
+
+    (folder / "new.bin").write_bytes(b"added")
+    other = count_backup(marked, kept=kept)
+    assert work.take() == Work({"data.bin": 1, "new.bin": 1}, packs=1)
+    assert other == count_backup(marked)
     assert other.plan is not None and other.packed_bytes != first.packed_bytes
+    assert other.key != backup_count_key(marked.model_copy(update={"design": "ledger"}))
 
 
 def test_changing_individual_marks_reloads_the_selected_files(
