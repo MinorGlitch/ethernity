@@ -395,7 +395,10 @@ async def test_a_read_from_before_a_save_ended_does_not_bring_old_values_back(
             read_ends.set()
             await settings.desk.app.workers.wait_for_complete()
 
-            assert "Letter" in settings.row("Paper size")
+            await settings.desk.until(
+                lambda: "Letter" in settings.row("Paper size"),
+                "the saved paper size after reloading",
+            )
             assert settings.app_has.setting_value("page_size") == "LETTER"
             await settings.light("QR code density")
             await settings.press("right")

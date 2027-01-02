@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from itertools import count
 from pathlib import Path
 from shutil import copyfile
@@ -21,7 +21,6 @@ from unittest.mock import patch
 from rich.color import blend_rgb
 from textual import events, on
 from textual._compositor import InlineUpdate
-from textual._context import message_hook
 from textual.keys import _character_to_key
 from textual.message import Message
 from textual.pilot import Pilot
@@ -45,13 +44,11 @@ from ethernity.app.desk.widgets.controls import FileTree
 from ethernity.app.desk.widgets.dialogs import DeskDialog
 from ethernity.app.desk.widgets.picker import Picker
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from tests.support.waiting import PATIENCE, pilot_clock
+from tests.support.waiting import PATIENCE
 
 # The smallest window that shows the desk. Written out here, so that a change of it is noticed.
 _COLUMNS, _LINES = 116, 34
 _TOO_SMALL = "Make the window larger"
-
-_LOOK_AGAIN = 0.2  # seconds a waiting test trusts "nothing changed" before it looks again
 
 
 def quick_clock() -> Callable[[], float]:
@@ -62,10 +59,9 @@ def quick_clock() -> Callable[[], float]:
 class Desk:
     """One open desk, as a user sees it."""
 
-    def __init__(self, app: DeskApp, pilot: Pilot[Any], changed: asyncio.Event) -> None:
+    def __init__(self, app: DeskApp, pilot: Pilot[Any]) -> None:
         self.app = app
         self.pilot = pilot
-        self._changed = changed
 
     # Moving about
 
@@ -252,30 +248,21 @@ class Desk:
     async def until(
         self, condition: Callable[[], bool], what: str, *, timeout: float = PATIENCE
     ) -> None:
-        """Wait for a condition, looking again each time the app has handled a message."""
+        """Drain pending messages and check the outcome at most once per frame."""
         try:
             async with asyncio.timeout(timeout):
                 while True:
-                    self._changed.clear()
                     if condition():
                         return
                     if self.closed:
                         break
-                    await self._next_look()
+                    await self.pilot.pause(1 / 60)
         except TimeoutError:
             # The time can end while the app is still at work, between two looks.
             if condition():
                 return
             raise AssertionError(f"Timed out waiting for {what}. Screen:\n{self.text}") from None
         raise AssertionError(f"The desk closed while a test waited for {what}.")
-
-    async def _next_look(self) -> None:
-        """Wait for the next message, but not for ever: the screen is laid out when the app goes
-        idle, and that can come after the last message a test was told about."""
-        with suppress(TimeoutError):
-            async with asyncio.timeout(_LOOK_AGAIN):
-                await self._changed.wait()
-        await self.pilot.pause()
 
     async def press(self, *keys: str) -> None:
         """Press keys. Only for tests about keys."""
@@ -336,25 +323,14 @@ async def open_desk(
     app: DeskApp,
     *,
     size: tuple[int, int] = (120, 36),
-    watch: Callable[[Message], None] = lambda _message: None,
+    watch: Callable[[Message], None] | None = None,
 ) -> AsyncIterator[Desk]:
     """Drive an app that the test made itself. ``watch`` gets every message in it."""
-    changed = asyncio.Event()
-
-    def note(message: Message) -> None:
-        watch(message)
-        changed.set()
-
-    # Screens pushed by the test inherit its context, not the app task's.
-    token = message_hook.set(note)
-    try:
-        # Viewer actions run in threads, including while the app is shutting down.
-        with pilot_clock(), patch.object(output_paths, "_open") as viewer:
-            async with app.run_test(size=size, notifications=True, message_hook=note) as pilot:
-                yield Desk(app, pilot, changed)
-            viewer.assert_not_called()
-    finally:
-        message_hook.reset(token)
+    # Viewer actions run in threads, including while the app is shutting down.
+    with patch.object(output_paths, "_open") as viewer:
+        async with app.run_test(size=size, notifications=True, message_hook=watch) as pilot:
+            yield Desk(app, pilot)
+        viewer.assert_not_called()
 
 
 @asynccontextmanager
@@ -497,14 +473,10 @@ async def open_dialog(
     make: Callable[[], DeskDialog[Any]],
     *,
     size: tuple[int, int] = (120, 36),
-    watch: Callable[[Message], None] = lambda _message: None,
 ) -> AsyncIterator[OpenDialog]:
-    """Show the dialog that ``make`` gives. It is made while the app runs, as on a real screen.
-
-    ``watch`` gets every message in the app.
-    """
+    """Build the dialog while the app runs, as on a real screen."""
     host = Host()
-    async with open_desk(host, size=size, watch=watch) as desk:
+    async with open_desk(host, size=size) as desk:
         opened = OpenDialog(desk, host)
         await desk.show(make(), opened.answers.append)
         yield opened

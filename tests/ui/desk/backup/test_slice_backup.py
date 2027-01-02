@@ -13,14 +13,12 @@ import pytest
 from ethernity.app.desk.defaults import load_saved_settings
 from ethernity.app.desk.printing.page_plan import documents_to_make
 from ethernity.app.desk.task_types import TaskModels
-from ethernity.app.desk.widgets.dialogs import TaskScreen
+from ethernity.app.desk.widgets.dialogs import QuitDialog, TaskScreen
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.render.errors import RenderValidationError
 from tests.support.desk import Desk, desk, some_records
 from tests.support.runs import HeldRun, backup_job
 from tests.support.samples import USUAL_WINDOW
-
-pytestmark = pytest.mark.portability
 
 FILES = "notes.txt"
 CLAIM = "backups that live on paper"
@@ -103,6 +101,7 @@ async def test_under_a_dialog_only_its_own_keys_are_told(tmp_path: Path, dialog:
         await opened.until(lambda: opened.text.splitlines()[-1] == before, "the same keys again")
 
 
+@pytest.mark.portability
 async def test_quitting_does_not_wait_for_the_last_look_to_be_ready(tmp_path: Path) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         run.look.clear()
@@ -132,12 +131,14 @@ async def test_esc_on_a_result_goes_home_and_the_next_backup_starts_empty(tmp_pa
         )
 
 
+@pytest.mark.portability
 async def test_a_finished_backup_is_nothing_to_lose(tmp_path: Path) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         await finish(opened, run)
         await opened.quit()
 
 
+@pytest.mark.portability
 async def test_a_stopped_backup_leads_back_to_its_files(tmp_path: Path) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         await opened.open_new_backup()
@@ -232,6 +233,7 @@ async def test_a_run_goes_on_in_a_window_that_is_too_small(tmp_path: Path) -> No
 # Quitting while a run starts
 
 
+@pytest.mark.portability
 async def test_a_press_that_arrives_under_the_question_starts_nothing(tmp_path: Path) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         await opened.open_new_backup()
@@ -245,6 +247,7 @@ async def test_a_press_that_arrives_under_the_question_starts_nothing(tmp_path: 
         assert opened.result is None
 
 
+@pytest.mark.portability
 async def test_after_stay_the_run_can_be_started(tmp_path: Path) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, _run):
         await opened.open_new_backup()
@@ -256,6 +259,7 @@ async def test_after_stay_the_run_can_be_started(tmp_path: Path) -> None:
         assert opened.app.busy
 
 
+@pytest.mark.portability
 async def test_a_press_that_arrives_while_the_desk_closes_starts_nothing(tmp_path: Path) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         await opened.open_new_backup()
@@ -270,28 +274,33 @@ async def test_a_press_that_arrives_while_the_desk_closes_starts_nothing(tmp_pat
 @pytest.mark.parametrize(
     "first,second", [("q", "enter"), ("ctrl+c", "enter"), ("enter", "q"), ("enter", "ctrl+q")]
 )
+@pytest.mark.portability
 async def test_enter_and_a_key_that_quits_never_give_a_run_and_the_question(
     tmp_path: Path, first: str, second: str
 ) -> None:
     async with desk_with_a_backup(some_records(tmp_path)) as (opened, run):
         await opened.open_new_backup()
         await opened.review()
+        # Enter can choose Stay before the next paint. Require evidence that the
+        # question actually opened before accepting the review we started on.
+        screens: list[object] = []
+        opened.app.screen_change_signal.subscribe(opened.app, screens.append, immediate=True)
         await opened.press_at_once(first, second)
-        # Enter can also choose Stay and put us back on the review.
         await opened.until(
-            lambda: (
-                opened.app.busy
-                or opened.sees(QUESTION)
-                or opened.sees("Create this backup?", "enter go")
-            ),
-            "the run, the quit question or the review after Stay",
+            lambda: opened.app.busy or any(isinstance(s, QuitDialog) for s in screens),
+            "a run or a quit question",
         )
         assert not opened.closed
         if opened.app.busy:
+            assert not any(isinstance(s, QuitDialog) for s in screens)
             assert not opened.sees(QUESTION)
             await opened.press("ctrl+c")
             await opened.until(lambda: opened.sees("Files are being written"), "the reason")
             assert not opened.closed
         else:
-            assert opened.sees(QUESTION) or opened.sees("Create this backup?", "enter go")
+            await opened.until(
+                lambda: opened.sees(QUESTION) or opened.sees("Create this backup?", "enter go"),
+                "the quit question or the review after Stay",
+            )
+            assert not opened.app.busy
             assert run.states == []

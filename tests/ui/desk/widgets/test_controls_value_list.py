@@ -147,11 +147,16 @@ async def test_a_list_higher_than_its_place_scrolls_with_the_page_keys(
         opened.desk.app.animation_level = "none"
         for key, row in (("end", "89"), ("home", "00")):
             await opened.press(key)
-            await opened.pilot.wait_for_animation()
-            assert opened.desk.sees(f"Value {row}")
+            await opened.wait_to_see(f"Value {row}")
         await opened.press("pagedown")
-        await opened.pilot.wait_for_animation()
-        assert not opened.desk.sees("Value 00")
+        await opened.desk.until(
+            lambda: (
+                values.scroll_y > 0
+                and not opened.desk.sees("Value 00")
+                and opened.desk.sees("Value ")
+            ),
+            "the next page of values",
+        )
 
 
 async def test_a_disabled_list_does_nothing() -> None:
