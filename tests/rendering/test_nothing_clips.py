@@ -9,21 +9,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from functools import cache
 from itertools import combinations
 
 import pytest
 from pypdf import PdfReader
 
-from ethernity.crypto.sharding import MAX_SHARES, split_passphrase
-from ethernity.crypto.signing import DOC_HASH_LEN, ED25519_SEED_LEN, derive_public_key
+from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.render.backend_dispatch import (
     plan_qr_pages,
     render_frames_to_pdf,
 )
 from ethernity.render.checks import extract_pdf_text
-from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
-from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import (
     ComponentLayout,
@@ -31,15 +27,14 @@ from ethernity.render.types import (
     FallbackSection,
     LayoutReport,
     PageLayout,
-    RenderInputs,
     RenderRect,
     SeparationCheck,
 )
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
-    assert_matches_plan,
     assert_page_roles,
     inside,
+    inventory_context,
     lay_out_document,
     layout_faults,
     overlap,
@@ -77,26 +72,6 @@ FREE_TEXT = {
 ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
 
 
-@cache
-def _largest_inventory():
-    """Return the rows of a backup with the most shards of both kinds."""
-    seed = b"\x07" * ED25519_SEED_LEN
-    shards = split_passphrase(
-        "alpha bravo charlie",
-        threshold=200,
-        shares=MAX_SHARES,
-        doc_hash=b"\x11" * DOC_HASH_LEN,
-        sign_priv=seed,
-        sign_pub=derive_public_key(seed),
-    )
-    rows = build_recovery_kit_index_inventory_rows(
-        shard_payloads=shards,
-        signing_key_shard_payloads=shards,
-        recovery_document_has_passphrase=False,
-    )
-    return tuple(rows)
-
-
 def _long_values(tmp_path, design, kind, size):
     """Return the inputs of one document with the longest values that it accepts."""
     made = sample_document(tmp_path / "document.pdf", design, kind, size)
@@ -116,11 +91,8 @@ def _long_values(tmp_path, design, kind, size):
             origin=DocumentOrigin("extension", extension_index=127, root_doc_id="ab" * 8),
         )
     assert kind == "kit_index"
-    return replace(made, context={**made.context, "inventory_rows": _largest_inventory()})
-
-
-def _planned_layout(inputs: RenderInputs) -> LayoutReport:
-    return build_direct_layout_report(lay_out_document(inputs).plan.page_plans)
+    inventory = inventory_context(passphrases=MAX_SHARES, signing_keys=MAX_SHARES)
+    return replace(made, context={**made.context, **inventory})
 
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=LONG, papers=PAPERS))
@@ -174,10 +146,10 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, load, su
     inputs = with_codes(sample_document(tmp_path / "document.pdf", design, kind, size), count)
     if load == "one":
         result = render_frames_to_pdf(inputs)
-        assert_matches_plan(inputs, result)
+        validate_rendered_pdf_document(inputs=inputs, result=result, document_label=kind)
         layout = result.layout_report
     else:
-        layout = _planned_layout(inputs)
+        layout = lay_out_document(inputs).report
 
     if load == "first-spill" and size in (A4, A5):
         with subtests.test("page elements and roles"):
@@ -205,7 +177,7 @@ def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, s
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
     if rows in ONE_LINE_NAMES and size != A5:
         with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-component-0"):
-            _planned_layout(inputs)
+            lay_out_document(inputs)
         return
 
     result = render_frames_to_pdf(inputs)

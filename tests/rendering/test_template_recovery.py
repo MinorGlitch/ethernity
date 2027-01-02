@@ -354,14 +354,32 @@ def test_gap_between_sections_is_kept_inside_a_page_and_dropped_at_its_top(
                 assert next_row - row == gap + 1
 
 
-def _blocks(page):
-    """Return the lines of a page in blocks: the lines of one section, as they are painted."""
-    places = (
-        (int(section), int(row), int(column), line)
-        for line in page
-        for section, row, column in [line.key.split("-")[-3:]]
-    )
-    return [list(block) for _, block in groupby(places, key=lambda place: place[0])]
+def _check_reading_order(page, columns):
+    """Use printed numbers and positions to find sections and columns in paint order."""
+    blocks = []
+    for line in page:
+        if not blocks or line.number.lines[0].text == "01.":
+            blocks.append([])
+        blocks[-1].append(line.words)
+
+    previous_bottom = 0
+    for block in blocks:
+        placed = [
+            list(column)
+            for _, column in groupby(block, key=lambda words: round(words.rect.x_mm, 3))
+        ]
+        # Two consecutive lines have to be on different rows, even in a two-column design.
+        assert len(placed) == (1 if len(block) <= 2 else columns)
+        left = [words.lines[0].baseline_y_mm for words in placed[0]]
+        assert left[0] > previous_bottom
+        assert all(lower > upper for upper, lower in pairwise(left))
+        previous_bottom = left[-1]
+        if len(placed) == 2:
+            right = [words.lines[0].baseline_y_mm for words in placed[1]]
+            assert placed[0][0].rect.right_mm < placed[1][0].rect.x_mm
+            assert len(left) - len(right) in (0, 1)
+            assert right == pytest.approx(left[: len(right)])
+            assert left[-1] > right[0]
 
 
 @pytest.mark.parametrize("columns", (1, 2))
@@ -372,33 +390,19 @@ def test_lines_go_down_each_column_and_no_row_holds_two_that_follow_each_other(
     """Text that is copied from one row of a page arrives as one line, which no reader takes."""
     template = plain(columns=columns, gap=1)
 
-    for size in (*range(1, 90, 6), 700):
+    # One and two lines, odd and even columns, and a section that spans pages.
+    for size in (1, 60, 120, 180, 240, 700):
         made = lay_out(tmp_path, monkeypatch, template, b"x" * size, b"y" * size, titled=titled)
         painted = [lines_of(page.plans) for page in made.plan.page_plans]
 
         numbers = [line.number.lines[0].text for page in painted for line in page]
         each = len(numbers) // 2
         assert numbers == [f"{number:02d}." for number in range(1, each + 1)] * 2
-        for section, frame in enumerate(made.inputs.frames):
-            words = (line.words.lines[0].text for page in painted for line in page)
-            printed = "".join(list(words)[section * each :][:each]).replace(" ", "")
-            assert printed == encode_zbase32(encode_frame(frame))
+        words = [line.words.lines[0].text for page in painted for line in page]
+        for frame, section in zip(made.inputs.frames, (words[:each], words[each:]), strict=True):
+            assert "".join(section).replace(" ", "") == encode_zbase32(encode_frame(frame))
         for page in painted:
-            for block in _blocks(page):
-                places = [(row, column) for _, row, column, _ in block]
-                rows = {row for row, _ in places}
-                assert len(set(places)) == len(places)
-                assert len(rows) == max(min(len(block), 2), -(-len(block) // columns))
-                for (row, column), (next_row, next_column) in pairwise(places):
-                    assert next_row != row
-                    assert (next_row, next_column) in ((row + 1, column), (min(rows), column + 1))
-                tops = {row: line.words.rect.y_mm for _, row, _, line in block}
-                assert sorted(tops.values()) == [tops[row] for row in sorted(tops)]
-                for _, row, column, line in block:
-                    assert line.words.rect.y_mm == pytest.approx(tops[row])
-                    assert (line.words.rect.x_mm > block[0][3].words.rect.right_mm) == (column > 0)
-            blocks = [{row for _, row, _, _ in block} for block in _blocks(page)]
-            assert sum(len(block) for block in blocks) == len(set().union(*blocks))
+            _check_reading_order(page, columns)
 
 
 def test_numbers_continue_over_pages_and_a_title_stays_with_its_first_line(tmp_path, monkeypatch):

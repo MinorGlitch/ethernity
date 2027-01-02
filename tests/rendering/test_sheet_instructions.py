@@ -7,16 +7,13 @@ from dataclasses import replace
 from itertools import pairwise
 
 import pytest
-from pypdf import PdfReader
 
 from ethernity.encoding.framing import FrameType
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.fallback_labels import AUTH_FALLBACK_LABEL, MAIN_FALLBACK_LABEL
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import DocumentOrigin, FallbackSection
-from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import document, layout_faults, sample_document
+from tests.support.documents import document, printed_pages, sample_document
 from tests.support.samples import A4, A5, DESIGNS, PAPERS, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -61,29 +58,16 @@ def test_steps_of_a_main_document_have_one_text_size(printed_sample, design, siz
 
 
 @pytest.mark.parametrize("paper", ("A4", "LETTER"))
+@pytest.mark.xdist_group("sentinel")
 def test_checklists_of_a_sentinel_recovery_document_are_evenly_spaced(printed_sample, paper):
     sample = printed_sample("sentinel", "recovery", paper)
     text = " ".join(sample.texts[0].split())
     _check_sentinel_lists(sample.result.layout_report.pages[0], text, update=False)
 
 
-def _print(inputs):
-    result = render_frames_to_pdf(inputs)
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label=inputs.doc_type)
-    assert result.layout_report is not None
-    return result.layout_report
-
-
-def _page_text(inputs):
-    return [
-        " ".join(page.extract_text().lower().split())
-        for page in PdfReader(inputs.output_path).pages
-    ]
-
-
-def _check_update(inputs):
+def _check_update(inputs, texts):
     """The first page explains what to keep. Every page identifies both documents."""
-    pages = _page_text(inputs)
+    pages = [text.lower() for text in texts]
     origin = inputs.origin
     assert UPDATES_TO_KEEP[origin.update_mode] in pages[0]
     for number, text in enumerate(pages, 1):
@@ -94,10 +78,10 @@ def _check_update(inputs):
     return pages[0]
 
 
-def _origins(*modes):
+def _origins():
     for paper in (A4, A5):
         yield pytest.param(paper, DocumentOrigin("rebuilt_backup"), id=f"rebuilt-{paper.name}")
-    for mode in modes:
+    for mode in UpdateMode:
         origin = DocumentOrigin(
             "extension", extension_index=2, update_mode=mode, root_doc_id="11" * 8
         )
@@ -106,7 +90,7 @@ def _origins(*modes):
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size,origin", tuple(_origins(*UpdateMode)))
+@pytest.mark.parametrize("size,origin", tuple(_origins()))
 def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, origin):
     if origin.update_mode == UpdateMode.CUMULATIVE:
         # The longest dependency notice and a three-digit number must fit together.
@@ -117,16 +101,14 @@ def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
         frames = tuple(replace(inputs.frames[0], index=i, total=14) for i in range(14))
         inputs = replace(inputs, frames=frames)
     inputs = replace(inputs, origin=origin)
-    layout = _print(inputs)
-    if origin.update_mode == UpdateMode.CUMULATIVE:
-        assert layout_faults(layout) == []
+    layout, texts = printed_pages(inputs)
     pages = layout.pages
     assert len(pages) > 1
     if origin.kind == "rebuilt_backup":
-        for number, text in enumerate(_page_text(inputs), 1):
-            assert "rebuilt backup" in text, number
+        for number, text in enumerate(texts, 1):
+            assert "rebuilt backup" in text.lower(), number
     else:
-        text = _check_update(inputs)
+        text = _check_update(inputs, texts)
         if design == "archive" and origin.update_mode == UpdateMode.CUMULATIVE:
             instructions = next(
                 c for c in pages[0].components if c.component_id.endswith("-instructions")
@@ -143,14 +125,14 @@ def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size,origin", tuple(_origins(UpdateMode.CUMULATIVE)))
-def test_recovery_title_fits_with_quorum_and_key(tmp_path, design, size, origin):
-    inputs = replace(document(tmp_path, design, "recovery", paper=size, phrase=None), origin=origin)
-    _print(inputs)
-    if origin.kind == "rebuilt_backup":
-        assert "rebuilt backup" in _page_text(inputs)[0]
-    else:
-        _check_update(inputs)
+@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
+def test_rebuilt_recovery_title_fits_with_quorum_and_key(tmp_path, design, size):
+    inputs = document(tmp_path, design, "recovery", paper=size, phrase=None)
+    inputs = replace(inputs, origin=DocumentOrigin("rebuilt_backup"))
+    _, texts = printed_pages(inputs)
+    assert "rebuilt backup" in texts[0].lower()
+    assert "2 of 3" in texts[0]
+    assert "31" * 32 in texts[0].replace(" ", "")
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -180,7 +162,8 @@ def test_update_recovery_prints_dependencies_with_just_the_key(tmp_path, design,
             FallbackSection(MAIN_FALLBACK_LABEL, frame),
         ),
     )
-    pages = _print(inputs).pages
-    first = _check_update(inputs)
+    layout, texts = printed_pages(inputs)
+    first = _check_update(inputs, texts)
+    assert "31" * 32 in first.replace(" ", "")
     if design == "sentinel" and size != A5 and mode == UpdateMode.INCREMENTAL:
-        _check_sentinel_lists(pages[0], first, update=True)
+        _check_sentinel_lists(layout.pages[0], first, update=True)

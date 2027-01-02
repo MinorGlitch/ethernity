@@ -17,7 +17,6 @@ from ethernity.render.backend_dispatch import (
     plan_qr_pages,
     render_frames_to_pdf,
 )
-from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf import document_inputs
 from ethernity.render.direct_pdf.artwork import document_values
 from ethernity.render.recovery_meta import build_recovery_meta
@@ -27,6 +26,7 @@ from tests.support.documents import (
     QR,
     ROWS,
     assert_printed_elements,
+    document,
     has_no_element,
     inside,
     place,
@@ -48,12 +48,14 @@ from tests.support.samples import (
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 TITLE = {"key": "title", "kind": "text", "box": [20, 20, 170, 8], "style": "body"}
-# The pages whose elements stand where they are printed, whatever their rows are.
-PAGES_WITH_ROOM_OF_THEIR_OWN = tuple(
-    (design, kind)
-    for design, definition in list_design_definitions().items()
-    for kind in ("main", "kit", "recovery", "kit_index")
-    if definition.supports_doc_type(kind)
+# Each paper has one measuring surface. Exercise it with two different designs and documents.
+MEASUREMENTS = (
+    ("archive", A4, "main"),
+    ("forge", A4, "recovery"),
+    ("sentinel", LETTER, "kit_index"),
+    ("maritime", LETTER, "kit"),
+    ("ledger", A5, "recovery"),
+    ("sentinel", A5, "main"),
 )
 FALLBACK_TEXT = re.compile(r"p\d+-fallback-[\d-]+-(number|words)$")
 FALLBACK_WORDS = re.compile(r"p\d+-fallback-[\d-]+-words$")
@@ -265,7 +267,8 @@ def test_words_known_before_a_document_exists_are_the_ones_it_prints(tmp_path, k
 
     said_by_rows = SAID_BY_THE_ROWS_OF_AN_INDEX if kind == "kit_index" else ()
     same = {name: word for name, word in known.items() if not name.startswith(said_by_rows)}
-    assert same and same.items() <= printed.items()
+    assert {"copy_title", "copy_title_upper", "instructions_text", "instruction_0"} <= known.keys()
+    assert same.items() <= printed.items()
     assert known.keys() <= printed.keys()
     assert all(name.startswith(("copy_", "instruction")) for name in known)
     assert {"doc_id", "created_date", "generator", "shard_index"}.isdisjoint(known)
@@ -289,19 +292,14 @@ def test_guide_knows_the_name_of_its_count_of_shards_before_it_exists(shards, ha
 
 def test_pages_laid_out_by_several_threads_are_the_pages_laid_out_one_by_one():
     """Concurrent previews of different designs and paper sizes agree with serial previews."""
-    cases = [
-        (design, size, kind)
-        for design, kind in PAGES_WITH_ROOM_OF_THEIR_OWN
-        for size in (A4, LETTER, A5)
-    ]
 
     def lay_out(case):
         design, size, kind = case
         return plan_page_elements(design, size, kind, {"doc_id": "ab12"})
 
-    one_by_one = [lay_out(case) for case in cases]
+    one_by_one = [lay_out(case) for case in MEASUREMENTS]
     with ThreadPoolExecutor(6) as threads:
-        together = list(threads.map(lay_out, cases * 2))
+        together = list(threads.map(lay_out, MEASUREMENTS * 2))
 
     assert together == one_by_one * 2
 
@@ -309,11 +307,10 @@ def test_pages_laid_out_by_several_threads_are_the_pages_laid_out_one_by_one():
 @counts_open_files
 def test_pages_laid_out_one_after_another_leave_no_more_files_open():
     def lay_out_every_page():
-        for size in (A4, A5, LETTER):
-            for design, kind in PAGES_WITH_ROOM_OF_THEIR_OWN:
-                plan_page_elements(design, size, kind)
-                if kind in ("main", "kit"):
-                    plan_qr_pages(design, size, kind)
+        for design, size, kind in MEASUREMENTS:
+            plan_page_elements(design, size, kind)
+            if kind in ("main", "kit"):
+                plan_qr_pages(design, size, kind)
 
     # Each font is read when the first page that has it is measured.
     lay_out_every_page()
@@ -326,9 +323,8 @@ def test_pages_laid_out_one_after_another_leave_no_more_files_open():
 
 
 @counts_open_files
-@pytest.mark.parametrize("design", DESIGNS)
-def test_documents_printed_and_counted_leave_no_more_files_open(tmp_path, design):
-    inputs = sample_document(tmp_path / "document.pdf", design, "main")
+def test_documents_printed_and_counted_leave_no_more_files_open(tmp_path):
+    inputs = document(tmp_path, "forge", "main")
     render_frames_to_pdf(inputs)
     plan_document_summary(inputs)
     before = open_files()

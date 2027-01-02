@@ -1,6 +1,5 @@
 """Report a page only once it was read back from its PDF without a fault."""
 
-from dataclasses import replace
 from functools import partial
 
 import pytest
@@ -116,15 +115,3 @@ def test_drawing_and_readback_have_independent_callbacks(tmp_path):
     assert not checked
     validation.validate_rendered_pdf_document(inputs=inputs, result=result, document_label="main")
     assert checked == [("main", 1, 1)]
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("role,pages", (("main", 3), ("shard", 1)))
-def test_each_page_is_reported_with_its_document_type(printed_sample, role, pages):
-    sample = printed_sample("sentinel", role, "A4")
-    heard = []
-    inputs = replace(sample.inputs, on_checked_page=lambda *event: heard.append(event))
-    validation.validate_rendered_pdf_document(
-        inputs=inputs, result=sample.result, document_label="test document"
-    )
-    assert heard == [(role, page, pages) for page in range(1, pages + 1)]

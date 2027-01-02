@@ -18,9 +18,7 @@ from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.encoding.framing import encode_frame
 from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.checks import extract_pdf_text
 from ethernity.render.design_style import load_page_template
-from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from ethernity.render.types import DocumentOrigin, FallbackSection, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
@@ -29,6 +27,7 @@ from tests.support.documents import (
     lay_out_document,
     layout_faults,
     lines_of,
+    printed_pages,
     sample_document,
     shard_layouts,
 )
@@ -160,7 +159,7 @@ def _check_fallback_panel(tmp_path, case, inputs, largest_page):
     """Compare the largest sheet with an unlabeled, short fallback on the same layout."""
     small = document(tmp_path, case.design, case.doc_type, paper=inputs.paper)
     small = replace(small, fallback_sections=(FallbackSection(None, small.frames[0]),))
-    layout = build_direct_layout_report(lay_out_document(small).plan.page_plans)
+    layout = lay_out_document(small).report
     (small_page,) = layout.pages
     small_panel, largest_panel = (
         _fallback_panel(case, page) for page in (small_page, largest_page)
@@ -186,10 +185,10 @@ def test_compact_layout_of_a_design_fills_larger_paper(tmp_path):
 
     def longest_line(size):
         inputs = document(tmp_path, str(outside), "shard", paper=size, payload_size=900)
-        plan = lay_out_document(inputs).plan
+        sheet = lay_out_document(inputs)
         assert load_page_template(outside, size).reference_size == (148, 210)
-        (page,) = plan.page_plans
-        assert not build_direct_layout_report(plan.page_plans).overflow
+        (page,) = sheet.plan.page_plans
+        assert not sheet.report.overflow
         return max(len(line.words.lines[0].text) for line in lines_of(page.plans))
 
     on_a5, on_a4, on_letter = (longest_line(size) for size in (A5, A4, LETTER))
@@ -211,14 +210,10 @@ def _code_and_lines(page):
 
 def _reissued(inputs, origin):
     inputs = replace(inputs, origin=DocumentOrigin(origin))
-    result = render_frames_to_pdf(inputs)
-    assert result.document_summary is not None and result.document_summary.page_count == 1
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="reissued sheet")
-    text = " ".join(PdfReader(inputs.output_path).pages[0].extract_text().split())
+    layout, (text,) = printed_pages(inputs)
     assert ("rebuilt backup" if origin == "rebuilt_backup" else "replacement") in text.lower()
     assert "shard" in text.lower()
-    assert result.layout_report is not None
-    return result.layout_report.pages[0], text
+    return layout.pages[0], text
 
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=SHARD_KINDS, papers=(A5,)))
@@ -278,8 +273,12 @@ def test_replacement_warning_and_quorum_fit_beside_the_original_codes(
 
 def test_warning_on_a_small_forge_sheet_stands_clear_of_the_typed_lines(tmp_path):
     inputs = sample_document(tmp_path / "sheet.pdf", "forge", "shard", A5)
-    inputs = replace(inputs, shard=ShardPosition(index=200, total=255, threshold=128))
-    page, _ = _reissued(inputs, "replacement_recovery")
+    inputs = replace(
+        inputs,
+        shard=ShardPosition(index=200, total=255, threshold=128),
+        origin=DocumentOrigin("replacement_recovery"),
+    )
+    (page,) = lay_out_document(inputs).report.pages
     parts = {part.component_id.split("-0-")[-1]: part for part in page.components}
     warning, code = parts["replacement-warning"], parts["sheet-qr-image"]
     assert warning.font_size_pt is not None
@@ -298,8 +297,8 @@ def test_signing_sheet_instructions_and_specs_use_actual_quorum(
 ):
     inputs = document(tmp_path, "forge", "signing_key_shard", paper=size)
     inputs = replace(inputs, shard=ShardPosition(index=index, total=total, threshold=threshold))
-    render_frames_to_pdf(inputs)
-    text = " ".join(extract_pdf_text(PdfReader(inputs.output_path)).lower().split())
+    _, (printed,) = printed_pages(inputs)
+    text = printed.lower()
     assert f"shard {index} of {total}" in text
     assert f"you can recover it with {needed}" in text
     assert "shard 1 of 3" not in text

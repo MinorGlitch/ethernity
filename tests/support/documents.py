@@ -28,10 +28,10 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
 
+from ethernity.crypto.sharding import KEY_TYPE_PASSPHRASE, KEY_TYPE_SIGNING_SEED, ShardPayload
 from ethernity.encoding.framing import VERSION, Frame, FrameType
 from ethernity.page_sizes import PaperSize, resolve_paper_size
 from ethernity.render.backend_dispatch import (
-    plan_document_summary,
     plan_page_elements,
     render_frames_to_pdf,
 )
@@ -40,8 +40,12 @@ from ethernity.render.direct_pdf import document_inputs, engine
 from ethernity.render.direct_pdf.artwork import document_values
 from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import DirectPdfDocumentPlan, build_document_surface
+from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from ethernity.render.direct_pdf.metadata import recovery_fields
 from ethernity.render.direct_pdf.page import PaintPlan
+from ethernity.render.fallback_pdf_text import validate_fallback_text_in_pdf
+from ethernity.render.pdf_content import validate_painted_content
+from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.template import Template
 from ethernity.render.types import (
@@ -54,7 +58,6 @@ from ethernity.render.types import (
     RenderResult,
     ShardPosition,
 )
-from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.samples import (
     A4,
     CODE_KINDS,
@@ -123,6 +126,60 @@ def sample_document(
 ) -> RenderInputs:
     """Return the inputs of the sample that the baseline script prints, for a PDF at ``output``."""
     return build_sample_inputs(VisualBaselineCase(design, kind, paper_id(paper)), output)
+
+
+def printed_pages(inputs: RenderInputs) -> tuple[LayoutReport, tuple[str, ...]]:
+    """Check the painted text and placement for wording variants of a tested design.
+
+    The design and capacity suites separately rasterize whole pages and decode the codes.
+    """
+    result = render_frames_to_pdf(inputs)
+    layout = result.layout_report
+    reader = PdfReader(inputs.output_path)
+    assert layout is not None and result.document_summary is not None
+    assert result.document_summary.page_count == len(reader.pages) == len(layout.pages) > 0
+    assert layout_faults(layout) == []
+    validate_painted_content(reader=reader, layout_report=layout, document_label=inputs.doc_type)
+    if inputs.render_fallback:
+        validate_fallback_text_in_pdf(
+            document_label=inputs.doc_type,
+            reader=reader,
+            fallback_sections=inputs.fallback_sections or (),
+            fallback_summary=result.fallback_summary,
+        )
+    return layout, tuple(" ".join(page.extract_text().split()) for page in reader.pages)
+
+
+def _shards(key_type: str, count: int) -> list[ShardPayload]:
+    return [
+        ShardPayload(
+            share_index=index,
+            threshold=1,
+            share_count=count,
+            key_type=key_type,
+            share=b"s" * 16,
+            secret_len=16,
+            doc_hash=b"d" * 32,
+            sign_pub=b"p" * 32,
+            signature=b"g" * 64,
+        )
+        for index in range(1, count + 1)
+    ]
+
+
+def inventory_context(
+    *, passphrases: int = 0, signing_keys: int = 0, prefix: str = ""
+) -> dict[str, object]:
+    """List the printed documents as the backup run does."""
+
+    return {
+        "inventory_rows": build_recovery_kit_index_inventory_rows(
+            shard_payloads=_shards(KEY_TYPE_PASSPHRASE, passphrases),
+            signing_key_shard_payloads=_shards(KEY_TYPE_SIGNING_SEED, signing_keys),
+            recovery_document_has_passphrase=not passphrases,
+            component_id_prefix=prefix,
+        )
+    }
 
 
 def with_codes(inputs: RenderInputs, count: int) -> RenderInputs:
@@ -447,17 +504,6 @@ def sides(rect):
     return rect.x_mm, rect.y_mm, rect.width_mm, rect.height_mm
 
 
-def assert_matches_plan(inputs: RenderInputs, result: RenderResult) -> None:
-    """The finished PDF shows its inputs, and planning alone tells what is in it."""
-    assert inputs.page_size is not None
-    validate_rendered_pdf_document(
-        inputs=inputs,
-        result=result,
-        document_label=f"{inputs.design_name} {inputs.doc_type} {inputs.page_size.name}",
-    )
-    assert plan_document_summary(inputs) == result.document_summary
-
-
 def assert_page_roles(inputs: RenderInputs, layout: LayoutReport, codes: int | None = None) -> None:
     """Check page roles and the position of each planned element on the same print."""
     design, kind, size = inputs.design_name, inputs.doc_type, inputs.page_size
@@ -584,6 +630,10 @@ class LaidOut:
     inputs: RenderInputs
     plan: DirectPdfDocumentPlan
 
+    @property
+    def report(self) -> LayoutReport:
+        return build_direct_layout_report(self.plan.page_plans)
+
     def page(self, number: int = 1) -> list[PaintPlan]:
         return list(self.plan.page_plans[number - 1].plans)
 
@@ -631,7 +681,6 @@ __all__ = [
     "ROWS",
     "STYLES",
     "SampleCopies",
-    "assert_matches_plan",
     "assert_page_roles",
     "assert_printed_elements",
     "changed_design",
@@ -640,6 +689,7 @@ __all__ = [
     "has_no_element",
     "ink_outside",
     "inside",
+    "inventory_context",
     "lay_out",
     "lay_out_document",
     "layout_faults",
@@ -649,6 +699,7 @@ __all__ = [
     "place",
     "plain",
     "plan_elements",
+    "printed_pages",
     "render_elements",
     "sample_document",
     "shard_layouts",

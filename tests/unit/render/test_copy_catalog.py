@@ -16,11 +16,10 @@
 
 import pytest
 
-from ethernity.crypto.sharding import KEY_TYPE_PASSPHRASE, KEY_TYPE_SIGNING_SEED, ShardPayload
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
-from ethernity.render.recovery_kit_index import build_recovery_kit_index_inventory_rows
 from ethernity.render.recovery_meta import RecoveryMeta, build_recovery_meta
 from ethernity.render.types import ShardPosition
+from tests.support.documents import inventory_context
 from tests.support.samples import SHARD_KINDS
 
 UPDATE = {"origin": {"kind": "extension", "extension_index": 2}}
@@ -205,8 +204,8 @@ def test_no_sheet_names_shards_that_do_not_exist(subtests) -> None:
         ("recovery", UPDATE, None),
         ("recovery", {}, printed),
         ("recovery", REBUILT, printed),
-        ("kit_index", _inventory(), None),
-        ("kit_index", {**_inventory(), **REBUILT}, None),
+        ("kit_index", inventory_context(), None),
+        ("kit_index", {**inventory_context(), **REBUILT}, None),
     ):
         with subtests.test(doc_type=doc_type, context=context):
             copy = build_copy_bundle(doc_type=doc_type, context=context, recovery_meta=meta)
@@ -221,7 +220,7 @@ def test_backup_with_shards_keeps_them_apart(subtests) -> None:
         with subtests.test(prefix=prefix, signing_keys=signing_keys):
             index = build_copy_bundle(
                 doc_type="kit_index",
-                context=_inventory(passphrases=2, signing_keys=signing_keys, prefix=prefix),
+                context=inventory_context(passphrases=2, signing_keys=signing_keys, prefix=prefix),
             )
             assert index["footer_guidance"] == "Keep apart from recovery document and shards"
             assert "Keep the list apart from the shards and the recovery document." in str(
@@ -354,38 +353,6 @@ def test_copy_refuses_unknown_documents_and_partial_shard_positions(build):
 
 def _update(mode: str, *, index: int = 2) -> dict[str, object]:
     return {"origin": {"kind": "extension", "extension_index": index, "update_mode": mode}}
-
-
-def _shards(key_type: str, count: int) -> list[ShardPayload]:
-    return [
-        ShardPayload(
-            share_index=index,
-            threshold=1,
-            share_count=count,
-            key_type=key_type,
-            share=b"s" * 16,
-            secret_len=16,
-            doc_hash=b"d" * 32,
-            sign_pub=b"p" * 32,
-            signature=b"g" * 64,
-        )
-        for index in range(1, count + 1)
-    ]
-
-
-def _inventory(
-    *, passphrases: int = 0, signing_keys: int = 0, prefix: str = ""
-) -> dict[str, object]:
-    """List the printed documents as the backup run does."""
-
-    return {
-        "inventory_rows": build_recovery_kit_index_inventory_rows(
-            shard_payloads=_shards(KEY_TYPE_PASSPHRASE, passphrases),
-            signing_key_shard_payloads=_shards(KEY_TYPE_SIGNING_SEED, signing_keys),
-            recovery_document_has_passphrase=not passphrases,
-            component_id_prefix=prefix,
-        )
-    }
 
 
 def _recovery_meta(

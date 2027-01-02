@@ -15,25 +15,16 @@ from pypdf import PdfReader
 from scripts import render_visual_baselines as baselines
 
 from ethernity.encoding.fallback_text import split_fallback_line_label
-from tests.support.documents import assert_matches_plan, assert_page_roles, layout_faults
+from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.documents import assert_page_roles, layout_faults
 from tests.support.samples import A4, A5, PAPERS, SHARD_KINDS, TYPED_KINDS, every_document
 
 SAMPLES = baselines.discover_design_cases()
 
-REFERENCE = Path(__file__).parents[1] / "fixtures" / "render" / "original-designs"
+# Every original A4 reference has been superseded. The originals remain historical fixtures.
+REFERENCE = Path(__file__).parents[1] / "fixtures" / "render" / "revised-designs"
 MANIFEST = json.loads((REFERENCE / "manifest.json").read_text())
-REVISED = REFERENCE.parent / "revised-designs"
-REVISIONS = json.loads((REVISED / "manifest.json").read_text())
-CASES = {
-    f"{case}-{MANIFEST['paper']}": (REFERENCE, case, page_count, MANIFEST["scale"])
-    for case, page_count in MANIFEST["cases"].items()
-}
-CASES.update(
-    {
-        case: (REVISED, case, page_count, REVISIONS["scale"])
-        for case, page_count in REVISIONS["cases"].items()
-    }
-)
+CASES = MANIFEST["cases"]
 
 
 def test_every_design_document_and_paper_is_checked():
@@ -43,16 +34,21 @@ def test_every_design_document_and_paper_is_checked():
     }
     assert registered == expected
     assert len(registered) == len(SAMPLES)
-    assert CASES.keys() <= {"-".join(key) for key in registered}
     # Every design has approved A4 artwork. These three have references on every paper.
-    assert REVISIONS["cases"].keys() == {
+    assert CASES.keys() == {
         f"{design}-{kind}-{paper}"
         for design, kind, paper in expected
         if paper == "A4" or design in ("archive", "ledger", "maritime")
     }
 
 
-@pytest.mark.parametrize("case", SAMPLES, ids=lambda c: c.case_id)
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(case, marks=pytest.mark.xdist_group(case.design), id=case.case_id)
+        for case in SAMPLES
+    ],
+)
 def test_supported_document(tmp_path, printed_sample, case):
     design, kind, paper = case.design, case.doc_type, case.paper_size
     sample = printed_sample(design, kind, paper)
@@ -82,7 +78,9 @@ def test_supported_document(tmp_path, printed_sample, case):
     layout = sample.result.layout_report
     assert layout is not None
     assert layout_faults(layout) == []
-    assert_matches_plan(sample.inputs, sample.result)
+    validate_rendered_pdf_document(
+        inputs=sample.inputs, result=sample.result, document_label=case.case_id
+    )
     _brings_its_fonts(sample.path)
     _assert_design_details(case, sample, rendered)
     if kind in ("recovery", "kit_index") and sample.inputs.page_size in (A4, A5):
@@ -204,12 +202,11 @@ def _assert_copy_order(sample):
 
 
 def _assert_artwork(tmp_path, path, case):
-    reference_root, stem, page_count, scale = CASES[case]
     with pdfium.PdfDocument(str(path)) as pdf:
-        assert len(pdf) == page_count
+        assert len(pdf) == CASES[case]
         for index, page in enumerate(pdf, 1):
-            actual = page.render(scale=scale).to_pil().convert("RGB")
-            with Image.open(reference_root / f"{stem}-{index}.webp") as reference:
+            actual = page.render(scale=MANIFEST["scale"]).to_pil().convert("RGB")
+            with Image.open(REFERENCE / f"{case}-{index}.webp") as reference:
                 assert actual.size == reference.size
                 diff = ImageChops.difference(actual, reference.convert("RGB"))
             channels = diff.split()

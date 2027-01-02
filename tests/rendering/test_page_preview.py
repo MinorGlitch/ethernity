@@ -1,27 +1,20 @@
 """Compare desk preview geometry with the finished PDF, independent of the layout engine."""
 
-from dataclasses import replace
-
 import pypdfium2 as pdfium
 import pytest
-from pypdf import PdfReader
 
 from ethernity.app.desk.printing.page_sketch import PrintedDocument, page_sketch
-from ethernity.page_sizes import PAPER_SIZES
 from ethernity.render.backend_dispatch import render_frames_to_pdf
-from ethernity.render.types import DocumentOrigin, ShardPosition
-from tests.support.documents import document, with_codes
-from tests.support.samples import SHARD_KINDS
+from tests.support.documents import PrintedSample, document
+from tests.support.samples import A5, SHARD_KINDS
 
-SHEET = ShardPosition(index=1, total=3, threshold=2)
-# Each document as tests.support.documents prints it, and the name it has in the design files.
-DOCUMENTS: dict[str, PrintedDocument] = {
-    "main": PrintedDocument("backup"),
-    "recovery": PrintedDocument("guide"),
-    "kit_index": PrintedDocument("inventory"),
-    "shard": PrintedDocument("sheet", sheet=SHEET),
-    "signing_key_shard": PrintedDocument("signing_sheet", sheet=SHEET),
-    "kit": PrintedDocument("kit"),
+KINDS = {
+    "main": "backup",
+    "recovery": "guide",
+    "kit_index": "inventory",
+    "shard": "sheet",
+    "signing_key_shard": "signing_sheet",
+    "kit": "kit",
 }
 
 
@@ -38,26 +31,27 @@ DOCUMENTS: dict[str, PrintedDocument] = {
         ("forge", "signing_key_shard", "A4"),
     ],
 )
-def test_preview_matches_printed_pages(tmp_path, design, name, paper):
-    inputs = document(tmp_path, design, name, paper=PAPER_SIZES[paper])
-    if name == "kit":
-        inputs = replace(inputs, origin=DocumentOrigin(kind="recovery_kit"))
-    shown = DOCUMENTS[name]
-    if name in ("main", "kit"):
-        count = sum(len(page_sketch(design, paper, shown, i).codes) for i in (1, 2))
-        inputs = with_codes(inputs, count)
-        shown = PrintedDocument(shown.kind, codes=count)
-    render_frames_to_pdf(inputs)
-    pages = PdfReader(inputs.output_path).pages
-    with pdfium.PdfDocument(inputs.output_path) as pdf:
-        for index, printed in enumerate(pages[:2]):
+def test_preview_matches_printed_pages(tmp_path, printed_sample, design, name, paper):
+    if name in SHARD_KINDS and paper == "A5":
+        # The preview shows an ordinary sheet. Extra fallback rows on the 900-byte
+        # artwork sample shrink the compact QR code to make room.
+        inputs = document(tmp_path, design, name, paper=A5)
+        sample = PrintedSample(inputs, render_frames_to_pdf(inputs))
+    else:
+        sample = printed_sample(design, name, paper)
+    count = len(sample.inputs.frames) if name in ("main", "kit") else None
+    shown = PrintedDocument(KINDS[name], codes=count, sheet=sample.inputs.shard)
+    with pdfium.PdfDocument(sample.path) as pdf:
+        for index, page in enumerate(pdf):
             preview = page_sketch(design, paper, shown, index + 1, len(pdf))
-            page = pdf[index]
             width, height = page.get_size()
             assert (preview.width_mm, preview.height_mm) == pytest.approx(
                 (width * 25.4 / 72, height * 25.4 / 72), abs=0.1
             )
-            assert preview.title in printed.extract_text()
+            if name == "kit" and index == len(pdf) - 1:
+                assert not preview.codes
+            else:
+                assert preview.title in sample.texts[index]
             images = page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE])
             for box, image in zip(preview.codes, images, strict=True):
                 left, bottom, right, top = image.get_bounds()

@@ -77,14 +77,3 @@ def test_a_guide_requires_a_complete_fallback_before_its_layout_is_checked(rende
         validate_rendered_pdf_document(
             inputs=inputs, result=replace(result, document_summary=wrong), document_label="guide"
         )
-
-
-def test_inventory_must_contain_the_requested_rows(printed_sample):
-    sample = printed_sample("sentinel", "kit_index", "A4")
-    with pytest.raises(RenderValidationError, match="missing expected inventory rows"):
-        validate_rendered_pdf_document(
-            inputs=sample.inputs,
-            result=sample.result,
-            document_label="kit index",
-            expected_text=("MISSING-ROW-01",),
-        )

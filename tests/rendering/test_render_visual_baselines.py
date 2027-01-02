@@ -272,6 +272,7 @@ def test_printability_requires_embedded_whole_page_and_physical_size_results(sub
     baselines.validate_qr_scans(MAIN, missing, strict_external_tools=False)
 
 
+@pytest.mark.xdist_group("forge")
 def test_guide_summary_must_account_for_every_line_and_section(printed_sample, subtests):
     sample = printed_sample("forge", "recovery", A4)
     result = sample.result

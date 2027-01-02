@@ -6,7 +6,7 @@ import json
 import re
 from contextlib import closing
 from dataclasses import replace
-from itertools import groupby, pairwise
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -34,7 +34,6 @@ from tests.support.samples import (
     LETTER,
     PAPERS,
     every_document,
-    paper_id,
 )
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -54,156 +53,105 @@ def surface():
         yield surface
 
 
-def _sample(design, kind, size):
-    inputs = sample_document(Path("not-written.pdf"), design, kind, size)
-    return [page.plans for page in lay_out_document(inputs).plan.page_plans]
-
-
-def _long(design, size):
-    """Plan a recovery document whose line numbers get longer page by page."""
-    inputs = sample_document(Path("not-written.pdf"), design, "recovery", size)
-    frame = replace(inputs.frames[1], data=b"q" * 30_000)
-    sections = (inputs.fallback_sections[0], FallbackSection("MAIN FRAME", frame))
-    inputs = replace(inputs, frames=(inputs.frames[0], frame), fallback_sections=sections)
-    return [page.plans for page in lay_out_document(inputs).plan.page_plans]
-
-
-def _columns(lines):
-    """Return the lines of a page by the column they are printed in."""
-    place = {}
-    for line in lines:
-        place.setdefault(round(line.words.rect.x_mm, 3), []).append(line)
-    return list(place.values())
-
-
 def _place(line):
     """Return the section of a line and the row it is printed in."""
     numbers = [int(part) for part in re.findall(r"\d+", line.key.split("-fallback-")[1])]
     return (numbers[0], numbers[1]) if len(numbers) == 3 else (0, numbers[0])
 
 
-def _widest(surface, text, style):
-    return max(
-        surface.measure_text_width(text.replace("0", digit), style) for digit in "0123456789"
-    )
+def _numbered_rows(page):
+    """Match the two pieces of each line in paint order, without decoding row coordinates."""
+    parts = {c.component_id: c for c in page.components if "-fallback-" in c.component_id}
+    return [
+        (parts[key.removesuffix("words") + "number"], words)
+        for key, words in parts.items()
+        if key.endswith("-words")
+    ]
 
 
-def _check_that_numbers_have_one_column_before_the_words(surface, pages):
-    for page in pages:
-        sizes = set()
-        named = any(plan.component_id.endswith("-head-number-name") for plan in page)
-        # Every column of a page keeps the room that the longest number of the page needs.
-        labels = (line.number.lines[0].text for line in lines_of(page) if line.number)
-        longest = max(labels, key=len, default="")
-        for column in _columns(lines_of(page)):
-            if column[0].number is None:
-                assert all(line.number is None for line in column)
-                continue
-            assert len({round(line.number.rect.x_mm, 6) for line in column}) == 1
-            assert len({round(line.number.rect.width_mm, 6) for line in column}) == 1
-            assert len({round(line.words.rect.right_mm, 6) for line in column}) == 1
-            for line in column:
-                label = line.number.lines[0]
-                assert re.fullmatch(r"\d{2,5}\.", label.text)
-                assert label.x_mm + label.width_mm == pytest.approx(line.number.rect.right_mm)
-                assert not line.number.layout.overflow and not line.words.layout.overflow
-                assert line.number.rect.right_mm < line.words.rect.x_mm
-                sizes.add(line.number.fit.style.size_pt)
-            style = column[0].number.fit.style
-            needed = _widest(surface, "0" * (len(longest) - 1) + ".", style)
-            width = column[0].number.rect.width_mm
-            assert width >= needed - NEAR_MM
-            assert named or width == pytest.approx(needed)
-        assert len(sizes) <= 1
+def _check_full_lines(rows):
+    """All but the last line of a frame fill the same number of whole groups."""
+    groups = set()
+    for (_, words), (following, _) in pairwise(rows):
+        if following.text_lines[0].text == "01.":
+            continue
+        (line,) = words.text_lines
+        groups.add(len(line.text.split()))
+        # On these monospaced lines, another group needs a space and four letters.
+        # Measure the actual print instead of fitting the alphabet again.
+        width = words.used_rect.width_mm
+        remaining = words.rect.width_mm - width
+        assert -NEAR_MM <= remaining < 5 * width / len(line.text) + MOST_SAFETY_MM
+    assert len(groups) <= 1
+    return groups
+
+
+def _check_columns(rows):
+    """Each column starts at one x position and has a constant pitch within a frame."""
+    columns = {}
+    pitches = []
+    for number, words in rows:
+        (label,), (line,) = number.text_lines, words.text_lines
+        assert re.fullmatch(r"\d{2,5}\.", label.text)
+        assert not number.overflow and not words.overflow
+        assert number.used_rect.right_mm == pytest.approx(number.rect.right_mm)
+        assert number.rect.right_mm < words.rect.x_mm
+        assert label.baseline_y_mm == pytest.approx(line.baseline_y_mm, abs=NEAR_MM)
+        column = columns.setdefault(round(words.rect.x_mm, 3), [])
+        if column and label.text != "01.":
+            pitches.append(line.baseline_y_mm - column[-1][1].text_lines[0].baseline_y_mm)
+        column.append((number, words))
+
+    assert len({number.font_size_pt for number, _ in rows}) <= 1
+    assert len({round(number.rect.width_mm, 6) for number, _ in rows}) <= 1
+    for column in columns.values():
+        assert len({round(number.rect.x_mm, 6) for number, _ in column}) == 1
+        assert len({round(words.rect.right_mm, 6) for _, words in column}) == 1
+    if pitches:
+        assert min(pitches) > 0
+        assert max(pitches) - min(pitches) < NEAR_MM
 
 
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("recovery",), papers=(A4, A5)))
-def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(
-    design, kind, size, surface
-):
-    pages = _long(design, size)
+def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, kind, size):
+    inputs = sample_document(Path("not-written.pdf"), design, kind, size)
+    frame = replace(inputs.frames[1], data=b"q" * 30_000)
+    sections = (inputs.fallback_sections[0], FallbackSection("MAIN FRAME", frame))
+    inputs = replace(inputs, frames=(inputs.frames[0], frame), fallback_sections=sections)
+    layout = lay_out_document(inputs).report
 
-    digits = [
-        max((len(line.number.lines[0].text) - 1 for line in lines_of(page)), default=0)
-        for page in pages
-    ]
+    digits = set()
+    for page in layout.pages:
+        rows = _numbered_rows(page)
+        assert _check_full_lines(rows)
+        digits.add(max(len(label.text_lines[0].text) - 1 for label, _ in rows))
     assert 2 == min(digits) < max(digits)
-    assert _pages_with_full_lines(surface, pages) == len(pages)
 
 
-# Groups in a full line of Forge's two columns, beside numbers of two and of three digits.
-FORGE_GROUPS = {A4: {2: 10, 3: 9}, LETTER: {2: 10, 3: 10}}
-
-
-@pytest.mark.parametrize("size", FORGE_GROUPS, ids=paper_id)
-def test_forge_columns_hold_their_groups_beside_short_and_long_numbers(size):
-    """The gap between the columns is as wide as leaves a tenth group its room on A4."""
-    pages = _sample("forge", "recovery", size)
-
-    groups = {}
-    for page in pages:
-        lines = lines_of(page)
-        full = [first for first, second in pairwise(lines) if _place(first)[0] == _place(second)[0]]
-        digits = max((len(line.number.lines[0].text) - 1 for line in lines), default=0)
-        groups.setdefault(digits, set()).update(
-            len(line.words.lines[0].text.split()) for line in full
-        )
-
-    assert groups == {digits: {count} for digits, count in FORGE_GROUPS[size].items()}
-
-
-def _pages_with_full_lines(surface, pages):
-    """Check each page that has a line with a line after it, and return how many there are.
-
-    Such a line is full: it has the groups that fit its words, and one more would not fit.
-    The words of a page have one width, beside the longest number of that page.
-    """
-    checked = 0
-    for page in pages:
-        lines = lines_of(page)
-        full = [first for first, second in pairwise(lines) if _place(first)[0] == _place(second)[0]]
-        if not full:
-            continue
-        style = full[0].words.fit.style
-        wide = max(ZBASE32_ALPHABET, key=lambda letter: surface.measure_text_width(letter, style))
-        counts = {len(line.words.lines[0].text.split()) for line in full}
-        room = min(line.words.rect.width_mm for line in lines)
-
-        def printed(count, wide=wide, style=style):
-            return surface.measure_text_width(" ".join([wide * 4] * count), style)
-
-        assert len(counts) == 1
-        assert printed(max(counts)) <= room
-        assert printed(max(counts) + 1) > room - MOST_SAFETY_MM
-        checked += 1
-    return checked
-
-
-def _check_that_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(pages):
-    for page in pages:
-        pitches = []
-        for column in _columns(lines_of(page)):
-            for line in column:
-                if line.number is not None:
-                    number, words = line.number.lines[0], line.words.lines[0]
-                    assert number.baseline_y_mm == pytest.approx(words.baseline_y_mm, abs=NEAR_MM)
-            for _, section in groupby(column, key=lambda line: _place(line)[0]):
-                for upper, lower in pairwise(section):
-                    rows = _place(lower)[1] - _place(upper)[1]
-                    fall = lower.words.lines[0].baseline_y_mm - upper.words.lines[0].baseline_y_mm
-                    pitches.append(fall / rows)
-        assert max(pitches, default=0) - min(pitches, default=0) < NEAR_MM
+# Full groups beside numbers of two and three digits in Forge's two columns.
+FORGE_GROUPS = {A4: {2: {10}, 3: {9}}, LETTER: {2: {10}, 3: {10}}}
 
 
 @pytest.mark.parametrize("design,kind,size", TYPED_LAYOUTS)
 def test_lines_of_a_document_keep_their_columns_their_length_and_their_pitch(
-    design, kind, size, surface
+    printed_sample, design, kind, size
 ):
-    pages = _sample(design, kind, size)
-
-    _check_that_numbers_have_one_column_before_the_words(surface, pages)
-    assert _pages_with_full_lines(surface, pages)
-    _check_that_lines_stand_on_one_baseline_with_their_numbers_at_one_pitch(pages)
+    sample = printed_sample(design, kind, size)
+    groups = {}
+    for page in sample.result.layout_report.pages:
+        rows = _numbered_rows(page)
+        _check_columns(rows)
+        # A heading can need a wider column than the longest printed number.
+        if rows and not any(key.endswith("-head-number-name") for key in page.component_ids):
+            widest = max(label.used_rect.width_mm for label, _ in rows)
+            assert rows[0][0].rect.width_mm == pytest.approx(widest)
+        full = _check_full_lines(rows)
+        if full:
+            digits = max(len(label.text_lines[0].text) - 1 for label, _ in rows)
+            groups.setdefault(digits, set()).update(full)
+    assert groups
+    if design == "forge" and kind == "recovery" and size in FORGE_GROUPS:
+        assert groups == FORGE_GROUPS[size]
 
 
 # The papers on which Sentinel prints a rule under each row of its first page.
@@ -214,14 +162,15 @@ RULED = (A4, LETTER)
     "design,kind,size", every_document(designs=("sentinel",), kinds=("recovery",), papers=RULED)
 )
 def test_line_stands_in_the_middle_between_the_rules_of_its_row(design, kind, size, surface):
-    pages = _sample(design, kind, size)
+    inputs = sample_document(Path("not-written.pdf"), design, kind, size)
+    first = lay_out_document(inputs).page()
 
     rules = {
         plan.component_id.removesuffix("-rule"): plan.rect
-        for plan in pages[0]
+        for plan in first
         if plan.component_id.endswith("-rule")
     }
-    lines = lines_of(pages[0])
+    lines = lines_of(first)
     assert len(lines) > 3
     for upper, lower in pairwise(lines):
         if _place(upper)[0] != _place(lower)[0]:

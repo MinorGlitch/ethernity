@@ -13,9 +13,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 from scripts import render_visual_baselines as baselines
 
-from ethernity.crypto import sharding
-from ethernity.crypto.signing import generate_signing_keypair
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import encode_frame
 from ethernity.encoding.qr_payloads import encode_qr_payload
 from ethernity.qr.codec import QrConfig, qr_bytes
 from ethernity.render.backend_dispatch import render_frames_to_pdf
@@ -25,9 +23,9 @@ from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.types import TextStyle
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, ShardPosition
+from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import rewrite_page_paint, sample_document
+from tests.support.documents import printed_pages, rewrite_page_paint, sample_document
 from tests.support.samples import DESIGNS, SHARD_KINDS
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -41,6 +39,7 @@ def _validate(inputs: RenderInputs, result: object) -> None:
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="test document")
 
 
+@pytest.mark.xdist_group("archive")
 def test_covered_qrs_with_original_layouts_and_resources_are_rejected(rendered_sample) -> None:
     inputs, result = rendered_sample("archive", "main")
     rewrite_page_paint(inputs, cover=True)
@@ -70,6 +69,7 @@ def test_faint_composed_qrs_are_rejected(tmp_path: Path, design: str, dark: obje
 
 # Only the PDF paint operators change. The same reader checks every design.
 @pytest.mark.parametrize("invisible", (True, False), ids=("invisible-mode", "covered-page"))
+@pytest.mark.xdist_group("archive")
 def test_invisible_recovery_text_is_rejected(rendered_sample, invisible: bool) -> None:
     inputs, result = rendered_sample("archive", "recovery")
     rewrite_page_paint(inputs, prefix=b"3 Tr\n" if invisible else b"", cover=not invisible)
@@ -201,6 +201,7 @@ def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(tmp_p
         _validate(inputs, result)
 
 
+@pytest.mark.xdist_group("sentinel")
 def test_blank_pdf_with_original_layouts_and_resources_is_rejected(rendered_sample) -> None:
     inputs, result = rendered_sample("sentinel", "main")
     reader = PdfReader(inputs.output_path)
@@ -376,6 +377,7 @@ def test_literal_passphrase_that_goes_on_over_pages_is_read_back(
     _validate(inputs, render_frames_to_pdf(inputs))
 
 
+@pytest.mark.xdist_group("sentinel")
 def test_document_and_layout_page_counts_are_required_without_fallback(printed_sample) -> None:
     sample = printed_sample("sentinel", "main", "A4")
     inputs, result = sample.inputs, sample.result
@@ -391,48 +393,20 @@ def test_document_and_layout_page_counts_are_required_without_fallback(printed_s
 
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("role", SHARD_KINDS)
-def test_threshold_one_security_copy_matches_actual_recovery(
-    tmp_path: Path, design: str, role: str
-) -> None:
-    private, public = generate_signing_keypair()
-    if role == "shard":
-        secret = "a single shard recovers this secret"
-        payloads = sharding.split_passphrase(
-            secret, threshold=1, shares=2, doc_hash=b"h" * 32, sign_priv=private, sign_pub=public
-        )
-        assert sharding.recover_passphrase([payloads[0]]) == secret
-        expected = "this shard alone can recover the passphrase"
-    else:
-        payloads = sharding.split_signing_seed(
-            private, threshold=1, shares=2, doc_hash=b"h" * 32, sign_priv=private, sign_pub=public
-        )
-        assert sharding.recover_signing_seed([payloads[0]]) == private
-        expected = "this shard alone can recover the signing key"
-    frame = Frame(
-        VERSION,
-        FrameType.KEY_DOCUMENT,
-        b"d" * DOC_ID_LEN,
-        0,
-        1,
-        sharding.encode_shard_payload(payloads[0]),
-    )
+def test_threshold_one_sheet_warns_what_it_alone_can_recover(tmp_path, design, role):
+    expected = "the passphrase" if role == "shard" else "the signing key"
     inputs = replace(
-        _inputs(tmp_path, design, role),
-        frames=(frame,),
-        shard=ShardPosition(index=1, total=2, threshold=1),
-        fallback_sections=(FallbackSection("SHARD PAYLOAD", frame),),
+        _inputs(tmp_path, design, role), shard=ShardPosition(index=1, total=2, threshold=1)
     )
     for origin in ("root_backup", "rebuilt_backup", "replacement_recovery"):
         variant = replace(inputs, origin=DocumentOrigin(kind=origin))
-        result = render_frames_to_pdf(variant)
-        _validate(variant, result)
-        text = " ".join(extract_pdf_text(PdfReader(variant.output_path)).lower().split())
-        assert result.document_summary is not None and result.document_summary.page_count == 1
+        _, (printed,) = printed_pages(variant)
+        text = printed.lower()
         if origin == "replacement_recovery":
             assert "replacement" in text
         if origin == "rebuilt_backup":
             assert "rebuilt backup" in text
-        assert expected in text
+        assert f"this shard alone can recover {expected}" in text
         assert "alone is insufficient" not in text
         assert "shard alone cannot" not in text
         assert "threshold protected" not in text

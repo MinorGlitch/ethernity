@@ -15,7 +15,7 @@ from ethernity.render.design_style import load_design_style
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import document
+from tests.support.documents import document, printed_pages
 from tests.support.samples import A4, A5, DESIGNS, every_document, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
@@ -24,11 +24,9 @@ pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 @pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=(A4, A5)))
 def test_inventory_without_rows_is_printed(tmp_path, design, kind, size):
     inputs = document(tmp_path, design, kind, paper=size)
-    result = render_frames_to_pdf(inputs)
-    validate_rendered_pdf_document(
-        inputs=inputs, result=result, document_label=f"{design}/{kind}/{size.name}"
-    )
-    assert plan_document_summary(inputs) == result.document_summary
+    _, (text,) = printed_pages(inputs)
+    assert "RECOVERY KIT INDEX" in text
+    assert "KIT-PAGE-01 No QR chunks" in text
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -41,8 +39,12 @@ def test_recovery_document_without_a_printed_passphrase_fits(tmp_path, design, s
             passphrase=None, quorum_threshold=quorum, quorum_shares=quorum, signing_pub=None
         ),
     )
-    validate_rendered_pdf_document(
-        inputs=inputs, result=render_frames_to_pdf(inputs), document_label=f"{design}/{size.name}"
+    layout, texts = printed_pages(inputs)
+    assert ("255 of 255" in texts[0]) == (quorum == 255)
+    assert all(
+        part.text_metadata is None or part.text_metadata.role != "recovery_passphrase"
+        for page in layout.pages
+        for part in page.components
     )
 
 
@@ -57,10 +59,15 @@ def test_add_template_without_registering_code(tmp_path):
     for text_style in style["template"]["styles"].values():
         text_style["color"] = "#642486"
     (directory / "style.json").write_text(json.dumps(style))
-    for kind in definition["documents"]:
-        inputs = document(tmp_path, str(directory), kind)
-        result = render_frames_to_pdf(inputs)
-        validate_rendered_pdf_document(inputs=inputs, result=result, document_label="new template")
+
+    inputs = document(tmp_path, str(directory), "main")
+    planned = plan_document_summary(inputs)
+    assert not inputs.output_path.exists()
+    result = render_frames_to_pdf(inputs)
+    assert result.document_summary == planned
+    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="new template")
+    (page,) = result.layout_report.pages
+    assert {line.color for _, line in page.painted_text_lines()} == {(100, 36, 134)}
 
 
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)

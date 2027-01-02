@@ -81,6 +81,8 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
     request = GeneratedRecoveryCheckRequest((pdf, sheet), expected_head_doc_hash=fingerprint)
 
     pages = [page.images for page in PdfReader(pdf).pages]
+    (planned_backup,) = (doc for doc in count.plan.documents if doc.kind == "backup")
+    assert planned_backup.codes == sum(len(images) for images in pages)
     assert len(pages) > 1
     for number in (0, len(pages) - 1):
         answer = check_page(_page(pdf, number, tmp_path / "page.pdf"), request)

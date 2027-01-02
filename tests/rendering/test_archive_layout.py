@@ -3,12 +3,9 @@
 from dataclasses import replace
 
 import pytest
-from pypdf import PdfReader
 
-from ethernity.render.backend_dispatch import plan_document_summary, render_frames_to_pdf
 from ethernity.render.types import FallbackSection
-from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import sample_document
+from tests.support.documents import lay_out_document, layout_faults, printed_pages, sample_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -39,30 +36,24 @@ def test_archive_partial_pages_keep_full_grid_positions(
     count = capacity * 2 + columns + 1
     frames = tuple(replace(inputs.frames[0], index=i, total=count) for i in range(count))
     inputs = replace(inputs, frames=frames, qr_payloads=tuple(f"code-{i}" for i in range(count)))
-    result = render_frames_to_pdf(inputs)
-    assert plan_document_summary(inputs) == result.document_summary
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive grid")
-    first, full, partial = [qr_rects(page) for page in result.layout_report.pages[:3]]
+    if kind == "main":
+        layout, pages = printed_pages(inputs)
+        assert_instructions_above_divider(layout.pages[0])
+        assert "Scan every QR code" in pages[0]
+        assert "type every line of the recovery document" in pages[0]
+        assert all("Scan every QR code" not in text for text in pages[1:])
+    else:
+        layout = lay_out_document(inputs).report
+        assert layout_faults(layout) == []
+    first, full, partial = [qr_rects(page) for page in layout.pages[:3]]
     assert len(first) == len(full) == capacity
     assert partial == full[: columns + 1]
     assert len({round(rect.x_mm, 3) for rect in first}) == columns
     assert len({round(rect.y_mm, 3) for rect in first}) == capacity // columns
     assert all(rect.width_mm >= min_qr_mm - 0.01 for rect in (*first, *full, *partial))
 
-    short = replace(
-        inputs,
-        output_path=tmp_path / "short.pdf",
-        frames=frames[:2],
-        qr_payloads=inputs.qr_payloads[:2],
-    )
-    short_result = render_frames_to_pdf(short)
-    assert qr_rects(short_result.layout_report.pages[0]) == first[:2]
-    if kind == "main":
-        assert_instructions_above_divider(result.layout_report.pages[0])
-        pages = [(p.extract_text() or "") for p in PdfReader(inputs.output_path).pages]
-        assert "Scan every QR code" in pages[0]
-        assert "type every line of the recovery document" in pages[0]
-        assert all("Scan every QR code" not in text for text in pages[1:])
+    short = replace(inputs, frames=frames[:2], qr_payloads=inputs.qr_payloads[:2])
+    assert qr_rects(lay_out_document(short).report.pages[0]) == first[:2]
 
 
 @pytest.mark.parametrize("paper,min_qr_mm", (("A4", 60), ("LETTER", 56), ("A5", 50)))
@@ -75,20 +66,17 @@ def test_archive_sheets_use_the_available_qr_area(tmp_path, paper, min_qr_mm, ki
     inputs = replace(
         inputs, frames=(frame,), fallback_sections=(FallbackSection("SHARD PAYLOAD", frame),)
     )
-    result = render_frames_to_pdf(inputs)
-    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="Archive sheet")
-    assert len(result.layout_report.pages) == 1
-    qr = qr_rects(result.layout_report.pages[0])
+    layout, (text,) = printed_pages(inputs)
+    qr = qr_rects(layout.pages[0])
     assert len(qr) == 1
     assert qr[0].width_mm >= min_qr_mm
-    text = PdfReader(inputs.output_path).pages[0].extract_text() or ""
     assert "Shard 1 of 3" not in text
     assert "Signing key shard 1 of 3" not in text
     assert "RAW TEXT FALLBACK" not in text
     assert "MANUAL FALLBACK" not in text
     assert "SHARD PAYLOAD" in text
     assert "This shard alone cannot recover" in text
-    components = result.layout_report.pages[0].components
+    components = layout.pages[0].components
     fallback = next(c.rect for c in components if c.component_id.endswith("-sheet-panel"))
     contents = [
         c for c in components if "-fallback-" in c.component_id and c.component_type == "text"
