@@ -34,24 +34,6 @@ class TestReleaseResources(unittest.TestCase):
             },
         )
 
-    def test_source_manifest_includes_build_sources_and_release_fixture(self) -> None:
-        self.assertEqual(
-            (PROJECT_ROOT / "MANIFEST.in").read_text(encoding="utf-8").splitlines(),
-            [
-                "include tooling/__init__.py",
-                "include tooling/release_resources.py",
-                (
-                    "include browser/package.json browser/package-lock.json "
-                    "browser/build.mjs browser/README.md"
-                ),
-                "recursive-include browser/src *.js",
-                (
-                    "recursive-include tests/fixtures/v1_2/extension_golden/base64/"
-                    "gzip_replacement_chain/chain *.pdf"
-                ),
-            ],
-        )
-
     def test_expected_source_entries_ignores_python_cache_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             package_root = Path(temp_dir) / "src" / "ethernity"
@@ -109,26 +91,6 @@ class TestReleaseResources(unittest.TestCase):
                 {"module.py", "resources/config.toml"},
             )
 
-    def test_sdist_package_entries_returns_relative_package_paths(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            source_root = temp_path / "sample-1.0.0" / "src" / "ethernity"
-            source_root.mkdir(parents=True)
-            (source_root / "module.py").write_text("x = 1\n", encoding="utf-8")
-            (source_root / "resources").mkdir()
-            (source_root / "resources" / "config.toml").write_text(
-                "name='x'\n",
-                encoding="utf-8",
-            )
-            sdist_path = temp_path / "sample-1.0.0.tar.gz"
-            with tarfile.open(sdist_path, "w:gz") as archive:
-                archive.add(temp_path / "sample-1.0.0", arcname="sample-1.0.0")
-
-            self.assertEqual(
-                set(_MODULE.sdist_package_sizes(sdist_path)),
-                {"module.py", "resources/config.toml"},
-            )
-
 
 @pytest.fixture
 def bundle_directory(tmp_path: Path) -> Path:
@@ -177,13 +139,25 @@ def test_bundle_check_ignores_non_html_resources(bundle_directory: Path) -> None
     _MODULE.require_kit_bundles(bundle_directory)
 
 
-def _write_package(path: Path, entries: dict[str, bytes]) -> None:
+def _write_package(path: Path, entries: dict[str, bytes], problem: str | None) -> None:
     if path.suffix == ".whl":
         with zipfile.ZipFile(path, "w") as archive:
             for name, data in entries.items():
                 archive.writestr(f"ethernity/{name}", data)
     else:
         with tarfile.open(path, "w:gz") as archive:
+            for source in (
+                "tooling/__init__.py",
+                "tooling/release_resources.py",
+                "browser/src",
+                "browser/package.json",
+                "browser/package-lock.json",
+                "browser/README.md",
+                "browser/build.mjs",
+                "tests/fixtures/v1_2/extension_golden/base64/gzip_replacement_chain/chain",
+            ):
+                if source != problem:
+                    archive.add(PROJECT_ROOT / source, arcname=f"sample-1.0/{source}")
             for name, data in entries.items():
                 member = tarfile.TarInfo(f"sample-1.0/src/ethernity/{name}")
                 member.size = len(data)
@@ -201,6 +175,7 @@ def _write_package(path: Path, entries: dict[str, bytes]) -> None:
         (".whl", "source_missing"),
         (".tar.gz", None),
         (".tar.gz", "small"),
+        (".tar.gz", "browser/build.mjs"),
     ],
 )
 def test_archive_uses_bundle_policy(
@@ -227,7 +202,7 @@ def test_archive_uses_bundle_policy(
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text("name='x'\n", encoding="utf-8")
     archive = tmp_path / f"sample{suffix}"
-    _write_package(archive, entries)
+    _write_package(archive, entries, problem)
     monkeypatch.setattr(
         sys, "argv", ["release_resources", "--package-root", str(package_root), str(archive)]
     )
@@ -239,6 +214,7 @@ def test_archive_uses_bundle_policy(
             "config": "missing: ethernity/resources/config/defaults.toml",
             "small": "too small",
             "extra": "unexpected",
+            "browser/build.mjs": "browser/build.mjs",
         }[problem]
         assert message in capsys.readouterr().err
 

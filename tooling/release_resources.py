@@ -112,20 +112,35 @@ def wheel_package_sizes(wheel_path: Path) -> dict[str, int]:
 
 
 def sdist_package_sizes(sdist_path: Path) -> dict[str, int]:
-    entries: dict[str, int] = {}
     with tarfile.open(sdist_path, "r:gz") as archive:
-        for member in archive.getmembers():
-            if not member.isfile():
-                continue
-            parts = PurePosixPath(member.name).parts
-            for index in range(len(parts) - 1):
-                if parts[index : index + 2] != ("src", "ethernity"):
-                    continue
-                relative_parts = parts[index + 2 :]
-                if relative_parts:
-                    entries[PurePosixPath(*relative_parts).as_posix()] = member.size
-                break
-    return entries
+        files = {
+            member.name.partition("/")[2]: member.size for member in archive if member.isfile()
+        }
+    # The source release must be usable to build the browser and run the recovery smoke test.
+    required = {
+        "tooling/__init__.py",
+        "tooling/release_resources.py",
+        "browser/build.mjs",
+        "browser/package.json",
+        "browser/package-lock.json",
+        "browser/README.md",
+    }
+    for pattern in (
+        "browser/src/**/*.js",
+        "tests/fixtures/v1_2/extension_golden/base64/gzip_replacement_chain/chain/**/*.pdf",
+    ):
+        sources = {p.relative_to(PROJECT_ROOT).as_posix() for p in PROJECT_ROOT.glob(pattern)}
+        if not sources:
+            raise ValueError(f"missing release sources: {pattern}")
+        required.update(sources)
+    missing = sorted(name for name in required if not files.get(name))
+    if missing:
+        raise ValueError(f"missing or empty source files: {', '.join(missing)}")
+    return {
+        name.removeprefix("src/ethernity/"): size
+        for name, size in files.items()
+        if name.startswith("src/ethernity/")
+    }
 
 
 def package_sizes(package_path: Path) -> dict[str, int]:
