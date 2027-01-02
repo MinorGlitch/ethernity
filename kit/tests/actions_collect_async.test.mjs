@@ -175,8 +175,8 @@ test("async main followups do not overwrite reset state", async () => {
   };
   document.authDocHashHex = null;
 
-  const pending = addPages(store.dispatch.bind(store), store.getState.bind(store));
-  resetAll(store.dispatch.bind(store));
+  const pending = addPages(store.dispatch, store.getState);
+  resetAll(store.dispatch);
   await pending;
 
   const finalState = store.getState();
@@ -214,11 +214,11 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
     const ciphertext = Uint8Array.of(8, 7, 6);
     const docHash = blake2b256(ciphertext);
     const docId = docHash.slice(0, 8);
-    await addPages(store.dispatch.bind(store), store.getState.bind(store), {
+    await addPages(store.dispatch, store.getState, {
       bytes: buildFrame({ frameType: FRAME_TYPE_MAIN, docId, data: ciphertext }),
     });
 
-    const authPending = addPages(store.dispatch.bind(store), store.getState.bind(store), {
+    const authPending = addPages(store.dispatch, store.getState, {
       bytes: buildFrame({
         frameType: FRAME_TYPE_AUTH,
         docId,
@@ -245,7 +245,7 @@ test("shard followups wait for pending AUTH before recovering a shard secret", a
       ),
     );
     const shardsPending = shardFrames.map((text) =>
-      addPages(store.dispatch.bind(store), store.getState.bind(store), { text }),
+      addPages(store.dispatch, store.getState, { text }),
     );
 
     release.resolve();
@@ -299,7 +299,7 @@ test("accepted pasted main frames clear stale recovered output", async () => {
   state.extractStatus = { lines: ["1 file(s) ready."], type: "ok" };
   state.decryptStatus = { lines: ["Recovery complete."], type: "ok" };
 
-  await addPages(store.dispatch.bind(store), store.getState.bind(store));
+  await addPages(store.dispatch, store.getState);
 
   const finalState = store.getState();
   assert.deepEqual(finalState.extractedFiles, []);

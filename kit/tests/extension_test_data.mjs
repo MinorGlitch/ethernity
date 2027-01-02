@@ -16,7 +16,7 @@ import { addFrame } from "../app/frames_apply.js";
 import { decodeFrame } from "../app/frames_protocol.js";
 import { encodeCbor } from "../lib/cbor.js";
 import { blake2b256 } from "../lib/blake2b.js";
-import { bytesToHex } from "../lib/bytes.js";
+import { bytesEqual, bytesToHex } from "../lib/bytes.js";
 import {
   createStore as createTestStore,
   buildFrame,
@@ -140,18 +140,20 @@ function createStore() {
   return createTestStore({ freshnessUnknownAcknowledged: true });
 }
 
-function documentFromPlaintext({ docId, ciphertextSeed, plaintext, signPub = ROOT_SIGN_PUB }) {
-  const docHash = blake2b256(ciphertextSeed);
-  const resolvedDocId = docId ?? docHash.slice(0, DOC_ID_LEN);
+function encryptedDocument(ciphertext, signPub = ROOT_SIGN_PUB) {
+  const docHash = blake2b256(ciphertext);
   return {
-    docId: resolvedDocId,
-    docIdHex: bytesToHex(resolvedDocId),
+    ciphertext,
     docHash,
     docHashHex: bytesToHex(docHash),
-    ciphertext: ciphertextSeed,
-    plaintext,
     authPayload: { version: 1, docHash, signPub, signature: SIGNATURE },
   };
+}
+
+function documentFromPlaintext({ docId, ciphertextSeed, plaintext, signPub }) {
+  const document = encryptedDocument(ciphertextSeed, signPub);
+  const resolvedDocId = docId ?? document.docHash.slice(0, DOC_ID_LEN);
+  return { ...document, docId: resolvedDocId, docIdHex: bytesToHex(resolvedDocId), plaintext };
 }
 
 function rootDocument(ciphertextByte, { signPub } = {}) {
@@ -173,6 +175,24 @@ function updateDocument(ciphertextByte, { index, root, parent = root, text, sign
     }),
     signPub,
   });
+}
+
+function storeWithUpdate(rootByte, updateByte, text) {
+  const store = createStore();
+  const state = store.getState();
+  state.agePassphrase = "pw";
+  const root = rootDocument(rootByte);
+  const update = updateDocument(updateByte, { index: 1, root, text });
+  addSingleFrameDocument(state, root);
+  addSingleFrameDocument(state, update);
+
+  function plaintextFor(ciphertext) {
+    if (bytesEqual(ciphertext, root.ciphertext)) return root.plaintext;
+    if (bytesEqual(ciphertext, update.ciphertext)) return update.plaintext;
+    throw new Error("unexpected ciphertext");
+  }
+
+  return { store, root, update, plaintextFor };
 }
 
 function addSingleFrameDocument(
@@ -229,9 +249,11 @@ export {
   buildExtensionFileEntry,
   buildDocument,
   createStore,
+  encryptedDocument,
   documentFromPlaintext,
   rootDocument,
   updateDocument,
+  storeWithUpdate,
   addSingleFrameDocument,
   docIdForCiphertext,
   verifiedSignature,

@@ -3,12 +3,7 @@ import { activeShardSetRecord } from "../app/shard_store.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { sha256 } from "@noble/hashes/sha2.js";
-
-import { extractFiles } from "../app/backup_document.js";
 import {
-  DOCUMENT_MAGIC,
-  LEGACY_BACKUP_DOCUMENT_VERSION,
   FRAME_TYPE_AUTH,
   FRAME_TYPE_KEY,
   MAX_FALLBACK_LINES,
@@ -24,27 +19,13 @@ import { encodeCbor } from "../lib/cbor.js";
 import { makeZip } from "../lib/zip.js";
 import {
   buildFrame,
-  concatBytes,
   createTestDocument,
   createTestShardSet,
-  encodeUvarint,
   ensureAtob,
   toUnpaddedBase64,
 } from "./protocol_test_data.mjs";
 
 ensureAtob();
-
-function buildBackupDocument(manifest, payload) {
-  const manifestBytes = encodeCbor(manifest);
-  return concatBytes([
-    Uint8Array.from(DOCUMENT_MAGIC),
-    encodeUvarint(LEGACY_BACKUP_DOCUMENT_VERSION),
-    encodeUvarint(manifestBytes.length),
-    manifestBytes,
-    encodeUvarint(payload.length),
-    payload,
-  ]);
-}
 
 function shardPayload(overrides = {}) {
   return {
@@ -82,63 +63,6 @@ function overlongVersionMap(deterministicBytes) {
   }
   throw new Error("unable to locate encoded version marker");
 }
-
-function buildDirectManifestEntries(files) {
-  return files.map((file) => [file.path, file.data.length, sha256(file.data), null]);
-}
-
-test("extractFiles supports stable-v1 direct manifest entries", async () => {
-  const files = [
-    { path: "docs/a.txt", data: new Uint8Array([1, 2, 3]) },
-    { path: "docs/b.txt", data: new Uint8Array([4, 5]) },
-  ];
-  const payload = concatBytes(files.map((file) => file.data));
-  const manifest = {
-    version: 1,
-    created: 1_700_000_000,
-    sealed: true,
-    seed: null,
-    input_origin: "file",
-    input_roots: [],
-    payload_codec: "raw",
-    path_encoding: "direct",
-    files: buildDirectManifestEntries(files),
-  };
-
-  const extracted = await extractFiles(buildBackupDocument(manifest, payload));
-  assert.equal(extracted.files.length, 2);
-  assert.equal(extracted.files[0].path, "docs/a.txt");
-  assert.deepEqual(Array.from(extracted.files[0].data), [1, 2, 3]);
-  assert.equal(extracted.files[1].path, "docs/b.txt");
-  assert.deepEqual(Array.from(extracted.files[1].data), [4, 5]);
-});
-
-test("extractFiles supports stable-v1 prefix_table manifest entries", async () => {
-  const aData = new Uint8Array([10, 11, 12]);
-  const bData = new Uint8Array([13]);
-  const manifest = {
-    version: 1,
-    created: 1_700_000_000,
-    sealed: true,
-    seed: null,
-    input_origin: "directory",
-    input_roots: ["docs"],
-    payload_codec: "raw",
-    path_encoding: "prefix_table",
-    path_prefixes: ["", "docs", "docs/sub"],
-    files: [
-      [1, "a.txt", aData.length, sha256(aData), null],
-      [2, "b.txt", bData.length, sha256(bData), null],
-    ],
-  };
-  const payload = concatBytes([aData, bData]);
-
-  const extracted = await extractFiles(buildBackupDocument(manifest, payload));
-  assert.deepEqual(
-    extracted.files.map((file) => file.path),
-    ["docs/a.txt", "docs/sub/b.txt"],
-  );
-});
 
 test("parsePages rejects nondeterministic AUTH CBOR payload", () => {
   const authPayload = {

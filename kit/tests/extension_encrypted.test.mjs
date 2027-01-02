@@ -1,25 +1,21 @@
 import { RecoveryError } from "../lib/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_CIPHERTEXT_BYTES, MAX_RECOVERY_DOCUMENTS, textEncoder } from "../app/constants.js";
+import { MAX_CIPHERTEXT_BYTES, MAX_RECOVERY_DOCUMENTS } from "../app/constants.js";
 import { recoverLatestFromEncryptedDocuments } from "../app/extensions/recovery.js";
-import { blake2b256 } from "../lib/blake2b.js";
 import { bytesToHex } from "../lib/bytes.js";
 import {
-  ROOT_SIGN_PUB,
   OTHER_SIGN_PUB,
   SIGNATURE,
-  buildRootPlaintext,
-  buildExtensionPlaintext,
+  rootDocument,
+  updateDocument,
+  encryptedDocument,
   documentFromPlaintext,
   verifiedSignature,
 } from "./extension_test_data.mjs";
 
 test("encrypted recovery refuses an unacknowledged latest version before decrypting", async () => {
-  const root = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x16),
-    plaintext: buildRootPlaintext([{ path: "a.txt", data: textEncoder.encode("root") }]),
-  });
+  const root = rootDocument(0x16);
   await assert.rejects(
     () =>
       recoverLatestFromEncryptedDocuments([root], "pw", () => assert.fail("unexpected decrypt"), {
@@ -31,24 +27,8 @@ test("encrypted recovery refuses an unacknowledged latest version before decrypt
 });
 
 test("browser encrypted recovery fails closed when a supplied document cannot decrypt", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x16),
-    plaintext: rootPlaintext,
-  });
-  const extension = {
-    docHash: blake2b256(Uint8Array.of(0x26)),
-    docHashHex: bytesToHex(blake2b256(Uint8Array.of(0x26))),
-    ciphertext: Uint8Array.of(0x26),
-    authPayload: {
-      version: 1,
-      docHash: blake2b256(Uint8Array.of(0x26)),
-      signPub: ROOT_SIGN_PUB,
-      signature: SIGNATURE,
-    },
-  };
+  const root = rootDocument(0x16);
+  const extension = encryptedDocument(Uint8Array.of(0x26));
 
   await assert.rejects(
     () =>
@@ -57,7 +37,7 @@ test("browser encrypted recovery fails closed when a supplied document cannot de
         "pw",
         async (ciphertext) => {
           if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) {
-            return rootPlaintext;
+            return root.plaintext;
           }
           throw new Error("damaged age payload");
         },
@@ -91,10 +71,7 @@ test("browser latest recovery rejects a failed scrypt preflight before any KDF w
 });
 
 test("browser latest recovery rejects an invalid supplied AUTH before any KDF work", async () => {
-  const document = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x71),
-    plaintext: buildRootPlaintext([{ path: "a.txt", data: textEncoder.encode("root") }]),
-  });
+  const document = rootDocument(0x71);
   let decryptCalls = 0;
   let verifyCalls = 0;
 
@@ -122,15 +99,7 @@ test("browser latest recovery rejects an invalid supplied AUTH before any KDF wo
 });
 
 test("browser latest recovery rejects mixed advertised authorities before any KDF work", async () => {
-  const plaintext = buildRootPlaintext([{ path: "a.txt", data: textEncoder.encode("root") }]);
-  const documents = [
-    documentFromPlaintext({ ciphertextSeed: Uint8Array.of(0x72), plaintext }),
-    documentFromPlaintext({
-      ciphertextSeed: Uint8Array.of(0x73),
-      plaintext,
-      signPub: OTHER_SIGN_PUB,
-    }),
-  ];
+  const documents = [rootDocument(0x72), rootDocument(0x73, { signPub: OTHER_SIGN_PUB })];
   let decryptCalls = 0;
   let verifyCalls = 0;
 
@@ -158,11 +127,7 @@ test("browser latest recovery rejects mixed advertised authorities before any KD
 });
 
 test("browser root-only recovery skips an unrelated document with invalid AUTH", async () => {
-  const rootPlaintext = buildRootPlaintext([{ path: "a.txt", data: textEncoder.encode("root") }]);
-  const root = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x74),
-    plaintext: rootPlaintext,
-  });
+  const root = rootDocument(0x74);
   const unrelated = documentFromPlaintext({
     ciphertextSeed: Uint8Array.of(0x75),
     plaintext: Uint8Array.of(0),
@@ -179,7 +144,7 @@ test("browser root-only recovery skips an unrelated document with invalid AUTH",
     async (ciphertext) => {
       decryptCalls += 1;
       assert.equal(bytesToHex(ciphertext), bytesToHex(root.ciphertext));
-      return rootPlaintext;
+      return root.plaintext;
     },
     {
       extensionTarget: { kind: "root", expectedHeadDocHashHex: root.docHashHex },
@@ -194,13 +159,7 @@ test("browser root-only recovery skips an unrelated document with invalid AUTH",
 });
 
 test("browser encrypted recovery rejects caller-supplied doc hash metadata", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x56),
-    plaintext: rootPlaintext,
-  });
+  const root = rootDocument(0x56);
   const tampered = {
     ...root,
     docHash: new Uint8Array(32).fill(0xaa),
@@ -209,7 +168,7 @@ test("browser encrypted recovery rejects caller-supplied doc hash metadata", asy
 
   await assert.rejects(
     () =>
-      recoverLatestFromEncryptedDocuments([tampered], "pw", async () => rootPlaintext, {
+      recoverLatestFromEncryptedDocuments([tampered], "pw", async () => root.plaintext, {
         verifySignature: verifiedSignature,
         extensionTarget: { kind: "root", expectedHeadDocHashHex: root.docHashHex },
       }),
@@ -245,41 +204,16 @@ test("browser encrypted recovery enforces its size caps before decrypting", asyn
 });
 
 test("browser encrypted recovery ignores later decrypt failures for an explicit index target", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x46),
-    plaintext: rootPlaintext,
-  });
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const ext1 = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x47),
-    plaintext: ext1Plaintext,
-  });
-  const ext2 = {
-    docHash: blake2b256(Uint8Array.of(0x48)),
-    docHashHex: bytesToHex(blake2b256(Uint8Array.of(0x48))),
-    ciphertext: Uint8Array.of(0x48),
-    authPayload: {
-      version: 1,
-      docHash: blake2b256(Uint8Array.of(0x48)),
-      signPub: ROOT_SIGN_PUB,
-      signature: SIGNATURE,
-    },
-  };
+  const root = rootDocument(0x46);
+  const ext1 = updateDocument(0x47, { index: 1, root, text: "one" });
+  const ext2 = encryptedDocument(Uint8Array.of(0x48));
 
   const result = await recoverLatestFromEncryptedDocuments(
     [root, ext2, ext1],
     "pw",
     async (ciphertext) => {
-      if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) return rootPlaintext;
-      if (bytesToHex(ciphertext) === bytesToHex(ext1.ciphertext)) return ext1Plaintext;
+      if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) return root.plaintext;
+      if (bytesToHex(ciphertext) === bytesToHex(ext1.ciphertext)) return ext1.plaintext;
       throw new Error("damaged age payload");
     },
     {
@@ -296,26 +230,8 @@ test("browser encrypted recovery ignores later decrypt failures for an explicit 
 });
 
 test("browser encrypted recovery reports selected doc hash decrypt failure", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x49),
-    plaintext: rootPlaintext,
-  });
-  const extensionCiphertext = Uint8Array.of(0x4a);
-  const extensionDocHash = blake2b256(extensionCiphertext);
-  const extension = {
-    docHash: extensionDocHash,
-    docHashHex: bytesToHex(extensionDocHash),
-    ciphertext: extensionCiphertext,
-    authPayload: {
-      version: 1,
-      docHash: extensionDocHash,
-      signPub: ROOT_SIGN_PUB,
-      signature: SIGNATURE,
-    },
-  };
+  const root = rootDocument(0x49);
+  const extension = encryptedDocument(Uint8Array.of(0x4a));
 
   await assert.rejects(
     () =>
@@ -323,7 +239,7 @@ test("browser encrypted recovery reports selected doc hash decrypt failure", asy
         [root, extension],
         "pw",
         async (ciphertext) => {
-          if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) return rootPlaintext;
+          if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) return root.plaintext;
           throw new Error("damaged age payload");
         },
         {
@@ -336,29 +252,13 @@ test("browser encrypted recovery reports selected doc hash decrypt failure", asy
 });
 
 test("browser root-only encrypted recovery ignores a supplied extension decrypt failure", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x1a),
-    plaintext: rootPlaintext,
-  });
-  const extension = {
-    docHash: blake2b256(Uint8Array.of(0x2a)),
-    docHashHex: bytesToHex(blake2b256(Uint8Array.of(0x2a))),
-    ciphertext: Uint8Array.of(0x2a),
-    authPayload: {
-      version: 1,
-      docHash: blake2b256(Uint8Array.of(0x2a)),
-      signPub: ROOT_SIGN_PUB,
-      signature: SIGNATURE,
-    },
-  };
+  const root = rootDocument(0x1a);
+  const extension = encryptedDocument(Uint8Array.of(0x2a));
 
   let decryptCalls = 0;
   const decrypt = async (ciphertext) => {
     decryptCalls += 1;
-    if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) return rootPlaintext;
+    if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) return root.plaintext;
     throw new Error("preflight-rejected document must not be decrypted");
   };
   decrypt.preflightBatch = () => ({

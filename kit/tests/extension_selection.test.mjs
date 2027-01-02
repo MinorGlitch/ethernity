@@ -4,7 +4,7 @@ import { textEncoder } from "../app/constants.js";
 import { recoverLatestFromPlaintextDocuments } from "../app/extensions/recovery.js";
 import { encodeCbor } from "../lib/cbor.js";
 import {
-  CHUNKING,
+  validExtensionHeaderMap,
   ROOT_DOC_ID,
   EXT1_DOC_ID,
   EXT2_DOC_ID,
@@ -78,11 +78,7 @@ test("browser recovery replays the latest supplied authenticated extension chain
 });
 
 test("browser recovery rejects silent latest without a freshness decision", async () => {
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x11),
-    plaintext: buildRootPlaintext([{ path: "a.txt", data: new TextEncoder().encode("root") }]),
-  });
+  const root = rootDocument(0x11);
 
   await assert.rejects(
     () => recoverLatestFromPlaintextDocuments([root], { verifySignature: verifiedSignature }),
@@ -91,19 +87,8 @@ test("browser recovery rejects silent latest without a freshness decision", asyn
 });
 
 test("trusted extension fingerprint binds the root signing key after complete replay", async () => {
-  const root = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x83),
-    plaintext: buildRootPlaintext([{ path: "a.txt", data: textEncoder.encode("root") }]),
-  });
-  const extension = documentFromPlaintext({
-    ciphertextSeed: Uint8Array.of(0x84),
-    plaintext: buildExtensionPlaintext({
-      index: 1,
-      parentDocHash: root.docHash,
-      rootDocHash: root.docHash,
-      files: [{ path: "a.txt", data: textEncoder.encode("updated") }],
-    }),
-  });
+  const root = rootDocument(0x83);
+  const extension = updateDocument(0x84, { index: 1, root, text: "updated" });
   for (const extensionTarget of [
     { kind: "latest", expectedHeadDocHashHex: extension.docHashHex },
     { kind: "doc_hash", docHashHex: extension.docHashHex },
@@ -142,36 +127,9 @@ test("sealed standalone fingerprint verifies backup identity without verifying i
 });
 
 test("browser recovery rejects stale latest chain when expected head differs", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x70),
-    plaintext: rootPlaintext,
-  });
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const ext1 = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x71),
-    plaintext: ext1Plaintext,
-  });
-  const ext2Plaintext = buildExtensionPlaintext({
-    index: 2,
-    parentDocHash: ext1.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("two") }],
-  });
-  const ext2 = documentFromPlaintext({
-    docId: EXT2_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x72),
-    plaintext: ext2Plaintext,
-  });
+  const root = rootDocument(0x70);
+  const ext1 = updateDocument(0x71, { index: 1, root, text: "one" });
+  const ext2 = updateDocument(0x72, { index: 2, root, parent: ext1, text: "two" });
 
   await assert.rejects(
     () =>
@@ -187,26 +145,8 @@ test("browser recovery rejects stale latest chain when expected head differs", a
 });
 
 test("browser recovery reports bad selected doc hash AUTH instead of not supplied", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x12),
-    plaintext: rootPlaintext,
-  });
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const ext1 = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x22),
-    plaintext: ext1Plaintext,
-    signPub: OTHER_SIGN_PUB,
-  });
+  const root = rootDocument(0x12);
+  const ext1 = updateDocument(0x22, { index: 1, root, text: "one", signPub: OTHER_SIGN_PUB });
 
   await assert.rejects(
     () =>
@@ -253,41 +193,11 @@ test("browser recovery ignores later documents that an explicit target does not 
 });
 
 test("browser recovery rejects duplicate authenticated extension indexes for latest target", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x69),
-    plaintext: rootPlaintext,
-  });
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const ext1 = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x6a),
-    plaintext: ext1Plaintext,
-  });
-  const ext2Plaintext = buildExtensionPlaintext({
-    index: 2,
-    parentDocHash: ext1.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("two") }],
-  });
-  const ext2 = documentFromPlaintext({
-    docId: EXT2_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x6b),
-    plaintext: ext2Plaintext,
-  });
-  const conflictingExt2 = documentFromPlaintext({
-    docId: Uint8Array.from([6, 6, 6, 6, 6, 6, 6, 6]),
-    ciphertextSeed: Uint8Array.of(0x6c),
-    plaintext: ext2Plaintext,
-  });
+  const root = rootDocument(0x69);
+  const ext1 = updateDocument(0x6a, { index: 1, root, text: "one" });
+  const secondUpdate = { index: 2, root, parent: ext1, text: "two" };
+  const ext2 = updateDocument(0x6b, secondUpdate);
+  const conflictingExt2 = updateDocument(0x6c, secondUpdate);
 
   await assert.rejects(
     () =>
@@ -348,32 +258,24 @@ test("browser recovery rejects a supplied root AUTH that fails its checks", asyn
   }
 });
 
-test("browser recovery fails closed when a supplied document cannot decode", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x19),
-    plaintext: rootPlaintext,
-  });
-  const malformedDocument = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x29),
+function updateWithMalformedBody(ciphertextByte, { index, root, parent }) {
+  const header = validExtensionHeaderMap();
+  header.set(2, index);
+  header.set(4, parent.docHash);
+  header.set(5, root.docHash);
+  header.set(7, 1_700_000_100 + index);
+  return documentFromPlaintext({
+    ciphertextSeed: Uint8Array.of(ciphertextByte),
     plaintext: buildExtensionDocumentBytes({
-      headerBytes: encodeCbor(
-        new Map([
-          [2, 1],
-          [4, root.docHash],
-          [5, root.docHash],
-          [7, 1_700_000_101],
-          [10, [1, CHUNKING.targetSize, CHUNKING.minSize, CHUNKING.maxSize]],
-          [13, "incremental"],
-        ]),
-      ),
+      headerBytes: encodeCbor(header),
       bodyBytes: Uint8Array.of(0xff),
     }),
   });
+}
+
+test("browser recovery fails closed when a supplied document cannot decode", async () => {
+  const root = rootDocument(0x19);
+  const malformedDocument = updateWithMalformedBody(0x29, { index: 1, root, parent: root });
 
   await assert.rejects(
     () => recoverLatestFromPlaintextDocuments([root, malformedDocument], acknowledgedLatest),
@@ -382,25 +284,8 @@ test("browser recovery fails closed when a supplied document cannot decode", asy
 });
 
 test("browser root-only recovery bypasses broken authenticated extension ancestry", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x1b),
-    plaintext: rootPlaintext,
-  });
-  const extPlaintext = buildExtensionPlaintext({
-    index: 2,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("two") }],
-  });
-  const extension = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x2b),
-    plaintext: extPlaintext,
-  });
+  const root = rootDocument(0x1b);
+  const extension = updateDocument(0x2b, { index: 2, root, text: "two" });
 
   const result = await recoverLatestFromPlaintextDocuments([root, extension], {
     verifySignature: verifiedSignature,
@@ -416,43 +301,9 @@ test("browser root-only recovery bypasses broken authenticated extension ancestr
 });
 
 test("browser recovery does not decode later extension bodies for explicit index targets", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x39),
-    plaintext: rootPlaintext,
-  });
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const ext1 = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x3a),
-    plaintext: ext1Plaintext,
-  });
-  const ext2Header = encodeCbor(
-    new Map([
-      [2, 2],
-      [4, ext1.docHash],
-      [5, root.docHash],
-      [7, 1_700_000_102],
-      [10, [1, CHUNKING.targetSize, CHUNKING.minSize, CHUNKING.maxSize]],
-      [13, "incremental"],
-    ]),
-  );
-  const ext2 = documentFromPlaintext({
-    docId: EXT2_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x3b),
-    plaintext: buildExtensionDocumentBytes({
-      headerBytes: ext2Header,
-      bodyBytes: Uint8Array.of(0xff),
-    }),
-  });
+  const root = rootDocument(0x39);
+  const ext1 = updateDocument(0x3a, { index: 1, root, text: "one" });
+  const ext2 = updateWithMalformedBody(0x3b, { index: 2, root, parent: ext1 });
 
   const result = await recoverLatestFromPlaintextDocuments([root, ext1, ext2], {
     verifySignature: verifiedSignature,

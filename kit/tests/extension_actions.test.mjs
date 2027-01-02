@@ -16,37 +16,19 @@ import {
   ROOT_SIGN_PUB,
   SIGNATURE,
   buildRootPlaintext,
-  buildExtensionPlaintext,
+  storeWithUpdate,
   createStore,
   addSingleFrameDocument,
   verifiedSignature,
 } from "./extension_test_data.mjs";
 
 test("browser decrypt action recovers latest supplied extension status", async () => {
-  const store = createStore();
-  const state = store.getState();
-  state.agePassphrase = "pw";
-  const rootCiphertext = Uint8Array.of(0x17);
-  const extCiphertext = Uint8Array.of(0x27);
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const rootDocHash = blake2b256(rootCiphertext);
-  const extPlaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: rootDocHash,
-    rootDocHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("extension") }],
-  });
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addSingleFrameDocument(state, { ciphertext: extCiphertext });
+  const { store, plaintextFor } = storeWithUpdate(0x17, 0x27, "extension");
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     async decrypt(ciphertext, passphrase) {
       assert.equal(passphrase, "pw");
-      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
-      if (bytesToHex(ciphertext) === bytesToHex(extCiphertext)) return extPlaintext;
-      throw new Error("unexpected ciphertext");
+      return plaintextFor(ciphertext);
     },
     verifySignature: verifiedSignature,
   });
@@ -93,7 +75,7 @@ test("browser decrypt action tries an exact passphrase once and extracts the roo
     const attemptedPassphrases = [];
 
     assert.equal(selectActionState(state).canDecryptCiphertext, true, name);
-    await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+    await decryptCiphertext(store.dispatch, store.getState, {
       async decrypt(_ciphertext, passphrase) {
         attemptedPassphrases.push(passphrase);
         return rootPlaintext;
@@ -114,41 +96,23 @@ test("browser decrypt action tries an exact passphrase once and extracts the roo
 
 for (const selectedUpdate of [false, true]) {
   test(`browser decrypt action retries mnemonic whitespace for ${selectedUpdate ? "selected update" : "latest"} after exact auth failure`, async () => {
-    const store = createStore();
+    const { store, update, plaintextFor } = storeWithUpdate(0x5b, 0x6b, "extension");
     const state = store.getState();
     const words = [...Array(11).fill("abandon"), "about"];
     const normalizedPassphrase = words.join(" ");
     const enteredPassphrase = `  ${words.slice(0, 6).join("   ")}\n${words.slice(6).join("\t")}  `;
     state.agePassphrase = enteredPassphrase;
-    const rootCiphertext = Uint8Array.of(0x5b);
-    const extensionCiphertext = Uint8Array.of(0x6b);
-    const rootPlaintext = buildRootPlaintext([
-      { path: "a.txt", data: new TextEncoder().encode("root") },
-    ]);
-    const rootDocHash = blake2b256(rootCiphertext);
-    const extensionPlaintext = buildExtensionPlaintext({
-      index: 1,
-      parentDocHash: rootDocHash,
-      rootDocHash,
-      files: [{ path: "a.txt", data: new TextEncoder().encode("extension") }],
-    });
-    addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-    addSingleFrameDocument(state, { ciphertext: extensionCiphertext });
-    if (selectedUpdate) state.extensionTargetText = bytesToHex(blake2b256(extensionCiphertext));
+    if (selectedUpdate) state.extensionTargetText = update.docHashHex;
     const attemptedPassphrases = [];
 
-    await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+    await decryptCiphertext(store.dispatch, store.getState, {
       async decrypt(ciphertext, passphrase) {
         attemptedPassphrases.push(passphrase);
         if (passphrase === enteredPassphrase) {
           throw new RecoveryError("PASSPHRASE_AUTH_FAILED", "rejected exact key");
         }
         assert.equal(passphrase, normalizedPassphrase);
-        if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
-        if (bytesToHex(ciphertext) === bytesToHex(extensionCiphertext)) {
-          return extensionPlaintext;
-        }
-        throw new Error("unexpected ciphertext");
+        return plaintextFor(ciphertext);
       },
       verifySignature: verifiedSignature,
     });
@@ -176,7 +140,7 @@ test("browser decrypt action stops at the resource limit without starting a KDF"
   decrypt.preflightBatch = () => {
     throw new Error("cumulative scrypt work exceeds the recovery work limit");
   };
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     decrypt,
     verifySignature: verifiedSignature,
   });
@@ -189,32 +153,14 @@ test("browser decrypt action stops at the resource limit without starting a KDF"
 });
 
 test("browser decrypt action can recover root only from multiple supplied documents", async () => {
-  const store = createStore();
-  const state = store.getState();
-  state.agePassphrase = "pw";
-  const rootCiphertext = Uint8Array.of(0x1c);
-  const extCiphertext = Uint8Array.of(0x2c);
-  state.expectedHeadDocHashText = bytesToHex(blake2b256(rootCiphertext));
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const rootDocHash = blake2b256(rootCiphertext);
-  const extPlaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: rootDocHash,
-    rootDocHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("extension") }],
-  });
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addSingleFrameDocument(state, { ciphertext: extCiphertext });
+  const { store, root, plaintextFor } = storeWithUpdate(0x1c, 0x2c, "extension");
+  store.getState().expectedHeadDocHashText = root.docHashHex;
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     extensionTarget: "root",
     async decrypt(ciphertext, passphrase) {
       assert.equal(passphrase, "pw");
-      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
-      if (bytesToHex(ciphertext) === bytesToHex(extCiphertext)) return extPlaintext;
-      throw new Error("unexpected ciphertext");
+      return plaintextFor(ciphertext);
     },
     verifySignature: verifiedSignature,
   });
@@ -264,7 +210,7 @@ test("browser decrypt action names the partial documents that root-only recovery
   });
   for (const frame of [incompleteMain, authOnly]) addFrame(state, decodeFrame(frame));
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     extensionTarget: "root",
     async decrypt(ciphertext) {
       if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
@@ -286,25 +232,10 @@ test("browser decrypt action names the partial documents that root-only recovery
 });
 
 test("browser decrypt action can recover selected extension with incomplete later frames", async () => {
-  const store = createStore();
+  const { store, update, plaintextFor } = storeWithUpdate(0x35, 0x36, "one");
   const state = store.getState();
-  state.agePassphrase = "pw";
   state.extensionTargetText = "1";
-  const rootCiphertext = Uint8Array.of(0x35);
-  const ext1Ciphertext = Uint8Array.of(0x36);
-  state.expectedHeadDocHashText = bytesToHex(blake2b256(ext1Ciphertext));
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const rootDocHash = blake2b256(rootCiphertext);
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: rootDocHash,
-    rootDocHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addSingleFrameDocument(state, { ciphertext: ext1Ciphertext });
+  state.expectedHeadDocHashText = update.docHashHex;
   addFrame(
     state,
     decodeFrame(
@@ -320,12 +251,8 @@ test("browser decrypt action can recover selected extension with incomplete late
 
   assert.equal(selectActionState(state).canDecryptCiphertext, true);
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
-    async decrypt(ciphertext) {
-      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
-      if (bytesToHex(ciphertext) === bytesToHex(ext1Ciphertext)) return ext1Plaintext;
-      throw new Error("unexpected ciphertext");
-    },
+  await decryptCiphertext(store.dispatch, store.getState, {
+    decrypt: plaintextFor,
     verifySignature: verifiedSignature,
   });
 
@@ -346,32 +273,11 @@ test("browser decrypt action can recover selected extension with incomplete late
 });
 
 test("browser decrypt action accepts extension target input by doc hash", async () => {
-  const store = createStore();
-  const state = store.getState();
-  state.agePassphrase = "pw";
-  const rootCiphertext = Uint8Array.of(0x6c);
-  const ext1Ciphertext = Uint8Array.of(0x7c);
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const rootDocHash = blake2b256(rootCiphertext);
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: rootDocHash,
-    rootDocHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const extDocHashHex = bytesToHex(blake2b256(ext1Ciphertext));
-  state.extensionTargetText = extDocHashHex.toUpperCase();
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addSingleFrameDocument(state, { ciphertext: ext1Ciphertext });
+  const { store, update, plaintextFor } = storeWithUpdate(0x6c, 0x7c, "one");
+  store.getState().extensionTargetText = update.docHashHex.toUpperCase();
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
-    async decrypt(ciphertext) {
-      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
-      if (bytesToHex(ciphertext) === bytesToHex(ext1Ciphertext)) return ext1Plaintext;
-      throw new Error("unexpected ciphertext");
-    },
+  await decryptCiphertext(store.dispatch, store.getState, {
+    decrypt: plaintextFor,
     verifySignature: verifiedSignature,
   });
 
@@ -386,22 +292,12 @@ test("browser decrypt action accepts extension target input by doc hash", async 
 });
 
 test("browser decrypt action preserves selected doc hash decrypt errors", async () => {
-  const store = createStore();
-  const state = store.getState();
-  state.agePassphrase = "pw";
-  const rootCiphertext = Uint8Array.of(0x6d);
-  const ext1Ciphertext = Uint8Array.of(0x7d);
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const extDocHashHex = bytesToHex(blake2b256(ext1Ciphertext));
-  state.extensionTargetText = extDocHashHex;
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addSingleFrameDocument(state, { ciphertext: ext1Ciphertext });
+  const { store, root, update } = storeWithUpdate(0x6d, 0x7d, "one");
+  store.getState().extensionTargetText = update.docHashHex;
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     async decrypt(ciphertext) {
-      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
+      if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) return root.plaintext;
       throw new Error("damaged age payload");
     },
     verifySignature: verifiedSignature,
@@ -414,33 +310,13 @@ test("browser decrypt action preserves selected doc hash decrypt errors", async 
 });
 
 test("browser decrypt action accepts dedicated expected head doc hash", async () => {
-  const store = createStore();
+  const { store, update, plaintextFor } = storeWithUpdate(0x73, 0x74, "one");
   const state = store.getState();
-  state.agePassphrase = "pw";
-  const rootCiphertext = Uint8Array.of(0x73);
-  const ext1Ciphertext = Uint8Array.of(0x74);
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const rootDocHash = blake2b256(rootCiphertext);
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: rootDocHash,
-    rootDocHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const expectedHeadDocHashHex = bytesToHex(blake2b256(ext1Ciphertext));
   state.extensionTargetText = "latest";
-  state.expectedHeadDocHashText = expectedHeadDocHashHex.toUpperCase();
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addSingleFrameDocument(state, { ciphertext: ext1Ciphertext });
+  state.expectedHeadDocHashText = update.docHashHex.toUpperCase();
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
-    async decrypt(ciphertext) {
-      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
-      if (bytesToHex(ciphertext) === bytesToHex(ext1Ciphertext)) return ext1Plaintext;
-      throw new Error("unexpected ciphertext");
-    },
+  await decryptCiphertext(store.dispatch, store.getState, {
+    decrypt: plaintextFor,
     verifySignature: verifiedSignature,
   });
 
@@ -480,7 +356,7 @@ test("browser sealed recovery status states the manual fingerprint signing-key l
   store.getState().agePassphrase = "pw";
   store.getState().expectedHeadDocHashText = bytesToHex(blake2b256(ciphertext));
   addSingleFrameDocument(store.getState(), { ciphertext });
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     decrypt: async () => plaintext,
     verifySignature: verifiedSignature,
   });
@@ -507,7 +383,7 @@ for (const [code, message, expectedHint] of [
     state.agePassphrase = `  ${Array(12).fill("abandon").join("   ")}  `;
     addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0x5d) });
     let attempts = 0;
-    await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+    await decryptCiphertext(store.dispatch, store.getState, {
       async decrypt() {
         attempts += 1;
         throw code ? new RecoveryError(code, message) : new Error(message);

@@ -94,7 +94,7 @@ function shardPayload({
   return payload;
 }
 
-function addAuthenticatedDocument(state, ciphertext, signPub = AUTH_SIGN_PUB) {
+function scanBackup(state, ciphertext) {
   const docHash = blake2b256(ciphertext);
   const docId = docHash.slice(0, 8);
   parseScannedPage(state, {
@@ -104,6 +104,11 @@ function addAuthenticatedDocument(state, ciphertext, signPub = AUTH_SIGN_PUB) {
       data: ciphertext,
     }),
   });
+  return { docHash, docId };
+}
+
+function addAuthenticatedDocument(state, ciphertext) {
+  const { docHash, docId } = scanBackup(state, ciphertext);
   parseScannedPage(state, {
     bytes: buildFrame({
       frameType: FRAME_TYPE_AUTH,
@@ -111,8 +116,8 @@ function addAuthenticatedDocument(state, ciphertext, signPub = AUTH_SIGN_PUB) {
       data: encodeCbor({
         version: 1,
         hash: docHash,
-        pub: signPub,
-        sig: signAuthPayload(docHash, signPub, AUTH_SEED),
+        pub: AUTH_SIGN_PUB,
+        sig: signAuthPayload(docHash, AUTH_SIGN_PUB, AUTH_SEED),
       }),
     }),
   });
@@ -128,15 +133,6 @@ test("parsePages handles frame state transitions and hash caching", () => {
   const docId = blake2b256(Uint8Array.of(1, 2, 6)).slice(0, 8);
 
   const main0 = toUnpaddedBase64(
-    buildFrame({
-      frameType: FRAME_TYPE_MAIN,
-      data: Uint8Array.of(1, 2),
-      index: 0,
-      total: 2,
-      docId,
-    }),
-  );
-  const main0Dup = toUnpaddedBase64(
     buildFrame({
       frameType: FRAME_TYPE_MAIN,
       data: Uint8Array.of(1, 2),
@@ -174,7 +170,7 @@ test("parsePages handles frame state transitions and hash caching", () => {
   );
 
   assert.equal(parsePages(state, main0), 1);
-  assert.equal(parsePages(state, main0Dup), 0);
+  assert.equal(parsePages(state, main0), 0);
   assert.equal(parsePages(state, main0Conflict), 0);
   assert.equal(parsePages(state, foreignDoc), 1);
   assert.equal(parsePages(state, keyFrame), 1);
@@ -383,11 +379,6 @@ test("parsePages handles duplicates, conflicts, and fallback", () => {
     data: encodeCbor(shardPayload({ shareIndex: 1, shareHex: FIXTURE_SHARES.share1 })),
     docId,
   });
-  const duplicate = buildFrame({
-    frameType: FRAME_TYPE_KEY,
-    data: encodeCbor(shardPayload({ shareIndex: 1, shareHex: FIXTURE_SHARES.share1 })),
-    docId,
-  });
   const conflictSameIndex = buildFrame({
     frameType: FRAME_TYPE_KEY,
     data: encodeCbor(shardPayload({ shareIndex: 1, shareHex: FIXTURE_SHARES.share2 })),
@@ -400,7 +391,7 @@ test("parsePages handles duplicates, conflicts, and fallback", () => {
   });
 
   assert.equal(parsePages(state, toUnpaddedBase64(first)), 1);
-  assert.equal(parsePages(state, toUnpaddedBase64(duplicate)), 0);
+  assert.equal(parsePages(state, toUnpaddedBase64(first)), 0);
   assert.equal(parsePages(state, toUnpaddedBase64(conflictSameIndex)), 0);
   assert.equal(parsePages(state, toUnpaddedBase64(conflictDoc)), 1);
   assert.equal(state.shardSets.size, 2);
@@ -516,20 +507,7 @@ test("parseScannedPage keeps same-share shards when signature differs", () => {
   assert.deepEqual(activeShardSetRecord(state).shardFrames.get(1).signature, firstSignature);
 });
 
-test("sheets bound to the second of two scanned documents unlock it", () => {
-  const state = createInitialState();
-  const firstCiphertext = Uint8Array.of(1, 2, 3);
-  const secondCiphertext = Uint8Array.of(4, 5, 6);
-  const secondHash = blake2b256(secondCiphertext);
-  for (const data of [firstCiphertext, secondCiphertext]) {
-    parseScannedPage(state, {
-      bytes: buildFrame({
-        frameType: FRAME_TYPE_MAIN,
-        docId: blake2b256(data).slice(0, 8),
-        data,
-      }),
-    });
-  }
+function scanLegacySheets(state, docHash, signPub) {
   for (const [shareIndex, shareHex] of [
     [1, FIXTURE_SHARES.share1],
     [2, FIXTURE_SHARES.share2],
@@ -537,16 +515,27 @@ test("sheets bound to the second of two scanned documents unlock it", () => {
     parseScannedPage(state, {
       bytes: buildFrame({
         frameType: FRAME_TYPE_KEY,
-        docId: secondHash.slice(0, 8),
-        data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash: secondHash })),
+        docId: docHash.slice(0, 8),
+        data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash, signPub })),
       }),
     });
   }
+}
+
+function markSheetSignaturesVerified(state) {
   for (const record of state.shardSets.values()) {
     for (const payload of record.shardFrames.values()) {
       payload.signatureVerified = true;
     }
   }
+}
+
+test("sheets bound to the second of two scanned documents unlock it", () => {
+  const state = createInitialState();
+  scanBackup(state, Uint8Array.of(1, 2, 3));
+  const { docHash } = scanBackup(state, Uint8Array.of(4, 5, 6));
+  scanLegacySheets(state, docHash);
+  markSheetSignaturesVerified(state);
 
   assert.equal(shardCounts(state).conflicts, 0);
   assert.equal(autoRecoverShardSecret(state), true);
@@ -609,23 +598,8 @@ test("shard recovery rejects shards outside verified non-primary document signin
   assert.equal(primaryDocumentRecord(state).authStatus, "verified");
   assert.equal(state.documents.get(bytesToHex(docId)).authStatus, "verified");
 
-  for (const [shareIndex, shareHex] of [
-    [1, FIXTURE_SHARES.share1],
-    [2, FIXTURE_SHARES.share2],
-  ]) {
-    parseScannedPage(state, {
-      bytes: buildFrame({
-        frameType: FRAME_TYPE_KEY,
-        docId: docHash.slice(0, 8),
-        data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash })),
-      }),
-    });
-  }
-  for (const shardRecord of state.shardSets.values()) {
-    for (const payload of shardRecord.shardFrames.values()) {
-      payload.signatureVerified = true;
-    }
-  }
+  scanLegacySheets(state, docHash);
+  markSheetSignaturesVerified(state);
 
   assert.equal(autoRecoverShardSecret(state), false);
   assert.equal(state.shardStatus.type, "error");
@@ -634,32 +608,9 @@ test("shard recovery rejects shards outside verified non-primary document signin
 
 test("shard recovery clears a recovered secret when later AUTH rejects the signing key", () => {
   const state = createInitialState();
-  const cipher = Uint8Array.of(8, 7, 6);
-  const docHash = blake2b256(cipher);
-  parseScannedPage(state, {
-    bytes: buildFrame({
-      frameType: FRAME_TYPE_MAIN,
-      docId: docHash.slice(0, 8),
-      data: cipher,
-    }),
-  });
-  for (const [shareIndex, shareHex] of [
-    [1, FIXTURE_SHARES.share1],
-    [2, FIXTURE_SHARES.share2],
-  ]) {
-    parseScannedPage(state, {
-      bytes: buildFrame({
-        frameType: FRAME_TYPE_KEY,
-        docId: docHash.slice(0, 8),
-        data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash })),
-      }),
-    });
-  }
-  for (const record of state.shardSets.values()) {
-    for (const payload of record.shardFrames.values()) {
-      payload.signatureVerified = true;
-    }
-  }
+  const { docHash } = scanBackup(state, Uint8Array.of(8, 7, 6));
+  scanLegacySheets(state, docHash);
+  markSheetSignaturesVerified(state);
 
   assert.equal(autoRecoverShardSecret(state), true);
   assert.equal(state.recoveredShardSecret, FIXTURE_PASSPHRASE);
@@ -677,40 +628,16 @@ test("shard recovery clears a recovered secret when later AUTH rejects the signi
 
 test("shard recovery ignores a set with a different signing key when a valid set is available", () => {
   const state = createInitialState();
-  const cipher = Uint8Array.of(6, 5, 4);
-  const docHash = blake2b256(cipher);
-  parseScannedPage(state, {
-    bytes: buildFrame({
-      frameType: FRAME_TYPE_MAIN,
-      docId: docHash.slice(0, 8),
-      data: cipher,
-    }),
-  });
+  const { docHash } = scanBackup(state, Uint8Array.of(6, 5, 4));
   const record = state.documents.get(bytesToHex(docHash.slice(0, 8)));
   record.authStatus = "verified";
   record.authSignPubHex = bytesToHex(AUTH_SIGN_PUB);
 
   const wrongSignPub = new Uint8Array(32).fill(9);
-  for (const signPub of [wrongSignPub, AUTH_SIGN_PUB]) {
-    for (const [shareIndex, shareHex] of [
-      [1, FIXTURE_SHARES.share1],
-      [2, FIXTURE_SHARES.share2],
-    ]) {
-      parseScannedPage(state, {
-        bytes: buildFrame({
-          frameType: FRAME_TYPE_KEY,
-          docId: docHash.slice(0, 8),
-          data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash, signPub })),
-        }),
-      });
-    }
-  }
+  scanLegacySheets(state, docHash, wrongSignPub);
+  scanLegacySheets(state, docHash, AUTH_SIGN_PUB);
   assert.equal(state.shardSets.size, 2);
-  for (const shardRecord of state.shardSets.values()) {
-    for (const payload of shardRecord.shardFrames.values()) {
-      payload.signatureVerified = true;
-    }
-  }
+  markSheetSignaturesVerified(state);
 
   assert.equal(autoRecoverShardSecret(state), true);
   assert.equal(state.recoveredShardSecret, FIXTURE_PASSPHRASE);
@@ -719,33 +646,16 @@ test("shard recovery ignores a set with a different signing key when a valid set
 
 test("shard recovery blocks same-set shard conflicts", () => {
   const state = createInitialState();
-  const cipher = Uint8Array.of(8, 8, 8);
-  const docHash = blake2b256(cipher);
+  const { docHash, docId } = scanBackup(state, Uint8Array.of(8, 8, 8));
+  scanLegacySheets(state, docHash);
   parseScannedPage(state, {
     bytes: buildFrame({
-      frameType: FRAME_TYPE_MAIN,
-      docId: docHash.slice(0, 8),
-      data: cipher,
+      frameType: FRAME_TYPE_KEY,
+      docId,
+      data: encodeCbor(shardPayload({ shareIndex: 1, shareHex: FIXTURE_SHARES.share3, docHash })),
     }),
   });
-  for (const [shareIndex, shareHex] of [
-    [1, FIXTURE_SHARES.share1],
-    [2, FIXTURE_SHARES.share2],
-    [1, FIXTURE_SHARES.share3],
-  ]) {
-    parseScannedPage(state, {
-      bytes: buildFrame({
-        frameType: FRAME_TYPE_KEY,
-        docId: docHash.slice(0, 8),
-        data: encodeCbor(shardPayload({ shareIndex, shareHex, docHash })),
-      }),
-    });
-  }
-  for (const shardRecord of state.shardSets.values()) {
-    for (const payload of shardRecord.shardFrames.values()) {
-      payload.signatureVerified = true;
-    }
-  }
+  markSheetSignaturesVerified(state);
 
   assert.equal(autoRecoverShardSecret(state), false);
   assert.equal(state.shardStatus.type, "error");

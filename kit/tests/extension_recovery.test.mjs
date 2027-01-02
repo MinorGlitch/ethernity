@@ -98,16 +98,8 @@ for (const mode of ["cumulative", "incremental"]) {
 }
 
 test("browser recovery labels explicitly acknowledged latest as internally consistent", async () => {
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x12),
-    plaintext: buildRootPlaintext([{ path: "a.txt", data: new TextEncoder().encode("root") }]),
-  });
-
-  const result = await recoverLatestFromPlaintextDocuments([root], {
-    verifySignature: verifiedSignature,
-    freshnessUnknownAcknowledged: true,
-  });
+  const root = rootDocument(0x12);
+  const result = await recoverLatestFromPlaintextDocuments([root], acknowledgedLatest);
 
   assert.equal(result.freshnessDecision, "supplied_pages_freshness_unknown");
   assert.equal(result.trustBasis, "internally_consistent");
@@ -245,17 +237,7 @@ test("browser recovery rejects extension replay from sealed roots", async () => 
     ciphertextSeed: Uint8Array.of(0x15),
     plaintext: rootPlaintext,
   });
-  const extPlaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const extension = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x25),
-    plaintext: extPlaintext,
-  });
+  const extension = updateDocument(0x25, { index: 1, root, text: "one" });
 
   await assert.rejects(
     () => recoverLatestFromPlaintextDocuments([root, extension], acknowledgedLatest),
@@ -264,14 +246,7 @@ test("browser recovery rejects extension replay from sealed roots", async () => 
 });
 
 test("browser recovery rejects extension root_doc_hash mismatch", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x16),
-    plaintext: rootPlaintext,
-  });
+  const root = rootDocument(0x16);
   const extPlaintext = buildExtensionPlaintext({
     index: 1,
     parentDocHash: root.docHash,
@@ -291,36 +266,9 @@ test("browser recovery rejects extension root_doc_hash mismatch", async () => {
 });
 
 test("browser recovery rejects extension parent_doc_hash mismatch", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x17),
-    plaintext: rootPlaintext,
-  });
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const ext1 = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x27),
-    plaintext: ext1Plaintext,
-  });
-  const ext2Plaintext = buildExtensionPlaintext({
-    index: 2,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("two") }],
-  });
-  const ext2 = documentFromPlaintext({
-    docId: EXT2_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x37),
-    plaintext: ext2Plaintext,
-  });
+  const root = rootDocument(0x17);
+  const ext1 = updateDocument(0x27, { index: 1, root, text: "one" });
+  const ext2 = updateDocument(0x37, { index: 2, root, parent: root, text: "two" });
 
   await assert.rejects(
     () => recoverLatestFromPlaintextDocuments([root, ext1, ext2], acknowledgedLatest),
@@ -329,25 +277,8 @@ test("browser recovery rejects extension parent_doc_hash mismatch", async () => 
 });
 
 test("browser recovery rejects a later profile that differs from the locked chain profile", async () => {
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const root = documentFromPlaintext({
-    docId: ROOT_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x18),
-    plaintext: rootPlaintext,
-  });
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: root.docHash,
-    rootDocHash: root.docHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
-  const ext1 = documentFromPlaintext({
-    docId: EXT1_DOC_ID,
-    ciphertextSeed: Uint8Array.of(0x28),
-    plaintext: ext1Plaintext,
-  });
+  const root = rootDocument(0x18);
+  const ext1 = updateDocument(0x28, { index: 1, root, text: "one" });
   const ext2Plaintext = buildExtensionPlaintext({
     index: 2,
     parentDocHash: ext1.docHash,

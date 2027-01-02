@@ -377,8 +377,16 @@ test("extractFiles normalizes gzip-coded payloads", async () => {
   assert.deepEqual(extracted.files[0].data, rawPayload);
 });
 
-test("current and released documents normalize to the same manifest", async () => {
-  const payload = new TextEncoder().encode("backup contents".repeat(20));
+test("current and released documents recover the same paths, bytes and manifest", async () => {
+  const first = Uint8Array.of(1, 2, 3);
+  const second = Uint8Array.of(4, 5);
+  const third = new TextEncoder().encode("backup contents".repeat(20));
+  const payload = concatBytes([first, second, third]);
+  const expected = [
+    ["docs/a.txt", first],
+    ["docs/b.txt", second],
+    ["docs/sub/b.txt", third],
+  ];
   for (const sealed of [true, false]) {
     for (const codec of ["raw", "gzip"]) {
       for (const pathEncoding of ["direct", "prefix_table"]) {
@@ -387,20 +395,32 @@ test("current and released documents normalize to the same manifest", async () =
         legacy.seed = sealed ? null : new Uint8Array(32).fill(7);
         legacy.payload_codec = codec;
         legacy.path_encoding = pathEncoding;
+        legacy.files = expected.map(([path, data]) => [path, data.length, sha256(data), null]);
         if (codec === "gzip") legacy.payload_raw_len = payload.length;
         if (pathEncoding === "prefix_table") {
-          legacy.path_prefixes = [""];
-          legacy.files = legacy.files.map(([path, ...rest]) => [0, path, ...rest]);
+          legacy.input_origin = "directory";
+          legacy.input_roots = ["docs"];
+          legacy.path_prefixes = ["", "docs", "docs/sub"];
+          legacy.files = [
+            [0, "docs/a.txt", first.length, sha256(first), null],
+            [1, "b.txt", second.length, sha256(second), null],
+            [2, "b.txt", third.length, sha256(third), null],
+          ];
         }
         const current = { ...legacy };
         delete current.version;
         delete current.sealed;
         delete current.payload_raw_len;
         const stored = codec === "gzip" ? gzipPayload(payload) : payload;
+        const released = await extractFiles(buildBackupDocument(legacy, stored));
+        const latest = await extractFiles(buildBackupDocument(current, stored, DOCUMENT_VERSION));
         assert.deepEqual(
-          await extractFiles(buildBackupDocument(current, stored, DOCUMENT_VERSION)),
-          await extractFiles(buildBackupDocument(legacy, stored)),
+          released.files.map(({ path, data }) => [path, data]),
+          expected,
         );
+        assert.equal(released.manifest.inputOrigin, legacy.input_origin);
+        assert.deepEqual(released.manifest.inputRoots, legacy.input_roots);
+        assert.deepEqual(latest, released);
       }
     }
   }

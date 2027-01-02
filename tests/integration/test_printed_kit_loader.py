@@ -77,68 +77,52 @@ def test_printed_loader_roundtrips_both_variants_and_rejects_bad_scans(tmp_path:
     cases = []
     for name in (kit.DEFAULT_KIT_BUNDLE_NAME, kit.SCANNER_KIT_BUNDLE_NAME):
         bundle = (_ROOT / "src/ethernity/resources/kit" / name).read_bytes()
-        metadata = kit._extract_kit_bundle_loader_metadata(bundle)
-        expected = gzip.decompress(kit._decode_base91(metadata.payload, metadata.alphabet)).decode()
+        packed = name.replace(".html", ".packed.html")
+        expected = (_ROOT / "kit/dist" / packed).read_bytes().decode()
         for size in (1799, 1800, kit.DEFAULT_KIT_CHUNK_SIZE):
-            startup, code, *parts = [
+            shell, code, *parts = [
                 p.decode() for p in kit.build_kit_qr_payloads(bundle, size, QrConfig())
             ]
-            common = {"name": f"{name}, {size}", "shell": startup, "code": code}
-            reordered = list(reversed(parts)) + [parts[0]]
-            for separator in ("", "\n", "\r\n\t "):
+            common = {"name": f"{name}, {size}", "shell": shell, "code": code}
+            first = parts[0]
+            reordered = [*reversed(parts), first]
+            cases.append({**common, "scans": ["".join(reordered)], "expected": expected})
+            # Both bundles use the same assembler. Exercise its input and error paths once.
+            if name != kit.DEFAULT_KIT_BUNDLE_NAME or size != 1800:
+                continue
+
+            damaged = first[:-1] + ("0" if first[-1] != "0" else "1")
+            conflicting = _replace_data(first, first[48:] + first[41:48])
+            foreign = first[:4] + "FFFFFFFFFFFF" + first[16:]
+            for separator in ("\n", "\r\n\t "):
                 cases.append({**common, "scans": [separator.join(reordered)], "expected": expected})
             cases.append({**common, "scans": parts, "file": True, "expected": expected})
             cases.append({**common, "files": reordered, "scans": [], "expected": expected})
             cases.append({**common, "scans": parts[3:], "missing": "of these: 3, 4, 5"})
-            damaged = parts[0][:-1] + ("0" if parts[0][-1] != "0" else "1")
-            cases.append(
-                {**common, "scans": [parts[0], damaged], "error": "Damaged QR", "collected": 1}
-            )
             cases.append(
                 {
                     **common,
-                    "files": [parts[0], damaged, parts[1]],
+                    "files": [first, damaged, parts[1]],
                     "scans": [],
                     "error": "Damaged QR",
                     "collected": 1,
                 }
             )
-            cases.append(
-                {
-                    **common,
-                    "scans": [parts[0], _replace_data(parts[0], parts[0][48:] + parts[0][41:48])],
-                    "error": "Conflicting QR",
-                    "collected": 1,
-                }
-            )
-            cases.append(
-                {**common, "scans": [parts[0][:-1]], "error": "Damaged QR", "collected": 0}
-            )
-            # A valid checksum does not make up for a wrong length.
-            cases.append(
-                {
-                    **common,
-                    "scans": [_replace_data(parts[0], "000")],
-                    "error": "Damaged QR",
-                    "collected": 0,
-                }
-            )
-            cases.append({**common, "scans": ["garbage"], "error": "Invalid scan", "collected": 0})
-            other = parts[0][:4] + "FFFFFFFFFFFF" + parts[0][16:]
-            cases.append({**common, "scans": [other], "error": "another kit", "collected": 0})
-            cases.append(
-                {
-                    **common,
-                    "scans": [_replace_data(parts[0], "000", index=0)],
-                    "error": "Damaged QR",
-                    "collected": 0,
-                }
-            )
+            for scans, error, collected in (
+                ([first, damaged], "Damaged QR", 1),
+                ([first, conflicting], "Conflicting QR", 1),
+                ([first[:-1]], "Damaged QR", 0),
+                ([_replace_data(first, "000")], "Damaged QR", 0),
+                ([_replace_data(first, "000", index=0)], "Damaged QR", 0),
+                (["garbage"], "Invalid scan", 0),
+                ([foreign], "another kit", 0),
+            ):
+                cases.append({**common, "scans": scans, "error": error, "collected": collected})
             cases.append(
                 {**common, "scans": [], "unsupported": True, "error": "Cannot open assembly page"}
             )
-            # An invalid scan must not discard good parts or prevent a later successful retry.
-            cases.append({**common, "scans": [parts[0] + damaged, *parts], "expected": expected})
+            # A damaged scan must not discard good parts or prevent a later retry.
+            cases.append({**common, "scans": [first + damaged, *parts], "expected": expected})
 
     oversized = gzip.compress(b"x" * 1000001)
     shell, code, *parts = [
