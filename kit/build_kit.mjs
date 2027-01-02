@@ -16,13 +16,12 @@
  */
 
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
-import { build as esbuild } from "esbuild";
+import { build as esbuild, transformSync } from "esbuild";
 import { minify as terserMinify } from "terser";
 import { gzipAsync } from "@gfx/zopfli";
 
@@ -165,10 +164,16 @@ function base91Encode(bytes) {
 }
 
 function htmlForBundleVariant(source, variant) {
-  if (variant.scannerMode === "jsqr") {
-    return source;
-  }
-  return source.replace(SCANNER_ONLY_CSS_RE, "");
+  // Compact the static shell before inserting JavaScript. The loader is already compact.
+  const page = variant.scannerMode === "jsqr" ? source : source.replace(SCANNER_ONLY_CSS_RE, "");
+  return page
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<style>([\s\S]*?)<\/style>/, (_, css) => {
+      const { code } = transformSync(css, { loader: "css", minify: true });
+      return `<style>${code.trim()}</style>`;
+    })
+    .replace(/>\s+</g, "><")
+    .trim();
 }
 
 function normalizeGzipHeader(gzBytes) {
@@ -288,13 +293,6 @@ async function minifyJsBundle(source, outputPath) {
   await writeFile(outputPath, result.code, "utf8");
 }
 
-async function ensureTrailingNewline(path) {
-  const text = await readFile(path, "utf8");
-  if (!text.endsWith("\n")) {
-    await writeFile(path, `${text}\n`, "utf8");
-  }
-}
-
 const kitDir = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const inputPath = resolve(kitDir, process.argv[2] ?? "recovery_kit.html");
 const distDir = resolve(kitDir, "dist");
@@ -345,34 +343,11 @@ async function buildBundleVariant(variant, workDir) {
     .replace(
       "</body>",
       () =>
-        `<script>globalThis.__ETHERNITY_KIT_METADATA__??=${metadata};${minified}</script>\n</body>`,
+        `<script>globalThis.__ETHERNITY_KIT_METADATA__??=${metadata};${minified}</script></body>`,
     );
 
-  const tmpHtml = `${tmpBase}.html`;
-  await writeFile(tmpHtml, inlined, "utf8");
-
-  const htmlMinArgs = [
-    "--collapse-whitespace",
-    "--remove-comments",
-    "--remove-redundant-attributes",
-    "--remove-script-type-attributes",
-    "--remove-style-link-type-attributes",
-    "--use-short-doctype",
-    "--minify-css",
-    "true",
-    "-o",
-    rawOutputPath,
-    tmpHtml,
-  ];
-  const htmlResult = spawnSync("npx", ["--no-install", "html-minifier-terser", ...htmlMinArgs], {
-    stdio: "inherit",
-  });
-  if (htmlResult.status !== 0) {
-    process.exit(htmlResult.status ?? 1);
-  }
-
-  const rawBundle = await readFile(rawOutputPath, "utf8");
-  const packedBundle = await packKitHtml(rawBundle);
+  await writeFile(rawOutputPath, `${inlined}\n`);
+  const packedBundle = await packKitHtml(inlined);
   await writeFile(rawOutputPath.replace(".raw.html", ".packed.html"), packedBundle);
   const compressed = await gzipBundlePayload(packedBundle);
   console.log(
@@ -387,26 +362,11 @@ async function buildBundleVariant(variant, workDir) {
 
   const targetOutputPath = resolve(distDir, variant.bundleName);
   const targetPackagePath = resolve(packageDir, variant.bundleName);
-  const tmpLoader = `${tmpBase}.loader.html`;
-  await writeFile(tmpLoader, loaderHtml, "utf8");
-  const loaderMinArgs = [...htmlMinArgs];
-  loaderMinArgs[loaderMinArgs.length - 2] = targetOutputPath;
-  loaderMinArgs[loaderMinArgs.length - 1] = tmpLoader;
-  const loaderResult = spawnSync(
-    "npx",
-    ["--no-install", "html-minifier-terser", ...loaderMinArgs],
-    { stdio: "inherit" },
-  );
-  if (loaderResult.status !== 0) {
-    process.exit(loaderResult.status ?? 1);
-  }
-
-  await ensureTrailingNewline(targetOutputPath);
+  await writeFile(targetOutputPath, `${loaderHtml}\n`);
   await copyFile(targetOutputPath, targetPackagePath);
   console.log(`[${variant.id}] Wrote ${targetOutputPath}`);
   console.log(`[${variant.id}] Wrote ${targetPackagePath}`);
 
-  await ensureTrailingNewline(rawOutputPath);
   console.log(`[${variant.id}] Wrote ${rawOutputPath}`);
 }
 
