@@ -44,13 +44,13 @@ def small_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def quick_encryption(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Measure with an encryption that makes the same length and takes no time."""
+def quick_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only accelerate capacity probes. Both boundary documents use the real writer."""
 
-    def encrypt(data: bytes, *, passphrase: str) -> tuple[bytes, str]:
+    def measure(data: bytes, *, passphrase: str) -> tuple[bytes, str]:
         return encrypt_quickly(data, passphrase), passphrase
 
-    monkeypatch.setattr(standalone, "encrypt_bytes_with_passphrase", encrypt)
+    monkeypatch.setattr(standalone, "encrypt_bytes_with_passphrase", measure)
 
 
 def _capacity(parts: tuple[BackupFile, ...]) -> int:
@@ -149,6 +149,7 @@ def test_a_state_above_the_ceiling_is_refused_with_its_measured_length(
     )
 
 
+@pytest.mark.usefixtures("quick_measurement")
 def test_capacity_reserves_timestamp_growth_before_a_later_rebuild(monkeypatch) -> None:
     short_timestamp = 1_700_000_000
     long_timestamp = short_timestamp + 1
@@ -165,10 +166,7 @@ def test_capacity_reserves_timestamp_growth_before_a_later_rebuild(monkeypatch) 
             input_roots=("reconstructed-state",),
         )[0]
 
-    trial_ciphertext, _passphrase = encrypt_bytes_with_passphrase(
-        encode(payload), passphrase=PASSPHRASE
-    )
-    remaining = MAX_CIPHERTEXT_BYTES - len(trial_ciphertext)
+    remaining = MAX_CIPHERTEXT_BYTES - standalone.standalone_ciphertext_bytes(len(encode(payload)))
     boundary_payload = payload + entropy.randbytes(remaining)
     short_document = encode(boundary_payload)
     short_ciphertext, _passphrase = encrypt_bytes_with_passphrase(
@@ -216,7 +214,7 @@ def test_capacity_reserves_timestamp_growth_at_the_manifest_limit(monkeypatch) -
         _capacity(parts)
 
 
-@pytest.mark.usefixtures("small_limit")
+@pytest.mark.usefixtures("small_limit", "quick_measurement")
 def test_assessment_rejects_overgrown_merged_state_without_publishing(tmp_path: Path) -> None:
     entropy = random.Random(42)
     root_document, _payload = standalone.encode_standalone_backup(
@@ -285,7 +283,7 @@ def test_capacity_checks_decoded_payload_limit_before_encryption(monkeypatch) ->
         _capacity((BackupFile(path="data.txt", data=b"x" * 17, mtime=None),))
 
 
-@pytest.mark.usefixtures("small_limit", "quick_encryption")
+@pytest.mark.usefixtures("small_limit", "quick_measurement")
 def test_merged_state_is_checked_and_existing_oversized_chains_can_shrink() -> None:
     entropy = random.Random(42)
     first = entropy.randbytes(7 * 1024)

@@ -20,7 +20,6 @@ from ethernity.app.desk.panels.add_facts import (
     update_base,
 )
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
-from ethernity.crypto import age_runtime
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files import estimate as update_estimate
 from ethernity.jobs.add_files.errors import AddFilesError
@@ -34,10 +33,8 @@ from ethernity.jobs.add_files.service import add_files
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.jobs.shared.source_files import source_files_version
 from ethernity.qr.scan import scan_qr_payloads
-from tests.support.backups import FILES, PASSPHRASE, encrypt_quickly, small_backup, write_codes
+from tests.support.backups import FILES, PASSPHRASE, small_backup, write_codes
 from tests.support.counting import CountedWork, Work, count_work, edit_in_place
-
-pytestmark = pytest.mark.slow
 
 
 def _request(
@@ -62,6 +59,7 @@ def _request(
     return state, snapshot
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "design,paper,size,density,mode",
     [
@@ -104,10 +102,9 @@ def work(asked, monkeypatch: pytest.MonkeyPatch) -> CountedWork:
 
 @pytest.fixture
 def opened(
-    tmp_path: Path, monkeypatch, remember_decryption
+    tmp_path: Path, quick_encryption, remember_decryption
 ) -> tuple[AddFilesRequest, OpenBackupSnapshot]:
     # Only the cache tests use the faster encryptor.
-    monkeypatch.setattr(age_runtime, "_encrypt_with_pyrage", encrypt_quickly)
     folder = tmp_path / ("m" * 90)
     folder.mkdir()
     return _request(folder, Random(2).randbytes(3_000), updates=0)
@@ -292,9 +289,8 @@ def test_a_folder_that_becomes_the_original_changes_the_base(
 
 @pytest.mark.parametrize("wrong", ["answer", "base dir", "mode"])
 def test_a_kept_count_reports_invalid_choices_and_recovers(
-    tmp_path: Path, wrong: str, monkeypatch: pytest.MonkeyPatch, remember_decryption
+    tmp_path: Path, wrong: str, quick_encryption, remember_decryption
 ) -> None:
-    monkeypatch.setattr(age_runtime, "_encrypt_with_pyrage", encrypt_quickly)
     asked, snapshot = _request(tmp_path, b"another file", mode=UpdateMode.CUMULATIVE)
     kept = KeptSize()
     first = _count(asked, snapshot, kept)

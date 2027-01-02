@@ -10,8 +10,8 @@ opens it. Only the cost in its header is lower. See https://age-encryption.org/v
 encryption itself, and the whole trips from files to paper and back, use the encryption of the
 product.
 
-pytest loads this module as a plugin, for its fixture ``remember_decryption``: each frozen backup is
-decrypted for real once in a process, however many tests open it.
+The quick_encryption fixture selects the test writer. With remember_decryption each frozen
+backup is decrypted for real once in a process, however many tests open it.
 """
 
 from __future__ import annotations
@@ -122,6 +122,12 @@ def _base64(data: bytes) -> bytes:
 
 
 _opened: dict[tuple[bytes, str], bytes] = {}
+
+
+@pytest.fixture
+def quick_encryption(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use readable test ciphertext for checks unrelated to key derivation."""
+    monkeypatch.setattr(age_runtime, "_encrypt_with_pyrage", encrypt_quickly)
 
 
 @pytest.fixture

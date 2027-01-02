@@ -337,8 +337,14 @@ ALL_REPORTS = [
 def backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BackupRequest:
     """Keep the staged carriers and credential checks, omitting only the PDF drawing."""
 
-    def render(*, output_dir, shard_payloads, doc_id, **_kwargs):
-        return write_sheets(Path(output_dir), shard_payloads, doc_id), []
+    def render(*, output_dir, shard_payloads, signing_key_shard_payloads, doc_id, **_kwargs):
+        folder = Path(output_dir)
+        # Even a single-phrase backup must have a staged file to clean up.
+        (folder / "qr_document.pdf").write_bytes(b"staged")
+        return (
+            write_sheets(folder, shard_payloads, doc_id),
+            write_sheets(folder, signing_key_shard_payloads, doc_id),
+        )
 
     monkeypatch.setattr(execution, "_render_all_documents", render)
     monkeypatch.setattr(
@@ -354,10 +360,21 @@ def backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BackupRequest:
     )
 
 
-@pytest.mark.parametrize("stop", [Phase.VERIFY, ALL_REPORTS[0], KeyCheck.KEY, KeyCheck.OPEN])
+@pytest.mark.parametrize(
+    "stop, single_phrase",
+    [
+        pytest.param(Phase.VERIFY, True, id="verify-without-sheets"),
+        pytest.param(Phase.VERIFY, False, id="verify-with-sheets"),
+        (ALL_REPORTS[0], False),
+        (KeyCheck.KEY, False),
+        (KeyCheck.OPEN, False),
+    ],
+)
 def test_stop_during_key_check_saves_nothing(
-    backup: BackupRequest, heard: Heard, stop: events.Event
+    backup: BackupRequest, heard: Heard, stop: events.Event, single_phrase: bool
 ) -> None:
+    if single_phrase:
+        backup.recovery_method = "single_phrase"
     control = ExecutionControl()
 
     def cancel(event: events.Event) -> None:
@@ -389,6 +406,20 @@ def test_a_sheet_without_exactly_one_code_is_not_told_or_published(
         create_backup(backup)
 
     assert heard.reports == []
+    assert Phase.SAVE not in heard.phases
+    assert backup.output_dir is not None and not list(backup.output_dir.iterdir())
+
+
+def test_wrong_signing_seed_prevents_publication(
+    backup: BackupRequest, heard: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup.signing_key_mode = "sharded"
+    monkeypatch.setattr(sharding, "recover_signing_seed", lambda _shares: bytes(32))
+    with (
+        events.event_session(heard),
+        pytest.raises(ValueError, match="does not recover the backup signing seed"),
+    ):
+        create_backup(backup)
     assert Phase.SAVE not in heard.phases
     assert backup.output_dir is not None and not list(backup.output_dir.iterdir())
 

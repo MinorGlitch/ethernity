@@ -129,6 +129,13 @@ def work(monkeypatch: pytest.MonkeyPatch) -> CountedWork:
     return count_work(monkeypatch)
 
 
+def _fresh_size(state: BackupRequest) -> int:
+    """Compare the cached byte count with a fresh pack, without laying out the same pages twice."""
+    request = state.estimate_request()
+    assert request is not None
+    return packed_size(request, *settled_backup_request(request))
+
+
 @pytest.fixture
 def marked(tmp_path: Path) -> BackupRequest:
     """A long path and compressible data make both name and codec changes measurable."""
@@ -166,7 +173,8 @@ def test_a_kept_size_is_not_used_for_a_backup_that_is_packed_another_way(
     other = count_backup(marked, kept=kept)
     assert work.take() == Work({"data.bin": 1}, packs=1)
     assert other.key != first.key
-    assert other == count_backup(marked)
+    assert first.plan is not None and other.plan is not None
+    assert other.packed_bytes == _fresh_size(marked)
     assert first.packed_bytes is not None and other.packed_bytes is not None
     assert first.packed_bytes != other.packed_bytes
     if change.endswith("settings"):
@@ -192,7 +200,7 @@ def test_a_changed_folder_is_read_again(marked: BackupRequest, work: CountedWork
     (folder / "new.bin").write_bytes(b"added")
     other = count_backup(marked, kept=kept)
     assert work.take() == Work({"data.bin": 1, "new.bin": 1}, packs=1)
-    assert other == count_backup(marked)
+    assert other.packed_bytes == _fresh_size(marked)
     assert other.plan is not None and other.packed_bytes != first.packed_bytes
     assert other.key != backup_count_key(marked.model_copy(update={"design": "ledger"}))
 
@@ -212,7 +220,7 @@ def test_changing_individual_marks_reloads_the_selected_files(
         found = count_backup(request, kept=kept)
         assert work.take() == Work({file.name: 1 for file in files}, packs=1)
         assert found.key != prior.key
-        assert found == count_backup(request)
+        assert found.packed_bytes == _fresh_size(request)
         assert found.plan is not None
         work.take()
         prior = found
@@ -242,7 +250,7 @@ def test_an_edit_that_preserves_size_and_time_is_noticed(
     other = count_backup(marked, kept=kept)
     assert work.take() == Work({path.name: 1}, packs=1)
     assert other.key != first.key
-    assert other == count_backup(marked)
+    assert other.packed_bytes == _fresh_size(marked)
     assert other.plan is not None and other.packed_bytes != first.packed_bytes
 
 
@@ -267,7 +275,7 @@ def test_too_much_is_refused_before_any_file_is_read(
     marked.design = "ledger"
     retried = count_backup(marked, kept=kept)
     assert retried.key != before.key
-    assert retried == count_backup(marked)
+    assert retried.packed_bytes == _fresh_size(marked)
     assert retried.plan is not None
 
 

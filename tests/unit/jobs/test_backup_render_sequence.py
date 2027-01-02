@@ -13,7 +13,7 @@ from ethernity.core.execution_control import (
     OperationCancelled,
     execution_session,
 )
-from ethernity.crypto import age_runtime, decrypt_bytes, sharding
+from ethernity.crypto import decrypt_bytes, sharding
 from ethernity.encoding.chunking import reassemble_payload
 from ethernity.encoding.framing import FrameType
 from ethernity.formats.document_codec import decode_backup_document, extract_payloads
@@ -26,7 +26,7 @@ from ethernity.qr.codec import QrConfig
 from ethernity.qr.scan import scan_qr_payloads
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.types import RenderInputs, RenderResult
-from tests.support.backups import SETTINGS, encrypt_quickly
+from tests.support.backups import SETTINGS
 
 
 @pytest.mark.parametrize("requested", (1024, 2048))
@@ -50,9 +50,8 @@ def test_qr_reduction_reports_the_effective_size_only_when_needed(requested: int
 
 
 @pytest.fixture
-def backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BackupRequest:
+def backup(tmp_path: Path, quick_encryption) -> BackupRequest:
     # Exercise the actual PDFs and staged credential checks without paying for key derivation.
-    monkeypatch.setattr(age_runtime, "_encrypt_with_pyrage", encrypt_quickly)
     note = tmp_path / "sub" / "note.bin"
     note.parent.mkdir()
     note.write_bytes(Random(7).randbytes(1800))

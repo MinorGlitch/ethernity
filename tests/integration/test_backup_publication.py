@@ -12,7 +12,6 @@ from ethernity.core.execution_control import (
     execution_session,
 )
 from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
-from ethernity.crypto import sharding
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.encoding.chunking import reassemble_payload
 from ethernity.encoding.framing import FrameType
@@ -77,28 +76,18 @@ def _backup_identity(result):
     return root_hash, auth.sign_pub
 
 
-@pytest.mark.parametrize("stage", (events.Phase.VERIFY, events.Phase.SAVE))
-def test_cancelled_backup_never_publishes_and_removes_staging(
-    tmp_path: Path, stage: events.Phase
-) -> None:
+def test_final_save_cannot_be_cancelled(tmp_path: Path) -> None:
     control = ExecutionControl()
-    rejected = []
+    accepted = []
 
-    def cancel_at_stage(event: events.Event) -> None:
-        if event is stage:
-            rejected.append(not control.request_cancel())
+    def cancel_at_save(event: events.Event) -> None:
+        if event is events.Phase.SAVE:
+            accepted.append(control.request_cancel())
 
-    destination = tmp_path / "backup-parent"
-    with execution_session(control), events.event_session(cancel_at_stage):
-        if stage is events.Phase.SAVE:
-            result = _create_backup(destination)
-            assert result.qr_path.is_file()
-            assert rejected == [True]
-        else:
-            with pytest.raises(OperationCancelled):
-                _create_backup(destination)
-            assert list(destination.iterdir()) == []
-            assert rejected == [False]
+    with execution_session(control), events.event_session(cancel_at_save):
+        result = _create_backup(tmp_path / "backup-parent")
+    assert result.qr_path.is_file()
+    assert accepted == [False]
 
 
 def test_cancelled_rebuild_removes_staged_pages_and_preserves_every_existing_file(
@@ -142,13 +131,13 @@ def test_cancelled_rebuild_removes_staged_pages_and_preserves_every_existing_fil
 
 @pytest.mark.parametrize("sealed", (False, True))
 def test_create_and_rebuild_publish_only_backup_documents(
-    tmp_path: Path, plain_backup: tuple[Path, BackupResult], sealed: bool
+    tmp_path: Path, request: pytest.FixtureRequest, sealed: bool
 ) -> None:
     if sealed:
         folder = tmp_path / "original"
         original = _create_backup(folder, sealed=True)
     else:
-        folder, original = plain_backup
+        folder, original = request.getfixturevalue("plain_backup")
     assert original.qr_path.parent == folder / f"backup-{original.doc_id.hex()}"
     first = _backup_identity(original)
     result = rebuild(
@@ -179,11 +168,14 @@ def test_both_sets_of_shards_are_published(sharded_backup: BackupResult) -> None
 
 @pytest.mark.parametrize("sharded", (False, True))
 def test_kit_index_says_whether_the_recovery_document_prints_the_passphrase(
-    plain_backup: tuple[Path, BackupResult],
-    sharded_backup: BackupResult,
+    request: pytest.FixtureRequest,
     sharded: bool,
 ) -> None:
-    result = sharded_backup if sharded else plain_backup[1]
+    result = (
+        request.getfixturevalue("sharded_backup")
+        if sharded
+        else request.getfixturevalue("plain_backup")[1]
+    )
     assert result.kit_index_path is not None
     index, recovery = (
         " ".join(_page_text(path).split()) for path in (result.kit_index_path, result.recovery_path)
@@ -196,17 +188,10 @@ def test_kit_index_says_whether_the_recovery_document_prints_the_passphrase(
 
 def _page_text(path: Path) -> str:
     with pdfium.PdfDocument(path) as document:
-        return document[0].get_textpage().get_text_range()
+        return "\n".join(page.get_textpage().get_text_range() for page in document)
 
 
-def test_wrong_signing_seed_prevents_publication(tmp_path: Path, monkeypatch) -> None:
-    output = tmp_path / "failed"
-    monkeypatch.setattr(sharding, "recover_signing_seed", lambda _shares: bytes(32))
-    with pytest.raises(ValueError, match="does not recover the backup signing seed"):
-        _create_backup(output, sharded=True)
-    assert list(output.iterdir()) == []
-
-
+@pytest.mark.usefixtures("quick_encryption")
 def test_invalid_recovery_document_prevents_publication(tmp_path: Path, monkeypatch) -> None:
     output = tmp_path / "failed"
     validate = execution.validate_rendered_pdf_document

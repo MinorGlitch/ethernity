@@ -39,7 +39,13 @@ from ethernity.qr import scan as qr_scan
 from ethernity.render.direct_pdf import document
 from ethernity.run import output
 from ethernity.run.cli import cli
-from tests.support.backups import FILES, PASSPHRASE, small_backup, write_codes, write_scans
+from tests.support.backups import (
+    FILES,
+    PASSPHRASE,
+    small_backup,
+    write_codes,
+    write_scans,
+)
 
 RECORDED_OUTPUT = Path(__file__).with_name("run_output_real.txt")
 TERMINAL_WIDTH = 120
@@ -470,9 +476,11 @@ def test_backup_update_preview_and_restore_print_what_was_recorded(
     (working_folder / "secret.txt").write_bytes(CONTENT)
     (working_folder / "added.txt").write_bytes(b"a later secret\n")
     opened = f"--scan {backup.name} --passphrase tiny-test-passphrase"
+    before = _files_in(working_folder)
     preview = _run(
         f"add-files {opened} --input added.txt --output-dir update --allow-stale-head --preview"
     )
+    assert _files_in(working_folder) == before
     restore = _run(f"restore {opened} --output restored --yes")
     # The preview creates no document from which to read the new fingerprint.
     printed = _name_backup(
@@ -524,7 +532,9 @@ def test_rebuild_requires_separate_permission_to_print_the_passphrase(
 
 @pytest.mark.parametrize("command", [*REBUILDS, *REFUSED_REBUILDS])
 def test_a_rebuild_prints_what_was_recorded(
-    command: str, working_folder: Path, request: pytest.FixtureRequest
+    command: str,
+    working_folder: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     if "pages" in command.split():
         original = _unsigned_pages(working_folder)
@@ -533,15 +543,24 @@ def test_a_rebuild_prints_what_was_recorded(
         shutil.copytree(source.folder, working_folder / "old")
         original = source.fingerprint
 
-    before = _files_in(working_folder) if command in REFUSED_REBUILDS else None
-    if before is None:
+    before = _files_in(working_folder)
+    if command in REBUILDS:
+        if command != REBUILDS[0]:
+            request.getfixturevalue("quick_encryption")
         request.getfixturevalue("remember_decryption")
     printed = _run(command.replace(UPDATE_FINGERPRINT, "0" * 64).replace(FINGERPRINT, original))
 
-    if before is not None:
-        assert _files_in(working_folder) == before
+    after = _files_in(working_folder)
+    if command in REFUSED_REBUILDS:
+        assert after == before
     else:
         [backup] = (working_folder / "rebuilt").iterdir()
+        written = set(
+            re.findall(r"rebuilt/backup-[0-9a-f]{16}/\S+\.pdf", printed.replace("\\", "/"))
+        )
+        assert after.keys() - before.keys() == {"rebuilt", f"rebuilt/{backup.name}", *written}
+        assert all(after[path] == value for path, value in before.items())
+        assert all((after[path] or b"").startswith(b"%PDF") for path in written)
         fingerprint = _fingerprint(_frames_in(PdfReader(backup / "qr_document.pdf").pages))
         assert backup.name == f"backup-{fingerprint[:16]}"
         printed = _name_backup(printed, fingerprint, REBUILT_ID, REBUILT_FINGERPRINT)
@@ -586,6 +605,14 @@ def run_inputs(
             update: Samples = request.getfixturevalue("printed_update")
             shutil.copytree(update.folder / "old-update", folder / "old-update")
             fingerprints.update(update.fingerprints)
+    # Exercise production encryption in the backup/update fixtures and the full
+    # threshold journey. Option variations only need readable, same-size ciphertext.
+    if (
+        command not in THREE_OF_FIVE
+        and "--- exit 0\n" in MORE_RUNS[command]
+        and ({"backup", "add-files"} & set(command.split()))
+    ):
+        request.getfixturevalue("quick_encryption")
     return fingerprints
 
 
