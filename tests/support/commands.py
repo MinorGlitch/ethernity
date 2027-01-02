@@ -25,7 +25,7 @@ from __future__ import annotations
 import os
 import shlex
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -77,13 +77,11 @@ def run_command(
     args: Sequence[str | Path],
     *,
     input: str | None = None,
-    env: Mapping[str, str | None] | None = None,
     expect: int = 0,
 ) -> Result:
     """Run ``ethernity run`` with ``args`` in this process, and give back what it printed.
 
-    ``input`` is what it reads from stdin, and ``env`` changes the environment for it alone. When
-    the command does not end with the exit code ``expect``, the test fails and shows the output.
+    If the command does not end with the exit code ``expect``, the test fails and shows the output.
     An error that Click lets through reaches the test as it is.
     """
     __tracebackhide__ = True
@@ -91,7 +89,7 @@ def run_command(
     from ethernity.run.cli import cli
 
     words = [str(arg) for arg in args]
-    result = CliRunner(catch_exceptions=False).invoke(cli, words, input=input, env=env)
+    result = CliRunner(catch_exceptions=False).invoke(cli, words, input=input)
     assert result.exit_code == expect, (
         f"ethernity run {shlex.join(words)} ended with exit code {result.exit_code}, "
         f"not {expect}\n{result.output}"

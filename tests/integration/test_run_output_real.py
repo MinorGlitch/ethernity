@@ -116,6 +116,7 @@ qr_payload_codec = "raw"
 output = "saved-restored"
 """
 LINKS = {"link.txt": "secret.txt", "link-text.txt": "recovery-text.txt", "link-folder": "papers"}
+CONFLICTS = {"half": "half-recovery-sheets", "old-web.pdf": "old-web.html", "web.pdf": "web.html"}
 
 
 def _run(command: str) -> str:
@@ -199,8 +200,8 @@ def transcript_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return folder
 
 
-class ToRebuild(NamedTuple):
-    """A folder with what the rebuilds read, and the fingerprint of the backup in ``old``."""
+class PrintedBackup(NamedTuple):
+    """The original backup, its fingerprint and its command transcript."""
 
     folder: Path
     fingerprint: str
@@ -208,10 +209,10 @@ class ToRebuild(NamedTuple):
 
 
 @pytest.fixture(scope="module")
-def to_rebuild(tmp_path_factory: pytest.TempPathFactory) -> ToRebuild:
-    """Make a real backup with shards, and the pages of a small one apart from their signature."""
+def printed_backup(tmp_path_factory: pytest.TempPathFactory) -> PrintedBackup:
+    """Make a real backup with shards for commands that read the published PDFs."""
 
-    folder = tmp_path_factory.mktemp("to-rebuild")
+    folder = tmp_path_factory.mktemp("printed-backup")
     (folder / "secret.txt").write_bytes(CONTENT)
     with pytest.MonkeyPatch.context() as patch:
         _work_in(folder, patch)
@@ -221,20 +222,17 @@ def to_rebuild(tmp_path_factory: pytest.TempPathFactory) -> ToRebuild:
     fingerprint = _fingerprint(_frames_in(PdfReader(backup / "qr_document.pdf").pages))
     assert re.findall(r"\b[0-9a-f]{64}\b", printed) == [fingerprint]
     assert backup.name == f"backup-{fingerprint[:16]}"
-    # Under one name for every run, so that a command is the key of its record.
-    backup.rename(folder / "old")
-
-    _unsigned_pages(folder)
-    return ToRebuild(folder, fingerprint, printed)
+    return PrintedBackup(backup, fingerprint, printed)
 
 
-def _unsigned_pages(folder: Path) -> None:
+def _unsigned_pages(folder: Path) -> str:
     unsigned = small_backup().original
     write_scans(folder / "pages", page=unsigned.pages)
     write_codes(folder / "signature-codes.txt", [unsigned.signature])
     signature_text = unsigned.text[unsigned.text.index("=== AUTH FRAME") :]
     (folder / "signature-text.txt").write_text(signature_text, encoding="utf-8")
     (folder / "passphrase.txt").write_text(PASSPHRASE, encoding="utf-8")
+    return unsigned.fingerprint
 
 
 class Samples(NamedTuple):
@@ -247,7 +245,7 @@ class Samples(NamedTuple):
         """Isolate a run with just its inputs and existing output conflicts."""
         names = {word.partition("/")[0] for word in command.split()}
         # Sidecars can block a write even when only the primary output was named.
-        names.update(("half-recovery-sheets", "old-web.html", "web.html"))
+        names.update(CONFLICTS[name] for name in names & CONFLICTS.keys())
         for link, target in LINKS.items():
             if link in names:
                 names.add(target)
@@ -347,10 +345,10 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> Samples:
 
 @pytest.fixture(scope="module")
 def printed_update(
-    samples: Samples, to_rebuild: ToRebuild, tmp_path_factory: pytest.TempPathFactory
+    samples: Samples, printed_backup: PrintedBackup, tmp_path_factory: pytest.TempPathFactory
 ) -> Samples:
     folder = tmp_path_factory.mktemp("printed-update")
-    shutil.copytree(to_rebuild.folder / "old", folder / "old")
+    shutil.copytree(printed_backup.folder, folder / "old")
     # An unchanged file must have the recorded timestamp as well as the same contents.
     shutil.copy2(samples.folder / "added.txt", folder)
     with pytest.MonkeyPatch.context() as patch:
@@ -362,26 +360,9 @@ def printed_update(
     assert printed.endswith("--- exit 0\n"), printed
     [update] = (folder / "old-update").glob("qr_document-*.pdf")
     old_update = _fingerprint(_frames_in(PdfReader(update).pages))
-    assert set(re.findall(r"\b[0-9a-f]{64}\b", printed)) == {to_rebuild.fingerprint, old_update}
+    assert set(re.findall(r"\b[0-9a-f]{64}\b", printed)) == {printed_backup.fingerprint, old_update}
 
     return Samples(folder, {"old-update": old_update})
-
-
-def _run_rebuild(command: str, source: ToRebuild, folder: Path) -> tuple[str, list[Path]]:
-    """Return what a rebuild prints, with fixed words, and the backups that it made."""
-
-    shutil.copytree(source.folder, folder, dirs_exist_ok=True)
-    printed = _run(
-        command.replace(UPDATE_FINGERPRINT, "0" * 64).replace(FINGERPRINT, source.fingerprint)
-    )
-    made = list((folder / "rebuilt").glob("*"))
-    if made:
-        [backup] = made
-        fingerprint = _fingerprint(_frames_in(PdfReader(backup / "qr_document.pdf").pages))
-        assert backup.name == f"backup-{fingerprint[:16]}"
-        printed = _name_backup(printed, fingerprint, REBUILT_ID, REBUILT_FINGERPRINT)
-    printed = _name_backup(printed, source.fingerprint, BACKUP_ID, FINGERPRINT)
-    return printed.replace("0" * 64, UPDATE_FINGERPRINT).replace("\\", "/"), made
 
 
 def _name_sample(text: str, name: str, fingerprint: str) -> str:
@@ -481,12 +462,11 @@ def _shards_of(pdfs: Iterable[Path]) -> list[ShardPayload]:
 
 
 def test_backup_update_preview_and_restore_print_what_was_recorded(
-    working_folder: Path, to_rebuild: ToRebuild
+    working_folder: Path, printed_backup: PrintedBackup
 ) -> None:
     # Continue the recorded session with a private copy of the real backup.
-    backup_id = to_rebuild.fingerprint[:16]
-    backup = working_folder / f"backup-{backup_id}"
-    shutil.copytree(to_rebuild.folder / "old", backup)
+    backup = working_folder / printed_backup.folder.name
+    shutil.copytree(printed_backup.folder, backup)
     (working_folder / "secret.txt").write_bytes(CONTENT)
     (working_folder / "added.txt").write_bytes(b"a later secret\n")
     opened = f"--scan {backup.name} --passphrase tiny-test-passphrase"
@@ -496,7 +476,10 @@ def test_backup_update_preview_and_restore_print_what_was_recorded(
     restore = _run(f"restore {opened} --output restored --yes")
     # The preview creates no document from which to read the new fingerprint.
     printed = _name_backup(
-        to_rebuild.printed + preview + restore, to_rebuild.fingerprint, BACKUP_ID, FINGERPRINT
+        printed_backup.printed + preview + restore,
+        printed_backup.fingerprint,
+        BACKUP_ID,
+        FINGERPRINT,
     )
     printed = re.sub(r"\b[0-9a-f]{64}\b", UPDATE_FINGERPRINT, printed).replace("\\", "/")
     assert printed == RECORDED_OUTPUT.read_text(encoding="utf-8")
@@ -539,25 +522,32 @@ def test_rebuild_requires_separate_permission_to_print_the_passphrase(
     assert len(list((working_folder / "rebuilt").glob("backup-*"))) == 1
 
 
-@pytest.mark.usefixtures("remember_decryption")
-@pytest.mark.parametrize("command", REBUILDS)
+@pytest.mark.parametrize("command", [*REBUILDS, *REFUSED_REBUILDS])
 def test_a_rebuild_prints_what_was_recorded(
-    command: str, to_rebuild: ToRebuild, working_folder: Path
+    command: str, working_folder: Path, request: pytest.FixtureRequest
 ) -> None:
-    printed, made = _run_rebuild(command, to_rebuild, working_folder)
+    if "pages" in command.split():
+        original = _unsigned_pages(working_folder)
+    else:
+        source: PrintedBackup = request.getfixturevalue("printed_backup")
+        shutil.copytree(source.folder, working_folder / "old")
+        original = source.fingerprint
 
+    before = _files_in(working_folder) if command in REFUSED_REBUILDS else None
+    if before is None:
+        request.getfixturevalue("remember_decryption")
+    printed = _run(command.replace(UPDATE_FINGERPRINT, "0" * 64).replace(FINGERPRINT, original))
+
+    if before is not None:
+        assert _files_in(working_folder) == before
+    else:
+        [backup] = (working_folder / "rebuilt").iterdir()
+        fingerprint = _fingerprint(_frames_in(PdfReader(backup / "qr_document.pdf").pages))
+        assert backup.name == f"backup-{fingerprint[:16]}"
+        printed = _name_backup(printed, fingerprint, REBUILT_ID, REBUILT_FINGERPRINT)
+    printed = _name_backup(printed, original, BACKUP_ID, FINGERPRINT)
+    printed = printed.replace("0" * 64, UPDATE_FINGERPRINT).replace("\\", "/")
     assert printed == REBUILDS_AND_KITS[command]
-    assert len(made) == 1
-
-
-@pytest.mark.parametrize("command", REFUSED_REBUILDS)
-def test_a_refused_rebuild_prints_what_was_recorded_and_makes_nothing(
-    command: str, to_rebuild: ToRebuild, working_folder: Path
-) -> None:
-    printed, made = _run_rebuild(command, to_rebuild, working_folder)
-
-    assert printed == REBUILDS_AND_KITS[command]
-    assert made == []
 
 
 @pytest.mark.usefixtures("reuse_qr_images")
@@ -586,14 +576,12 @@ def run_inputs(
     names = samples.copy_inputs(command, folder)
     fingerprints = dict(samples.fingerprints)
     if names & {"old", "kept", "old-update"}:
-        backup: ToRebuild = request.getfixturevalue("to_rebuild")
+        backup: PrintedBackup = request.getfixturevalue("printed_backup")
         fingerprints["backup"] = backup.fingerprint
         if "old" in names:
-            shutil.copytree(backup.folder / "old", folder / "old")
+            shutil.copytree(backup.folder, folder / "old")
         if "kept" in names:
-            shutil.copytree(
-                backup.folder / "old", folder / "kept" / f"backup-{backup.fingerprint[:16]}"
-            )
+            shutil.copytree(backup.folder, folder / "kept" / backup.folder.name)
         if "old-update" in names:
             update: Samples = request.getfixturevalue("printed_update")
             shutil.copytree(update.folder / "old-update", folder / "old-update")

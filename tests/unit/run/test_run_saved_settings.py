@@ -10,6 +10,7 @@ import pytest
 from ethernity.app.desk.defaults import load_saved_settings_or_problem
 from ethernity.app.desk.preferences import SettingsTaskState, save_settings
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.core.app_paths import XDG_CONFIG_ENV
 from ethernity.jobs.backup import service as backup_service
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.defaults import request_from_saved_defaults
@@ -160,6 +161,20 @@ def broken_config(tmp_path, request):
         assert not path.exists()
     else:
         assert path.read_text(encoding="utf-8") == request.param
+
+
+def test_backup_finds_the_user_config_without_an_explicit_path(tmp_path, monkeypatch):
+    monkeypatch.setenv(XDG_CONFIG_ENV, str(tmp_path))
+    config = tmp_path / "ethernity" / "config.toml"
+    config.parent.mkdir()
+    config.write_text("[page\nsize = ", encoding="utf-8")
+    args = ["backup", "--input", "secret.txt", "--preview"]
+
+    refused = run_command(args, expect=1)
+    assert str(config) in refused.stderr.replace("\n", "")
+
+    config.unlink()
+    assert "A4" in run_command(args).output
 
 
 def test_unusable_config_stops_the_command_before_review(broken_config):
